@@ -71,6 +71,7 @@ import {
 } from "./check-texts.ts";
 import { mergedText, refusedText, uncertaintyText, waitingText } from "./merge-texts.ts";
 export { localCheckFailedText, prName } from "./check-texts.ts";
+import { featurePaused, PAUSED_BLOCKER, pauseKeys, pausedFor } from "./merge-pauses.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 
 const LAUNCH_TRIES = 3;
@@ -155,15 +156,6 @@ export const mergeBlocker = (
           : "not fresh, green (or locally checked on its head) and allowed by GitHub yet";
   return undefined;
 };
-
-const PAUSED_BLOCKER = "the workspace is paused";
-
-const featurePaused = (
-  workspace: { readonly pausedFeatures?: ReadonlyArray<string> | undefined },
-  thread: Pick<Thread, "spawnedBy">,
-): boolean =>
-  thread.spawnedBy !== undefined &&
-  workspace.pausedFeatures?.includes(thread.spawnedBy.feature) === true;
 
 const repoDirOf = (thread: Thread) =>
   Effect.gen(function* () {
@@ -306,7 +298,7 @@ export const MergeWhenReadyLive = Layer.effect(
                 .pipe(Effect.orElseSucceed(() => undefined));
         const bots = reviewBotsOf(yield* store.getSettings);
         return {
-          paused: workspace?.paused !== undefined,
+          paused: pausedFor(workspace, thread),
           policy: mergeReviewPolicyOf(workspace?.charter, repo, bots),
           bots,
         };
@@ -321,7 +313,7 @@ export const MergeWhenReadyLive = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const { paused, policy, bots } = yield* policyFor(thread, repo);
-        if (paused) return PAUSED_BLOCKER;
+        if (paused !== undefined) return paused;
         const localCheck =
           policy !== "solo"
             ? undefined
@@ -727,14 +719,12 @@ export const MergeWhenReadyLive = Layer.effect(
                   : yield* store
                       .getWorkspace(now.value.workspaceId)
                       .pipe(Effect.orElseSucceed(() => undefined));
-              if (workspace?.paused !== undefined) return undefined;
+              if (pausedFor(workspace, now.value) !== undefined) return undefined;
               let why: string | undefined;
               let fix: string | undefined;
               if (workspace === undefined) why = "the worker no longer belongs to a workspace";
               else if (autonomyOf(workspace.charter) !== "full")
                 why = "the workspace's autonomy is no longer full";
-              else if (featurePaused(workspace, now.value))
-                why = `the user paused feature ${now.value.spawnedBy?.feature}`;
               else if (
                 orchestration === undefined ||
                 !(yield* orchestration.workerMergesOwn(threadId))
@@ -1472,24 +1462,18 @@ export const MergeWhenReadyLive = Layer.effect(
       { replay: true },
     );
 
-    const pausedWorkspaces = new Set(
-      (yield* store.listWorkspaces)
-        .filter((state) => state.paused !== undefined)
-        .map((state) => state.workspace.id),
-    );
+    let paused = new Set(pauseKeys(yield* store.listWorkspaces));
     const onWorkspaces = Effect.gen(function* () {
-      const resumed: Array<string> = [];
-      for (const state of yield* store.listWorkspaces) {
-        const id = state.workspace.id;
-        if (state.paused !== undefined) pausedWorkspaces.add(id);
-        else if (pausedWorkspaces.delete(id)) resumed.push(id);
-      }
+      const now = new Set(pauseKeys(yield* store.listWorkspaces));
+      const resumed = [...paused].filter((key) => !now.has(key));
+      paused = now;
       if (resumed.length === 0) return;
       for (const thread of yield* store.listThreads) {
+        const id = thread.workspaceId;
         if (
-          thread.workspaceId !== undefined &&
-          resumed.includes(thread.workspaceId) &&
-          thread.boundPr?.mergeWhenReady !== undefined
+          id !== undefined &&
+          thread.boundPr?.mergeWhenReady !== undefined &&
+          (resumed.includes(id) || resumed.includes(`${id}\u0000${thread.spawnedBy?.feature}`))
         ) {
           yield* check(thread.id);
         }
