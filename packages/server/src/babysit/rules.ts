@@ -14,9 +14,11 @@ import {
   type ReviewNoticeFinding,
   type ReviewSeverity,
   type ReviewThread,
+  type ReviewNotice,
   type ReviewVerdict,
 } from "@gram/contracts";
 import { actionsRunId, matchesBotLogin } from "@gram/git";
+import { rerunIds } from "../git/ci-notice.ts";
 
 const DISAGREEMENT_ROUNDS = 2;
 
@@ -28,6 +30,8 @@ export const short = (sha: string): string => sha.slice(0, 7);
 export interface MonitorSnapshot {
   /** The required checks, as `requiredChecksOf` reads them: a check nobody requires wakes no one. */
   readonly checks: ChecksRollup;
+  /** `checks` are failing and a failed run is still going (`PrStatus.failedRunInProgress`). */
+  readonly running?: boolean | undefined;
   readonly verdict: ReviewVerdict | undefined;
   /** `verdict` was read off a badge, not carried over ones that didn't read the reviews. */
   readonly reviewed: boolean;
@@ -49,6 +53,7 @@ export const markedSnapshot = (
   const sameHead = head === undefined || mark.head === head;
   return {
     checks: sameHead ? mark.checks : "pending",
+    running: sameHead && mark.checksRunning === true,
     verdict: sameHead ? mark.verdict : undefined,
     reviewed: true,
     head: sameHead ? mark.head : head,
@@ -56,11 +61,19 @@ export const markedSnapshot = (
   };
 };
 
-/** `ciCatchUp` is checks found failing rather than seen to fail, which may have been reported already. */
-export type NoticeReason = "ci" | "ciCatchUp" | "round" | "verdict" | "merge";
+/**
+ * `ciCatchUp` is checks found failing rather than seen to fail, which may have been reported already.
+ * `ciFinished` is a failed run that was still going when its failure was seen having completed, so
+ * its failed jobs can now be rerun.
+ */
+export type NoticeReason = "ci" | "ciCatchUp" | "ciFinished" | "round" | "verdict" | "merge";
+
+const CI_REASONS: ReadonlySet<NoticeReason> = new Set(["ci", "ciCatchUp", "ciFinished"]);
+
+export const isCiReason = (reason: NoticeReason): boolean => CI_REASONS.has(reason);
 
 export const isCiOnly = (reasons: ReadonlySet<NoticeReason>): boolean =>
-  reasons.size > 0 && [...reasons].every((reason) => reason === "ci" || reason === "ciCatchUp");
+  reasons.size > 0 && [...reasons].every(isCiReason);
 
 const ACTIONABLE_MERGE_STATES: ReadonlySet<string> = new Set([
   "CLEAN",
@@ -85,6 +98,14 @@ export const noticeReasons = (
     (previous.checks !== "failing" && current.checks === "failing")
   )
     reasons.push("ci");
+  else if (
+    previous.checks === "failing" &&
+    previous.running === true &&
+    current.checks === "failing" &&
+    current.running !== true &&
+    previous.head === current.head
+  )
+    reasons.push("ciFinished");
   if (previous.reviewed && current.verdict !== undefined && current.verdict !== previous.verdict)
     reasons.push("verdict");
   if (
@@ -248,6 +269,22 @@ export interface FailingCheck {
 export const failingCheck = (name: string, link: string): FailingCheck => {
   const runId = actionsRunId(link);
   return runId === undefined ? { name } : { name, runId };
+};
+
+/**
+ * What a review notice says of the runs behind `ciFailed`: still going, or finished with these runs'
+ * failed jobs ready to rerun. Nothing while babysitting, which reruns a first failure itself.
+ */
+export const ciRunOf = (
+  failing: ReadonlyArray<FailingCheck>,
+  ciFailed: ReadonlyArray<string>,
+  going: boolean,
+  babysitting: boolean,
+): Pick<ReviewNotice, "ciRun" | "ciRerunRuns"> => {
+  if (babysitting || ciFailed.length === 0) return {};
+  if (going) return { ciRun: "running" };
+  const runs = rerunIds(failing.filter((check) => ciFailed.includes(check.name)));
+  return runs.length === 0 ? {} : { ciRun: "finished", ciRerunRuns: runs };
 };
 
 export interface CheckDecision {

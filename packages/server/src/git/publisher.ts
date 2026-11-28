@@ -17,8 +17,8 @@ import {
   type ReviewRound,
   type Thread,
   type ThreadId,
-  fenceNames,
 } from "@gram/contracts";
+import { ciFinishedMessage, ciMessage, markedCi, markedCiRunning, rerunIds } from "./ci-notice.ts";
 import {
   invalidatePrBadges,
   notARepoState,
@@ -70,7 +70,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { AppActivity, onScreen, type ActivityLevel } from "./activity.ts";
 import { GitRefresh, GitServerConfig } from "./platform.ts";
-import { closestAttention, lookupEvery, type Attention } from "./poll-cadence.ts";
+import { closestAttention, localEvery, lookupEvery, sweepTier } from "./poll-cadence.ts";
 import { discoverPrsElsewhere, wantsPrElsewhere } from "./pr-elsewhere.ts";
 import { ThreadVisibility } from "./visibility.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
@@ -209,25 +209,6 @@ export class GitStatePublisher extends Context.Service<GitStatePublisher, GitSta
 ) {}
 
 /**
- * The message sent into a monitored thread when its PR's checks settle, or `undefined` when they
- * didn't just settle. Only a pending → settled transition counts, so binding a PR whose checks are
- * already done doesn't wake the agent.
- */
-export const ciMessage = (
-  previous: ChecksRollup | undefined,
-  next: ChecksRollup,
-  failing: ReadonlyArray<string>,
-  number: number,
-): string | undefined => {
-  if (previous !== "pending") return undefined;
-  if (next === "passing") return `CI passed on #${number}`;
-  if (next !== "failing") return undefined;
-  return failing.length > 0
-    ? `CI failed on #${number}. The failing checks:\n${fenceNames("the failing checks' names", failing)}`
-    : `CI failed on #${number}`;
-};
-
-/**
  * The thread has a watch switched on (Watch CI, Watch reviews, Babysit), so its PR is worth asking
  * GitHub about even while no window is showing: the agent is waiting on the answer, not a badge.
  */
@@ -237,29 +218,6 @@ export const hasWatch = (thread: Thread): boolean =>
   thread.boundPr?.mergeWhenReady !== undefined ||
   thread.babysit?.phase === "watching" ||
   (thread.extraPrs ?? []).some((extra) => extra.monitor);
-
-/**
- * What a sweep with a window showing does for one checkout. `full`: every tier. `watch`: the PR
- * lookup alone, as the hidden sweep does. `local`: nothing from the network.
- */
-export type SweepTier = "full" | "watch" | "local";
-
-/**
- * What this sweep does for a checkout that is asked about every `every` sweeps (`lookupEvery`) and
- * has been passed over `skipped` times in a row. Until it is due, nothing from the network. When it
- * is, every tier if one of its chips is on screen; the PR lookup alone if none is, which is only ever
- * a watched thread, whose agent is waiting on a notification no chip coming back would deliver.
- */
-export const sweepTier = (checkout: {
-  /** No chip of any of its threads is on screen. */
-  readonly gated: boolean;
-  /** Sweeps in a row that left its network tier alone. */
-  readonly skipped: number;
-  readonly every: number;
-}): SweepTier => {
-  if (checkout.skipped + 1 < checkout.every) return "local";
-  return checkout.gated ? "watch" : "full";
-};
 
 const EXPECT_CHANGE_FOR = Duration.minutes(3);
 
@@ -276,31 +234,6 @@ export const PARKED_LOOKUP_EVERY = 4;
  * 100–300 ms each on Windows, so the sweeps in between carry the last answer.
  */
 export const WORK_ELSEWHERE_SWEEPS = 4;
-
-/**
- * Sweeps between local reads of a checkout only its sidebar row shows. Its watcher reports each
- * change as it lands, so the sweep's read is the fallback for one it missed: an edit under a pruned
- * build dir, or a folder the OS wouldn't watch.
- */
-export const LISTED_LOCAL_EVERY = 8;
-
-/**
- * Sweeps between local reads of a checkout a pane shows while native watches cover it (its
- * watcher's change stream says `live`): those report each change as it lands, so this read is only
- * the fallback for an edit under a pruned build dir, as `LISTED_LOCAL_EVERY` is for a listed one.
- */
-export const SHOWN_LIVE_LOCAL_EVERY = 4;
-
-/**
- * Sweeps from one local read of a checkout to the next, by how closely it is looked at: every sweep
- * for one a pane shows that no native watch covers, every few for one that is (`live`), and never
- * for one nobody can see, whose watcher and coming back on screen (`ThreadVisibility.revealed`)
- * bring it up to date.
- */
-export const localEvery = (attention: Attention, live = false): number => {
-  if (attention === "focused" || attention === "shown") return live ? SHOWN_LIVE_LOCAL_EVERY : 1;
-  return attention === "listed" ? LISTED_LOCAL_EVERY : Number.POSITIVE_INFINITY;
-};
 
 const refresherKey = (key: string, remote: boolean) => `${key}|${remote}`;
 
@@ -327,14 +260,6 @@ const extraWatchKey = (threadId: ThreadId, extra: Pick<BoundPr, "repo" | "number
   `${threadId}|${extraKey(extra)}`;
 
 const CI_NOTICE = "ci:";
-
-const markedCi = (
-  mark: MonitorMark | undefined,
-  head: string | undefined,
-): ChecksRollup | undefined => {
-  if (mark?.ci === undefined) return undefined;
-  return head === undefined || mark.head === head ? mark.ci : "pending";
-};
 
 const ciNoticeKey = (pr: Pick<BoundPr, "repo" | "number">) => `${CI_NOTICE}${extraKey(pr)}`;
 
@@ -396,6 +321,8 @@ export const GitStatePublisherLive = Layer.effectContext(
     const refreshers = yield* FiberMap.make<string>();
     const ciNotices = yield* FiberMap.make<string>();
     const awaitingNotice = new Set<string>();
+    const finishedNotice = new Set<string>();
+    const runningCi = new Set<string>();
     const sendingNotice = new Set<string>();
     const extraBadges = new Map<ThreadId, Map<string, PrStatus>>();
     const boundPrs = new Map<ThreadId, PrStatus>();
@@ -672,10 +599,12 @@ export const GitStatePublisherLive = Layer.effectContext(
           Effect.map((runs) =>
             runs
               .filter((run) => run.status === "failing" && run.name !== "")
-              .map((run) => run.name),
+              .map((run) => ({ name: run.name, runId: run.runId })),
           ),
           Effect.tap(() => publishCheckNames(thread.id)),
-          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          Effect.orElseSucceed(
+            (): ReadonlyArray<{ readonly name: string; readonly runId?: string | undefined }> => [],
+          ),
         );
 
     const notifyCi = (thread: Thread, state: GitState) =>
@@ -706,7 +635,9 @@ export const GitStatePublisherLive = Layer.effectContext(
             notifiedSettles.add(key);
             const failed = badge.checks === "failing";
             const failing = failed
-              ? yield* failingRuns(thread, badge, boundElsewhere(thread, state)?.repo)
+              ? (yield* failingRuns(thread, badge, boundElsewhere(thread, state)?.repo)).map(
+                  (run) => run.name,
+                )
               : [];
             if (agentOwnsPrEvents(thread)) {
               if (!failed || hasWatch(thread)) return;
@@ -731,6 +662,8 @@ export const GitStatePublisherLive = Layer.effectContext(
     const stopWatching = (key: string) => {
       checks.delete(key);
       awaitingNotice.delete(key);
+      finishedNotice.delete(key);
+      runningCi.delete(key);
       return FiberMap.remove(ciNotices, key);
     };
 
@@ -757,38 +690,60 @@ export const GitStatePublisherLive = Layer.effectContext(
       repo: string | undefined,
     ) =>
       Effect.gen(function* () {
-        const previous = checks.get(key) ?? markedCi(target.seen, badge.headRefOid);
+        const known = checks.get(key);
+        const previous = known ?? markedCi(target.seen, badge.headRefOid);
+        const wasGoing =
+          known === undefined ? markedCiRunning(target.seen, badge.headRefOid) : runningCi.has(key);
+        const going = badge.checks === "failing" && badge.failedRunInProgress === true;
         checks.set(key, badge.checks);
+        if (going) runningCi.add(key);
+        else runningCi.delete(key);
         const head = badge.headRefOid;
-        const mark = rememberMark(thread.id, target, (kept) => ({
-          ...kept,
-          ...(head === undefined ? {} : { head }),
-          ci: badge.checks,
-        }));
+        const mark = rememberMark(thread.id, target, (kept) => {
+          const { ciRunning: _, ...rest } = kept ?? {};
+          return {
+            ...rest,
+            ...(head === undefined ? {} : { head }),
+            ci: badge.checks,
+            ...(going ? { ciRunning: true as const } : {}),
+          };
+        });
         if (badge.checks === "pending") {
           awaitingNotice.delete(key);
+          finishedNotice.delete(key);
           yield* mark;
           return yield* FiberMap.remove(ciNotices, key);
         }
+        if (previous === "failing" && wasGoing && badge.checks === "failing" && !going)
+          finishedNotice.add(key);
+        else if (badge.checks !== "failing" || going) finishedNotice.delete(key);
         const from = awaitingNotice.has(key) ? "pending" : previous;
-        if (ciMessage(from, badge.checks, [], badge.number) === undefined) {
-          return sendingNotice.has(key) ? undefined : yield* mark;
+        const settles = ciMessage(from, badge.checks, [], badge.number) !== undefined;
+        if (!settles && !finishedNotice.has(key)) {
+          if (sendingNotice.has(key)) return;
+          if (!awaitingNotice.has(key)) yield* FiberMap.remove(ciNotices, key);
+          return yield* mark;
         }
-        awaitingNotice.add(key);
+        if (settles) awaitingNotice.add(key);
         yield* FiberMap.run(
           ciNotices,
           key,
           Effect.gen(function* () {
             yield* Effect.sleep(config.monitorSettleDelay);
-            awaitingNotice.delete(key);
+            const settling = awaitingNotice.delete(key);
+            finishedNotice.delete(key);
             sendingNotice.add(key);
             yield* Effect.gen(function* () {
               const latest = yield* store.getThread(thread.id).pipe(Effect.option);
               if (Option.isSome(latest) && latest.value.parked) return;
               const failing =
                 badge.checks === "failing" ? yield* failingRuns(thread, badge, repo) : [];
-              const text =
-                ciMessage("pending", badge.checks, failing, badge.number) ?? "CI settled";
+              const names = failing.map((check) => check.name);
+              const rerun = rerunIds(failing);
+              const text = settling
+                ? (ciMessage("pending", badge.checks, names, badge.number, { going, rerun }) ??
+                  "CI settled")
+                : ciFinishedMessage(names, badge.number, rerun);
               yield* runtimes
                 .sendNotice(thread.id, ciNoticeKey(target), { text })
                 .pipe(Effect.ignore);

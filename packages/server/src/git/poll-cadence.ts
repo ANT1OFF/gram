@@ -73,3 +73,51 @@ export const lookupEvery = (input: LookupCadenceInput): number => {
   if (pr?.state === "CLOSED") every = Math.max(every, CLOSED_EVERY);
   return input.watched ? Math.min(every, WATCHED_AT_MOST) : every;
 };
+
+/**
+ * What a sweep with a window showing does for one checkout. `full`: every tier. `watch`: the PR
+ * lookup alone, as the hidden sweep does. `local`: nothing from the network.
+ */
+export type SweepTier = "full" | "watch" | "local";
+
+/**
+ * What this sweep does for a checkout that is asked about every `every` sweeps (`lookupEvery`) and
+ * has been passed over `skipped` times in a row. Until it is due, nothing from the network. When it
+ * is, every tier if one of its chips is on screen; the PR lookup alone if none is, which is only ever
+ * a watched thread, whose agent is waiting on a notification no chip coming back would deliver.
+ */
+export const sweepTier = (checkout: {
+  /** No chip of any of its threads is on screen. */
+  readonly gated: boolean;
+  /** Sweeps in a row that left its network tier alone. */
+  readonly skipped: number;
+  readonly every: number;
+}): SweepTier => {
+  if (checkout.skipped + 1 < checkout.every) return "local";
+  return checkout.gated ? "watch" : "full";
+};
+
+/**
+ * Sweeps between local reads of a checkout only its sidebar row shows. Its watcher reports each
+ * change as it lands, so the sweep's read is the fallback for one it missed: an edit under a pruned
+ * build dir, or a folder the OS wouldn't watch.
+ */
+export const LISTED_LOCAL_EVERY = 8;
+
+/**
+ * Sweeps between local reads of a checkout a pane shows while native watches cover it (its
+ * watcher's change stream says `live`): those report each change as it lands, so this read is only
+ * the fallback for an edit under a pruned build dir, as `LISTED_LOCAL_EVERY` is for a listed one.
+ */
+export const SHOWN_LIVE_LOCAL_EVERY = 4;
+
+/**
+ * Sweeps from one local read of a checkout to the next, by how closely it is looked at: every sweep
+ * for one a pane shows that no native watch covers, every few for one that is (`live`), and never
+ * for one nobody can see, whose watcher and coming back on screen (`ThreadVisibility.revealed`)
+ * bring it up to date.
+ */
+export const localEvery = (attention: Attention, live = false): number => {
+  if (attention === "focused" || attention === "shown") return live ? SHOWN_LIVE_LOCAL_EVERY : 1;
+  return attention === "listed" ? LISTED_LOCAL_EVERY : Number.POSITIVE_INFINITY;
+};

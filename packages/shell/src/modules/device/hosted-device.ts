@@ -61,6 +61,13 @@ import {
   NOT_SIGNED_IN,
 } from "./hosted-worker-machines.ts";
 import {
+  type AsksChoice,
+  type AsksDecisions,
+  asksDecisions,
+  type HostedAsks,
+  hostedAsks,
+} from "./hosted-asks.ts";
+import {
   deviceIdOf,
   devicePrivateKeyFrom,
   devicePublicKeyText,
@@ -141,7 +148,7 @@ export interface HostedDeviceOptions {
 
 export * from "./hosted-device-state.ts";
 
-export interface HostedDevice extends HostedWorkerMachines {
+export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDecisions {
   readonly state: () => HostedDeviceState;
   /** Reads the local log again: at most `most` lines, newest first. */
   readonly activity: (most: number) => Promise<DeviceActivity>;
@@ -298,6 +305,7 @@ interface Server {
   readonly limits: AskLimits;
   readonly grants: GrantLedger;
   workspaces: ReadonlyArray<HostedWorkspace>;
+  asks: AsksChoice | undefined;
   readonly lent: Map<string, Lent>;
   readonly connected: Set<string>;
   lending?: ServerLending | undefined;
@@ -311,9 +319,12 @@ interface Retained {
   readonly problem: string;
 }
 
+const signedInAfresh = ({ asks: _allowedBefore, ...kept }: SavedServer): SavedServer => kept;
+
 const savedOf = (server: Server): SavedServer => ({
   origin: server.origin,
   paused: server.limits.paused(),
+  ...(server.asks === undefined ? {} : { asks: server.asks }),
   workspaces: [...server.lent.entries()].map(([id, lent]) => ({
     id,
     readOnly: lent.readOnly,
@@ -564,6 +575,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       }),
       grants: makeGrantLedger(key, options.now, options.elapsed),
       workspaces: [],
+      asks: saved?.asks?.mark === signIn.machineMark ? saved?.asks : undefined,
       lent: new Map(),
       connected: new Set(),
     };
@@ -787,7 +799,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       if (keeper.signedOut()) return await giveUp({ ok: false, why: "The sign-in ended." });
       const current = servers.get(origin);
       const kept = retained.get(origin);
-      const before = current === undefined ? kept?.saved : savedOf(current);
+      const carried = current === undefined ? kept?.saved : savedOf(current);
+      const before = carried === undefined ? undefined : signedInAfresh(carried);
       const server = makeServer(origin, found.discovery, key, first, before, keeper);
       servers.delete(origin);
       retained.delete(origin);
@@ -825,6 +838,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
           takesThreads: server.discovery.thread_import_endpoint !== undefined,
           givesThreads: givesThreads(server.discovery),
           runsWork: runsSentWork(server.discovery),
+          takesAsks: server.discovery.asks_endpoint !== undefined,
+          ...(server.asks === undefined ? {} : { asks: server.asks }),
           ...(server.problem === undefined ? {} : { problem: server.problem }),
           workspaces: server.workspaces.map((workspace) => {
             const lent = server.lent.get(workspace.id);
@@ -990,6 +1005,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       known,
       callsOf,
     }),
+    ...hostedAsks({ servers: () => servers.values(), callsOf }),
+    ...asksDecisions({ known, save, changed }),
 
     stopWork: async (origin, workspace, threadId) => {
       const server = known(origin);

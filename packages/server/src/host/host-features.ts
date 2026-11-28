@@ -9,6 +9,7 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "session-retarget",
   "file-parts",
   "file-parts-contained",
+  "file-parts-secrets",
   "wip-restore",
   "wip-restore-ref",
   "wip-restore-pending",

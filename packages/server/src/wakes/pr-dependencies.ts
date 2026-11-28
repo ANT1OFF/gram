@@ -57,7 +57,7 @@ export interface PrDependenciesShape {
     callerId: ThreadId,
     input: DependsOnInput,
   ) => Effect.Effect<
-    { readonly pr: string; readonly dependsOn: ReadonlyArray<string> },
+    { readonly pr: string; readonly dependsOn: ReadonlyArray<string>; readonly note?: string },
     AppToolError
   >;
 }
@@ -339,6 +339,24 @@ export const PrDependenciesLive = Layer.effect(
         ).pipe(Effect.mapError((e) => refused(e.message)));
         if (blocked !== undefined) return yield* refused(blocked);
         yield* syncWatches;
+        const gates = input.remove !== true && input.mergeAfter !== false;
+        if (
+          gates &&
+          (mergeWhenReady === undefined ||
+            !(yield* mergeWhenReady.mayChangeAutoMerge(callerId, targetId)))
+        )
+          return {
+            pr: prRefText(bound),
+            dependsOn: (updated.boundPr?.dependsOn ?? []).map(dependencyName),
+            note: `GitHub's own auto-merge of ${prRefText(bound)} was left as it is: Gram turns it off without asking only on the workspace's own PR at autonomy full. merge_when_ready and set_auto_merge wait for the dependency.`,
+          };
+        if (gates && mergeWhenReady !== undefined) {
+          const stuck = yield* mergeWhenReady.stopGitHubAutoMerge(targetId, bound);
+          if (stuck !== undefined)
+            return yield* refused(
+              `${prRefText(bound)} now depends on ${prRefText(input.pr)}, but GitHub's own auto-merge may still be armed on it and could merge it first: ${stuck}. Call depends_on again, or ask the user to turn auto-merge off on GitHub.`,
+            );
+        }
         return {
           pr: prRefText(bound),
           dependsOn: (updated.boundPr?.dependsOn ?? []).map(dependencyName),

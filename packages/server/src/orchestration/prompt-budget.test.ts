@@ -120,7 +120,7 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * reviewer and council recipe and the limit and hold rules of a spawn moved into the
  * `coordinate-workers-and-wakes` playbook; `spawn_worker`, `merge_when_ready`, `local_check`,
  * `list_workers` and the question tools lost the same repeats. Measured before at 62,413, 40,674 and
- * 22,181, and after at 56,403, 38,814 and 21,867; each limit sits about 1% over.
+ * 22,181, and after at 56,528, 39,005 and 21,915; each limit sits about 1% over.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
   orchestrator: 57_000,

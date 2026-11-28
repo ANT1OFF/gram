@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/api/errors";
 import { useServerSettings } from "@/settings-sync/store";
 
+import { HostedAsksSection } from "./hosted-asks-section";
 import { HostedDeviceActivityList } from "./hosted-device-activity";
 import { GROUP_TITLE, SETTINGS_CARD } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
@@ -179,7 +180,10 @@ export function HostedServersPage() {
             </p>
           )}
           {state.servers.map((server) => (
-            <ServerCard key={server.origin} server={server} bridge={bridge} busy={busy} act={act} />
+            <div key={server.origin} className="flex flex-col gap-3">
+              <ServerCard server={server} bridge={bridge} busy={busy} act={act} />
+              <HostedAsksSection server={server} bridge={bridge} busy={busy} act={act} />
+            </div>
           ))}
           {state.servers.length > 0 && (
             <section

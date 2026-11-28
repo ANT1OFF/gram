@@ -21,4 +21,5 @@ export * from "./ask-queue.ts";
 export * from "./hosted-device.ts";
 export * from "./presence.ts";
 export * from "./serve-work.ts";
+export { answerAsks, serveAsksMessage } from "./serve-asks.ts";
 export * from "./serve-machines.ts";

@@ -156,6 +156,38 @@ export const resumeDialog = (
   noLink: true,
 });
 
+/** The dialog that allows a server's workspace to take what waits on the person here. */
+export const asksDialog = (
+  origin: string,
+  workspace: Workspace,
+  local: ReadonlyArray<string>,
+): MessageBoxOptions & { detail: string } => {
+  const named = local.map(serverWords);
+  return {
+    type: "question",
+    title: "Send what waits on you",
+    message: "Show what waits on you here in this workspace's inbox?",
+    detail: [
+      ...workspaceLines(origin, workspace),
+      "",
+      `From this computer's workspaces: ${named.map((each) => each.text).join(", ")}`,
+      ...(named.some((each) => each.unusual)
+        ? ["A workspace's name has characters you can't see, or letters that may look like others."]
+        : []),
+      "",
+      "Each approval, question and Waiting on you item there is sent as what kind it is and its " +
+        "title, with links and anything that looks like a password, token or key taken out. " +
+        "Never its text, a draft, a link, a command, or anything of a thread's messages.",
+      "",
+      "You answer them here, in Gram. Stop it any time under Settings → Machines → Hosted servers.",
+    ].join("\n"),
+    buttons: ["Send them", "Cancel"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+};
+
 /** The dialog that lifts a server's pause, after requests went refused or unanswered. */
 export const liftPauseDialog = (origin: string): MessageBoxOptions & { detail: string } => ({
   type: "warning",
@@ -283,6 +315,23 @@ export const deviceDecisionsFor = (
           })
         : CANCELLED;
     },
+    allowAsks: async (
+      origin: string,
+      id: string,
+      local: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+    ): Promise<HostedDeviceDone> => {
+      const workspace = workspaceOf(origin, id);
+      if (workspace === undefined) return { ok: false, why: "No such workspace." };
+      const answer = await decisions.ask(
+        asksDialog(
+          origin,
+          workspace,
+          local.map((each) => each.name),
+        ),
+      );
+      if (answer.response !== 0) return CANCELLED;
+      return device.allowAsks(origin, { workspaceId: id, local });
+    },
     liftPause: async (origin: string): Promise<HostedDeviceDone> => {
       const server = device.state().servers.find((each) => each.origin === origin);
       if (server === undefined || !server.paused) return { ok: false, why: "Not paused." };
@@ -311,6 +360,19 @@ const target = (arg: unknown) => ({
   origin: field(arg, "origin", 512),
   workspace: field(arg, "workspace", 128),
 });
+
+const localWorkspacesOf = (
+  arg: unknown,
+): ReadonlyArray<{ readonly id: string; readonly name: string }> | undefined => {
+  const listed = fieldsOf(arg).get("local");
+  if (!Array.isArray(listed) || listed.length === 0 || listed.length > 32) return undefined;
+  const local = listed.flatMap((each: unknown) => {
+    const id = field(each, "id", 128);
+    const name = field(each, "name", 128);
+    return id === undefined || name === undefined ? [] : [{ id, name }];
+  });
+  return local.length === listed.length ? local : undefined;
+};
 
 const threadIdOf = (arg: unknown): string | undefined => {
   const id = field(arg, "threadId", 128);
@@ -522,6 +584,23 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
     withDevice((device, arg, sender) => {
       const { origin } = target(arg);
       return origin === undefined ? NONE : decide(device, sender).liftPause(origin);
+    }),
+  );
+  serve(
+    Channels.hostedDeviceAllowAsks,
+    withDevice((device, arg, sender) => {
+      const { origin, workspace } = target(arg);
+      const local = localWorkspacesOf(arg);
+      return origin === undefined || workspace === undefined || local === undefined
+        ? NONE
+        : decide(device, sender).allowAsks(origin, workspace, local);
+    }),
+  );
+  serve(
+    Channels.hostedDeviceStopAsks,
+    withDevice((device, arg) => {
+      const { origin } = target(arg);
+      return origin === undefined ? undefined : device.stopAsks(origin);
     }),
   );
   serve(

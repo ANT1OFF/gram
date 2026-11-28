@@ -53,6 +53,7 @@ import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { sendFileTool } from "./file-tools.ts";
 import { sentFromMachinesHere } from "./sent-from-machines.ts";
+import { threadPlacesHere } from "../preview/places.ts";
 import { setPlanTool } from "./plan-tool.ts";
 import { sessionAppTools } from "./session-tools.ts";
 import { showMockTool } from "./show-mock.ts";
@@ -520,6 +521,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
       const waits = yield* ThreadWaits;
       const checkouts = yield* CheckoutService;
       const sentFromMachines = yield* sentFromMachinesHere;
+      const placesOf = yield* threadPlacesHere;
       const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
       const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
       const lineage = (threadId: ThreadId) =>
@@ -746,7 +748,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         notifyUser,
         showPanelTool(hub),
         sendFileTool(runtimes, store, sentFromMachines),
-        showMockTool(runtimes, store),
+        showMockTool(runtimes, store, placesOf),
         ...sessionAppTools(runtimes, store),
         moveToWorktreeTool(runtimes, store, checkouts),
         showWidgetTool(runtimes),

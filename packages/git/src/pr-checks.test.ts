@@ -1,4 +1,4 @@
-import { mergePolicyReady } from "@gram/contracts";
+import { mergePolicyReady, prChecksStamp } from "@gram/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import {
@@ -312,4 +312,58 @@ describe("a workflow run a newer run on the same head superseded", () => {
     const detail = buildPrDetail({ statusCheckRollup: checks.map(checkRow) }, [], undefined);
     expect(detail).toMatchObject({ checks: "pending", checksPassed: 6, checksTotal: 7 });
   });
+});
+
+// Shaped like a PR whose e2e shard failed while its macOS jobs still ran, and the failed jobs were
+// then rerun: a rerun is a new attempt of the same run, so the same run number.
+const shard = (conclusion: string | null, suite: string, status = "COMPLETED") =>
+  job(30, "e2e 2/8", conclusion, { suite, status });
+const macos = (conclusion: string | null, suite: string, status = "COMPLETED") =>
+  job(30, "macos tests 2/3", conclusion, { suite, status });
+
+describe("a failed run, its finish and its rerun", () => {
+  it.effect("says a failed run is still going until it finishes, then that it is done", () =>
+    Effect.gen(function* () {
+      const going = yield* badge([
+        shard("FAILURE", "IN_PROGRESS"),
+        macos(null, "IN_PROGRESS", "IN_PROGRESS"),
+      ]);
+      expect(going).toMatchObject({ checks: "failing", failedRunInProgress: true });
+
+      const done = yield* badge([
+        shard("FAILURE", "COMPLETED"),
+        macos("SUCCESS", "COMPLETED"),
+        job(30, "qualification", "FAILURE"),
+      ]);
+      expect(done?.checks).toBe("failing");
+      expect(done?.failedRunInProgress).toBeUndefined();
+      // The finished run's checks are read again rather than served from the read made mid-run.
+      expect(prChecksStamp(done!)).not.toBe(prChecksStamp(going!));
+    }),
+  );
+
+  it.effect("reads a rerun attempt as pending, then as its outcome", () =>
+    Effect.gen(function* () {
+      const rerunning = yield* badge([
+        shard(null, "IN_PROGRESS", "QUEUED"),
+        macos("SUCCESS", "IN_PROGRESS"),
+      ]);
+      expect(rerunning?.checks).toBe("pending");
+      expect(rerunning?.failedRunInProgress).toBeUndefined();
+
+      const passed = yield* badge([shard("SUCCESS", "COMPLETED"), macos("SUCCESS", "COMPLETED")]);
+      expect(passed?.checks).toBe("passing");
+    }),
+  );
+
+  it.effect("never holds a failure outside Actions, which has no run to finish", () =>
+    Effect.gen(function* () {
+      const status = yield* badge([
+        { __typename: "StatusContext", context: "deploy", state: "FAILURE" },
+        macos(null, "IN_PROGRESS", "IN_PROGRESS"),
+      ]);
+      expect(status?.checks).toBe("failing");
+      expect(status?.failedRunInProgress).toBeUndefined();
+    }),
+  );
 });

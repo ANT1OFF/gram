@@ -63,6 +63,12 @@ export const PrStatus = Schema.Struct({
    */
   requiredChecks: Schema.optionalKey(ChecksRollup),
   /**
+   * The checks `requiredChecksOf` reads are failing, and a failed one's workflow run is still
+   * running: GitHub can't rerun its failed jobs until that run completes. Absent once every run
+   * with a failure has completed, and whenever the checks aren't failing.
+   */
+  failedRunInProgress: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * Fresh launch-only verification of declared CI and exact-head workflow runs. After a solo local
    * check of this head, only of the jobs the base's merge policy declares `alwaysJobs`.
    */
@@ -144,9 +150,14 @@ export const repoFromPrUrl = (url: string): string | undefined => {
   return match ? `${match[1]}/${match[2]}` : undefined;
 };
 
-/** What of a badge decides its PR's checks: the commit they ran on, and how they add up. */
-export const prChecksStamp = (badge: Pick<PrStatus, "headRefOid" | "checks">): string =>
-  `${badge.headRefOid ?? ""}:${badge.checks}`;
+/**
+ * What of a badge decides its PR's checks: the commit they ran on, how they add up, and whether a
+ * failed run is still going, so a run that finishes failing reads its checks again.
+ */
+export const prChecksStamp = (
+  badge: Pick<PrStatus, "headRefOid" | "checks" | "failedRunInProgress">,
+): string =>
+  `${badge.headRefOid ?? ""}:${badge.checks}${badge.failedRunInProgress === true ? ":running" : ""}`;
 
 /** The commit a merge of this PR lands on: the base branch's tip, as far as the read knew it. */
 export const currentBaseOf = (

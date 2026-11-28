@@ -500,8 +500,10 @@ export const previewTarget = (
   });
 
 /**
- * Reads `path` for a preview with `read`, where `previewTarget` allows it; outside `roots` through
- * `openOutside`, which refuses a credential file and hands `read` the very file it checked.
+ * Reads `path` for a preview with `read`, where `previewTarget` allows it, always through
+ * `openOutside`, which refuses a credential file by either name and hands `read` the very file it
+ * checked: inside `roots` held to where they really are, so a link changed after the scoping can't
+ * lead the open out of them.
  */
 export const readPreview = <A>(
   path: string,
@@ -511,7 +513,12 @@ export const readPreview = <A>(
 ): Effect.Effect<A, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const { target, outside } = yield* previewTarget(path, roots, gate);
-    return yield* read(target, outside ? yield* openOutside(target) : undefined);
+    if (outside) return yield* read(target, yield* openOutside(target));
+    const realRoots = (yield* Effect.promise(() => Promise.all(roots.map(tryRealPath)))).filter(
+      (root): root is string => root !== undefined,
+    );
+    const inRoots = (real: string) => realRoots.some((root) => isInside(root, real));
+    return yield* read(target, yield* openOutside(target, {}, inRoots));
   }).pipe(Effect.scoped);
 
 /**

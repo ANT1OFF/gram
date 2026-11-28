@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ThreadId, WorkspaceId } from "./ids.ts";
-import { visualsProblem } from "./mock-visuals.ts";
+import { refsProblem, visualsProblem } from "./mock-visuals.ts";
 import {
   QUESTION_CONTEXT_MAX,
   QUESTION_DESCRIPTION_MAX,
@@ -98,6 +98,8 @@ export const WorkerQuestion = Schema.Struct({
   recommended: Schema.optionalKey(Schema.String),
   /** The mock the question is about, its `mock.json` or a page, in the worker's folders. */
   mock: Schema.optionalKey(Schema.String),
+  /** What else the user opens to decide: paths this machine reads, or http(s) links. */
+  refs: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Epoch ms. */
   askedAt: Schema.Number,
   stage: WorkerQuestionStage,
@@ -193,6 +195,7 @@ export interface AskQuestionInput {
   readonly multiSelect?: boolean | undefined;
   readonly recommended?: string | undefined;
   readonly mock?: string | undefined;
+  readonly refs?: ReadonlyArray<string> | undefined;
 }
 
 const oneLine = (text: string): string => text.replaceAll(/\s+/g, " ").trim();
@@ -233,7 +236,7 @@ export const askQuestionProblem = (input: AskQuestionInput): string | undefined 
       return `Keep the recommendation to ${WORKER_RECOMMENDATION_MAX} characters.`;
     }
   }
-  return visualsProblem(options, input.mock);
+  return visualsProblem(options, input.mock) ?? refsProblem(input.refs);
 };
 
 /** Why `forward_question`'s context is refused; `undefined` when there is none or it is one line. */

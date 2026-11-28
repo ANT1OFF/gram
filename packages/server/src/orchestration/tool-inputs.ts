@@ -1,4 +1,5 @@
 import {
+  QUESTION_REFS_MAX,
   AppToolError,
   PlanStepId,
   QuestionChoice,
@@ -22,7 +23,12 @@ export const questionEdit = (tool: string, edit: QuestionEdit) =>
 
 /** What a question's options show, as `ask_user` and `ask_question` describe it to the agent. */
 export const VISUALS_HELP =
-  " For a mock's directions, give each option an `image` and a `preview`, and name the mock in `mock`, with paths inside your worktree or repo: read_playbook mock-first.";
+  " Mock directions: each option's `image` and `preview` (page#board), the mock in `mock` (mock.json or a page). `refs` (up to 6): other files or https links to open. Paths: relative or absolute, in your worktree, repo or shared folder; read_playbook mock-first.";
+
+/** `refs` as `ask_user` and `ask_question` take them. */
+export const questionRefs = Schema.Array(Schema.String).check(
+  Schema.isMaxLength(QUESTION_REFS_MAX),
+);
 
 export const questionOptions = Schema.Array(
   Schema.Struct({
@@ -33,9 +39,6 @@ export const questionOptions = Schema.Array(
     ),
   }),
 ).check(Schema.isMaxLength(QUESTION_OPTIONS_MAX));
-
-export const hasVisuals = (option: QuestionChoice): boolean =>
-  option.image !== undefined || option.preview !== undefined;
 
 export const NOT_AN_ORCHESTRATOR =
   "This thread is not its workspace's orchestrator, so its memory isn't open here.";
