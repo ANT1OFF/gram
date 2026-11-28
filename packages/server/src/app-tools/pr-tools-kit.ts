@@ -22,7 +22,7 @@ import { RunMonitorLive } from "../git/run-monitor.ts";
 import { makeRepo, removeDir, tempDir } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { FakeAgentControlShape } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, RuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
   atAutonomy,
@@ -156,6 +156,21 @@ export const TestLayer = PrAppToolsLive.pipe(
   Layer.provide(FakeGh),
   Layer.provideMerge(GitStatePublisherLive),
   Layer.provideMerge(RuntimeTestLayer),
+  Layer.provideMerge(gitPlatformTest({ pr: MockPr })),
+  Layer.provideMerge(quietLogs),
+);
+
+/** As `TestLayer`, on a deployment that can't merge (`GRAM_MERGE_UNAVAILABLE`). */
+export const NoMergeTestLayer = PrAppToolsLive.pipe(
+  Layer.provide(StubFreezes),
+  Layer.provide(FakeGh),
+  Layer.provideMerge(GitStatePublisherLive),
+  Layer.provideMerge(
+    makeRuntimeTestLayer(undefined, undefined, {
+      ...TEST_CONFIG,
+      mergeUnavailable: "its GitHub route refuses merges",
+    }),
+  ),
   Layer.provideMerge(gitPlatformTest({ pr: MockPr })),
   Layer.provideMerge(quietLogs),
 );

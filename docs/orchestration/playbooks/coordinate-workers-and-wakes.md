@@ -131,7 +131,7 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
   gone. If the branch is gone everywhere, `fromPr: true` recreates it from its pull request's head. The
   thread is cold afterwards: message it to carry on.
 - **Its setup changed** (settings, MCP servers, CLAUDE.md or AGENTS.md, skills): `restart_session`.
-- **The wrong model**: `set_thread_model`, which the user approves.
+- **The wrong model**: `set_thread_model` (no card on your own worker).
 - **Handing work on**: the old worker commits and pushes its branch and reports where it stopped
   (`nextStep`). Spawn the new one with `base` set to that branch and its own `branch`, briefed with
   what the report says is left.
