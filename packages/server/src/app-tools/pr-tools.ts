@@ -1289,7 +1289,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
             return yield* new AppToolError({ tool: MERGE, message: reservedRefusal(pr) });
           yield* refreshes.request(updated.checkout.path, true);
           const intent = updated.boundPr?.mergeWhenReady;
-          if (intent?.hold !== undefined) yield* freezes.forget(pr.repo, pr.number);
+          if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) {
+            yield* freezes.forget(pr.repo, pr.number);
+            const stuck =
+              mergeWhenReady === undefined
+                ? undefined
+                : yield* mergeWhenReady.stopGitHubAutoMerge(thread.id, pr);
+            if (stuck !== undefined)
+              return yield* new AppToolError({
+                tool: MERGE,
+                message: `The ${intent?.hold === undefined ? "`after`" : "hold"} on ${prName(pr)} is recorded, but GitHub's own auto-merge may still be armed on it and could merge it past that: ${stuck}. Call merge_when_ready again, or ask the user to turn auto-merge off on GitHub.`,
+              });
+          }
           if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };
           const configuration =
             localChecks === undefined

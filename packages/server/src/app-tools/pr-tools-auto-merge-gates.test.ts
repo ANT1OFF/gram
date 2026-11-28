@@ -12,7 +12,9 @@ import {
   openOrchestrator,
   spawn,
   withServer,
+  type World,
 } from "../orchestration/test-harness.ts";
+import { badge } from "./pr-tools-kit.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 describe("set_auto_merge and merge_when_ready's gates", () => {
@@ -75,4 +77,90 @@ describe("set_auto_merge and merge_when_ready's gates", () => {
       }).pipe(Effect.scoped),
     );
   }
+});
+
+/** GitHub's own auto-merge of acme/app#12, as the fake gh keeps it. */
+const armedOnGitHub = (world: World) => world.autoMerges.has("acme/app#12");
+
+describe("GitHub's auto-merge and a gate Gram alone knows of, in either order", () => {
+  const gates = {
+    "a hold": { tool: "merge_when_ready", input: { hold: "independent review" } },
+    "an after": { tool: "merge_when_ready", input: { after: ["acme/app#30"] } },
+    "a dependency": { tool: "depends_on", input: { pr: "acme/app#30" } },
+  } as const;
+  for (const [gate, { tool, input }] of Object.entries(gates))
+    for (const order of ["auto-merge first", "gate first"] as const)
+      it.effect.skipIf(!hasGit)(`${gate}, ${order}: GitHub's auto-merge ends up off`, () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* withServer(
+            world,
+            Effect.gen(function* () {
+              const registry = yield* AppToolRegistry;
+              const { session, thread } = yield* openOrchestrator(world);
+              const worker = yield* spawn(session, { feature: "ordered" });
+              yield* completeTurn(worker.session);
+              yield* atAutonomy(thread, "full", { mergeReviewPolicy: "bot" });
+              world.prHeads.set(12, { headRefName: "feat/off-branch" });
+              world.prHeads.set(30, { headRefName: "feat/prerequisite" });
+              world.prBadges.set(
+                "acme/app#30",
+                badge({ number: 30, url: "https://github.com/acme/app/pull/30" }),
+              );
+              const run = (name: string, args: Record<string, unknown>) =>
+                registry
+                  .forTransport(worker.thread.id, "worker")
+                  .find((t) => t.descriptor.name === name)!
+                  .run(args);
+              yield* run("pr_bind", { repo: "acme/app", number: 12 });
+              if (order === "auto-merge first") {
+                yield* run("set_auto_merge", {});
+                expect(armedOnGitHub(world)).toBe(true);
+                yield* run(tool, input);
+              } else {
+                yield* run(tool, input);
+                yield* run("set_auto_merge", {}).pipe(Effect.flip);
+              }
+              expect(armedOnGitHub(world)).toBe(false);
+              expect(
+                world.ghCalls.filter(
+                  (c) => c[2] === "merge" && !c.includes("--auto") && !c.includes("--disable-auto"),
+                ),
+              ).toEqual([]);
+            }),
+          );
+        }).pipe(Effect.scoped),
+      );
+});
+
+describe("a hold GitHub's auto-merge can't be turned off for", () => {
+  it.effect.skipIf(!hasGit)("is recorded, and the agent is told it may still merge", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const registry = yield* AppToolRegistry;
+          const { session, thread } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "stuck" });
+          yield* completeTurn(worker.session);
+          yield* atAutonomy(thread, "full", { mergeReviewPolicy: "bot" });
+          world.prHeads.set(12, { headRefName: "feat/off-branch" });
+          const run = (name: string, args: Record<string, unknown>) =>
+            registry
+              .forTransport(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === name)!
+              .run(args);
+          yield* run("pr_bind", { repo: "acme/app", number: 12 });
+          yield* run("set_auto_merge", {});
+          world.autoMergeStuck = true;
+          const refused = yield* run("merge_when_ready", { hold: "review" }).pipe(Effect.flip);
+          expect(refused.message).toContain("GitHub's own auto-merge may still be armed");
+          const held = (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady;
+          expect(held?.hold).toBe("review");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
 });

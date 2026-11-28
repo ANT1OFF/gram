@@ -86,8 +86,9 @@ CI its base declares in `.gram/merge-ci.json`, passing on its head.
   #123"), or hand the user a draft with `send_file`. Never approve, request changes or comment as the
   user.
 - `set_auto_merge` is for a pull request outside solo development. It refuses while `merge_when_ready`
-  is armed on it or a dependency it must merge after is open. If it stays open once clean, call it
-  again; branch protection still applies.
+  is armed on it or a dependency it must merge after is open, and recording a hold, an `after` or
+  such a dependency turns GitHub's auto-merge off. If it stays open once clean, call it again;
+  branch protection still applies.
 
 ## 7. When it stops
 

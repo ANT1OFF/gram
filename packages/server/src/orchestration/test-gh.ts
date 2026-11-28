@@ -68,6 +68,22 @@ export const fakeGh = (world: World) => {
       };
       return { status: 0, stdout: JSON.stringify({ data }), stderr: "", truncated: false };
     }
+    if (args[0] === "pr" && (args[1] === "merge" || args.includes("autoMergeRequest"))) {
+      const key = `${args[args.indexOf("--repo") + 1]?.toLowerCase()}#${args[2]}`;
+      if (world.autoMergeStuck && (args[1] === "view" || args.includes("--disable-auto")))
+        return { status: 1, stdout: "", stderr: "HTTP 502", truncated: false };
+      if (args[1] === "view") {
+        const armed = world.autoMerges.has(key);
+        return { status: 0, stdout: `${armed}\n`, stderr: "", truncated: false };
+      }
+      if (args.includes("--disable-auto")) world.autoMerges.delete(key);
+      else if (args.includes("--auto")) {
+        const method = (["squash", "merge", "rebase"] as const).find((m) =>
+          args.includes(`--${m}`),
+        );
+        world.autoMerges.set(key, { base: "main", method: method ?? "merge", head: "" });
+      }
+    }
     if (args[0] === "pr" && args[1] === "view" && !args.includes("--jq")) {
       const head = world.prHeads.get(Number(args[2]));
       const repo = args[args.indexOf("--repo") + 1];

@@ -180,6 +180,8 @@ export interface World {
   readonly diskSpace: Map<string, DiskSpace>;
   /** Each checkout's origin as `owner/repo`, by folder; a folder without one has none. */
   readonly originRepos: Map<string, string>;
+  /** gh can neither read nor turn off a PR's auto-merge. */
+  autoMergeStuck?: boolean;
   /** GitHub auto-merges armed, by `owner/repo#N` lower-cased in the repo, and the head pinned. */
   readonly autoMerges: Map<
     string,
@@ -492,11 +494,9 @@ export const serverLayer = (
     TranscriptSearchAppToolsLive,
     PlaybookAppToolsLive,
     RoutineAppToolsLive,
-    PrAppToolsLive.pipe(
-      Layer.provideMerge(MergeWhenReadyLive.pipe(Layer.provide(fakeGh(world)))),
-      Layer.provide(fakeGh(world)),
-    ),
+    PrAppToolsLive.pipe(Layer.provide(fakeGh(world))),
   )
+    .pipe(Layer.provideMerge(MergeWhenReadyLive.pipe(Layer.provide(fakeGh(world)))))
     .pipe(
       Layer.provideMerge(machinesOf(world)),
       Layer.provideMerge(RoutinesLive.pipe(Layer.provide(fakeRoutineEvents(world)))),

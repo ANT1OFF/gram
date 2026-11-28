@@ -21,6 +21,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
+import { gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
   userMergeAuthorizationMatches,
@@ -226,6 +227,11 @@ export interface MergeWhenReadyShape {
       readonly cancel?: boolean | undefined;
     },
   ) => Effect.Effect<LocalCheckStart>;
+  /** `gitHubAutoMergeOff` for a gate only Gram knows of; a freeze lifting won't arm it again. */
+  readonly stopGitHubAutoMerge: (
+    threadId: ThreadId,
+    pr: Pick<BoundPr, "repo" | "number">,
+  ) => Effect.Effect<string | undefined>;
 }
 
 interface BaseTurn {
@@ -1290,7 +1296,6 @@ export const MergeWhenReadyLive = Layer.effect(
           return verdict === "gone" ? take(turn.queued) : verdict;
         }),
       );
-    const provenanceVerified = new Set<string>();
     const checkProvenance = (
       thread: Thread,
       bound: BoundPr,
@@ -1305,18 +1310,11 @@ export const MergeWhenReadyLive = Layer.effect(
           approvalBlocker(intent, badge) === undefined
         )
           return undefined;
-        const key = `${thread.id}\u0000${head}\u0000${currentBaseOf(badge) ?? ""}`;
-        if (provenanceVerified.has(key)) return undefined;
-        const blocker = yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
+        return yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
           Effect.provideService(ThreadStore, store),
           Effect.provideService(Proc, proc),
           Effect.orElseSucceed(() => OWNERSHIP_BLOCKERS.unverified),
         );
-        if (blocker === undefined) {
-          if (provenanceVerified.size >= 1_000) provenanceVerified.clear();
-          provenanceVerified.add(key);
-        }
-        return blocker;
       });
 
     const startLocalCheck = (
@@ -1748,6 +1746,17 @@ export const MergeWhenReadyLive = Layer.effect(
         Effect.ensuring(check(threadId)),
       );
 
-    return MergeWhenReady.of({ check, mutate, runLocalCheck, resolveFence });
+    const stopGitHubAutoMerge: MergeWhenReadyShape["stopGitHubAutoMerge"] = (threadId, pr) =>
+      freezes.forget(pr.repo, pr.number).pipe(
+        Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
+        Effect.flatMap((cwd) =>
+          gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
+        ),
+        Effect.orElseSucceed(
+          () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
+        ),
+      );
+
+    return MergeWhenReady.of({ check, mutate, runLocalCheck, resolveFence, stopGitHubAutoMerge });
   }),
 );
