@@ -25,7 +25,6 @@ import { homedir } from "node:os";
 
 import type { GatewayCredentials } from "../gateway.ts";
 import type { AgentHost, AgentSession, OpenSessionOptions, OutwardGate } from "../host.ts";
-import { interruptNote, senderOf } from "../interruption.ts";
 import { gateAsks, gateLevel, outwardKind } from "../outward.ts";
 import type { OpenCodeClient } from "./client.ts";
 import { makeOpenCodeMapper } from "./mapper.ts";
@@ -517,10 +516,7 @@ export const makeOpenCodeHost = (
             steerOptions?.interrupt === true
               ? quietly("OpenCode didn't stop for the message", async () => {
                   await client.interrupt(session.id);
-                  await client.prompt(
-                    session.id,
-                    `${textOf(input)}\n\n${interruptNote(senderOf(input))}`,
-                  );
+                  await client.prompt(session.id, textOf(input));
                 })
               : quietly("OpenCode didn't take the message", () =>
                   client.prompt(session.id, textOf(input), "steer"),

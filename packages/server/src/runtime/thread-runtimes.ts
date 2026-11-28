@@ -1,10 +1,4 @@
-import {
-  PAUSE_STOP_TEXT,
-  stopNote,
-  type AgentSession,
-  type AppToolRegistryPort,
-  type CutOffBy,
-} from "@gram/agents";
+import { PAUSE_STOP_TEXT, type AgentSession, type AppToolRegistryPort } from "@gram/agents";
 import {
   type RequestId,
   type QueueItemId,
@@ -1005,16 +999,11 @@ const make = Effect.gen(function* () {
     openSession: (rt, thread, resumeAt, switchAttempt) =>
       openSession(rt, thread, resumeAt, switchAttempt),
   });
-  const claimStop = (
-    rt: Runtime,
-    turnId?: TurnId,
-    by?: CutOffBy,
-  ): Effect.Effect<StopClaim | undefined> =>
+  const claimStop = (rt: Runtime, turnId?: TurnId): Effect.Effect<StopClaim | undefined> =>
     Effect.gen(function* () {
       if (rt.session === undefined) return undefined;
       if (turnId !== undefined && rt.turn?.id !== turnId) return undefined;
       if (rt.turn === undefined) return { background: rt.session };
-      if (by !== undefined) rt.stopNote = stopNote(by);
       yield* clearPendingRequests(rt, "stop-requested");
       rt.stopAsked = rt.turn.id;
       rt.stopsPending = (rt.stopsPending ?? 0) + 1;
@@ -1061,7 +1050,7 @@ const make = Effect.gen(function* () {
   const interrupt: ThreadRuntimesShape["interrupt"] = (threadId, options) =>
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
-      const target = yield* locked(rt, claimStop(rt, options?.turnId, options?.by));
+      const target = yield* locked(rt, claimStop(rt, options?.turnId));
       if (options?.endLimitWait === true) yield* cancelLimitWait(threadId);
       if (target !== undefined) yield* runStop(rt, target);
     });

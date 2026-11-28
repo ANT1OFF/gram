@@ -15,7 +15,6 @@ import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
-import { interruptNote, senderOf } from "../interruption.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
@@ -297,11 +296,6 @@ export const openAcpSession = (
               if (turn !== undefined) {
                 cancel();
                 await turn;
-                void prompt({
-                  ...input,
-                  text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
-                });
-                return;
               }
               void prompt(input);
             })

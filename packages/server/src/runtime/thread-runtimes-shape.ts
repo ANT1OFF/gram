@@ -41,13 +41,7 @@ import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
 import type { ThreadReplay } from "../events/event-hub.ts";
 import type { ServerApprovalAnswer } from "./server-approvals.ts";
-import type {
-  AgentSession,
-  AppToolRegistryPort,
-  CutOffBy,
-  SteerOptions,
-  ToolAudience,
-} from "@gram/agents";
+import type { AgentSession, AppToolRegistryPort, SteerOptions, ToolAudience } from "@gram/agents";
 import type { McpConfigChange } from "./session-restarts.ts";
 import type { SessionPolicyPort } from "./session-policy.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
@@ -285,11 +279,6 @@ export interface ThreadRuntimesShape {
        * nothing resumes the thread on its own afterwards.
        */
       readonly endLimitWait?: boolean;
-      /**
-       * Who stopped it, told to the agent with its next input so a call the stop cut off doesn't
-       * read as refused. Absent, the agent is told nothing.
-       */
-      readonly by?: CutOffBy;
     },
   ): Effect.Effect<void, ThreadNotFound>;
   /**

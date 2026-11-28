@@ -46,7 +46,7 @@ import {
   withSender,
   inputForAgent,
 } from "./user-input.ts";
-import type { AgentSession, CutOffBy, SteerOptions } from "@gram/agents";
+import type { AgentSession, SteerOptions } from "@gram/agents";
 import { randomUUID } from "node:crypto";
 import type { JoinQueued, JoinResult, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
@@ -246,9 +246,8 @@ export const makeMessageQueue = ({
       );
       const seed = rt.lostSession;
       const hookNote = rt.worktreeHookNote;
-      const stopped = rt.stopNote;
       const forAgentInput = yield* inputForAgent(store, rt.threadId, input);
-      const prelude = [seed, hookNote, stopped].filter((value) => value !== undefined).join("\n");
+      const prelude = [seed, hookNote].filter((value) => value !== undefined).join("\n");
       const read =
         prelude === "" || forAgentInput.text.trimStart().startsWith("/")
           ? forAgentInput
@@ -263,7 +262,6 @@ export const makeMessageQueue = ({
         if (read !== forAgentInput && rt.lostSession === seed) rt.lostSession = undefined;
         if (read !== forAgentInput && rt.worktreeHookNote === hookNote)
           rt.worktreeHookNote = undefined;
-        if (read !== forAgentInput && rt.stopNote === stopped) rt.stopNote = undefined;
         return turn.id;
       }
       if (rt.carrying?.turnId === turn.id) return yield* Effect.die(lost);
@@ -890,11 +888,7 @@ export interface QueueMethodsDeps {
    * The user's Stop in two halves (`thread-runtimes.ts`): claimed under the lock, so an interrupt
    * past a card stops the very turn its message was queued behind, then run without it.
    */
-  readonly claimStop: (
-    rt: Runtime,
-    turnId?: TurnId,
-    by?: CutOffBy,
-  ) => Effect.Effect<StopClaim | undefined>;
+  readonly claimStop: (rt: Runtime, turnId?: TurnId) => Effect.Effect<StopClaim | undefined>;
   readonly runStop: (rt: Runtime, target: StopClaim) => Effect.Effect<void>;
   /**
    * Whether a machine is still paired (`WorkerHostsShape.paired`). A thread placed on one removed
@@ -1080,7 +1074,7 @@ export const makeQueueMethods = ({
               return Effect.fail(waitingOnUser(threadId, rt.status));
             if (interrupting)
               return queueFirst({ switchHold, syncQueue }, rt, input).pipe(
-                Effect.andThen(claimStop(rt, turn.id, { kind: "user" })),
+                Effect.andThen(claimStop(rt, turn.id)),
               );
           } else if (interrupting && rt.capabilities?.steerInterrupt !== true)
             return Effect.fail(

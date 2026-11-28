@@ -10,7 +10,6 @@ import {
   type ServerEvent,
   type ThreadId,
 } from "@gram/contracts";
-import { stopNote } from "@gram/agents";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -23,9 +22,6 @@ import { AgentHosts } from "./agent-hosts.ts";
 import { FAKE_CAPABILITIES, FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor, respondAsShown } from "./test-harness.ts";
 import { ThreadRuntimes, type JoinQueued } from "./thread-runtimes.ts";
-
-/** What the agent is sent after the user's message past a card stopped the turn. */
-const afterStop = (text: string) => `${stopNote({ kind: "user" })}\n${text}`;
 
 /** An input another thread sent, as `send_message` makes one. */
 const from = (sender: string, text: string) => ({
@@ -1010,7 +1006,7 @@ describe("ThreadRuntimes into a turn waiting on the user", () => {
           "the message",
           Effect.sync(() => session.sent.length === 2),
         );
-        expect(session.sent.map((i) => i.text)).toEqual(["one", afterStop("stop, do this")]);
+        expect(session.sent.map((i) => i.text)).toEqual(["one", "stop, do this"]);
         const [summary] = yield* runtimes.snapshot;
         expect(summary!.queue.map((q) => q.input.text)).toEqual(["queued earlier"]);
       }).pipe(Effect.provide(RuntimeTestLayer)),
@@ -1032,7 +1028,7 @@ describe("ThreadRuntimes into a turn waiting on the user", () => {
           "the message",
           Effect.sync(() => session.sent.length === 2),
         );
-        expect(session.sent.map((i) => i.text)).toEqual(["one", afterStop("Cancel and do this")]);
+        expect(session.sent.map((i) => i.text)).toEqual(["one", "Cancel and do this"]);
         // Running, the same agent still refuses an interrupting steer: it has none.
         const refused = yield* runtimes
           .steer(thread.id, { text: "now" }, { interrupt: true, pastCard: true })
@@ -1109,7 +1105,7 @@ describe("ThreadRuntimes into a turn waiting on the user", () => {
           // The stop was claimed with the message, so the card was withdrawn and the old turn
           // stopped; never the new one.
           interrupts: 1,
-          sent: ["one", afterStop("Interrupt race")],
+          sent: ["one", "Interrupt race"],
           status: "running",
         });
       }).pipe(
@@ -1199,10 +1195,7 @@ describe("ThreadRuntimes into a turn waiting on the user", () => {
           "the message",
           Effect.sync(() => session.sent.length === 2),
         );
-        expect(session.sent.map((i) => i.text)).toEqual([
-          "one",
-          afterStop("Keep this correction running"),
-        ]);
+        expect(session.sent.map((i) => i.text)).toEqual(["one", "Keep this correction running"]);
         const store = yield* ThreadStore;
         const turns = yield* waitFor(
           "both turns recorded",

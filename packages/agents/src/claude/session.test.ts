@@ -67,9 +67,9 @@ import {
   SHELL_OUTPUT_POLL_MS,
   SHELL_OUTPUT_READ_TIMEOUT_MS,
   SHELL_OUTPUT_TIMEOUTS,
+  INTERRUPT_NOTE,
   type ClaudeHostConfig,
 } from "./session.ts";
-import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import { fixtureMessages } from "./testing.ts";
 
 /** An SDK task lifecycle message, trimmed to what the session reads. */
@@ -1147,7 +1147,7 @@ describe("AgentSession", () => {
       expect(steered?.uuid).toMatch(/^[0-9a-f-]{36}$/);
       expect(interrupting).toEqual({
         type: "user",
-        message: { role: "user", content: withInterruptNote({ text: "stop and do this" }).text },
+        message: { role: "user", content: `stop and do this\n\n${INTERRUPT_NOTE}` },
         parent_tool_use_id: null,
         priority: "now",
       });
@@ -2226,7 +2226,10 @@ describe("AgentSession", () => {
       );
       yield* take(session, 4);
       controller.abort();
-      expect(yield* Effect.promise(() => result)).toEqual(CANCELLED);
+      expect(yield* Effect.promise(() => result)).toEqual({
+        behavior: "deny",
+        message: "The request was cancelled.",
+      });
       expect(yield* take(session, 1)).toEqual([{ type: "requestResolved", requestId: "req-a" }]);
       yield* session.respond(RequestId.make("req-a"), {
         kind: "approval",
@@ -2584,7 +2587,10 @@ describe("AgentSession", () => {
         }),
       ).pipe(Effect.provide(h.layer));
       expect(query(h).closed).toBe(true);
-      expect(yield* Effect.promise(() => result)).toEqual(CLOSED);
+      expect(yield* Effect.promise(() => result)).toEqual({
+        behavior: "deny",
+        message: "The session was closed.",
+      });
       const events: ReadonlyArray<AgentEvent> = yield* Stream.runCollect(session.events);
       expect(events.at(-1)).toEqual({ type: "requestResolved", requestId: "req-c" });
     }),
