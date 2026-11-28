@@ -1,4 +1,4 @@
-import type { UserInput } from "@gram/contracts";
+import type { RequestAnswer, UserInput } from "@gram/contracts";
 
 /**
  * Who cut a turn off: the user, another thread (by its title when it acted), or Gram itself, and
@@ -19,6 +19,15 @@ export const threadCutOff = (thread: {
   title: thread.title,
   ...(thread.role === "orchestrator" ? { orchestrator: true } : {}),
 });
+
+/**
+ * What an agent whose protocol carries no reason with a declined call (Codex's "rejected by user",
+ * ACP's reject option) is told next, when the deny came with one.
+ */
+export const declineReason = (answer: RequestAnswer): string | undefined =>
+  answer.kind === "approval" && answer.decision === "deny" && answer.message !== undefined
+    ? `(Why the last call was declined: ${answer.message})`
+    : undefined;
 
 /** Who sent `input`: the thread named in its `origin`, else the user. */
 export const senderOf = (input: UserInput): CutOffBy =>

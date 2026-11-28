@@ -1,6 +1,7 @@
 import { AnswerProofRef } from "../embedding/answer-proof.ts";
 import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { ActingPerson } from "../embedding/person.ts";
+import { otherAnswerer, withOtherAnswerer } from "./answerer.ts";
 import * as Cause from "effect/Cause";
 import {
   type ThreadId,
@@ -487,12 +488,16 @@ export const makeServerApprovals = ({
           return yield* new RequestNotFound({ threadId, requestId });
         }
         yield* noteAnswer(threadId, requestId, given);
-        yield* session.respond(requestId, answer).pipe(
-          Effect.mapError(
-            (error) => new InvalidState({ message: error.message, threadId, status: rt.status }),
-          ),
-          Effect.tapError(() => unnoteAnswer(threadId, requestId)),
-        );
+        const thread = yield* store.getThread(threadId).pipe(Effect.option);
+        const other = otherAnswerer(yield* ActingPerson, Option.getOrUndefined(thread)?.startedBy);
+        yield* session
+          .respond(requestId, answer === given ? withOtherAnswerer(answer, other) : answer)
+          .pipe(
+            Effect.mapError(
+              (error) => new InvalidState({ message: error.message, threadId, status: rt.status }),
+            ),
+            Effect.tapError(() => unnoteAnswer(threadId, requestId)),
+          );
         hooked.asked.delete(hookedKey(threadId, requestId));
         if (yield* store.removeRequest(threadId, requestId)) {
           yield* hub.publish({ type: "thread.requestResolved", threadId, requestId });
