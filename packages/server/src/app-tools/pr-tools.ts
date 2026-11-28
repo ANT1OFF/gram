@@ -12,6 +12,7 @@ import {
   type Thread,
   ThreadId,
 } from "@gram/contracts";
+import { ServerConfig } from "../config.ts";
 import {
   gh,
   gitFailMsg,
@@ -153,6 +154,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const mergeWhenReady = Option.getOrUndefined(yield* Effect.serviceOption(MergeWhenReady));
     const freezes = yield* MergeFreezes;
+    const mergeUnavailable = Option.getOrUndefined(
+      yield* Effect.serviceOption(ServerConfig),
+    )?.mergeUnavailable;
+    const refuseWhereMergingIsOff = (tool: string, enabled: boolean) =>
+      mergeUnavailable === undefined || !enabled
+        ? Effect.void
+        : Effect.fail(
+            new AppToolError({
+              tool,
+              message: `Merging isn't available here (${mergeUnavailable}). Leave the pull request open and say it is ready: a person merges it.`,
+            }),
+          );
     const refuseWhileFrozen = (
       tool: string,
       thread: Thread,
@@ -492,6 +505,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
       resolve: (caller, { enabled = true, method = "squash", number, threadId = caller }) =>
         Effect.gen(function* () {
           const tool = "set_auto_merge";
+          yield* refuseWhereMergingIsOff(tool, enabled);
           const thread = yield* store
             .getThread(ThreadId.make(threadId))
             .pipe(Effect.mapError(failed(tool)));
@@ -798,6 +812,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
       }),
       resolve: (caller, rawInput) =>
         Effect.gen(function* () {
+          yield* refuseWhereMergingIsOff(MERGE, rawInput.enabled !== false);
           const clearHold =
             rawInput.hold === null ||
             (typeof rawInput.hold === "string" && rawInput.hold.trim() === "");
@@ -1289,7 +1304,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: LOCAL_CHECK,
         class: "outward",
         description:
-          "Under the solo merge review policy, have Gram run its own full check of your bound PR now: GitHub's head merged onto its base's current tip, in a clean worktree on this machine. It runs the PR's code outside your sandbox, so the user approves the call, except on your own PR (open, not a fork, opened by gh's account) at autonomy `full`. A pass recorded for that exact head, base and check is reused, and merge_when_ready accepts it in place of CI; a failure is run again unless `rerun: false`, which only reports it. You are told how it ends. A push, a moved base or a changed command, setup or timeout needs a new check. With no configured command the local gate is OFF; CI and GitHub rules apply. Self-reported checks never count. Unverified ownership at full refuses with repair steps, never a card.",
+          "Under the solo merge review policy, have Gram run its own full check of your bound PR now: GitHub's head merged onto its base's current tip, in a clean worktree on this machine. It runs the PR's code outside your sandbox, so the user approves the call, except on your own PR, its head checked out in your worktree here, at autonomy `full`. A pass recorded for that exact head, base and check is reused, and merge_when_ready accepts it in place of CI; a failure is run again unless `rerun: false`, which only reports it. You are told how it ends. A push, a moved base or a changed command, setup or timeout needs a new check. With no configured command, or on a provisioned machine, the local gate is OFF; CI and GitHub rules apply. Self-reported checks never count. Unverified ownership at full refuses with repair steps, never a card.",
       },
       input: Schema.Struct({
         rerun: Schema.optionalKey(Schema.Boolean),

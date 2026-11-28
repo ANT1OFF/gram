@@ -1198,8 +1198,8 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           yield* settle;
           expect(session.sent).toHaveLength(1);
           yield* b.session.callTool("report", {
-            state: "progress",
-            summary: "Tracked implementation ready.",
+            state: "blocked",
+            summary: "Waiting on the Runner's edit to tracked.txt.",
           });
           yield* TestClock.adjust("60 seconds");
           yield* waitSent(session.options.threadId, 2);

@@ -110,9 +110,13 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * by their listed input schema (`listedInputSchema`), as sessions get them: without Effect's
  * non-finite number strings, safe-integer bounds and default `additionalProperties`. Measured
  * then at 65,134, 41,438 and 22,191.
+ * The orchestrator's raised by 200 on 2026-11-28 for `list_workers`' `reports`, which gives a
+ * worker's reports whole where a digest quotes only an excerpt and the newest five: before it, a
+ * report past the excerpt couldn't be read back. Measured then at 65,324; it is the price of
+ * digests that quote less.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 65_150,
+  orchestrator: 65_350,
   worker: 41_450,
   plain: 22_200,
 };

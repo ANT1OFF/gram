@@ -1,6 +1,7 @@
-import type { PrStatus, ServerEvent, ThreadId } from "@gram/contracts";
+import type { DigestWakeAlso, PrStatus, ServerEvent, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import {
   makeWorld,
@@ -16,6 +17,28 @@ export const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Serve
   Effect.gen(function* () {
     const world = yield* makeWorld;
     return yield* withServer(world, body(world));
+  });
+
+/**
+ * Has the workspace's digests wake the orchestrator at once for `also` too, as a charter may: for a
+ * test about when a digest goes, not about which events wait.
+ */
+export const wakeAlsoOn = (workspaceId: WorkspaceId, also: ReadonlyArray<DigestWakeAlso>) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.updateWorkspace(workspaceId, (current) => ({
+      ...current,
+      charter: { ...current.charter, digestWakeAlso: also },
+    }));
+  });
+
+/** `wakeAlsoOn` for the workspace of the orchestrator `session` belongs to: every kind. */
+export const wakeOnEverything = (session: FakeSession) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const thread = yield* store.getThread(session.options.threadId);
+    if (thread.workspaceId !== undefined)
+      yield* wakeAlsoOn(thread.workspaceId, ["progress", "pullRequests", "checks"]);
   });
 
 export const texts = (session: FakeSession) => session.sent.map((input) => input.text);

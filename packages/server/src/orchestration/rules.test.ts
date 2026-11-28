@@ -1223,6 +1223,7 @@ describe("digestDiff", () => {
       changes: [],
       notes: [],
       worthWaking: false,
+      later: false,
       nextSnapshot: {},
     });
   });
@@ -1292,7 +1293,7 @@ describe("digestDiff", () => {
       digestDiff({
         snapshot: acknowledged(ledgerWorker(), other),
         ledger: ledgerOf(ledgerWorker(), other),
-        reports: [report(W2)],
+        reports: [{ ...report(W2), state: "done" }],
         paused,
       }).worthWaking,
     ).toBe(true);
@@ -1469,19 +1470,21 @@ describe("digestDiff", () => {
     expect(waiting.worthWaking).toBe(false);
   });
 
+  // Going back to work after an answer or a finish is the orchestrator's own doing, or the user's:
+  // it rides along on the next digest (`later`) rather than waking it.
   it.each<readonly [WorkerState, WorkerState, boolean]>([
     ["briefed", "working", false],
     ["working", "briefed", false],
     ["working", "done", true],
     ["working", "needsUser", true],
-    ["needsUser", "working", true],
+    ["needsUser", "working", false],
     ["working", "blocked", true],
     ["working", "error", true],
-    ["done", "working", true],
+    ["done", "working", false],
     ["inReview", "merged", true],
     ["working", "delivered", true],
     ["done", "delivered", true],
-    ["delivered", "working", true],
+    ["delivered", "working", false],
   ])("%s → %s is worth waking: %s", (from, to, worth) => {
     const diff = digestDiff({
       snapshot: acknowledged(ledgerWorker({ state: from })),
@@ -1499,7 +1502,7 @@ describe("digestDiff", () => {
     const diff = digestDiff({
       snapshot: acknowledged(steady),
       ledger: ledgerOf(steady),
-      reports: [report(W1)],
+      reports: [{ ...report(W1), state: "done" }],
     });
     expect(diff.changes).toEqual([]);
     expect(diff.worthWaking).toBe(true);
@@ -1616,7 +1619,7 @@ describe("digestDiff", () => {
         reports: [],
         ...(state === "archived" ? {} : { archivedRemovals: [W1] }),
       });
-      expect(diff).toEqual({ changes: [], notes: [], worthWaking: false, nextSnapshot: {} });
+      expect(diff).toEqual({ ...digest([], []), worthWaking: false });
     }
   });
 
@@ -1727,6 +1730,7 @@ describe("digestDiff", () => {
       changes: [],
       notes: [],
       worthWaking: false,
+      later: false,
       nextSnapshot: first.nextSnapshot,
     });
     expect(JSON.parse(JSON.stringify(first.nextSnapshot))).toEqual(first.nextSnapshot);
@@ -3499,7 +3503,7 @@ describe("actionable historical digests", () => {
       state: "inReview" as const,
       pr: { ...after.pr, state: "open" as const },
     };
-    expect(digest([review], [after]).worthWaking).toBe(true);
+    expect(digest([review], [after])).toMatchObject({ worthWaking: false, later: true });
     // Closure of a live merge dependency is still material even if the worker's
     // derived state does not change.
     const dependent = {
@@ -3536,8 +3540,9 @@ describe("actionable historical digests", () => {
       pr: { repo: "example/app", number: 2, state: "open", checks: "pending", mergeState: "CLEAN" },
     });
     const red = { ...base, pr: { ...base.pr!, checks: "failing" } };
+    // Failing checks are the worker's to fix, and its own monitor wakes it: they ride along.
     const failed = digest([base], [red]);
-    expect(failed.worthWaking).toBe(true);
+    expect(failed).toMatchObject({ worthWaking: false, later: true });
     expect(failed.changes[0]!.note).toContain("this worker must inspect and fix");
     expect(digest([red], [red]).worthWaking).toBe(false);
     const settled = {
@@ -3567,7 +3572,8 @@ describe("actionable historical digests", () => {
       ...base,
       pr: { ...base.pr!, checks: "passing", botOnHead: "reviewing" as const },
     };
-    expect(digest([base], [reviewing]).changes[0]!.note).toContain("review in flight");
+    // A review in flight waits on nobody the orchestrator can move: no row, no wake.
+    expect(digest([base], [reviewing])).toMatchObject({ changes: [], worthWaking: false });
   });
 });
 
