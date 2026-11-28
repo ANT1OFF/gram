@@ -1,6 +1,8 @@
 import { NOT_READABLE, readableByOf, readerMay } from "./readable-by.ts";
 import {
   type AnswerQuestionResult,
+  DESKTOP_ASK_REFUSAL,
+  isDesktopAskId,
   type AnswerWorkerQuestionInput,
   type MemoryQuestion,
   InvalidState,
@@ -38,7 +40,6 @@ import {
   parseOrchestratorQuestionAskId,
 } from "./orchestrator-question-asks.ts";
 import { parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
-import { DESKTOP_ASK_REFUSAL, isDesktopAskId } from "@gram/contracts";
 import {
   ANSWER_OVER_HTTP,
   ASK_ANSWER_MAX_BYTES,
