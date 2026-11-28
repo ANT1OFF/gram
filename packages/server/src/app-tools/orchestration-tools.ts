@@ -64,7 +64,7 @@ const toolError =
 const missingTarget = (threadId: string) =>
   new AppToolError({
     tool: "send_message",
-    message: `This thread does not exist: ${threadId}. Use list_threads or list_workers to obtain the full threadId; shortened IDs are not routed.`,
+    message: `This thread does not exist: ${threadId}. Use list_threads (an orchestrator: list_workers too) to obtain the full threadId; shortened IDs are not routed.`,
   });
 
 /** Where a user message came from, when another thread sent it. */
@@ -175,7 +175,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             new AppToolError({
               tool: "message_orchestrator",
               message:
-                "This worker has no current bound orchestrator. Use list_threads/list_workers to inspect ownership.",
+                "This worker has no current bound orchestrator. Use list_threads to inspect ownership.",
             }),
           )
         : orchestration.resolveWorkerParent(caller);
@@ -470,7 +470,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "send_message",
         class: "crossThread",
         description:
-          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads or list_workers; shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
+          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads (an orchestrator\'s list_workers too); shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
       },
       input: inputAliases(
         Schema.Struct({
