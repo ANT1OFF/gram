@@ -81,6 +81,55 @@ describe("decision hook: a request asked again under its id", () => {
     }),
   );
 
+  it.live("a hook that wants another approver after an allow asks again, and refuses nothing", () =>
+    Effect.gen(function* () {
+      let confirmations = 0;
+      const hook = yield* endpoint<DecisionRequest>((body) => {
+        if (body.approval === undefined) return { json: { decision: "ask" } };
+        confirmations++;
+        return {
+          json:
+            confirmations === 1
+              ? { decision: "ask", title: "A maintainer signs off" }
+              : { decision: "allow" },
+        };
+      });
+      yield* Effect.gen(function* () {
+        yield* setHosted(true);
+        const store = yield* ThreadStore;
+        const runtimes = yield* ThreadRuntimes;
+        const thread = yield* startThread("look /approve{echo hi}");
+        yield* eventually(
+          "the first card",
+          store.listRequests(thread.id).pipe(Effect.map((requests) => requests.length === 1)),
+        );
+        const session = yield* sessionOf(thread.id);
+        yield* session.emit(approval("gh pr merge 12"));
+        const cardOf = store
+          .listRequests(thread.id)
+          .pipe(Effect.map((requests) => requests.find((request) => request.id === "again")));
+        const first = yield* eventually("the merge's card", cardOf);
+        const allow = { kind: "approval", decision: "allow", scope: "once" } as const;
+        yield* runtimes.respond(thread.id, "again" as RequestId, allow, first.shown);
+        const second = yield* eventually(
+          "the card asked again",
+          cardOf.pipe(
+            Effect.map((card) => card !== undefined && card.shown !== first.shown && card),
+          ),
+        );
+        expect(session.responses.filter((response) => response.requestId === "again")).toEqual([]);
+        yield* runtimes.respond(thread.id, "again" as RequestId, allow, second.shown);
+        yield* eventually(
+          "the allow reaching the agent",
+          Effect.sync(() => session.responses.some((response) => response.requestId === "again")),
+        );
+        expect(
+          session.responses.find((response) => response.requestId === "again")?.answer,
+        ).toMatchObject({ decision: "allow" });
+      }).pipe(Effect.provide(serverLayer(hook.url)));
+    }),
+  );
+
   it.live("a person's allow for the first card is never given to the second", () =>
     Effect.gen(function* () {
       const asked: Array<DecisionRequest> = [];

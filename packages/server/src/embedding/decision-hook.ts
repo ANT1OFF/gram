@@ -53,6 +53,16 @@ export interface DecisionHookShape {
   decide(question: DecisionQuestion): Effect.Effect<Decided>;
 }
 
+/**
+ * How many cards one action raises at most: the hook asks again when someone it doesn't name
+ * answered, so an answer from anyone else neither lets the action through nor ends it.
+ */
+export const CARDS_PER_ACTION = 5;
+
+/** Why an action is refused once its cards are spent with no answer the hook takes. */
+export const ASKED_TOO_OFTEN =
+  "It was answered too many times by people who may not approve it, so it was not done.";
+
 /** What the endpoint being unreachable, slow or unreadable is said as. */
 export const DECISION_UNAVAILABLE =
   "Gram couldn't reach the host's decision service; nothing was done, and no policy decided it.";
