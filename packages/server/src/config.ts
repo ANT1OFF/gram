@@ -174,6 +174,12 @@ export interface ServerConfigShape {
    */
   readonly eventSinkMessages?: boolean;
   /**
+   * The sink's receiver tells the people an ask waits on of it itself, as a notification of its
+   * own (`GRAM_ASKS_NOTIFY_PEOPLE=1`): an orchestrator's `notify_user` that only repeats a worker's
+   * open card is dropped (`embedding/ask-notices.ts`). Nothing without `eventSink`.
+   */
+  readonly asksNotifyPeople?: boolean;
+  /**
    * Where the deployment keeps its secrets (`fs/secret-paths.ts`): files and folders no preview or
    * file read opens, whatever a thread's messages say. Absent, none beyond `isCredentialPath`.
    */
@@ -285,6 +291,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       ...(githubRoute === undefined ? {} : { githubRoute }),
       ...(eventSink === undefined ? {} : { eventSink }),
       ...(env["GRAM_EVENT_SINK_MESSAGES"] === "1" ? { eventSinkMessages: true } : {}),
+      ...(env["GRAM_ASKS_NOTIFY_PEOPLE"] === "1" ? { asksNotifyPeople: true } : {}),
       ...(secretPaths.length === 0 ? {} : { secretPaths }),
     };
   };

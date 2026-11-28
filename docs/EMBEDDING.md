@@ -891,6 +891,32 @@ The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for t
 
 `resolve_wait` with `ending: "deleted"` takes an item off every list: it is resolved as withdrawn if it was open, so its chip reads withdrawn, and kept only as the record of what it was, with `deletedAt` and a `deleted` entry in its `history`. `thread.listWaits`, the tray, the counts and the digest leave it out; `list_waits` with `state: "deleted"` reads it. Nothing is removed from `wait_items`.
 
+### Waiting on you as asks
+
+With the event sink on ([DOCKER.md](DOCKER.md#event-sink)), each open item of Waiting on you is
+an ask, as cards and questions are, so a receiver can list it with them. Only what the item says
+goes: never the thread's messages.
+
+- `ask.opened` `{id, kind: "wait", wait, shown, title, body?, copy?, link?, assignees?}`. `id` is
+  `wt:<threadId>:<itemId>`, the same for as long as the item lives. `wait` is what the person is
+  to do: `decision`, `review`, `action` or `draft`. `shown` is the item's card key, `r<revision>`:
+  an edit in place opens the ask again under the same `id` with the new key and what the item says
+  now. `copy` is the exact text the item's Copy copies, where it has one (a draft's message);
+  `link` the http(s) link it opens. `assignees` is `[{kind: "person", id}]`, the person it waits
+  on, where the server knew one (see [A person's own Waiting on you](#a-persons-own-waiting-on-you)).
+- `ask.resolved` `{id, how, ending, answeredBy?, proof?}` once the item no longer waits, however
+  that came about: the user's Done or Dismiss, the agent's `resolve_wait`, the helper's, its
+  orchestrator's, a deletion, or its thread removed. `ending` is how it ended (`done`, `dismissed`,
+  `withdrawn`), and `how` is the same, except `answered` for a person's Done given through
+  `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does. An
+  item reopened after it ended is not opened again.
+- `sink.started`'s `openAsks` lists every item still open, with its `shown`, followed by its
+  `ask.opened`: a restart keeps items, unlike cards.
+- `POST /asks/answer` with `{threadId, requestId: "wt:…", shown, answer: {kind: "wait", ending:
+  "done"}}` marks the item done as the signed-in person's own Done, as the tray's would. `shown`
+  is required, and an item revised since is refused (409), as is one no longer open. A Done to any
+  other ask is refused (400).
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.

@@ -60,6 +60,12 @@ import {
 } from "./orchestrator-question-asks.ts";
 import { OrchestrationMemory } from "../orchestration/memory.ts";
 import { type OpenAsk, openAsksOf } from "./open-asks.ts";
+import {
+  makeWaitAsks,
+  type SinkWaits,
+  storeWaits,
+  type WaitAskRecord,
+} from "./wait-ask-tracker.ts";
 
 /** An event as server code records it: the sink adds when, and the outbox its number. */
 export type SinkRecord = Omit<SinkEventInput, "at" | "type"> & { readonly type: SinkEventType };
@@ -164,6 +170,8 @@ export interface EventSinkOptions {
   readonly orchestrators?: (
     workspaceId?: WorkspaceId,
   ) => Effect.Effect<ReadonlyArray<SinkOrchestrator>>;
+  /** Threads' Waiting on you, for the `wt:` asks of open items (`wait-asks.ts`); absent, none. */
+  readonly waits?: SinkWaits;
   /** The server's events to record; absent in a test that records by hand. */
   readonly events?: Stream.Stream<ServerEvent | OwnEvent>;
   /**
@@ -474,6 +482,16 @@ export const makeEventSink = (
         ),
       );
 
+    const waitAsks = makeWaitAsks(options.waits, (askId) => {
+      const answer = answerNotes.get(askId);
+      answerNotes.delete(askId);
+      return answer;
+    });
+    const scopedAsk = (event: WaitAskRecord): SinkRecord => ({
+      ...event,
+      ...scoped(event.threadId),
+    });
+
     const opening = Effect.gen(function* () {
       openQuestions.clear();
       openOrchestratorAsks.clear();
@@ -481,6 +499,7 @@ export const makeEventSink = (
       pausedThreads.clear();
       const asks = (yield* questionEvents()).filter((event) => event.type !== "thread.upsert");
       const first = yield* started;
+      const waits = yield* waitAsks.opening;
       return [
         {
           ...first,
@@ -489,10 +508,12 @@ export const makeEventSink = (
             openAsks: [
               ...first.data.openAsks,
               ...[...openQuestions.keys(), ...openOrchestratorAsks.keys()].map((id) => ({ id })),
+              ...waits.listed,
             ],
           },
         },
         ...asks,
+        ...waits.events.map(scopedAsk),
       ];
     });
 
@@ -581,6 +602,7 @@ export const makeEventSink = (
           ];
         }
         case "thread.removed": {
+          const withdrawn = waitAsks.removed(event.threadId).map(scopedAsk);
           const where = scoped(event.threadId);
           workspaces.delete(event.threadId);
           models.delete(event.threadId);
@@ -589,7 +611,7 @@ export const makeEventSink = (
               outbox.setCreator(event.threadId, undefined);
             } catch (_leftInTheFileItNamesAThreadThat) {}
           }
-          return [{ type: "thread.removed", ...where, data: { id: event.threadId } }];
+          return [...withdrawn, { type: "thread.removed", ...where, data: { id: event.threadId } }];
         }
         case "thread.status":
           return [
@@ -745,6 +767,9 @@ export const makeEventSink = (
             if (!(yield* isOn)) return;
             if (isOwnEvent(event)) return yield* recordMessages(event);
             yield* write(eventsOf(event));
+            if (event.type === "thread.waits") {
+              yield* write((yield* waitAsks.changed(event.threadId, event.waits)).map(scopedAsk));
+            }
             if (event.type === "memory.changed") {
               yield* write(yield* orchestratorEvents(event.workspaceId));
             }
@@ -958,6 +983,7 @@ const recorded = (event: ServerEvent): boolean =>
   event.type === "thread.request" ||
   event.type === "thread.requestResolved" ||
   event.type === "thread.usage" ||
+  event.type === "thread.waits" ||
   event.type === "orchestration.changed" ||
   event.type === "memory.changed";
 
@@ -1004,6 +1030,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           on: store.getSettings.pipe(Effect.map(embeddingOn)),
           threads: store.listThreads,
           openAsks: openAsksOf(store),
+          waits: storeWaits(store),
           workerQuestions: (workspaceId) =>
             Effect.gen(function* () {
               const ids =
