@@ -791,7 +791,7 @@ describe("serializeDigest", () => {
     // A note can't break the row: quotes and newlines are defused.
     expect(text).toContain(`2026-10-01T14:30Z "bump 'codex' now"`);
     expect(text).toMatch(/ANT1OFF\/gram#645 merges or gets a new push, else 2026-10-08T14:30Z/);
-    expect(text).toMatch(/PR ANT1OFF\/gram#656 \(merge DIRTY\) ← ANT1OFF\/gram#645 \(round 12/);
+    expect(text).toMatch(/PR ANT1OFF\/gram#656 \(conflicts with its base\) ← \S+#645 \(round 12/);
     expect(text).toMatch(/dependency drags on .*45 min.*round 12.*stacking #656 on feat\/base/);
     expect(prWakeWhen(onPr.onPr, ["closed"])).toBe("#645 is closed");
   });
