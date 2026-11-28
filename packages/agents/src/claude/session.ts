@@ -109,6 +109,7 @@ import { addTokens } from "./usage.ts";
 import { toAgentModel, userModelSwitch } from "./models.ts";
 import { outwardBashKind, resolveRequest, toPendingRequest } from "./permissions.ts";
 import {
+  ELICITATION_CANCELLED,
   ELICITATION_DECLINED,
   elicitationCard,
   elicitationGranted,
@@ -867,8 +868,8 @@ export const makeClaudeHost = (
       const granted = new Set<string>();
       const onElicitation: OnElicitation = (prompt, { signal, requestId }) =>
         new Promise<ElicitationResult>((resolve) => {
-          if (signal.aborted || closed || o.dreamFilesOnly === true)
-            return resolve(ELICITATION_DECLINED);
+          if (signal.aborted || closed) return resolve(ELICITATION_CANCELLED);
+          if (o.dreamFilesOnly === true) return resolve(ELICITATION_DECLINED);
           const promptGated = level === "all" || browserAsks;
           if (!promptGated && granted.has(elicitationKey(prompt)))
             return resolve(elicitationGranted(prompt));
@@ -888,7 +889,7 @@ export const makeClaudeHost = (
             emit({ type: "requestResolved", requestId: request.id });
             resolve(result);
           };
-          const onAbort = () => settle({ action: "cancel" }, false);
+          const onAbort = () => settle(ELICITATION_CANCELLED, false);
           signal.addEventListener("abort", onAbort, { once: true });
           prompts.set(request.id, { prompt, settle });
           emit({ type: "request", request });
@@ -1046,7 +1047,7 @@ export const makeClaudeHost = (
             for (const p of pending.values()) {
               p.settle(CLOSED);
             }
-            for (const p of prompts.values()) p.settle(ELICITATION_DECLINED, false);
+            for (const p of prompts.values()) p.settle(ELICITATION_CANCELLED, false);
             input.end();
             yield* stopCli(query);
             query.close();
