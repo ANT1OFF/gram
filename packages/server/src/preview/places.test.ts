@@ -188,7 +188,7 @@ describe("placedPath", () => {
       expect(yield* refusal(placedPath(remote, join(mock, ".env")))).toMatch(/credentials/);
       expect(yield* refusal(placedPath(local, join(mock, ".env")))).toMatch(/credentials/);
       // Nothing was brought for any of them.
-      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
@@ -304,7 +304,7 @@ describe("placedPath", () => {
           copyFromMachine(lying(26 * 2 ** 20, big), join(mock, "notes.md"), [mock], "file", place),
         ),
       ).toMatch(/is over the 25 MB/);
-      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
@@ -317,7 +317,7 @@ describe("placedPath", () => {
       expect(
         yield* refusal(copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", place)),
       ).toMatch(/no room/);
-      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
       const roomy = { ...place, quota: { maxBytes: 2 ** 20, maxFiles: 10 } };
       yield* copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", roomy);
       // The copy being replaced isn't counted against itself.
@@ -361,7 +361,7 @@ describe("placedPath", () => {
       expect(yield* refusal(placedPath(guarded, join(vault, "token.txt")))).toMatch(/credentials/);
       // Its folder, brought whole, is refused whole: no part of it is kept.
       expect(yield* refusal(placedPath(guarded, join(mock, "v1.html")))).toMatch(/credentials/);
-      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 

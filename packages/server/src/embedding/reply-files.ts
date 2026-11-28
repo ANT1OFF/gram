@@ -104,18 +104,21 @@ const readContainedHere = (
 
 /**
  * `path` read on another machine, contained in `roots` there (`file-parts-contained`), in parts,
- * whole and unchanged while it was read, or refused with why.
+ * each handed to `sink` as it arrives, never more than one part in memory: whole and unchanged
+ * while it was read, held to the bytes received and to `maxBytes`, or refused with why. Answers
+ * where the file is there and how many bytes it came to.
  */
-export const readInCheckoutThere = (
+export const streamFromMachine = <E>(
   reads: HostFileReads,
   machine: string,
   path: string,
   roots: string | ReadonlyArray<string>,
   maxBytes: number,
-  overLimit: string = tooLarge(),
-  visibleOnly = false,
-): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
+  sink: (bytes: Buffer) => Effect.Effect<void, E>,
+  options: { readonly overLimit?: string; readonly visibleOnly?: boolean } = {},
+): Effect.Effect<{ readonly path: string; readonly size: number }, string | E> =>
   Effect.gen(function* () {
+    const overLimit = options.overLimit ?? tooLarge();
     const part = reads.partsContained === true ? reads.part : undefined;
     if (part === undefined)
       return yield* Effect.fail(
@@ -130,7 +133,7 @@ export const readInCheckoutThere = (
         outside,
         offset,
         HOST_FILE_PART_BYTES,
-        visibleOnly,
+        options.visibleOnly === true,
       ).pipe(
         Effect.mapError((error) =>
           error._tag === "NotFound"
@@ -146,9 +149,10 @@ export const readInCheckoutThere = (
       return yield* Effect.fail(overLimit);
     const changed = `${path} changed while it was read; send it again.`;
     if (first.data.length > base64Length(first.size)) return yield* Effect.fail(changed);
-    const chunks = [Buffer.from(first.data, "base64")];
-    let got = chunks[0]!.length;
+    const opening = Buffer.from(first.data, "base64");
+    let got = opening.length;
     if (got > first.size) return yield* Effect.fail(changed);
+    yield* sink(opening);
     while (got < first.size) {
       const next = yield* read(got);
       if (next.data.length > base64Length(first.size - got)) return yield* Effect.fail(changed);
@@ -157,9 +161,31 @@ export const readInCheckoutThere = (
         return yield* Effect.fail(changed);
       got += bytes.length;
       if (got > first.size) return yield* Effect.fail(changed);
-      chunks.push(bytes);
+      yield* sink(bytes);
     }
-    return { path: first.path, bytes: Buffer.concat(chunks) };
+    return { path: first.path, size: got };
+  });
+
+/** `streamFromMachine` gathered into one buffer: for a reply's files, which are sent whole. */
+export const readInCheckoutThere = (
+  reads: HostFileReads,
+  machine: string,
+  path: string,
+  roots: string | ReadonlyArray<string>,
+  maxBytes: number,
+  overLimit: string = tooLarge(),
+): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
+  Effect.suspend(() => {
+    const chunks: Array<Buffer> = [];
+    return streamFromMachine(
+      reads,
+      machine,
+      path,
+      roots,
+      maxBytes,
+      (bytes) => Effect.sync(() => void chunks.push(bytes)),
+      { overLimit },
+    ).pipe(Effect.map(({ path: there }) => ({ path: there, bytes: Buffer.concat(chunks) })));
   });
 
 /**

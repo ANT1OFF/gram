@@ -61,7 +61,8 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { placedQuestion, threadPlacesHere } from "../preview/places.ts";
+import { questionPlacing, threadPlacesHere } from "../preview/places.ts";
+import { savedQuestionNames } from "../preview/saved-questions.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
@@ -130,7 +131,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     };
     const workerSandbox = yield* makeWorkerSandbox(planning);
     yield* orchestration.setWorkerAdmission(workerSandbox.admission);
-    const askPlaced = placedQuestion(store, yield* threadPlacesHere);
+    const askPlaced = yield* questionPlacing(
+      store,
+      yield* threadPlacesHere,
+      savedQuestionNames(orchestration),
+    );
     const sandboxPlans = new WeakMap<
       object,
       {

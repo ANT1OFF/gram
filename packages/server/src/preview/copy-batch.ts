@@ -3,7 +3,7 @@ import { realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { withFolderLock } from "../shared/folder-lock.ts";
 import { MockRefused } from "./mocks.ts";
 
@@ -134,39 +134,31 @@ const unchanged = async (batch: CopyBatch) => {
   }
 };
 
+/** The marker a batch carries until a saved question claims it (`claimBatch`); reserved, hidden. */
+export const UNCLAIMED = `${SHARED_RESERVED_PREFIX}unclaimed`;
+
 /**
- * Writes `files` into `batch`'s stage under `parts`, making the stage first: run holding the root's
- * folder lock, as `copyFromMachine` does. The folder it is in is checked again before each write. A
- * copy already staged there by this request is kept as it is.
+ * Makes `batch`'s stage the first time, holding the root's folder lock as `copyFromMachine` does,
+ * with the `UNCLAIMED` marker in it; afterwards checks that the folder it is in is still the one
+ * checked then. Call it before each write into the stage.
  */
-export const writeIntoBatch = async (
-  batch: CopyBatch,
-  parts: ReadonlyArray<string>,
-  files: ReadonlyArray<{ readonly path: string; readonly bytes: Buffer }>,
-): Promise<void> => {
+export const readyStage = async (batch: CopyBatch): Promise<void> => {
   if (batch.started === undefined) {
     const folder = await plainFoldersDown(batch.root, [batch.folder]);
     await reclaimStages(folder.path);
     await mkdir(batch.stage, { mode: 0o700 });
+    await writeFile(join(batch.stage, UNCLAIMED), "", { flag: "wx", mode: 0o600 });
     batch.started = { real: folder.real, identity: folder.identity };
   }
   await unchanged(batch);
-  const target = join(batch.stage, ...parts);
-  if (
-    await lstat(target).then(
-      () => true,
-      () => false,
-    )
-  )
-    return;
-  for (const file of files) {
-    const at = file.path === "" ? target : join(target, ...file.path.split("/"));
-    await mkdir(dirname(at), { recursive: true, mode: 0o700 });
-    await unchanged(batch);
-    await writeFile(at, file.bytes, { flag: "wx", mode: 0o600 });
-  }
-  if (files.length === 0) await mkdir(target, { recursive: true, mode: 0o700 });
 };
+
+/** Whether `parts` is already staged in `batch`, by this request naming the same source twice. */
+export const stagedAlready = (batch: CopyBatch, parts: ReadonlyArray<string>): Promise<boolean> =>
+  lstat(join(batch.stage, ...parts)).then(
+    () => true,
+    () => false,
+  );
 
 /**
  * Publishes `batch` with one rename of its stage, holding the root's lock, while the folder it is
@@ -206,3 +198,47 @@ export const discardBatch = (batch: CopyBatch): Effect.Effect<void> =>
           }).catch(() => undefined),
         ),
   );
+
+/** Takes the `UNCLAIMED` marker off `batch` once a saved question names it. Never fails. */
+export const claimBatch = (batch: CopyBatch): Effect.Effect<void> =>
+  Effect.suspend(() =>
+    batch.started === undefined
+      ? Effect.void
+      : Effect.promise(() =>
+          rm(join(batch.final, UNCLAIMED), { force: true }).catch(() => undefined),
+        ),
+  );
+
+/**
+ * Settles every published batch in `folder` that still carries the `UNCLAIMED` marker, as the
+ * server starts: one a saved question names (`named`) is claimed, and one none does, a request
+ * that stopped between publishing and saving, is removed. A batch without the marker is a saved
+ * question's and is never touched.
+ */
+export const settleUnclaimed = (
+  folder: string,
+  named: (published: string) => Effect.Effect<boolean>,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const entries = yield* Effect.promise(() =>
+      readdir(folder, { withFileTypes: true }).catch(() => []),
+    );
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const published = join(folder, entry.name);
+      const marked = yield* Effect.promise(() =>
+        lstat(join(published, UNCLAIMED)).then(
+          () => true,
+          () => false,
+        ),
+      );
+      if (!marked) continue;
+      const claimed = yield* named(published);
+      yield* Effect.promise(() =>
+        (claimed
+          ? rm(join(published, UNCLAIMED), { force: true })
+          : rm(published, { recursive: true, force: true })
+        ).catch(() => undefined),
+      );
+    }
+  });

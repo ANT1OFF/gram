@@ -10,6 +10,8 @@ import {
   type QuestionChoice,
   type Thread,
   type ThreadId,
+  isSharedWorkspaceId,
+  WorkspaceId,
 } from "@gram/contracts";
 import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
@@ -24,11 +26,13 @@ import { ServerConfig } from "../config.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { copyFromMachine, type PlacedMachine, SHARED_QUOTA } from "./brought.ts";
 import {
+  claimBatch,
   commitBatch,
   type CopyBatch,
   discardBatch,
   newCopyBatch,
   reclaimStages,
+  settleUnclaimed,
   stagedIn,
 } from "./copy-batch.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
@@ -232,44 +236,60 @@ const hasVisuals = (option: QuestionChoice): boolean =>
 
 /**
  * One request's copies, all or nothing: `stage` places what the request names, its copies staged
- * in one batch; the batch is published with one rename and each published path checked again
- * where it now is; and only then is `record` run, such as a question written down. When any step
- * fails, is interrupted, or `kept` says the result wasn't accepted, everything the batch staged or
- * published is removed: nothing an earlier card opens is ever replaced.
+ * in one batch, while the request may still be cancelled; a cancellation or failure there removes
+ * the stage. Then, without interruption, so a cancelled call waits for it: the batch is published
+ * with one rename, each published path checked again where it now is, and `record` run, such as a
+ * question written down. Once `record` succeeds and `kept` accepts it, the batch is the saved
+ * question's (`claimBatch`) and nothing removes it. When `record` fails or isn't accepted, the
+ * batch is removed only if no saved question names it (`named`), since one may have been saved
+ * before the failure. Nothing an earlier card opens is ever replaced.
  */
 export const inCopyBatch = <A, E, B, F>(
   places: ThreadPlaces,
   stage: (batch: CopyBatch | undefined) => Effect.Effect<A, E>,
   record: (staged: A, batch: CopyBatch | undefined) => Effect.Effect<B, F>,
   kept: (recorded: B) => boolean = () => true,
+  named: (published: string) => Effect.Effect<boolean> = () => Effect.succeed(false),
 ): Effect.Effect<B, E | F | MockRefused> =>
   Effect.suspend(() => {
     const batch =
       places.shared === undefined ? undefined : newCopyBatch(places.shared.here, BROUGHT_FOLDER);
-    const drop = batch === undefined ? Effect.void : discardBatch(batch);
-    return Effect.gen(function* () {
-      const staged = yield* stage(batch);
-      if (batch !== undefined) {
+    if (batch === undefined) {
+      return Effect.flatMap(stage(undefined), (staged) => record(staged, undefined));
+    }
+    const settle = Effect.flatMap(named(batch.final), (saved) =>
+      saved ? claimBatch(batch) : discardBatch(batch),
+    );
+    const publish = (staged: A) =>
+      Effect.gen(function* () {
         yield* commitBatch(batch);
         for (const placed of batch.placed) {
-          yield* confinedPath(placed.path, [batch.root], placed.want, places.secrets);
+          yield* confinedPath(placed.path, [batch.root], placed.want, places.secrets).pipe(
+            Effect.onError(() => discardBatch(batch)),
+          );
         }
-      }
-      const recorded = yield* record(staged, batch);
-      if (!kept(recorded)) yield* drop;
-      return recorded;
-    }).pipe(Effect.onError(() => drop));
+        const recorded = yield* record(staged, batch).pipe(Effect.onError(() => settle));
+        yield* kept(recorded) ? claimBatch(batch) : settle;
+        return recorded;
+      }).pipe(Effect.uninterruptible);
+    return stage(batch).pipe(
+      Effect.onError(() => discardBatch(batch)),
+      Effect.flatMap(publish),
+    );
   });
 
 /**
  * `ask_user`'s and `ask_question`'s visuals and references placed for the thread that asks
  * (`confineQuestionVisuals` over `placedPath`), then the question recorded with them by `record`,
- * all in one `inCopyBatch`; a question with none is recorded as it is. A refusal is the tool's.
+ * all in one `inCopyBatch`; a question with none is recorded as it is. `named` says whether a
+ * saved question of the workspace names a published batch. A refusal is the tool's.
  */
 export const placedQuestion =
   (
     store: Pick<ThreadStoreShape, "getThread">,
     placesOf: (thread: Thread) => Effect.Effect<ThreadPlaces>,
+    named: (workspaceId: WorkspaceId, published: string) => Effect.Effect<boolean> = () =>
+      Effect.succeed(false),
   ) =>
   <
     I extends {
@@ -303,6 +323,10 @@ export const placedQuestion =
           confineQuestionVisuals(input, (path, want) => placedPath(places, path, want, batch)),
         (confined) => record(confined),
         kept,
+        (published) =>
+          thread.workspaceId === undefined
+            ? Effect.succeed(false)
+            : named(thread.workspaceId, published),
       );
     }).pipe(
       Effect.catchIf(
@@ -310,3 +334,32 @@ export const placedQuestion =
         (refused) => Effect.fail(new AppToolError({ tool, message: refused.message })),
       ),
     );
+
+/**
+ * `placedQuestion`, once every published copy batch a request left unclaimed as the server
+ * stopped has been settled (`settleUnclaimed`): claimed when a saved question names it, removed
+ * when none does.
+ */
+export const questionPlacing = (
+  store: Pick<ThreadStoreShape, "getThread">,
+  placesOf: (thread: Thread) => Effect.Effect<ThreadPlaces>,
+  named: (workspaceId: WorkspaceId, published: string) => Effect.Effect<boolean>,
+) =>
+  Effect.gen(function* () {
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+    if (config !== undefined) {
+      const sharedRoot = join(config.dataDir, "shared");
+      const workspaces = yield* Effect.promise(() =>
+        readdir(sharedRoot, { withFileTypes: true }).catch(() => []),
+      );
+      for (const workspace of workspaces) {
+        if (!workspace.isDirectory()) continue;
+        if (!isSharedWorkspaceId(workspace.name)) continue;
+        const workspaceId = WorkspaceId.make(workspace.name);
+        yield* settleUnclaimed(join(sharedRoot, workspace.name, BROUGHT_FOLDER), (published) =>
+          named(workspaceId, published),
+        );
+      }
+    }
+    return placedQuestion(store, placesOf, named);
+  });

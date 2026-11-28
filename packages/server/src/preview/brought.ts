@@ -11,19 +11,20 @@ import { isInside, realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
-import { readInCheckoutThere } from "../embedding/reply-files.ts";
+import { streamFromMachine } from "../embedding/reply-files.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { HostFiles } from "../host/files.ts";
-import { withFolderLock } from "../shared/folder-lock.ts";
+import { lockedFolder } from "../shared/folder-lock.ts";
 import {
   type CopyBatch,
   plainFoldersDown,
   publishedIn,
   Refusal,
-  writeIntoBatch,
+  readyStage,
+  stagedAlready,
 } from "./copy-batch.ts";
 import { MockRefused } from "./mocks.ts";
 
@@ -140,109 +141,176 @@ export const copyFromMachine = (
         );
       }
     }
-    const machineFolder = `${sharedFolderName(machine.name)}-${digest(`${machine.id ?? machine.name}\u0000${source}`)}`;
-    const parents = [...(place.folder === "" ? [] : [place.folder]), machineFolder];
-    const leaf = sharedFolderName(name);
-    const tooLarge = `${name} is over the ${BROUGHT_BYTES_MAX / 2 ** 20} MB Gram brings from ${machine.name}`;
-    const names = !withFolder
-      ? [""]
-      : yield* machine.files.names(source).pipe(
-          Effect.mapError(() => refuse(`Couldn't list ${name} on ${machine.name}`)),
-          Effect.flatMap((listing) => {
-            const files = listing.entries
-              .filter((entry) => entry.kind === "file")
-              .map((entry) => entry.path)
-              .filter((path) => isSharedPath(path) && !hidden(path) && !isCredentialPath(path));
-            return listing.truncated || files.length > BROUGHT_FILES_MAX
-              ? Effect.fail(
-                  refuse(
-                    `${name} on ${machine.name} holds more than ${BROUGHT_FILES_MAX} files: keep what you show in a folder of its own`,
-                  ),
-                )
-              : Effect.succeed(files);
-          }),
+    return yield* admittedCopy(
+      machine,
+      Effect.gen(function* () {
+        const machineFolder = `${sharedFolderName(machine.name)}-${digest(`${machine.id ?? machine.name}\u0000${source}`)}`;
+        const parents = [...(place.folder === "" ? [] : [place.folder]), machineFolder];
+        const leaf = sharedFolderName(name);
+        const tooLarge = `${name} is over the ${BROUGHT_BYTES_MAX / 2 ** 20} MB Gram brings from ${machine.name}`;
+        const names = !withFolder
+          ? [""]
+          : yield* machine.files.names(source).pipe(
+              Effect.mapError(() => refuse(`Couldn't list ${name} on ${machine.name}`)),
+              Effect.flatMap((listing) => {
+                const files = listing.entries
+                  .filter((entry) => entry.kind === "file")
+                  .map((entry) => entry.path)
+                  .filter((path) => isSharedPath(path) && !hidden(path) && !isCredentialPath(path));
+                return listing.truncated || files.length > BROUGHT_FILES_MAX
+                  ? Effect.fail(
+                      refuse(
+                        `${name} on ${machine.name} holds more than ${BROUGHT_FILES_MAX} files: keep what you show in a folder of its own`,
+                      ),
+                    )
+                  : Effect.succeed(files);
+              }),
+            );
+        const prefix = [...parents, leaf].join("/");
+        for (const path of names) {
+          const kept = path === "" ? prefix : `${prefix}/${path}`;
+          if (!isSharedPath(kept) || isCredentialPath(kept)) {
+            return yield* refuse(`${pathName(kept)} isn't a name Gram keeps a copy under`);
+          }
+        }
+        const dest = join(place.root, ...parents, leaf);
+        const answered = (at: string) =>
+          withFolder && want !== "dir" ? join(at, pathName(remote)) : at;
+        const attempt = <A>(run: () => Promise<A>) =>
+          Effect.tryPromise({
+            try: run,
+            catch: (error) =>
+              refuse(
+                error instanceof Refusal
+                  ? error.message
+                  : `Couldn't keep a copy of ${name} from ${machine.name}`,
+              ),
+          });
+        const noRoom = refuse(
+          `The shared folder has no room for ${name} from ${machine.name}: clear old attachments/ there first`,
         );
-    const prefix = [...parents, leaf].join("/");
-    for (const path of names) {
-      const kept = path === "" ? prefix : `${prefix}/${path}`;
-      if (!isSharedPath(kept) || isCredentialPath(kept)) {
-        return yield* refuse(`${pathName(kept)} isn't a name Gram keeps a copy under`);
-      }
-    }
-    let total = 0;
-    const read: Array<{ readonly path: string; readonly bytes: Buffer }> = [];
-    for (const path of names) {
-      const there = path === "" ? source : `${source}/${path}`;
-      const file = yield* readInCheckoutThere(
-        machine.reads,
-        machine.name,
-        there,
-        roots,
-        BROUGHT_BYTES_MAX - total,
-        tooLarge,
-        true,
-      ).pipe(Effect.mapError(refuse));
-      total += file.bytes.length;
-      if (total > BROUGHT_BYTES_MAX) return yield* refuse(tooLarge);
-      read.push({ path, bytes: file.bytes });
-    }
-    const dest = join(place.root, ...parents, leaf);
-    const answered = (at: string) =>
-      withFolder && want !== "dir" ? join(at, pathName(remote)) : at;
-    const publish = Effect.tryPromise({
-      try: () =>
-        withFolderLock(place.root, async () => {
-          if (place.quota !== undefined) {
-            const used = await usageExcept(place.root, batch === undefined ? dest : undefined);
-            if (
-              used.bytes + total > place.quota.maxBytes ||
-              used.files + read.length > place.quota.maxFiles
-            ) {
-              throw new Refusal(
-                `The shared folder has no room for ${name} from ${machine.name}: clear old attachments/ there first`,
-              );
-            }
+        const write = Effect.gen(function* () {
+          const used =
+            place.quota === undefined
+              ? undefined
+              : yield* attempt(() =>
+                  usageExcept(place.root, batch === undefined ? dest : undefined),
+                );
+          if (used !== undefined && used.files + names.length > place.quota!.maxFiles) {
+            return yield* noRoom;
           }
+          const parts = [machineFolder, leaf];
           if (batch !== undefined) {
-            const parts = [machineFolder, leaf];
-            await writeIntoBatch(batch, parts, read);
-            return publishedIn(batch, answered(join(batch.stage, ...parts)));
-          }
-          const parent = await plainFoldersDown(place.root, parents);
-          const staging = await mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`));
-          try {
-            for (const file of read) {
-              const target =
-                file.path === ""
-                  ? join(staging, leaf)
-                  : join(staging, leaf, ...file.path.split("/"));
-              await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-              await writeFile(target, file.bytes, { flag: "wx", mode: 0o600 });
+            yield* attempt(() => readyStage(batch));
+            if (yield* attempt(() => stagedAlready(batch, parts))) {
+              return publishedIn(batch, answered(join(batch.stage, ...parts)));
             }
-            if (read.length === 0) await mkdir(join(staging, leaf), { mode: 0o700 });
-            const now = await stat(parent.path, { bigint: true });
-            if (
-              now.dev !== parent.identity.dev ||
-              now.ino !== parent.identity.ino ||
-              (await realPath(parent.path)) !== parent.real
-            ) {
-              throw new Refusal(
-                "The folder copies go in changed while it was written, so nothing was kept",
+          }
+          const parent =
+            batch === undefined
+              ? yield* attempt(() => plainFoldersDown(place.root, parents))
+              : undefined;
+          const staging =
+            parent === undefined
+              ? undefined
+              : yield* attempt(() => mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`)));
+          const target = batch !== undefined ? join(batch.stage, ...parts) : join(staging!, leaf);
+          const removeStaging = Effect.promise(() =>
+            staging === undefined
+              ? Promise.resolve()
+              : rm(staging, { recursive: true, force: true }).catch(() => undefined),
+          );
+          return yield* Effect.gen(function* () {
+            let total = 0;
+            for (const path of names) {
+              const at = path === "" ? target : join(target, ...path.split("/"));
+              yield* attempt(async () => {
+                await mkdir(dirname(at), { recursive: true, mode: 0o700 });
+                if (batch !== undefined) await readyStage(batch);
+              });
+              yield* Effect.acquireUseRelease(
+                attempt(() => open(at, "wx", 0o600)),
+                (handle) =>
+                  streamFromMachine(
+                    machine.reads,
+                    machine.name,
+                    path === "" ? source : `${source}/${path}`,
+                    roots,
+                    BROUGHT_BYTES_MAX - total,
+                    (bytes) =>
+                      Effect.gen(function* () {
+                        total += bytes.length;
+                        if (total > BROUGHT_BYTES_MAX) return yield* refuse(tooLarge);
+                        if (used !== undefined && used.bytes + total > place.quota!.maxBytes) {
+                          return yield* noRoom;
+                        }
+                        yield* attempt(() => handle.write(bytes));
+                      }),
+                    { overLimit: tooLarge, visibleOnly: true },
+                  ).pipe(
+                    Effect.mapError((error) => (typeof error === "string" ? refuse(error) : error)),
+                  ),
+                (handle) => Effect.promise(() => handle.close().catch(() => undefined)),
               );
             }
-            await rm(dest, { recursive: true, force: true });
-            await rename(join(staging, leaf), dest);
-          } finally {
-            await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-          }
-          return answered(dest);
-        }),
-      catch: (error) =>
-        refuse(
-          error instanceof Refusal
-            ? error.message
-            : `Couldn't keep a copy of ${name} from ${machine.name}`,
-        ),
-    });
-    return yield* publish;
+            if (names.length === 0)
+              yield* attempt(() => mkdir(target, { recursive: true, mode: 0o700 }));
+            if (batch !== undefined) return publishedIn(batch, answered(target));
+            yield* attempt(async () => {
+              const now = await stat(parent!.path, { bigint: true });
+              if (
+                now.dev !== parent!.identity.dev ||
+                now.ino !== parent!.identity.ino ||
+                (await realPath(parent!.path)) !== parent!.real
+              ) {
+                throw new Refusal(
+                  "The folder copies go in changed while it was written, so nothing was kept",
+                );
+              }
+              await rm(dest, { recursive: true, force: true });
+              await rename(target, dest);
+            });
+            return answered(dest);
+          }).pipe(Effect.ensuring(removeStaging));
+        });
+        return yield* lockedFolder(place.root, write);
+      }),
+    );
   });
+
+/** The most copies from other machines under way at once, all machines together. */
+export const COPIES_MAX = 4;
+/** The most copies from one machine under way at once. */
+export const COPIES_PER_HOST_MAX = 2;
+
+const copying = { all: 0, byHost: new Map<string, number>() };
+
+const admittedCopy = <A, E>(
+  machine: PlacedMachine,
+  effect: Effect.Effect<A, E>,
+): Effect.Effect<A, E | MockRefused> => {
+  const key = machine.id ?? machine.name;
+  return Effect.acquireUseRelease(
+    Effect.suspend(() => {
+      const mine = copying.byHost.get(key) ?? 0;
+      if (copying.all >= COPIES_MAX || mine >= COPIES_PER_HOST_MAX) {
+        return Effect.fail(
+          refuse(
+            `Gram is already copying ${mine >= COPIES_PER_HOST_MAX ? `${mine} files from ${machine.name}` : `${copying.all} files`}: ask again once those are done`,
+          ),
+        );
+      }
+      copying.all += 1;
+      copying.byHost.set(key, mine + 1);
+      return Effect.void;
+    }),
+    () => effect,
+    () =>
+      Effect.sync(() => {
+        copying.all -= 1;
+        const left = (copying.byHost.get(key) ?? 1) - 1;
+        if (left <= 0) copying.byHost.delete(key);
+        else copying.byHost.set(key, left);
+      }),
+  );
+};
