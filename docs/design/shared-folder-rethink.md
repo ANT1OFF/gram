@@ -2,9 +2,11 @@
 
 Status: research and a recommendation, 29 November 2026. Nothing here is built. The direction is
 decided (29 November 2026): the mirror is replaced by the store with versions and a view per
-machine, all six steps under [getting there](#getting-there-from-todays-folder), in order. The
-choices inside the steps (retention, what a new machine receives, where evidence goes, what
-happens on a conflict) are still open. The
+machine, all six steps under [getting there](#getting-there-from-todays-folder), in order. On a
+conflict the later write wins and what it replaced is kept for fourteen days, as is a deleted
+file. Screenshots and recordings go with the thread, and a folder's images stop syncing past a
+cap. A new machine receives a scoped copy and fetches the rest on demand. Retention is still
+open. The
 [shared folder section](../AGENTS_AND_FEATURES.md#workspace-shared-folder) describes what ships
 today.
 
@@ -307,14 +309,14 @@ two late files.
    after fourteen days untouched. The orchestrator is shown what is about to be deleted.
    Cost: about a week. Risk: deleting something wanted, which is why archiving comes first, a pin
    holds a folder, and `keep/` is exempt. The retention numbers are the person's choice.
-2. **A machine gets what its threads need, and a list of the rest.** Sent at once: its threads'
+2. **A machine gets what its threads need, and a list of the rest** (decided). Sent at once: its threads'
    feature folders, `keep/`, any path the brief names, and whatever was written in the last day up
    to a size limit. Everything else is in an index file at the folder's root (path, size, age,
    writer, here or not) and is fetched by path or prefix with a `shared_get` tool. A brief can name
    what its worker needs, and the session's open waits for exactly that. Cost: one to two weeks.
    Risk: an agent searches the folder and misses a file that is listed but not fetched, so the
    index and the note must make "listed, not here" plain.
-3. **Keep what an overwrite or a delete replaces**, for fourteen days, on the control plane, by
+3. **Keep what an overwrite or a delete replaces** (decided), for fourteen days, on the control plane, by
    hash. The later write still wins in the folder, but the earlier one can be listed and restored,
    and both writers are told when a round resolves a conflict. This is "keep both" without
    conflict files in the folder, which agents ignore. A refusal is not possible while writes are
@@ -324,7 +326,7 @@ two late files.
    sync carries back only what it writes under its own `reviews/<thread>/`; anything else it
    changed is put back. This is enforceable for a thread on its own machine and advisory for
    threads sharing the control plane's machine. Cost: three to four days.
-5. **Evidence goes to the thread.** Screenshots and recordings for the person are sent with the
+5. **Evidence goes to the thread** (decided). Screenshots and recordings for the person are sent with the
    thread (`send_file`, `show_mock`) and live as long as the thread does. A feature folder past a
    size limit (say 20 MiB or 300 files) stops syncing its new images and tells the writer where
    they belong. Cost: a few days. Risk: a worker that really does hand frames to another worker
