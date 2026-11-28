@@ -1064,15 +1064,12 @@
         "apps/web/src/styles/companion.css",
         "packages/shell/src/modules/companion/**",
         "apps/desktop/src/main/companion-window.ts",
-        "apps/web/studio/**",
-        "apps/web/vite.studio.config.ts",
         "packages/contracts/src/companion-skin.ts",
         "packages/contracts/src/companion-kit*.ts",
         "packages/server/src/helper/companion-skin.ts"
       ],
       "tests": [
         "apps/web/src/companion/**/*.test.{ts,tsx}",
-        "apps/web/studio/*.test.ts",
         "packages/shell/src/modules/companion/*.test.ts",
         "packages/contracts/src/companion-skin.test.ts",
         "packages/contracts/src/companion-kit.test.ts",
@@ -1080,7 +1077,6 @@
         "apps/web/e2e/companion.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",
-        "apps/web/e2e-studio/**",
         "apps/web/e2e-embed/companion.spec.ts"
       ],
       "docs": [

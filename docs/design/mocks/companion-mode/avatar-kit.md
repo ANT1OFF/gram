@@ -14,12 +14,12 @@ frozen at today's enums and gains no `motion` field. New parts exist only in `ki
 animated avatars ship as kit presets (section 5).
 
 **Where the maker lives.** Gram has no maker in Settings. The set of companions Gram ships is
-designed in the companion studio (section 6), run on its own with `bun run studio`, and saved as
-`apps/web/src/companion/presets/companion-presets.json` (`gram.companion-presets/1`: a list of
-`gram.companion-skin/2` documents, each read through the strict decode and the contrast check).
-Gram builds that file in; Pebble, the default icon, is the first of them. The companion button's
-setup, and the Customize popover on the icon, are where a person picks from the set and makes
-their own with a lighter maker (no motion editor, seed or locks), or imports a `.gramskin`.
+authored outside Gram and checked in as `apps/web/src/companion/presets/companion-presets.json`
+(`gram.companion-presets/1`: a list of `gram.companion-skin/2` documents, each read through the
+strict decode and the contrast check, at most 64). Gram builds that file in; Pebble, the default
+icon, is the first of them. The companion button's setup, and the Customize popover on the icon,
+are where a person picks from the set (the grid scrolls) and makes their own with a lighter maker
+(no motion editor, seed or locks), or imports a `.gramskin`.
 
 ## Hard rules (every kit, checked, not just intended)
 
@@ -740,22 +740,15 @@ because its motes are `show: "working"`.
 
 ---
 
-## 6. The maker, in the studio and in Gram
+## 6. The maker, in Gram
 
-One component, `KitMaker`, with two homes:
+`KitMaker` is the shared editor. Gram opens it with `lite`: parts and colours only, one accessory,
+no mark, outline, depth or texture. "Customize this look…" on the companion button's setup starts
+from the look worn; Save and wear keeps it as the person's own, in the browser's storage. The full
+maker (seed, locks, motion tracks, a second accessory) is the external tool that authors the
+shipped presets file; it is not in this repository.
 
-- **The companion studio** (`apps/web/studio`, `bun run studio`, never reachable from Gram) is the
-  full maker over the whole set: add, copy, move and delete companions, edit each, then Save to
-  Gram. The save checks the set the way Gram reads it (strict decode, unique ids, at most 24, 3:1
-  contrast) and replaces `companion-presets.json` in one rename; nothing is written unless every
-  skin passes. Unsaved work is kept in the browser. The save needs the `x-studio` header, and the
-  server listens on loopback unless `GRAM_STUDIO_HOST` and `GRAM_STUDIO_ALLOWED_HOSTS` open it.
-- **Gram's companion button** opens the same maker with `lite`: parts and colours only, one
-  accessory, no mark, outline, depth or texture. "Customize this look…" starts from the look worn;
-  Save and wear keeps it as the person's own, in the browser's storage.
-
-The rest of this section describes the full maker. A look the person made is "Edit"-able from the
-same button.
+The rest of this section describes the full maker, which the lighter customizer shares.
 
 ```text
 ┌ Maker ─────────────────────────────────────────────────────────────────────────────┐

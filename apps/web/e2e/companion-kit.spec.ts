@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 // The kit in Gram: each shipped preset that is a kit avatar draws through the kit in every pose,
-// and the lighter maker's parts change the stage. The full maker is the studio's (e2e-studio).
+// and the lighter maker's parts change the stage.
 
 interface Preset {
   readonly id: string;

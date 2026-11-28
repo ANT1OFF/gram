@@ -41,7 +41,7 @@ safety rules below and adds:
 - **`colours`.** `body`, `ink` and `accent` as token roles. Needs you and errors can't be remapped.
 - **`assets`.** The SVG and `.riv` files by id, which the renderer refers to.
 
-Built in: the set in `companion-presets.json`, designed in the companion studio (Pebble first). Idle is a still pose with a blink every 4
+Built in: the set in `companion-presets.json`, authored outside Gram and checked in (Pebble first). Idle is a still pose with a blink every 4
 to 9 s from a JS timer; only Working loops, and Motion Reduced or Off holds every skin still. Skins
 are kept in the browser's storage for now, not in the synced settings.
 

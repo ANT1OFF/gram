@@ -2,8 +2,8 @@
 
 [Up: companion skins proposal](kit.md) · [Companion mode brief](brief.md)
 
-> **Since superseded.** The avatars are kit presets in `companion-presets.json`, edited in the
-> companion studio and picked from the companion button; Settings has no companion section. See
+> **Since superseded.** The avatars are kit presets in `companion-presets.json`, authored outside
+> Gram and picked from the companion button; Settings has no companion section. See
 > [avatar-kit.md](avatar-kit.md) section 6. Section 4 below is the original plan.
 
 Five new built-in `params` avatars (`orbit`, `pip`, `prism`, `spark`, `mochi`) that extend Gram's

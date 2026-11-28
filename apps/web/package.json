@@ -12,10 +12,8 @@
     "check:kit-lite": "node scripts/kit-lite-budget.mjs",
     "preview": "vite preview",
     "e2e": "playwright test",
-    "studio": "vite --config vite.studio.config.ts",
     "e2e:embed": "playwright test --config e2e-embed/playwright.config.ts",
     "pr:shots": "node scripts/pr-shots.mjs",
-    "e2e:studio": "playwright test --config e2e-studio/playwright.config.ts",
     "e2e:real": "playwright test --config e2e-real/playwright.config.ts",
     "bombadil": "node scripts/bombadil.mjs"
   },

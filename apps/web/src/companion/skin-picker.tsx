@@ -7,7 +7,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * The skins to pick from: the set Gram ships, an embedder's, and the person's own. `compact` is
- * the icon-only grid for the small Customize popover; otherwise each tile carries its name.
+ * the icon-only grid for the small Customize popover; otherwise each tile carries its name. The
+ * grid scrolls once the set no longer fits, so a large shipped set stays reachable.
  */
 export function SkinPicker({
   value,
@@ -27,7 +28,10 @@ export function SkinPicker({
       role="radiogroup"
       aria-label="Skin"
       data-testid="companion-skins"
-      className={cn("grid gap-2", compact ? "grid-cols-5" : "grid-cols-4 phone:grid-cols-3")}
+      className={cn(
+        "grid gap-2 overflow-y-auto overscroll-contain pr-0.5",
+        compact ? "grid-cols-5 max-h-48" : "grid-cols-4 max-h-80 phone:grid-cols-3",
+      )}
     >
       {skins.map((skin) => {
         const mine = own.some((s) => s.id === skin.id);

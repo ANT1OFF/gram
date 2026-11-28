@@ -6,8 +6,8 @@ import bundle from "./companion-presets.json";
 /** The schema name of a presets file: the set of companions Gram ships. */
 export const PRESETS_SCHEMA = "gram.companion-presets/1";
 
-/** The most presets a file may hold. */
-export const PRESETS_MAX = 24;
+/** The most companions a shipped presets file may hold. */
+export const PRESETS_MAX = 64;
 
 /** What a presets file held: the skins that passed the strict checks, and why any didn't. */
 export interface PresetSet {
