@@ -10,10 +10,6 @@ import {
   boundPrStatus,
   buildPrDetail,
   buildPrStatus,
-  actionsRunId,
-  checkRuns,
-  checksCounts,
-  checkStatusOf,
   choosePr,
   commitList,
   conversation,
@@ -26,13 +22,11 @@ import {
   prLookupReason,
   prGraphqlQuery,
   rebaseDone,
-  requiredRollupStatus,
   reshapePrNode,
-  rollupStatus,
-  withRequired,
   type PrInputs,
   type PrLookup,
 } from "./pr.ts";
+import { rollupStatus } from "./pr-checks.ts";
 import { makePrMemo, THREADS_MAX_AGE_MS } from "./pr-memo.ts";
 import { Proc } from "./proc.ts";
 
@@ -78,149 +72,6 @@ const variables = (args: ReadonlyArray<string>) =>
   Object.fromEntries(
     args.filter((a) => /^[onbp]\d+=/.test(a)).map((a) => a.split("=") as [string, string]),
   );
-
-describe("check rollups", () => {
-  it("is none when empty and passing when all succeeded", () => {
-    expect(rollupStatus(null)).toBe("none");
-    expect(rollupStatus([])).toBe("none");
-    expect(
-      rollupStatus([
-        { status: "COMPLETED", conclusion: "SUCCESS" },
-        { state: "SUCCESS" },
-        { status: "COMPLETED", conclusion: "SKIPPED" },
-      ]),
-    ).toBe("passing");
-  });
-
-  it("fails over pending, and pending over passing", () => {
-    expect(
-      rollupStatus([{ status: "IN_PROGRESS" }, { status: "COMPLETED", conclusion: "FAILURE" }]),
-    ).toBe("failing");
-    expect(rollupStatus([{ state: "ERROR" }])).toBe("failing");
-    expect(
-      rollupStatus([{ status: "COMPLETED", conclusion: "SUCCESS" }, { status: "QUEUED" }]),
-    ).toBe("pending");
-    expect(rollupStatus([{ state: "PENDING" }])).toBe("pending");
-  });
-
-  it("treats cancelled and stale as neutral, not failing", () => {
-    expect(checkStatusOf({ status: "COMPLETED", conclusion: "CANCELLED" })).toBe("neutral");
-    expect(checkStatusOf({ status: "COMPLETED", conclusion: "STALE" })).toBe("neutral");
-    const r = [
-      { status: "COMPLETED", conclusion: "SUCCESS" },
-      { status: "COMPLETED", conclusion: "CANCELLED" },
-      { status: "COMPLETED", conclusion: "STALE" },
-    ];
-    expect(rollupStatus(r)).toBe("passing");
-    expect(checksCounts(r)).toEqual({ passed: 3, total: 3 });
-    expect(
-      rollupStatus([{ status: "COMPLETED", conclusion: "CANCELLED" }, { status: "IN_PROGRESS" }]),
-    ).toBe("pending");
-    for (const conclusion of ["TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]) {
-      expect(rollupStatus([{ status: "COMPLETED", conclusion }])).toBe("failing");
-    }
-  });
-
-  it("rolls up the required checks, or says nothing when none is marked required", () => {
-    const macos = { status: "COMPLETED", conclusion: "SUCCESS", isRequired: true };
-    const windows = { status: "COMPLETED", conclusion: "FAILURE", isRequired: false };
-    expect(rollupStatus([macos, windows])).toBe("failing");
-    expect(requiredRollupStatus([macos, windows])).toBe("passing");
-    expect(requiredRollupStatus([macos, { status: "IN_PROGRESS", isRequired: false }])).toBe(
-      "passing",
-    );
-    expect(requiredRollupStatus([{ ...macos, conclusion: "FAILURE" }, windows])).toBe("failing");
-    // REST, or GitHub unable to say: every check counts, as before.
-    expect(requiredRollupStatus([{ ...windows, isRequired: undefined }])).toBeUndefined();
-    expect(requiredRollupStatus([windows])).toBeUndefined();
-    expect(requiredRollupStatus(null)).toBeUndefined();
-  });
-
-  it("marks each check required or not, only when some check is", () => {
-    const rows = [
-      { name: "CI Gate", status: "COMPLETED", conclusion: "SUCCESS", isRequired: true },
-      { name: "check (windows)", status: "COMPLETED", conclusion: "FAILURE", isRequired: false },
-    ];
-    expect(checkRuns(rows).map((run) => run.required)).toEqual([true, false]);
-    expect(checkRuns([rows[1]]).map((run) => run.required)).toEqual([undefined]);
-    const view = rows.map((row) => ({ ...row, isRequired: undefined }));
-    expect(checkRuns(withRequired(view, checkRuns(rows))).map((run) => run.required)).toEqual([
-      true,
-      false,
-    ]);
-    expect(withRequired(view, [])).toBe(view);
-    // A check the lookup didn't see is left unmarked, not called optional.
-    const added = [...view, { name: "new gate", status: "COMPLETED", conclusion: "FAILURE" }];
-    expect(checkRuns(withRequired(added, checkRuns(rows))).map((run) => run.required)).toEqual([
-      true,
-      false,
-      undefined,
-    ]);
-  });
-
-  it("counts and normalises check rows", () => {
-    expect(checksCounts(null)).toEqual({ passed: 0, total: 0 });
-    expect(
-      checksCounts([
-        { status: "COMPLETED", conclusion: "SUCCESS" },
-        { state: "SUCCESS" },
-        { status: "COMPLETED", conclusion: "SKIPPED" },
-        { status: "COMPLETED", conclusion: "FAILURE" },
-        { status: "IN_PROGRESS" },
-      ]),
-    ).toEqual({ passed: 3, total: 5 });
-    expect(
-      checkRuns([
-        { name: "build", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "u1" },
-        { context: "ci/lint", state: "FAILURE", targetUrl: "u2" },
-      ]),
-    ).toEqual([
-      { name: "build", status: "passing", link: "u1", phase: "completed", conclusion: "SUCCESS" },
-      { name: "ci/lint", status: "failing", link: "u2", phase: "completed" },
-    ]);
-  });
-
-  it("reads each check's Actions run, phase, conclusion and timings", () => {
-    const run = "https://github.com/acme/web/actions/runs/4242/job/7";
-    expect(
-      checkRuns([
-        {
-          name: "test",
-          status: "COMPLETED",
-          conclusion: "CANCELLED",
-          detailsUrl: run,
-          startedAt: "2026-09-16T10:00:00Z",
-          completedAt: "2026-09-16T10:00:20Z",
-        },
-        { name: "e2e", status: "IN_PROGRESS", detailsUrl: run, startedAt: "2026-09-16T10:01:00Z" },
-        { name: "deploy", status: "QUEUED", detailsUrl: run },
-        { context: "ci/external", state: "PENDING", targetUrl: "https://ci.example/1" },
-      ]),
-    ).toEqual([
-      {
-        name: "test",
-        status: "neutral",
-        link: run,
-        phase: "completed",
-        runId: "4242",
-        conclusion: "CANCELLED",
-        startedAt: "2026-09-16T10:00:00Z",
-        completedAt: "2026-09-16T10:00:20Z",
-      },
-      {
-        name: "e2e",
-        status: "pending",
-        link: run,
-        phase: "running",
-        runId: "4242",
-        startedAt: "2026-09-16T10:01:00Z",
-      },
-      { name: "deploy", status: "pending", link: run, phase: "queued", runId: "4242" },
-      { name: "ci/external", status: "pending", link: "https://ci.example/1", phase: "queued" },
-    ]);
-    expect(actionsRunId("https://ci.example/1")).toBeUndefined();
-  });
-});
 
 const statusFor = (state: "OPEN" | "MERGED" | "CLOSED", headRefOid: string) => ({
   number: 1,
