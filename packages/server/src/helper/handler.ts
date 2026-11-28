@@ -4,7 +4,7 @@ import type { Handlers } from "../rpc/handlers/common.ts";
 import { ThreadAssist } from "./assist.ts";
 
 /**
- * `thread.recap`, `thread.catchUp`, `thread.whyStuck`, `thread.suggestions`, `request.replies`,
+ * `palette.filters`, `companion.describeSkin`, `thread.recap`, `thread.catchUp`, `thread.whyStuck`, `thread.suggestions`, `request.replies`,
  * `request.noticeTitle`, `helper.recordEvent` and `orchestrator.featureSummary`.
  */
 export const assistHandlers = Effect.gen(function* () {
@@ -16,6 +16,11 @@ export const assistHandlers = Effect.gen(function* () {
       store.getThread(threadId).pipe(
         Effect.andThen(assist.paletteFilters(threadId, query)),
         Effect.map((filters) => [...filters]),
+      ),
+    "companion.describeSkin": ({ threadId, description }) =>
+      store.getThread(threadId).pipe(
+        Effect.andThen(assist.companionSkin(threadId, description)),
+        Effect.map((skin) => skin ?? null),
       ),
     "thread.recap": ({ threadId }) =>
       store.getThread(threadId).pipe(

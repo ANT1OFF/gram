@@ -1,4 +1,5 @@
 import {
+  type DescribedCompanionSkin,
   helperOn,
   type PaletteFilter,
   type CatchUpView,
@@ -27,6 +28,7 @@ import { findUserMessages, ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadWaits } from "../waits/service.ts";
+import { describeCompanionSkin } from "./companion-skin.ts";
 import { proposePaletteFilters } from "./palette-filters.ts";
 import { makeAskReplies } from "./ask-replies.ts";
 import { makeCatchUps } from "./catch-up.ts";
@@ -56,6 +58,11 @@ export class ThreadAssist extends Context.Service<
       threadId: ThreadId,
       query: string,
     ) => Effect.Effect<readonly PaletteFilter[]>;
+    /** `companion.describeSkin`: a parameter avatar from a sentence, for the import preview. */
+    readonly companionSkin: (
+      threadId: ThreadId,
+      description: string,
+    ) => Effect.Effect<DescribedCompanionSkin | undefined>;
     /** `thread.recap`. */
     readonly recap: (threadId: ThreadId) => Effect.Effect<RecapView | undefined>;
     /** `thread.catchUp`. */
@@ -314,6 +321,8 @@ export const ThreadAssistLive = Layer.effect(
                 ),
           ),
         ),
+      companionSkin: (threadId, description) =>
+        describeCompanionSkin(scheduler.schedule, threadId, description),
       paletteFilters: (threadId, query) =>
         Effect.flatMap(
           Effect.flatMap(store.listWorkspaces, (all) =>

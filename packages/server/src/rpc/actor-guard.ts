@@ -250,6 +250,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "pages.showOffer",
   "pages.unpin",
   "palette.filters",
+  "companion.describeSkin",
   "pr.bind",
   "pr.bindExtra",
   "pr.checkout",
