@@ -341,7 +341,7 @@ export const makeRestartMethods = ({
         }),
       );
     }),
-  restartSession: (threadId, midTurn = "afterTurn") =>
+  restartSession: (threadId, midTurn = "afterTurn", by) =>
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
       const refuse = (message: string) =>
@@ -399,7 +399,10 @@ export const makeRestartMethods = ({
         }),
       );
       if (next !== "interrupt") return next;
-      yield* interrupt(threadId);
+      yield* interrupt(
+        threadId,
+        by === undefined ? undefined : { by: { ...by, why: by.why ?? "restarting your session" } },
+      );
       return "restarting" as const;
     }),
   startSession: (threadId) =>

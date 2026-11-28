@@ -10,6 +10,16 @@ export type CutOffBy = (
   | { readonly kind: "gram" }
 ) & { readonly why?: string };
 
+/** Another thread, by its title, as the one that cut a turn off. */
+export const threadCutOff = (thread: {
+  readonly title: string;
+  readonly role?: string | undefined;
+}): CutOffBy => ({
+  kind: "thread",
+  title: thread.title,
+  ...(thread.role === "orchestrator" ? { orchestrator: true } : {}),
+});
+
 /** Who sent `input`: the thread named in its `origin`, else the user. */
 export const senderOf = (input: UserInput): CutOffBy =>
   input.origin === undefined

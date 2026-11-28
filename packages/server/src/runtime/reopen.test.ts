@@ -6,6 +6,7 @@ import {
   type ThreadId,
   type TurnId,
 } from "@gram/contracts";
+import { stopNote } from "@gram/agents";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -586,7 +587,8 @@ describe("restarting a thread's session", () => {
         "the third send",
         Effect.sync(() => second.sent.length === 1),
       );
-      expect(yield* runtimes.restartSession(thread.id, "interrupt")).toBe("restarting");
+      const by = { kind: "thread", title: "Orchestrator · Repo", orchestrator: true } as const;
+      expect(yield* runtimes.restartSession(thread.id, "interrupt", by)).toBe("restarting");
       const third = yield* waitFor(
         "the restart that interrupted",
         Effect.sync(() => fake.sessions.length === 3 && fake.sessions[2]),
@@ -596,6 +598,15 @@ describe("restarting a thread's session", () => {
       yield* idle(thread.id);
       expect((yield* store.listTurns(thread.id)).at(-1)?.reason).toBe("interrupted");
       expect(yield* restartMarkers(thread.id)).toHaveLength(2);
+      // The resumed conversation's next input says who cut the turn off, never the user.
+      yield* runtimes.send(thread.id, { text: "carry on" });
+      yield* waitFor(
+        "the next send",
+        Effect.sync(() => third.sent.length === 1),
+      );
+      expect(third.sent[0]!.text).toBe(
+        `${stopNote({ ...by, why: "restarting your session" })}\ncarry on`,
+      );
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

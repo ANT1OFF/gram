@@ -580,6 +580,7 @@ export interface ThreadRuntimesShape {
   restartSession(
     threadId: ThreadId,
     midTurn?: RestartMidTurn,
+    askedBy?: CutOffBy,
   ): Effect.Effect<RestartSessionResult, ThreadNotFound | InvalidState>;
   /**
    * Puts the thread's agent session to rest by the path an eviction takes, when it is idle with
