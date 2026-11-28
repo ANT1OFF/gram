@@ -104,6 +104,23 @@ A hosted server you sign in to may offer machines for your orchestrators' worker
   and can still read what a sibling wrote, including a token a sibling's tool stored. Work that reads what outsiders wrote, or holds a secret of its own, belongs on a machine
   of its own.
 
+## What waits on you, sent to a hosted server
+
+With the app signed in to a hosted server that names `asks_endpoint`, what waits on you here is
+sent there for its inbox ([embedding](EMBEDDING.md#a-desktops-asks-for-a-hosted-server)). It is
+on unless turned off in Settings → Machines → Hosted servers, and nothing is sent while you are
+signed in nowhere that takes it.
+
+- **What goes.** Each approval card, question and Waiting on you item as the event sink's
+  `ask.opened` and `ask.resolved` carry it (its title and text, an approval's command, a draft's
+  copy text, a review's link) and `sink.started`'s list of what is open. Never a thread's
+  messages, statuses, usage, digests, reports or worker messages: the desktop's outbox keeps
+  nothing else (`asksOnly`, `embedding/desktop-sink.ts`).
+- **How.** Through the desktop app, with a token narrowed to `asks:mirror` and bound to the device
+  key. The server never holds it, and nothing new is kept on disk but the outbox of ask events.
+- **Does not.** Let the server answer them: they are answered here. Offline, they wait in the
+  outbox and go once the server answers.
+
 ## How to judge a finding
 
 Rate who could do it and what they would get:

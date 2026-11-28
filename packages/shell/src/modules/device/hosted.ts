@@ -22,7 +22,6 @@ import {
   HostedThreadWaited,
   HostedTokenAnswer,
   runsSentWork,
-  startsWorkerMachines,
   type HostedWorkspace,
   HostedWorkspaces,
 } from "@gram/contracts";
@@ -30,6 +29,7 @@ import * as Schema from "effect/Schema";
 import { dpopProof } from "./dpop.ts";
 import { sentDeviceName } from "./device-name.ts";
 import { page, sameText } from "./hosted-loopback.ts";
+import { givesThreads, type HostedScope, scopesAskedOf } from "./hosted-scopes.ts";
 
 /**
  * The calls a desktop app makes to a hosted server it signs in to (`docs/design/personal-device.md`,
@@ -56,18 +56,7 @@ export const HOSTED_SAVE_MS = 10_000;
 /** A token this close to its end is renewed before it is used. */
 export const HOSTED_TOKEN_RENEW_BEFORE_MS = 60_000;
 
-/** The scopes a device signs in for. Each use gets a token of its own, narrowed from these. */
-export const HOSTED_SCOPES = [
-  "workspaces",
-  "device:register",
-  "device:connect",
-  "workspaces:import",
-  "workspaces:export",
-  "threads:start",
-  "models",
-  "machines:workers",
-] as const;
-export type HostedScope = (typeof HOSTED_SCOPES)[number];
+export { givesThreads, HOSTED_SCOPES, type HostedScope, scopesAskedOf } from "./hosted-scopes.ts";
 
 export type Failed = { readonly ok: false; readonly why: string };
 export const failed = (why: string): Failed => ({ ok: false, why });
@@ -331,14 +320,7 @@ export const signInHosted = async (options: SignInOptions): Promise<SignedIn> =>
       response_type: "code",
       client_id: discovery.client_id,
       redirect_uri: redirectUri,
-      scope: HOSTED_SCOPES.filter(
-        (scope) =>
-          (scope !== "workspaces:import" || discovery.thread_import_endpoint !== undefined) &&
-          (scope !== "workspaces:export" || givesThreads(discovery)) &&
-          (scope !== "threads:start" || runsSentWork(discovery)) &&
-          (scope !== "models" || discovery.models_endpoint !== undefined) &&
-          (scope !== "machines:workers" || startsWorkerMachines(discovery)),
-      ).join(" "),
+      scope: scopesAskedOf(discovery).join(" "),
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -690,10 +672,6 @@ export const importHostedThread = async (
   const opens = url !== undefined && sameOrigin(url, calls.discovery.issuer) ? url : undefined;
   return { ok: true, threadId, notes, ...(opens === undefined ? {} : { url: opens }) };
 };
-
-/** Whether the server gives threads that moved there back: it names both calls for it. */
-export const givesThreads = (discovery: HostedDiscovery): boolean =>
-  discovery.thread_export_endpoint !== undefined && discovery.thread_settle_endpoint !== undefined;
 
 /** The longest bundle read back from a server: a long conversation, its edits being at the remote. */
 export const HOSTED_THREAD_EXPORT_MAX_BYTES = 32 * 1024 * 1024;

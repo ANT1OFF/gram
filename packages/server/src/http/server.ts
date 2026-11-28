@@ -5,6 +5,7 @@ import { answerAsk, ASK_ANSWER_PATH } from "../embedding/ask-answer.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
 import { GitHubRelayLive } from "../embedding/github-relay.ts";
 import { type AnswerNote, EventSink } from "../embedding/event-sink.ts";
+import { eventSinkHere } from "../embedding/desktop-sink.ts";
 import { ThreadWaits } from "../waits/service.ts";
 import { waitAnswers } from "../embedding/wait-answers.ts";
 import { UsageLimitPoller } from "../usage/limit-poller.ts";
@@ -986,7 +987,7 @@ export const ServerCore = Layer.unwrap(
         ),
         Layer.provideMerge(
           DecisionHook.layer.pipe(
-            Layer.provideMerge(EventSink.layer),
+            Layer.provideMerge(eventSinkHere),
             Layer.provideMerge(
               Layer.mergeAll(
                 EventHub.layer,

@@ -2,6 +2,7 @@
 import {
   applySettingsPatch,
   embeddingOn,
+  hostedAsksOn,
   DEFAULT_SETTINGS,
   type DesktopBridge,
   type HostedDeviceActivity,
@@ -120,6 +121,18 @@ describe("Settings → Machines → Hosted servers", () => {
     expect(screen.queryByLabelText("Server address")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Turn on hosted features" }));
     await waitFor(() => expect(embeddingOn(useServerSettings.getState().settings!)).toBe(true));
+  });
+
+  it("sends what waits on you to a server that takes it, on until turned off", async () => {
+    const taking = view("off");
+    withHosted(true, bridgeWith({ servers: [{ ...taking.servers[0]!, takesAsks: true }] }));
+    render(page());
+    const row = await screen.findByTestId("hosted-asks");
+    const toggle = row.querySelector<HTMLElement>("[role=switch]")!;
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(hostedAsksOn(useServerSettings.getState().settings!)).toBe(true);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(hostedAsksOn(useServerSettings.getState().settings!)).toBe(false));
   });
 
   it("says what each sign-in allows", async () => {

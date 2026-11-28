@@ -917,6 +917,25 @@ goes: never the thread's messages.
   is required, and an item revised since is refused (409), as is one no longer open. A Done to any
   other ask is refused (400).
 
+### A desktop's asks for a hosted server
+
+A desktop app signed in to a hosted server that names `asks_endpoint` in its discovery runs the
+same sink for it, asks alone, while `experimental.hostedAsks` is on (on unless turned off, in
+Settings → Machines → Hosted servers):
+
+- It runs only where no deployment's sink is set, in the app, which supplies the port to its main
+  process (`desktop-asks-port.ts`). Its outbox is `desktop-asks.db`, apart from a deployment's.
+- What it keeps, and so what goes, is `ask.opened`, `ask.resolved`, and `sink.started` with only
+  `openAsks` (`asksOnly`, `desktop-sink.ts`): never threads, statuses, usage, decisions, feature
+  cards or messages.
+- Each batch, up to 16 events, goes as `POST asks_endpoint {workspaceId, batch}` through the app,
+  with a token narrowed to `asks:mirror` and bound to the device key, the scope the app asks for
+  only of a server that names the endpoint (a sign-in from before it needs signing in again). The
+  answer is `{ack}`, as the sink's endpoint answers.
+- They go to the first server signed in to and not paused that takes them, into the first of the
+  person's workspaces it lists. Another server or workspace starts a new source, which opens with
+  everything open. Offline, batches wait and are tried again, up to five minutes apart.
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.

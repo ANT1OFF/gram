@@ -60,6 +60,7 @@ import {
   hostedWorkerMachines,
   NOT_SIGNED_IN,
 } from "./hosted-worker-machines.ts";
+import { type HostedAsks, hostedAsks } from "./hosted-asks.ts";
 import {
   deviceIdOf,
   devicePrivateKeyFrom,
@@ -141,7 +142,7 @@ export interface HostedDeviceOptions {
 
 export * from "./hosted-device-state.ts";
 
-export interface HostedDevice extends HostedWorkerMachines {
+export interface HostedDevice extends HostedWorkerMachines, HostedAsks {
   readonly state: () => HostedDeviceState;
   /** Reads the local log again: at most `most` lines, newest first. */
   readonly activity: (most: number) => Promise<DeviceActivity>;
@@ -825,6 +826,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
           takesThreads: server.discovery.thread_import_endpoint !== undefined,
           givesThreads: givesThreads(server.discovery),
           runsWork: runsSentWork(server.discovery),
+          takesAsks: server.discovery.asks_endpoint !== undefined,
           ...(server.problem === undefined ? {} : { problem: server.problem }),
           workspaces: server.workspaces.map((workspace) => {
             const lent = server.lent.get(workspace.id);
@@ -990,6 +992,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       known,
       callsOf,
     }),
+    ...hostedAsks({ servers: () => servers.values(), callsOf }),
 
     stopWork: async (origin, workspace, threadId) => {
       const server = known(origin);

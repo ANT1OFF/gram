@@ -339,6 +339,8 @@ export interface HostedDeviceView {
     readonly givesThreads?: boolean;
     /** It runs work sent from this computer. Absent from shells older than it. */
     readonly runsWork?: boolean;
+    /** It takes what waits on the person here, for its inbox. Absent from shells older than it. */
+    readonly takesAsks?: boolean;
     readonly workspaces: ReadonlyArray<{
       readonly id: string;
       readonly name: string;

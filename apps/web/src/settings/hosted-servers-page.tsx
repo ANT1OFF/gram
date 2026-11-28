@@ -1,4 +1,9 @@
-import { embeddingOn, type HostedDeviceDone, type HostedDeviceView } from "@gram/contracts";
+import {
+  embeddingOn,
+  type HostedDeviceDone,
+  type HostedDeviceView,
+  hostedAsksOn,
+} from "@gram/contracts";
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -6,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/api/errors";
 import { useServerSettings } from "@/settings-sync/store";
 
+import { Toggle } from "./fields";
 import { HostedDeviceActivityList } from "./hosted-device-activity";
 import { GROUP_TITLE, SETTINGS_CARD } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
@@ -181,6 +187,13 @@ export function HostedServersPage() {
           {state.servers.map((server) => (
             <ServerCard key={server.origin} server={server} bridge={bridge} busy={busy} act={act} />
           ))}
+          {state.servers.length > 0 && settings !== undefined && (
+            <HostedAsksToggle
+              servers={state.servers}
+              on={hostedAsksOn(settings)}
+              save={(hostedAsks) => save({ experimental: { hostedAsks } })}
+            />
+          )}
           {state.servers.length > 0 && (
             <section
               className="flex flex-col gap-2"
@@ -203,6 +216,53 @@ export function HostedServersPage() {
         </>
       )}
     </div>
+  );
+}
+
+const asksGoTo = (servers: ReadonlyArray<Server>) => {
+  const server = servers.find(
+    (each) =>
+      each.signedIn && !each.paused && each.takesAsks === true && each.workspaces.length > 0,
+  );
+  const workspace = server?.workspaces[0];
+  return server === undefined || workspace === undefined
+    ? undefined
+    : { server: server.name, workspace: workspace.name };
+};
+
+function HostedAsksToggle({
+  servers,
+  on,
+  save,
+}: {
+  servers: ReadonlyArray<Server>;
+  on: boolean;
+  save: (on: boolean) => Promise<unknown>;
+}) {
+  const [why, setWhy] = useState<string>();
+  const to = asksGoTo(servers);
+  return (
+    <Toggle
+      testId="hosted-asks"
+      label="Show what waits on you in the server's inbox"
+      description={`Sends the server, with your sign-in, each approval, question and Waiting on you item here: its title and text, a draft's copy text, a review's link, and when it is resolved. Never your threads' messages, digests or reports.`}
+      keywords={["inbox", "asks", "waiting on you", "notifications"]}
+      checked={on}
+      error={why}
+      detail={
+        <p className="text-meta text-muted-foreground" data-testid="hosted-asks-to">
+          {!on
+            ? "Off: nothing is sent."
+            : to === undefined
+              ? "No server you're signed in to takes them, so nothing is sent."
+              : `Going to ${to.workspace} on ${to.server}. Offline, they wait here and go once it answers.`}
+        </p>
+      }
+      onChange={(next) => {
+        setWhy(undefined);
+        save(next).catch((error: unknown) => setWhy(errorMessage(error)));
+      }}
+    />
   );
 }
 

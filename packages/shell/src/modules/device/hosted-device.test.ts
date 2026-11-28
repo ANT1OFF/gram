@@ -267,6 +267,7 @@ describe("this machine as a personal device", () => {
           takesThreads: true,
           givesThreads: true,
           runsWork: true,
+          takesAsks: false,
           workspaces: [
             {
               id: "w1",

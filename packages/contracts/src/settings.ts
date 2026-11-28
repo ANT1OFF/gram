@@ -589,6 +589,12 @@ export const ExperimentalSettings = Schema.Struct({
    * server with no window to turn it on in takes it from `GRAM_EMBEDDING`.
    */
   embedding: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With the desktop app signed in to a hosted server that takes them, what waits on the person
+   * here (approval cards, questions, Waiting on you) is sent there for its inbox. Read through
+   * `hostedAsksOn`; on unless turned off, and nothing is sent while not signed in.
+   */
+  hostedAsks: Schema.optionalKey(Schema.Boolean),
 });
 export type ExperimentalSettings = typeof ExperimentalSettings.Type;
 
@@ -1259,6 +1265,7 @@ export const SettingsPatch = Schema.Struct({
     Schema.Struct({
       voiceInput: Schema.optionalKey(ExperimentalSettings.fields.voiceInput),
       embedding: Schema.optionalKey(ExperimentalSettings.fields.embedding),
+      hostedAsks: Schema.optionalKey(ExperimentalSettings.fields.hostedAsks),
     }),
   ),
   usageHistory: Schema.optionalKey(UsageHistorySettings),
