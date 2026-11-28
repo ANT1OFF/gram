@@ -715,7 +715,10 @@ describe.skipIf(!hasGit)("merge freezes", () => {
           const runtimes = yield* ThreadRuntimes;
           const { release } = yield* armedWorkspace(world);
           // Somebody's PR from a branch no Gram worker holds, armed by them and bound by the release.
-          world.prHeads.set(14, { headRefName: "someone/feature" });
+          world.prHeads.set(14, {
+            headRefName: "someone/feature",
+            author: { login: "collaborator" },
+          });
           world.autoMerges.set("acme/app#14", { base: "main", method: "squash" });
           yield* runtimes.updateThread(release.thread.id, (t) => ({
             ...t,

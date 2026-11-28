@@ -19,7 +19,7 @@ import { MergeFreezes, MergeFreezesNone } from "../git/merge-freezes.ts";
 import { MergeWhenReadyLive } from "../git/merge-when-ready.ts";
 import { GitStatePublisherLive } from "../git/publisher.ts";
 import { RunMonitorLive } from "../git/run-monitor.ts";
-import { makeRepo, removeDir, tempDir } from "../git/test-repo.ts";
+import { makeRepo, removeDir, run, tempDir } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { FakeAgentControlShape } from "../runtime/fake-agent.ts";
 import { RuntimeTestLayer } from "../runtime/test-harness.ts";
@@ -46,7 +46,11 @@ export const current: {
 export const ghCalls: Array<ReadonlyArray<string>> = [];
 /** The directory each of `ghCalls` ran in. */
 export const ghDirs: Array<string> = [];
-export type GhReply = { readonly status: number; readonly stdout: string; readonly stderr: string };
+export type GhReply = {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+};
 export const ok: GhReply = { status: 0, stdout: "", stderr: "" };
 /** What the fake `gh` answers a call with; every call succeeds with no output unless a test says. */
 export const gh: { answer: (args: ReadonlyArray<string>) => GhReply } = { answer: () => ok };
@@ -90,6 +94,13 @@ const FakeGh = Layer.succeed(Proc, {
       ghCalls.push([bin, ...args]);
       ghDirs.push(cwd);
       const answer = gh.answer(args);
+      if (answer === ok && args[0] === "api" && args[1] === "user")
+        return {
+          status: 0,
+          stdout: "gram-test\n",
+          stderr: "",
+          truncated: false,
+        };
       if (
         answer === ok &&
         args[0] === "pr" &&
@@ -109,6 +120,7 @@ const FakeGh = Layer.succeed(Proc, {
             state: shown?.state ?? "OPEN",
             headRefOid: shown?.headRefOid ?? "h1",
             baseRefName: shown?.baseRef ?? "main",
+            author: { login: "gram-test", is_bot: false },
           }),
           stderr: "",
           truncated: false,
@@ -371,7 +383,10 @@ export const approvedRecovery = (world: World, method: "squash" | "rebase" = "sq
         },
       ],
     }));
-    world.prHeads.set(12, { headRefName: "codex/historical-user-branch" });
+    world.prHeads.set(12, {
+      headRefName: "codex/historical-user-branch",
+      author: { login: "collaborator" },
+    });
     yield* registry
       .forThread(worker.thread.id, "worker")
       .find((t) => t.descriptor.name === "pr_bind")!
@@ -395,7 +410,21 @@ export const approvedRecovery = (world: World, method: "squash" | "rebase" = "sq
     });
     yield* Fiber.join(call);
     yield* atAutonomy(root.thread, "full", { mergeReviewPolicy: "bot" });
-    return { root, worker, merge, input: { threadId: worker.thread.id, release: true } };
+    return {
+      root,
+      worker,
+      merge,
+      input: { threadId: worker.thread.id, release: true },
+    };
+  });
+
+/** A workspace project for another repository (acme/other), in a folder of its own. */
+export const otherRepoProject = (world: World) =>
+  Effect.gen(function* () {
+    const root = `${world.dir}/other-repo`;
+    run(world.dir, "init", "-q", "-b", "main", root);
+    run(root, "remote", "add", "origin", "https://github.com/acme/other.git");
+    return yield* (yield* ThreadStore).ensureProject({ root, name: "other" });
   });
 
 export const otherRecoveryRoot = (projectId: ProjectId) =>

@@ -27,8 +27,6 @@ import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as nodePath from "node:path";
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { Pr, Proc, ProcLive, ProcSpawnError, samePath } from "@gram/git";
 import { OrchestrationAppToolsLive } from "../app-tools/orchestration-tools.ts";
 import { PrAppToolsLive } from "../app-tools/pr-tools.ts";
@@ -76,6 +74,7 @@ import { wakeConditionsLayer } from "../wakes/condition-sources.ts";
 import type { UpstreamRelease } from "../wakes/upstream-releases.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { recordingPreWake } from "./test-pre-wake.ts";
+import { fakeGh } from "./test-gh.ts";
 import {
   fakeAutoMerges,
   fakeBranchHeads,
@@ -113,12 +112,16 @@ export interface World {
   origin?: string | undefined;
   /** The host `gh pr view` puts in a PR's URL; `github.com` when unset. */
   prHost?: string | undefined;
+  /** The login `gh api user` answers; `TEST_GH_LOGIN` when unset, and none when `null`. */
+  ghLogin?: string | null | undefined;
   /** What `gh pr view` says of a PR by number, in whichever repo it is asked about; unknown fails. */
   readonly prHeads: Map<
     number,
     {
       readonly headRefName: string;
       readonly fork?: boolean;
+      /** Who opened it: the workspace's own login (`ghLogin`) when unset. */
+      readonly author?: { readonly login: string; readonly is_bot?: boolean };
       readonly state?: string;
       readonly headRefOid?: string;
       readonly baseRef?: string;
@@ -231,7 +234,11 @@ export interface World {
         readonly identifies?: boolean;
         readonly worktrees: Map<
           string,
-          { readonly clone: string; readonly origin: string; readonly branch?: string }
+          {
+            readonly clone: string;
+            readonly origin: string;
+            readonly branch?: string;
+          }
         >;
       }
     | undefined;
@@ -355,73 +362,6 @@ const fakePublisher = (world: World) =>
       lookupPr: (_thread, pr) => Effect.sync(() => Option.some(world.prBadges.get(prKey(pr)))),
     };
   });
-
-const fakeGh = (world: World) => {
-  const fakeRun = (bin: string, args: ReadonlyArray<string>, cwd: string, token?: string) => {
-    if (bin === "git") {
-      if (args[0] === "symbolic-ref" || (args[0] === "worktree" && args[1] === "list")) {
-        const out = spawnSync(bin, args, { cwd, encoding: "utf8", timeout: 2_000 });
-        return {
-          status: out.status ?? 1,
-          stdout: out.stdout,
-          stderr: out.stderr,
-          truncated: false,
-        };
-      }
-      const origin = `${world.origin ?? "https://github.com/acme/app.git"}\n`;
-      return { status: 0, stdout: origin, stderr: "", truncated: false };
-    }
-    world.ghCalls.push([bin, ...args]);
-    world.ghDirs.push(cwd);
-    world.ghTokens.push(token);
-    if (args[0] === "pr" && args[1] === "list") {
-      const branch = args.find((arg) => arg.startsWith("--head="))?.slice("--head=".length);
-      const number = branch === undefined ? undefined : world.openPrs.get(branch);
-      const listed = number === undefined ? [] : [{ number, isCrossRepository: false }];
-      return { status: 0, stdout: JSON.stringify(listed), stderr: "", truncated: false };
-    }
-    if (args[0] === "pr" && args[1] === "view" && !args.includes("--jq")) {
-      const head = world.prHeads.get(Number(args[2]));
-      const repo = args[args.indexOf("--repo") + 1];
-      if (head === undefined) {
-        return { status: 1, stdout: "", stderr: "no pull requests found", truncated: false };
-      }
-      const view = {
-        number: Number(args[2]),
-        url: `https://${world.prHost ?? "github.com"}/${repo}/pull/${args[2]}`,
-        title: "t",
-        headRefName: head.headRefName,
-        isCrossRepository: head.fork === true,
-        state: head.state ?? "OPEN",
-        headRefOid: head.headRefOid ?? "h1",
-        baseRefName: head.baseRef ?? "main",
-      };
-      return { status: 0, stdout: JSON.stringify(view), stderr: "", truncated: false };
-    }
-    return { status: 0, stdout: "", stderr: "", truncated: false };
-  };
-  return Layer.succeed(Proc, {
-    run: (bin, args, { cwd, env }) =>
-      (bin === "gh" && args[0] === "pr" && args[1] === "merge"
-        ? (world.mergeLaunch ?? Effect.void)
-        : Effect.void
-      ).pipe(
-        Effect.andThen(
-          Effect.suspend(() =>
-            existsSync(cwd)
-              ? Effect.succeed(fakeRun(bin, args, cwd, env?.["GH_TOKEN"]))
-              : Effect.fail(new ProcSpawnError({ bin, message: `spawn ${bin} ENOENT` })),
-          ).pipe(
-            Effect.tap(() =>
-              bin === "gh" && args[0] === "pr" && args[1] === "view" && !args.includes("--jq")
-                ? (world.prHeadRead ?? Effect.void)
-                : Effect.void,
-            ),
-          ),
-        ),
-      ),
-  });
-};
 
 const gitActivity = { running: 0, started: 0 };
 

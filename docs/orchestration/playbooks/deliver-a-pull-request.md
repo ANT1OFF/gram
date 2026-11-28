@@ -92,10 +92,10 @@ check in place of CI:
 Explain a stop from its recorded state (`pr_status`, the result's `waiting`, the refusal's text), and
 fix what is yours:
 
-- **Unverified ownership** at `full` refuses to you with repair steps, never a card for the user. It
-  usually means the pull request's branch isn't the one Gram's worktree for you holds. Follow the
-  steps (check the branch out in that worktree, push), then arm again. If the pull request isn't
-  yours, ask your orchestrator.
+- **Unverified ownership** at `full` refuses to you with the reason, never a card for the user. Full
+  auto merges an open, non-fork PR in a workspace project that gh's account or a bot opened and no
+  other thread binds, from any branch. Another person's PR, a fork or another thread's isn't yours:
+  leave it, or ask your orchestrator.
 - **Conflicts with its base**: merge or rebase the base yourself, rerun your checks, push, and say in the
   pull request what you kept from each side. If the other side is a live worker's, ask it with
   `send_message` rather than guess.

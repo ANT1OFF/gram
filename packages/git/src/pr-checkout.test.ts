@@ -111,7 +111,7 @@ describe("prHead", () => {
         "view",
         "12",
         "--json",
-        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
+        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner,author",
       ]);
     }),
   );

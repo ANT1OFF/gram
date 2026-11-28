@@ -60,9 +60,7 @@ import {
   workerPrBlocker,
   workerPrIdentity,
   workerPrOwnership,
-  withMachines,
 } from "./worker-pr.ts";
-import { WorkerHosts } from "../host/worker-host.ts";
 import {
   localCheckCancelledText,
   localCheckFailedText,
@@ -257,7 +255,6 @@ export const MergeWhenReadyLive = Layer.effect(
     const publisher = yield* GitStatePublisher;
     const hub = yield* EventHub;
     const proc = yield* Proc;
-    const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
     const providerPr = yield* Pr;
     const refreshes = yield* GitRefresh;
     const recheckMs = yield* MergeRecheckMs;
@@ -351,7 +348,6 @@ export const MergeWhenReadyLive = Layer.effect(
           !(yield* workerPrIdentity(scope.thread, bound.repo, bound.number, head).pipe(
             Effect.provideService(ThreadStore, store),
             Effect.provideService(Proc, proc),
-            withMachines(machines),
           ))
         )
           return undefined;
@@ -712,12 +708,7 @@ export const MergeWhenReadyLive = Layer.effect(
             let owned:
               | {
                   readonly projects: string;
-                  readonly folders: string;
-                  readonly at: {
-                    readonly path: string;
-                    readonly hostId?: string;
-                    readonly branch: string;
-                  };
+                  readonly branch: string;
                 }
               | undefined;
             if (intent.allowedBy === "autonomy") {
@@ -749,14 +740,12 @@ export const MergeWhenReadyLive = Layer.effect(
                 ).pipe(
                   Effect.provideService(ThreadStore, store),
                   Effect.provideService(Proc, proc),
-                  withMachines(machines),
                 );
                 const ownership = typeof found === "string" ? found : undefined;
                 if (typeof found === "object")
                   owned = {
                     projects: JSON.stringify(workspace.workspace.projectIds),
-                    folders: JSON.stringify([now.value.checkout, now.value.extraCheckouts]),
-                    at: found,
+                    branch: found.branch,
                   };
                 if (ownership !== undefined) {
                   why = `the pull request is no longer this worker's own: ${explainOwnershipBlocker(ownership).reason}`;
@@ -866,8 +855,6 @@ export const MergeWhenReadyLive = Layer.effect(
                         workspace === undefined ||
                         owned === undefined ||
                         JSON.stringify(workspace.workspace.projectIds) !== owned.projects ||
-                        JSON.stringify([latest.checkout, latest.extraCheckouts]) !==
-                          owned.folders ||
                         autonomyOf(workspace.charter) !== "full" ||
                         workspace.paused !== undefined ||
                         featurePaused(workspace, latest) ||
@@ -877,12 +864,8 @@ export const MergeWhenReadyLive = Layer.effect(
                           latest,
                           bound.repo,
                           bound.number,
-                          owned.at,
                           prHostOf(fresh.url),
-                        ).pipe(
-                          Effect.provideService(ThreadStore, store),
-                          Effect.provideService(Proc, proc),
-                        ))
+                        ).pipe(Effect.provideService(ThreadStore, store)))
                       )
                         return undefined;
                     }
@@ -960,10 +943,7 @@ export const MergeWhenReadyLive = Layer.effect(
                             target: current,
                             state: context.workspace,
                           }) &&
-                          JSON.stringify(context.workspace?.workspace.projectIds) ===
-                            owned.projects &&
-                          JSON.stringify([current.checkout, current.extraCheckouts]) ===
-                            owned.folders
+                          JSON.stringify(context.workspace?.workspace.projectIds) === owned.projects
                         );
                       if (intent.userAuthorization?.reused === true) {
                         const approval = intent.userAuthorization;
@@ -987,7 +967,7 @@ export const MergeWhenReadyLive = Layer.effect(
                       }
                       return true;
                     };
-                    const reservedBranch = owned?.at.branch ?? fresh.headRef;
+                    const reservedBranch = owned?.branch ?? fresh.headRef;
                     const merge = Effect.gen(function* () {
                       const reserved = yield* reserveFence(
                         key,
@@ -1330,7 +1310,6 @@ export const MergeWhenReadyLive = Layer.effect(
         const blocker = yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
           Effect.provideService(ThreadStore, store),
           Effect.provideService(Proc, proc),
-          withMachines(machines),
           Effect.orElseSucceed(() => OWNERSHIP_BLOCKERS.unverified),
         );
         if (blocker === undefined) {
