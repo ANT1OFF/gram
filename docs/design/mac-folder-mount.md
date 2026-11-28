@@ -211,8 +211,10 @@ Two calls join `DeviceRpcs`. No existing call changes, and neither carries a pat
 
 ## 6. What the control plane and the host enforce
 
-- **Policy.** The workspace listing gains `copies: "off" | "on"`, set by the organisation, default
-  `off`. With it off the front refuses `device.copies.follow` and the app doesn't offer copying.
+- **Policy.** The workspace listing gains `copies: "off" | "on"`, a setting the organisation
+  owns. Its default is [open decision 7](#10-open-decisions). This is the organisation's choice;
+  the person's own consent is the decision on their computer, and both have to allow a copy. With
+  it off, the front refuses `device.copies.follow` and the app doesn't offer copying.
   The decision hook is asked, action `device.copy`, with the person, device, workspace, label,
   files and bytes, before a copy is followed and at each resume; the event sink gets
   `device.copy.started`, `device.copy.round` (counts and bytes, no names), `device.copy.paused`,
@@ -246,7 +248,7 @@ whose contents the person didn't look at closely.
 | F3  | **Path tricks**: a link out of the folder, a hard link to `~/.ssh/id_ed25519`, a folder swapped for a link mid-walk. | Links never followed; one-link regular files only; device, inode and the walk of [folders](personal-device.md#folders); the folder's identity checked each round.                                                                                        | Off Linux, a swap timed between the checks by a process already running as the person.                                                                 |
 | F4  | **Data published by accident**: a draft, a database dump or a downloaded file saved into the folder later.           | Updates only while the person is there; each round's counts in the row and the local log; **Pause updates**; size limits; content check.                                                                                                                 | Anything ordinary-looking the person saves there, within seconds. The decision says changes follow.                                                    |
 | F5  | **An agent writes into the mirror** to reach the computer, or to plant text another thread then trusts.              | Nothing flows back. The host puts back changed files and removes added ones at each round. Mirrors are per workspace.                                                                                                                                    | Between rounds, a planted file can be read by another thread on the same host. The mirror is no more trusted than the agent's own files.               |
-| F6  | **Other members and the organisation read it.**                                                                      | Said in the decision before it is allowed: every thread and member of the workspace, and its admins. Policy `off` by default; the hook and the sink.                                                                                                     | People skim. The copy also goes to whichever model the agents use.                                                                                     |
+| F6  | **Other members and the organisation read it.**                                                                      | Said in the decision before it is allowed: every thread and member of the workspace, and its admins. The organisation's `copies` setting; the hook and the sink.                                                                                         | People skim. The copy also goes to whichever model the agents use.                                                                                     |
 | F7  | **The copy outlives the person's intent**: kept after Stop, in a host's disk, a snapshot or a backup.                | Stop deletes at once and on every host before its next session; 7 days without resume; the sink records the deletion.                                                                                                                                    | The device can't verify deletion, and the server's backups and the hosts' disk snapshots are out of its reach. Stated in the decision.                 |
 | F8  | **Unattended use**: copies keep flowing from a laptop nobody is at.                                                  | Rounds stop with presence; resume after a quit is a decision.                                                                                                                                                                                            | What was copied stays readable to unattended workers. That is the feature; the person chose it.                                                        |
 | F9  | **A stolen sign-in** starts a copy.                                                                                  | Starting a copy is a main-owned decision on the computer; the server can't start one. Device tokens are bound to the device key.                                                                                                                         | A thief who registers their own machine copies their own files.                                                                                        |
@@ -295,7 +297,7 @@ device service in-process:
 - an agent's change in the mirror is put back at the next round and never reaches the computer;
 - Stop deletes the copy and every mirror, and a host that was offline deletes its mirror before
   its next session opens;
-- with policy `off` or the hosted features off, none of it exists.
+- with the organisation's `copies` setting off, nothing is offered or followed.
 
 ## 10. Open decisions
 
@@ -314,3 +316,8 @@ device service in-process:
    holiday; shorter limits what a forgotten copy exposes.
 6. **Where it starts**: on a folder already lent (the mock's direction A) or in a group of its own
    (direction B). The mock asks this.
+7. **The organisation's `copies` setting: on or off when nobody has set it.** Not decided yet;
+   it is a consent setting, not a feature flag. On means every member can offer a copy as soon as
+   this ships, each copy still decided by its person on their computer; off means an admin has to
+   allow copies first. The recommendation is on, as for any feature, with the admin able to turn
+   it off and the event sink recording every copy.
