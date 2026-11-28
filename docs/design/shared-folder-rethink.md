@@ -5,8 +5,8 @@ decided (29 November 2026): the mirror is replaced by the store with versions an
 machine, all six steps under [getting there](#getting-there-from-todays-folder), in order. On a
 conflict the later write wins and what it replaced is kept for fourteen days, as is a deleted
 file. Screenshots and recordings go with the thread, and a folder's images stop syncing past a
-cap. A new machine receives a scoped copy and fetches the rest on demand. Retention is still
-open. The
+cap. A new machine receives a scoped copy and fetches the rest on demand. A feature's folder is
+archived seven days after the feature is done and deleted thirty days after that. The
 [shared folder section](../AGENTS_AND_FEATURES.md#workspace-shared-folder) describes what ships
 today.
 
@@ -300,7 +300,7 @@ two late files.
 
 ### Next: a lifetime and a smaller first copy
 
-1. **A folder per feature, which closes with the feature.** A worker's note names
+1. **A folder per feature, which closes with the feature** (decided). A worker's note names
    `<shared>/<feature>/` as its place to write. Gram records which thread and feature wrote each
    path. When the feature's work is over (its pull requests merged, or its card closed), the
    folder becomes read-only; seven days later it moves to an archive on the control plane, outside
@@ -308,7 +308,8 @@ two late files.
    is the one place that never expires, with a small size limit. A loose file outside both expires
    after fourteen days untouched. The orchestrator is shown what is about to be deleted.
    Cost: about a week. Risk: deleting something wanted, which is why archiving comes first, a pin
-   holds a folder, and `keep/` is exempt. The retention numbers are the person's choice.
+   holds a folder, and `keep/` is exempt. Seven and thirty days are the defaults chosen for the desktop; an embedder
+   may make them a setting.
 2. **A machine gets what its threads need, and a list of the rest** (decided). Sent at once: its threads'
    feature folders, `keep/`, any path the brief names, and whatever was written in the last day up
    to a size limit. Everything else is in an index file at the folder's root (path, size, age,
