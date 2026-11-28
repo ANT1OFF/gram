@@ -46,11 +46,10 @@ import { ThreadPorts } from "../ports/service.ts";
 import { closeAtRest } from "../runtime/close-at-rest.ts";
 import { ThreadRuntimes, type ClaimGuard } from "../runtime/thread-runtimes.ts";
 import { TerminalGate } from "../terminal/gate.ts";
-import { Orchestration } from "../orchestration/service.ts";
 import { GitStatePublisher } from "./publisher.ts";
 import { sweepDocs } from "../docs/docs-sweep.ts";
 import { Docs } from "../docs/docs.ts";
-import { cleanupNotes, underWorktreesFolder, type Cleaned } from "./storage.ts";
+import { underWorktreesFolder, type Cleaned } from "./storage.ts";
 import { cachedFolderSize, forgetFolderSize } from "./worktree-size.ts";
 import { DAY_MS } from "../zone-time.ts";
 
@@ -677,7 +676,6 @@ export const WorktreeSweepLive: Layer.Layer<
 > = Layer.effectDiscard(
   Effect.gen(function* () {
     const store = yield* ThreadStore;
-    const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const docs = Option.getOrUndefined(yield* Effect.serviceOption(Docs));
     const publisher = yield* GitStatePublisher;
     const docsPass =
@@ -695,13 +693,9 @@ export const WorktreeSweepLive: Layer.Layer<
       const settings = yield* store.getSettings;
       const sweep = worktreeSweepOf(settings);
       if (sweep === undefined) return;
-      const { cleaned, ...counts } = yield* sweepOnce(sweep);
+      const { cleaned: _, ...counts } = yield* sweepOnce(sweep);
       if (counts.freed + counts.removed === 0) return;
       yield* Effect.logInfo("worktree sweep").pipe(Effect.annotateLogs({ ...counts }));
-      if (orchestration === undefined || cleaned.length === 0) return;
-      const notes = cleanupNotes(cleaned, yield* store.listWorkspaces, yield* store.listProjects);
-      for (const { workspaceId, note } of notes)
-        yield* orchestration.noteQuietly(workspaceId, note);
     }).pipe(Effect.catchCause(() => Effect.logWarning("worktree sweep pass failed")));
     const pass = worktreePass.pipe(Effect.andThen(docsPass));
     yield* Effect.sleep(SWEEP_EVERY).pipe(

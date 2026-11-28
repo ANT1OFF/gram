@@ -1,3 +1,4 @@
+import { wakeOnEverything } from "./service-kit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   isOpenQuestion,
@@ -939,6 +940,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
         Effect.gen(function* () {
           const orchestration = yield* Orchestration;
           const { session, workspaceId, worker } = yield* withWorker(world);
+          yield* wakeOnEverything(session);
           yield* asked(worker.session);
           yield* asked(worker.session, { question: "Rename the table?" });
           yield* session.callTool("forward_question", { questionId: "WQ1" });

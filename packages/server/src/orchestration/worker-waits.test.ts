@@ -1,3 +1,4 @@
+import { wakeOnEverything } from "./service-kit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import type { WaitId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
@@ -285,6 +286,7 @@ describe("an orchestrator and its workspace's Waiting on you", () => {
         world,
         Effect.gen(function* () {
           const { session, worker } = yield* withWorker(world);
+          yield* wakeOnEverything(session);
           const live = yield* spawn(session, { feature: "mail", title: "Mail trigger" });
           yield* completeTurn(session);
           yield* worker.session.callTool("wait_on_user", {

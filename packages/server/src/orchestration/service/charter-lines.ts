@@ -1,0 +1,68 @@
+import {
+  autonomyOf,
+  briefFooterOf,
+  routineWhenText,
+  type OrchestratorCharter,
+  type RosterModel,
+  type Thread,
+} from "@gram/contracts";
+import { rosterText, type RosterCatalogue, type RosterUnavailable } from "../rules.ts";
+import { packingLine } from "../worker-packing.ts";
+import {
+  AUTONOMY_LINES,
+  footerLine,
+  OTHER_WORKER_MODELS_LINE,
+  ROUTE_AT_LIMIT_LINE,
+  WATCH_DEFAULT_BRANCH_LINE,
+} from "./kit.ts";
+
+const routineLines = (charter: OrchestratorCharter): ReadonlyArray<string> => {
+  const on = (charter.routines ?? []).filter((routine) => routine.off !== true);
+  return on.length === 0
+    ? []
+    : [
+        `routines, each starting a fresh worker of yours (or, marked so, putting its brief in your digest) on its schedule; a digest notes each run, and routine_create and routine_update change them: ${on
+          .map(
+            (routine) =>
+              `"${routine.name}" ${routineWhenText(routine)}${routine.target === "orchestrator" ? " (to you)" : ""}`,
+          )
+          .join("; ")}`,
+      ];
+};
+
+/** The charter as the boot digest gives it, one line per term. */
+export const charterLines = (
+  charter: OrchestratorCharter,
+  mode: Thread["mode"],
+  here: {
+    readonly roster: ReadonlyArray<RosterModel>;
+    readonly unavailable: RosterUnavailable;
+    readonly catalogue?: RosterCatalogue | undefined;
+  },
+): ReadonlyArray<string> => [
+  `at most ${charter.maxConcurrentWorkers} workers at once; one more asks the user`,
+  ...(charter.pauseAtLimitPct === undefined
+    ? []
+    : [
+        `new workers pause at ${charter.pauseAtLimitPct}% of a subscription limit: spawn_worker asks the user once per window, and while they pause new workers it is refused until the reset; running workers carry on`,
+      ]),
+  AUTONOMY_LINES[autonomyOf(charter)],
+  `merge review policy: ${charter.mergeReviewPolicy ?? "bot"} (automatic uses approving configured bots, otherwise solo; solo requires passing CI or Gram's own full check of the head merged onto its base, which merge_when_ready runs itself, and GitHub merge rules)`,
+  ...(charter.repoMergeReviewPolicies ?? []).map(
+    ({ repo, policy }) => `merge review policy for ${repo}: ${policy}`,
+  ),
+  ...(charter.routeAtLimit === true ? [ROUTE_AT_LIMIT_LINE] : []),
+  ...(packingLine(charter) === undefined ? [] : [packingLine(charter)!]),
+  ...(charter.watchDefaultBranch === true ? [WATCH_DEFAULT_BRANCH_LINE] : []),
+  ...(briefFooterOf(charter) === undefined ? [] : [footerLine(briefFooterOf(charter)!)]),
+  ...routineLines(charter),
+  charter.workerModels === undefined
+    ? `workers start in ${mode} mode on your own model`
+    : rosterText(
+        `workers start in ${mode} mode, on one of these worker models (agent:model, then what the user wants it used for):`,
+        here.roster,
+        here.unavailable,
+        here.catalogue,
+      ),
+  ...(charter.otherWorkerModels === true ? [OTHER_WORKER_MODELS_LINE] : []),
+];

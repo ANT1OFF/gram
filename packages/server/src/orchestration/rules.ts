@@ -1,5 +1,16 @@
 import { dreamSupportFor, type OutwardGate, type ToolAudience } from "@gram/agents";
 import {
+  actionUrgency,
+  moreUrgent,
+  reportUrgency,
+  stateUrgency,
+  waitsOnSomeone,
+  wakeOf,
+  type Urgency,
+} from "./wake-policy.ts";
+import { actionEvidenceKey, actionEvidenceText } from "./action-evidence.ts";
+import { workText } from "./work-text.ts";
+import {
   AgentKind,
   type Autonomy,
   autonomyOf,
@@ -21,6 +32,7 @@ import {
   type DigestChange,
   type DigestReport,
   type DigestVariant,
+  type DigestWakeAlso,
   FEATURE_PLAN_MAX_STAGES,
   FEATURE_STAGE_MAX,
   FEATURE_STAGE_NOTE_MAX,
@@ -78,7 +90,6 @@ import {
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
-import { redactText } from "../logging/redact.ts";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
 import { ROLE_AGENTS } from "./role-agents.ts";
 
@@ -1185,85 +1196,6 @@ export const newDigestReports = (
   });
 };
 
-const actionEvidenceText = (worker: FeatureLedgerEntry["workers"][number]): string => {
-  const request = worker.pendingRequests[0];
-  if (request !== undefined)
-    return `user: answer ${request.kind}${request.requestId ? ` [request ${request.requestId}]` : ""}`;
-  const prs = [
-    worker.pr,
-    ...(worker.morePrs ?? []),
-    ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
-  ].filter((pr) => pr?.state === "open");
-  for (const pr of prs) {
-    if (pr === undefined) continue;
-    const name = `${pr.repo}#${pr.number}`;
-    if (pr.mergeState === "DIRTY")
-      return `verified git conflict on ${name}; this worker must resolve it`;
-    if (pr.mergeWhenReady?.hold !== undefined)
-      return `${name}: merge held: ${workText(pr.mergeWhenReady.hold)}; preserve the hold until its owner releases it`;
-    const dependencies = (pr.dependsOn ?? []).filter(
-      (dependency) => dependency.mergeAfter !== false && dependency.state !== "merged",
-    );
-    if (dependencies.length > 0)
-      return `${name}: wait for dependencies ${dependencies.map((dependency) => `${dependency.repo}#${dependency.number}${dependency.threadId ? ` [thread ${dependency.threadId}]` : ""}`).join(", ")}`;
-    if (pr.checks?.startsWith("failing"))
-      return `${name}: CI failing; this worker must inspect and fix the failed checks`;
-    if (pr.checks?.startsWith("pending")) return `${name}: CI pending; wait for checks to settle`;
-    if (pr.verdictOnHead === "changesRequested" || pr.reviewDecision === "CHANGES_REQUESTED")
-      return `${name}: review requests changes; this worker must address the findings`;
-    if (pr.botOnHead === "reviewing") return `${name}: review in flight; wait for its findings`;
-    if (pr.reviewDecision === "REVIEW_REQUIRED")
-      return `${name}: awaiting requested review${pr.reviewRequests?.length ? ` from ${pr.reviewRequests.map((reviewer) => workText(reviewer.name)).join(", ")}` : ""}`;
-  }
-  const open = prs.find((pr) => pr !== undefined);
-  if (open !== undefined) {
-    const facts = [
-      ...(open.checks === undefined ? [] : [`checks ${open.checks}`]),
-      ...(open.mergeState === undefined ? [] : [`merge ${open.mergeState}`]),
-    ];
-    return `${open.repo}#${open.number}: ${facts.length === 0 ? "no checks or review to wait for" : facts.join(", ")}`;
-  }
-  const merged = [
-    worker.pr,
-    ...(worker.morePrs ?? []),
-    ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
-  ].flatMap((pr) => (pr?.state === "merged" ? [`${pr.repo}#${pr.number}`] : []));
-  if (merged.length > 0) return `${merged.join(", ")} merged`;
-  return "no open pull request or request left";
-};
-
-const actionEvidenceKey = (worker: FeatureLedgerEntry["workers"][number]): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify({
-        prs: [
-          worker.pr,
-          ...(worker.morePrs ?? []),
-          ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
-        ]
-          .filter((pr) => pr !== undefined && pr.state !== "closed")
-          .map((pr) =>
-            pr?.state === "merged"
-              ? { repo: pr.repo, number: pr.number, state: pr.state }
-              : {
-                  ...pr,
-                  conflictedMin: undefined,
-                  dependsOn: pr?.dependsOn?.map((dependency) => ({
-                    ...dependency,
-                    rounds: undefined,
-                  })),
-                },
-          ),
-        requests: worker.pendingRequests.map((request) => [
-          request.requestId,
-          request.kind,
-          request.summary,
-        ]),
-        reportStands: worker.reportStands,
-      }),
-    )
-    .digest("hex");
-
 /** The ledger as of the last acknowledged digest, by thread id; plain JSON, so the outbox stores it as is. */
 export type DigestSnapshot = Readonly<Record<string, WorkerSnapshot>>;
 
@@ -1272,8 +1204,13 @@ export interface DigestDiff {
   readonly changes: ReadonlyArray<DigestChange>;
   /** Feature-level transitions, for `OrchestrationDigest.notes`. */
   readonly notes: ReadonlyArray<string>;
-  /** Whether this diff alone justifies a turn of the orchestrator. */
+  /** Whether this diff alone justifies a turn of the orchestrator now (`Urgency` `now`). */
   readonly worthWaking: boolean;
+  /**
+   * Nothing in it is `now`, but something is `later`: it rides along on the next digest, or goes on
+   * its own after `COALESCE_WINDOW_MS`.
+   */
+  readonly later: boolean;
   /** What to persist once the digest carrying this diff is acknowledged. */
   readonly nextSnapshot: DigestSnapshot;
 }
@@ -1363,8 +1300,12 @@ const snapshotStates = (snapshot: DigestSnapshot): ReadonlyMap<string, WorkerSta
 export const digestDiff = (input: {
   readonly snapshot: DigestSnapshot;
   readonly ledger: { readonly features: ReadonlyArray<FeatureLedgerEntry> };
-  /** Reports filed since the last acknowledged digest. */
-  readonly reports: ReadonlyArray<Pick<WorkerReport, "threadId">>;
+  /** Reports filed since the last acknowledged digest; one without a state counts as a decision. */
+  readonly reports: ReadonlyArray<
+    Pick<WorkerReport, "threadId"> & { readonly state?: WorkerReport["state"] | undefined }
+  >;
+  /** What the charter has wake the orchestrator at once beyond what it must act on. */
+  readonly wakeAlso?: ReadonlyArray<DigestWakeAlso> | undefined;
   /** Workers removed while parked, including ones archived since the last delivered snapshot. */
   readonly archivedRemovals?: ReadonlyArray<ThreadId> | undefined;
   /** By thread id, how many of each worker's turns have ended with nothing queued behind them. */
@@ -1399,11 +1340,20 @@ export const digestDiff = (input: {
   const changes: Array<DigestChange> = [];
   const notes: Array<string> = [];
   const next: Record<string, WorkerSnapshot> = {};
-  let loud = false;
+  let urgency: Urgency = "none";
+  const workers = new Map(
+    ledger.features
+      .flatMap((feature) => feature.workers)
+      .map((worker) => [worker.threadId, worker]),
+  );
+  const also = new Set(input.wakeAlso ?? []);
   const ownedCi = ciFixOwnedPrs(ledger.features.flatMap((feature) => feature.workers));
 
   for (const feature of ledger.features) {
     const quietFeature = held(feature.feature);
+    const raise = (by: Urgency) => {
+      if (!quietFeature) urgency = moreUrgent(urgency, by);
+    };
     for (const worker of feature.workers) {
       const before = snapshot[worker.threadId];
       const contract =
@@ -1442,7 +1392,7 @@ export const digestDiff = (input: {
               : `the thread of its worker ${label(worker.title)} is closed`,
           ),
         );
-        loud ||= !quietFeature;
+        raise("now");
       }
       if (worker.state === "archived") continue;
       const named = { threadId: worker.threadId, feature: worker.feature, title: worker.title };
@@ -1484,20 +1434,19 @@ export const digestDiff = (input: {
           }`,
         );
       }
-      const actionChanged =
-        before?.actionKey !== undefined && before.actionKey !== actionEvidenceKey(worker);
-      if (actionChanged) {
-        remarks.push(actionEvidenceText(worker));
-      }
+      const action =
+        before?.actionKey !== undefined && before.actionKey !== actionEvidenceKey(worker)
+          ? actionUrgency(worker, also)
+          : "none";
+      if (action !== "none") remarks.push(actionEvidenceText(worker));
+      const alarming = wentQuiet || switched || worker.worktreeMissing === true;
       if (before === undefined) {
         changes.push({
           ...named,
           to: worker.state,
           ...(remarks.length === 0 ? {} : { note: remarks.join("; ") }),
         });
-        loud ||=
-          !quietFeature &&
-          (wentQuiet || worker.worktreeMissing === true || !QUIET_STATES.has(worker.state));
+        raise(alarming ? "now" : stateUrgency(undefined, worker.state, also));
         continue;
       }
       if (before.interface !== undefined && contract !== before.interface) {
@@ -1512,15 +1461,11 @@ export const digestDiff = (input: {
         to: worker.state,
         ...(remarks.length === 0 ? {} : { note: remarks.join("; ") }),
       });
-      loud ||=
-        !quietFeature &&
-        (wentQuiet ||
-          switched ||
-          actionChanged ||
-          worker.worktreeMissing === true ||
-          contract !== before.interface ||
-          (before.state !== worker.state &&
-            (!QUIET_STATES.has(before.state) || !QUIET_STATES.has(worker.state))));
+      raise(
+        alarming || contract !== before.interface
+          ? "now"
+          : moreUrgent(action, stateUrgency(before.state, worker.state, also)),
+      );
     }
   }
 
@@ -1536,7 +1481,7 @@ export const digestDiff = (input: {
       to: "archived",
       note: "no longer your worker: it was detached or closed",
     });
-    loud ||= !held(before.feature);
+    if (!held(before.feature)) urgency = "now";
     for (const key of before.failing ?? []) {
       if (ownedCi.has(key) || before.orphaned?.includes(key) === true) continue;
       notes.push(
@@ -1562,7 +1507,20 @@ export const digestDiff = (input: {
   return {
     changes,
     notes,
-    worthWaking: loud || input.reports.some((report) => !heldThreads.has(report.threadId)),
+    ...wakeOf(
+      input.reports
+        .filter((report) => !heldThreads.has(report.threadId))
+        .reduce<Urgency>(
+          (most, report) =>
+            moreUrgent(
+              most,
+              report.state === undefined || waitsOnSomeone(workers.get(report.threadId))
+                ? "now"
+                : reportUrgency(report.state, also),
+            ),
+          urgency,
+        ),
+    ),
     nextSnapshot: next,
   };
 };
@@ -2042,18 +2000,6 @@ type BackgroundWork = Pick<BackgroundTask, "kind" | "description" | "command" | 
 
 /** How many pieces of stopped background work a restart names before it counts the rest. */
 export const RESTART_WORK_NAMED = 5;
-
-const workText = (text: string): string => {
-  const line = redactText(text)
-    .replaceAll(/\s+/g, " ")
-    .trim()
-    .replaceAll("<", "‹")
-    .replaceAll(">", "›")
-    .replaceAll("`", "'")
-    .replaceAll("“", '"')
-    .replaceAll("”", '"');
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
-};
 
 const workLabel = (work: BackgroundWork): string => {
   const shown = workText(work.command ?? work.description);
