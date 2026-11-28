@@ -474,7 +474,7 @@ export const MAX_LINES = {
     "apps/web/src/welcome/welcome.tsx": 733,
     "packages/agents/src/claude/mapper.test.ts": 2134,
     "packages/agents/src/claude/mapper.ts": 1089,
-    "packages/agents/src/claude/session.test.ts": 3552,
+    "packages/agents/src/claude/session.test.ts": 3359,
     "packages/agents/src/claude/session.ts": 1756,
     "packages/agents/src/codex/mapper.ts": 1060,
     "packages/agents/src/codex/servers.ts": 968,
