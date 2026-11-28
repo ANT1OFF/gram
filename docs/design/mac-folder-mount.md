@@ -212,7 +212,7 @@ Two calls join `DeviceRpcs`. No existing call changes, and neither carries a pat
 ## 6. What the control plane and the host enforce
 
 - **Policy.** The workspace listing gains `copies: "off" | "on"`, a setting the organisation
-  owns. Its default is [open decision 7](#10-open-decisions). This is the organisation's choice;
+  owns, **on** unless an admin turns it off ([decision 7](#10-open-decisions)). This is the organisation's choice;
   the person's own consent is the decision on their computer, and both have to allow a copy. With
   it off, the front refuses `device.copies.follow` and the app doesn't offer copying.
   The decision hook is asked, action `device.copy`, with the person, device, workspace, label,
@@ -316,8 +316,7 @@ device service in-process:
    holiday; shorter limits what a forgotten copy exposes.
 6. **Where it starts**: on a folder already lent (the mock's direction A) or in a group of its own
    (direction B). The mock asks this.
-7. **The organisation's `copies` setting: on or off when nobody has set it.** Not decided yet;
-   it is a consent setting, not a feature flag. On means every member can offer a copy as soon as
-   this ships, each copy still decided by its person on their computer; off means an admin has to
-   allow copies first. The recommendation is on, as for any feature, with the admin able to turn
-   it off and the event sink recording every copy.
+7. **The organisation's `copies` setting when nobody has set it.** Decided on 28 November 2026:
+   **on** (Johan). It is a consent setting, not a feature flag. Every member can offer a copy as
+   soon as this ships, each copy still decided by its person on their computer, and an admin can
+   turn it off; the event sink records every copy.
