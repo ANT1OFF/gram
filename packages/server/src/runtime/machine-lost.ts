@@ -13,10 +13,10 @@ export const MACHINE_LOST_KEY = "machine-lost";
 export const machineLostText = (machine: string, during?: string): string =>
   `Note: ${machine}, the machine this session runs on, was lost and your last turn was cut off` +
   (during === undefined ? "" : ` while \`${during}\` ran`) +
-  ". This is the same conversation, resumed after it came back. The folder is as it was last " +
-  "saved, a few minutes before the machine went, so check what is there before you carry on: " +
-  "the last edits may be missing, and anything that was running (shells, background tasks, " +
-  "subagents) stopped. Run again what was cut off, then continue where you left off.";
+  ". Same conversation, resumed. Recent edits may be missing and whatever ran (shells, " +
+  "background tasks, subagents) stopped. Before you replay anything, check what happened: " +
+  "git status, the PR, what an outside call did. Rerun only what is confirmed not done or safe " +
+  "to repeat, then carry on.";
 
 /** What a tool call the loss cut off ends with: it was stopped, how it ended is unknown. */
 export const machineLostToolText = (machine: string): string =>
