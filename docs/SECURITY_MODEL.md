@@ -106,20 +106,20 @@ A hosted server you sign in to may offer machines for your orchestrators' worker
 
 ## What waits on you, sent to a hosted server
 
-With the app signed in to a hosted server that names `asks_endpoint`, what waits on you here is
-sent there for its inbox ([embedding](EMBEDDING.md#a-desktops-asks-for-a-hosted-server)). It is
-on unless turned off in Settings → Machines → Hosted servers, and nothing is sent while you are
-signed in nowhere that takes it.
+With the app signed in to a hosted server that names `asks_endpoint`, the person can let one of
+their workspaces there take what waits on them in workspaces of this computer they choose
+([embedding](EMBEDDING.md#a-desktops-asks-for-a-hosted-server)). Off until they allow it, in a
+dialog the app's main process draws; Stop ends it at once.
 
-- **What goes.** Each approval card, question and Waiting on you item as the event sink's
-  `ask.opened` and `ask.resolved` carry it (its title and text, an approval's command, a draft's
-  copy text, a review's link) and `sink.started`'s list of what is open. Never a thread's
-  messages, statuses, usage, digests, reports or worker messages: the desktop's outbox keeps
-  nothing else (`asksOnly`, `embedding/desktop-sink.ts`).
-- **How.** Through the desktop app, with a token narrowed to `asks:mirror` and bound to the device
-  key. The server never holds it, and nothing new is kept on disk but the outbox of ask events.
+- **What goes.** For each approval, question and Waiting on you item of the chosen workspaces: what
+  kind it is and its title, screened of links and anything that looks like a credential. Never its
+  text, a draft, a link, a command, choices, a plan, or anything of a thread's messages, statuses,
+  usage, digests or reports.
+- **How.** Through main, with a token narrowed to `asks:mirror` and bound to the device key. Main
+  holds the person's choice and checks every batch against it, field by field, before it leaves;
+  the server process can't widen where asks go or what they carry.
 - **Does not.** Let the server answer them: they are answered here. Offline, they wait in the
-  outbox and go once the server answers.
+  target's own outbox and go once the server answers; nothing queued for one target goes to another.
 
 ## How to judge a finding
 

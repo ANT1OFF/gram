@@ -802,7 +802,7 @@ export const makeEventSink = (
       const held: ReadonlyArray<SinkEvent> = outbox.after(confirmed, batchSize);
       if (held.length === 0) return "empty" as const;
       let events = held;
-      if (options.messages !== undefined) {
+      if (options.messages !== undefined || options.batchBytes !== undefined) {
         let bytes = 0;
         const fits = held.findIndex(
           (event) => (bytes += JSON.stringify(event).length) > batchBytes,

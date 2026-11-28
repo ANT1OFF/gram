@@ -341,6 +341,14 @@ export interface HostedDeviceView {
     readonly runsWork?: boolean;
     /** It takes what waits on the person here, for its inbox. Absent from shells older than it. */
     readonly takesAsks?: boolean;
+    /**
+     * Where the person allowed what waits on them here to go on this server, and from which of
+     * this computer's workspaces (Gram's ids, with their names then). Absent: nothing goes.
+     */
+    readonly asks?: {
+      readonly workspaceId: string;
+      readonly local: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    };
     readonly workspaces: ReadonlyArray<{
       readonly id: string;
       readonly name: string;
@@ -586,6 +594,18 @@ export interface DesktopBridge extends DesktopWindows {
     resume(origin: string, workspace: string): Promise<HostedDeviceDone>;
     stop(origin: string, workspace: string): Promise<void>;
     liftPause(origin: string): Promise<HostedDeviceDone>;
+    /**
+     * Asks the person, in a dialog the shell draws, to let `origin`'s `workspace` take what waits
+     * on them in the local workspaces `local`: each item's kind and a screened title, nothing
+     * else. Nothing is sent before they say yes. Absent from shells older than it.
+     */
+    allowAsks?(
+      origin: string,
+      workspace: string,
+      local: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+    ): Promise<HostedDeviceDone>;
+    /** Stops sending what waits on the person to `origin`, at once. */
+    stopAsks?(origin: string): Promise<void>;
     startAfresh(): Promise<HostedDeviceDone>;
     /** The local record, read again on each call. */
     activity(): Promise<HostedDeviceActivity | null>;

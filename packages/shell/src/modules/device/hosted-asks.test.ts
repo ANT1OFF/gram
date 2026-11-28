@@ -1,20 +1,49 @@
-// What waits on the person here goes to one hosted server signed in to, with that sign-in's
-// `asks:mirror` token, into one of their workspaces there, and nowhere else.
+// What waits on the person here goes only where they authorized it: one workspace of a server
+// signed in to, from the local workspaces chosen for it, with that sign-in's `asks:mirror` token.
+// Main rebuilds every batch from what an ask may carry before it leaves, and refuses the rest.
 
 import type { HostedDiscovery, HostedWorkspace } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import type { HostedScope, TokenKeeper } from "./hosted.ts";
-import { hostedAsks } from "./hosted-asks.ts";
+import { type AsksChoice, asksDecisions, hostedAsks } from "./hosted-asks.ts";
 import { devicePrivateKeyFrom, generateDeviceKey } from "./keys.ts";
 
 const ORIGIN = "https://hosted.example.test";
 const key = devicePrivateKeyFrom(generateDeviceKey().privateKeyPem);
-const workspace = { id: "ws-1", name: "One", organisation: "Acme" } as HostedWorkspace;
+const workspaces = [
+  { id: "hw-1", name: "One", organisation: "Acme" },
+  { id: "hw-2", name: "Two", organisation: "Acme" },
+] as unknown as ReadonlyArray<HostedWorkspace>;
+const allowed: AsksChoice = { workspaceId: "hw-1", local: [{ id: "ws-a", name: "Here A" }] };
 
-const setup = (server: { asks?: boolean; signedOut?: boolean; paused?: boolean } = {}) => {
+const batch = (events: ReadonlyArray<Record<string, unknown>>) => ({
+  v: 1,
+  source: "src-1",
+  events: events.map((event, index) => ({ seq: index + 1, at: 1_800_000_000_000, ...event })),
+});
+const opened = (workspaceId = "ws-a") => ({
+  type: "ask.opened",
+  threadId: "thr-a",
+  workspaceId,
+  actor: { kind: "person", id: "ada" },
+  data: {
+    id: "wt:thr-a:w-1",
+    kind: "wait",
+    wait: "draft",
+    shown: "r0",
+    title: "Send password: hunter2 to https://x.test",
+    body: "SECRET_BODY",
+    copy: "SECRET_COPY",
+    link: "https://x.test/?sig=SECRET",
+  },
+});
+
+const setup = (
+  server: { asks?: AsksChoice | undefined; signedOut?: boolean; paused?: boolean } = {},
+) => {
   const discovery = {
     name: "Example hosted",
-    ...(server.asks === false ? {} : { asks_endpoint: `${ORIGIN}/desktop/asks` }),
+    asks_endpoint: `${ORIGIN}/desktop/asks`,
   } as unknown as HostedDiscovery;
   const scopes: HostedScope[] = [];
   const keeper = {
@@ -36,7 +65,7 @@ const setup = (server: { asks?: boolean; signedOut?: boolean; paused?: boolean }
       headers: init?.headers as Record<string, string>,
       body: JSON.parse(String(init?.body)),
     });
-    return new Response(JSON.stringify({ ack: 3 }), {
+    return new Response(JSON.stringify({ ack: 1 }), {
       headers: { "content-type": "application/json" },
     });
   };
@@ -46,46 +75,111 @@ const setup = (server: { asks?: boolean; signedOut?: boolean; paused?: boolean }
     key,
     keeper,
     limits: { paused: () => server.paused === true },
-    workspaces: [workspace],
+    workspaces,
+    asks: "asks" in server ? server.asks : allowed,
   };
   const asks = hostedAsks({
     servers: () => [held],
     callsOf: () => ({ discovery, keeper, key, fetch }),
   });
-  return { asks, sent, scopes };
+  const decisions = asksDecisions({
+    known: (origin) => (origin === ORIGIN ? held : undefined),
+    save: async () => undefined,
+    changed: () => undefined,
+  });
+  return { asks, decisions, held, sent, scopes };
 };
 
-describe("a computer's asks", () => {
-  it("go to the server signed in to, with its own sign-in, into the person's workspace", async () => {
+describe("a computer's asks, as main sends them", () => {
+  it("go to the authorized workspace with that sign-in, rebuilt to a kind and a screened title", async () => {
     const { asks, sent, scopes } = setup();
-    expect(asks.asksTarget()).toEqual({
-      origin: ORIGIN,
-      server: "Example hosted",
-      workspaceId: "ws-1",
-      workspace: "One",
+    expect(asks.asksTargets()).toEqual([
+      {
+        origin: ORIGIN,
+        server: "Example hosted",
+        workspaceId: "hw-1",
+        workspace: "One",
+        account: "ada",
+        local: ["ws-a"],
+      },
+    ]);
+    expect(await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).toEqual({
+      ok: true,
+      ack: 1,
     });
-    const batch = { v: 1, source: "s", events: [] };
-    expect(await asks.sendAsks(ORIGIN, "ws-1", batch)).toEqual({ ok: true, ack: 3 });
     expect(scopes).toEqual(["asks:mirror"]);
-    expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
       url: `${ORIGIN}/desktop/asks`,
       headers: { authorization: "DPoP at" },
-      body: { workspaceId: "ws-1", batch },
+      body: {
+        workspaceId: "hw-1",
+        batch: {
+          v: 1,
+          source: "src-1",
+          events: [
+            {
+              seq: 1,
+              at: 1_800_000_000_000,
+              type: "ask.opened",
+              data: {
+                id: "wt:thr-a:w-1",
+                kind: "wait",
+                wait: "draft",
+                shown: "r0",
+                title: "Send password: [redacted] to [link]",
+              },
+            },
+          ],
+        },
+      },
     });
-    expect(sent[0]!.headers["dpop"]).toBeDefined();
+    const text = JSON.stringify(sent);
+    expect(text).not.toContain("SECRET");
+    expect(text).not.toContain("ws-a");
+    expect(text).not.toContain("actor");
   });
 
-  it("go nowhere when signed out, paused, not taken there, or named for elsewhere", async () => {
-    for (const server of [{ signedOut: true }, { paused: true }, { asks: false }]) {
+  it("go nowhere but the exact target allowed, and nothing but what an ask may carry", async () => {
+    for (const server of [{ asks: undefined }, { signedOut: true }, { paused: true }]) {
       const { asks, sent } = setup(server);
-      expect(asks.asksTarget()).toBeUndefined();
-      expect((await asks.sendAsks(ORIGIN, "ws-1", {})).ok).toBe(false);
+      expect(asks.asksTargets()).toEqual([]);
+      expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).ok).toBe(false);
       expect(sent).toEqual([]);
     }
     const { asks, sent } = setup();
-    expect((await asks.sendAsks("https://other.example.test", "ws-1", {})).ok).toBe(false);
-    expect((await asks.sendAsks(ORIGIN, "ws-not-mine", {})).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-2", "ada", batch([opened()]))).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "bob", batch([opened()]))).ok).toBe(false);
+    // An ask of a local workspace not chosen, or any other event, refuses the whole batch.
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened("ws-b")]))).ok).toBe(false);
+    expect(
+      (
+        await asks.sendAsks(
+          ORIGIN,
+          "hw-1",
+          "ada",
+          batch([{ type: "message", workspaceId: "ws-a", data: { id: "m1" } }]),
+        )
+      ).ok,
+    ).toBe(false);
+    const huge = batch(
+      Array.from({ length: 200 }, () => ({
+        type: "sink.started",
+        data: { openAsks: Array.from({ length: 2000 }, (_, at) => ({ id: `wt:t:w-${at}` })) },
+      })),
+    );
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", huge)).ok).toBe(false);
     expect(sent).toEqual([]);
+  });
+
+  it("stop at once when stopped, and are allowed only to a workspace of the person's there", async () => {
+    const { asks, decisions, sent } = setup();
+    await decisions.stopAsks(ORIGIN);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).ok).toBe(false);
+    expect(sent).toEqual([]);
+    expect((await decisions.allowAsks(ORIGIN, { ...allowed, workspaceId: "hw-9" })).ok).toBe(false);
+    expect((await decisions.allowAsks(ORIGIN, { ...allowed, local: [] })).ok).toBe(false);
+    expect(asks.asksTargets()).toEqual([]);
+    expect(await decisions.allowAsks(ORIGIN, allowed)).toEqual({ ok: true });
+    expect(asks.asksTargets()).toHaveLength(1);
   });
 });

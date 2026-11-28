@@ -2,12 +2,12 @@
 import {
   applySettingsPatch,
   embeddingOn,
-  hostedAsksOn,
   DEFAULT_SETTINGS,
   type DesktopBridge,
   type HostedDeviceActivity,
   type HostedDeviceView,
 } from "@gram/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -95,14 +95,17 @@ const withHosted = (on: boolean, bridge: Bridge | undefined) => {
 };
 
 const api = {
+  listWorkspaces: async () => [],
   updateSettings: async (patch: Parameters<Api["updateSettings"]>[0]) =>
     applySettingsPatch(useServerSettings.getState().settings!, patch),
 } as unknown as Api;
 
 const page = () => (
-  <ApiProvider api={api}>
-    <HostedServersPage />
-  </ApiProvider>
+  <QueryClientProvider client={new QueryClient()}>
+    <ApiProvider api={api}>
+      <HostedServersPage />
+    </ApiProvider>
+  </QueryClientProvider>
 );
 
 afterEach(() => {
@@ -123,16 +126,32 @@ describe("Settings → Machines → Hosted servers", () => {
     await waitFor(() => expect(embeddingOn(useServerSettings.getState().settings!)).toBe(true));
   });
 
-  it("sends what waits on you to a server that takes it, on until turned off", async () => {
-    const taking = view("off");
-    withHosted(true, bridgeWith({ servers: [{ ...taking.servers[0]!, takesAsks: true }] }));
+  it("sends what waits on you nowhere until allowed, and stops at once", async () => {
+    const taking = view("off").servers[0]!;
+    const bridge = bridgeWith({ servers: [{ ...taking, takesAsks: true }] });
+    const allowAsks = vi.fn(async () => ({ ok: true as const }));
+    const stopAsks = vi.fn(async () => undefined);
+    withHosted(true, { ...bridge, allowAsks, stopAsks });
+    const { unmount } = render(page());
+    expect((await screen.findByTestId("hosted-asks-off")).textContent).toContain(
+      "Off: nothing is sent.",
+    );
+    expect(screen.getByRole("button", { name: "Send them…" }).hasAttribute("disabled")).toBe(true);
+    expect(allowAsks).not.toHaveBeenCalled();
+    unmount();
+
+    const on = {
+      ...taking,
+      takesAsks: true,
+      asks: { workspaceId: "w1", local: [{ id: "local-1", name: "Gram here" }] },
+    };
+    withHosted(true, { ...bridgeWith({ servers: [on] }), allowAsks, stopAsks });
     render(page());
-    const row = await screen.findByTestId("hosted-asks");
-    const toggle = row.querySelector<HTMLElement>("[role=switch]")!;
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(hostedAsksOn(useServerSettings.getState().settings!)).toBe(true);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(hostedAsksOn(useServerSettings.getState().settings!)).toBe(false));
+    expect((await screen.findByTestId("hosted-asks-on")).textContent).toContain(
+      "From Gram here to Platform.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop sending" }));
+    await waitFor(() => expect(stopAsks).toHaveBeenCalledWith(ORIGIN));
   });
 
   it("says what each sign-in allows", async () => {

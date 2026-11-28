@@ -1,29 +1,56 @@
-// A desktop app signed in to a hosted server sends it what waits on the person, and nothing else:
-// asks go through the app with the person's sign-in, never threads, statuses, usage or messages.
-// Off, or signed in nowhere that takes them, nothing is sent; offline, they wait and go later.
+// A desktop app signed in to a hosted server sends it what waits on the person, only where they
+// authorized it: each target takes the asks of the local workspaces chosen for it, as a kind and a
+// screened title, through the app, from an outbox of its own. Nothing of another workspace, no
+// thread, status or message, and nothing queued for one target ever reaches another.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { AsksTarget, Settings, SinkBatch, Thread, ThreadId } from "@gram/contracts";
+import {
+  type AsksTarget,
+  type SinkBatch,
+  type Thread,
+  type ThreadId,
+  type WaitId,
+  type WaitItem,
+  type WorkspaceId,
+  NotFound,
+} from "@gram/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { DesktopAsksPortShape } from "./desktop-asks-port.ts";
-import { makeDesktopSink } from "./desktop-sink.ts";
+import { runDesktopSinks } from "./desktop-sink.ts";
 
-const threadId = "thread-d" as ThreadId;
-const thread = {
-  id: threadId,
-  title: "secret plans",
-  model: { agent: "claude", model: "opus" },
-} as unknown as Thread;
-const acme: AsksTarget = {
+const wsA = "ws-a" as WorkspaceId;
+const wsB = "ws-b" as WorkspaceId;
+const thread = (id: string, workspaceId: WorkspaceId) =>
+  ({ id, workspaceId, title: id, model: { agent: "claude", model: "opus" } }) as unknown as Thread;
+const tA = thread("thr-a", wsA);
+const tB = thread("thr-b", wsB);
+const wait = (id: string, resolvedAt?: number): WaitItem => ({
+  id: id as WaitId,
+  kind: "draft",
+  title: "Mail token=ghp_abcdefghijklmnopqrstuvwxyz0123 https://x.test/s?sig=1",
+  body: "SECRET_BODY",
+  copy: "SECRET_COPY",
+  link: "https://signed.example/?X-Amz-Signature=SECRET",
+  source: "agent",
+  createdAt: 1,
+  ...(resolvedAt === undefined ? {} : { resolvedAt, resolvedBy: "user" }),
+});
+
+const target = (account = "ada"): AsksTarget => ({
   origin: "https://hosted.example",
   server: "Hosted",
-  workspaceId: "ws-1",
+  workspaceId: "hw-1",
   workspace: "One",
-};
+  account,
+  local: [wsA],
+});
 
 const eventually = <A>(label: string, check: () => A | undefined | false) =>
   Effect.gen(function* () {
@@ -35,140 +62,144 @@ const eventually = <A>(label: string, check: () => A | undefined | false) =>
     return yield* Effect.die(new Error(`timed out waiting for ${label}`));
   });
 
-const world = (options: { target?: AsksTarget | undefined; hostedAsks?: boolean } = {}) => {
-  const state = {
-    target: "target" in options ? options.target : acme,
-    offline: false,
-    settings: {
-      experimental: {
-        embedding: true,
-        ...(options.hostedAsks === undefined ? {} : { hostedAsks: options.hostedAsks }),
-      },
-    } as unknown as Settings,
-  };
-  const sent: Array<{ origin: string; workspaceId: string; batch: SinkBatch }> = [];
-  const held = new Map<string, number>();
+const world = () => {
+  const state = { targets: [target()], offline: false };
+  const waits = new Map<string, WaitItem>();
+  const sent: Array<{ account: string; batch: SinkBatch }> = [];
   const port: DesktopAsksPortShape = {
     available: true,
-    target: () => Effect.sync(() => state.target),
-    send: (origin, workspaceId, raw) =>
+    targets: () => Effect.sync(() => state.targets),
+    send: (_origin, _workspaceId, account, raw) =>
       Effect.sync(() => {
         if (state.offline) return { ok: false as const, why: "The server didn't answer." };
         const batch = raw as SinkBatch;
-        sent.push({ origin, workspaceId, batch });
-        const ack = batch.events.at(-1)!.seq;
-        held.set(batch.source, ack);
-        return { ok: true as const, ack };
+        sent.push({ account, batch });
+        return { ok: true as const, ack: batch.events.at(-1)!.seq };
       }),
   };
   const store = {
-    getSettings: Effect.sync(() => state.settings),
-    listThreads: Effect.succeed([thread]),
+    listThreads: Effect.succeed([tA, tB]),
+    listRequests: () => Effect.succeed([]),
+    listWorkspaces: Effect.succeed([]),
+    getWorkspace: (id: WorkspaceId) =>
+      Effect.fail(new NotFound({ entity: "workspace", id, message: "none" })),
+    listWaits: (threadId: ThreadId) =>
+      Effect.succeed(
+        [...waits.entries()]
+          .filter(([key, item]) => key.startsWith(`${threadId} `) && item.resolvedAt === undefined)
+          .map(([, item]) => item),
+      ),
+    getWait: (threadId: ThreadId, id: WaitId) => Effect.succeed(waits.get(`${threadId} ${id}`)!),
   } as unknown as ThreadStoreShape;
-  return { state, sent, port, store };
+  return { state, waits, sent, port, store };
 };
 
-const start = (w: ReturnType<typeof world>) =>
+const typesOf = (batches: ReadonlyArray<{ batch: SinkBatch }>) =>
+  batches.flatMap(({ batch }) => batch.events.map((event) => event.type));
+
+const run = (w: ReturnType<typeof world>, dataDir?: string) =>
   Effect.gen(function* () {
     const events = yield* Queue.unbounded<never>();
-    const sink = yield* makeDesktopSink(
+    yield* runDesktopSinks(
       w.port,
       w.store,
-      {},
+      { read: () => Effect.die("no memory") },
       {
-        file: ":memory:",
-        events: Stream.fromQueue(events),
-        recheck: Duration.millis(5),
+        ...(dataDir === undefined ? {} : { dataDir }),
+        events: () => Stream.fromQueue(events),
+        recheck: Duration.millis(10),
         retryBase: Duration.millis(5),
         retryMax: Duration.millis(20),
       },
     );
-    return { sink };
+    return (event: unknown) => Queue.offer(events, event as never);
   });
 
-const typesOf = (sent: ReturnType<typeof world>["sent"]) =>
-  sent.flatMap(({ batch }) => batch.events.map((event) => event.type));
-
-describe("the desktop's sink", () => {
-  it.live("sends asks alone: never a thread, its status, its usage or its messages", () =>
+describe("a desktop's asks", () => {
+  it.live("go only from the workspaces authorized, as a kind and a screened title", () =>
     Effect.gen(function* () {
       const w = world();
-      const { sink } = yield* start(w);
-      yield* sink.record({ type: "thread.upsert", threadId, data: { id: threadId, title: "x" } });
-      yield* sink.record({
-        type: "thread.status",
-        threadId,
-        data: { id: threadId, status: "idle" },
-      });
-      yield* sink.record({ type: "usage", threadId, data: { inputTokens: 1, outputTokens: 1 } });
-      yield* sink.record({
-        type: "message",
-        threadId,
-        data: { id: "m1", role: "user", message: { parts: [{ type: "text", text: "secret" }] } },
-      });
-      yield* sink.record({
-        type: "ask.opened",
-        threadId,
-        data: { id: "wt:thread-d:w-1", kind: "wait", wait: "review", shown: "r0", title: "PR" },
-      });
-      yield* eventually("the ask", () => typesOf(w.sent).includes("ask.opened"));
+      const send = yield* run(w);
+      yield* eventually("the start", () => w.sent.length > 0);
+      w.waits.set("thr-a w-1", wait("w-1"));
+      w.waits.set("thr-b w-2", wait("w-2"));
+      yield* send({ type: "thread.upsert", thread: tB });
+      yield* send({ type: "thread.status", threadId: tA.id, status: "idle" });
+      yield* send({ type: "thread.waits", threadId: tB.id, waits: [w.waits.get("thr-b w-2")] });
+      yield* send({ type: "thread.waits", threadId: tA.id, waits: [w.waits.get("thr-a w-1")] });
+      yield* eventually("the authorized ask", () => typesOf(w.sent).includes("ask.opened"));
+      yield* Effect.sleep("50 millis");
       expect(typesOf(w.sent)).toEqual(["sink.started", "ask.opened"]);
-      // The start says what is open, and nothing of the threads it would list to a deployment.
-      const started = w.sent[0]!.batch.events[0]!;
-      expect(started.data).toEqual({ openAsks: [], restarted: true });
-      expect(JSON.stringify(w.sent)).not.toContain("secret");
-      expect(
-        w.sent.every((each) => each.origin === acme.origin && each.workspaceId === "ws-1"),
-      ).toBe(true);
+      const opened = w.sent
+        .flatMap(({ batch }) => batch.events)
+        .find((e) => e.type === "ask.opened")!;
+      expect(opened.data).toEqual({
+        id: "wt:thr-a:w-1",
+        kind: "wait",
+        wait: "draft",
+        shown: "r0",
+        title: "Mail token=[redacted] [link]",
+      });
+      expect(opened.workspaceId).toBe(wsA);
+      expect(JSON.stringify(w.sent)).not.toContain("SECRET");
+      expect(JSON.stringify(w.sent)).not.toContain("thr-b");
     }),
   );
 
-  it.live("sends nothing while turned off, or signed in nowhere that takes asks", () =>
-    Effect.gen(function* () {
-      for (const w of [world({ hostedAsks: false }), world({ target: undefined })]) {
-        const { sink } = yield* start(w);
-        yield* sink.record({
-          type: "ask.opened",
-          threadId,
-          data: { id: "wt:thread-d:w-2", kind: "wait", wait: "action", shown: "r0", title: "Do" },
-        });
-        yield* Effect.sleep("100 millis");
-        expect(w.sent).toEqual([]);
-      }
-    }),
+  it.live(
+    "never send what was queued for one target to another, and a target gone takes its outbox",
+    () =>
+      Effect.gen(function* () {
+        const dir = mkdtempSync(join(tmpdir(), "gram-desktop-asks-"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
+        const w = world();
+        const send = yield* run(w, dir);
+        yield* eventually("the start", () => w.sent.length > 0);
+        // Offline for Ada's sign-in: an item opens and ends, and both wait in her target's outbox.
+        w.state.offline = true;
+        w.waits.set("thr-a w-3", wait("w-3"));
+        yield* send({ type: "thread.waits", threadId: tA.id, waits: [w.waits.get("thr-a w-3")] });
+        w.waits.set("thr-a w-3", wait("w-3", 5));
+        yield* send({ type: "thread.waits", threadId: tA.id, waits: [] });
+        yield* Effect.sleep("50 millis");
+        expect(readdirSync(dir).some((name) => name.startsWith("desktop-asks-"))).toBe(true);
+        const ada = readdirSync(dir).find((name) => name.endsWith(".db"))!;
+
+        // Another sign-in is another target: it opens afresh, and never gets Ada's queued rows.
+        w.state.targets = [target("bob")];
+        w.state.offline = false;
+        yield* eventually("Bob's start", () => w.sent.some((each) => each.account === "bob"));
+        yield* Effect.sleep("50 millis");
+        const bobs = w.sent.filter((each) => each.account === "bob");
+        expect(JSON.stringify(bobs)).not.toContain("w-3");
+        expect(
+          w.sent.some((each) => each.account === "ada" && JSON.stringify(each).includes("w-3")),
+        ).toBe(false);
+        expect(existsSync(join(dir, ada))).toBe(false);
+
+        // Nowhere authorized: nothing more goes.
+        w.state.targets = [];
+        yield* Effect.sleep("50 millis");
+        const before = w.sent.length;
+        w.waits.set("thr-a w-4", wait("w-4"));
+        yield* send({ type: "thread.waits", threadId: tA.id, waits: [w.waits.get("thr-a w-4")] });
+        yield* Effect.sleep("50 millis");
+        expect(w.sent.length).toBe(before);
+      }),
   );
 
-  it.live("keeps what it couldn't send while offline, and sends it once the server answers", () =>
+  it.live("keep what couldn't go while offline, and send it once the server answers", () =>
     Effect.gen(function* () {
       const w = world();
-      const { sink } = yield* start(w);
+      const send = yield* run(w);
       yield* eventually("the start", () => w.sent.length > 0);
       w.state.offline = true;
-      yield* sink.record({
-        type: "ask.opened",
-        threadId,
-        data: { id: "wt:thread-d:w-3", kind: "wait", wait: "decision", shown: "r0", title: "Pick" },
-      });
-      yield* Effect.sleep("60 millis");
+      w.waits.set("thr-a w-5", wait("w-5"));
+      yield* send({ type: "thread.waits", threadId: tA.id, waits: [w.waits.get("thr-a w-5")] });
+      yield* Effect.sleep("40 millis");
       expect(typesOf(w.sent)).toEqual(["sink.started"]);
       w.state.offline = false;
       yield* eventually("the ask after", () => typesOf(w.sent).includes("ask.opened"));
-    }),
-  );
-
-  it.live("starts afresh for another workspace, so it opens with what is open", () =>
-    Effect.gen(function* () {
-      const w = world();
-      yield* start(w);
-      yield* eventually("the start", () => w.sent.length > 0);
-      w.state.target = { ...acme, workspaceId: "ws-2", workspace: "Two" };
-      const moved = yield* eventually("a start in the new workspace", () =>
-        w.sent.find(
-          (each) => each.workspaceId === "ws-2" && each.batch.events[0]?.type === "sink.started",
-        ),
-      );
-      expect(moved.batch.events[0]!.seq).toBe(1);
-      expect(moved.batch.source).not.toBe(w.sent[0]!.batch.source);
     }),
   );
 });

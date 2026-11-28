@@ -919,22 +919,31 @@ goes: never the thread's messages.
 
 ### A desktop's asks for a hosted server
 
-A desktop app signed in to a hosted server that names `asks_endpoint` in its discovery runs the
-same sink for it, asks alone, while `experimental.hostedAsks` is on (on unless turned off, in
-Settings → Machines → Hosted servers):
+A desktop app signed in to a hosted server that names `asks_endpoint` in its discovery can send
+that server what waits on the person here, for its inbox. Nothing is sent until the person allows
+it: in Settings → Machines → Hosted servers they choose one of their workspaces there and which of
+this computer's workspaces it takes from, and confirm in a dialog the app's main process draws.
+The choice is kept in the device's signed settings, by main, never by the server.
 
-- It runs only where no deployment's sink is set, in the app, which supplies the port to its main
-  process (`desktop-asks-port.ts`). Its outbox is `desktop-asks.db`, apart from a deployment's.
-- What it keeps, and so what goes, is `ask.opened`, `ask.resolved`, and `sink.started` with only
-  `openAsks` (`asksOnly`, `desktop-sink.ts`): never threads, statuses, usage, decisions, feature
-  cards or messages.
-- Each batch, up to 16 events, goes as `POST asks_endpoint {workspaceId, batch}` through the app,
-  with a token narrowed to `asks:mirror` and bound to the device key, the scope the app asks for
-  only of a server that names the endpoint (a sign-in from before it needs signing in again). The
-  answer is `{ack}`, as the sink's endpoint answers.
-- They go to the first server signed in to and not paused that takes them, into the first of the
-  person's workspaces it lists. Another server or workspace starts a new source, which opens with
-  everything open. Offline, batches wait and are tried again, up to five minutes apart.
+- **Only where allowed.** Each allowed target (`AsksTarget`: the server, its workspace, the sign-in,
+  the local workspaces) has a sink of its own, which reads only those local workspaces' threads,
+  cards, waits and questions (`storeOfWorkspaces`, `desktop-sink.ts`), from an outbox of its own
+  (`desktop-asks-<key>.db`, keyed by all four). What one target queued never goes to another; a
+  target that is stopped, signed out or changed is stopped at once and its outbox deleted.
+- **Only what an ask is.** `ask.opened` keeps its id, kind, a wait's kind, its card key and a
+  screened title (`screenedAskTitle`: no links, signed tokens, credential shapes, values after
+  words like `password` or `token`, or long opaque runs, at most 120 characters); `ask.resolved`
+  its id and how it ended; `sink.started` what is open. An ask's text, a draft's copy, a link, a
+  command, choices, a plan, who answered and the proof stay here, as do threads, statuses, usage,
+  decisions, feature cards and messages (`minimalAsks`). Asks are answered here.
+- **Checked again in main.** Main sends only to the exact target allowed now, and rebuilds every
+  batch from those fields alone for the local workspaces allowed (`minimalAskBatch`), at most
+  256 KiB, refusing the whole batch otherwise. Stopping takes effect on the next batch: nothing
+  allowed is kept anywhere else.
+- **How.** `POST asks_endpoint {workspaceId, batch}` through main, with a token narrowed to
+  `asks:mirror` and bound to the device key, the scope asked only of a server that names the
+  endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
+  to five minutes apart.
 
 ### An orchestrator's view of its workspace
 

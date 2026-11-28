@@ -22,10 +22,21 @@ const WorkspaceSetting = Schema.Struct({
   readOnly: Schema.Boolean,
 });
 
+const AsksSetting = Schema.Struct({
+  workspaceId: Schema.String.check(Schema.isMaxLength(128)),
+  local: Schema.Array(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isMaxLength(128)),
+      name: Schema.String.check(Schema.isMaxLength(128)),
+    }),
+  ).check(Schema.isMaxLength(32)),
+});
+
 const ServerSetting = Schema.Struct({
   origin: Schema.String.check(Schema.isMaxLength(512)),
   workspaces: Schema.Array(WorkspaceSetting).check(Schema.isMaxLength(64)),
   paused: Schema.Boolean,
+  asks: Schema.optionalKey(AsksSetting),
 });
 
 export const DeviceSettings = Schema.Struct({

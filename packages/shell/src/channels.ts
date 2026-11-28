@@ -34,6 +34,8 @@ export const Channels = {
   hostedDeviceResume: "gram:hosted-device-resume",
   hostedDeviceStop: "gram:hosted-device-stop",
   hostedDeviceLiftPause: "gram:hosted-device-lift-pause",
+  hostedDeviceAllowAsks: "gram:hosted-device-allow-asks",
+  hostedDeviceStopAsks: "gram:hosted-device-stop-asks",
   hostedDeviceStartAfresh: "gram:hosted-device-start-afresh",
   hostedDeviceActivity: "gram:hosted-device-activity",
   hostedDeviceChanged: "gram:hosted-device-changed",

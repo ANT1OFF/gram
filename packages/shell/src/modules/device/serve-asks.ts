@@ -18,7 +18,12 @@ const isRequest = Schema.is(
 const Text = (most: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(most));
 
 const decodeSend = Schema.decodeUnknownOption(
-  Schema.Struct({ origin: Text(512), workspaceId: Text(128), batch: Schema.Unknown }),
+  Schema.Struct({
+    origin: Text(512),
+    workspaceId: Text(128),
+    account: Text(256),
+    batch: Schema.Unknown,
+  }),
 );
 
 /** Answers one request from the server about its asks, or undefined for any other message. */
@@ -33,12 +38,12 @@ export const answerAsks = async (
     result,
   });
   if (device === undefined) return respond(NONE);
-  if (message.op === "target") return respond({ ok: true, target: device.asksTarget() ?? null });
+  if (message.op === "targets") return respond({ ok: true, targets: device.asksTargets() });
   if (message.op !== "send") return respond(MALFORMED);
   const send = decodeSend(message);
   if (Option.isNone(send)) return respond(MALFORMED);
-  const { origin, workspaceId, batch } = send.value;
-  return respond(await device.sendAsks(origin, workspaceId, batch));
+  const { origin, workspaceId, account, batch } = send.value;
+  return respond(await device.sendAsks(origin, workspaceId, account, batch));
 };
 
 /** Serves the server's requests about its asks: each answered on `reply`, never thrown. */

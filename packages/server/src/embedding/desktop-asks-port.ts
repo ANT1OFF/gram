@@ -9,12 +9,13 @@ import { randomUUID } from "node:crypto";
  */
 export interface DesktopAsksPortShape {
   readonly available: boolean;
-  /** Where the asks go now; `undefined` while nowhere takes them. */
-  readonly target: () => Effect.Effect<AsksTarget | undefined>;
-  /** Sends one batch there: the server's `ack`, or why not. */
+  /** Where the person authorized asks to go now; none while nowhere is. */
+  readonly targets: () => Effect.Effect<ReadonlyArray<AsksTarget>>;
+  /** Sends one batch to one of those: the server's `ack`, or why not. */
   readonly send: (
     origin: string,
     workspaceId: string,
+    account: string,
     batch: unknown,
   ) => Effect.Effect<
     { readonly ok: true; readonly ack: number } | { readonly ok: false; readonly why: string }
@@ -41,6 +42,8 @@ const isTarget: (target: unknown) => target is AsksTarget = Schema.is(
     server: Schema.String,
     workspaceId: Schema.String,
     workspace: Schema.String,
+    account: Schema.String,
+    local: Schema.Array(Schema.String),
   }),
 );
 
@@ -72,14 +75,16 @@ export const bridgeAsks = (port: AsksMessagePort, timeoutMs = 30_000): DesktopAs
     });
   return {
     available: true,
-    target: () =>
-      ask({ op: "target" }).pipe(
+    targets: () =>
+      ask({ op: "targets" }).pipe(
         Effect.map((result) =>
-          result.ok && "target" in result && isTarget(result.target) ? result.target : undefined,
+          result.ok && "targets" in result && Array.isArray(result.targets)
+            ? result.targets.filter(isTarget)
+            : [],
         ),
       ),
-    send: (origin, workspaceId, batch) =>
-      ask({ op: "send", origin, workspaceId, batch }).pipe(
+    send: (origin, workspaceId, account, batch) =>
+      ask({ op: "send", origin, workspaceId, account, batch }).pipe(
         Effect.map((result) =>
           result.ok && "ack" in result && typeof result.ack === "number"
             ? { ok: true as const, ack: result.ack }
