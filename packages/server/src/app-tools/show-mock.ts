@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { mockCard } from "../preview/mocks.ts";
-import { type CopyBatch, publishedIn, stagedIn } from "../preview/copy-batch.ts";
+import { claimBatch, type CopyBatch, publishedIn, stagedIn } from "../preview/copy-batch.ts";
 import { inCopyBatch, localRoots, placedPath, type ThreadPlaces } from "../preview/places.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
@@ -80,8 +80,11 @@ export const showMockTool = (
               ),
               Effect.map((staged) => (batch === undefined ? staged : cardPublished(staged, batch))),
             ),
-          (shown) =>
-            runtimes.emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: shown }).pipe(
+          (shown, batch) =>
+            (batch === undefined ? Effect.void : claimBatch(batch)).pipe(
+              Effect.andThen(
+                runtimes.emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: shown }),
+              ),
               Effect.mapError(() => fail(`unknown thread ${threadId}`)),
               Effect.as(shown),
             ),

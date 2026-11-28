@@ -99,8 +99,17 @@ export const publishedIn = (batch: CopyBatch, path: string): string => {
   return rel === undefined ? path : rel === "" ? batch.final : join(batch.final, rel);
 };
 
+const plainFolder = (folder: string) =>
+  lstat(folder).then(
+    (info) => info.isDirectory() && !info.isSymbolicLink(),
+    () => false,
+  );
+
+const BATCH_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** Removes the stages in `folder` older than `olderThanMs`: a request's that never finished. */
 export const reclaimStages = async (folder: string, olderThanMs: number = STAGE_ORPHAN_MS) => {
+  if (!(await plainFolder(folder))) return;
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
   const now = Date.now();
   for (const entry of entries) {
@@ -210,25 +219,27 @@ export const claimBatch = (batch: CopyBatch): Effect.Effect<void> =>
   );
 
 /**
- * Settles every published batch in `folder` that still carries the `UNCLAIMED` marker, as the
- * server starts: one a saved question names (`named`) is claimed, and one none does, a request
+ * Settles every published batch in `folder` that still carries the `UNCLAIMED` marker, made before
+ * `markedBefore` (when the server started, so no request of its own is touched): one a saved question names (`named`) is claimed, and one none does, a request
  * that stopped between publishing and saving, is removed. A batch without the marker is a saved
  * question's and is never touched.
  */
 export const settleUnclaimed = (
   folder: string,
   named: (published: string) => Effect.Effect<boolean>,
+  markedBefore: number = Number.POSITIVE_INFINITY,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
+    if (!(yield* Effect.promise(() => plainFolder(folder)))) return;
     const entries = yield* Effect.promise(() =>
       readdir(folder, { withFileTypes: true }).catch(() => []),
     );
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      if (!entry.isDirectory() || !BATCH_NAME.test(entry.name)) continue;
       const published = join(folder, entry.name);
       const marked = yield* Effect.promise(() =>
         lstat(join(published, UNCLAIMED)).then(
-          () => true,
+          (info) => info.mtimeMs < markedBefore,
           () => false,
         ),
       );

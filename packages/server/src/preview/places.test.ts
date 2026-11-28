@@ -644,7 +644,7 @@ describe("placedPath", () => {
         expect(existsSync(join(attachments, `${STAGE_PREFIX}old`))).toBe(false);
         expect(existsSync(join(attachments, `${STAGE_PREFIX}left-behind`))).toBe(true);
         // As the server starts, no request is under way: every stage goes.
-        yield* reclaimAllStages(join(here, ".."));
+        yield* reclaimAllStages(join(here, ".."), Date.now() + 60_000);
         expect(readdirSync(attachments).filter((name) => name.startsWith(STAGE_PREFIX))).toEqual(
           [],
         );

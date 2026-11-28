@@ -5,6 +5,11 @@ import { isInside } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { SHARED_ABSENT } from "@gram/contracts";
+import { createHash } from "node:crypto";
+import { REMOTE_PART_DEADLINE } from "../embedding/reply-files.ts";
+import { sharedTree } from "../shared/tree.ts";
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +18,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -150,20 +156,33 @@ describe("a question's copies, once it is saved", () => {
     Effect.gen(function* () {
       const { here } = yield* setup;
       const attachments = join(here, BROUGHT_FOLDER);
+      const saved = "00000000-0000-4000-8000-000000000001";
+      const neverSaved = "00000000-0000-4000-8000-000000000002";
+      const longClaimed = "00000000-0000-4000-8000-000000000003";
       for (const [id, marked] of [
-        ["saved", true],
-        ["never-saved", true],
-        ["long-claimed", false],
+        [saved, true],
+        [neverSaved, true],
+        [longClaimed, false],
+        ["not-a-batch", true],
       ] as const) {
         mkdirSync(join(attachments, id, "box"), { recursive: true });
         writeFileSync(join(attachments, id, "box", "v1.html"), "<!doctype html>");
         if (marked) writeFileSync(join(attachments, id, UNCLAIMED), "");
       }
-      yield* settleUnclaimed(attachments, (published) =>
-        Effect.succeed(published.endsWith("saved") && !published.endsWith("never-saved")),
+      yield* settleUnclaimed(attachments, (published) => Effect.succeed(published.endsWith(saved)));
+      // A folder that isn't a batch is never touched, marked or not.
+      expect(readdirSync(attachments).toSorted()).toEqual(
+        [saved, longClaimed, "not-a-batch"].toSorted(),
       );
-      expect(readdirSync(attachments).toSorted()).toEqual(["long-claimed", "saved"]);
-      expect(existsSync(join(attachments, "saved", UNCLAIMED))).toBe(false);
+      expect(existsSync(join(attachments, saved, UNCLAIMED))).toBe(false);
+      // Nor is anything through a link where attachments/ should be.
+      const elsewhere = join(here, "..", "elsewhere");
+      mkdirSync(join(elsewhere, neverSaved), { recursive: true });
+      writeFileSync(join(elsewhere, neverSaved, UNCLAIMED), "");
+      const linked = join(here, "linked");
+      symlinkSync(elsewhere, linked);
+      yield* settleUnclaimed(linked, () => Effect.succeed(false));
+      expect(existsSync(join(elsewhere, neverSaved))).toBe(true);
     }).pipe(Effect.scoped),
   );
 });
@@ -259,5 +278,60 @@ describe("copies from other machines", () => {
       // A store that can't be read never lets a copy go.
       expect(yield* names([], [], false)).toBe(true);
     }),
+  );
+
+  it.effect(
+    "let the sync and other copies go on while a host stalls, and give up at the deadline",
+    () =>
+      Effect.gen(function* () {
+        const { worktree, here, machineOf } = yield* setup;
+        const stalled = machineOf("stuck", () => Effect.never);
+        const place = {
+          root: here,
+          folder: BROUGHT_FOLDER,
+          quota: { maxBytes: 2 ** 20, maxFiles: 50 },
+        };
+        const copying = yield* copyFromMachine(
+          stalled,
+          join(worktree, "notes.md"),
+          [worktree],
+          "file",
+          place,
+        ).pipe(Effect.flip, Effect.forkScoped);
+        yield* TestClock.adjust("1 second");
+        // The host hasn't answered: the shared folder's sync still places a file, and a copy from
+        // another machine still completes. Before this change both waited on the stalled copy's lock.
+        const synced = Buffer.from("synced");
+        const placed = yield* sharedTree(here).write({
+          path: "notes/synced.md",
+          offset: 0,
+          data: synced.toString("base64"),
+          size: synced.length,
+          mtimeMs: 1_000,
+          sha256: createHash("sha256").update(synced).digest("hex"),
+          ifMatch: SHARED_ABSENT,
+        });
+        expect(placed).toEqual({ placed: true });
+        yield* copyFromMachine(
+          machineOf("other"),
+          join(worktree, "notes.md"),
+          [worktree],
+          "file",
+          place,
+        );
+        // At the deadline the stalled copy gives up, and its slot is free again.
+        yield* TestClock.adjust(REMOTE_PART_DEADLINE);
+        const refused = yield* Fiber.join(copying);
+        expect(refused.message).toMatch(/didn't send a part of .*notes.md within 30 seconds/);
+        for (let n = 0; n < COPIES_PER_HOST_MAX; n++) {
+          yield* copyFromMachine(
+            machineOf("stuck"),
+            join(worktree, "notes.md"),
+            [worktree],
+            "file",
+            place,
+          );
+        }
+      }).pipe(Effect.scoped),
   );
 });

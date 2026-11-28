@@ -9,6 +9,7 @@ import {
   type Thread,
 } from "@gram/contracts";
 import { realPath } from "@gram/git";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -102,6 +103,9 @@ const readContainedHere = (
     return { path: target, bytes };
   }).pipe(Effect.scoped);
 
+/** How long one part of a file may take to arrive from another machine before the read gives up. */
+export const REMOTE_PART_DEADLINE = Duration.seconds(30);
+
 /**
  * `path` read on another machine, contained in `roots` there (`file-parts-contained`), in parts,
  * each handed to `sink` as it arrives, never more than one part in memory: whole and unchanged
@@ -135,12 +139,21 @@ export const streamFromMachine = <E>(
         HOST_FILE_PART_BYTES,
         options.visibleOnly === true,
       ).pipe(
+        Effect.timeoutOrElse({
+          duration: REMOTE_PART_DEADLINE,
+          orElse: () =>
+            Effect.fail(
+              `${machine} didn't send a part of ${path} within ${Duration.toSeconds(REMOTE_PART_DEADLINE)} seconds; try again`,
+            ),
+        }),
         Effect.mapError((error) =>
-          error._tag === "NotFound"
-            ? `File not found: ${path}`
-            : error.message.includes("isn't in the thread's folder")
-              ? notHere(path)
-              : `${error.message} (on ${machine})`,
+          typeof error === "string"
+            ? error
+            : error._tag === "NotFound"
+              ? `File not found: ${path}`
+              : error.message.includes("isn't in the thread's folder")
+                ? notHere(path)
+                : `${error.message} (on ${machine})`,
         ),
       );
     const first = yield* read(0);

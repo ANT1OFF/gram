@@ -16,6 +16,7 @@ import {
 import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import { readdir, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { expandHome } from "../fs/folders.ts";
@@ -24,6 +25,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { SharedFolders, type SharedPlaces } from "../shared/shared-folders.ts";
 import { ServerConfig } from "../config.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { REMOTE_PART_DEADLINE } from "../embedding/reply-files.ts";
 import { copyFromMachine, type PlacedMachine, SHARED_QUOTA } from "./brought.ts";
 import {
   claimBatch,
@@ -112,17 +114,20 @@ export const placedPath = (
     }
     if (typeof machine === "string") return yield* refuse(machine);
     const name = pathName(input) || input.trim();
-    const remote = yield* machine.reads
-      .scope(input, places.roots)
-      .pipe(
-        Effect.mapError((error) =>
-          error._tag === "NotFound"
-            ? refuse(`${name} doesn't exist on ${machine.name}`)
-            : refuse(
-                `${name} is outside this thread's folders: show pictures and mocks from its own worktree or repo, or the shared folder`,
-              ),
-        ),
-      );
+    const remote = yield* machine.reads.scope(input, places.roots).pipe(
+      Effect.mapError((error) =>
+        error._tag === "NotFound"
+          ? refuse(`${name} doesn't exist on ${machine.name}`)
+          : refuse(
+              `${name} is outside this thread's folders: show pictures and mocks from its own worktree or repo, or the shared folder`,
+            ),
+      ),
+      Effect.timeoutOrElse({
+        duration: REMOTE_PART_DEADLINE,
+        orElse: () =>
+          Effect.fail(refuse(`${machine.name} didn't answer about ${name} in time; try again`)),
+      }),
+    );
     if (isCredentialPath(remote)) return yield* refuse(`${name} may hold credentials`);
     if (places.shared === undefined) {
       return yield* refuse(
@@ -154,54 +159,63 @@ export const placedTarget = (places: ThreadPlaces, target: string) => {
  * How this server places a thread's files, from the services it runs with: the worker hosts for a
  * thread on another machine, and the shared folders. Without them a thread elsewhere is refused.
  */
-export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<ThreadPlaces>> =
-  Effect.gen(function* () {
-    const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
-    const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
-    const nameOf = yield* machineNames;
-    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-    const secrets = config?.secretPaths ?? [];
-    if (config !== undefined) yield* reclaimAllStages(join(config.dataDir, "shared"));
-    return (thread) =>
-      Effect.gen(function* () {
-        const roots = checkoutRoots(thread);
-        const shared =
-          sharedFolders === undefined ? undefined : yield* sharedFolders.placesOf(thread);
-        const checkout = effectiveCheckout(thread);
-        if (isLocalHost(checkout)) return { roots, shared, machine: undefined, secrets };
-        const name = nameOf(hostOf(checkout));
-        if (hosts === undefined) {
-          return {
-            roots,
-            shared,
-            secrets,
-            machine: `This thread's files are on ${name}, which can't be read from here`,
-          };
-        }
-        const machine = yield* hosts.get(hostOf(checkout)).pipe(
-          Effect.map((host): PlacedMachine | string =>
-            host.reads === undefined
-              ? `gram-host on ${name} is older than this Gram, so its files can't be read from here. Update it (Settings → Machines, or rerun its install command there).`
-              : { id: hostOf(checkout), name, reads: host.reads, files: host.files },
-          ),
-          Effect.orElseSucceed(
-            () => `This thread's files are on ${name}, which can't be reached now`,
-          ),
-        );
-        return { roots, shared, machine, secrets };
-      });
-  });
+export const threadPlacesHere: Effect.Effect<
+  (thread: Thread) => Effect.Effect<ThreadPlaces>,
+  never,
+  Scope.Scope
+> = Effect.gen(function* () {
+  const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
+  const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
+  const nameOf = yield* machineNames;
+  const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+  const secrets = config?.secretPaths ?? [];
+  if (config !== undefined) {
+    const startedAt = Date.now();
+    yield* Effect.forkScoped(reclaimAllStages(join(config.dataDir, "shared"), startedAt));
+  }
+  return (thread) =>
+    Effect.gen(function* () {
+      const roots = checkoutRoots(thread);
+      const shared =
+        sharedFolders === undefined ? undefined : yield* sharedFolders.placesOf(thread);
+      const checkout = effectiveCheckout(thread);
+      if (isLocalHost(checkout)) return { roots, shared, machine: undefined, secrets };
+      const name = nameOf(hostOf(checkout));
+      if (hosts === undefined) {
+        return {
+          roots,
+          shared,
+          secrets,
+          machine: `This thread's files are on ${name}, which can't be read from here`,
+        };
+      }
+      const machine = yield* hosts.get(hostOf(checkout)).pipe(
+        Effect.map((host): PlacedMachine | string =>
+          host.reads === undefined
+            ? `gram-host on ${name} is older than this Gram, so its files can't be read from here. Update it (Settings → Machines, or rerun its install command there).`
+            : { id: hostOf(checkout), name, reads: host.reads, files: host.files },
+        ),
+        Effect.orElseSucceed(
+          () => `This thread's files are on ${name}, which can't be reached now`,
+        ),
+      );
+      return { roots, shared, machine, secrets };
+    });
+});
 
 /**
- * Removes every stage under each workspace's `attachments/` in `sharedRoot`, whatever its age: run
- * as the server starts, when no request of its own is under way, for what one it ran before left.
+ * Removes every stage under each workspace's `attachments/` in `sharedRoot` made before
+ * `startedAt`, when the server started: what a run before it left, never a request of this one's.
  */
-export const reclaimAllStages = (sharedRoot: string): Effect.Effect<void> =>
+export const reclaimAllStages = (sharedRoot: string, startedAt: number): Effect.Effect<void> =>
   Effect.promise(async () => {
     const workspaces = await readdir(sharedRoot, { withFileTypes: true }).catch(() => []);
     for (const workspace of workspaces) {
       if (workspace.isDirectory()) {
-        await reclaimStages(join(sharedRoot, workspace.name, BROUGHT_FOLDER), 0);
+        await reclaimStages(
+          join(sharedRoot, workspace.name, BROUGHT_FOLDER),
+          Date.now() - startedAt,
+        );
       }
     }
   });
@@ -336,9 +350,9 @@ export const placedQuestion =
     );
 
 /**
- * `placedQuestion`, once every published copy batch a request left unclaimed as the server
- * stopped has been settled (`settleUnclaimed`): claimed when a saved question names it, removed
- * when none does.
+ * `placedQuestion`, with every published copy batch a run before this one left unclaimed settled
+ * in the background (`settleUnclaimed`): claimed when a saved question names it, removed when none
+ * does. Only batches marked before the server started are settled.
  */
 export const questionPlacing = (
   store: Pick<ThreadStoreShape, "getThread">,
@@ -348,18 +362,23 @@ export const questionPlacing = (
   Effect.gen(function* () {
     const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
     if (config !== undefined) {
+      const startedAt = Date.now();
       const sharedRoot = join(config.dataDir, "shared");
-      const workspaces = yield* Effect.promise(() =>
-        readdir(sharedRoot, { withFileTypes: true }).catch(() => []),
-      );
-      for (const workspace of workspaces) {
-        if (!workspace.isDirectory()) continue;
-        if (!isSharedWorkspaceId(workspace.name)) continue;
-        const workspaceId = WorkspaceId.make(workspace.name);
-        yield* settleUnclaimed(join(sharedRoot, workspace.name, BROUGHT_FOLDER), (published) =>
-          named(workspaceId, published),
+      const settle = Effect.gen(function* () {
+        const workspaces = yield* Effect.promise(() =>
+          readdir(sharedRoot, { withFileTypes: true }).catch(() => []),
         );
-      }
+        for (const workspace of workspaces) {
+          if (!workspace.isDirectory() || !isSharedWorkspaceId(workspace.name)) continue;
+          const workspaceId = WorkspaceId.make(workspace.name);
+          yield* settleUnclaimed(
+            join(sharedRoot, workspace.name, BROUGHT_FOLDER),
+            (published) => named(workspaceId, published),
+            startedAt,
+          );
+        }
+      });
+      yield* Effect.forkScoped(settle);
     }
     return placedQuestion(store, placesOf, named);
   });
