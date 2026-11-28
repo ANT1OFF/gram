@@ -28,6 +28,7 @@ import {
   type PlacedMachine,
   SHARED_QUOTA,
   keepCopies,
+  stagedPathOf,
   takeBackCopies,
 } from "./brought.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
@@ -132,7 +133,10 @@ export const placedPath = (
       { root: places.shared.here, folder: BROUGHT_FOLDER, quota: SHARED_QUOTA },
       made,
     );
-    return yield* confinedPath(local, [places.shared.here], want, places.secrets);
+    const staged = made?.findLast((copy) => stagedPathOf(copy, local) !== undefined);
+    const now = staged === undefined ? local : stagedPathOf(staged, local)!;
+    yield* confinedPath(now, [places.shared.here], want, places.secrets);
+    return local;
   });
 
 /** `placedPath` for a page with an optional `#board`, which is kept. */
@@ -214,8 +218,8 @@ const hasVisuals = (option: QuestionChoice): boolean =>
 
 /**
  * `ask_user`'s and `ask_question`'s visuals and references placed for the thread that asks
- * (`confineQuestionVisuals` over `placedPath`): what has none passes as it is, and a refused one
- * keeps none of the copies it brought.
+ * (`confineQuestionVisuals` over `placedPath`), their copies staged in `made`: what has none passes
+ * as it is. The caller places them once the question is accepted (`withCopiesTakenBack`).
  */
 export const questionVisualsFor =
   (
@@ -232,6 +236,7 @@ export const questionVisualsFor =
     tool: string,
     caller: ThreadId,
     input: I,
+    made: Array<MadeCopy>,
   ): Effect.Effect<I, AppToolError> =>
     Effect.gen(function* () {
       if (
@@ -244,23 +249,40 @@ export const questionVisualsFor =
         .getThread(caller)
         .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
       const places = yield* placesOf(thread);
-      return yield* withCopiesTakenBack((made) =>
-        confineQuestionVisuals(input, (path, want) => placedPath(places, path, want, made)),
+      return yield* confineQuestionVisuals(input, (path, want) =>
+        placedPath(places, path, want, made),
       ).pipe(Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })));
     });
 
 /**
- * Runs `place`, and when it fails, takes back the new copies it brought (`takeBackCopies`): a
- * question refused at its last ref leaves none of its first ones in the shared folder, and nothing
- * another request has put there since.
+ * Runs `run`, whose copies stay staged (`MadeCopy`), and places them only when it succeeds and
+ * `kept` says its result was accepted, such as a question recorded; otherwise drops them, so a
+ * refused question leaves the shared folder, and every card made before, as they were.
  */
 export const withCopiesTakenBack = <A, E>(
-  place: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
-): Effect.Effect<A, E> =>
+  run: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
+  kept: (result: A) => boolean = () => true,
+): Effect.Effect<A, E | MockRefused> =>
   Effect.suspend(() => {
     const made: Array<MadeCopy> = [];
-    return place(made).pipe(
-      Effect.tap(() => keepCopies(made)),
-      Effect.tapError(() => takeBackCopies(made)),
+    return run(made).pipe(
+      Effect.onError(() => takeBackCopies(made)),
+      Effect.tap((result) => (kept(result) ? keepCopies(made) : takeBackCopies(made))),
     );
   });
+
+/**
+ * `withCopiesTakenBack` for `ask_user` and `ask_question`: the copies are placed only once the
+ * question is recorded (`kept`), and a copy that can't be placed is the tool's refusal.
+ */
+export const placedForQuestion = <A, E>(
+  tool: string,
+  run: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
+  kept?: (result: A) => boolean,
+) =>
+  withCopiesTakenBack(run, kept).pipe(
+    Effect.catchIf(
+      (error): error is MockRefused => error instanceof MockRefused,
+      (refused) => Effect.fail(new AppToolError({ tool, message: refused.message })),
+    ),
+  );

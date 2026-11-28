@@ -98,6 +98,7 @@ export interface HostFileReads {
     outside: OutsideAllowed,
     offset: number,
     length: number,
+    visibleOnly?: boolean,
   ) => Effect.Effect<HostFilePart, NotFound | InvalidState>;
   /**
    * Whether `part` opens a path inside `roots` only where its real path, as opened, is still
@@ -156,6 +157,7 @@ const filePart = (
   offset: number,
   length: number,
   secrets: ReadonlyArray<string> = [],
+  visibleOnly = false,
 ): Effect.Effect<HostFilePart, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const scoped = yield* previewTarget(path, roots, gateOf(outside));
@@ -168,9 +170,18 @@ const filePart = (
       scoped.target,
       {},
       realRoots === undefined
-        ? () => true
+        ? () => !visibleOnly
         : (real) =>
-            realRoots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep)),
+            realRoots.some((root) => {
+              if (!real.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
+              return (
+                !visibleOnly ||
+                !real
+                  .slice(root.length)
+                  .split(sep)
+                  .some((part) => part.startsWith("."))
+              );
+            }),
       { regularFile: true },
     );
     yield* refuseSecretNow(handle, scoped.target, secrets);
@@ -243,8 +254,8 @@ export const fileReadsOn = (
       }),
     vocabulary: (root) => on(sources(root)),
     fetch: (path, cwd, maxBytes) => fetchFile(path, cwd, maxBytes, secrets),
-    part: (path, roots, outside, offset, length) =>
-      filePart(path, roots, outside, offset, length, secrets),
+    part: (path, roots, outside, offset, length, visibleOnly) =>
+      filePart(path, roots, outside, offset, length, secrets, visibleOnly === true),
     partsContained: true,
     partsSecretsHeld: true,
   };

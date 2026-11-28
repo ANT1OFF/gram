@@ -60,12 +60,11 @@ export const showMockTool = (
         const named = splitPreviewTarget(path).path;
         const want = mockRefKind(named) === undefined ? "dir" : "file";
         const card = yield* withCopiesTakenBack((made) =>
-          placedPath(places, named, want, made).pipe(
-            Effect.flatMap((placed) =>
-              mockCard(placed, localRoots(places), version, places.secrets),
-            ),
-          ),
-        ).pipe(Effect.mapError((refused) => fail(refused.message)));
+          placedPath(places, named, want, made),
+        ).pipe(
+          Effect.flatMap((placed) => mockCard(placed, localRoots(places), version, places.secrets)),
+          Effect.mapError((refused) => fail(refused.message)),
+        );
         yield* runtimes
           .emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: card })
           .pipe(Effect.mapError(() => fail(`unknown thread ${threadId}`)));

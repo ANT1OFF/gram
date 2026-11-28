@@ -113,6 +113,7 @@ export const readInCheckoutThere = (
   roots: string | ReadonlyArray<string>,
   maxBytes: number,
   overLimit: string = tooLarge(),
+  visibleOnly = false,
 ): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
   Effect.gen(function* () {
     const part = reads.partsContained === true ? reads.part : undefined;
@@ -129,6 +130,7 @@ export const readInCheckoutThere = (
         outside,
         offset,
         HOST_FILE_PART_BYTES,
+        visibleOnly,
       ).pipe(
         Effect.mapError((error) =>
           error._tag === "NotFound"

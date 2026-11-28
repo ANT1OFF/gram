@@ -649,6 +649,11 @@ export const HostRpcs = RpcGroup.make(
       ...fileRead,
       offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
       length: PositiveInt.check(Schema.isLessThanOrEqualTo(HOST_FILE_PART_BYTES)),
+      /**
+       * Refuse a file whose real path, as opened, is below a dot folder of its root or is a
+       * dotfile: what a copy for the shared folder asks of a host naming `file-parts-secrets`.
+       */
+      visibleOnly: Schema.optionalKey(Schema.Literal(true)),
     },
     success: HostFilePart,
     error: listErrors,

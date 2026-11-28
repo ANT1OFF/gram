@@ -9,7 +9,7 @@ import {
 } from "@gram/contracts";
 import { isInside, realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
@@ -212,6 +212,7 @@ export const copyFromMachine = (
         roots,
         BROUGHT_BYTES_MAX - total,
         tooLarge,
+        true,
       ).pipe(Effect.mapError(refuse));
       total += file.bytes.length;
       if (total > BROUGHT_BYTES_MAX) return yield* refuse(tooLarge);
@@ -234,6 +235,7 @@ export const copyFromMachine = (
           }
           const parent = await plainFoldersDown(place.root, parents);
           const staging = await mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`));
+          let kept = false;
           try {
             for (const file of read) {
               const target =
@@ -253,21 +255,15 @@ export const copyFromMachine = (
                 "The folder copies go in changed while it was written, so nothing was kept",
               );
             }
-            const before = await lstat(dest).then(
-              () => true,
-              () => false,
-            );
-            const previous =
-              before && made !== undefined
-                ? join(parent.path, `${SHARED_RESERVED_PREFIX}old-${randomUUID().slice(0, 8)}`)
-                : undefined;
-            if (previous !== undefined) await rename(dest, previous);
-            else await rm(dest, { recursive: true, force: true });
-            await rename(join(staging, leaf), dest);
-            const { dev, ino } = await lstat(dest, { bigint: true });
-            made?.push({ root: place.root, path: dest, identity: { dev, ino }, previous });
+            if (made !== undefined) {
+              made.push({ root: place.root, parents, dest, staging, staged: join(staging, leaf) });
+              kept = true;
+            } else {
+              await rm(dest, { recursive: true, force: true });
+              await rename(join(staging, leaf), dest);
+            }
           } finally {
-            await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+            if (!kept) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
           }
           return withFolder && want !== "dir" ? join(dest, pathName(remote)) : dest;
         }),
@@ -281,49 +277,62 @@ export const copyFromMachine = (
     return yield* publish;
   });
 
-/** A new copy `copyFromMachine` made: where, and which file or folder it was, so only it is taken back. */
+/**
+ * A copy `copyFromMachine` made for a request, staged under a reserved name beside where it goes
+ * (`.gram-copy-…`, which the sync, the previews and the reads leave alone) until the request is
+ * kept (`keepCopies`) or not (`takeBackCopies`).
+ */
 export interface MadeCopy {
   readonly root: string;
-  readonly path: string;
-  readonly identity: { readonly dev: bigint; readonly ino: bigint };
-  /** Where the copy it replaced was put aside, until the request it was made for is kept or not. */
-  readonly previous?: string | undefined;
+  readonly parents: ReadonlyArray<string>;
+  readonly dest: string;
+  readonly staging: string;
+  readonly staged: string;
 }
 
-/**
- * Undoes each of `made`, last first, holding its place's lock: a copy still the very file or
- * folder it made is removed and the one it replaced, if any, put back, so a card made before opens
- * what it did. A copy another request has since put in its place is left alone. Never fails.
- */
+/** Where `path`, a path in a copy `copyFromMachine` answered, is while `copy` is still staged. */
+export const stagedPathOf = (copy: MadeCopy, path: string): string | undefined => {
+  const rel = relativeInside(copy.dest, path);
+  return rel === undefined ? undefined : rel === "" ? copy.staged : join(copy.staged, rel);
+};
+
+/** Drops each of `made`'s staged copy: nothing of a refused request is ever placed. Never fails. */
 export const takeBackCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
   Effect.forEach(
-    made.toReversed(),
+    made,
     (copy) =>
       Effect.promise(() =>
-        withFolderLock(copy.root, async () => {
-          const now = await lstat(copy.path, { bigint: true }).catch(() => undefined);
-          const ours = now !== undefined && sameFolder(now, copy.identity);
-          if (ours) await rm(copy.path, { recursive: true, force: true });
-          if (copy.previous !== undefined) {
-            if (ours) await rename(copy.previous, copy.path);
-            else await rm(copy.previous, { recursive: true, force: true });
-          }
-        }).catch(() => undefined),
+        withFolderLock(copy.root, () => rm(copy.staging, { recursive: true, force: true })).catch(
+          () => undefined,
+        ),
       ),
     { discard: true },
   );
 
-/** Keeps each of `made`, dropping the copies they replaced, which no card opens any more. */
-export const keepCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
+/**
+ * Places each of `made` where it goes, in order, holding its place's lock, once the request it was
+ * made for is accepted: only into the folder it was staged in, still a plain folder at its real path.
+ */
+export const keepCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void, MockRefused> =>
   Effect.forEach(
     made,
     (copy) =>
-      copy.previous === undefined
-        ? Effect.void
-        : Effect.promise(() =>
-            withFolderLock(copy.root, () =>
-              rm(copy.previous!, { recursive: true, force: true }),
-            ).catch(() => undefined),
-          ),
+      Effect.tryPromise({
+        try: () =>
+          withFolderLock(copy.root, async () => {
+            try {
+              const parent = await plainFoldersDown(copy.root, copy.parents);
+              if (dirname(copy.dest) !== parent.path) {
+                throw new Refusal("The folder copies go in changed, so nothing was kept");
+              }
+              await rm(copy.dest, { recursive: true, force: true });
+              await rename(copy.staged, copy.dest);
+            } finally {
+              await rm(copy.staging, { recursive: true, force: true }).catch(() => undefined);
+            }
+          }),
+        catch: (error) =>
+          refuse(error instanceof Refusal ? error.message : "Couldn't place a copy it brought"),
+      }),
     { discard: true },
   );

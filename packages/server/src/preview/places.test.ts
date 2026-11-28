@@ -534,4 +534,61 @@ describe("placedPath", () => {
         expect(one).not.toBe(two);
       }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
+
+  it.effect("keeps no copy of a hidden file reached through a link with a plain name", () =>
+    Effect.gen(function* () {
+      const { here, worktree, remote } = yield* setup;
+      const proc = yield* Proc;
+      mkdirSync(join(worktree, ".hidden"));
+      writeFileSync(join(worktree, ".hidden", "settings.yml"), "synthetic: true");
+      symlinkSync(join(worktree, ".hidden", "settings.yml"), join(worktree, "visible.yml"));
+      // The name is plain, so only the host's check of the file it opened can tell.
+      expect(yield* refusal(placedPath(remote, "visible.yml"))).toMatch(
+        /isn't where it may be read from/,
+      );
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+      const part = fileReadsOn(proc).part!;
+      const outside = { allowed: false, refusal: "outside" };
+      const asked = (visibleOnly: boolean) =>
+        part(join(worktree, "visible.yml"), [worktree], outside, 0, 1024, visibleOnly);
+      expect((yield* asked(false)).size).toBeGreaterThan(0);
+      expect((yield* asked(true).pipe(Effect.flip)).message).toMatch(
+        /isn't where it may be read from/,
+      );
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect(
+    "places a question's copies only once it is accepted, unseen by the sync until then",
+    () =>
+      Effect.gen(function* () {
+        const { here, mock, remote } = yield* setup;
+        const tree = sharedTree(here);
+        const listed = tree.list.pipe(Effect.map((listing) => listing.entries.map((e) => e.path)));
+        const before = yield* listed;
+        let pending = "";
+        // Placed and checked, but the question isn't accepted: nothing is placed.
+        yield* withCopiesTakenBack(
+          (made) =>
+            placedPath(remote, join(mock, "v1.html"), "file", made).pipe(
+              Effect.tap((path) =>
+                Effect.gen(function* () {
+                  pending = path;
+                  expect(existsSync(path)).toBe(false);
+                  expect(yield* listed).toEqual(before);
+                }),
+              ),
+            ),
+          () => false,
+        );
+        expect(existsSync(pending)).toBe(false);
+        expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+        // Accepted, it is placed where the question names it.
+        const kept = yield* withCopiesTakenBack((made) =>
+          placedPath(remote, join(mock, "v1.html"), "file", made),
+        );
+        expect(kept).toBe(pending);
+        expect(existsSync(kept)).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
 });

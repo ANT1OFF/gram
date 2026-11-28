@@ -3,6 +3,7 @@ import {
   AppToolError,
   DISMISS_REASON_MAX,
   askQuestion,
+  askQuestionProblem,
   BriefPriority,
   closeQuestion,
   CONVERSATIONS_PER_THREAD_MAX,
@@ -61,7 +62,7 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { questionVisualsFor, threadPlacesHere } from "../preview/places.ts";
+import { placedForQuestion, questionVisualsFor, threadPlacesHere } from "../preview/places.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
@@ -716,8 +717,19 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             });
             return { withdrawn: closed.id };
           }
-          const confined = yield* visualsFor("ask_question", worker, { ...rest, question: words });
-          const question = yield* orchestration.askQuestion(worker, confined);
+          const asked = { ...rest, question: words };
+          const problem = askQuestionProblem(asked);
+          if (problem !== undefined) {
+            return yield* new AppToolError({ tool: "ask_question", message: problem });
+          }
+          const question = yield* placedForQuestion(
+            "ask_question",
+            (made) =>
+              visualsFor("ask_question", worker, asked, made).pipe(
+                Effect.flatMap((confined) => orchestration.askQuestion(worker, confined)),
+              ),
+            (recorded) => recorded !== undefined,
+          );
           const superseded =
             withdraw === undefined
               ? {}
@@ -1036,11 +1048,18 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       handle: (caller, input) =>
         Effect.gen(function* () {
           const workspaceId = yield* memoryOf("ask_user", caller);
-          const confined = yield* visualsFor("ask_user", caller, input);
           const date = yield* today;
-          const { write, result } = yield* orchestration.memoryQuestions.modify(
-            workspaceId,
-            (current) => questionEdit("ask_user", askQuestion(current, confined, date)),
+          const shape = askQuestion(undefined, input, date);
+          if (!shape.ok)
+            return yield* new AppToolError({ tool: "ask_user", message: shape.problem });
+          const { write, result } = yield* placedForQuestion("ask_user", (made) =>
+            visualsFor("ask_user", caller, input, made).pipe(
+              Effect.flatMap((confined) =>
+                orchestration.memoryQuestions.modify(workspaceId, (current) =>
+                  questionEdit("ask_user", askQuestion(current, confined, date)),
+                ),
+              ),
+            ),
           );
           yield* showWrite(caller, workspaceId, write);
           return { id: result.id, updated: result.updated, reopened: result.reopened };
