@@ -23,7 +23,7 @@ import type { OwnEvent } from "../events/event-hub.ts";
 import { type StoredMessage, ThreadStore } from "../persistence/thread-store.ts";
 import { respondAsShown } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { DECISION_UNAVAILABLE, REFUSAL_FOR_AGENT } from "./decision-hook.ts";
+import { DECISION_UNAVAILABLE, REFUSAL_FOR_AGENT, UNAVAILABLE_FOR_AGENT } from "./decision-hook.ts";
 import { makeEventSink, type EventSinkShape } from "./event-sink.ts";
 import { ActingPerson } from "./person.ts";
 import { openOutbox } from "./outbox.ts";
@@ -153,7 +153,7 @@ describe("decision hook: an agent's outward command", () => {
         );
         expect(session.responses[0]!.answer).toMatchObject({
           decision: "deny",
-          message: `Refused by policy (pr.merge): The decision endpoint could not be asked, so this was refused. ${REFUSAL_FOR_AGENT}`,
+          message: `Not done (pr.merge): ${DECISION_UNAVAILABLE} ${UNAVAILABLE_FOR_AGENT}`,
         });
       }).pipe(Effect.provide(serverLayer(hook.url)));
     }),
@@ -170,7 +170,7 @@ describe("decision hook: an agent's outward command", () => {
       );
       expect(session.responses[0]!.answer).toMatchObject({
         decision: "deny",
-        message: `Refused by policy (push): The decision endpoint could not be asked, so this was refused. ${REFUSAL_FOR_AGENT}`,
+        message: `Not done (push): ${DECISION_UNAVAILABLE} ${UNAVAILABLE_FOR_AGENT}`,
       });
     }).pipe(Effect.provide(serverLayer("unusable"))),
   );
