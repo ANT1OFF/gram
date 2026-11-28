@@ -1,14 +1,20 @@
 # The workspace shared folder: how it works, what is weak, and what to change
 
-Status: research and a recommendation, 29 November 2026. Nothing here is built. The direction is
-decided (29 November 2026): the mirror is replaced by the store with versions and a view per
-machine, all six steps under [getting there](#getting-there-from-todays-folder), in order. On a
-conflict the later write wins and what it replaced is kept for fourteen days, as is a deleted
-file. Screenshots and recordings go with the thread, and a folder's images stop syncing past a
-cap. A new machine receives a scoped copy and fetches the rest on demand. A feature's folder is
-archived seven days after the feature is done and deleted thirty days after that. The
+Status: research and a recommendation, 29 November 2026. Nothing here is built. The
 [shared folder section](../AGENTS_AND_FEATURES.md#workspace-shared-folder) describes what ships
 today.
+
+Decided on 29 November 2026:
+
+- The mirror is replaced by the store with versions and a view per machine: all six steps under
+  [getting there](#getting-there-from-todays-folder), in order.
+- The whole "do now" set is built first, items 1 to 8.
+- On a conflict the later write wins, and what it replaced is kept for fourteen days. So is a
+  deleted file.
+- Screenshots and recordings go with the thread, and a folder's images stop syncing past a cap.
+- A new machine receives a scoped copy and fetches the rest on demand.
+- A feature's folder is archived seven days after the feature is done and deleted thirty days
+  after that.
 
 The shared folder is one folder per workspace that every thread in it reads and writes, on the
 control plane's machine and on every other machine a thread runs on. This note reads the code,
