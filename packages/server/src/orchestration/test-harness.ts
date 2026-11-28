@@ -152,6 +152,8 @@ export interface World {
   freshPrRead?: Effect.Effect<void> | undefined;
   /** A test-only barrier as `gh pr merge` starts, before it is recorded or answers. */
   mergeLaunch?: Effect.Effect<void> | undefined;
+  /** A `gh pr merge` that succeeds leaves the PR open, as a merge queue does. */
+  mergeQueued?: boolean | undefined;
   /** What each owner of `watchPrs` last asked the sweeps to look up. */
   readonly prWatches: Map<string, ReadonlyArray<PrWatch>>;
   /**

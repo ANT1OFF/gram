@@ -1072,7 +1072,10 @@ const make = Effect.gen(function* () {
       rt.stopAtBoundary = turn.id;
       if (session.closeToolGate !== undefined) return yield* session.closeToolGate;
       if (rt.capabilities?.steer !== true) return;
-      const asked = yield* steerNow(rt, session, turn, { text: PAUSE_STOP_TEXT }).pipe(
+      const asked = yield* steerNow(rt, session, turn, {
+        text: PAUSE_STOP_TEXT,
+        author: "server",
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("couldn't ask a paused agent to end its turn").pipe(
             Effect.annotateLogs({ threadId: rt.threadId, cause: Cause.pretty(cause) }),

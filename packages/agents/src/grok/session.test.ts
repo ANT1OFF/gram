@@ -383,6 +383,50 @@ describe("Grok Build host", () => {
     });
   });
 
+  it("tells Grok why a call was declined, which its reject option can't carry", async () => {
+    const agent = fakeAgent();
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          const session = yield* host.open({
+            threadId: ThreadId.make("t"),
+            cwd: "/work",
+            permissionMode: "default",
+          });
+          const turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+              if (event.type === "request")
+                yield* session.respond(event.request.id, {
+                  kind: "approval",
+                  decision: "deny",
+                  scope: "once",
+                  message: "Not that host.",
+                });
+            }),
+          ).pipe(Effect.forkScoped);
+          yield* session.send({ text: "go" });
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+        }),
+      ),
+    );
+    expect(agent.calls).toContainEqual({
+      method: "answered",
+      params: { outcome: { outcome: "selected", optionId: "reject-once" } },
+    });
+    expect(agent.calls).toContainEqual(
+      expect.objectContaining({
+        method: "_x.ai/interject",
+        params: expect.objectContaining({
+          text: "(Why the last call was declined: Not that host.)",
+        }),
+      }),
+    );
+  });
+
   it("gives a role's instructions to Grok's system prompt and leaves out the servers a list does", async () => {
     const agent = fakeAgent();
     await Effect.runPromise(

@@ -875,7 +875,7 @@ With sign-in through a fronting proxy, an item of Waiting on you names the perso
 An item keeps who it waits on when it is updated, kept, resolved or reopened.
 
 - A signed-in person is sent, and `thread.listWaits` answers them, their own items and the ones for anyone: in `threads.snapshot`, in `thread.waits` and in what the helper resolved lately. So the tray, the sidebar count and the board hold nobody else's.
-- This is what a person's list shows, not a permission. The chip an item draws in the transcript is the thread's, and everyone who reads the thread sees it; `thread.resolveWait` takes an item's id from anyone who may write.
+- The chip an item draws in the transcript is the thread's, and everyone who reads the thread sees it, but only the person an item waits on (or anyone, for an item for anyone) may settle it: `thread.resolveWait` and a Done through `asks/answer` refuse another's item as not found.
 - The agent's side is the thread's: `list_waits`, the note it gets with the next message and the limit of open items count every item, whoever each waits on.
 - Where nobody signs in that way, which is the desktop app, no item names a person and nothing differs from before.
 
@@ -890,6 +890,32 @@ An item of Waiting on you ends one of three ways, recorded on the item as `endin
 The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for the other two, so a client that knows only `done` still draws it as resolved. The thread that added the item hears which with its next message, as it hears of Done; an orchestrator's digest lists what the user dismissed, and what a worker withdrew itself, apart from what they marked done. `list_waits` answers a resolved item's `state` as its ending.
 
 `resolve_wait` with `ending: "deleted"` takes an item off every list: it is resolved as withdrawn if it was open, so its chip reads withdrawn, and kept only as the record of what it was, with `deletedAt` and a `deleted` entry in its `history`. `thread.listWaits`, the tray, the counts and the digest leave it out; `list_waits` with `state: "deleted"` reads it. Nothing is removed from `wait_items`.
+
+### Waiting on you as asks
+
+With the event sink on ([DOCKER.md](DOCKER.md#event-sink)), each open item of Waiting on you is
+an ask, as cards and questions are, so a receiver can list it with them. Only what the item says
+goes: never the thread's messages.
+
+- `ask.opened` `{id, kind: "wait", wait, shown, title, body?, copy?, link?, assignees?}`. `id` is
+  `wt:<threadId>:<itemId>`, the same for as long as the item lives. `wait` is what the person is
+  to do: `decision`, `review`, `action` or `draft`. `shown` is the item's card key, `r<revision>`:
+  an edit in place opens the ask again under the same `id` with the new key and what the item says
+  now. `copy` is the exact text the item's Copy copies, where it has one (a draft's message);
+  `link` the http(s) link it opens. `assignees` is `[{kind: "person", id}]`, the person it waits
+  on, where the server knew one (see [A person's own Waiting on you](#a-persons-own-waiting-on-you)).
+- `ask.resolved` `{id, how, ending, answeredBy?, proof?}` once the item no longer waits, however
+  that came about: the user's Done or Dismiss, the agent's `resolve_wait`, the helper's, its
+  orchestrator's, a deletion, or its thread removed. `ending` is how it ended (`done`, `dismissed`,
+  `withdrawn`), and `how` is the same, except `answered` for a person's Done given through
+  `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does. An
+  item reopened after it ended is not opened again.
+- `sink.started`'s `openAsks` lists every item still open, with its `shown`, followed by its
+  `ask.opened`: a restart keeps items, unlike cards.
+- `POST /asks/answer` with `{threadId, requestId: "wt:…", shown, answer: {kind: "wait", ending:
+  "done"}}` marks the item done as the signed-in person's own Done, as the tray's would. `shown`
+  is required, and an item revised since is refused (409), as is one no longer open. A Done to any
+  other ask is refused (400).
 
 ### An orchestrator's view of its workspace
 

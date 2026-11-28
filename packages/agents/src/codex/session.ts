@@ -49,6 +49,7 @@ import {
   type OpenSessionOptions,
   type OutwardGate,
 } from "../host.ts";
+import { declineReason } from "../interruption.ts";
 import { codexServerEntry, describeCodexEntry } from "../mcp-native.ts";
 import { listsLeaveOut, narrowsMcp, reportedLists } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
@@ -1327,6 +1328,17 @@ export const makeCodexHost = (
         );
       };
 
+      const steerTurn = (input: UserInput) =>
+        turnId === undefined
+          ? Effect.die(new Error("Codex has no running turn to steer"))
+          : rpc
+              .request("turn/steer", { threadId, expectedTurnId: turnId, input: toInput(input) })
+              .pipe(
+                Effect.asVoid,
+                Effect.catch((error) =>
+                  Effect.die(new Error(`Codex refused the steer: ${error.message}`)),
+                ),
+              );
       const session: AgentSession = {
         ...(server.prepareForSwitch === undefined
           ? {}
@@ -1349,21 +1361,7 @@ export const makeCodexHost = (
         configOwner: server,
         events: Stream.fromQueue(events),
         send: (input, options) => send(input, options?.messageId),
-        steer: (input) =>
-          turnId === undefined
-            ? Effect.die(new Error("Codex has no running turn to steer"))
-            : rpc
-                .request("turn/steer", {
-                  threadId,
-                  expectedTurnId: turnId,
-                  input: toInput(asSkill(input)),
-                })
-                .pipe(
-                  Effect.asVoid,
-                  Effect.catch((error) =>
-                    Effect.die(new Error(`Codex refused the steer: ${error.message}`)),
-                  ),
-                ),
+        steer: (input) => steerTurn(asSkill(input)),
         interrupt: Effect.suspend(() =>
           turnId === undefined
             ? Effect.void
@@ -1389,6 +1387,11 @@ export const makeCodexHost = (
                   ),
                 ),
                 Effect.tap(() => Effect.sync(() => pending.delete(requestId))),
+                Effect.tap(() => {
+                  const why = declineReason(answer);
+                  return why === undefined ? Effect.void : steerTurn({ text: why });
+                }),
+                Effect.catchDefect(() => Effect.void),
               );
           }),
         setMode: (next) =>

@@ -68,6 +68,15 @@ export const fakeGh = (world: World) => {
       };
       return { status: 0, stdout: JSON.stringify({ data }), stderr: "", truncated: false };
     }
+    if (
+      args[0] === "pr" &&
+      args[1] === "merge" &&
+      args.includes("--match-head-commit") &&
+      world.mergeQueued !== true
+    ) {
+      const merged = world.prHeads.get(Number(args[2]));
+      if (merged !== undefined) world.prHeads.set(Number(args[2]), { ...merged, state: "MERGED" });
+    }
     if (args[0] === "pr" && (args[1] === "merge" || args.includes("autoMergeRequest"))) {
       const key = `${args[args.indexOf("--repo") + 1]?.toLowerCase()}#${args[2]}`;
       if (world.autoMergeStuck && (args[1] === "view" || args.includes("--disable-auto")))
