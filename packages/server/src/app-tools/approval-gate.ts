@@ -1,4 +1,5 @@
 import { AppToolError, type AppToolDescriptor, type ThreadId } from "@gram/contracts";
+import { otherAnswerer } from "../runtime/answerer.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
@@ -179,7 +180,7 @@ export const makeApprovalGate = (
           return yield* new AppToolError({
             tool: name,
             message: userRejected
-              ? `The user declined ${name}${answer.message === undefined ? "" : `: ${answer.message}`}.${because}`
+              ? `${otherAnswerer(answer.answeredBy, thread?.startedBy) ?? "The user"} declined ${name}${answer.message === undefined ? "" : `: ${answer.message}`}.${because}`
               : withdrawn
                 ? `Gram did not run ${name}: its approval card was withdrawn unanswered (${resolution.reason}); nobody denied it. Call it again if still needed.${because}`
                 : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread before retrying.${because}`,
