@@ -5,6 +5,7 @@ import { useExternalSync, useSubscription } from "@/lib/effects";
 import { sleep } from "@/lib/sleep";
 
 import { followStoredCompanion, useCompanion } from "./companion-store";
+import { followStoredSkins } from "./skin-store";
 
 const OPEN_THREAD_KEY = "gram.companion.openThread";
 
@@ -71,6 +72,7 @@ export function useDesktopCompanionSync(): void {
     if (app !== undefined && on) void openWhenReady(app);
   }, [app, on]);
   useSubscription(() => (app === undefined ? undefined : followStoredCompanion()), [app]);
+  useSubscription(() => (app === undefined ? undefined : followStoredSkins()), [app]);
   useSubscription(
     () =>
       app?.onClosed(() => {

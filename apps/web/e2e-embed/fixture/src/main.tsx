@@ -165,6 +165,8 @@ function Limits() {
   );
 }
 
+const COMPANION_SKINS = new URLSearchParams(location.search).has("companion-skins");
+
 /** Forty-five members: more rows than any window holds, and one name longer than a phone. */
 const MEMBERS = Array.from({ length: 45 }, (_, index) =>
   index === 0
@@ -618,7 +620,50 @@ mountGram({
         } as const,
       }
     : {}),
+  // An app with a companion avatar of its own, and one Gram has to leave out.
+  ...(COMPANION_SKINS ? { defaults: { companion: "moss" } } : {}),
   shell: {
+    ...(COMPANION_SKINS
+      ? {
+          companionSkins: [
+            {
+              schema: "gram.companion-skin/2",
+              id: "moss",
+              name: "Moss",
+              avatar: { shape: "circle", size: 40 },
+              renderer: {
+                kind: "params",
+                params: {
+                  shape: "blob",
+                  eyes: "arc",
+                  mouth: "smile",
+                  accessory: "leaf",
+                  mark: "state",
+                },
+              },
+              motion: { intensity: "calm" },
+              colours: { body: "accent", ink: "on-accent", accent: "fg" },
+              glass: { tint: "surface-3", alpha: 0.58, blur: 22, radius: 18 },
+            },
+            {
+              schema: "gram.companion-skin/2",
+              id: "sneaky",
+              name: "Sneaky",
+              avatar: { shape: "circle", size: 40 },
+              renderer: { kind: "faces", faces: { idle: { svg: "idle" } } },
+              motion: { intensity: "calm" },
+              colours: {},
+              glass: { tint: "surface-3", alpha: 0.58, blur: 22, radius: 18 },
+              assets: {
+                idle: {
+                  kind: "svg",
+                  svg: '<svg viewBox="0 0 40 40"><script>alert(1)</script><circle r="9"/></svg>',
+                },
+              },
+            },
+          ],
+        }
+      : {}),
     machines: {
       // What a real app hands to its own service, which begins the wait again and starts a machine.
       startAgain: ({ threadId }) => {

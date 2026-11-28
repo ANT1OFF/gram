@@ -59,71 +59,129 @@
     top var(--dur-base) ease-out;
 }
 
-/* The icon draws what its skin (companion-skin.ts) names: its body and inner mark per state as
-   token roles, and one of Gram's motion presets. */
+/* The icon draws what its skin (companion-skin.ts) names, through companion-figure.tsx: Gram's
+   parameter renderer, the skin's own faces or a Rive canvas. The button is only its hit area and
+   focus ring. At rest nothing moves; a blink and a pop are one-shot Web Animations, and only the
+   working state loops, slowly, while Settings → Motion is full and the skin isn't still. */
 .companion-pebble {
   width: var(--companion-size, 40px);
   height: var(--companion-size, 40px);
-  background: var(--companion-body, var(--fg));
+  border-radius: var(--companion-radius, 9999px);
+  background: transparent;
 }
 .companion-pebble[data-lifted] {
   cursor: grabbing;
 }
 
-/* A file held over the icon: a still inner ring and a wider accent mark, drawn inside the circle. */
+/* A file held over the icon: a still accent ring around it, outside the drawn face. */
 .companion-pebble[data-file-over] {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-.companion-pebble[data-file-over] {
-  --companion-mark: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: var(--companion-radius, 9999px);
 }
 :root[data-companion-window] .companion-pebble[data-file-over]:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
-
-.companion-mark {
+.companion-figure,
+.companion-figure > * {
   display: block;
-  width: 10px;
-  height: 10px;
-  border-radius: var(--companion-mark-radius, 9999px);
-  background: var(--companion-mark, var(--surface-1));
+}
+.companion-face {
+  overflow: visible;
+  filter: drop-shadow(0 4px 10px color-mix(in oklab, var(--fg) 18%, transparent));
+}
+.companion-pebble[data-lifted] .companion-face {
+  filter: drop-shadow(0 12px 22px color-mix(in oklab, var(--fg) 28%, transparent));
+}
+.companion-face-eyes,
+.companion-face {
+  transform-box: fill-box;
+  transform-origin: center;
 }
 
-/* Gram's mark, two crossing strokes, in the face's colour: the icon reads as Gram, not a button. */
-.companion-pebble[data-mark="cross"] .companion-mark {
-  position: relative;
-  width: 16px;
-  height: 18px;
-  background: none;
-}
-.companion-pebble[data-mark="cross"] .companion-mark::before,
-.companion-pebble[data-mark="cross"] .companion-mark::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 0;
-  width: 3.5px;
-  height: 18px;
-  margin-left: -1.75px;
-  border-radius: 9999px;
-  background: var(--companion-mark, var(--surface-1));
-}
-/* The rising stroke passes under the other, as in Gram's app icon: a woven mark, not a close ×. */
-.companion-pebble[data-mark="cross"] .companion-mark::before {
-  transform: rotate(32deg);
-  -webkit-mask: linear-gradient(black 0 36%, transparent 36% 64%, black 64%);
-  mask: linear-gradient(black 0 36%, transparent 36% 64%, black 64%);
-}
-.companion-pebble[data-mark="cross"] .companion-mark::after {
-  transform: rotate(-32deg);
-}
-
-[data-motion="full"] .companion-pebble[data-face-motion="glow"] .companion-mark {
+[data-motion="full"] .companion-face:not([data-intensity="still"]) .companion-face-glow {
   animation: companion-glow 3.2s ease-in-out infinite;
 }
 @keyframes companion-glow {
   50% {
-    opacity: 0.45;
+    opacity: 0.55;
+  }
+}
+
+/* The avatar kit: held poses, morph layers, gaze and the loops only Working plays. */
+.companion-face [data-kit-pose],
+.companion-face [data-kit-motion],
+.companion-face [data-morph],
+.companion-face [data-part="gaze"],
+.companion-face [data-part="brows"],
+.companion-face [data-part="mouth-gaze"],
+.companion-face [data-part="needs"] {
+  transform-box: view-box;
+}
+.companion-face [data-part="blink"],
+.companion-face [data-part="needs"] {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.companion-face [data-morph]:not([data-active]),
+.companion-face [data-hidden] {
+  opacity: 0;
+}
+[data-motion="full"] .companion-face:not([data-intensity="still"]) [data-kit-pose],
+[data-motion="full"] .companion-face:not([data-intensity="still"]) [data-morph] {
+  transition:
+    transform 200ms ease-out,
+    opacity 200ms ease-out;
+}
+[data-motion="full"] .companion-face[data-gaze]:not([data-intensity="still"]) [data-part="gaze"] {
+  transform: translate(var(--gaze-x, 0px), var(--gaze-y, 0px));
+}
+[data-motion="full"] .companion-face[data-gaze]:not([data-intensity="still"]) [data-part="brows"] {
+  transform: translate(calc(var(--gaze-x, 0px) * 0.4), calc(var(--gaze-y, 0px) * 0.4));
+}
+[data-motion="full"]
+  .companion-face[data-gaze]:not([data-intensity="still"])
+  [data-part="mouth-gaze"] {
+  transform: translate(calc(var(--gaze-x, 0px) * 0.25), calc(var(--gaze-y, 0px) * 0.25));
+}
+[data-motion="full"]
+  .companion-face[data-state="working"]:not([data-intensity="still"])
+  [data-loop] {
+  animation: var(--kit-loop) var(--kit-period, 2400ms) var(--kit-ease, ease-in-out) infinite;
+}
+.companion-face [data-loop="breathe"] {
+  --kit-loop: kit-breathe;
+}
+.companion-face [data-loop="sway"] {
+  --kit-loop: kit-sway;
+}
+.companion-face [data-loop="glow"] {
+  --kit-loop: kit-glow;
+}
+.companion-face [data-loop="spin"],
+.companion-face [data-loop="orbit"] {
+  --kit-loop: kit-spin;
+}
+@keyframes kit-breathe {
+  50% {
+    transform: scale(var(--kit-sx, 1), var(--kit-sy, 1));
+  }
+}
+@keyframes kit-sway {
+  25% {
+    transform: rotate(var(--kit-rot, 0deg));
+  }
+  75% {
+    transform: rotate(calc(var(--kit-rot, 0deg) * -1));
+  }
+}
+@keyframes kit-glow {
+  50% {
+    opacity: var(--kit-op, 1);
+  }
+}
+@keyframes kit-spin {
+  to {
+    transform: rotate(var(--kit-rot, 360deg));
   }
 }
 

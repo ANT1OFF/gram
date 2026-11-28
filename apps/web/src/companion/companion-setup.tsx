@@ -22,11 +22,12 @@ import {
 import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
 import { projectNameOf } from "@/settings/workspace-settings-model";
 import { useServerSettings } from "@/settings-sync/store";
-import { DialogShell } from "@/thread/dialog-shell";
+import { DialogShell, SHEET_WIDE } from "@/thread/dialog-shell";
 import { useViewWorkspace } from "@/views/view-workspace";
 
-import { faceOf, PEBBLE, skinStyle } from "./companion-skin";
 import { useCompanion } from "./companion-store";
+import { SkinCustomizer } from "./skin-customizer";
+import { SkinPicker } from "./skin-picker";
 
 const NEW = "new";
 
@@ -62,6 +63,7 @@ function SetupDialog() {
   const queryClient = useQueryClient();
   const linked = useCompanion((s) => s.workspaceId);
   const savedPings = useCompanion((s) => s.pings);
+  const savedSkin = useCompanion((s) => s.skin);
   const alreadyOn = useCompanion((s) => s.on);
   const viewed = useViewWorkspace();
   const { workspaces, settled } = useWorkspacesQuery();
@@ -82,6 +84,7 @@ function SetupDialog() {
   const chosenRepos = repos ?? (defaultRepo === undefined ? [] : [defaultRepo]);
   const [changingRepos, setChangingRepos] = useState(false);
   const [pings, setPings] = useState(savedPings);
+  const [skin, setSkin] = useState(savedSkin);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<string>();
 
@@ -120,7 +123,7 @@ function SetupDialog() {
         await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       }
       const companion = useCompanion.getState();
-      companion.link({ workspaceId, skin: PEBBLE.id, pings });
+      companion.link({ workspaceId, skin, pings });
       companion.setSetupOpen(false);
       companion.set(true);
     } catch (error) {
@@ -137,6 +140,7 @@ function SetupDialog() {
   return (
     <DialogShell
       testId="companion-setup"
+      className={SHEET_WIDE}
       title="Companion"
       description="A small icon on your desktop that talks to one orchestrator, follows its work and pings you."
       onClose={close}
@@ -187,25 +191,10 @@ function SetupDialog() {
             </div>
           )}
         </fieldset>
-        <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-meta text-muted-foreground">Skin</legend>
-          <div role="radiogroup" aria-label="Skin" className="grid grid-cols-3 gap-2">
-            <Tile
-              selected
-              onSelect={() => undefined}
-              label={PEBBLE.name}
-              icon={
-                <span
-                  aria-hidden
-                  data-mark={faceOf(PEBBLE, "idle", false).mark.shape}
-                  className="companion-pebble companion-pebble-sample grid shrink-0 place-items-center rounded-full"
-                  style={skinStyle(PEBBLE, faceOf(PEBBLE, "idle", false))}
-                >
-                  <span className="companion-mark" />
-                </span>
-              }
-            />
-          </div>
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-2 text-meta text-muted-foreground">Look</legend>
+          <SkinPicker value={skin} onChange={setSkin} />
+          <SkinCustomizer value={skin} onWear={setSkin} />
         </fieldset>
         <label className="flex items-center justify-between gap-3 text-body">
           <span>Ping me when work finishes or needs me</span>

@@ -15,18 +15,22 @@ import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
 
+import { CompanionFigure } from "./companion-figure";
 import {
   activeTool,
   endingsOf,
+  companionState,
   lastExchange,
   tasksLine,
   openTasks,
   noticeDrops,
   type ActiveTool,
+  type AvatarMood,
+  type AvatarSignals,
+  type AvatarState,
   type CompanionTask,
   type Drop,
   type DropSeen,
-  type AvatarState,
   type SeenReply,
 } from "./companion-model";
 import {
@@ -40,14 +44,17 @@ import {
   type Point,
 } from "./companion-position";
 import { Customize } from "./companion-customize";
-import { faceOf, PEBBLE, skinStyle } from "./companion-skin";
+import { skinStyle } from "./companion-skin";
 import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
+import { useCurrentSkin } from "./skin-store";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 
 const STATE_WORDS: Record<AvatarState, string> = {
   idle: "Gram",
   working: "Gram is working",
+  needs: "Gram is waiting for you",
+  reply: "Gram replied",
   error: "Gram: something failed",
 };
 
@@ -71,7 +78,8 @@ export function CompanionPresence({
   windowed = false,
 }: {
   threadId: ThreadId | undefined;
-  state: AvatarState;
+  /** What the threads say: failed, working or at rest. Asks and replies are laid over it. */
+  state: AvatarMood;
   /** Something waits on the person: the amber mark. */
   asks: boolean;
   /** A running worker's line, for the hint when the companion's own turn names no tool. */
@@ -125,7 +133,7 @@ function ThreadPresence({
   windowed,
 }: {
   threadId: ThreadId;
-  state: AvatarState;
+  state: AvatarMood;
   asks: boolean;
   busy: ActiveTool | undefined;
   needs: readonly NeedsYouItem[];
@@ -182,7 +190,7 @@ const besideStyle = ({ vertical, horizontal }: Placement): string =>
   );
 
 function Presence({
-  state,
+  state: mood,
   asks,
   needs,
   tasks,
@@ -195,7 +203,7 @@ function Presence({
   onFiles,
 }: {
   onFiles?: (files: FileList) => boolean;
-  state: AvatarState;
+  state: AvatarMood;
   asks: boolean;
   needs: readonly NeedsYouItem[];
   tasks: readonly CompanionTask[] | undefined;
@@ -224,6 +232,15 @@ function Presence({
   const shownTasks = openTasks(tasks ?? [], dismissed);
   const stuck = shownTasks.filter((task) => task.phase === "failed").length;
   const asking = Math.max(needs.length, shownTasks.filter((task) => task.phase === "needs").length);
+  const listening = useCompanion((s) => s.listening);
+  const skin = useCurrentSkin();
+  const state = companionState({ mood, asks, replying: drop.shown?.tone === "reply" });
+  const signals: AvatarSignals = {
+    state,
+    hover: hovered && !open,
+    listening: open && listening,
+    tool: tool?.kind ?? "none",
+  };
   const anchor = useRef<HTMLDivElement>(null);
   const press = useRef<{ start: Point; offset: Point; moved: boolean } | undefined>(undefined);
   const [dragging, setDragging] = useState<Point | undefined>(undefined);
@@ -411,7 +428,7 @@ function Presence({
       data-dragging={dragging !== undefined || undefined}
       className="companion-anchor absolute"
       style={{
-        ...skinStyle(PEBBLE, faceOf(PEBBLE, state, asks)),
+        ...skinStyle(skin),
         ...(windowed
           ? cornerStyle(placement)
           : dragging === undefined
@@ -436,6 +453,7 @@ function Presence({
       <Avatar
         state={state}
         asks={asks}
+        figure={<CompanionFigure skin={skin} signals={signals} />}
         open={open}
         lifted={dragging !== undefined}
         label={tool?.label}
@@ -608,6 +626,7 @@ function pingEnding(drop: Drop): void {
 function Avatar({
   state,
   asks,
+  figure,
   open,
   lifted,
   label,
@@ -629,6 +648,7 @@ function Avatar({
   };
   state: AvatarState;
   asks: boolean;
+  figure: ReactNode;
   open: boolean;
   lifted: boolean;
   label: string | undefined;
@@ -649,8 +669,6 @@ function Avatar({
       data-asks={asks || undefined}
       data-lifted={lifted || undefined}
       data-file-over={fileOver || undefined}
-      data-face-motion={faceOf(PEBBLE, state, asks).motion}
-      data-mark={faceOf(PEBBLE, state, asks).mark.shape}
       aria-expanded={open}
       aria-label={`${label ?? STATE_WORDS[state]}${asks ? ", something needs you" : ""}. ${open ? "Close" : "Open"} the companion`}
       onClick={onClick}
@@ -669,9 +687,9 @@ function Avatar({
       onPointerCancel={onPointerUp}
       onLostPointerCapture={onLostCapture}
       {...files}
-      className="companion-pebble relative grid shrink-0 cursor-grab touch-none place-items-center rounded-full outline-none select-none focus-visible:focus-ring"
+      className="companion-pebble relative grid shrink-0 cursor-grab touch-none place-items-center outline-none select-none focus-visible:focus-ring"
     >
-      <span aria-hidden className="companion-mark" />
+      {figure}
     </button>
   );
 }
