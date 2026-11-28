@@ -8,10 +8,12 @@ import type {
   UserInput,
   WorkspaceId,
 } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import type * as Scope from "effect/Scope";
+import { Timers } from "../embedding/timers.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ComposerHold, ComposerPresenceShape } from "../runtime/composer-presence.ts";
 import type {
@@ -21,6 +23,8 @@ import type {
 } from "../runtime/thread-runtimes.ts";
 
 const IDLE_COMPACT_KEY = "idle-compact";
+/** The key a waiting compaction is registered under with an outside scheduler, which wakes a stopped server for it. */
+export const idleCompactTimerKey = (threadId: ThreadId) => `idle-compact:${threadId}`;
 /** Below this much context compaction can't pay for itself; see `idleCompactionSaving`. */
 export const IDLE_COMPACT_MIN_CONTEXT = 150_000;
 const ONE_HOUR_TTL_MS = 60 * 60_000;
@@ -53,6 +57,19 @@ export const idleCompactionCost = (contextTokens: number) => {
   return { cost, saving, net: saving - cost };
 };
 
+/**
+ * What waking a stopped server for a compaction costs, in the same input-token equivalents: about
+ * 35 minutes of a hosted server (a cold start, the compaction, and its idle time before it is
+ * stopped again), priced at $0.05 and turned into tokens at a $2-per-million input price, the
+ * cheapest an orchestrator's model is likely to have. docs/design/wake-to-compact.md has the
+ * arithmetic.
+ */
+export const IDLE_COMPACT_WAKE_COST = 25_000;
+
+/** A compaction of `contextTokens` saves more than waking a stopped server for it costs. */
+export const idleCompactPaysForWake = (contextTokens: number) =>
+  idleCompactionCost(contextTokens).net >= IDLE_COMPACT_WAKE_COST;
+
 /** The TTL a turn's cache writes asked for: only an hour that nothing shorter shares is known. */
 export const cacheTtlOf = (writes: CacheWriteSplit | undefined): "1h" | "5m" | undefined =>
   writes === undefined
@@ -62,6 +79,21 @@ export const cacheTtlOf = (writes: CacheWriteSplit | undefined): "1h" | "5m" | u
       : writes.oneHour > 0
         ? "1h"
         : undefined;
+
+const TTL_MS = { "5m": 5 * 60_000, "1h": ONE_HOUR_TTL_MS } as const;
+
+/**
+ * Epoch ms the prompt cache a turn left can first expire: its last request plus the TTL its writes
+ * asked for. `undefined` while the turn runs or when the TTL isn't known.
+ */
+export const cacheExpiresAtOf = (
+  usage: Pick<UsageSummary, "cacheWrites" | "lastRequestAt">,
+): number | undefined => {
+  const ttl = cacheTtlOf(usage.cacheWrites);
+  return ttl === undefined || usage.lastRequestAt === undefined
+    ? undefined
+    : usage.lastRequestAt + TTL_MS[ttl];
+};
 
 export type IdleCompactSkip =
   | "disabled"
@@ -133,7 +165,10 @@ export const restHold = (rest: DeliveryRest): IdleCompactHold | undefined =>
 
 export interface IdleCompactDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "requestSystemDelivery">;
-  readonly store: Pick<ThreadStoreShape, "lastTurnUsage" | "getThread">;
+  readonly store: Pick<
+    ThreadStoreShape,
+    "lastTurnUsage" | "getThread" | "lastTurn" | "turnMessages"
+  >;
   readonly presence: Pick<ComposerPresenceShape, "holdOf">;
   /** The thread's workspace setting and kind; `undefined` for a thread in none. */
   readonly scope: (thread: Thread) => Effect.Effect<IdleCompactScope | undefined>;
@@ -153,6 +188,12 @@ export interface IdleCompactor {
   readonly onTurnStart: (threadId: ThreadId) => Effect.Effect<void>;
   readonly onTurnEnd: (thread: Thread, end: ObservedTurnEnd) => Effect.Effect<void>;
   /**
+   * The server started: plans the compaction the thread's last turn left owed, from the store, as
+   * its end would have. One that fell due while the server was stopped goes at once, and one whose
+   * deadline passed, or a last turn that was itself an idle compaction, plans nothing.
+   */
+  readonly resume: (thread: Thread) => Effect.Effect<void>;
+  /**
    * The server is about to stop: every waiting compaction whose deadline hasn't passed goes now
    * instead of at its time, through the same holds. Answers how many threads are compacting or
    * about to, so a host that stops the server for idleness waits until it hears none.
@@ -164,6 +205,7 @@ export const makeIdleCompactor = (
   deps: IdleCompactDeps,
 ): Effect.Effect<IdleCompactor, never, Scope.Scope> =>
   Effect.gen(function* () {
+    const clock = yield* Timers;
     const timers = yield* FiberMap.make<ThreadId>();
     const planned = new Map<ThreadId, TurnId>();
     const attempts = new Map<ThreadId, number>();
@@ -237,10 +279,19 @@ export const makeIdleCompactor = (
         ),
       );
 
-    const arm = (thread: Thread, scope: IdleCompactScope, plan: IdleCompactPlan, after: TurnId) =>
+    const arm = (
+      thread: Thread,
+      scope: IdleCompactScope,
+      plan: IdleCompactPlan,
+      after: TurnId,
+      wakesServer = idleCompactPaysForWake(plan.contextTokens),
+    ) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        yield* Effect.sleep(Math.max(0, plan.at - now));
+        if (wakesServer) yield* clock.until(idleCompactTimerKey(thread.id), plan.at);
+        else {
+          const now = yield* Clock.currentTimeMillis;
+          yield* Effect.sleep(Math.max(0, plan.at - now));
+        }
         for (;;) {
           const hold = yield* holdNow(thread.id, after);
           if (hold === undefined) return yield* dispatch(thread, scope, plan, after);
@@ -260,6 +311,34 @@ export const makeIdleCompactor = (
         }
       });
 
+    const planAfter = (
+      thread: Thread,
+      scope: IdleCompactScope | undefined,
+      end: Pick<ObservedTurnEnd, "turnId" | "endedAt" | "idleCompaction">,
+    ) =>
+      Effect.gen(function* () {
+        const usage = yield* deps.store.lastTurnUsage(thread.id);
+        const plan = planIdleCompact({
+          thread,
+          scope,
+          usage,
+          end,
+          lastAttempt: attempts.get(thread.id),
+        });
+        const late = !("skip" in plan) && (yield* Clock.currentTimeMillis) > plan.deadline;
+        if ("skip" in plan || late || scope === undefined) {
+          if ("skip" in plan && plan.skip !== "disabled" && plan.skip !== "agent") {
+            yield* Effect.logDebug("idle compaction not planned").pipe(
+              Effect.annotateLogs({ threadId: thread.id, skip: plan.skip }),
+            );
+          }
+          return;
+        }
+        planned.set(thread.id, end.turnId);
+        waiting.set(thread.id, { thread, scope, plan, after: end.turnId });
+        yield* FiberMap.run(timers, thread.id, arm(thread, scope, plan, end.turnId));
+      });
+
     return {
       onTurnStart: (threadId) =>
         Effect.gen(function* () {
@@ -275,7 +354,17 @@ export const makeIdleCompactor = (
             waiting.delete(threadId);
             continue;
           }
-          if ((yield* holdNow(threadId, entry.after)) !== undefined) continue;
+          const hold = yield* holdNow(threadId, entry.after);
+          if (hold !== undefined) {
+            if (hold !== "turn" && hold !== "user") {
+              yield* FiberMap.run(
+                timers,
+                threadId,
+                arm(entry.thread, entry.scope, entry.plan, entry.after, false),
+              );
+            }
+            continue;
+          }
           going.add(threadId);
           const plan = { ...entry.plan, at: now };
           waiting.set(threadId, { ...entry, plan });
@@ -304,25 +393,29 @@ export const makeIdleCompactor = (
             }
             yield* log("idle compaction ended", thread.id, { outcome: end.idleCompaction });
           }
-          const usage = yield* deps.store.lastTurnUsage(thread.id);
-          const plan = planIdleCompact({
-            thread,
-            scope,
-            usage,
-            end,
-            lastAttempt: attempts.get(thread.id),
-          });
-          if ("skip" in plan || scope === undefined) {
-            if ("skip" in plan && plan.skip !== "disabled" && plan.skip !== "agent") {
-              yield* Effect.logDebug("idle compaction not planned").pipe(
-                Effect.annotateLogs({ threadId: thread.id, skip: plan.skip }),
-              );
-            }
-            return;
-          }
-          planned.set(thread.id, end.turnId);
-          waiting.set(thread.id, { thread, scope, plan, after: end.turnId });
-          yield* FiberMap.run(timers, thread.id, arm(thread, scope, plan, end.turnId));
+          yield* planAfter(thread, scope, end);
         }),
+      resume: (thread) =>
+        Effect.gen(function* () {
+          if (planned.has(thread.id) || asked.has(thread.id)) return;
+          const last = yield* deps.store.lastTurn(thread.id);
+          if (last === undefined || last.endedAt === undefined) return;
+          const messages = yield* deps.store.turnMessages(thread.id, last.id);
+          const compaction = messages.some((message) =>
+            message.parts.some((part) => part.type === "data-idle-compact"),
+          );
+          const scope = yield* deps.scope(thread);
+          yield* planAfter(thread, scope, {
+            turnId: last.id,
+            endedAt: last.endedAt,
+            ...(compaction ? { idleCompaction: "unknown" as const } : {}),
+          });
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("idle compaction not resumed").pipe(
+              Effect.annotateLogs({ threadId: thread.id, cause: Cause.pretty(cause) }),
+            ),
+          ),
+        ),
     };
   });

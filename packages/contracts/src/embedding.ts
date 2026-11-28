@@ -150,7 +150,12 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   `ending` is how its item ended (`done`, `dismissed`, `withdrawn`), and its `how` is the same
  *   but for `answered`, a person's Done through `asks/answer`.
  * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version}`.
- * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, costUsd?}`.
+ * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
+ *   costUsd?, contextTokens?, contextWindow?, cacheExpiresAt?}`. `contextTokens` is the latest
+ *   request's whole prompt and `contextWindow` the model's, where the agent reports them. A
+ *   turn's last reading, sent once it ends, carries `cacheExpiresAt`: epoch ms its prompt cache
+ *   can first expire (its last request plus the lifetime it asked for), where that is known.
+ *   Counts and times only.
  * - `decision` `{id, action, decision, reason?}`: each call to the decision hook and its outcome.
  * - `conversation.reply` `{id, conversation, text}`: a thread answering one of the host's
  *   conversations it owns (`reply`), for the host to post there. `id` is the reply's own, the same
