@@ -1,4 +1,5 @@
 import {
+  givenRefs,
   WORKER_ANSWER_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   type ThreadId,
@@ -406,6 +407,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           : { preview: option.preview.trim() }),
       }));
       const mock = input.mock?.trim() ?? "";
+      const refs = givenRefs(input.refs ?? []);
       const context = input.context === undefined ? "" : questionWords(input.context);
       const recommended = input.recommended === undefined ? "" : questionWords(input.recommended);
       const paused = state.paused !== undefined || pausedFeatureOf(state, worker) !== undefined;
@@ -423,6 +425,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
             : {}),
           ...(recommended === "" ? {} : { recommended }),
           ...(mock === "" ? {} : { mock }),
+          ...(refs.length === 0 ? {} : { refs }),
           askedAt: now,
           triageUntil: now + WORKER_QUESTION_TRIAGE_MS,
           ...(paused

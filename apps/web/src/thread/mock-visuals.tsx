@@ -4,18 +4,22 @@ import {
   mockRefKind,
   parseMockRecord,
   pathName,
+  refKind,
+  refName,
   shotFor,
   splitPreviewTarget,
+  type RefKind,
   type MockCardData,
   type QuestionChoice,
   type ThreadId,
 } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ExternalLink, LayoutDashboard, Star } from "lucide-react";
-import { useState } from "react";
+import { ExternalLink, FileText, Image as ImageIcon, LayoutDashboard, Star } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
 
 import { useApi } from "@/api/context";
+import { openContentUrl } from "@/api/open-external";
 import { Button } from "@/components/ui/button";
 import { useInboxStore } from "@/inbox/inbox-store";
 import { cn } from "@/lib/utils";
@@ -24,6 +28,10 @@ import { useFeature } from "@/settings/use-diagnostics";
 import { useLayoutStore } from "@/stores/layout";
 
 import { AttachmentLightbox } from "./attachment-lightbox";
+
+const FileQuickLook = lazy(() =>
+  import("@/panels/files/file-quick-look").then((m) => ({ default: m.FileQuickLook })),
+);
 
 export type MockTheme = "dark" | "light";
 
@@ -114,16 +122,72 @@ function useMockPage(threadId: ThreadId, mock: string | undefined): string | und
   return `${folder}${version.file}`;
 }
 
+const REF_ICONS: Readonly<Record<RefKind, typeof FileText>> = {
+  page: LayoutDashboard,
+  image: ImageIcon,
+  file: FileText,
+  url: ExternalLink,
+};
+
+/**
+ * A question's references, an Open button each: a page opens in Preview, sandboxed as a mock
+ * does, an image or another file in a window over the app, read through the asking thread's own
+ * reads, and a link in the browser, asked first, since the agent wrote it.
+ */
+export function QuestionRefs({ threadId, refs }: { threadId: ThreadId; refs: readonly string[] }) {
+  const api = useApi();
+  const open = useOpenMock();
+  const [looking, setLooking] = useState<string>();
+  if (refs.length === 0) return null;
+  return (
+    <ul data-testid="question-refs" aria-label="References" className="flex flex-wrap gap-1.5">
+      {refs.map((ref) => {
+        const kind = refKind(ref);
+        const Icon = REF_ICONS[kind];
+        const name = refName(ref);
+        return (
+          <li key={ref} className="min-w-0">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="question-ref"
+              data-ref-kind={kind}
+              title={ref}
+              aria-label={`Open ${name}`}
+              className="max-w-full"
+              onClick={() => {
+                if (kind === "url") void openContentUrl(api, ref);
+                else if (kind === "page") open(threadId, ref);
+                else setLooking(ref);
+              }}
+            >
+              <Icon aria-hidden />
+              <span className="min-w-0 truncate">{name}</span>
+            </Button>
+          </li>
+        );
+      })}
+      {looking !== undefined && (
+        <Suspense fallback={null}>
+          <FileQuickLook threadId={threadId} path={looking} onClose={() => setLooking(undefined)} />
+        </Suspense>
+      )}
+    </ul>
+  );
+}
+
 /**
  * A question's options as pictures: a tile per option with a screenshot or a mock page, its
- * label, and "Open mock" at its board; and "Open mocks" for the mock the question is about.
- * Nothing when the question shows neither.
+ * label, and "Open mock" at its board; "Open mocks" for the mock the question is about; and an
+ * Open button per reference. Nothing when the question shows none of them.
  */
 export function OptionGallery({
   threadId,
   options,
   recommended,
   mock,
+  refs = [],
   className,
 }: {
   /** The thread that asked, whose folders the pictures are in and whose Preview opens them. */
@@ -131,12 +195,13 @@ export function OptionGallery({
   options: readonly QuestionChoice[];
   recommended?: string | undefined;
   mock?: string | undefined;
+  refs?: readonly string[] | undefined;
   className?: string;
 }) {
   const open = useOpenMock();
   const page = useMockPage(threadId, mock);
   const shown = options.filter(hasVisuals);
-  if (shown.length === 0 && mock === undefined) return null;
+  if (shown.length === 0 && mock === undefined && refs.length === 0) return null;
   return (
     <div data-testid="option-gallery" className={cn("flex min-w-0 flex-col gap-1.5", className)}>
       {shown.length > 0 && (
@@ -200,6 +265,7 @@ export function OptionGallery({
           Open mocks
         </Button>
       )}
+      <QuestionRefs threadId={threadId} refs={refs} />
     </div>
   );
 }

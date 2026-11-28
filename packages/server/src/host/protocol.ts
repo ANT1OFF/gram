@@ -302,12 +302,12 @@ const handlersFor = (host: HostService) => {
       "host.folders.check": ({ path }) =>
         host.folders === undefined ? Effect.fail(noFolders) : host.folders.check(path),
       "host.files.fetch": ({ path, cwd, maxBytes }) => host.reads.fetch(path, cwd, maxBytes),
-      "host.files.part": ({ path, roots, outside, offset, length }) =>
+      "host.files.part": ({ path, roots, outside, offset, length, visibleOnly }) =>
         host.reads.part === undefined
           ? Effect.fail(
               new InvalidState({ message: "This machine's host reads no file in parts." }),
             )
-          : host.reads.part(path, roots, outside, offset, length),
+          : host.reads.part(path, roots, outside, offset, length, visibleOnly === true),
       "host.attachments.put": ({ threadId, name, data }) =>
         host.attachments.put(threadId, name, data),
       "host.attachments.remove": ({ threadId }) => host.attachments.remove(threadId),
@@ -1079,6 +1079,16 @@ export const connectHost = (
             ),
       );
 
+    const fileCall = <A, E extends { readonly _tag: string; readonly message?: string }>(
+      call: Effect.Effect<A, E>,
+    ) =>
+      guarded(call).pipe(
+        Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
+      );
+    const invalidCall = <A, E extends { readonly _tag: string; readonly message?: string }>(
+      call: Effect.Effect<A, E>,
+    ) =>
+      guarded(call).pipe(Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)));
     const pingEveryMs = options.pingEveryMs ?? HOST_PING_EVERY_MS;
     const silentMs = pingEveryMs * HOST_PINGS_MISSED;
     const protocol = yield* RpcClient.makeProtocolSocket({
@@ -1121,9 +1131,7 @@ export const connectHost = (
     }
     const files: HostFiles = {
       list: (path, { showHidden, limit }) =>
-        guarded(client["host.files.list"]({ path, showHidden, limit })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+        fileCall(client["host.files.list"]({ path, showHidden, limit })),
       search: (root, query, opts) =>
         guarded(
           client["host.files.search"]({
@@ -1135,61 +1143,43 @@ export const connectHost = (
             limit: opts.limit,
           }),
         ).pipe(Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail))),
-      names: (root) =>
-        guarded(client["host.files.names"]({ root })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
+      names: (root) => invalidCall(client["host.files.names"]({ root })),
     };
     const reads: HostFileReads = {
-      scope: (path, roots) =>
-        guarded(client["host.files.scope"]({ path, roots })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+      scope: (path, roots) => fileCall(client["host.files.scope"]({ path, roots })),
       file: (path, roots, outside, maxBytes) =>
-        guarded(client["host.files.file"]({ path, roots, outside, maxBytes })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+        fileCall(client["host.files.file"]({ path, roots, outside, maxBytes })),
       image: (path, roots, outside, maxBytes) =>
-        guarded(client["host.files.image"]({ path, roots, outside, maxBytes })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+        fileCall(client["host.files.image"]({ path, roots, outside, maxBytes })),
       resolve: (paths, roots, outside) =>
-        guarded(client["host.files.resolve"]({ paths, roots, outside })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
-      vocabulary: (root) =>
-        guarded(client["host.files.vocabulary"]({ root })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
-      fetch: (path, cwd, maxBytes) =>
-        guarded(client["host.files.fetch"]({ path, cwd, maxBytes })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+        invalidCall(client["host.files.resolve"]({ paths, roots, outside })),
+      vocabulary: (root) => invalidCall(client["host.files.vocabulary"]({ root })),
+      fetch: (path, cwd, maxBytes) => fileCall(client["host.files.fetch"]({ path, cwd, maxBytes })),
       ...(hostServes(hello, "file-parts")
         ? {
-            part: (path, roots, outside, offset, length) =>
-              guarded(client["host.files.part"]({ path, roots, outside, offset, length })).pipe(
-                Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
+            part: (path, roots, outside, offset, length, visibleOnly) =>
+              fileCall(
+                client["host.files.part"]({
+                  path,
+                  roots,
+                  outside,
+                  offset,
+                  length,
+                  ...(visibleOnly === true ? { visibleOnly: true as const } : {}),
+                }),
               ),
           }
         : {}),
       ...(hostServes(hello, "file-parts-contained") ? { partsContained: true } : {}),
+      ...(hostServes(hello, "file-parts-secrets") ? { partsSecretsHeld: true } : {}),
     };
     const folders: HostFolders = {
-      browse: (input, limit) =>
-        guarded(client["host.folders.browse"]({ input, limit })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
-      check: (path) =>
-        guarded(client["host.folders.check"]({ path })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
-        ),
+      browse: (input, limit) => fileCall(client["host.folders.browse"]({ input, limit })),
+      check: (path) => fileCall(client["host.folders.check"]({ path })),
     };
     const attachments: HostAttachments = {
       put: (threadId, name, data) =>
-        guarded(client["host.attachments.put"]({ threadId, name, data })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
+        invalidCall(client["host.attachments.put"]({ threadId, name, data })),
       remove: (threadId) =>
         guarded(client["host.attachments.remove"]({ threadId })).pipe(Effect.ignore),
     };
@@ -1221,13 +1211,9 @@ export const connectHost = (
     };
     const threadPlaces: HostThreadPlaces = {
       make: (threadId, laid) =>
-        guarded(client["host.threadPlaces.make"]({ threadId, files: laid })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
+        invalidCall(client["host.threadPlaces.make"]({ threadId, files: laid })),
       lay: (checkout, laid) =>
-        guarded(client["host.threadPlaces.lay"]({ checkout, files: laid })).pipe(
-          Effect.catch((error) => Effect.flatMap(keepInvalid(error), Effect.fail)),
-        ),
+        invalidCall(client["host.threadPlaces.lay"]({ checkout, files: laid })),
       remove: (threadId) =>
         guarded(client["host.threadPlaces.remove"]({ threadId })).pipe(Effect.ignore),
     };
@@ -1342,12 +1328,6 @@ export const connectHost = (
               ),
               Stream.interruptWhen(gone),
             ),
-      );
-    const fileCall = <A, E extends { readonly _tag: string; readonly message?: string }>(
-      call: Effect.Effect<A, E>,
-    ) =>
-      guarded(call).pipe(
-        Effect.catch((error) => Effect.flatMap(keepFileErrors(error), Effect.fail)),
       );
     const loopback: HostLoopbackConnection = {
       open: (tunnelId, address, port) =>

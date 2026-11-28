@@ -1,10 +1,12 @@
 import * as Schema from "effect/Schema";
 import { WorkspaceId } from "./ids.ts";
 import {
-  isMockImagePath,
-  isMockPagePath,
-  mockRefKind,
-  splitPreviewTarget,
+  givenRefs,
+  mockLineOf as mockOf,
+  QUESTION_REFS_MAX,
+  refLineOf,
+  refsProblem,
+  visualLineOf as visualOf,
   visualsProblem,
 } from "./mock-visuals.ts";
 
@@ -74,6 +76,8 @@ export interface MemoryQuestion {
   readonly recommended?: string | undefined;
   /** The mock the question is about, its `mock.json` or a page: "Open mocks". */
   readonly mock?: string | undefined;
+  /** What else the user opens to decide, a path or a link each: an Open button apiece. */
+  readonly refs?: readonly string[] | undefined;
   /** A closed entry's answer or reason; on an open one, an answer on its way (`pending`). */
   readonly answer?: string | undefined;
   /**
@@ -122,23 +126,6 @@ const DATES = new RegExp(DATE, "g");
 const OPTIONS_LINE = /^options\s*\(pick (one|any)\)\s*:?$/i;
 const DELIVERY_LINE = /^delivery:\s*pending\s+([A-Za-z0-9-]{4,64})$/i;
 const OPTION_MARKER = /^(?:\d+[.)]|[-*+])\s/;
-const VISUAL_LINE = /^(image|preview):\s?(.*)$/i;
-const MOCK_LINE = /^mock:\s?(.*)$/i;
-
-const visualOf = (line: string): { kind: "image" | "preview"; path: string } | undefined => {
-  const said = VISUAL_LINE.exec(line);
-  if (said === null) return undefined;
-  const kind = said[1]!.toLowerCase() === "image" ? "image" : "preview";
-  const path = said[2]!.trim();
-  const fits =
-    kind === "image" ? isMockImagePath(path) : isMockPagePath(splitPreviewTarget(path).path);
-  return path !== "" && fits ? { kind, path } : undefined;
-};
-
-const mockOf = (line: string): string | undefined => {
-  const path = MOCK_LINE.exec(line)?.[1]?.trim();
-  return path !== undefined && path !== "" && mockRefKind(path) !== undefined ? path : undefined;
-};
 const RECOMMENDED = "(recommended)";
 const EDGE = new Set(" \t:·—–|-");
 
@@ -294,6 +281,7 @@ const structured = (shown: readonly string[], source: readonly string[]) => {
   let multiSelect = false;
   let recommended: string | undefined;
   let mock: string | undefined;
+  const refs: string[] = [];
   let answer: string | undefined;
   let answerWord: string | undefined;
   let pending: string | undefined;
@@ -326,6 +314,11 @@ const structured = (shown: readonly string[], source: readonly string[]) => {
       mock = named;
       return;
     }
+    const ref = refLineOf(trimmed);
+    if (ref !== undefined && refs.length < QUESTION_REFS_MAX) {
+      refs.push(ref);
+      return;
+    }
     const delivery = DELIVERY_LINE.exec(trimmed);
     if (delivery !== null) {
       pending = delivery[1];
@@ -345,6 +338,7 @@ const structured = (shown: readonly string[], source: readonly string[]) => {
     kept,
     ...(options.length === 0 ? {} : { options, multiSelect, recommended }),
     mock,
+    refs,
     answer,
     answerWord,
     pending,
@@ -446,6 +440,7 @@ const parseFile = (content: string): ParsedFile => {
                 ...(parts.recommended === undefined ? {} : { recommended: parts.recommended }),
               }),
           ...(parts.mock === undefined ? {} : { mock: parts.mock }),
+          ...(parts.refs.length === 0 ? {} : { refs: parts.refs }),
           ...(parts.answer === undefined ? {} : { answer: parts.answer }),
           ...(parts.pending === undefined ? {} : { pending: parts.pending }),
         },
@@ -624,6 +619,7 @@ const renderEntry = ({ question, source }: Draft): string => {
     });
   }
   if (question.mock !== undefined) lines.push(`Mock: ${question.mock}`);
+  for (const ref of question.refs ?? []) lines.push(`Ref: ${ref}`);
   if (question.answer !== undefined) {
     lines.push(`${ANSWER_LABEL[question.closedAs ?? ""] ?? "Answer"}: ${question.answer}`);
   }
@@ -689,6 +685,8 @@ export interface AskInput {
   readonly recommended?: string | undefined;
   /** The mock the question is about; `""` takes it away, and leaving it out keeps it. */
   readonly mock?: string | undefined;
+  /** What else to open; `[]` takes them away, and leaving it out keeps them. */
+  readonly refs?: readonly string[] | undefined;
 }
 
 const no = (problem: string) => ({ ok: false as const, problem });
@@ -725,7 +723,7 @@ const askProblem = (input: AskInput): string | undefined => {
   if (input.recommended !== undefined && !labels.includes(oneLine(input.recommended))) {
     return "`recommended` has to be one of the options' labels.";
   }
-  return visualsProblem(options, input.mock);
+  return visualsProblem(options, input.mock) ?? refsProblem(input.refs);
 };
 
 const choiceOf = (option: QuestionChoice): QuestionChoice => {
@@ -779,6 +777,7 @@ export const askQuestion = (
       : input.context.split(/\r?\n/).map((line) => line.trimEnd());
   const reopened = before !== undefined && !before.question.open;
   const mock = input.mock === undefined ? before?.question.mock : oneLine(input.mock) || undefined;
+  const refs = input.refs === undefined ? before?.question.refs : givenRefs(input.refs);
   const question: Draft["question"] = {
     id,
     text,
@@ -787,6 +786,7 @@ export const askQuestion = (
     date: before === undefined || reopened ? today : (before.question.date ?? today),
     ...(hasOptions ? { options, multiSelect, recommended } : {}),
     ...(mock === undefined ? {} : { mock }),
+    ...(refs === undefined || refs.length === 0 ? {} : { refs }),
     ...(before?.question.open === true && before.question.pending !== undefined
       ? { pending: before.question.pending, answer: before.question.answer }
       : {}),

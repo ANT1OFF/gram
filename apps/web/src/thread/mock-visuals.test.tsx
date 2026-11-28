@@ -110,6 +110,45 @@ describe("OptionGallery", () => {
     expect(shown).toHaveBeenCalledWith(T, `${FOLDER}/v2.html`, expect.anything());
   });
 
+  it("opens each reference from its own button: a page in Preview, a file over the app", async () => {
+    const { shown } = spyOnLayout();
+    const SHARED = "/data/shared/ws-1/attachments/cachyos-1a2b3c/event-source-secret";
+    await renderInRouter(
+      <OptionGallery
+        threadId={T}
+        options={[]}
+        refs={[
+          `${SHARED}/v1.html#a-inbox`,
+          `${SHARED}/shots/a-dark.png`,
+          "https://example.com/spec",
+        ]}
+      />,
+      { api: { fsImage } },
+    );
+    const refs = screen.getAllByTestId("question-ref");
+    expect(refs.map((ref) => [ref.dataset["refKind"], ref.textContent])).toEqual([
+      ["page", "v1.html"],
+      ["image", "a-dark.png"],
+      ["url", "example.com/spec"],
+    ]);
+    expect(screen.getByTestId("question-refs").textContent).not.toContain(SHARED);
+    fireEvent.click(screen.getByRole("button", { name: "Open v1.html" }));
+    expect(shown).toHaveBeenCalledWith(T, `${SHARED}/v1.html#a-inbox`, {
+      previewPane: expect.any(Boolean),
+      thread: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open a-dark.png" }));
+    expect((await screen.findByTestId("file-quick-look")).dataset["path"]).toBe(
+      `${SHARED}/shots/a-dark.png`,
+    );
+    await waitFor(() =>
+      expect(fsImage).toHaveBeenCalledWith(
+        `${SHARED}/shots/a-dark.png`,
+        expect.objectContaining({ threadId: T }),
+      ),
+    );
+  });
+
   it("is nothing for a question without pictures", async () => {
     await renderInRouter(
       <OptionGallery threadId={T} options={[{ label: "Yes" }, { label: "No" }]} />,

@@ -3,6 +3,7 @@ import {
   AppToolError,
   DISMISS_REASON_MAX,
   askQuestion,
+  askQuestionProblem,
   BriefPriority,
   closeQuestion,
   CONVERSATIONS_PER_THREAD_MAX,
@@ -11,7 +12,6 @@ import {
   FEATURE_STAGE_MAX,
   MAX_PLAN_STEPS,
   QUESTIONS_FILE,
-  type QuestionChoice,
   QUESTION_TEXT_MAX,
   QUESTION_CONTEXT_MAX,
   FORWARD_CONTEXT_MAX,
@@ -33,7 +33,6 @@ import {
   wakeConditionWhen,
   WorkerReportState,
   WorkerReportEvidence,
-  checkoutRoots,
   type MemoryWrite,
   seedOrchestratorPlan,
   type ThreadId,
@@ -62,7 +61,8 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { confineQuestionVisuals } from "../preview/mocks.ts";
+import { questionPlacing, threadPlacesHere } from "../preview/places.ts";
+import { savedQuestionNames } from "../preview/saved-questions.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
@@ -70,13 +70,13 @@ import { ThreadWakes, type WakeInput } from "../wakes/thread-wakes.ts";
 import {
   checkRevision,
   decodeWakeCondition,
-  hasVisuals,
   newStepId,
   NOT_AN_ORCHESTRATOR,
   questionEdit,
   questionOptions,
   underPrefix,
   VISUALS_HELP,
+  questionRefs,
   WorkerSandbox,
 } from "./tool-inputs.ts";
 import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from "./memory.ts";
@@ -131,25 +131,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     };
     const workerSandbox = yield* makeWorkerSandbox(planning);
     yield* orchestration.setWorkerAdmission(workerSandbox.admission);
-    const visualsFor = <
-      I extends {
-        readonly options?: ReadonlyArray<QuestionChoice> | undefined;
-        readonly mock?: string | undefined;
-      },
-    >(
-      tool: string,
-      caller: ThreadId,
-      input: I,
-    ) =>
-      Effect.gen(function* () {
-        if (input.mock === undefined && !(input.options ?? []).some(hasVisuals)) return input;
-        const thread = yield* store
-          .getThread(caller)
-          .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
-        return yield* confineQuestionVisuals(input, checkoutRoots(thread)).pipe(
-          Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
-        );
-      });
+    const askPlaced = yield* questionPlacing(
+      store,
+      yield* threadPlacesHere,
+      savedQuestionNames(orchestration),
+    );
     const sandboxPlans = new WeakMap<
       object,
       {
@@ -667,7 +653,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_question",
         class: "self",
         description:
-          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; otherwise it goes to the user as you wrote it. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
+          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; else the user gets it as written. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
           VISUALS_HELP,
       },
       audience: ["worker"],
@@ -682,6 +668,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           Schema.String.check(Schema.isMaxLength(WORKER_RECOMMENDATION_MAX)),
         ),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
         withdraw: Schema.optionalKey(Schema.NonEmptyString),
         reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DISMISS_REASON_MAX))),
       }),
@@ -701,8 +688,18 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             });
             return { withdrawn: closed.id };
           }
-          const confined = yield* visualsFor("ask_question", worker, { ...rest, question: words });
-          const question = yield* orchestration.askQuestion(worker, confined);
+          const asked = { ...rest, question: words };
+          const problem = askQuestionProblem(asked);
+          if (problem !== undefined) {
+            return yield* new AppToolError({ tool: "ask_question", message: problem });
+          }
+          const question = yield* askPlaced(
+            "ask_question",
+            worker,
+            asked,
+            (confined) => orchestration.askQuestion(worker, confined),
+            (recorded) => recorded !== undefined,
+          );
           const superseded =
             withdraw === undefined
               ? {}
@@ -1005,7 +1002,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         description:
           "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and asking a closed one again reopens it." +
           VISUALS_HELP +
-          " A question picking a mock's direction always carries the mock this way, never as a bare path in `context`. A worker's mock is in its worktree, under your repo; `mock: \"\"` takes the mock away.",
+          ' A question picking a mock\'s direction always carries it this way, never as a bare path in `context`; `mock: ""` takes it away.',
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -1016,15 +1013,19 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         multiSelect: Schema.optionalKey(Schema.Boolean),
         recommended: Schema.optionalKey(Schema.String),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
       }),
       handle: (caller, input) =>
         Effect.gen(function* () {
           const workspaceId = yield* memoryOf("ask_user", caller);
-          const confined = yield* visualsFor("ask_user", caller, input);
           const date = yield* today;
-          const { write, result } = yield* orchestration.memoryQuestions.modify(
-            workspaceId,
-            (current) => questionEdit("ask_user", askQuestion(current, confined, date)),
+          const shape = askQuestion(undefined, input, date);
+          if (!shape.ok)
+            return yield* new AppToolError({ tool: "ask_user", message: shape.problem });
+          const { write, result } = yield* askPlaced("ask_user", caller, input, (confined) =>
+            orchestration.memoryQuestions.modify(workspaceId, (current) =>
+              questionEdit("ask_user", askQuestion(current, confined, date)),
+            ),
           );
           yield* showWrite(caller, workspaceId, write);
           return { id: result.id, updated: result.updated, reopened: result.reopened };
