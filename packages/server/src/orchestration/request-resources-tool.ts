@@ -45,7 +45,7 @@ export const makeRequestResources = (
     descriptor: {
       name: "request_resources",
       class: "self",
-      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
+      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. It answers \`grown\`, \`waiting\` (applied once its node has room; meanwhile you run smaller) or \`infeasible\` (never that size: ask smaller). On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
     },
     audience: ["worker"],
     input: Schema.Struct({

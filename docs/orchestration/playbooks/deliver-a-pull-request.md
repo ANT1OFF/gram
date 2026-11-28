@@ -60,6 +60,8 @@ and briefs the worker for the rest.
   default: the user or a reviewer) or `"agent"` (a review bot's re-review, another worker's change).
   Lift it with `hold: null`, or `release: true`, which also drops the `after` list. A worker can't lift
   what its orchestrator holds.
+- A change under review (a reviewer or council still reading) is held until the review is complete:
+  under solo, `merge_when_ready` merges on green CI and won't wait for a review it can't see.
 - An orchestrator merges its worker's pull request with the worker's `threadId`, and keeps the order of
   several with `after` or `hold`.
 - `enabled: false` drops the intent, and on your own pull request never asks.

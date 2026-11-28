@@ -39,7 +39,8 @@ export const makeRunMonitorTool = Effect.gen(function* () {
         if (runMonitor === undefined) {
           return yield* new AppToolError({
             tool: "run_monitor",
-            message: "Run monitoring isn't available here.",
+            message:
+              "Run monitoring isn't available here: set schedule_wake for when the run should be done, then look with gh run view.",
           });
         }
         if (!enabled) {

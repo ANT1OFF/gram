@@ -19,6 +19,7 @@ describe("ownership blockers", () => {
       expect(explainOwnershipBlocker(inherited)).toEqual({
         reason: inherited,
         fix: "Retry the ownership check; ask your orchestrator if it persists.",
+        orchestratorFix: "Retry the ownership check; leave it to the user if it persists.",
       });
     expect(explainOwnershipBlocker("it is merged").reason).toBe("it is merged, not open");
     const other = explainOwnershipBlocker(openedBy("collaborator"));
@@ -34,6 +35,9 @@ describe("ownership blockers", () => {
       `${orchestratorFix} Gram can then run it without asking.`,
     );
     expect(ownershipFix(openedBy("collaborator"), "worker")).not.toContain("without asking");
+    // An orchestrator has no orchestrator of its own to ask.
+    for (const each of [...Object.values(OWNERSHIP_BLOCKERS), "unknown"])
+      expect(ownershipFix(each, "orchestrator"), each).not.toContain("your orchestrator");
   });
 
   it("gives every ownership doubt repair guidance at full, with no approval escape", () => {

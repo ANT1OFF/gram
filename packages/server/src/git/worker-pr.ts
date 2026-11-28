@@ -41,11 +41,13 @@ export interface OwnershipExplanation {
 }
 
 const TRY_AGAIN = "Retry the ownership check; ask your orchestrator if it persists.";
+const TRY_AGAIN_AS_ORCHESTRATOR = "Retry the ownership check; leave it to the user if it persists.";
 
 const EXPLANATIONS: Record<string, OwnershipExplanation> = {
   [OWNERSHIP_BLOCKERS.noWorkspace]: {
     reason: "the worker no longer belongs to a workspace",
     fix: "Ask your orchestrator to start a worker in the repository's workspace.",
+    orchestratorFix: "Start a worker in the repository's workspace.",
   },
   [OWNERSHIP_BLOCKERS.repoNotInWorkspace]: {
     reason: "its repository isn't one of the workspace's projects",
@@ -55,6 +57,7 @@ const EXPLANATIONS: Record<string, OwnershipExplanation> = {
   [OWNERSHIP_BLOCKERS.otherRepo]: {
     reason: "it is in another repository than the workspace project's",
     fix: TRY_AGAIN,
+    orchestratorFix: TRY_AGAIN_AS_ORCHESTRATOR,
   },
   [OWNERSHIP_BLOCKERS.stateUnknown]: {
     reason: "GitHub didn't say whether it is open",
@@ -71,6 +74,8 @@ const EXPLANATIONS: Record<string, OwnershipExplanation> = {
     reason:
       "Gram couldn't confirm that a GitHub user or bot opened it, or read which GitHub account gh runs as",
     fix: "Check that GitHub is reachable and gh is signed in, then retry; ask your orchestrator if it persists.",
+    orchestratorFix:
+      "Check that GitHub is reachable and gh is signed in, then retry; leave it to the user if it persists.",
   },
   [OWNERSHIP_BLOCKERS.headNotHere]: {
     reason: "its head commit isn't checked out in a worktree Gram gave the worker on this machine",
@@ -89,6 +94,8 @@ const EXPLANATIONS: Record<string, OwnershipExplanation> = {
   [OWNERSHIP_BLOCKERS.unverified]: {
     reason: "Gram couldn't read the workspace's projects or the pull request on GitHub",
     fix: "Check that GitHub is reachable, then retry; ask your orchestrator if it persists.",
+    orchestratorFix:
+      "Check that GitHub is reachable, then retry; leave it to the user if it persists.",
   },
   [OWNERSHIP_BLOCKERS.otherThread]: {
     reason: "another thread has it as its pull request, so it is that thread's to merge",
@@ -114,7 +121,7 @@ export const explainOwnershipBlocker = (blocker: string): OwnershipExplanation =
       reason: `it was opened by ${author}, not this workspace's GitHub account`,
       fix: "It isn't yours to merge: leave it to its author or the user.",
     };
-  return { reason: blocker, fix: TRY_AGAIN };
+  return { reason: blocker, fix: TRY_AGAIN, orchestratorFix: TRY_AGAIN_AS_ORCHESTRATOR };
 };
 
 /** What `audience` can do about the blocker, and what Gram then does (`act`) without asking. */

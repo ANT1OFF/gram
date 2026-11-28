@@ -193,7 +193,7 @@ const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0,
 export const heldWords = (stored: StoredHeldBrief): string =>
   stored.breaker !== undefined
     ? `Held, not spawned: ${stored.breaker.model.agent}:${stored.breaker.model.model} failed with ${stored.breaker.kind} without output at ${new Date(stored.breaker.at).toISOString()}. A turn producing output clears this hold; after ${utcMinute(stored.until)} one held worker probes recovery. Manage this brief with manage_held_spawn; don't spawn it again.`
-    : `Held, not spawned: ${limitName(stored)} is at ${stored.usedPct}% and this brief is low priority. It starts on its own when the limit resets (${utcMinute(stored.until)}) or a turn on ${limitAgentName(stored.agent)} goes through, or sooner if the user releases it; a digest says when it does. Don't spawn it again.`;
+    : `Held, not spawned: ${limitName(stored)} is at ${stored.usedPct}% and this brief is low priority. It is tried again on its own when the limit resets (${utcMinute(stored.until)}) or a turn on ${limitAgentName(stored.agent)} goes through, or sooner if the user releases it, and still waits for a free worker slot; a digest says when it starts. Don't spawn it again.`;
 
 /** The digest's note once a held brief started. */
 export const releasedNote = (stored: StoredHeldBrief, threadId: string, byUser: boolean): string =>

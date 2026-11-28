@@ -70,9 +70,13 @@ export const DECISION_UNAVAILABLE =
 /** What the agent is told after `DECISION_UNAVAILABLE`, in place of `REFUSAL_FOR_AGENT`. */
 export const UNAVAILABLE_FOR_AGENT = "Tell the user; retry later if still needed.";
 
+/** What the agent is told after `ASKED_TOO_OFTEN`: no one who may approve it answered. */
+export const ASKED_TOO_OFTEN_FOR_AGENT =
+  "No policy refused it and no one who may approve it answered. Tell the user who needs to approve it; ask again once they can.";
+
 /** A refusal as a person and an agent read it. */
 export const refusalText = (action: DecisionAction, reason: string | undefined): string =>
-  reason === DECISION_UNAVAILABLE
+  reason === DECISION_UNAVAILABLE || reason === ASKED_TOO_OFTEN
     ? `Not done (${action}): ${reason}`
     : `Refused by policy (${action})${reason === undefined || reason.trim() === "" ? "." : `: ${reason.trim()}`}`;
 
@@ -86,7 +90,13 @@ export const REFUSAL_FOR_AGENT =
 
 /** A refusal as the agent that asked reads it. */
 export const refusalForAgent = (action: DecisionAction, reason: string | undefined): string =>
-  `${refusalText(action, reason)} ${reason === DECISION_UNAVAILABLE ? UNAVAILABLE_FOR_AGENT : REFUSAL_FOR_AGENT}`;
+  `${refusalText(action, reason)} ${
+    reason === DECISION_UNAVAILABLE
+      ? UNAVAILABLE_FOR_AGENT
+      : reason === ASKED_TOO_OFTEN
+        ? ASKED_TOO_OFTEN_FOR_AGENT
+        : REFUSAL_FOR_AGENT
+  }`;
 
 const threadOf = (thread: DecisionSubject): DecisionRequest["thread"] => ({
   id: thread.id,

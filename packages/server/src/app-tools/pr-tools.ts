@@ -1412,7 +1412,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (mergeWhenReady === undefined)
             return yield* new AppToolError({
               tool: LOCAL_CHECK,
-              message: "Gram's local checks aren't available here.",
+              message:
+                "Gram's local checks aren't available here: read the PR's CI with pr_status instead.",
             });
           const result = yield* mergeWhenReady.runLocalCheck(thread.id, { start: rerun, cancel });
           if ("refused" in result)

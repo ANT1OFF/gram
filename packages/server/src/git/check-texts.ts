@@ -37,7 +37,7 @@ export const localCheckFailedText = (bound: BoundPr, check: LocalCheck) => {
 
 /** What the thread is told when the check it asked for passed. */
 export const localCheckPassedText = (bound: BoundPr, check: LocalCheck) =>
-  `Gram's full check of ${prName(bound)} passed on ${check.head.slice(0, 7)} merged onto ${check.base.slice(0, 7)}. merge_when_ready uses this pass instead of running it again, while the PR's head and its base stay at these commits; a push or a move of the base needs a new check.`;
+  `Gram's full check of ${prName(bound)} passed on ${check.head.slice(0, 7)} merged onto ${check.base.slice(0, 7)}. merge_when_ready uses this pass instead of running it again, while the PR's head, its base and the check's configuration stay as they are; a push, a moved base or a changed command, setup or timeout needs a new check.`;
 
 /** What the thread is told when Gram cancelled the check it asked for: nothing of it counts. */
 export const localCheckCancelledText = (bound: BoundPr, check: LocalCheck) =>

@@ -655,7 +655,8 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             if (sentWork === undefined)
               return yield* new AppToolError({
                 tool: "stop_thread",
-                message: "There is no desktop app to stop it through.",
+                message:
+                  "There is no desktop app to stop it through: it runs in the desktop app it was sent to, so ask the user to stop it there.",
               });
             const stopped = yield* sentWork.stop(sent.origin, sent.workspaceId, sent.threadId);
             if (!stopped.ok)
