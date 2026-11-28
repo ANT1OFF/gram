@@ -20,12 +20,12 @@ import {
 } from "@gram/contracts";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { realPath } from "@gram/git";
+import { physicalPathAsync, realPath } from "@gram/git";
 import { readdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { readUpTo, resolveScopedIn } from "../fs/files.ts";
 import { openInRoots } from "../fs/open-in-roots.ts";
-import { insideSecret } from "../fs/secret-paths.ts";
+import { insideSecret, secretPlacesNow } from "../fs/secret-paths.ts";
 
 /** Why a mock or a picture can't be shown, in words the agent can act on. */
 export class MockRefused extends Data.TaggedError("MockRefused")<{ readonly message: string }> {}
@@ -40,14 +40,14 @@ export type Want = "file" | "dir";
  * `input` as a path inside one of `roots`: a relative one against the first, an absolute one
  * against the root that holds it, lexically and through every link (`resolveScopedIn`), never a
  * file that may hold credentials by the name given or the file it really is, nor one in
- * `realSecrets` (`realSecretPaths`), and of the kind `want` names. The path is kept as resolved,
+ * the deployment's `secrets` as configured, resolved at the time of the check, and of the kind `want` names. The path is kept as resolved,
  * not as its real path, so the checks that read it later see it inside the same roots.
  */
 export const confinedPath = (
   input: string,
   roots: ReadonlyArray<string>,
   want: Want = "file",
-  realSecrets: ReadonlyArray<string> = [],
+  secrets: ReadonlyArray<string> = [],
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
     const name = pathName(input) || input.trim();
@@ -64,7 +64,13 @@ export const confinedPath = (
       try: () => realPath(target),
       catch: () => refuse(`${name} doesn't exist`),
     });
-    if (isCredentialPath(target) || isCredentialPath(real) || insideSecret(real, realSecrets)) {
+    const secretNow = yield* secretPlacesNow(secrets);
+    const physical = yield* Effect.promise(() => physicalPathAsync(resolve(target)));
+    if (
+      isCredentialPath(target) ||
+      isCredentialPath(real) ||
+      [resolve(target), physical, real].some((spelled) => insideSecret(spelled, secretNow))
+    ) {
       return yield* refuse(`${name} may hold credentials`);
     }
     const info = yield* Effect.tryPromise({
@@ -81,9 +87,9 @@ export type PlacePath = (path: string, want?: Want) => Effect.Effect<string, Moc
 
 /** `confinedPath` over `roots`, as a `PlacePath`. */
 export const inRoots =
-  (roots: ReadonlyArray<string>, realSecrets: ReadonlyArray<string> = []): PlacePath =>
+  (roots: ReadonlyArray<string>, secrets: ReadonlyArray<string> = []): PlacePath =>
   (path, want) =>
-    confinedPath(path, roots, want, realSecrets);
+    confinedPath(path, roots, want, secrets);
 
 const placeTarget = (target: string, place: PlacePath) => {
   const { path, board } = splitPreviewTarget(target);
@@ -154,11 +160,11 @@ export const confineQuestionVisuals = <
 const readCheckedRecord = (
   path: string,
   roots: ReadonlyArray<string>,
-  realSecrets: ReadonlyArray<string>,
+  secrets: ReadonlyArray<string>,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { handle } = yield* openInRoots(path, roots, realSecrets);
+      const { handle } = yield* openInRoots(path, roots, secrets);
       const bytes = yield* Effect.promise(() => readUpTo(handle, RECORD_MAX_BYTES + 1));
       return bytes.length > RECORD_MAX_BYTES ? undefined : bytes.toString("utf8");
     }),
@@ -172,8 +178,8 @@ const shotNames = (folder: string) =>
     ),
   );
 
-const optional = (path: string, roots: ReadonlyArray<string>, realSecrets: ReadonlyArray<string>) =>
-  confinedPath(path, roots, "file", realSecrets).pipe(
+const optional = (path: string, roots: ReadonlyArray<string>, secrets: ReadonlyArray<string>) =>
+  confinedPath(path, roots, "file", secrets).pipe(
     Effect.map((confined): string | undefined => confined),
     Effect.orElseSucceed(() => undefined),
   );
@@ -189,20 +195,18 @@ export const mockCard = (
   input: string,
   roots: ReadonlyArray<string>,
   version?: number,
-  realSecrets: ReadonlyArray<string> = [],
+  secrets: ReadonlyArray<string> = [],
 ): Effect.Effect<MockCardData, MockRefused> =>
   Effect.gen(function* () {
     const trimmed = splitPreviewTarget(input).path;
     const kind = mockRefKind(trimmed);
     const folder =
       kind === undefined
-        ? yield* confinedPath(trimmed, roots, "dir", realSecrets)
-        : dirname(yield* confinedPath(trimmed, roots, "file", realSecrets));
-    const recordPath = yield* optional(join(folder, MOCK_RECORD), roots, realSecrets);
+        ? yield* confinedPath(trimmed, roots, "dir", secrets)
+        : dirname(yield* confinedPath(trimmed, roots, "file", secrets));
+    const recordPath = yield* optional(join(folder, MOCK_RECORD), roots, secrets);
     const content =
-      recordPath === undefined
-        ? undefined
-        : yield* readCheckedRecord(recordPath, roots, realSecrets);
+      recordPath === undefined ? undefined : yield* readCheckedRecord(recordPath, roots, secrets);
     const record = content === undefined ? undefined : parseMockRecord(content);
     if (kind === "record" && record === undefined) {
       return yield* refuse(`${MOCK_RECORD} in ${pathName(folder)} isn't readable JSON`);
@@ -222,8 +226,8 @@ export const mockCard = (
       pageFile === undefined
         ? pageGiven === undefined
           ? undefined
-          : yield* confinedPath(pageGiven, roots, "file", realSecrets)
-        : yield* confinedPath(join(folder, pageFile), roots, "file", realSecrets);
+          : yield* confinedPath(pageGiven, roots, "file", secrets)
+        : yield* confinedPath(join(folder, pageFile), roots, "file", secrets);
     if (page === undefined || !isMockPagePath(page)) {
       return yield* refuse(
         `${pathName(folder)} has no version page to open: give its ${MOCK_RECORD} versions, or a page`,
@@ -260,7 +264,7 @@ export const mockCard = (
       for (const theme of ["dark", "light"] as const) {
         const path = direction.shots[theme];
         if (path === undefined || !isMockImagePath(path)) continue;
-        const confined = yield* optional(path, roots, realSecrets);
+        const confined = yield* optional(path, roots, secrets);
         if (confined !== undefined) shots[theme] = confined;
       }
       directions.push({

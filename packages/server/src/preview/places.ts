@@ -21,9 +21,14 @@ import { machineNames } from "../host/machine-name.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { SharedFolders, type SharedPlaces } from "../shared/shared-folders.ts";
 import { ServerConfig } from "../config.ts";
-import { realSecretPaths } from "../fs/secret-paths.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { copyFromMachine, type PlacedMachine, SHARED_QUOTA } from "./brought.ts";
+import {
+  copyFromMachine,
+  type MadeCopy,
+  type PlacedMachine,
+  SHARED_QUOTA,
+  takeBackCopies,
+} from "./brought.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
 
 export {
@@ -49,7 +54,7 @@ export interface ThreadPlaces {
   readonly shared: SharedPlaces | undefined;
   /** Absent for a thread on this machine; a refusal for one whose machine can't be read now. */
   readonly machine: PlacedMachine | string | undefined;
-  /** The deployment's secret places, where they really are (`realSecretPaths`): never read. */
+  /** The deployment's secret places as configured, resolved at each check: never read. */
   readonly secrets: ReadonlyArray<string>;
 }
 
@@ -86,7 +91,7 @@ export const placedPath = (
   places: ThreadPlaces,
   input: string,
   want: Want = "file",
-  made?: Array<string>,
+  made?: Array<MadeCopy>,
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
     const shared = places.shared;
@@ -147,7 +152,7 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
     const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
     const nameOf = yield* machineNames;
     const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-    const secrets = realSecretPaths(config?.secretPaths ?? []);
+    const secrets = config?.secretPaths ?? [];
     return (thread) =>
       Effect.gen(function* () {
         const roots = checkoutRoots(thread);
@@ -244,21 +249,14 @@ export const questionVisualsFor =
     });
 
 /**
- * Runs `place`, and when it fails, removes the copies it brought that weren't there before: a
- * question refused at its last ref leaves nothing of its first ones in the shared folder.
+ * Runs `place`, and when it fails, takes back the new copies it brought (`takeBackCopies`): a
+ * question refused at its last ref leaves none of its first ones in the shared folder, and nothing
+ * another request has put there since.
  */
 export const withCopiesTakenBack = <A, E>(
-  place: (made: Array<string>) => Effect.Effect<A, E>,
+  place: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
 ): Effect.Effect<A, E> =>
   Effect.suspend(() => {
-    const made: Array<string> = [];
-    return place(made).pipe(
-      Effect.tapError(() =>
-        Effect.promise(() =>
-          Promise.all(
-            made.map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)),
-          ),
-        ),
-      ),
-    );
+    const made: Array<MadeCopy> = [];
+    return place(made).pipe(Effect.tapError(() => takeBackCopies(made)));
   });

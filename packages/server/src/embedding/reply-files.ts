@@ -61,6 +61,8 @@ const inside =
   (real: string): boolean =>
     roots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep));
 
+const base64Length = (bytes: number) => Math.ceil(Math.min(bytes, HOST_FILE_PART_BYTES) / 3) * 4;
+
 const readContainedHere = (
   path: string,
   roots: ReadonlyArray<string>,
@@ -141,11 +143,13 @@ export const readInCheckoutThere = (
     if (!Number.isSafeInteger(first.size) || first.size < 0 || first.size > maxBytes)
       return yield* Effect.fail(overLimit);
     const changed = `${path} changed while it was read; send it again.`;
+    if (first.data.length > base64Length(first.size)) return yield* Effect.fail(changed);
     const chunks = [Buffer.from(first.data, "base64")];
     let got = chunks[0]!.length;
     if (got > first.size) return yield* Effect.fail(changed);
     while (got < first.size) {
       const next = yield* read(got);
+      if (next.data.length > base64Length(first.size - got)) return yield* Effect.fail(changed);
       const bytes = Buffer.from(next.data, "base64");
       if (next.size !== first.size || next.mtime !== first.mtime || bytes.length === 0)
         return yield* Effect.fail(changed);

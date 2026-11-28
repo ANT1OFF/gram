@@ -1174,6 +1174,7 @@ export const connectHost = (
           }
         : {}),
       ...(hostServes(hello, "file-parts-contained") ? { partsContained: true } : {}),
+      ...(hostServes(hello, "file-parts-secrets") ? { partsSecretsHeld: true } : {}),
     };
     const folders: HostFolders = {
       browse: (input, limit) =>

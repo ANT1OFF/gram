@@ -681,7 +681,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_question",
         class: "self",
         description:
-          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; otherwise it goes to the user as you wrote it. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
+          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; else the user gets it as written. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
           VISUALS_HELP,
       },
       audience: ["worker"],
@@ -1020,7 +1020,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         description:
           "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and asking a closed one again reopens it." +
           VISUALS_HELP +
-          " A question picking a mock's direction always carries the mock this way, never as a bare path in `context`. A worker's mock is in its worktree, under your repo; `mock: \"\"` takes the mock away.",
+          " A question picking a mock's direction always carries it this way, never as a bare path in `context`; `mock: \"\"` takes it away.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({

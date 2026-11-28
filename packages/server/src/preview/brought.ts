@@ -17,6 +17,7 @@ import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import { readInCheckoutThere } from "../embedding/reply-files.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { HostFiles } from "../host/files.ts";
+import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { MockRefused } from "./mocks.ts";
 
 /** The most files a folder brought from another machine may hold: a mock is a few dozen. */
@@ -57,6 +58,8 @@ export interface BroughtPlace {
 type Want = "file" | "dir";
 
 const refuse = (message: string) => new MockRefused({ message });
+
+const publishing = makeKeyedLock<string>();
 
 class Refusal extends Error {}
 
@@ -133,7 +136,10 @@ const usageExcept = async (root: string, except: string) => {
  * every name to `isSharedPath`, with no dotfile or credential; and the place to its quota. It is
  * written into a staging folder made for this copy alone, in a folder whose every part was made a
  * plain folder here, and moved into place only while that folder is still the one checked. Answers
- * the copy of `remote` itself; `made` gets the outermost folder this copy made, when it made one.
+ * the copy of `remote` itself. Only a host that also refuses its own secret places
+ * (`file-parts-secrets`) is copied from. The quota is counted and the copy published holding the
+ * place's lock, so two copies at once can't both pass one count. `made` gets the copy when it is a
+ * new one, as `takeBackCopies` takes it back.
  */
 export const copyFromMachine = (
   machine: PlacedMachine,
@@ -141,9 +147,14 @@ export const copyFromMachine = (
   roots: ReadonlyArray<string>,
   want: Want,
   place: BroughtPlace,
-  made?: Array<string>,
+  made?: Array<MadeCopy>,
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
+    if (machine.reads.partsSecretsHeld !== true) {
+      return yield* refuse(
+        `gram-host on ${machine.name} is older than this Gram, so Gram keeps no copy of its files. Update it (Settings → Machines, or rerun its install command there).`,
+      );
+    }
     const withFolder = want === "dir" || mockRefKind(remote) !== undefined;
     const source = want === "dir" || !withFolder ? remote : dirname(remote);
     const name = pathName(source);
@@ -195,7 +206,7 @@ export const copyFromMachine = (
       read.push({ path, bytes: file.bytes });
     }
     const dest = join(place.root, ...parents, leaf);
-    return yield* Effect.tryPromise({
+    const publish = Effect.tryPromise({
       try: async () => {
         if (place.quota !== undefined) {
           const used = await usageExcept(place.root, dest);
@@ -230,7 +241,10 @@ export const copyFromMachine = (
           );
           await rm(dest, { recursive: true, force: true });
           await rename(join(staging, leaf), dest);
-          if (!before) made?.push(parent.created ?? dest);
+          if (!before) {
+            const { dev, ino } = await lstat(dest, { bigint: true });
+            made?.push({ root: place.root, path: dest, identity: { dev, ino } });
+          }
         } finally {
           await rm(staging, { recursive: true, force: true }).catch(() => undefined);
         }
@@ -243,4 +257,32 @@ export const copyFromMachine = (
             : `Couldn't keep a copy of ${name} from ${machine.name}`,
         ),
     });
+    return yield* publishing.withLock(place.root, publish);
   });
+
+/** A new copy `copyFromMachine` made: where, and which file or folder it was, so only it is taken back. */
+export interface MadeCopy {
+  readonly root: string;
+  readonly path: string;
+  readonly identity: { readonly dev: bigint; readonly ino: bigint };
+}
+
+/**
+ * Removes each of `made` that is still the very file or folder its copy made, holding its place's lock:
+ * one another request has since put there in its place is left alone. Never fails.
+ */
+export const takeBackCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
+  Effect.forEach(
+    made,
+    (copy) =>
+      publishing.withLock(
+        copy.root,
+        Effect.promise(async () => {
+          const now = await lstat(copy.path, { bigint: true }).catch(() => undefined);
+          if (now !== undefined && sameFolder(now, copy.identity)) {
+            await rm(copy.path, { recursive: true, force: true }).catch(() => undefined);
+          }
+        }),
+      ),
+    { discard: true },
+  );

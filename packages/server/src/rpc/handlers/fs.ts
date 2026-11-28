@@ -37,12 +37,7 @@ import {
   writesPath,
 } from "../../fs/files.ts";
 import { browseFolders, expandHome } from "../../fs/folders.ts";
-import {
-  isSecretPath,
-  realSecretPaths,
-  refuseSecretHandle,
-  refuseSecretPath,
-} from "../../fs/secret-paths.ts";
+import { isSecretPath, refuseSecretNow, refuseSecretPath } from "../../fs/secret-paths.ts";
 import { ServerConfig } from "../../config.ts";
 import { openerFenced } from "../../platform/opener.ts";
 import { IMAGE_MAX_BYTES, readImage } from "../../fs/images.ts";
@@ -88,7 +83,6 @@ export const fsHandlers = Effect.gen(function* () {
   const nameOf = yield* machineNames;
   const config = yield* ServerConfig;
   const secrets = config.secretPaths ?? [];
-  const realSecrets = realSecretPaths(secrets);
   const transcriptVouches = (thread: Thread) =>
     !openerFenced(config) && sessionHostOf(thread) === LOCAL_HOST_ID;
 
@@ -111,7 +105,7 @@ export const fsHandlers = Effect.gen(function* () {
   ) =>
     Effect.scoped(
       Effect.flatMap(
-        openInRoots(shared.path, [shared.root], realSecrets, { noDotFolders: true }),
+        openInRoots(shared.path, [shared.root], secrets, { noDotFolders: true }),
         ({ target, handle }) => read(target, handle),
       ),
     );
@@ -192,7 +186,7 @@ export const fsHandlers = Effect.gen(function* () {
       Effect.scoped(
         Effect.gen(function* () {
           const handle = opened ?? (yield* openForRead(target));
-          yield* refuseSecretHandle(handle, target, realSecrets);
+          yield* refuseSecretNow(handle, target, secrets);
           return yield* read(target, handle);
         }),
       ),

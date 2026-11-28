@@ -31,7 +31,7 @@ import {
   resolveScopedIn,
 } from "../fs/files.ts";
 import { readImage } from "../fs/images.ts";
-import { refuseSecretHandle } from "../fs/secret-paths.ts";
+import { refuseSecretNow } from "../fs/secret-paths.ts";
 import { makeVocabularySourcesCache } from "../fs/vocabulary.ts";
 import { DAY_MS } from "../zone-time.ts";
 
@@ -103,6 +103,11 @@ export interface HostFileReads {
    * inside them (`file-parts-contained`), so no link swapped in after the check reaches out.
    */
   readonly partsContained?: true;
+  /**
+   * Whether `part` and `fetch` also refuse the host's own configured secret places
+   * (`file-parts-secrets`): what Gram requires before it keeps a copy of a file from the machine.
+   */
+  readonly partsSecretsHeld?: true;
 }
 
 const gateOf = (outside: OutsideAllowed) => ({
@@ -116,7 +121,7 @@ const fetchFile = (
   path: string,
   cwd: string,
   maxBytes: number,
-  realSecrets: ReadonlyArray<string> = [],
+  secrets: ReadonlyArray<string> = [],
 ): Effect.Effect<HostFetchedFile, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const target = resolve(cwd, expandHome(path.trim()));
@@ -126,7 +131,7 @@ const fetchFile = (
       });
     }
     const handle = yield* openOutside(target, {}, () => true, { regularFile: true });
-    yield* refuseSecretHandle(handle, target, realSecrets);
+    yield* refuseSecretNow(handle, target, secrets);
     const tooLarge = new InvalidState({
       message: `${path} is over the ${megabytes(maxBytes)} MB a sent file may be`,
     });
@@ -149,7 +154,7 @@ const filePart = (
   outside: OutsideAllowed,
   offset: number,
   length: number,
-  realSecrets: ReadonlyArray<string> = [],
+  secrets: ReadonlyArray<string> = [],
 ): Effect.Effect<HostFilePart, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const scoped = yield* previewTarget(path, roots, gateOf(outside));
@@ -167,7 +172,7 @@ const filePart = (
             realRoots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep)),
       { regularFile: true },
     );
-    yield* refuseSecretHandle(handle, scoped.target, realSecrets);
+    yield* refuseSecretNow(handle, scoped.target, secrets);
     const cant = new InvalidState({ message: `Can't read ${path}` });
     const info = yield* Effect.tryPromise({ try: () => handle.stat(), catch: () => cant });
     const wanted = Math.max(0, Math.min(length, HOST_FILE_PART_BYTES, info.size - offset));
@@ -191,11 +196,12 @@ const filePart = (
 
 /**
  * The file reads of the machine this runs on, its git run through `proc`; what it sends off the
- * machine (`fetch`, `part`) never comes from one of `realSecrets`, its own secret places.
+ * machine (`fetch`, `part`) never comes from one of `secrets`, its own secret places as configured,
+ * resolved at each read. Such a host names `file-parts-secrets` in its hello.
  */
 export const fileReadsOn = (
   proc: ProcShape,
-  realSecrets: ReadonlyArray<string> = [],
+  secrets: ReadonlyArray<string> = [],
 ): HostFileReads => {
   const on = Effect.provideService(Proc, proc);
   const sources = makeVocabularySourcesCache();
@@ -225,10 +231,11 @@ export const fileReadsOn = (
         return { files, unchecked: [...unchecked] };
       }),
     vocabulary: (root) => on(sources(root)),
-    fetch: (path, cwd, maxBytes) => fetchFile(path, cwd, maxBytes, realSecrets),
+    fetch: (path, cwd, maxBytes) => fetchFile(path, cwd, maxBytes, secrets),
     part: (path, roots, outside, offset, length) =>
-      filePart(path, roots, outside, offset, length, realSecrets),
+      filePart(path, roots, outside, offset, length, secrets),
     partsContained: true,
+    partsSecretsHeld: true,
   };
 };
 

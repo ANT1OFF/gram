@@ -112,3 +112,50 @@ export const refuseSecretHandle = (
         (real) =>
           insideSecret(real, realSecrets) ? Effect.fail(secretRefusal(path)) : Effect.void,
       );
+
+/**
+ * `secrets` as they are now: each as configured and where it really is at this moment, so a
+ * configured link whose target was changed since the server started is held to its new target.
+ */
+export const secretPlacesNow = (
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<string>> =>
+  secrets.length === 0
+    ? Effect.succeed([])
+    : Effect.promise(async () => [
+        ...new Set(
+          (
+            await Promise.all(
+              secrets.map(async (secret) => [
+                resolve(secret),
+                (await tryRealPath(secret)) ?? resolve(secret),
+              ]),
+            )
+          ).flat(),
+        ),
+      ]);
+
+/**
+ * Refuses the file `handle` holds, opened as `path`, when it is one of the deployment's `secrets`
+ * as configured, resolved now (`secretPlacesNow`): by the name `path` was given, where that leads,
+ * and the name the kernel gives the open file on Linux, which no link swapped in after the open
+ * can change.
+ */
+export const refuseSecretNow = (
+  handle: FileHandle,
+  path: string,
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<void, InvalidState> =>
+  secrets.length === 0
+    ? Effect.void
+    : Effect.gen(function* () {
+        const now = yield* secretPlacesNow(secrets);
+        const names = yield* Effect.promise(async () => [
+          resolve(path),
+          await physicalPathAsync(resolve(path)),
+          ...(process.platform === "linux"
+            ? [await readlink(`/proc/self/fd/${handle.fd}`).catch(() => resolve(path))]
+            : []),
+        ]);
+        if (names.some((name) => insideSecret(name, now))) return yield* secretRefusal(path);
+      });

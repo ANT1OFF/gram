@@ -23,7 +23,7 @@ export const questionEdit = (tool: string, edit: QuestionEdit) =>
 
 /** What a question's options show, as `ask_user` and `ask_question` describe it to the agent. */
 export const VISUALS_HELP =
-  " For a mock's directions, give each option an `image` (a screenshot) and a `preview` (its page and board), and name the mock in `mock` (its mock.json or a page), with paths relative to your folder or absolute, inside your worktree, repo or shared folder; read_playbook mock-first. `refs` (up to 6) are what else the user should open to decide: files in those folders (a page, an image, a doc) or https links, each an Open button on the card; never a bare path in the text.";
+  " Mock directions: each option's `image` and `preview` (page#board), the mock in `mock` (mock.json or a page). `refs` (up to 6): other files or https links to open. Paths: relative or absolute, in your worktree, repo or shared folder; read_playbook mock-first.";
 
 /** `refs` as `ask_user` and `ask_question` take them. */
 export const questionRefs = Schema.Array(Schema.String).check(

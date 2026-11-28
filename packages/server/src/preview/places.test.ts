@@ -21,7 +21,7 @@ import { gitPlatformTest } from "../git/platform.ts";
 import { fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { confineQuestionVisuals } from "./mocks.ts";
-import { copyFromMachine, type PlacedMachine } from "./brought.ts";
+import { copyFromMachine, type PlacedMachine, takeBackCopies, type MadeCopy } from "./brought.ts";
 import { BROUGHT_FOLDER, placedPath, type ThreadPlaces, withCopiesTakenBack } from "./places.ts";
 
 /**
@@ -70,6 +70,13 @@ const setup = Effect.gen(function* () {
   };
   return { dir, worktree, mock, mirror, here, remote, local, synced };
 });
+
+const filesIn = (dir: string): Array<string> =>
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory() ? filesIn(join(dir, entry.name)) : [entry.name],
+      )
+    : [];
 
 const refusal = <A>(effect: Effect.Effect<A, { readonly message: string }>) =>
   effect.pipe(
@@ -299,7 +306,7 @@ describe("placedPath", () => {
         ),
       );
       expect(refused).toMatch(/outside.png is outside/);
-      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
       writeFileSync(join(worktree, "HEAD"), "ref: refs/heads/main");
       expect(yield* refusal(placedPath(remote, "HEAD"))).toMatch(
         /isn't a name Gram keeps a copy under/,
@@ -326,6 +333,92 @@ describe("placedPath", () => {
       // Its folder, brought whole, is refused whole: no part of it is kept.
       expect(yield* refusal(placedPath(guarded, join(mock, "v1.html")))).toMatch(/credentials/);
       expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("copies nothing from a host that doesn't refuse its own secret places", () =>
+    Effect.gen(function* () {
+      const { here, mock, remote } = yield* setup;
+      const machine = remote.machine as PlacedMachine;
+      const { partsSecretsHeld: _held, ...older } = machine.reads;
+      // A host from before `file-parts-secrets`: contained parts, but no secret check of its own.
+      const old: ThreadPlaces = { ...remote, machine: { ...machine, reads: older } };
+      expect(older.partsContained).toBe(true);
+      expect(yield* refusal(placedPath(old, join(mock, "v1.html")))).toMatch(
+        /gram-host on cachyos is older than this Gram/,
+      );
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("holds a configured secret link to where it leads at the check, not at start", () =>
+    Effect.gen(function* () {
+      const { mock, local } = yield* setup;
+      const before = join(mock, "kit");
+      const after = join(mock, "rotated");
+      mkdirSync(after);
+      writeFileSync(join(after, "token.txt"), "synthetic");
+      const link = join(mock, "secret-link");
+      symlinkSync(before, link);
+      const places = { ...local, secrets: [link] };
+      // The configured link now leads somewhere else than when the server read its settings.
+      rmSync(link);
+      symlinkSync(after, link);
+      expect(yield* refusal(placedPath(places, join(after, "token.txt")))).toMatch(/credentials/);
+      expect(yield* refusal(placedPath(places, join(link, "token.txt")))).toMatch(/credentials/);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("counts the quota once for two copies at once", () =>
+    Effect.gen(function* () {
+      const { here, worktree, remote } = yield* setup;
+      const machine = remote.machine as PlacedMachine;
+      writeFileSync(join(worktree, "a.md"), "x".repeat(40));
+      writeFileSync(join(worktree, "b.md"), "y".repeat(40));
+      // Room for one of them beside notes/flow.png, not for both.
+      const place = { root: here, folder: BROUGHT_FOLDER, quota: { maxBytes: 60, maxFiles: 10 } };
+      const results = yield* Effect.all(
+        ["a.md", "b.md"].map((file) =>
+          Effect.result(copyFromMachine(machine, join(worktree, file), [worktree], "file", place)),
+        ),
+        { concurrency: "unbounded" },
+      );
+      expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("takes back only a copy still its own, never one another request put there since", () =>
+    Effect.gen(function* () {
+      const { here, mock, worktree, remote } = yield* setup;
+      const machine = remote.machine as PlacedMachine;
+      const place = { root: here, folder: BROUGHT_FOLDER };
+      const made: Array<MadeCopy> = [];
+      const page = yield* copyFromMachine(
+        machine,
+        join(mock, "v1.html"),
+        [mock],
+        "file",
+        place,
+        made,
+      );
+      expect(made).toHaveLength(1);
+      // Another request brings the same page again, replacing the folder with its own.
+      yield* copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", place);
+      yield* takeBackCopies(made);
+      expect(existsSync(page)).toBe(true);
+      // Its own, untouched since, it does take back.
+      const mine: Array<MadeCopy> = [];
+      const notes = yield* copyFromMachine(
+        machine,
+        join(worktree, "notes.md"),
+        [worktree],
+        "file",
+        place,
+        mine,
+      );
+      yield* takeBackCopies(mine);
+      expect(existsSync(notes)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 });
