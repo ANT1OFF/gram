@@ -641,7 +641,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
       descriptor: {
         name: "stop_thread",
         class: "crossThread",
-        description: "Stop another thread's running turn. The user approves it.",
+        description: "Stop another thread's turn. Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({ threadId: Schema.NonEmptyString }),
       needsApproval,
@@ -730,7 +730,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "set_thread_model",
         class: "crossThread",
         description:
-          "Switch another thread to a different model of its agent, optionally through a gateway profile (the thread's current profile when omitted). The user approves it.",
+          "Switch another thread to another model of its agent, optionally through a gateway profile (its current one when omitted). Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,
@@ -797,7 +797,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "set_thread_effort",
         class: "crossThread",
         description:
-          "Use `effort` (`variant` is an alias). Set another thread's reasoning effort, when its model has the setting. The user approves it.",
+          "Use `effort` (`variant` is an alias). Set another thread's reasoning effort, where its model has one. Asks the user unless it's your own worker.",
       },
       input: inputAliases(
         Schema.Struct({ threadId: Schema.NonEmptyString, variant: ReasoningVariant }),
@@ -842,7 +842,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "archive_thread",
         class: "crossThread",
         description:
-          "Archive another thread: it's parked off the active list; nothing is deleted. An archived thread isn't woken by its pull request's checks or review, so archiving one with an open or monitored pull request is refused unless `force`. The user approves it.",
+          "Archive another thread: it's parked off the active list; nothing is deleted. One with an open or monitored pull request, which would no longer wake it, is refused unless `force`. Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,
