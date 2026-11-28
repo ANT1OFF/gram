@@ -1,11 +1,29 @@
 import { isSharedPath, SHARED_ABSENT, SHARED_FILES_MAX } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { planRound, type SharedBase, type SharedSide, syncRound } from "./sync.ts";
-import { sharedTree, type SharedTree } from "./tree.ts";
+import {
+  NO_BASE,
+  planRound,
+  SHARED_DELETE_FREE,
+  type SharedBase,
+  type SharedSide,
+  syncRound,
+  tooManyDeletes as tooMany,
+} from "./sync.ts";
+import { SHARED_TRASH_KEEP_MS, sharedTree, type SharedTree } from "./tree.ts";
 
 let dir: string;
 let server: SharedTree;
@@ -22,6 +40,18 @@ const put = async (root: string, path: string, text: string, mtimeSeconds?: numb
   if (mtimeSeconds !== undefined) await utimes(file, mtimeSeconds, mtimeSeconds);
 };
 const text = (root: string, path: string) => readFile(join(root, path), "utf8");
+/** The paths in a folder's trash, whichever delete put each there. */
+const trashed = async (root: string) => {
+  const trash = join(root, ".gram-trash");
+  const bins = await readdir(trash).catch(() => []);
+  const paths: string[] = [];
+  for (const bin of bins)
+    for (const entry of await readdir(join(trash, bin), { recursive: true, withFileTypes: true }))
+      if (entry.isFile())
+        paths.push(join(entry.parentPath, entry.name).slice(join(trash, bin).length + 1));
+  return paths.toSorted();
+};
+
 const exists = (root: string, path: string) =>
   stat(join(root, path)).then(
     () => true,
@@ -37,6 +67,18 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
+const agreeOn = async (count: number, folder = "frames") => {
+  await put(server.root, "notes.md", "keep me");
+  for (let n = 0; n < count; n += 1) await put(server.root, `${folder}/f-${n}.txt`, `f${n}`);
+  const first = await round(NO_BASE);
+  expect(first.copied).toBe((await run(server.list)).entries.length);
+  return first;
+};
+const serverFiles = async () => (await run(server.list)).entries.length;
+const agreed = (paths: ReadonlyArray<string>) => Object.fromEntries(paths.map((p) => [p, "h"]));
+const many = (folder: string, count: number) =>
+  Array.from({ length: count }, (_, n) => `${folder}/${n}.txt`);
+
 describe("shared paths", () => {
   it("takes plain relative paths and refuses the rest", () => {
     expect(isSharedPath("notes/plan.md")).toBe(true);
@@ -49,36 +91,36 @@ describe("a sync round", () => {
   it("carries new files both ways, in folders, and agrees on them", async () => {
     await put(server.root, "notes/plan.md", "plan");
     await put(host.root, "data/out.csv", "a,b");
-    const done = await round({});
+    const done = await round(NO_BASE);
     expect(done.copied).toBe(2);
     expect(await text(host.root, "notes/plan.md")).toBe("plan");
     expect(await text(server.root, "data/out.csv")).toBe("a,b");
-    expect(Object.keys(done.base).toSorted()).toEqual(["data/out.csv", "notes/plan.md"]);
+    expect(Object.keys(done.base.files).toSorted()).toEqual(["data/out.csv", "notes/plan.md"]);
     const again = await round(done.base);
     expect(again.copied + again.deleted + again.deferred).toBe(0);
   });
 
   it("keeps the source's time, so the copy is seen as the same file", async () => {
     await put(host.root, "a.txt", "x", 1_700_000_000);
-    await round({});
+    await round(NO_BASE);
     expect((await stat(join(server.root, "a.txt"))).mtimeMs).toBe(1_700_000_000_000);
   });
 
   it("carries a change and a delete from the side that made it", async () => {
     await put(server.root, "a.txt", "one");
     await put(server.root, "b.txt", "keep");
-    const first = await round({});
+    const first = await round(NO_BASE);
     await put(host.root, "a.txt", "two");
     await rm(join(server.root, "b.txt"));
     const second = await round(first.base);
     expect(await text(server.root, "a.txt")).toBe("two");
     expect(await exists(host.root, "b.txt")).toBe(false);
-    expect(second.base["b.txt"]).toBeUndefined();
+    expect(second.base.files["b.txt"]).toBeUndefined();
   });
 
   it("lets the later write win when both sides changed a file", async () => {
     await put(server.root, "a.txt", "base");
-    const first = await round({});
+    const first = await round(NO_BASE);
     await put(server.root, "a.txt", "server", 1_800_000_000);
     await put(host.root, "a.txt", "host", 1_800_000_100);
     await round(first.base);
@@ -88,7 +130,7 @@ describe("a sync round", () => {
 
   it("lets an edit beat a delete", async () => {
     await put(server.root, "a.txt", "base");
-    const first = await round({});
+    const first = await round(NO_BASE);
     await rm(join(host.root, "a.txt"));
     await put(server.root, "a.txt", "edited");
     await round(first.base);
@@ -99,7 +141,7 @@ describe("a sync round", () => {
     await mkdir(join(dir, "outside"));
     await symlink(join(dir, "outside"), join(host.root, "escape"));
     await put(server.root, "escape/x.txt", "nope");
-    const done = await round({});
+    const done = await round(NO_BASE);
     expect(done.deferred).toBe(1);
     expect(await exists(join(dir, "outside"), "x.txt")).toBe(false);
     expect((await run(host.list)).entries).toEqual([]);
@@ -109,7 +151,7 @@ describe("a sync round", () => {
     const plan = planRound(
       { entries: [], held: [], complete: false },
       { entries: [{ path: "a", size: 1, mtimeMs: 1, sha256: "h" }], held: [], complete: true },
-      { a: "h" },
+      { files: { a: "h" } },
     );
     expect(plan.steps).toEqual([]);
     expect(plan.settled).toEqual({ a: "h" });
@@ -120,7 +162,7 @@ describe("a sync round", () => {
     const plan = planRound(
       { entries: [], held: ["big.bin"], complete: true },
       { entries: [], held: [], complete: true },
-      { "big.bin": "h" },
+      { files: { "big.bin": "h" } },
     );
     expect(plan.steps).toEqual([]);
   });
@@ -151,7 +193,7 @@ describe("a shared tree's writes", () => {
     const big = Buffer.alloc(9 * 2 ** 20, 7);
     await mkdir(server.root, { recursive: true });
     await writeFile(join(server.root, "big.bin"), big);
-    const done = await round({});
+    const done = await round(NO_BASE);
     expect(done.copied).toBe(1);
     expect((await readFile(join(host.root, "big.bin"))).equals(big)).toBe(true);
     expect(await exists(host.root, ".gram-incoming")).toBe(true);
@@ -163,7 +205,7 @@ describe("a shared tree's writes", () => {
     await run(small.open);
     await put(host.root, "a.txt", "aaaaaa");
     await put(host.root, "b.txt", "bbbbbb");
-    const done = await run(syncRound(side(small), side(host), {}));
+    const done = await run(syncRound(side(small), side(host), NO_BASE));
     expect(done).toMatchObject({ copied: 1, deferred: 1 });
     expect((await run(small.list)).entries).toHaveLength(1);
     // Replacing a file there counts the room it gives back.
@@ -176,15 +218,6 @@ describe("a shared tree's writes", () => {
 });
 
 describe("a mirror that lost its files", () => {
-  const agreeOn = async (count: number, folder = "frames") => {
-    await put(server.root, "notes.md", "keep me");
-    for (let n = 0; n < count; n += 1) await put(server.root, `${folder}/f-${n}.txt`, `f${n}`);
-    const first = await round({});
-    expect(first.copied).toBe(count + 1);
-    return first;
-  };
-  const serverFiles = async () => (await run(server.list)).entries.length;
-
   it("is filled again when its folder is missing, and the canonical copy keeps every file", async () => {
     const first = await agreeOn(30);
     await rm(host.root, { recursive: true, force: true });
@@ -203,5 +236,95 @@ describe("a mirror that lost its files", () => {
     expect(done.deleted).toBe(0);
     expect(await serverFiles()).toBe(31);
     expect(await text(host.root, "notes.md")).toBe("keep me");
+  });
+
+  it("is filled again when it kept its name but lost a folder's worth of files", async () => {
+    const first = await agreeOn(30);
+    await rm(join(host.root, "frames"), { recursive: true });
+    const done = await round(first.base);
+    expect(done.deleted).toBe(0);
+    expect(done.refused).toMatchObject([{ on: "server" }]);
+    expect(done.refused[0]!.paths).toHaveLength(30);
+    expect(await serverFiles()).toBe(31);
+    expect(await text(host.root, "frames/f-0.txt")).toBe("f0");
+    const again = await round(done.base);
+    expect(again.refused).toEqual([]);
+    expect(again.copied + again.deleted + again.deferred).toBe(0);
+  });
+
+  it("still carries a genuine delete of one file, and keeps it in the trash there", async () => {
+    const first = await agreeOn(30);
+    await rm(join(host.root, "frames/f-3.txt"));
+    const done = await round(first.base);
+    expect(done).toMatchObject({ deleted: 1, refused: [] });
+    expect(await exists(server.root, "frames/f-3.txt")).toBe(false);
+    expect(await trashed(server.root)).toEqual(["frames/f-3.txt"]);
+    expect(await serverFiles()).toBe(30);
+  });
+
+  it("still carries a genuine delete of a small folder", async () => {
+    await put(server.root, "small/a.txt", "a");
+    await put(server.root, "small/b.txt", "b");
+    await put(server.root, "small/c.txt", "c");
+    const first = await agreeOn(30);
+    await rm(join(host.root, "small"), { recursive: true });
+    const done = await round(first.base);
+    expect(done).toMatchObject({ deleted: 3, refused: [] });
+    expect(await exists(server.root, "small")).toBe(false);
+    expect(await trashed(server.root)).toEqual(["small/a.txt", "small/b.txt", "small/c.txt"]);
+  });
+
+  it("never empties a mirror with unsent work when the canonical copy is wiped", async () => {
+    const first = await agreeOn(30);
+    await put(host.root, "draft.md", "not sent yet");
+    await rm(server.root, { recursive: true, force: true });
+    server = sharedTree(server.root);
+    const done = await round(first.base);
+    expect(done.deleted).toBe(0);
+    expect((await run(host.list)).entries).toHaveLength(32);
+    expect(await serverFiles()).toBe(32);
+    expect(await text(server.root, "draft.md")).toBe("not sent yet");
+  });
+});
+
+describe("how many deletes a round makes at once", () => {
+  it("makes a few, and a small share of a large folder, at once", () => {
+    const all = agreed([...many("a", 200), ...many("b", 100)]);
+    expect(tooMany(many("a", SHARED_DELETE_FREE), all)).toBeUndefined();
+    expect(tooMany([...many("a", 15), ...many("b", 15)], all)).toBeUndefined();
+  });
+
+  it("refuses more than a small share, or every file of a large top-level folder", () => {
+    const all = agreed([...many("a", 200), ...many("b", SHARED_DELETE_FREE + 1)]);
+    expect(tooMany(many("a", 30), all)).toMatch(/30 of the 221/);
+    expect(tooMany(many("b", SHARED_DELETE_FREE + 1), all)).toMatch(/in b\//);
+  });
+});
+
+describe("a shared folder's trash", () => {
+  it("keeps a deleted file for a week, then lets it go", async () => {
+    let clock = 1_000_000;
+    const tree = sharedTree(join(dir, "kept"), undefined, { now: () => clock });
+    await put(tree.root, "a.txt", "a");
+    const [entry] = (await run(tree.list)).entries;
+    expect(await run(tree.remove("a.txt", entry!.sha256))).toEqual({ removed: true });
+    clock += SHARED_TRASH_KEEP_MS - 1;
+    await run(tree.list);
+    expect(await trashed(tree.root)).toEqual(["a.txt"]);
+    clock += 2 * 60 * 60 * 1000;
+    await run(tree.list);
+    expect(await trashed(tree.root)).toEqual([]);
+  });
+
+  it("gives way to a file coming in when the folder is full", async () => {
+    const tree = sharedTree(join(dir, "tight"), 10);
+    await put(tree.root, "old.txt", "oooooooo");
+    const [entry] = (await run(tree.list)).entries;
+    await run(tree.remove("old.txt", entry!.sha256));
+    await put(host.root, "new.txt", "nnnnnnnn");
+    const done = await run(syncRound(side(tree), side(host), NO_BASE));
+    expect(done.copied).toBe(1);
+    expect(await text(tree.root, "new.txt")).toBe("nnnnnnnn");
+    expect(await trashed(tree.root)).toEqual([]);
   });
 });

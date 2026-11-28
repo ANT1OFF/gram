@@ -19,7 +19,7 @@ import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 export { sharedFolderNote } from "./note.ts";
-import { type SharedBase, type SharedSide, syncRound } from "./sync.ts";
+import { NO_BASE, type SharedBase, type SharedSide, syncRound } from "./sync.ts";
 
 /** How often a connected machine's mirror is brought in step. */
 export const SHARED_SYNC_EVERY = Duration.seconds(5);
@@ -101,24 +101,35 @@ export const makeSharedFolders = (
     const rounds = makeKeyedLock<string>();
     const mirrors = yield* FiberMap.make<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
+    const refusalLastSaid = new Map<string, string>();
 
     const baseFile = (hostId: HostId, workspaceId: WorkspaceId) =>
       join(basesDir, Buffer.from(hostId).toString("hex"), `${workspaceId}.json`);
 
-    const readBase = (hostId: HostId, workspaceId: WorkspaceId) =>
+    const readBaseNoneIfUnnamed = (hostId: HostId, workspaceId: WorkspaceId) =>
       Effect.promise(async (): Promise<SharedBase> => {
         const text = await readFile(baseFile(hostId, workspaceId), "utf8").catch(() => undefined);
-        if (text === undefined) return {};
+        if (text === undefined) return NO_BASE;
         try {
           const parsed: unknown = JSON.parse(text);
-          if (typeof parsed !== "object" || parsed === null) return {};
-          return Object.fromEntries(
-            Object.entries(parsed).filter(
-              (pair): pair is [string, string] => typeof pair[1] === "string",
+          if (typeof parsed !== "object" || parsed === null || !("files" in parsed)) return NO_BASE;
+          const { files } = parsed;
+          if (typeof files !== "object" || files === null) return NO_BASE;
+          const named = (key: string) => {
+            const value: unknown = (parsed as Record<string, unknown>)[key];
+            return typeof value === "string" ? value : undefined;
+          };
+          return {
+            files: Object.fromEntries(
+              Object.entries(files).filter(
+                (pair): pair is [string, string] => typeof pair[1] === "string",
+              ),
             ),
-          );
+            server: named("server"),
+            host: named("host"),
+          };
         } catch {
-          return {};
+          return NO_BASE;
         }
       });
 
@@ -147,10 +158,28 @@ export const makeSharedFolders = (
           const host = yield* hosts.get(hostId).pipe(Effect.option);
           if (host._tag === "None" || host.value.shared === undefined) return false;
           const own = yield* ownSide(workspaceId);
-          const base = yield* readBase(hostId, workspaceId);
+          const base = yield* readBaseNoneIfUnnamed(hostId, workspaceId);
           const done = yield* syncRound(own, sideOf(host.value.shared, workspaceId), base);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
+          const said = done.refused.map((r) => `${r.on}: ${r.why}`).join("; ");
+          if (said === "") refusalLastSaid.delete(keyOf(hostId, workspaceId));
+          else if (refusalLastSaid.get(keyOf(hostId, workspaceId)) !== said) {
+            refusalLastSaid.set(keyOf(hostId, workspaceId), said);
+            for (const refusal of done.refused)
+              yield* Effect.logWarning(
+                "shared folder: a round would have deleted too much, so it copied the files back",
+              ).pipe(
+                Effect.annotateLogs({
+                  hostId,
+                  workspaceId,
+                  on: refusal.on === "server" ? "this machine" : hostId,
+                  why: refusal.why,
+                  files: refusal.paths.length,
+                  first: refusal.paths.slice(0, 5).join(", "),
+                }),
+              );
+          }
           if (done.copied + done.deleted > 0 || done.deferred > 0)
             yield* Effect.logDebug("shared folder: a round").pipe(
               Effect.annotateLogs({
@@ -219,7 +248,8 @@ export const makeSharedFolders = (
         const own = yield* folderOf(workspaceId);
         if (own === undefined) return undefined;
         const { path } = yield* host.value.shared.open(workspaceId);
-        const metBefore = Object.keys(yield* readBase(hostId, workspaceId)).length > 0;
+        const metBefore =
+          Object.keys((yield* readBaseNoneIfUnnamed(hostId, workspaceId)).files).length > 0;
         yield* round(hostId, workspaceId).pipe(
           Effect.timeoutOption(metBefore ? waits.round : waits.firstCopy),
           Effect.asVoid,
