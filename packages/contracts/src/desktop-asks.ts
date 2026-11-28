@@ -42,38 +42,35 @@ export interface AsksResponseMessage {
   readonly result: AsksResult;
 }
 
-/** The longest a title of an ask a desktop sends is. */
-export const ASK_TITLE_SENT_MAX = 120;
-
-const SCREENS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "[link]"],
-  [/\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,}/gu, "[redacted]"],
-  [/\b(?:gh[pousr]|github_pat|glpat|xox[abprs]|sk|pk|rk)[_-][\w-]{12,}/giu, "[redacted]"],
-  [/\bAKIA[0-9A-Z]{16}\b/gu, "[redacted]"],
-  [
-    /\b(password|passwd|pwd|secret|token|api[_-]?key|authorization|bearer|cookie|session)\b(\s*[:=]\s*|\s+)\S+/giu,
-    "$1$2[redacted]",
-  ],
-  [/[\w+/=-]{32,}/gu, "[redacted]"],
-];
+const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const KIND_TITLES: Readonly<Record<string, string>> = {
+  question: "Question waiting",
+  plan: "Plan waiting",
+  decision: "Decision waiting",
+  review: "Review waiting",
+  action: "Action waiting",
+  draft: "Draft waiting",
+};
+const DESKTOP_TITLE =
+  /^(?:Approval: [A-Za-z0-9_.:-]{1,64}|Approval waiting|Question waiting|Plan waiting|Decision waiting|Review waiting|Action waiting|Draft waiting)$/u;
 
 /**
- * An ask's title as a desktop sends it: one line, without links, signed tokens, known credential
- * shapes, a value after a word like `password` or `token`, or any long opaque run of characters,
- * and clipped to `ASK_TITLE_SENT_MAX`. The server screens it, the app screens it again before it
- * leaves, and the receiver may again.
+ * An ask's title as a desktop sends it: fixed words for what kind it is, and an approval's tool
+ * ("Approval: Bash", "Question waiting", "Review waiting"). Nothing anyone wrote goes into it: not
+ * the ask's own title, a command, a path, a tool's input, or the thread's title.
  */
-export const screenedAskTitle = (title: string): string => {
-  let line = title
-    .replace(/\p{Cc}+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  for (const [pattern, mark] of SCREENS) line = line.replace(pattern, mark);
-  if (line === "") return "Waiting on you";
-  return line.length <= ASK_TITLE_SENT_MAX
-    ? line
-    : `${line.slice(0, ASK_TITLE_SENT_MAX - 1).trimEnd()}…`;
+export const desktopAskTitle = (data: Readonly<Record<string, unknown>>): string => {
+  if (data["kind"] === "approval") {
+    const tool = data["toolName"];
+    return typeof tool === "string" && TOOL.test(tool) ? `Approval: ${tool}` : "Approval waiting";
+  }
+  const kind = data["kind"] === "wait" ? data["wait"] : data["kind"];
+  return KIND_TITLES[String(kind)] ?? "Action waiting";
 };
+
+/** Whether a title is one `desktopAskTitle` makes: the only titles main lets leave. */
+export const isDesktopAskTitle = (title: unknown): boolean =>
+  typeof title === "string" && DESKTOP_TITLE.test(title);
 
 const ASK_KINDS: ReadonlySet<unknown> = new Set(["approval", "question", "plan", "wait"]);
 const WAIT_KINDS: ReadonlySet<unknown> = new Set(["decision", "review", "action", "draft"]);
@@ -123,7 +120,7 @@ const minimalEvent = (
   }
   if (type !== "ask.opened" || !ASK_KINDS.has(data["kind"])) return undefined;
   const { kind, wait, shown, title } = data;
-  if (typeof title !== "string") return undefined;
+  if (!isDesktopAskTitle(title)) return undefined;
   return {
     ...head,
     data: {
@@ -131,7 +128,7 @@ const minimalEvent = (
       kind,
       ...(kind === "wait" ? { wait: WAIT_KINDS.has(wait) ? wait : "action" } : {}),
       ...(typeof shown === "string" && KEY.test(shown) ? { shown } : {}),
-      title: screenedAskTitle(title),
+      title,
     },
   };
 };

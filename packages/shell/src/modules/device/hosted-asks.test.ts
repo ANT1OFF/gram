@@ -35,7 +35,7 @@ const opened = (workspaceId = "ws-a") => ({
     kind: "wait",
     wait: "draft",
     shown: "r0",
-    title: "Send password: hunter2 to https://x.test",
+    title: "Draft waiting",
     body: "SECRET_BODY",
     copy: "SECRET_COPY",
     link: "https://x.test/?sig=SECRET",
@@ -101,7 +101,7 @@ const setup = (
 };
 
 describe("a computer's asks, as main sends them", () => {
-  it("go to the authorized workspace with that sign-in, rebuilt to a kind and a screened title", async () => {
+  it("go to the authorized workspace with that sign-in, rebuilt to a kind and a fixed title", async () => {
     const { asks, sent, scopes } = setup();
     expect(asks.asksTargets()).toEqual([
       {
@@ -136,7 +136,7 @@ describe("a computer's asks, as main sends them", () => {
                 kind: "wait",
                 wait: "draft",
                 shown: "r0",
-                title: "Send password: [redacted] to [link]",
+                title: "Draft waiting",
               },
             },
           ],
@@ -165,7 +165,12 @@ describe("a computer's asks, as main sends them", () => {
     const { asks, sent } = setup();
     expect((await asks.sendAsks(ORIGIN, "hw-2", "mark-ada", batch([opened()]))).ok).toBe(false);
     expect((await asks.sendAsks(ORIGIN, "hw-1", "bob", batch([opened()]))).ok).toBe(false);
-    // An ask of a local workspace not chosen, or any other event, refuses the whole batch.
+    // A title anyone wrote, an ask of a local workspace not chosen, or any other event, refuses
+    // the whole batch.
+    const written = batch([
+      { ...opened(), data: { ...opened().data, title: "cat ~/.aws/credentials" } },
+    ]);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", written)).ok).toBe(false);
     expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened("ws-b")]))).ok).toBe(
       false,
     );

@@ -6,6 +6,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   type AsksTarget,
+  minimalAskBatch,
   type SinkBatch,
   type Thread,
   type ThreadId,
@@ -118,11 +119,8 @@ const run = (w: ReturnType<typeof world>, dataDir?: string) =>
   });
 
 describe("a desktop's asks", () => {
-  it("name an approval by its tool and thread alone, never its command, input or words", () => {
-    const [kept] = minimalAsks(
-      new Set([wsA]),
-      () => "Release prep",
-    )([
+  it("name an approval by its tool alone, never its command, input or words", () => {
+    const [kept] = minimalAsks(new Set([wsA]))([
       {
         type: "ask.opened",
         threadId: tA.id,
@@ -141,11 +139,11 @@ describe("a desktop's asks", () => {
     expect(kept!.data).toEqual({
       id: "req-1",
       kind: "approval",
-      title: "Approve Bash in Release prep",
+      title: "Approval: Bash",
     });
   });
 
-  it.live("go only from the workspaces authorized, as a kind and a screened title", () =>
+  it.live("go only from the workspaces authorized, as a kind and a fixed title", () =>
     Effect.gen(function* () {
       const w = world();
       const send = yield* run(w);
@@ -167,7 +165,7 @@ describe("a desktop's asks", () => {
         kind: "wait",
         wait: "draft",
         shown: "r0",
-        title: "A draft to send in thr-a",
+        title: "Draft waiting",
       });
       expect(opened.workspaceId).toBe(wsA);
       expect(JSON.stringify(w.sent)).not.toContain("SECRET");
@@ -229,6 +227,86 @@ describe("a desktop's asks", () => {
       expect(typesOf(w.sent)).toEqual(["sink.started"]);
       w.state.offline = false;
       yield* eventually("the ask after", () => typesOf(w.sent).includes("ask.opened"));
+    }),
+  );
+});
+
+describe("a desktop's asks from the producer through main", () => {
+  const allowed: Readonly<Record<string, ReadonlyArray<string>>> = {
+    "sink.started": ["openAsks", "restarted"],
+    "ask.opened": ["id", "kind", "wait", "shown", "title"],
+    "ask.resolved": ["id", "how", "ending"],
+  };
+
+  it.live("carry only the fields allowed, with fixed titles, whatever the thread or ask said", () =>
+    Effect.gen(function* () {
+      const w = world();
+      const outgoing: Array<SinkBatch> = [];
+      const viaMain: DesktopAsksPortShape = {
+        ...w.port,
+        targets: () => Effect.succeed(w.state.targets.map((each) => ({ ...each, local: [wsA] }))),
+        send: (origin, workspaceId, account, batch) =>
+          Effect.gen(function* () {
+            // What main does to each batch before it leaves (`hostedAsks.sendAsks`).
+            const sent = minimalAskBatch(batch, [wsA]) as SinkBatch | undefined;
+            if (sent === undefined) return { ok: false as const, why: "refused by main" };
+            outgoing.push(sent);
+            return yield* w.port.send(origin, workspaceId, account, sent);
+          }),
+      };
+      // The thread's own title is free text, as a prompt or a rename leaves it: none of it goes.
+      const store = {
+        ...w.store,
+        listThreads: Effect.succeed([{ ...tA, title: "cat ~/.ssh/id_rsa password: hunter2" }]),
+      } as unknown as ThreadStoreShape;
+      const events = yield* Queue.unbounded<never>();
+      yield* runDesktopSinks(
+        viaMain,
+        store,
+        { read: () => Effect.die("no memory") },
+        {
+          events: () => Stream.fromQueue(events),
+          recheck: Duration.millis(10),
+          retryBase: Duration.millis(5),
+        },
+      );
+      yield* eventually("the start", () => outgoing.length > 0);
+      w.waits.set("thr-a w-6", wait("w-6"));
+      yield* Queue.offer(events, {
+        type: "thread.request",
+        threadId: tA.id,
+        request: {
+          kind: "approval",
+          id: "req-9",
+          toolName: "Bash",
+          displayName: "Bash",
+          input: { command: "SECRET_INPUT /etc/passwd" },
+          suggestions: [],
+        },
+      } as never);
+      yield* Queue.offer(events, {
+        type: "thread.waits",
+        threadId: tA.id,
+        waits: [w.waits.get("thr-a w-6")],
+      } as never);
+      yield* eventually(
+        "both asks",
+        () =>
+          outgoing.flatMap((batch) => batch.events).filter((e) => e.type === "ask.opened").length >=
+          2,
+      );
+      const sent = outgoing.flatMap((batch) => batch.events);
+      for (const event of sent) {
+        expect(Object.keys(event).toSorted()).toEqual(["at", "data", "seq", "type"]);
+        for (const key of Object.keys(event.data)) expect(allowed[event.type]).toContain(key);
+      }
+      expect(sent.filter((e) => e.type === "ask.opened").map((e) => e.data["title"])).toEqual([
+        "Approval: Bash",
+        "Draft waiting",
+      ]);
+      const text = JSON.stringify(outgoing);
+      for (const leak of ["SECRET", "hunter2", "id_rsa", "passwd", "ws-a"])
+        expect(text).not.toContain(leak);
     }),
   );
 });
