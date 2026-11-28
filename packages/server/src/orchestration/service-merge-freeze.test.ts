@@ -468,6 +468,37 @@ describe.skipIf(!hasGit)("merge freezes", () => {
       }),
   );
 
+  it.effect("a freeze never arms again an auto-merge whose PR gained a dependency meanwhile", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { release } = yield* armedWorkspace(world);
+          const set = yield* release.session.callTool("merge_freeze", {
+            repo: "acme/app",
+            reason: "release cut",
+          });
+          expect(set).toMatchObject({ autoMergeOff: [13] });
+          // Recorded as a lift already under way would see it: the freeze still lists #13.
+          yield* runtimes.updateThread(release.thread.id, (t) => ({
+            ...t,
+            boundPr: {
+              ...t.boundPr!,
+              dependsOn: [{ repo: "acme/app", number: 40, setBy: "thread" as const, setAt: 0 }],
+            },
+          }));
+          const before = world.autoMergeCalls.length;
+          yield* TestClock.adjust("60 minutes");
+          yield* settle;
+          expect(world.autoMergeCalls.slice(before)).toEqual([]);
+          expect(world.autoMerges.has("acme/app#13")).toBe(false);
+        }),
+      );
+    }),
+  );
+
   it.effect("a freeze lets go of an auto-merge whose PR is unbound or seen closed", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -715,7 +746,10 @@ describe.skipIf(!hasGit)("merge freezes", () => {
           const runtimes = yield* ThreadRuntimes;
           const { release } = yield* armedWorkspace(world);
           // Somebody's PR from a branch no Gram worker holds, armed by them and bound by the release.
-          world.prHeads.set(14, { headRefName: "someone/feature" });
+          world.prHeads.set(14, {
+            headRefName: "someone/feature",
+            author: { login: "collaborator" },
+          });
           world.autoMerges.set("acme/app#14", { base: "main", method: "squash" });
           yield* runtimes.updateThread(release.thread.id, (t) => ({
             ...t,

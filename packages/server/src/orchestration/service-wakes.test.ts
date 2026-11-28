@@ -353,7 +353,12 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         });
         expect(
           yield* session.callTool("depends_on", { threadId: worker.thread.id, pr: "acme/app#100" }),
-        ).toEqual({ pr: "acme/shop#12", dependsOn: ["acme/app#100"] });
+        ).toEqual({
+          pr: "acme/shop#12",
+          dependsOn: ["acme/app#100"],
+          // Below full, Gram records it and leaves GitHub's own auto-merge alone.
+          note: expect.stringContaining("was left as it is"),
+        });
         expect(world.prWatches.get("dependencies")).toEqual([
           { threadId: worker.thread.id, repo: "acme/app", number: 100, reviews: true },
         ]);

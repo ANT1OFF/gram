@@ -1,11 +1,6 @@
 // merge_when_ready: arming, holds, policy and what invalidates an armed merge.
 import { describe, expect, it } from "@effect/vitest";
-import {
-  initialBabysitState,
-  LOCAL_HOST_ID,
-  type ThreadNotFound,
-  type NotFound,
-} from "@gram/contracts";
+import { initialBabysitState, type ThreadNotFound, type NotFound } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { MergeWhenReady } from "../git/merge-when-ready.ts";
@@ -24,7 +19,13 @@ import {
 } from "../orchestration/test-harness.ts";
 import { cloneIdentityOf } from "../host/repos.ts";
 import { AppToolRegistry } from "./registry.ts";
-import { ready, armedWorkerBadge, approvedRecovery, otherRecoveryRoot } from "./pr-tools-kit.ts";
+import {
+  ready,
+  armedWorkerBadge,
+  approvedRecovery,
+  otherRecoveryRoot,
+  otherRepoProject,
+} from "./pr-tools-kit.ts";
 
 describe("merge_when_ready", () => {
   // A change only to the call (its input or its caller) leaves the thread as it was, so those share
@@ -108,7 +109,7 @@ describe("merge_when_ready", () => {
               if (change === "fork")
                 world.prHeads.set(12, { headRefName: "codex/historical-user-branch", fork: true });
               if (change === "project") {
-                const other = yield* store.ensureProject({ root: world.dir, name: "other" });
+                const other = yield* otherRepoProject(world);
                 yield* store.updateWorkspace(root.workspaceId, (state) => ({
                   ...state,
                   workspace: {
@@ -206,7 +207,7 @@ describe("merge_when_ready", () => {
               expect(
                 yield* definition.delegatedAtFullAutonomy!(root.thread.id, input, target),
               ).toBe(true);
-              const other = yield* store.ensureProject({ root: world.dir, name: "other" });
+              const other = yield* otherRepoProject(world);
               const original = store.updateThread;
               // Inject the change at the persistence boundary, after handler lookups and merge lock.
               // The actual transaction must see it, rather than trusting the gate's earlier snapshot.
@@ -349,7 +350,6 @@ describe("merge_when_ready", () => {
     "identity CI",
     "identity policy",
     "identity project",
-    "identity checkout",
     "fresh park",
     "fresh caller",
     "fresh autonomy",
@@ -365,7 +365,7 @@ describe("merge_when_ready", () => {
             const gate = yield* MergeWhenReady;
             const { root, worker, merge, input } = yield* approvedRecovery(world);
             yield* merge.run(input);
-            const other = yield* store.ensureProject({ root: world.dir, name: "other" });
+            const other = yield* otherRepoProject(world);
             let observed = false;
             const race = Effect.gen(function* () {
               world.prHeadRead = undefined;
@@ -389,11 +389,6 @@ describe("merge_when_ready", () => {
                     projectIds: [other.id],
                     homeProjectId: other.id,
                   },
-                }));
-              if (change === "identity checkout")
-                yield* store.updateThread(worker.thread.id, (t) => ({
-                  ...t,
-                  checkout: { ...t.checkout, repoRoot: world.dir },
                 }));
               if (change === "fresh park" || change === "fresh caller")
                 yield* store.updateThread(
@@ -453,7 +448,7 @@ describe("merge_when_ready", () => {
 
   for (const extra of [false, true]) {
     it.effect.skipIf(!hasGit)(
-      `arming remembers an unsampled branch in ${extra ? "an extra" : "the main"} worktree`,
+      `merges a PR from a branch pushed in ${extra ? "an extra" : "the main"} worktree, after the worker moved on`,
       () =>
         Effect.gen(function* () {
           const world = yield* makeWorld;
@@ -489,17 +484,9 @@ describe("merge_when_ready", () => {
               const merge = registry
                 .forTransport(worker.thread.id, "worker")
                 .find((t) => t.descriptor.name === "merge_when_ready")!;
-              const before = (yield* store.getThread(worker.thread.id)).ownedBranches;
               expect(yield* merge.delegatedAtFullAutonomy!({ pr: 13 })).toBe(true);
-              expect((yield* store.getThread(worker.thread.id)).ownedBranches).toEqual(before);
               yield* merge.run({ pr: 13 });
-              expect((yield* store.getThread(worker.thread.id)).ownedBranches ?? []).toContainEqual(
-                {
-                  path,
-                  branch: "feat/unsampled-stack",
-                  hostId: LOCAL_HOST_ID,
-                },
-              );
+              // Which branch a worktree holds now doesn't matter: the PR is still its login's.
               run(path, "switch", "-c", "feat/next-stack");
               // No branch observation between arming and switching; only the PR's readiness changes.
               yield* publishGit(world, yield* store.getThread(worker.thread.id), {

@@ -41,15 +41,19 @@ import {
   MergeTestLayer,
   ready,
   armedWorkerBadge,
+  otherRepoProject,
 } from "./pr-tools-kit.ts";
 import { sawOf, soloPr } from "./pr-tools-solo-kit.ts";
 
-const prMerges = () => ghCalls.filter((call) => command(call.slice(1)) === "pr merge");
+const prMerges = () =>
+  ghCalls.filter(
+    (call) => command(call.slice(1)) === "pr merge" && !call.includes("--disable-auto"),
+  );
 
 describe("merge_when_ready", () => {
   for (const scenario of [
     "branch switched",
-    "head branch changed",
+    "another author",
     "repo removed",
     "autonomy lowered",
     "closed",
@@ -69,7 +73,8 @@ describe("merge_when_ready", () => {
             const worker = yield* spawn(session, { feature: "voice-desktop" });
             yield* stopSilently(worker.session);
             yield* atAutonomy(thread, "full");
-            world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
+            const own = { headRefName: worker.thread.checkout.branch! };
+            world.prHeads.set(12, own);
             const tools = registry.forTransport(worker.thread.id, "worker");
             const tool = (name: string) => tools.find((t) => t.descriptor.name === name)!;
             yield* tool("pr_bind").run({ repo: "acme/app", number: 12 });
@@ -111,10 +116,10 @@ describe("merge_when_ready", () => {
               expect(yield* intent).toEqual(original);
               yield* tool("pr_bind").run({ repo: "acme/app", number: 13, add: true });
               expect((yield* store.getThread(worker.thread.id)).extraPrs?.[0]?.number).toBe(13);
-            } else if (scenario === "head branch changed") {
-              world.prHeads.set(12, { headRefName: "somebody-else" });
+            } else if (scenario === "another author") {
+              world.prHeads.set(12, { ...own, author: { login: "collaborator" } });
             } else if (scenario === "repo removed") {
-              const other = yield* store.ensureProject({ root: world.dir, name: "other" });
+              const other = yield* otherRepoProject(world);
               yield* store.updateWorkspace(workspaceId, (s) => ({
                 ...s,
                 workspace: { ...s.workspace, projectIds: [other.id], homeProjectId: other.id },
@@ -122,18 +127,12 @@ describe("merge_when_ready", () => {
             } else if (scenario === "autonomy lowered") {
               yield* atAutonomy(thread, "publish");
             } else if (scenario === "closed") {
-              world.prHeads.set(12, {
-                headRefName: worker.thread.checkout.branch!,
-                state: "CLOSED",
-              });
+              world.prHeads.set(12, { ...own, state: "CLOSED" });
             } else if (scenario === "worktree deleted") {
               // Outside Gram: ownership is read from the recorded branch and GitHub.
               rmSync(worker.thread.checkout.path, { recursive: true, force: true });
             } else {
-              world.prHeads.set(12, {
-                headRefName: worker.thread.checkout.branch!,
-                headRefOid: "h2",
-              });
+              world.prHeads.set(12, { ...own, headRefOid: "h2" });
             }
             yield* publish(true);
             yield* waitReal("the intent cleared", intent.pipe(Effect.map((i) => i === undefined)));
@@ -166,10 +165,10 @@ describe("merge_when_ready", () => {
               );
               // Ownership in plain words, with what the worker can do about it.
               const reasons = {
-                "head branch changed":
-                  "no longer this worker's own: its branch isn't checked out in a worktree Gram gave the worker. Ask for it again if it should still merge. Check the branch out inside the worktree Gram gave you (or ask your orchestrator to start a fresh worker for the follow-up), then call again. Gram can then merge it without asking.",
+                "another author":
+                  "no longer this worker's own: it was opened by collaborator, not this workspace's GitHub account.",
                 "repo removed":
-                  "no longer this worker's own: its repository isn't a workspace project the worker has a worktree in.",
+                  "no longer this worker's own: its repository isn't one of the workspace's projects.",
                 "autonomy lowered": "the workspace's autonomy is no longer full",
                 closed: "no longer this worker's own: it is closed, not open.",
                 "head moved":
@@ -660,7 +659,7 @@ describe("merge_when_ready", () => {
           Effect.gen(function* () {
             const pr = yield* soloPr(world, false);
             const store = yield* ThreadStore;
-            const other = yield* store.ensureProject({ root: world.dir, name: "other" });
+            const other = yield* otherRepoProject(world);
             const base = pr.moveBase("base.txt");
             let removed = false;
             world.freshPrRead = Effect.gen(function* () {
@@ -1022,11 +1021,11 @@ describe("merge_when_ready", () => {
             // The tool refuses to the agent; the runner also refuses even an approved call.
             expect(yield* pr.tool("local_check").delegatedAtFullAutonomy!({})).toBe(false);
             const refusal = yield* pr.tool("local_check").run({}).pipe(Effect.flip);
-            expect(refusal.message).toContain("its branch is on a fork");
+            expect(refusal.message).toContain("it is from a fork");
             expect(yield* store.listRequests(pr.threadId)).toEqual([]);
             expect(yield* merges.runLocalCheck(pr.threadId)).toEqual({
               refused:
-                "acme/app#12 isn't this worker's own pull request: its branch is on a fork, not in the repository itself. Push the branch to the repository from the worktree Gram gave you and open the pull request from there",
+                "acme/app#12 isn't this worker's own pull request: it is from a fork, not a branch in the repository itself. Push the branch to the repository itself and open the pull request from there",
             });
 
             // Its own again, but the workspace paused.
