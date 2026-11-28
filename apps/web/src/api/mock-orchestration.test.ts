@@ -488,14 +488,14 @@ describe("MockApi orchestration", () => {
         }
       }
     })();
-    const thread = await api.orchestratorHandoff(made.workspaceId);
-    expect(thread.id).toBe(made.orchestratorThreadId);
+    const before = api.world.summary(made.orchestratorThreadId).thread.agentSessionId;
+    await api.orchestratorHandoff(made.workspaceId);
     await expect(api.orchestratorHandoff(made.workspaceId)).rejects.toMatchObject({
       _tag: "InvalidState",
     });
     await vi.waitFor(() => {
       expect(sessions.at(-1)).toMatch(/^mock-session-/);
-      expect(sessions.at(-1)).not.toBe(thread.agentSessionId);
+      expect(sessions.at(-1)).not.toBe(before);
     });
     abort.abort();
   });

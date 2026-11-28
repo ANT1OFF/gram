@@ -688,6 +688,39 @@ export interface ShellMessages {
    * thread's feed has it. A notice, or a message another thread sent, is never offered.
    */
   readonly send: (message: ShellMessage) => Promise<{ readonly queued: boolean } | undefined>;
+  /**
+   * Offered each Stop a person clicks on a thread's turn, before Gram's server. Answer `true` once
+   * the app has stopped it, or `undefined` to leave it to Gram's server. A rejection's message is
+   * shown where Gram's own refusal would be.
+   */
+  readonly stop?: (call: ShellThreadCall) => Promise<true | undefined>;
+  /**
+   * Offered each fresh session a person starts: an orchestrator's (with or without saving to memory
+   * first, perhaps on another model), or a plain thread's or a worker's on another model. Answered
+   * as `stop` is.
+   */
+  readonly fresh?: (call: ShellFreshSession) => Promise<true | undefined>;
+  /**
+   * Offered each resume of a thread whose last turn a lost machine cut off. Answered as `stop` is.
+   */
+  readonly resume?: (call: ShellThreadCall) => Promise<true | undefined>;
+}
+
+/** A call a person makes on a thread, as Gram offers it to the embedding app (`ShellMessages`). */
+export interface ShellThreadCall {
+  readonly threadId: string;
+}
+
+/** A fresh session a person starts on a thread, as Gram offers it (`ShellMessages.fresh`). */
+export interface ShellFreshSession {
+  readonly threadId: string;
+  /**
+   * An orchestrator's: `true` saves to memory first, `false` is a hard cut. Absent for a plain
+   * thread or a worker, which starts fresh only on another model.
+   */
+  readonly checkpoint?: boolean;
+  /** The agent and model the fresh session opens on, where the person picked one. */
+  readonly model?: { readonly agent: string; readonly model: string };
 }
 
 /** What the embedding app adds to Gram's shell. Everything is optional. */
@@ -738,7 +771,10 @@ export interface ShellContributions {
   readonly environments?: ShellEnvironments;
   /** Which of Gram's Settings pages stay, and the app's own. Read once, when the app mounts. */
   readonly settings?: ShellSettings;
-  /** Messages the app carries to threads itself. Read once, when the app mounts. */
+  /**
+   * Messages, and the stops, fresh sessions and resumes, the app carries to threads itself. Read
+   * once, when the app mounts.
+   */
   readonly messages?: ShellMessages;
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
