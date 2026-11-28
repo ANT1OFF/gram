@@ -61,6 +61,7 @@
     "dev:desktop": "bun run --filter @gram/desktop dev",
     "build": "bun run typecheck && bun run build:bundles",
     "build:bundles": "bun run --filter @gram/web build && bun run --filter @gram/desktop build",
+    "studio": "bun run --filter @gram/web studio",
     "check": "node tools/check/run.mjs",
     "check:affected": "node tools/check/run.mjs --affected",
     "check:cancel": "node tools/check/run.mjs --cancel",

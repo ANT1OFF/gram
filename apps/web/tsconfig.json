@@ -17,9 +17,12 @@
     "e2e",
     "e2e-embed",
     "e2e-real",
+    "e2e-studio",
     "pr-shots",
+    "studio",
     "vite.config.ts",
     "vite.embed.config.ts",
+    "vite.studio.config.ts",
     "vitest.config.ts",
     "playwright.config.ts"
   ],
