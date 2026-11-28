@@ -1,6 +1,10 @@
 # The workspace shared folder: how it works, what is weak, and what to change
 
-Status: research and a recommendation, 29 November 2026. Nothing here is built. The
+Status: research and a recommendation, 29 November 2026. Nothing here is built. The direction is
+decided (29 November 2026): the mirror is replaced by the store with versions and a view per
+machine, all six steps under [getting there](#getting-there-from-todays-folder), in order. The
+choices inside the steps (retention, what a new machine receives, where evidence goes, what
+happens on a conflict) are still open. The
 [shared folder section](../AGENTS_AND_FEATURES.md#workspace-shared-folder) describes what ships
 today.
 
@@ -377,7 +381,9 @@ Each step ships on its own and leaves a working folder.
 5. Pushed changes in place of the 5-second listing.
 6. Direct transfer through an object store, where a server has one.
 
-Steps 1 to 3 are worth doing even if the rest never happens.
+All six are to be built, in this order. Steps 1 to 3 stand on their own, so each can be measured
+before the next starts: the copy rate and the idle traffic after step 1, and what is still read
+from the archive after step 3.
 
 ## Where things belong instead
 
