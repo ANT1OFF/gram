@@ -43,6 +43,7 @@ export {
   digestSummaryMax,
   prioritizeDigestReports,
 } from "./digest-report-text.ts";
+import { localCheckText, localGateText, mergeText } from "./digest-row-text.ts";
 import { budgetLines, utcMinute } from "./digest-budget-text.ts";
 
 /** What a thread is beyond a conversation: a workspace's orchestrator, or its memory's dream pass. */
@@ -995,16 +996,13 @@ const changeLine = (change: DigestChange): string => {
 };
 
 const prText = (pr: WorkerPr): string => {
+  const merge = mergeText(pr);
   const facts = [
     ...(pr.state === undefined || pr.state === "open" ? [] : [pr.state]),
     ...(pr.checks === undefined ? [] : [`checks ${pr.checks}`]),
     ...(pr.verdictOnHead === undefined ? [] : [`verdict ${pr.verdictOnHead}`]),
-    ...(pr.mergeState === undefined ? [] : [`merge ${pr.mergeState}`]),
-    ...(pr.localCheck === undefined
-      ? []
-      : [
-          `local check ${pr.localCheck.status}${pr.localCheck.reason === undefined ? "" : `: ${inline(pr.localCheck.reason, REASON_MAX)}`}`,
-        ]),
+    ...(merge === undefined ? [] : [merge]),
+    ...(pr.localCheck === undefined ? [] : [localCheckText(pr.localCheck)]),
   ];
   const chain = (pr.dependsOn ?? []).map((dependency) => ` ← ${dependencyText(dependency)}`);
   return `PR ${pr.repo}#${pr.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}${chain.join("")}`;
@@ -1030,7 +1028,7 @@ const stageText = (stage: FeatureStage | undefined, readAt: number | undefined):
 
 const alsoInText = (repo: WorkerRepo): string => {
   const facts = [
-    ...(repo.localGate === undefined ? [] : [inline(repo.localGate)]),
+    ...(repo.localGate === undefined ? [] : [localGateText(repo.localGate)]),
     ...(repo.branch === undefined ? [] : [`branch ${inline(repo.branch)}`]),
     ...(repo.pr === undefined ? [] : [prText(repo.pr)]),
     ...(repo.morePrs ?? []).map(prText),
@@ -1138,7 +1136,7 @@ const workerLine = (worker: WorkerLedgerEntry): string => {
   ];
   const cells = [
     inline(worker.project),
-    ...(worker.localGate === undefined ? [] : [inline(worker.localGate)]),
+    ...(worker.localGate === undefined ? [] : [localGateText(worker.localGate)]),
     `"${inline(worker.title)}" [thread ${worker.threadId}]`,
     worker.state,
     ...(worker.limitWait === undefined ? [] : [limitWaitText(worker.limitWait)]),

@@ -7,6 +7,7 @@ import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
   DECISION_UNAVAILABLE,
+  UNAVAILABLE_FOR_AGENT,
   DecisionHook,
   refusalText,
   type DecisionHookShape,
@@ -16,6 +17,8 @@ import {
 /** An action the decision hook, or the person it sent it to, did not let through. */
 export class ActionRefused extends Data.TaggedError("ActionRefused")<{
   readonly message: string;
+  /** What the agent is told beside `message`; absent, `REFUSAL_FOR_AGENT`. */
+  readonly forAgent?: string;
 }> {}
 
 /** The card a person sees when the hook answers `ask`. */
@@ -61,6 +64,7 @@ export const makeActionGuard =
       if (hook === undefined || !(yield* hook.enabled)) return false;
       const unavailable = new ActionRefused({
         message: refusalText(question.action, DECISION_UNAVAILABLE),
+        forAgent: UNAVAILABLE_FOR_AGENT,
       });
       const thread = yield* store.getThread(threadId).pipe(Effect.mapError(() => unavailable));
       const first = yield* hook.decide({ ...question, thread });

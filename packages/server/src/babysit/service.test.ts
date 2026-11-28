@@ -1676,7 +1676,7 @@ describe("babysit mode", () => {
       expect(notified).toContainEqual(
         expect.objectContaining({
           title: "#12 is ready to merge",
-          body: "Approved on head, checks green, merge state clean. Not merged.",
+          body: "Approved on head, required checks green, GitHub would merge it. Not merged.",
         }),
       );
       expect(JSON.stringify(yield* runtimes.replay(id))).toContain("data-babysit-report");
