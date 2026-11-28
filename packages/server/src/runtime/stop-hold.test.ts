@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "@effect/vitest";
 import type { RequestId } from "@gram/contracts";
+import { stopNote } from "@gram/agents";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,9 @@ import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor, respondAsShown } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
+
+/** What the agent is sent after the user's message past a card stopped the turn. */
+const afterStop = (text: string) => `${stopNote({ kind: "user" })}\n${text}`;
 
 /** A thread whose first turn waits on the agent's approval card. */
 const atCard = Effect.gen(function* () {
@@ -158,7 +162,10 @@ describe("A stop under way holds what would start the next turn", () => {
         "the message",
         Effect.sync(() => session.sent.length === 2),
       );
-      expect(session.sent.map((i) => i.text)).toEqual(["one", "Keep this correction running"]);
+      expect(session.sent.map((i) => i.text)).toEqual([
+        "one",
+        afterStop("Keep this correction running"),
+      ]);
       const store = yield* ThreadStore;
       const turns = yield* waitFor(
         "both turns recorded",
@@ -260,7 +267,7 @@ describe("A stop under way holds what would start the next turn", () => {
         reasons: turns.map((t) => t.reason),
       }).toEqual({
         startedWhileFirstStopPending: false,
-        sent: ["one", "Correction behind two stops"],
+        sent: ["one", afterStop("Correction behind two stops")],
         status: "running",
         reasons: ["interrupted", undefined],
       });
@@ -339,7 +346,7 @@ describe("A stop under way never wedges the queue", () => {
           "the message, after recovery",
           Effect.sync(() => fake.sessions.find((s) => s !== session && s.sent.length === 1)),
         );
-        expect(resumed.sent[0]!.text).toBe("Correction");
+        expect(resumed.sent[0]!.text).toBe(afterStop("Correction"));
         yield* resumed.completeTurn();
         yield* waitFor(
           "the older queued input",
@@ -379,7 +386,7 @@ describe("A stop under way never wedges the queue", () => {
         "the message, after the exit",
         Effect.sync(() => fake.sessions.find((s) => s !== session && s.sent.length > 0)),
       );
-      expect(resumed.sent[0]!.text).toBe("Correction after exit");
+      expect(resumed.sent[0]!.text).toBe(afterStop("Correction after exit"));
       expect((yield* runtimes.snapshot)[0]!.queue).toEqual([]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
@@ -401,7 +408,7 @@ describe("A stop under way never wedges the queue", () => {
         "the message",
         Effect.sync(() => session.sent.length === 2),
       );
-      expect(session.sent[1]!.text).toBe("Correction after defect");
+      expect(session.sent[1]!.text).toBe(afterStop("Correction after defect"));
     }).pipe(Effect.provide(makeRuntimeTestLayer(undefined, undefined, undefined, agents)));
   });
 
@@ -439,8 +446,50 @@ describe("A stop under way never wedges the queue", () => {
         "the message",
         Effect.sync(() => session.sent.length === 2),
       );
-      expect(session.sent[1]!.text).toBe("Correction after the watchdog");
+      expect(session.sent[1]!.text).toBe(afterStop("Correction after the watchdog"));
       expect(yield* runtimes.status(thread.id)).toBe("running");
     }).pipe(Effect.provide(makeRuntimeTestLayer(undefined, undefined, undefined, agents)));
   });
+});
+
+describe("A stopped turn's next input says who stopped it", () => {
+  it.effect("names the orchestrator that stopped it, never the user, and only once", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        input: { text: "one" },
+      });
+      const session = yield* waitFor(
+        "the first send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+      );
+      yield* runtimes.interrupt(thread.id, {
+        by: { kind: "thread", title: "Orchestrator · Repo", orchestrator: true },
+      });
+      yield* waitFor("the stop", runtimes.status(thread.id).pipe(Effect.map((s) => s === "idle")));
+      yield* runtimes.send(thread.id, { text: "two" });
+      yield* waitFor(
+        "the next send",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      const told = session.sent[1]!.text;
+      expect(told).toContain('The orchestrator "Orchestrator · Repo" stopped your last turn');
+      expect(told).not.toContain("The user");
+      expect(told.endsWith("\ntwo")).toBe(true);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "the turn's end",
+        runtimes.status(thread.id).pipe(Effect.map((s) => s === "idle")),
+      );
+      yield* runtimes.send(thread.id, { text: "three" });
+      yield* waitFor(
+        "the third send",
+        Effect.sync(() => session.sent.length === 3),
+      );
+      expect(session.sent[2]!.text).toBe("three");
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
 });

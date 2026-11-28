@@ -63,6 +63,7 @@ import { offSiteAddress } from "../browser-scope.ts";
 import { narrowsMcp, reportedLists, type McpLists } from "../mcp-lists.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { PAUSE_STOP_TEXT } from "../pause.ts";
+import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import {
   APP_TOOL_SERVER,
   MAIN_AGENT_APP_TOOLS,
@@ -331,14 +332,6 @@ const userMessage = (
   ...(options.uuid === undefined ? {} : { uuid: options.uuid }),
 });
 
-/**
- * Added to what an interrupting steer tells the agent. The CLI answers every tool call the
- * interrupt cut off with its own "The user doesn't want to take this action right now…", which
- * Gram can't replace; this says it was not so.
- */
-export const INTERRUPT_NOTE =
-  "(This message interrupted your turn. A tool call cut off by it was not declined by the user: run it again if you still need it.)";
-
 interface Pending {
   readonly request: PendingRequest;
   readonly input: Record<string, unknown>;
@@ -449,8 +442,6 @@ const PEER_DENIED = {
       "Gram routes messages between sessions. Use its own messaging tools instead.",
   },
 };
-
-const CANCELLED: PermissionResult = { behavior: "deny", message: "The request was cancelled." };
 
 /** Why a call is refused while the tool gate is closed (`AgentSession.closeToolGate`). */
 export const TOOL_GATE_REASON = PAUSE_STOP_TEXT;
@@ -849,7 +840,7 @@ export const makeClaudeHost = (
               behavior: "deny",
               message: "Dream may use only its bounded file bridge",
             });
-          if (closed) return resolve({ behavior: "deny", message: "The session was closed." });
+          if (closed) return resolve(CLOSED);
           const request = toPendingRequest(
             toolName,
             toolInput,
@@ -1053,7 +1044,7 @@ export const makeClaudeHost = (
           Effect.gen(function* () {
             closed = true;
             for (const p of pending.values()) {
-              p.settle({ behavior: "deny", message: "The session was closed." });
+              p.settle(CLOSED);
             }
             for (const p of prompts.values()) p.settle(ELICITATION_DECLINED, false);
             input.end();
@@ -1474,12 +1465,7 @@ export const makeClaudeHost = (
             turnStarts();
             if (steerOptions?.interrupt === true) {
               interrupts++;
-              input.push(
-                userMessage(
-                  { ...message, text: `${message.text}\n\n${INTERRUPT_NOTE}` },
-                  { priority: "now" },
-                ),
-              );
+              input.push(userMessage(withInterruptNote(message), { priority: "now" }));
               return;
             }
             const uuid = randomUUID();
