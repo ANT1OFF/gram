@@ -1,5 +1,5 @@
-import { basename } from "node:path";
 import {
+  hookRepositoryName,
   hostOf,
   LOCAL_HOST_ID,
   type Checkout,
@@ -70,14 +70,38 @@ const saved = (thread: Thread, checkout: Checkout, kind: WorktreeHookKind) =>
       entry.generation === (checkout.worktreeSetup?.generation ?? "existing"),
   );
 
-export const worktreeNotice = (items: readonly ThreadWorktreeHook[]): string | undefined => {
-  const notes = items.flatMap(({ checkout, kind, path, result }) => {
-    if (result.status !== "failed" && result.status !== "skipped") return [];
+type Checkouts = Pick<Thread, "checkout" | "extraCheckouts">;
+
+const repositoryName = (thread: Checkouts, checkout: string) =>
+  sanitizeHookText(
+    hookRepositoryName([thread.checkout, ...(thread.extraCheckouts ?? [])], checkout),
+  ).slice(0, 100);
+
+/**
+ * What the agent is told of hooks that failed or were skipped: one line per reason, so a machine
+ * that turned hooks off says it once for every repository and phase, not once for each.
+ */
+export const worktreeNotice = (
+  items: readonly ThreadWorktreeHook[],
+  thread: Checkouts,
+): string | undefined => {
+  const byReason = new Map<string, ThreadWorktreeHook[]>();
+  for (const item of items) {
+    const { result } = item;
+    if (result.status !== "failed" && result.status !== "skipped") continue;
     const reason =
       result.failure === "missing-tool"
         ? "A required tool is unavailable on the hook's machine."
         : (result.reason ?? "The hook did not run.");
-    return [`${sanitizeHookText(basename(checkout)).slice(0, 100)} ${path ?? kind}: ${reason}`];
+    byReason.set(reason, [...(byReason.get(reason) ?? []), item]);
+  }
+  const notes = [...byReason].map(([reason, group]) => {
+    const [only] = group;
+    if (group.length === 1 && only !== undefined)
+      return `${repositoryName(thread, only.checkout)} ${only.path ?? only.kind}: ${reason}`;
+    const kinds = [...new Set(group.map(({ kind }) => kind))].join(" and ");
+    const repos = [...new Set(group.map(({ checkout }) => repositoryName(thread, checkout)))];
+    return `${kinds} for ${repos.join(", ")}: ${reason}`;
   });
   return notes.length === 0
     ? undefined
@@ -405,7 +429,7 @@ export const sessionWorktreeActivation = (
     admitted: (reattached: boolean) => {
       ended();
       if (!enabled || !hasWorkerWorktree(thread)) return;
-      const note = worktreeNotice(results);
+      const note = worktreeNotice(results, thread);
       if (note !== undefined) rt.worktreeHookNote = note;
       const next = rt.queue[0]?.id;
       if (
@@ -441,7 +465,7 @@ export const makeWarmWorktreeWake = ({
       rt.activeWorktreeHook = true;
       yield* setStatus(rt, "starting");
       const work = Effect.gen(function* () {
-        const note = worktreeNotice(yield* worktreeActivations.resume(thread));
+        const note = worktreeNotice(yield* worktreeActivations.resume(thread), thread);
         yield* locked(
           rt,
           Effect.gen(function* () {

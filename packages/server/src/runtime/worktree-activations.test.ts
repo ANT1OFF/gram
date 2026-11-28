@@ -13,7 +13,60 @@ import { makeRespondHandlers } from "../rpc/handlers/respond.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer, TEST_CONFIG } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
-import { makeWorktreeActivations } from "./worktree-activations.ts";
+import { makeWorktreeActivations, worktreeNotice } from "./worktree-activations.ts";
+
+const hook = (checkout: string, kind: "setup" | "resume", reason: string) => ({
+  checkout,
+  kind,
+  generation: "g",
+  result: { status: "skipped" as const, durationMs: 0, log: "", reason },
+});
+
+describe("the agent's worktree notice", () => {
+  const checkouts = {
+    checkout: {
+      kind: "worktree" as const,
+      path: "/h/repos/github.com/o/app+0123456789abcdef/.worktrees/feat",
+      repoRoot: "/h/repos/github.com/o/app+0123456789abcdef",
+    },
+    extraCheckouts: [
+      {
+        kind: "worktree" as const,
+        path: "/h/repos/github.com/o/docs+fedcba9876543210/.worktrees/feat",
+        repoRoot: "/h/repos/github.com/o/docs+fedcba9876543210",
+      },
+    ],
+  };
+  const off = "The host provider has disabled worktree hooks for this environment.";
+  const [app, docs] = [checkouts.checkout.path, checkouts.extraCheckouts[0]!.path];
+
+  it("says a skip shared by every repository and phase once, naming them", () => {
+    const note = worktreeNotice(
+      [
+        hook(app, "setup", off),
+        hook(docs, "setup", off),
+        hook(app, "resume", off),
+        hook(docs, "resume", off),
+      ],
+      checkouts,
+    );
+    expect(note?.split("\n").slice(1)).toEqual([`setup and resume for app, docs: ${off}`]);
+  });
+
+  it("keeps a line of its own for each other reason", () => {
+    const note = worktreeNotice(
+      [
+        hook(app, "setup", off),
+        hook(docs, "setup", "Gram does not run hooks in an untrusted checkout."),
+      ],
+      checkouts,
+    );
+    expect(note?.split("\n").slice(1)).toEqual([
+      `app setup: ${off}`,
+      "docs setup: Gram does not run hooks in an untrusted checkout.",
+    ]);
+  });
+});
 
 describe.skipIf(process.platform === "win32")("worktree hook activation", () => {
   it.live("sends setup failure in the first brief and runs resume again before a warm wake", () =>

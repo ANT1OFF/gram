@@ -9,6 +9,7 @@ import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
+import { WORKTREE_HOOK_SHOTS } from "./worktree-hook-shots";
 
 // The screens `bun run --filter @gram/web pr:shots` can capture for a PR's before/after images.
 // The working tree's list drives both runs: the base checkout serves the app, these drive it. So a
@@ -3185,6 +3186,7 @@ export const SHOTS: readonly Shot[] = [
   ...STATE_TRUTH_SHOTS,
   ...SNOOZE_SHOTS,
   ...NOTICE_SHOTS,
+  ...WORKTREE_HOOK_SHOTS,
   ...PANEL_TAB_SHOTS,
   ...COMPOSER_TOOLBAR_SHOTS,
   {

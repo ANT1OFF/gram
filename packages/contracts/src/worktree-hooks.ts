@@ -68,3 +68,15 @@ export const ThreadWorktreeHook = Schema.Struct({
   result: Schema.Union([WorktreeHookOutcome, Schema.Struct({ status: Schema.Literal("running") })]),
 });
 export type ThreadWorktreeHook = typeof ThreadWorktreeHook.Type;
+
+/**
+ * The repository a hook's checkout is of, by name: its main checkout's folder, without the `+`
+ * and 16 hex digits a provisioned host's clone folder adds for its remote's identity.
+ */
+export const hookRepositoryName = (
+  checkouts: readonly { readonly path: string; readonly repoRoot?: string }[],
+  checkout: string,
+): string => {
+  const root = checkouts.find((each) => each.path === checkout)?.repoRoot ?? checkout;
+  return (root.split(/[\\/]/).pop() ?? root).replace(/\+[0-9a-f]{16}$/, "");
+};
