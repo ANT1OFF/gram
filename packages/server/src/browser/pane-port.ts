@@ -160,7 +160,7 @@ export const unsandboxedLocalOnly = (env: NodeJS.ProcessEnv): boolean =>
 
 /** Why a thread on another machine gets no page from an unsandboxed browser host. */
 export const UNSANDBOXED_ELSEWHERE =
-  "The server's browser runs without Chromium's sandbox, so it opens no page for a thread that runs on another machine. Run it with its sandbox, or set GRAM_BROWSER_UNSANDBOXED_ELSEWHERE=1 to allow it.";
+  "The server's browser runs without Chromium's sandbox, so it opens no page for a thread that runs on another machine. Retrying won't help: tell the user, who can run it with its sandbox or set GRAM_BROWSER_UNSANDBOXED_ELSEWHERE=1.";
 
 const hostGone = (id: string): PaneResponseMessage => ({
   type: "pane.response",

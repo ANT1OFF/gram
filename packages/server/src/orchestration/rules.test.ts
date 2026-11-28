@@ -2542,7 +2542,7 @@ describe("restart notes", () => {
   it("names every worker the restart cut off in one note, and the work that stopped", () => {
     expect(restartNote([restartCost("Idle")])).toBeUndefined();
     const one = restartNote([restartCost("Mail", { cutOff: true })]);
-    expect(one).toContain("“Mail” [thread t-Mail] (idle until messaged)");
+    expect(one).toContain("“Mail” [thread t-Mail] is idle until messaged");
     const many = Array.from({ length: 12 }, (_, i) => restartCost(`W${i}`, { cutOff: true }));
     const note = restartNote([
       ...many,
@@ -2559,10 +2559,11 @@ describe("restart notes", () => {
         ],
       }),
     ])!;
-    expect(note).toContain("these 13 workers off mid-turn, so none is working now");
-    for (const each of many)
-      expect(note).toContain(`[thread ${each.threadId}] (idle until messaged)`);
-    expect(note).toContain("“Mail” [thread t-Mail] (asked to continue where it left off)");
+    // A worker Gram resumed is working again; only the rest are idle, whatever the ledger says.
+    expect(note).toContain("Gram asked “Mail” [thread t-Mail] to continue where it left off");
+    const idle = note.slice(note.indexOf("leave it."), note.indexOf("It also stopped"));
+    for (const each of many) expect(idle).toContain(`[thread ${each.threadId}]`);
+    expect(idle).toMatch(/are idle until messaged(?!.*t-Mail)/s);
     expect(note).toContain(
       "shell `pnpm check`; Explore subagent “Find callers”; other “task 0”; other “task 1”; other “task 2”; and 2 more.",
     );

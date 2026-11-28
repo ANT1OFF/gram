@@ -269,11 +269,10 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
                 Effect.catchTag("NotFound", () => Effect.succeed("")),
                 Effect.catch((e) => Effect.succeed({ unreadable: e.message })),
               ),
-              charterLines: charterLines(
-                state.charter,
-                startMode(settings, state.charter),
-                yield* rosterHere(state.charter.workerModels ?? [], state.charter),
-              ),
+              charterLines: charterLines(state.charter, startMode(settings, state.charter), {
+                ...(yield* rosterHere(state.charter.workerModels ?? [], state.charter)),
+                ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
+              }),
             })
           : [];
       const holder = state.workspace.orchestratorThreadId;

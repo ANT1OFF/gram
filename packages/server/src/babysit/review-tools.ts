@@ -153,7 +153,11 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
           .fetch(found.cwd, found.bound.repo, found.bound.number, bots)
           .pipe(Effect.mapError(failed(tool)));
         if (!review.available) {
-          return yield* new AppToolError({ tool, message: "gh is missing or logged out." });
+          return yield* new AppToolError({
+            tool,
+            message:
+              "gh is missing or logged out where Gram runs. Retrying won't help: tell the user, who signs it in.",
+          });
         }
         return { ...found, bots, review };
       });
