@@ -1335,6 +1335,8 @@ threads, which have no workspace, and memory updates get no shared folder.
 
 Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
+What is weak in it and what is proposed instead, none of it built:
+[the shared folder rethink](design/shared-folder-rethink.md).
 
 ## Pausing a workspace
 
