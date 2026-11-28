@@ -112,8 +112,8 @@ their workspaces there take what waits on them in workspaces of this computer th
 dialog the app's main process draws; Stop ends it at once.
 
 - **What goes.** For each approval, question and Waiting on you item of the chosen workspaces: what
-  kind it is and, for an approval, its tool's name, as a fixed title ("Approval: Bash"). Never its
-  own title or text, the thread's title, a draft, a link, a command, a tool's input, choices, a
+  kind it is, as one of five fixed labels, under an opaque id this computer made. Never its own id,
+  title or text, a tool's or server's name, the thread's title, a draft, a link, a command, a tool's input, choices, a
   plan, or anything of a thread's messages, statuses, usage, digests or reports. Signing in again
   clears what was allowed.
 - **How.** Through main, with a token narrowed to `asks:mirror` and bound to the device key. Main

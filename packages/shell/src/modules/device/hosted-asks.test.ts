@@ -31,11 +31,11 @@ const opened = (workspaceId = "ws-a") => ({
   workspaceId,
   actor: { kind: "person", id: "ada" },
   data: {
-    id: "wt:thr-a:w-1",
+    id: "d-0123456789abcdef0123456789abcdef",
     kind: "wait",
     wait: "draft",
     shown: "r0",
-    title: "Draft waiting",
+    title: "Action waiting",
     body: "SECRET_BODY",
     copy: "SECRET_COPY",
     link: "https://x.test/?sig=SECRET",
@@ -132,11 +132,11 @@ describe("a computer's asks, as main sends them", () => {
               at: 1_800_000_000_000,
               type: "ask.opened",
               data: {
-                id: "wt:thr-a:w-1",
+                id: "d-0123456789abcdef0123456789abcdef",
                 kind: "wait",
                 wait: "draft",
                 shown: "r0",
-                title: "Draft waiting",
+                title: "Action waiting",
               },
             },
           ],
@@ -171,6 +171,11 @@ describe("a computer's asks, as main sends them", () => {
       { ...opened(), data: { ...opened().data, title: "cat ~/.aws/credentials" } },
     ]);
     expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", written)).ok).toBe(false);
+    // A local id, or a tool's name, never leaves: main takes only tokens and the five labels.
+    for (const data of [{ id: "wt:thr-a:w-1" }, { title: "Approval: mcp__acme__read" }]) {
+      const refused = batch([{ ...opened(), data: { ...opened().data, ...data } }]);
+      expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", refused)).ok).toBe(false);
+    }
     expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened("ws-b")]))).ok).toBe(
       false,
     );
@@ -187,7 +192,7 @@ describe("a computer's asks, as main sends them", () => {
     const huge = batch(
       Array.from({ length: 200 }, () => ({
         type: "sink.started",
-        data: { openAsks: Array.from({ length: 2000 }, (_, at) => ({ id: `wt:t:w-${at}` })) },
+        data: { openAsks: Array.from({ length: 2000 }, (_, at) => ({ id: `d-${at.toString(16).padStart(32, "0")}` })) },
       })),
     );
     expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", huge)).ok).toBe(false);

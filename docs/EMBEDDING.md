@@ -930,13 +930,15 @@ The choice is kept in the device's signed settings, by main, never by the server
   cards, waits and questions (`storeOfWorkspaces`, `desktop-sink.ts`), from an outbox of its own
   (`desktop-asks-<key>.db`, keyed by all four). What one target queued never goes to another; a
   target that is stopped, signed out or changed is stopped at once and its outbox deleted.
-- **Only what an ask is.** `ask.opened` keeps its id, kind, a wait's kind, its card key and a
-  fixed title of its kind and tool, never written by anyone ("Approval: Bash", "Question
-  waiting", "Review waiting", `desktopAskTitle`); `ask.resolved` its id and how it ended;
-  `sink.started` what is open. An ask's own title and text, the thread's title, a draft's copy, a
-  link, a command, a tool's input, choices, a plan, who answered and the proof stay here, as do
-  threads, statuses, usage, decisions, feature cards and messages (`minimalAsks`). Main sends
-  only titles `desktopAskTitle` makes (`isDesktopAskTitle`). Asks are answered here.
+- **Only what an ask is.** `ask.opened` keeps an opaque id, its kind, a wait's kind, its card key
+  and one of five fixed labels ("Approval waiting", "Question waiting", "Review waiting", "Plan
+  waiting", "Action waiting", `desktopAskTitle`); `ask.resolved` the id and how it ended;
+  `sink.started` the ids open. Every ask id leaves as `d-` and an HMAC of the local id under this
+  computer's key and the target (`opaqueIds`), so no id Gram or an agent chose leaves; nothing
+  comes back by it, as a desktop's asks are answered here. An ask's own title and text, a tool's or
+  server's name, the thread's title, a draft, a link, a command, a tool's input, choices, a plan,
+  who answered and the proof stay here, as do threads and messages (`minimalAsks`). Main sends only
+  those labels and token ids (`isDesktopAskTitle`, `minimalAskBatch`).
 - **Bound to the sign-in.** What the person allowed holds for the account it was allowed under
   (`machineMark`); signing in to the server again, as anyone, clears it.
 - **Checked again in main.** Main sends only to the exact target allowed now, and rebuilds every

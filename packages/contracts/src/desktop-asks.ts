@@ -42,35 +42,33 @@ export interface AsksResponseMessage {
   readonly result: AsksResult;
 }
 
-const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
 const KIND_TITLES: Readonly<Record<string, string>> = {
+  approval: "Approval waiting",
   question: "Question waiting",
   plan: "Plan waiting",
-  decision: "Decision waiting",
   review: "Review waiting",
-  action: "Action waiting",
-  draft: "Draft waiting",
 };
-const DESKTOP_TITLE =
-  /^(?:Approval: [A-Za-z0-9_.:-]{1,64}|Approval waiting|Question waiting|Plan waiting|Decision waiting|Review waiting|Action waiting|Draft waiting)$/u;
+const DESKTOP_TITLES: ReadonlySet<unknown> = new Set([
+  "Approval waiting",
+  "Question waiting",
+  "Review waiting",
+  "Plan waiting",
+  "Action waiting",
+]);
 
 /**
- * An ask's title as a desktop sends it: fixed words for what kind it is, and an approval's tool
- * ("Approval: Bash", "Question waiting", "Review waiting"). Nothing anyone wrote goes into it: not
- * the ask's own title, a command, a path, a tool's input, or the thread's title.
+ * An ask's title as a desktop sends it: one of five fixed labels for what kind it is ("Approval
+ * waiting", "Question waiting", "Review waiting", "Plan waiting", "Action waiting"). Nothing anyone
+ * wrote or named goes into it: not the ask's title, a tool's or server's name, a command, a path,
+ * a tool's input, or the thread's title.
  */
-export const desktopAskTitle = (data: Readonly<Record<string, unknown>>): string => {
-  if (data["kind"] === "approval") {
-    const tool = data["toolName"];
-    return typeof tool === "string" && TOOL.test(tool) ? `Approval: ${tool}` : "Approval waiting";
-  }
-  const kind = data["kind"] === "wait" ? data["wait"] : data["kind"];
-  return KIND_TITLES[String(kind)] ?? "Action waiting";
-};
+export const desktopAskTitle = (data: Readonly<Record<string, unknown>>): string =>
+  KIND_TITLES[String(data["kind"] === "wait" ? data["wait"] : data["kind"])] ?? "Action waiting";
 
-/** Whether a title is one `desktopAskTitle` makes: the only titles main lets leave. */
-export const isDesktopAskTitle = (title: unknown): boolean =>
-  typeof title === "string" && DESKTOP_TITLE.test(title);
+/** Whether a title is exactly one of `desktopAskTitle`'s: the only titles main lets leave. */
+export const isDesktopAskTitle = (title: unknown): boolean => DESKTOP_TITLES.has(title);
+
+const OPAQUE_ID = /^d-[0-9a-f]{32}$/u;
 
 const ASK_KINDS: ReadonlySet<unknown> = new Set(["approval", "question", "plan", "wait"]);
 const WAIT_KINDS: ReadonlySet<unknown> = new Set(["decision", "review", "action", "draft"]);
@@ -81,6 +79,8 @@ const WORD = /^[a-z]{1,32}$/u;
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const idOf = (value: unknown) => (typeof value === "string" && ID.test(value) ? value : undefined);
+const askIdOf = (value: unknown) =>
+  typeof value === "string" && OPAQUE_ID.test(value) ? value : undefined;
 
 const minimalEvent = (
   event: unknown,
@@ -95,7 +95,7 @@ const minimalEvent = (
     const open = Array.isArray(data["openAsks"]) ? data["openAsks"] : [];
     if (open.length > 2000) return undefined;
     const openAsks = open.flatMap((each: unknown) => {
-      const id = idOf(isObject(each) ? each["id"] : each);
+      const id = askIdOf(isObject(each) ? each["id"] : each);
       const shown = isObject(each) ? each["shown"] : undefined;
       if (id === undefined) return [];
       return [typeof shown === "string" && KEY.test(shown) ? { id, shown } : { id }];
@@ -107,7 +107,7 @@ const minimalEvent = (
   }
   const workspace = event["workspaceId"];
   if (typeof workspace !== "string" || !local.has(workspace)) return undefined;
-  const id = idOf(data["id"]);
+  const id = askIdOf(data["id"]);
   if (id === undefined) return undefined;
   if (type === "ask.resolved") {
     const how = data["how"];

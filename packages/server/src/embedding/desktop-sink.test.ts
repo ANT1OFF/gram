@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { DesktopAsksPortShape } from "./desktop-asks-port.ts";
-import { minimalAsks, runDesktopSinks } from "./desktop-sink.ts";
+import { minimalAsks, opaqueIds, runDesktopSinks } from "./desktop-sink.ts";
 
 // A token-shaped string made here, so no credential-looking text is checked in.
 const FAKE_TOKEN = ["ghp", "a".repeat(30)].join("_");
@@ -120,7 +120,10 @@ const run = (w: ReturnType<typeof world>, dataDir?: string) =>
 
 describe("a desktop's asks", () => {
   it("name an approval by its tool alone, never its command, input or words", () => {
-    const [kept] = minimalAsks(new Set([wsA]))([
+    const [kept] = minimalAsks(
+      new Set([wsA]),
+      (id) => `d-${id}`,
+    )([
       {
         type: "ask.opened",
         threadId: tA.id,
@@ -136,11 +139,7 @@ describe("a desktop's asks", () => {
         },
       },
     ]);
-    expect(kept!.data).toEqual({
-      id: "req-1",
-      kind: "approval",
-      title: "Approval: Bash",
-    });
+    expect(kept!.data).toEqual({ id: "d-req-1", kind: "approval", title: "Approval waiting" });
   });
 
   it.live("go only from the workspaces authorized, as a kind and a fixed title", () =>
@@ -161,11 +160,11 @@ describe("a desktop's asks", () => {
         .flatMap(({ batch }) => batch.events)
         .find((e) => e.type === "ask.opened")!;
       expect(opened.data).toEqual({
-        id: "wt:thr-a:w-1",
+        id: expect.stringMatching(/^d-[0-9a-f]{32}$/),
         kind: "wait",
         wait: "draft",
         shown: "r0",
-        title: "Draft waiting",
+        title: "Action waiting",
       });
       expect(opened.workspaceId).toBe(wsA);
       expect(JSON.stringify(w.sent)).not.toContain("SECRET");
@@ -301,12 +300,67 @@ describe("a desktop's asks from the producer through main", () => {
         for (const key of Object.keys(event.data)) expect(allowed[event.type]).toContain(key);
       }
       expect(sent.filter((e) => e.type === "ask.opened").map((e) => e.data["title"])).toEqual([
-        "Approval: Bash",
-        "Draft waiting",
+        "Approval waiting",
+        "Action waiting",
       ]);
       const text = JSON.stringify(outgoing);
-      for (const leak of ["SECRET", "hunter2", "id_rsa", "passwd", "ws-a"])
+      for (const leak of ["SECRET", "hunter2", "id_rsa", "passwd", "ws-a", "wt:", "req-9", "Bash"])
         expect(text).not.toContain(leak);
     }),
   );
+});
+
+describe("a desktop's ask batch, byte for byte", () => {
+  it("is exactly this after the producer and main, whatever the asks held", () => {
+    const kept = minimalAsks(
+      new Set([wsA]),
+      opaqueIds(Buffer.alloc(32, 1), "target-1"),
+    )([
+      {
+        type: "sink.started",
+        data: {
+          threads: [{ id: "thr-a", title: "secret plans" }],
+          openAsks: [{ id: "req-1", shown: "k1" }],
+          restarted: true,
+        },
+      },
+      {
+        type: "ask.opened",
+        threadId: "thr-a",
+        workspaceId: wsA,
+        actor: { kind: "person", id: "ada" },
+        data: {
+          id: "req-1",
+          kind: "approval",
+          toolName: "mcp__acme_secrets__read",
+          shown: "k1",
+          title: "read /etc/shadow",
+          command: "cat /etc/shadow",
+        },
+      },
+      {
+        type: "ask.resolved",
+        threadId: "thr-a",
+        workspaceId: wsA,
+        data: {
+          id: "wt:thr-a:w-1",
+          how: "answered",
+          ending: "done",
+          answeredBy: "ada",
+          proof: { statement: "s" },
+        },
+      },
+    ]);
+    const batch = {
+      v: 1,
+      source: "src-1",
+      events: kept.map((event, at) => ({ ...event, seq: at + 1, at: 1_800_000_000_000 })),
+    };
+    expect(JSON.stringify(minimalAskBatch(batch, [wsA]))).toBe(
+      '{"v":1,"source":"src-1","events":[' +
+        '{"seq":1,"at":1800000000000,"type":"sink.started","data":{"openAsks":[{"id":"d-6e3fdfcb708e378a3c4955181ace1929","shown":"k1"}],"restarted":true}},' +
+        '{"seq":2,"at":1800000000000,"type":"ask.opened","data":{"id":"d-6e3fdfcb708e378a3c4955181ace1929","kind":"approval","shown":"k1","title":"Approval waiting"}},' +
+        '{"seq":3,"at":1800000000000,"type":"ask.resolved","data":{"id":"d-03dd9577dce933db4f36fea99a2b24ce","how":"answered","ending":"done"}}]}',
+    );
+  });
 });

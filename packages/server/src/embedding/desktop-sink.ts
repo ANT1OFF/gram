@@ -11,8 +11,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
-import { createHash } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import { EventHub, type OwnEvent } from "../events/event-hub.ts";
@@ -37,7 +37,7 @@ import { storeSinkReaders } from "./sink-readers.ts";
  * feature cards, messages) are dropped before anything is kept, so they never leave this computer.
  */
 export const minimalAsks =
-  (local: ReadonlySet<string>) =>
+  (local: ReadonlySet<string>, opaque: (id: string) => string) =>
   (events: ReadonlyArray<SinkRecord>): ReadonlyArray<SinkRecord> =>
     events.flatMap((event): ReadonlyArray<SinkRecord> => {
       const { data } = event;
@@ -46,7 +46,21 @@ export const minimalAsks =
           {
             type: "sink.started",
             data: {
-              openAsks: Array.isArray(data["openAsks"]) ? data["openAsks"] : [],
+              openAsks: (Array.isArray(data["openAsks"]) ? data["openAsks"] : []).flatMap(
+                (each: unknown) => {
+                  const id =
+                    typeof each === "object" && each !== null
+                      ? (each as { id?: unknown }).id
+                      : each;
+                  const shown =
+                    typeof each === "object" && each !== null
+                      ? (each as { shown?: unknown }).shown
+                      : undefined;
+                  return typeof id === "string"
+                    ? [{ id: opaque(id), ...(typeof shown === "string" ? { shown } : {}) }]
+                    : [];
+                },
+              ),
               ...(data["restarted"] === true ? { restarted: true } : {}),
             },
           },
@@ -62,7 +76,7 @@ export const minimalAsks =
             type: "ask.resolved",
             ...where,
             data: {
-              id: data["id"],
+              id: opaque(String(data["id"])),
               how: data["how"],
               ...(typeof data["ending"] === "string" ? { ending: data["ending"] } : {}),
             },
@@ -74,7 +88,7 @@ export const minimalAsks =
           type: "ask.opened",
           ...where,
           data: {
-            id: data["id"],
+            id: opaque(String(data["id"])),
             kind: data["kind"],
             ...(data["kind"] === "wait" ? { wait: data["wait"] } : {}),
             ...(typeof data["shown"] === "string" ? { shown: data["shown"] } : {}),
@@ -129,7 +143,31 @@ export const desktopTargetKey = (target: AsksTarget): string =>
 export const desktopSinkFile = (dataDir: string, key: string): string =>
   join(dataDir, `desktop-asks-${key}.db`);
 
+/**
+ * How a target's ask ids leave this computer: `d-` and an HMAC of the local id under this
+ * computer's key and the target, so the server sees a stable token for each ask and never an id
+ * Gram or an agent chose. Nothing comes back by it: a desktop's asks are answered here.
+ */
+export const opaqueIds =
+  (key: Buffer, target: string) =>
+  (id: string): string =>
+    `d-${createHmac("sha256", key).update(target).update("\0").update(id).digest("hex").slice(0, 32)}`;
+
+const idKeyAt = (dataDir: string | undefined): Buffer => {
+  if (dataDir === undefined) return randomBytes(32);
+  const file = join(dataDir, "desktop-asks.key");
+  try {
+    const held = readFileSync(file);
+    if (held.length === 32) return held;
+  } catch {}
+  const made = randomBytes(32);
+  writeFileSync(file, made, { mode: 0o600 });
+  return made;
+};
+
 export interface DesktopSinksOptions {
+  /** The key ask ids are made opaque with (`opaqueIds`); absent, this computer's own. */
+  readonly idKey?: Buffer;
   /** Where outboxes are kept, or none in memory. */
   readonly dataDir?: string;
   readonly events: () => Stream.Stream<ServerEvent | OwnEvent>;
@@ -154,6 +192,7 @@ export const runDesktopSinks = (
 ): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
     const running = new Map<string, { readonly scope: Scope.Closeable; readonly file: string }>();
+    const idKey = options.idKey ?? idKeyAt(options.dataDir);
     const stop = (key: string) =>
       Effect.gen(function* () {
         const held = running.get(key);
@@ -191,7 +230,7 @@ export const runDesktopSinks = (
               if (!sent.ok) return yield* Effect.fail({ message: sent.why });
               return { ack: sent.ack };
             }),
-          keep: minimalAsks(local),
+          keep: minimalAsks(local, opaqueIds(idKey, key)),
           file,
           on: Effect.succeed(true),
           threads: scoped.listThreads,
