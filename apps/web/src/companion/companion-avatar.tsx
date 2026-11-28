@@ -142,6 +142,7 @@ function ThreadPresence({
   const attachments = useAttachments({ threadId });
   return (
     <Presence
+      threadId={threadId}
       onFiles={(files) => attachments.add(files)}
       state={tool !== undefined && state === "idle" ? "working" : state}
       asks={asks}
@@ -182,6 +183,7 @@ const besideStyle = ({ vertical, horizontal }: Placement): string =>
   );
 
 function Presence({
+  threadId,
   state,
   asks,
   needs,
@@ -194,6 +196,7 @@ function Presence({
   windowed,
   onFiles,
 }: {
+  threadId?: ThreadId;
   onFiles?: (files: FileList) => boolean;
   state: AvatarState;
   asks: boolean;
@@ -468,7 +471,7 @@ function Presence({
           {open ? (
             panel
           ) : customizing ? (
-            <Customize windowed={windowed} />
+            <Customize windowed={windowed} threadId={threadId} />
           ) : (
             drop.shown !== undefined && (
               <button

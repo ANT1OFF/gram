@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { imageDataUrl, useCheckoutImage } from "@/panels/files/image-preview";
 
 import { PictureImage } from "./companion-cards";
-import { lastExchange, type CompanionTask } from "./companion-model";
+import { lastExchange, textOf, type CompanionTask } from "./companion-model";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { useCompanion, type CompanionSheet } from "./companion-store";
 
@@ -79,6 +79,8 @@ export function Sheet({
           <div data-testid="companion-picture" className="p-4">
             <PictureImage threadId={sheet.threadId} picture={sheet.picture} alt={sheet.title} />
           </div>
+        ) : sheet.kind === "reply" ? (
+          <ReplySheet threadId={sheet.threadId} messageId={sheet.messageId} />
         ) : sheet.kind === "task" ? (
           <TaskSheet
             threadId={sheet.threadId}
@@ -117,6 +119,25 @@ function DocReader({ sheet }: { sheet: Extract<CompanionSheet, { kind: "doc" }> 
         {doc.data.authorTitle} · revision {doc.data.revision} · {formatStamp(doc.data.updatedAt)}
       </p>
       <Markdown mode="static">{doc.data.content}</Markdown>
+    </article>
+  );
+}
+
+function ReplySheet({ threadId, messageId }: { threadId: ThreadId; messageId: string }) {
+  const text = useThreadFeed(threadId, (s) => {
+    const message = s.messages.find((each) => each.id === messageId);
+    return message === undefined ? undefined : textOf(message);
+  });
+  return (
+    <article
+      data-testid="companion-reply-sheet"
+      className="companion-reader mx-auto max-w-[62ch] px-6 py-5"
+    >
+      {text === undefined ? (
+        <p className="text-meta text-muted-foreground">This reply is no longer in the chat.</p>
+      ) : (
+        <Markdown mode="static">{text}</Markdown>
+      )}
     </article>
   );
 }

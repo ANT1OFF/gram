@@ -337,7 +337,8 @@ function Exchange({
     const element = scroller.current;
     if (element === null) return undefined;
     const toEnd = () => {
-      if (pinned.current || settling.current) element.scrollTop = element.scrollHeight;
+      if (!pinned.current && !settling.current) return;
+      element.scrollTop = newestReplyTop(element) ?? element.scrollHeight;
     };
     const settled = () => {
       settling.current = false;
@@ -358,7 +359,10 @@ function Exchange({
       for (const child of element.children) observer.observe(child);
       toEnd();
     };
-    const added = new MutationObserver(watchAll);
+    const added = new MutationObserver(() => {
+      pinned.current = true;
+      watchAll();
+    });
     added.observe(element, { childList: true });
     element.addEventListener("scroll", onScroll, { passive: true });
     element.addEventListener("transitionend", settled);
@@ -394,8 +398,26 @@ function Exchange({
               key={message.id}
               className="flex shrink-0 flex-col gap-1.5"
               data-testid={message === lastReply ? "companion-reply" : undefined}
+              data-reply
             >
               {textOf(message) !== "" && <Markdown mode="static">{textOf(message)}</Markdown>}
+              {message === lastReply && textOf(message).length > LONG_REPLY && (
+                <button
+                  type="button"
+                  data-testid="companion-read-reply"
+                  onClick={() =>
+                    useCompanion.getState().showSheet({
+                      kind: "reply",
+                      threadId,
+                      messageId: message.id,
+                      title: firstLine(textOf(message)),
+                    })
+                  }
+                  className="cursor-pointer self-start rounded-md text-meta text-link outline-none hover:underline focus-visible:focus-ring"
+                >
+                  Read in full
+                </button>
+              )}
               {sharedIn(message).map((shared, index) => (
                 <SharedCard key={index} threadId={threadId} shared={shared} onOpen={onOpen} />
               ))}
@@ -406,6 +428,22 @@ function Exchange({
     </>
   );
 }
+
+const LONG_REPLY = 700;
+
+const firstLine = (text: string): string => {
+  const line = text.split("\n").find((each) => each.trim() !== "") ?? "Reply";
+  return excerpt(line.replace(/[*_`#>]/gu, "").trim(), 60);
+};
+
+const newestReplyTop = (scroller: HTMLElement): number | undefined => {
+  const last = scroller.lastElementChild;
+  if (!(last instanceof HTMLElement) || last.dataset["reply"] === undefined) return undefined;
+  if (last.offsetHeight <= scroller.clientHeight) return undefined;
+  return (
+    scroller.scrollTop + last.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4
+  );
+};
 
 function OwnMessage({ message }: { message: GramUIMessage }) {
   const [whole, setWhole] = useState(false);

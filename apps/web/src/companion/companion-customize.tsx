@@ -1,8 +1,21 @@
+import type { ThreadId } from "@gram/contracts";
+import { useState } from "react";
+
+import { useApi } from "@/api/context";
 import { useSubscription } from "@/lib/effects";
 import { Button } from "@/components/ui/button";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
+
+const RECONNECT_WORDS = {
+  idle: "Connected tools gone quiet?",
+  busy: "Reconnecting…",
+  now: "Reconnected",
+  afterTurn: "Reconnects after this turn",
+  none: "No session to reconnect yet",
+  failed: "Couldn't reconnect",
+} as const;
 
 /** The glass's opacity when the person hasn't picked one: stronger in its own window, over the desktop. */
 export const defaultBackdrop = (windowed: boolean): number =>
@@ -16,7 +29,16 @@ export const backdropStyle = (backdrop: number | undefined): string | undefined 
  * The small popover a right-click on the icon opens: how see-through the glass is, applied as it
  * is dragged and kept, the skin, and putting sized surfaces back to fitting their content.
  */
-export function Customize({ windowed }: { windowed: boolean }) {
+export function Customize({
+  windowed,
+  threadId,
+}: {
+  windowed: boolean;
+  /** The thread it talks to, whose session "Reconnect tools" opens again. */
+  threadId?: ThreadId | undefined;
+}) {
+  const api = useApi();
+  const [reconnect, setReconnect] = useState<keyof typeof RECONNECT_WORDS>("idle");
   const backdrop = useCompanion((s) => s.backdrop);
   const setBackdrop = useCompanion((s) => s.setBackdrop);
   const sized = useCompanion((s) => Object.keys(s.sizes).length > 0);
@@ -70,6 +92,33 @@ export function Customize({ windowed }: { windowed: boolean }) {
           </button>
         </div>
       </div>
+      {threadId !== undefined && (
+        <div className="flex items-center justify-between gap-2 text-meta">
+          <span className="min-w-0 text-muted-foreground">{RECONNECT_WORDS[reconnect]}</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="companion-reconnect"
+            disabled={reconnect === "busy"}
+            onClick={() => {
+              setReconnect("busy");
+              void api.restartSession(threadId, "afterTurn").then(
+                (result) =>
+                  setReconnect(
+                    result === "afterTurn" ? "afterTurn" : result === "noSession" ? "none" : "now",
+                  ),
+                (error: unknown) => {
+                  console.error("companion: reconnect", error);
+                  setReconnect("failed");
+                },
+              );
+            }}
+          >
+            Reconnect tools
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap justify-end gap-1">
         <Button
           type="button"

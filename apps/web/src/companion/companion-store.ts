@@ -16,6 +16,12 @@ export type CompanionSheet =
   | { readonly kind: "decide"; readonly start?: string }
   | { readonly kind: "task"; readonly threadId: ThreadId; readonly title: string }
   | {
+      readonly kind: "reply";
+      readonly threadId: ThreadId;
+      readonly messageId: string;
+      readonly title: string;
+    }
+  | {
       readonly kind: "picture";
       readonly threadId: ThreadId;
       readonly title: string;

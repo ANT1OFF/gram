@@ -370,6 +370,8 @@ test("a right-click on the icon opens Customize; the background opacity applies 
   await expect(page.getByTestId("companion-bubble")).toBeVisible();
 
   await avatar.click({ button: "right" });
+  await page.getByTestId("companion-reconnect").click();
+  await expect(customize.getByText(/^Reconnect(ed|s after this turn)$/)).toBeVisible();
   await page.getByTestId("companion-reset-backdrop").click();
   await expect(customize.getByText("58%")).toBeVisible();
   await expect.poll(backdrop).toBe("");
