@@ -193,7 +193,7 @@ export const verifyReportLine = (verify: WorkerReportVerify): string => {
     ...(verify.passed.length === 0 ? [] : [`passed ${driverNames(verify.passed)}`]),
     ...(verify.missing.length === 0
       ? []
-      : [`no pass yet on required ${driverNames(verify.missing)}`]),
+      : [`no pass recorded at report time for required ${driverNames(verify.missing)}`]),
   ];
   return `verify (recorded by Gram on ${verify.head.slice(0, 7)}, not the worker's word): ${parts.join("; ")}`;
 };

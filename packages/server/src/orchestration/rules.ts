@@ -2042,18 +2042,20 @@ export const restartNote = (costs: ReadonlyArray<RestartCost>): string | undefin
   const stopped = costs.filter((cost) => cost.lost.length > 0);
   if (cut.length === 0 && stopped.length === 0) return undefined;
   const parts: Array<string> = [];
-  if (cut.length > 0) {
-    const listed = cut.map(
-      (cost) =>
-        `${who(cost)} (${cost.continued ? "asked to continue where it left off" : "idle until messaged"})`,
-    );
+  const resumed = cut.filter((cost) => cost.continued);
+  const idle = cut.filter((cost) => !cost.continued);
+  if (resumed.length > 0) {
+    parts.push(`Gram resumed ${resumed.map(who).join(", ")}. Let them continue.`);
+  }
+  if (idle.length > 0) {
+    const listed = idle.map((cost) => `${who(cost)} (idle until messaged)`);
     parts.push(
-      `A restart cut ${cut.length === 1 ? "this worker" : `these ${cut.length} workers`} off mid-turn, so ${cut.length === 1 ? "it isn't" : "none is"} working now whatever the ledger says: ${listed.join(", ")}. Before you set one going again, have it check its worktree, git history and GitHub so no push, pull request or comment goes out twice.`,
+      `A restart cut off ${listed.join(", ")}. Before restarting, have them check the worktree, git history and GitHub for actions already taken.`,
     );
   }
   if (stopped.length > 0) {
     parts.push(
-      `${cut.length > 0 ? "It also stopped" : "A restart stopped"} background work, as the agents described it: ${stopped.map((cost) => `${who(cost)}: ${workList(cost.lost)}`).join("; ")}. Message a worker that was waiting on it.`,
+      `The restart stopped background work, as the agents described it: ${stopped.map((cost) => `${who(cost)}: ${workList(cost.lost)}`).join("; ")}. Message a worker that was waiting on it.`,
     );
   }
   return parts.join(" ");

@@ -7,6 +7,9 @@ import {
   effectiveCheckout,
   isLocalHost,
   parseVerifyRecipe,
+  prChecksStamp,
+  repoFromPrUrl,
+  type PrCheckRun,
   driversCovering,
   hostOf,
   visibleText,
@@ -20,7 +23,7 @@ import {
   type VerifyState,
   type WorkerReportVerify,
 } from "@gram/contracts";
-import { git, localBaseRef, Proc } from "@gram/git";
+import { git, localBaseRef, Pr, Proc } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,6 +34,7 @@ import * as Schema from "effect/Schema";
 import { defineAppTool, OWN_PR_AUDIENCE, type AppToolDefinition } from "../app-tools/definition.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { GitStatePublisher, type GitStatePublisherShape } from "../git/publisher.ts";
+import { forThread } from "../embedding/gh-thread.ts";
 import { checkSiteOf } from "../git/check-site.ts";
 import {
   LOCAL_CHECK_ISOLATION,
@@ -105,6 +109,7 @@ interface VerifyDeps {
   readonly store: Pick<ThreadStoreShape, "getThread" | "listProjects">;
   readonly runtimes: Pick<ThreadRuntimesShape, "requestApproval" | "sendNotice">;
   readonly publisher: Pick<GitStatePublisherShape, "refresh" | "stateFor">;
+  readonly prChecks?: Pr["Service"]["checks"] | undefined;
   readonly checks: Pick<LocalChecksShape, "ensure" | "lookup"> | undefined;
   readonly hosts: Pick<RemoteHostsShape, "connection"> | undefined;
   readonly proc: Effect.Effect<Option.Option<Proc["Service"]>>;
@@ -193,7 +198,7 @@ const commitOf = (deps: VerifyDeps, thread: Thread) =>
         if (names !== undefined) paths = names.split("\0").filter((name) => name !== "");
       }
     }
-    return { head: state.head, uncommitted: state.changedFiles, paths };
+    return { head: state.head, uncommitted: state.changedFiles, paths, pr: state.pr };
   });
 
 const statusOf = (check: LocalCheck | undefined) =>
@@ -238,6 +243,17 @@ const driversOnHead = (deps: VerifyDeps, thread: Thread, drivers: readonly Verif
     };
   });
 
+/** A skipped Actions job can satisfy the recipe when its workflow finished cleanly. */
+const ciSatisfies = (check: PrCheckRun, runs: ReadonlyArray<PrCheckRun>): boolean => {
+  if (check.status === "passing") return true;
+  if (check.conclusion !== "SKIPPED" || check.runId === undefined) return false;
+  const workflow = runs.filter((run) => run.runId === check.runId);
+  return (
+    workflow.some((run) => run.status === "passing") &&
+    workflow.every((run) => run.status === "passing" || run.conclusion === "SKIPPED")
+  );
+};
+
 /**
  * The required drivers that cover a thread's change and how they ran on its head, as Gram
  * recorded them; `undefined` when the repository requires none of them, or none can be read.
@@ -260,6 +276,23 @@ export const requiredOnHead = (
     if (wanted.length === 0) return undefined;
     const checkout = effectiveCheckout(thread);
     const site = checkSiteOf(checkout, checkout.path);
+    const badge = commit.pr;
+    const repo = badge === undefined ? undefined : repoFromPrUrl(badge.url);
+    const ci =
+      deps.prChecks !== undefined &&
+      badge !== undefined &&
+      badge.headRefOid === commit.head &&
+      repo !== undefined
+        ? yield* deps
+            .prChecks(checkout.path, badge.number, repo, {
+              stamp: prChecksStamp(badge),
+              expectedHead: commit.head,
+            })
+            .pipe(
+              forThread(thread.id),
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
     const passed: string[] = [];
     const missing: string[] = [];
     for (const driver of wanted) {
@@ -270,8 +303,14 @@ export const requiredOnHead = (
         thread.projectId,
         driverRun(driver, thread.projectId),
       );
-      (check?.status === "passed" ? passed : missing).push(driver.name);
+      const job = ci?.find((run) => run.name === driver.name);
+      if (check?.status === "passed" || job?.status === "passing") {
+        passed.push(driver.name);
+      } else if (ci === undefined || job === undefined || !ciSatisfies(job, ci)) {
+        missing.push(driver.name);
+      }
     }
+    if (passed.length === 0 && missing.length === 0) return undefined;
     return { head: commit.head, passed, missing };
   }).pipe(Effect.orElseSucceed(() => undefined));
 
@@ -363,6 +402,7 @@ const verifyDeps = Effect.gen(function* () {
     store: yield* ThreadStore,
     runtimes: yield* ThreadRuntimes,
     publisher: yield* GitStatePublisher,
+    prChecks: Option.getOrUndefined(yield* Effect.serviceOption(Pr))?.checks,
     checks,
     hosts,
     proc: Effect.succeed(proc),

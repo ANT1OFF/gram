@@ -361,6 +361,8 @@ export const waitNoteText = (
   const byOrchestrator = resolved.filter((item) => item.resolverThread !== undefined);
   const byUser = resolved.filter((item) => item.resolverThread === undefined);
   const done = byUser.filter((item) => waitEndingOf(item) === "done");
+  const inferred = done.filter((item) => item.resolvedBy === "helper");
+  const marked = done.filter((item) => item.resolvedBy !== "helper");
   const dismissed = byUser.filter((item) => waitEndingOf(item) === "dismissed");
   const deleted = byOrchestrator.filter((item) => item.deletedAt !== undefined);
   const withdrawn = byOrchestrator.filter(
@@ -377,7 +379,10 @@ export const waitNoteText = (
   );
   const still = open.filter((item) => !fresh.has(item.id));
   const sentences = [
-    done.length === 0 ? undefined : `The user marked done: ${named(done)}.`,
+    marked.length === 0 ? undefined : `The user marked done: ${named(marked)}.`,
+    inferred.length === 0
+      ? undefined
+      : `Gram took the user’s message as marking done: ${named(inferred)}.`,
     dismissed.length === 0
       ? undefined
       : `The user dismissed, without doing it, as no longer needed: ${namedWhy(dismissed)}.`,

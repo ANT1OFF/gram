@@ -2559,10 +2559,9 @@ describe("restart notes", () => {
         ],
       }),
     ])!;
-    expect(note).toContain("these 13 workers off mid-turn, so none is working now");
     for (const each of many)
       expect(note).toContain(`[thread ${each.threadId}] (idle until messaged)`);
-    expect(note).toContain("“Mail” [thread t-Mail] (asked to continue where it left off)");
+    expect(note).not.toContain("“Mail” [thread t-Mail] (idle until messaged)");
     expect(note).toContain(
       "shell `pnpm check`; Explore subagent “Find callers”; other “task 0”; other “task 1”; other “task 2”; and 2 more.",
     );

@@ -1743,10 +1743,10 @@ default-branch ref for a run that needed no card, and Gram's log names each run 
 
 A worker whose repository has a recipe is told about it in its role prompt; one without a recipe
 hears nothing of drivers. When such a worker reports `done`, Gram looks up the required drivers
-that cover its change on its head and adds what it recorded to the report: which passed and which
-have no pass yet. The orchestrator sees that with the report, marked as Gram's record rather than
-the worker's, and the worker is told which are missing. A worker can't set it, and nothing is
-refused for a missing pass.
+that cover its change. The report counts Gram's local passes and matching passing PR jobs on that
+head. It also accepts a matching Actions job skipped in a clean run. It names any required drivers
+for which Gram found no pass when the worker reported. Workers can't set this record, and a missing
+pass doesn't block the report.
 
 A worker in a repository with a recipe has a **Proof** tool in its pane, beside PR. It shows what
 Gram recorded of each driver on the worker's committed head, never what the worker wrote: passed,

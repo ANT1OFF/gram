@@ -1132,6 +1132,8 @@ export interface PrChecksOptions {
    * read before they failed finds nothing to rerun.
    */
   readonly fresh?: boolean | undefined;
+  /** Refuse a check result for any other commit. */
+  readonly expectedHead?: string | undefined;
 }
 
 export { prChecksStamp } from "@gram/contracts";
@@ -1139,7 +1141,7 @@ export { prChecksStamp } from "@gram/contracts";
 /** One PR's checks by name, and nothing else of it: two requests, so a point. */
 export const PR_CHECKS_QUERY =
   "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){" +
-  "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename " +
+  "commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{__typename " +
   `... on CheckRun{name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber:$p) ${CHECK_SUITE_GQL_FIELD}} ` +
   "... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$p)}}}}}}}}}}";
 
@@ -1202,11 +1204,12 @@ export const PrLive = Layer.effect(
       readonly repo: string;
       readonly number: number;
       readonly stamp?: string | undefined;
+      readonly expectedHead?: string | undefined;
     }
 
     const seen = new Map<string, SeenChecks>();
 
-    const fetchPrChecks = ({ workTree, repo, number, stamp }: PrChecksInput) =>
+    const fetchPrChecks = ({ workTree, repo, number, stamp, expectedHead }: PrChecksInput) =>
       provide(
         Effect.gen(function* () {
           const slash = repo.indexOf("/");
@@ -1226,6 +1229,21 @@ export const PrLive = Layer.effect(
             body = JSON.parse(out.stdout.trim());
           } catch {
             body = undefined;
+          }
+          if (
+            expectedHead !== undefined &&
+            at(body, [
+              "data",
+              "repository",
+              "pullRequest",
+              "commits",
+              "nodes",
+              0,
+              "commit",
+              "oid",
+            ]) !== expectedHead
+          ) {
+            return yield* new PrLookupError({ message: "The pull request's head moved." });
           }
           const checks = parsePrChecks(body);
           if (checks !== undefined) {
@@ -1247,7 +1265,9 @@ export const PrLive = Layer.effect(
       key: ({ repo, number }) => checksKey(repo, number),
       ttlMs,
       fetch: fetchPrChecks,
-      reusable: (input, cached) => input.stamp === undefined || input.stamp === cached.stamp,
+      reusable: (input, cached) =>
+        (input.stamp === undefined || input.stamp === cached.stamp) &&
+        (input.expectedHead === undefined || input.expectedHead === cached.expectedHead),
     });
 
     for (const cache of [branchBadges, boundBadges, prChecks, memo]) {
@@ -1406,7 +1426,13 @@ export const PrLive = Layer.effect(
         if (repo === undefined || !OWNER_REPO.test(repo)) {
           return yield* new PrLookupError({ message: "no GitHub repo for this checkout" });
         }
-        const input = { workTree, repo, number, stamp: options?.stamp };
+        const input = {
+          workTree,
+          repo,
+          number,
+          stamp: options?.stamp,
+          expectedHead: options?.expectedHead,
+        };
         return yield* options?.fresh === true ? fetchPrChecks(input) : prChecks.get(input);
       });
 

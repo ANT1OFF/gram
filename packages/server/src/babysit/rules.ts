@@ -321,13 +321,13 @@ export const buildReport = (
 };
 
 /** The message that starts the loop once the user turns babysitting on. */
-export const kickoffText = (number: number, rounds: number): string =>
+export const kickoffText = (number: number, rounds: number, worker: boolean): string =>
   [
     `Babysit mode is on for #${number}. After each bot round or CI settle, Gram sends one review update into this thread, mid-turn when it can.`,
     "For each update: fix the findings that hold up, in one push per round, then answer each thread with pr_reply_to_thread: " +
       '"Fixed in <sha>: …" once the fix is pushed (that resolves the thread), or the concrete reason when you decline.',
     "When a finding needs the user's judgement (a product or design decision, a trade-off, work beyond this PR, or a disagreement with the bot that matters), don't guess and don't decline on their behalf: " +
-      "leave that thread unanswered, finish the rest, and end your turn by asking the user, naming the thread and the options you see.",
+      `leave that thread unanswered, finish the rest, and ${worker ? "use ask_question" : "ask the user"} with the thread and options.`,
     "Gram reruns a failing check once as a possible flake and requests a re-review when the bot stays quiet. Never merge, enable auto-merge, approve, or force-push.",
     "A bot review already on the PR comes as round 0: work through it the same way, but it doesn't count toward the round limit.",
     `It stops and hands the PR back after ${rounds} new bot rounds, two declined rounds on one thread, the same check failing twice, or when the PR closes.`,

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
-import type { ApprovalRequest, GitState, Project, Thread } from "@gram/contracts";
+import type { ApprovalRequest, GitState, PrStatus, Project, Thread } from "@gram/contracts";
 import { Proc, ProcLive, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -56,6 +56,10 @@ const harness = (
   /** Git for reading the project's default branch; without it nothing is declared there. */
   proc?: ProcShape,
   added = true,
+  ci?: {
+    badge: Pick<PrStatus, "headRefOid" | "url" | "number" | "checks">;
+    checks: NonNullable<Parameters<typeof verifyTools>[0]["prChecks"]>;
+  },
 ) => {
   const cards: Omit<ApprovalRequest, "kind" | "id">[] = [];
   const runs: LocalCheckRun[] = [];
@@ -83,8 +87,14 @@ const harness = (
     publisher: {
       refresh: () => Effect.void,
       stateFor: () =>
-        Effect.succeed({ repo: true, head: HEAD, changedFiles: 0 } as unknown as GitState),
+        Effect.succeed({
+          repo: true,
+          head: HEAD,
+          changedFiles: 0,
+          pr: ci?.badge,
+        } as unknown as GitState),
     },
+    prChecks: ci?.checks,
     checks: {
       lookup: (
         _site: unknown,
@@ -290,6 +300,72 @@ describe("verify", () => {
 });
 
 describe("required drivers on a worker's head", () => {
+  it.effect("credits passing CI jobs and a skipped job in a clean run on the report head", () =>
+    Effect.gen(function* () {
+      const root = repoWith(
+        ["static", "unit", "native"].map((name) => ({
+          name,
+          run: name,
+          required: true,
+        })),
+      );
+      const badge = {
+        headRefOid: HEAD,
+        url: "https://github.com/example/app/pull/12",
+        number: 12,
+        checks: "passing",
+      } as const;
+      const check = (name: string, conclusion: "SUCCESS" | "SKIPPED" | "FAILURE") => ({
+        name,
+        conclusion,
+        status:
+          conclusion === "SUCCESS"
+            ? ("passing" as const)
+            : conclusion === "SKIPPED"
+              ? ("neutral" as const)
+              : ("failing" as const),
+        link: "",
+        runId: "7",
+      });
+      const checks = (
+        _cwd: string,
+        number: number,
+        repo?: string,
+        options?: { expectedHead?: string | undefined },
+      ) => {
+        expect([repo, number, options?.expectedHead]).toEqual(["example/app", 12, HEAD]);
+        return Effect.succeed([
+          check("static", "SUCCESS"),
+          check("unit", "SUCCESS"),
+          check("native", "SKIPPED"),
+        ]);
+      };
+      const required = (ci: NonNullable<Parameters<typeof harness>[7]>) =>
+        harness(root, [], "trusted", new Set(), {}, undefined, true, ci).required();
+      expect(yield* required({ badge, checks })).toEqual({
+        head: HEAD,
+        passed: ["static", "unit"],
+        missing: [],
+      });
+      expect(
+        yield* required({
+          badge,
+          checks: () =>
+            Effect.succeed([
+              check("static", "SUCCESS"),
+              check("unit", "FAILURE"),
+              check("native", "SKIPPED"),
+            ]),
+        }),
+      ).toEqual({ head: HEAD, passed: ["static"], missing: ["unit", "native"] });
+      expect(yield* required({ badge: { ...badge, headRefOid: "b".repeat(40) }, checks })).toEqual({
+        head: HEAD,
+        passed: [],
+        missing: ["static", "unit", "native"],
+      });
+    }),
+  );
+
   it.effect("names those without a pass, and nothing when the recipe requires none", () =>
     Effect.gen(function* () {
       const root = repoWith([
