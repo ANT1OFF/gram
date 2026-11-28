@@ -572,7 +572,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* waitSent(thread.id, sentBefore + 2);
           const digest = session.sent[sentBefore + 1]!.text;
           expect(digest).toContain("- The user renamed feature board to board-v2.");
-          expect(digest).toContain("board-v2 [group release]");
+          // Unmoved since the last digest, its row folds into the line that names it.
+          expect(digest).toMatch(/board-v2 (\[group release\] )?\(working/);
           expect(digest).not.toContain("no longer your worker");
           // The old name is free again.
           yield* completeTurn(session);

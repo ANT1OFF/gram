@@ -14,13 +14,13 @@ describe("an interrupting steer's note", () => {
         mode: "interrupt",
       },
     });
-    expect(text).toContain('The orchestrator "Orchestrator · Repo" sent this');
-    expect(text).not.toContain("The user sent");
+    expect(text).toContain('Sent by the orchestrator "Orchestrator · Repo"');
+    expect(text).not.toContain("by the user");
   });
 
   it("never reads as a refusal of the call it cut off", () => {
     const { text } = withInterruptNote({ text: "one more thing" });
-    expect(text).toMatch(/^one more thing\n\n\(The user sent this/);
+    expect(text).toMatch(/^one more thing\n\n\(Sent by the user to interrupt you/);
     expect(text).toContain("nothing was refused");
   });
 });

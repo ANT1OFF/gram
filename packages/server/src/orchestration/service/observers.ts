@@ -656,7 +656,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
         const repo =
           key === thread.id || badge === undefined ? undefined : repoFromPrUrl(badge.url);
         const news = key === branchKey ? seenBefore : key !== thread.id;
-        if (prMarks.has(key) || news) {
+        if (prMarks.has(key) || (news && mark?.state !== "merged" && mark?.state !== "closed")) {
           yield* wakeFor(
             workspaceId,
             {

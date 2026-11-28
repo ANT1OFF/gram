@@ -311,9 +311,10 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
         expect(yield* pauseCards(thread.id)).toEqual([]);
         const ledger = yield* orchestration.ledger(workspaceId);
         expect(ledger.budget.pauseAtPct).toBeUndefined();
+        // A boot gives every limit; a later digest only one at the pause share or held.
         const text = serializeDigest({
           kind: "orchestration",
-          variant: "digest",
+          variant: "boot",
           generation: 1,
           workspaceId,
           workspaceName: "shop",

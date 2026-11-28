@@ -11,7 +11,7 @@ import {
  * How the CLI answers every tool call an interrupt cut off, which Gram can't replace: the note an
  * interrupting steer carries names who really sent it and says these words are wrong.
  */
-export const CLI_CUT_OFF_TEXT = "The user doesn't want to take this action right now. STOP…";
+export const CLI_CUT_OFF_TEXT = "The user doesn't want to take this action";
 
 /** An interrupting steer's input, with the note that corrects the CLI's answer to what it cut off. */
 export const withInterruptNote = (input: UserInput): UserInput => ({

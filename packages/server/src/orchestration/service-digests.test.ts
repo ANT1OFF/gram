@@ -193,8 +193,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         // 200 s after the first; the last reason's own window would run to 220 s.
         yield* waitSent(orchestrator, 2);
         const reasons = session.sent[1]!.text.split("\n")[1];
-        expect(reasons).toBe(
-          "Woken by: 'Mail trigger': pull request opened; pull request closed; pull request reopened",
+        expect(reasons).toMatch(
+          /^Woken by: 'Mail trigger': pull request #(\d+) opened; pull request #\1 closed; pull request #\1 reopened$/,
         );
       }),
     ),
@@ -266,6 +266,29 @@ describe.skipIf(!hasGit)("orchestration service", () => {
       ),
     );
   }
+
+  it.effect("sends no digest while a worker only re-arms its own wake", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const { session } = yield* openOrchestrator(world);
+        const a = yield* spawn(session, { feature: "proof", title: "Proof" });
+        yield* a.session.callTool("schedule_wake", { inMinutes: 1, note: "append a line" });
+        yield* completeTurn(a.session);
+        yield* TestClock.adjust("60 seconds");
+        yield* settle;
+        const sent = session.sent.length;
+        // Each wake starts a turn in which the worker appends its line and sets the next one.
+        for (const turn of [2, 3, 4]) {
+          yield* waitSent(a.thread.id, turn);
+          yield* a.session.callTool("schedule_wake", { inMinutes: 1, note: "append a line" });
+          yield* completeTurn(a.session);
+          yield* TestClock.adjust("60 seconds");
+          yield* settle;
+        }
+        expect(session.sent).toHaveLength(sent);
+      }),
+    ),
+  );
 
   it.effect("doesn't call a turn quiet when it reported, even once that digest is taken", () =>
     inServer((world) =>
@@ -382,9 +405,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         yield* a.session.callTool("report", { state: "done", summary: "Merged." });
         yield* TestClock.adjust("60 seconds");
         yield* waitSent(orchestrator, 3);
-        expect(session.sent[2]!.text).toContain(
-          "Housekeeping: 1 worker is merged, reported done and not archived",
-        );
+        expect(session.sent[2]!.text).toMatch(/Housekeeping: .*"Mail trigger"/);
         yield* completeTurn(session);
         expect((yield* outboxOf(workspaceId)).tidyNoted).toEqual([`archive:${a.thread.id}`]);
 
@@ -395,8 +416,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         expect(session.sent[3]!.text).toContain("'Billing' finished a turn");
         expect(session.sent[3]!.text).not.toContain("Housekeeping");
         // Nor does it list the merged worker again, which it has read and which hasn't moved.
-        expect(session.sent[3]!.text).toContain(
-          "Left out: 1 finished worker with nothing new since your last digest (mail-trigger).",
+        expect(session.sent[3]!.text).toMatch(
+          /Unchanged since your last digest .*finished: mail-trigger/,
         );
         expect(session.sent[3]!.text).not.toContain(`"Mail trigger" [thread ${a.thread.id}]`);
         expect(session.sent[3]!.notice).toMatchObject({ quiet: [a.thread.id] });

@@ -373,6 +373,7 @@ const resetsAt = Date.parse("2026-10-15T16:00:00Z");
 const withLimits = (limits: ReadonlyArray<object>, more: object = {}) =>
   serializeDigest({
     ...digest,
+    variant: "boot",
     features: [{ ...feature, workers: [bare] }],
     budget: decode(BudgetMeters)({ ...budget, costUsdToday: 123.45, ...more, limits }),
   });
@@ -693,13 +694,13 @@ describe("serializeDigest", () => {
     // Read since: the stage is named without its plan, and finished rows are counted, not shown.
     expect(lines[0]).toMatch(/^Group 0\.8\.0 \(working\) · stage "release" \(3 of 3\): /);
     expect(lines[0]).not.toContain("build → merge");
-    expect(lines[1]).toMatch(/0\.7\.0/);
-    expect(lines[2]).toMatch(/^Archived groups: 1; /);
-    expect(ledger).not.toContain("0.6.0");
+    // A group with nothing live, and the archived count, change nothing a follow-up digest asks.
+    expect(ledger).not.toMatch(/0\.[67]\.0|Archived groups/);
+    expect(serializeDigest({ ...quietDigest, variant: "boot" })).toMatch(/nothing live .*0\.7\.0/);
     expect(ledger).toContain("cart [group 0.8.0] (briefed):");
     expect(rowOf(ledger, "t3")).toBeUndefined();
     expect(rowOf(ledger, "t4")).toBeUndefined();
-    expect(lines.at(-1)).toMatch(/^Left out: 2 finished workers .*\(wishlist, search\)/);
+    expect(lines.at(-1)).toMatch(/^Unchanged since your last digest .*finished: wishlist, search/);
     // A stage set since the last digest is read whole, with who set it and its note.
     const unread = serializeDigest({ ...quietDigest, lastDigestAt: 4 });
     expect(unread).toContain("(3 of 3: build → merge → release), set by you, note: shipped");
@@ -713,8 +714,8 @@ describe("serializeDigest", () => {
     });
     expect(staged).toMatch(/wishlist \[group 0\.8\.0\] \(merged\) .*set by the user/);
     expect(rowOf(staged, "t3")).toBeDefined();
-    expect(staged).toMatch(/Left out: 1 finished worker .*\(search\)/);
-    const counted = { ...digest, groups: [], archivedGroupCount: 57 };
+    expect(staged).toMatch(/Unchanged since your last digest .*finished: search/);
+    const counted = { ...digest, variant: "boot" as const, groups: [], archivedGroupCount: 57 };
     expectRoundTrip(OrchestrationDigest, counted);
     expect(serializeDigest(counted)).toMatch(/Archived groups: 57; /);
   });
