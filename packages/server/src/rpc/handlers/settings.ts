@@ -54,7 +54,7 @@ export const settingsHandlers = Effect.gen(function* () {
     ) =>
       Effect.gen(function* () {
         const localApp = isLocalApp(call?.headers);
-        if (patch.experimental?.embedding !== undefined && !localApp)
+        if (patch.hosting?.enabled !== undefined && !localApp)
           return yield* new InvalidState({ message: EMBEDDING_LOCAL_ONLY });
         if (!localApp && (yield* ActingPerson) !== undefined) {
           const host = hostSettingChangedBy(yield* store.getSettings, patch);

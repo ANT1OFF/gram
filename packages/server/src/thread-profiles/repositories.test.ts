@@ -124,8 +124,8 @@ const start = (value: unknown) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
     yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
+      [["hosting", "enabled"]],
     );
     const handlers = yield* threadHandlers;
     return yield* handlers["thread.createFromProfile"]({ profile: value });

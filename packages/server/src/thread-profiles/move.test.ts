@@ -34,7 +34,7 @@ import {
 const GONE = HostId.make("machine-gone");
 const NEXT = HostId.make("machine-next");
 const ID = ThreadId.make("0b6c1d1e-6a39-4c8a-9a4e-6f2b8c1d2e3f");
-const ON = applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: true } });
+const ON = applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } });
 const OFF = DEFAULT_SETTINGS;
 
 const profile = (over: Partial<ThreadProfile> = {}): ThreadProfile => ({

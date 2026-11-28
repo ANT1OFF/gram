@@ -110,9 +110,9 @@ function useMicrophoneAccess(): MicrophoneAccess | undefined {
 }
 
 /**
- * The voice input switch, which is the whole lifecycle: on shows the model's size and licence, then
- * downloads it; off deletes every variant from disk and stops the speech process. It is stored as
- * `experimental.voiceInput`, the name it had before it graduated, so a choice made then carries on.
+ * The voice input switch (`voice.enabled`), on unless turned off. On with no model yet, the composer
+ * fetches it at the first dictation. Turned on here it shows the model's size and licence, then
+ * downloads it; off deletes every variant from disk and stops the speech process.
  */
 export function VoiceInputSwitch({ label, description }: { label: string; description: string }) {
   const api = useApi();
@@ -138,7 +138,7 @@ export function VoiceInputSwitch({ label, description }: { label: string; descri
   const accurate = accurateStatuses(statuses);
   const turnOn = (mode: SpeechMode) =>
     change(async () => {
-      await save({ experimental: { voiceInput: true }, voice: { mode } });
+      await save({ voice: { enabled: true, mode } });
       if (mode === "accurate")
         for (const id of SPEECH_ACCURATE_MODELS) await api.installSpeechModel(id);
       await api.installSpeechModel(model);
@@ -147,7 +147,7 @@ export function VoiceInputSwitch({ label, description }: { label: string; descri
     change(async () => {
       await stopSpeechProcess();
       await removeModels(api, MODELS);
-      await save({ experimental: { voiceInput: false } });
+      await save({ voice: { enabled: false } });
     });
 
   return (

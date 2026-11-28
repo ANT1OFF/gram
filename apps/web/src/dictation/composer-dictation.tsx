@@ -9,12 +9,16 @@ import {
   type RefObject,
 } from "react";
 
+import { Button } from "@/components/ui/button";
 import { typeIntoField } from "@/composer/ghost";
 import { GHOST_MIRROR } from "@/composer/styles";
 import { effectiveKeys } from "@/keyboard/bindings-store";
 import { DICTATE_KEYS } from "@/keyboard/catalog";
 import { useShortcut } from "@/keyboard/registry";
 import { cn } from "@/lib/utils";
+import { FAILURE_TITLES, formatSize } from "@/settings/voice-input-model";
+
+import { fetchRunning, type SpeechFetch } from "./first-use";
 
 import { promoteHoldTarget, registerHoldTarget, resetHold, type HoldTarget } from "./hold-key";
 import { createPushToTalk, releasesChord, type PushToTalk } from "./push-to-talk";
@@ -244,13 +248,69 @@ export function DictationStrip({ partial }: { partial: string }) {
   );
 }
 
-/** A persistent, wrapping error next to the composer, until dictation is retried or cancelled. */
-export function DictationError({ state }: { state: DictationState }) {
+/** What dictation has to say under the field: its error, or how a first use's fetch is going. */
+export function DictationNotes({
+  dictation,
+}: {
+  dictation: Pick<DictationControls, "state" | "fetch" | "stopFetch">;
+}) {
+  return (
+    <>
+      <DictationError state={dictation.state} />
+      <DictationFetch fetch={dictation.fetch} onStop={dictation.stopFetch} />
+    </>
+  );
+}
+
+function DictationError({ state }: { state: DictationState }) {
   if (state.phase !== "error") return null;
   return (
     <p role="alert" className="px-4 pb-2 text-meta text-warning-text">
       Dictation: {state.message}
     </p>
+  );
+}
+
+const fetchText = (fetch: SpeechFetch): string => {
+  if (fetch.stage === "ready") return "The speech model is ready: dictate with the mic.";
+  const what =
+    fetch.stage === "model"
+      ? "Fetching the speech model for dictation"
+      : "Dictation works now, Live until the Accurate models arrive";
+  const { progress } = fetch;
+  switch (progress.kind) {
+    case "downloading":
+      return `${what}: ${formatSize(progress.receivedBytes)} of ${formatSize(progress.totalBytes)}`;
+    case "absent":
+      return `${what}: ${formatSize(progress.totalBytes)}`;
+    case "verifying":
+      return `${what}: checking it`;
+    case "paused":
+      return `${what}: stopped at ${formatSize(progress.receivedBytes)} of ${formatSize(progress.totalBytes)}. The mic goes on from there.`;
+    case "failed":
+      return `${FAILURE_TITLES[progress.reason]}. ${progress.message} The mic tries again.`;
+  }
+};
+
+function DictationFetch({ fetch, onStop }: { fetch: SpeechFetch | undefined; onStop: () => void }) {
+  if (fetch === undefined) return null;
+  const failed = fetch.stage !== "ready" && fetch.progress.kind === "failed";
+  const running = fetchRunning(fetch);
+  return (
+    <div
+      role={failed ? "alert" : "status"}
+      data-testid="dictation-fetch"
+      data-stage={fetch.stage}
+      className={cn(
+        "flex items-baseline gap-2 px-4 pb-2 text-meta",
+        failed ? "text-warning-text" : "text-muted-foreground",
+      )}
+    >
+      <span className="min-w-0 flex-1">{fetchText(fetch)}</span>
+      <Button size="sm" variant="ghost" onClick={onStop}>
+        {running ? "Stop" : "Dismiss"}
+      </Button>
+    </div>
   );
 }
 

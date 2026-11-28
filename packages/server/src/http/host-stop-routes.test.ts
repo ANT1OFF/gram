@@ -64,7 +64,7 @@ const machine = (stops: StopMarks, disk = new Set<string>()) => {
     },
     store: { listThreads: Effect.succeed(THREADS) },
     runtimes: { startSession: () => Effect.void },
-    settings: { getSettings: Effect.succeed({ experimental: { embedding: true } }) },
+    settings: { getSettings: Effect.succeed({ hosting: { enabled: true } }) },
   } as unknown as StopResumeDeps;
   const letThrough = (cwd: string) => Deferred.succeed(gate(cwd), undefined);
   return { deps, asked, letThrough, disk };

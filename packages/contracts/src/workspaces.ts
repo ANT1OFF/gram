@@ -415,7 +415,8 @@ export const OrchestratorCharter = Schema.Struct({
   /**
    * The new items (reports that say what they learned, merges, answered questions, finished
    * threads) an automatic memory update waits for, alongside `memoryUpdateEveryHours`. Read both
-   * through `memoryUpdateRuleOf`; with both absent, updates run only when asked.
+   * through `memoryUpdateRuleOf`; with both absent, updates run only when asked. New workspaces
+   * start with both at their defaults (`NEW_WORKSPACE_CHOICES`).
    */
   automaticDreamThreshold: Schema.optionalKey(AutomaticDreamThreshold),
   /** How memory updates land; absent is review. Read it through `memoryUpdateModeOf`. */
@@ -491,13 +492,15 @@ export const OrchestratorCharter = Schema.Struct({
   /**
    * When a subscription limit stops a spawn (its account is at its limit, or the limit gates hold
    * or refuse it) and another worker model of the roster is clear of it, `spawn_worker` offers the
-   * orchestrator those models with their notes. Never a silent swap. Absent is off.
+   * orchestrator those models with their notes. Never a silent swap. Absent is off; new
+   * workspaces start with it on (`NEW_WORKSPACE_CHOICES`).
    */
   routeAtLimit: Schema.optionalKey(Schema.Boolean),
   /**
    * Watch the Actions runs of each workspace repo's default branch, and tell the orchestrator in its
    * digest when the branch turns red (with the pull requests merged since it was green) and when it
-   * is green again (`packages/server/src/wakes/main-watch.ts`). Absent is off.
+   * is green again (`packages/server/src/wakes/main-watch.ts`). Absent is off; new workspaces
+   * start with it on (`NEW_WORKSPACE_CHOICES`).
    */
   watchDefaultBranch: Schema.optionalKey(Schema.Boolean),
   /**
@@ -569,10 +572,23 @@ export const DEFAULT_CHARTER: OrchestratorCharter = {
 
 /**
  * What a new workspace starts with on beside `DEFAULT_CHARTER`, kept out of it so a charter that
- * never wrote them down (one made before they existed) keeps them off.
+ * never wrote them down (one made before they existed) keeps them off: going beyond the roster,
+ * offering models clear of a limit, watching the default branch's CI, and memory updates on the
+ * default schedule (landing for review, `memoryUpdateModeOf`).
  */
-export const NEW_WORKSPACE_CHOICES: Pick<OrchestratorCharter, "otherWorkerModels"> = {
+export const NEW_WORKSPACE_CHOICES: Pick<
+  OrchestratorCharter,
+  | "otherWorkerModels"
+  | "routeAtLimit"
+  | "watchDefaultBranch"
+  | "memoryUpdateEveryHours"
+  | "automaticDreamThreshold"
+> = {
   otherWorkerModels: true,
+  routeAtLimit: true,
+  watchDefaultBranch: true,
+  memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
+  automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
 };
 
 /** What a new workspace's orchestrator runs on until the user saves another: Claude's Opus, high effort. */

@@ -181,8 +181,7 @@ describe("settings copy", () => {
     "%s keeps each description to one short line",
     async (_path, Page) => {
       const api = mockApi();
-      // Voice input on, so the rows it shows only while on are read too.
-      await api.updateSettings({ experimental: { voiceInput: true } });
+      // Voice input is on by default, so the rows it shows only while on are read too.
       await renderPage(Page, api);
       expect(problems()).toEqual({
         ...NONE,

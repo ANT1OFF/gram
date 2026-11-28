@@ -945,8 +945,8 @@ footer changes. Settings by chat can set it with the usual approval card.
 
 ### Offering another worker model at a limit
 
-The workspace setting **Offer another model** (`routeAtLimit`) is off by default. While it is off,
-nothing changes. When it is on, Gram still never swaps a model on its own. It never reads a meter
+The workspace setting **Offer another model** (`routeAtLimit`) is on for a new workspace and off
+for one made before new workspaces started with it. While it is off, nothing changes. When it is on, Gram still never swaps a model on its own. It never reads a meter
 percentage either: it follows what actually stops a spawn.
 
 - **A spawn whose account is at its limit.** The CLI refused turns on it. A share, even a full
@@ -987,7 +987,7 @@ council needs a model they lack. It names such a model as `agent:model`, and say
 Gram's merges don't wait on one another: there is no merge queue, and no rule that a branch be up
 to date with its base. So two pull requests that are each green can still break the default branch
 together. The workspace setting **Watch the default branch** (`watchDefaultBranch`) is
-off by default. When it is on, Gram reads the Actions runs of each workspace repo's default branch
+on for a new workspace and off for one made before new workspaces started with it. When it is on, Gram reads the Actions runs of each workspace repo's default branch
 every five minutes, paced to the background share of the GitHub allowance.
 
 - **Red.** When the newest decided commit has a failed run, the orchestrator's next digest names
@@ -1587,7 +1587,9 @@ stand for them. Gram counts them from its own store, checking the time first, an
 decide, so a workspace where little happens spends nothing on memory updates. Either field turns
 automatic updates on and the other takes its default (`memoryUpdateRuleOf`), so a charter saved
 with only the old schedule or only the old completed-thread threshold keeps running, now behind
-both; with neither, updates run when asked. Settings → Workspaces → Advanced edits both, the
+both; with neither, updates run when asked. A new workspace starts with both at their defaults, so
+its updates run on their own, landing for review; one made before that has neither until set.
+Settings → Workspaces → Advanced edits both, the
 Memory page's Run picks the hours, and both show where each condition stands ("Next update after
 24 h and 50 new items: 7 h left, 38 of 50 so far"). A pause, a parked orchestrator, a worker the
 user is talking to, a run under way or an unavailable model holds it; in Review a draft waiting
@@ -2280,10 +2282,13 @@ Chrome. Settings → Connectors' copy to another agent now makes a command relat
 `cwd` absolute, and asks for the full path when there's no absolute `cwd` to go by.
 
 Notifications retain sanitized history and quiet startup diagnostics; saved
-notifications omit sensitive runtime details. Dictation is off until turned on in Settings → Voice
-(stored as `experimental.voiceInput`, its name before it graduated). It runs locally with NVIDIA
-Nemotron through sherpa-onnx, after explicit verified-download/license consent and
-microphone permission, and inserts draft text only. English is supported. The microphone opens on
+notifications omit sensitive runtime details. Dictation is on unless turned off in Settings → Voice
+(`voice.enabled`; until November 2026 it was `experimental.voiceInput`, which migration
+`0019_graduated_settings` moved). Nothing is downloaded at install: the first dictation fetches
+the speech model, its size and progress shown under the composer with Stop, then, in Accurate
+mode where the memory allows, the Accurate models, with dictation working Live meanwhile. Only
+then is the microphone asked for, by the OS's own prompt. It runs locally with NVIDIA Nemotron
+through sherpa-onnx, from a verified download, and inserts draft text only. English is supported. The microphone opens on
 a press and closes with its stop, unless the opt-in Keep microphone ready holds it for 2 minutes
 after a composer's focus or the last dictation, with the moments before a press in memory only.
 Its key is Right ⌥ held on macOS and Ctrl+Shift+Space elsewhere, rebindable on the Voice page or in

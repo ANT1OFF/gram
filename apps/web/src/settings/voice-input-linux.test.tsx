@@ -48,7 +48,7 @@ describe("voice input on Linux", () => {
   it("says where the microphone comes from instead of a permission", async () => {
     onLinux();
     useServerSettings.setState({
-      settings: { ...DEFAULT_SETTINGS, experimental: { voiceInput: true } },
+      settings: DEFAULT_SETTINGS,
     });
     renderWithApi(
       <VoiceInputSection />,

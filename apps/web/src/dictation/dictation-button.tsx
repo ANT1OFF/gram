@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { LevelBars, Spinner, Swap } from "@/motion";
 import { Hint } from "@/components/hint";
 
+import { fetchRunning, type SpeechFetch } from "./first-use";
 import type { DictationState } from "./session";
 
 const IDLE = "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
@@ -35,11 +36,14 @@ const dictationLabel = (state: DictationState): string => {
  */
 export function DictationButton({
   state,
+  fetch,
   hint,
   level,
   onToggle,
 }: {
   state: DictationState;
+  /** The speech models a first use is fetching, which the composer's fetch row shows. */
+  fetch?: SpeechFetch | undefined;
   /** How loud the microphone is now, 0–1, for the bars that stand for the mic while it listens. */
   level: () => number;
   /** The shortcut, as `useShortcutHint` shows it; empty when it's turned off. */
@@ -47,8 +51,10 @@ export function DictationButton({
   onToggle: () => void;
 }) {
   const live = state.phase === "listening" || state.phase === "stopping";
-  const busy = state.phase === "starting" || state.phase === "stopping";
-  const label = dictationLabel(state);
+  const fetching = fetch?.stage === "model" && fetchRunning(fetch);
+  const busy = state.phase === "starting" || state.phase === "stopping" || (fetching && !live);
+  const label =
+    fetching && state.phase === "idle" ? "Fetching the speech model…" : dictationLabel(state);
   return (
     <Hint
       label={withHint(
@@ -61,7 +67,7 @@ export function DictationButton({
           aria-label={state.phase === "error" ? "Start dictation" : label}
           aria-pressed={live || state.phase === "starting"}
           data-testid="dictation-button"
-          data-state={state.phase}
+          data-state={fetching && state.phase === "idle" ? "fetching" : state.phase}
           className={cn(ROUND, live ? LIVE : state.phase === "error" ? FAILED : IDLE)}
           onClick={onToggle}
         />
