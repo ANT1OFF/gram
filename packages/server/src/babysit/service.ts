@@ -1,6 +1,5 @@
 import {
   agentOwnsPrEvents,
-  DEFAULT_BABYSIT_ROUNDS,
   effectiveCheckout,
   initialBabysitState,
   isLocalHost,
@@ -914,11 +913,7 @@ export const BabysitLive = Layer.effect(
         yield* refreshes.request(found.cwd, true);
         yield* runtimes
           .sendNotice(threadId, kickoffKey(watched), {
-            text: kickoffText(
-              watched.number,
-              babysit.budget.rounds ?? DEFAULT_BABYSIT_ROUNDS,
-              agentOwnsPrEvents(updated),
-            ),
+            text: kickoffText(watched.number, updated, babysit.budget),
           })
           .pipe(Effect.ignore);
         seen.delete(threadId);
