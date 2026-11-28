@@ -14,7 +14,7 @@ import { answerAsk } from "./ask-answer.ts";
 import { notifyRepeatsAsk } from "./ask-notices.ts";
 import { EventSink, makeEventSink } from "./event-sink.ts";
 import { ActingPerson } from "./person.ts";
-import { waitAskId } from "./wait-asks.ts";
+import { waitAskId, waitResolution } from "./wait-asks.ts";
 
 const receiver = Effect.gen(function* () {
   const held: Array<SinkEvent> = [];
@@ -251,6 +251,40 @@ describe("Waiting on you as asks", () => {
       });
     }),
   );
+});
+
+const doneAt = (resolvedAt: number): WaitItem => ({
+  id: "w-1" as WaitId,
+  kind: "action",
+  title: "t",
+  source: "agent",
+  createdAt: 1,
+  resolvedAt,
+  resolvedBy: "user",
+});
+
+describe("a Done's proof", () => {
+  const proof = { statement: "s", method: "POST", path: "/asks/answer", body: "{}" };
+
+  it("goes only with the resolution it was given for, never one another Done made", () => {
+    const note = { answeredBy: "person-7", proof, resolvedAt: 100 };
+    expect(waitResolution("wt:t:w-1", doneAt(100), note)).toMatchObject({
+      how: "answered",
+      answeredBy: "person-7",
+      proof,
+    });
+    // The tray's Done won, at another time: its resolution carries nobody's proof.
+    expect(waitResolution("wt:t:w-1", doneAt(101), note)).toEqual({
+      id: "wt:t:w-1",
+      how: "done",
+      ending: "done",
+    });
+    expect(waitResolution("wt:t:w-1", doneAt(100), { answeredBy: "person-7", proof })).toEqual({
+      id: "wt:t:w-1",
+      how: "done",
+      ending: "done",
+    });
+  });
 });
 
 describe("an orchestrator's notification that repeats an ask", () => {

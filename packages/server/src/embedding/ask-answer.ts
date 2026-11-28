@@ -284,15 +284,10 @@ export const answerWait = (
         return { status: 403, tag: "InvalidState", message: NOT_YOUR_MACHINE } as const;
       const askId = waitAskId(threadId, asked.waitId);
       const note = deps.noteAnswer ?? (() => Effect.void);
-      yield* note(askId, { answeredBy: person, proof });
+      const at = Date.now();
+      yield* note(askId, { answeredBy: person, proof, resolvedAt: at });
       const outcome = yield* waits
-        .resolve(
-          threadId,
-          asked.waitId,
-          { by: "user", at: Date.now(), ending: "done" },
-          revision,
-          person,
-        )
+        .resolve(threadId, asked.waitId, { by: "user", at, ending: "done" }, revision, person)
         .pipe(
           Effect.provideService(ActingPerson, person),
           Effect.provideService(RoutedFor, { person }),
