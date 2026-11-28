@@ -36,8 +36,8 @@ import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { GitRefresh, gitPlatformTest } from "./platform.ts";
 import { testTools } from "./test-tools.ts";
+import { ciMessage } from "./ci-notice.ts";
 import {
-  ciMessage,
   GitStatePublisher,
   GitStatePublisherLive,
   PARKED_LOOKUP_EVERY,

@@ -6,6 +6,7 @@ import {
   MERGE_FREEZE_TOTAL_MAX_MINUTES,
   BranchName,
   MergeFreeze,
+  mergeAfterDependencies,
   mergeFreezeHolds,
   mergeFreezeText,
   repoFromPrUrl,
@@ -31,12 +32,11 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { SqlClient, type SqlError } from "../platform/unstable.ts";
 import { BranchHeads } from "../wakes/branch-heads.ts";
-import { WorkerHosts } from "../host/worker-host.ts";
 import { AutoMerges } from "./auto-merges.ts";
 import { GitStatePublisher } from "./publisher.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { projectRepo } from "./repo-reach.ts";
-import { withMachines, workerOwnsPr } from "./worker-pr.ts";
+import { workerOwnsPr } from "./worker-pr.ts";
 
 /** What `merge_freeze` asks for. */
 export interface FreezeInput {
@@ -169,7 +169,6 @@ export const MergeFreezesLive = Layer.effect(
     const runtimes = yield* ThreadRuntimes;
     const publisher = yield* GitStatePublisher;
     const proc = yield* Proc;
-    const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
     const changed = yield* PubSub.unbounded<FreezeChange>();
     const freezes = new Map<string, StoredFreeze>();
     const expiries = yield* FiberMap.make<string>();
@@ -201,7 +200,10 @@ export const MergeFreezesLive = Layer.effect(
       Effect.gen(function* () {
         const owner = binderOf(yield* store.listThreads, repo, number);
         if (owner === undefined || owner.parked || owner.babysit !== undefined) return undefined;
-        if (owner.boundPr?.mergeWhenReady?.hold !== undefined) return undefined;
+        const bound = owner.boundPr;
+        const intent = bound?.mergeWhenReady;
+        if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) return undefined;
+        if (bound !== undefined && mergeAfterDependencies(bound).length > 0) return undefined;
         if (owner.workspaceId === undefined) return owner;
         const state = yield* store
           .getWorkspace(owner.workspaceId)
@@ -439,7 +441,6 @@ export const MergeFreezesLive = Layer.effect(
           const owns = yield* workerOwnsPr(thread, repo, number).pipe(
             Effect.provideService(ThreadStore, store),
             Effect.provideService(Proc, proc),
-            withMachines(machines),
             Effect.catchCause(() => Effect.succeed(false)),
           );
           if (owns) return "owned" as const;

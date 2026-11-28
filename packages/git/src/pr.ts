@@ -26,6 +26,7 @@ import {
   checkRuns,
   checksCounts,
   type PrCheck,
+  failedRunInProgress,
   requiredRollupStatus,
   rollupStatus,
 } from "./pr-checks.ts";
@@ -333,6 +334,7 @@ const toPrStatus = (
   const personCommentsFrom = isJson(read) ? personCommentsFromOf(read) : undefined;
   const checks = rollupStatus(p["statusCheckRollup"]);
   const requiredChecks = requiredRollupStatus(p["statusCheckRollup"]);
+  const failing = (requiredChecks ?? checks) === "failing";
   return {
     number: num(p, "number"),
     state: prState(str(p, "state")),
@@ -341,6 +343,9 @@ const toPrStatus = (
     isDraft: p["isDraft"] === true,
     checks,
     ...(requiredChecks === undefined ? {} : { requiredChecks }),
+    ...(failing && failedRunInProgress(p["statusCheckRollup"])
+      ? { failedRunInProgress: true as const }
+      : {}),
     headMatches: anchoring.headMatches,
     aheadOfPr: anchoring.aheadOfPr,
     ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)),

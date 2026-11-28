@@ -19,10 +19,10 @@ configured pass.
   you. **Supervised** asks before a push, a pull request or a merge; **Publish** pushes branches
   and opens pull requests but asks before merging, closing a pull request, releasing or running a
   workflow; **Full** asks about nothing and lets the orchestrator merge. A merge under Full covers
-  a worker's own pull request, one whose head branch is checked out in its worktree; for one
-  opened elsewhere, such as a release script's deploy PR, the agent is told to check the branch out
-  instead of you being asked. Every unverified ownership check at Full, including a fork, another
-  thread's PR or a repository outside the workspace, refuses to the agent with repair steps.
+  the workspace's own pull requests: open, not from a fork, in a workspace project, opened by the
+  GitHub account `gh` runs as or by a bot (release-please, renovate), from any branch. Every
+  unverified ownership check at Full, including another person's PR, a fork, another thread's PR or
+  a repository outside the workspace, refuses to the agent with the reason.
   It must fix the cause and call again; ownership doubts never raise a user card at Full. How the orchestrator
   works with its workers is the same at every level: it answers a worker's waiting question when
   your brief, its memory or your own words settle it, workers message it and each other, and it
@@ -1064,7 +1064,8 @@ the alternative under the merge policy.
 
 `merge_when_ready` runs the check when a passing check is all a merge lacks; `local_check` starts
 it early for a worker's own bound PR. Either runs the head's code on this machine only for the
-thread's own PR (open, not from a fork, its head branch held by the thread) or for the exact head the
+thread's own PR (open, not from a fork, opened by the account `gh` runs as, with that exact head
+checked out in a worktree the thread holds here; a bot's PR gets CI alone) or for the exact head the
 user approved merging; any other head waits for CI. Gram fetches the pinned head and base into its own bare
 repository (hashing objects again and ignoring agent-writable config, attributes, hooks,
 replace refs and grafts), merges them and creates a fresh checkout with an unpredictable name.

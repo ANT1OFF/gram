@@ -23,15 +23,13 @@ import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { AppActivity } from "./activity.ts";
 import { GitRefresh, GitServerConfig } from "./platform.ts";
+import { GitStatePublisher, GitStatePublisherLive, hasWatch } from "./publisher.ts";
 import {
-  GitStatePublisher,
-  GitStatePublisherLive,
-  hasWatch,
   LISTED_LOCAL_EVERY,
   localEvery,
   SHOWN_LIVE_LOCAL_EVERY,
   sweepTier,
-} from "./publisher.ts";
+} from "./poll-cadence.ts";
 import { makeRepo, removeDir, tempDir } from "./test-repo.ts";
 import { ThreadVisibility } from "./visibility.ts";
 

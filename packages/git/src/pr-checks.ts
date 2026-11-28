@@ -113,6 +113,25 @@ export const requiredRollupStatus = (rollup: unknown): ChecksRollup | undefined 
   return required.length === 0 ? undefined : rollupOf(required);
 };
 
+/**
+ * The checks `requiredChecksOf` reads (the required ones, else all) are failing, and a failed one
+ * belongs to a workflow run whose check suite hasn't completed: GitHub reruns a run's failed jobs
+ * only once the whole run is done. A failure outside Actions, or a row without its suite (`gh pr
+ * view --json`), never holds a rerun up.
+ */
+export const failedRunInProgress = (rollup: unknown): boolean => {
+  const latest = latestAttempts(rollup);
+  const required = latest.filter((entry) => entry["isRequired"] === true);
+  const counted = required.length === 0 ? latest : required;
+  return counted.some((entry) => {
+    if (!checkIsFailure(field(entry, "conclusion"), field(entry, "state"))) return false;
+    const suite = record(entry["checkSuite"]);
+    return (
+      suite !== undefined && field(suite, "status") !== "" && field(suite, "status") !== "COMPLETED"
+    );
+  });
+};
+
 export type CheckStatus = "passing" | "failing" | "pending" | "neutral";
 
 export const checkStatusOf = (entry: Json): CheckStatus => {

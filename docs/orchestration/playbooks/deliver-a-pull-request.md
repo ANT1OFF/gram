@@ -85,22 +85,27 @@ CI its base declares in `.gram/merge-ci.json`, passing on its head.
 - To help with a review the user was asked for, read the diff and offer a `spawn_task` chip ("Pre-review
   #123"), or hand the user a draft with `send_file`. Never approve, request changes or comment as the
   user.
-- `set_auto_merge` is for a pull request outside solo development. If it stays open once clean, call it
-  again; branch protection still applies.
+- `set_auto_merge` is for a pull request outside solo development. It refuses while `merge_when_ready`
+  is armed on it or a dependency it must merge after is open, and recording a hold, an `after` or
+  such a dependency turns GitHub's auto-merge off. If it stays open once clean, call it again;
+  branch protection still applies.
 
 ## 7. When it stops
 
 Explain a stop from its recorded state (`pr_status`, the result's `waiting`, the refusal's text), and
 fix what is yours:
 
-- **Unverified ownership** at `full` refuses to you with repair steps, never a card for the user. It
-  usually means the pull request's branch isn't the one Gram's worktree for you holds. Follow the
-  steps (check the branch out in that worktree, push), then arm again. If the pull request isn't
-  yours, ask your orchestrator.
+- **Unverified ownership** at `full` refuses to you with the reason, never a card for the user. Full
+  auto merges an open, non-fork PR in a workspace project that gh's account or a bot opened and no
+  other thread binds, from any branch. Another person's PR, a fork or another thread's isn't yours:
+  leave it, or ask your orchestrator. Gram's own local check also needs that head checked out in
+  your worktree; otherwise CI decides.
 - **Conflicts with its base**: merge or rebase the base yourself, rerun your checks, push, and say in the
   pull request what you kept from each side. If the other side is a live worker's, ask it with
   `send_message` rather than guess.
-- **Failing checks**: fix and push. The monitor wakes you when they settle again.
+- **Failing checks**: fix and push. The monitor wakes you when they settle again. A failure seen while
+  other jobs still run gets one more wake when the run finishes, the moment its failed jobs can be
+  rerun; a rebind keeps the thread's monitors on the new pull request.
 - **A hold, a dependency, a required review or GitHub's rules**: keep the monitor on and wait for its
   owner. A `merge_freeze` on the base: wait with `schedule_wake`'s `freezeLifted` condition.
 - **GitHub refused**: the thread is told why. Fix it, then arm again.
