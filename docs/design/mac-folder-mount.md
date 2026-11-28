@@ -143,7 +143,7 @@ The device decides, by its own checks, at the snapshot and at every change:
   `.env*`, `*.env`, keys, certificates, token files, the credential folders), judged on every name
   of the path, without case.
 - **Not files Git ignores**, when the folder is in a Git work tree, as `git ls-files --others
---ignored --exclude-standard` names them, run by the main process with no hooks, no config from
+  --ignored --exclude-standard` names them, run by the main process with no hooks, no config from
   the folder and no environment but `PATH`. That leaves out `node_modules`, builds and, most often,
   local secrets. The credential names are refused whatever `.gitignore` says.
 - **Not a file whose contents look like a credential**: a private key block, a well-known token
