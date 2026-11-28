@@ -216,7 +216,7 @@ export const AUTONOMY_LINES: Record<Autonomy, string> = {
     "autonomy supervised: your workers ask the user before a push, a pull request or a merge",
   publish:
     "autonomy publish: your workers push and open pull requests themselves, and ask the user before a merge, a release or anything else that can't be taken back",
-  full: "autonomy full: nothing asks the user; you may set auto-merge on your workers' pull requests and answer their questions",
+  full: "autonomy full: merges, auto-merge on your workers' pull requests and answers to their questions need no card; recorded approval and plan requests, and the cards some tools always raise (filing an issue, adding or widening a routine), still ask the user",
 };
 
 export const ROUTE_AT_LIMIT_LINE =

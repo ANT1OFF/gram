@@ -6,6 +6,8 @@ import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
+  ASKED_TOO_OFTEN,
+  CARDS_PER_ACTION,
   DECISION_UNAVAILABLE,
   UNAVAILABLE_FOR_AGENT,
   DecisionHook,
@@ -47,15 +49,7 @@ export interface ActionGuardDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "requestApproval">;
 }
 
-/**
- * How many cards one action raises at most: the hook asks again when someone it doesn't name
- * answered, so an answer from anyone else neither lets the action through nor ends it.
- */
-export const CARDS_PER_ACTION = 5;
-
-/** Why an action is refused once its cards are spent with no answer the hook takes. */
-export const ASKED_TOO_OFTEN =
-  "It was answered too many times by people who may not approve it, so it was not done.";
+export { ASKED_TOO_OFTEN, CARDS_PER_ACTION };
 
 export const makeActionGuard =
   ({ hook, store, runtimes }: ActionGuardDeps): ActionGuard =>

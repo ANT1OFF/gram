@@ -149,6 +149,8 @@ export interface World {
   freshPrRead?: Effect.Effect<void> | undefined;
   /** A test-only barrier as `gh pr merge` starts, before it is recorded or answers. */
   mergeLaunch?: Effect.Effect<void> | undefined;
+  /** A `gh pr merge` that succeeds leaves the PR open, as a merge queue does. */
+  mergeQueued?: boolean | undefined;
   /** What each owner of `watchPrs` last asked the sweeps to look up. */
   readonly prWatches: Map<string, ReadonlyArray<PrWatch>>;
   /**
@@ -379,6 +381,15 @@ const fakeGh = (world: World) => {
       const number = branch === undefined ? undefined : world.openPrs.get(branch);
       const listed = number === undefined ? [] : [{ number, isCrossRepository: false }];
       return { status: 0, stdout: JSON.stringify(listed), stderr: "", truncated: false };
+    }
+    if (
+      args[0] === "pr" &&
+      args[1] === "merge" &&
+      args.includes("--match-head-commit") &&
+      world.mergeQueued !== true
+    ) {
+      const merged = world.prHeads.get(Number(args[2]));
+      if (merged !== undefined) world.prHeads.set(Number(args[2]), { ...merged, state: "MERGED" });
     }
     if (args[0] === "pr" && args[1] === "view" && !args.includes("--jq")) {
       const head = world.prHeads.get(Number(args[2]));
