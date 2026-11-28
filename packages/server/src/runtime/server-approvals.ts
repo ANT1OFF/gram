@@ -28,6 +28,8 @@ import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import * as Option from "effect/Option";
 import {
+  ASKED_TOO_OFTEN,
+  CARDS_PER_ACTION,
   DECISION_UNAVAILABLE,
   refusalForAgent,
   refusalText,
@@ -120,6 +122,13 @@ export interface ServerApprovalsDeps {
   readonly becomeIdle: (rt: Runtime) => Effect.Effect<void>;
 }
 
+interface AskAgain {
+  readonly askAgain: Decided;
+  readonly action: AskedRequest["actions"][number];
+  readonly asked: AskedRequest;
+  readonly card: PendingRequest;
+}
+
 interface Confirmed {
   readonly answer: RequestAnswer;
   readonly asked: AskedRequest | undefined;
@@ -144,6 +153,7 @@ export const makeServerApprovals = ({
   withSession,
   becomeIdle,
 }: ServerApprovalsDeps) => {
+  const askedAgain = new Map<string, number>();
   const clearPendingRequests = (rt: Runtime, reason: string) =>
     Effect.gen(function* () {
       hooked.forget(rt.threadId);
@@ -435,7 +445,20 @@ export const makeServerApprovals = ({
               },
             });
         if (decided.decision === "allow") continue;
-        const reason = decided.reason ?? "The approval was not accepted.";
+        const key = hookedKey(threadId, requestId);
+        if (
+          decided.decision === "ask" &&
+          card !== undefined &&
+          (askedAgain.get(key) ?? 0) < CARDS_PER_ACTION - 1
+        ) {
+          askedAgain.set(key, (askedAgain.get(key) ?? 0) + 1);
+          return { askAgain: decided, action: each, asked, card } satisfies AskAgain;
+        }
+        askedAgain.delete(key);
+        const reason =
+          decided.decision === "ask"
+            ? ASKED_TOO_OFTEN
+            : (decided.reason ?? "The approval was not accepted.");
         yield* hub.publish({
           type: "notify",
           kind: "info",
@@ -449,8 +472,58 @@ export const makeServerApprovals = ({
           message: refusalForAgent(each.action, reason),
         });
       }
+      askedAgain.delete(hookedKey(threadId, requestId));
       return confirmed({ ...answer, scope: "once" });
     });
+
+  const askAgain = (
+    threadId: ThreadId,
+    requestId: RequestId,
+    given: RequestAnswer,
+    again: AskAgain,
+  ) =>
+    withSession(threadId, (rt) =>
+      Effect.gen(function* () {
+        const key = hookedKey(threadId, requestId);
+        const waiting = (yield* store.listRequests(threadId)).find((r) => r.id === requestId);
+        if (
+          waiting === undefined ||
+          !sameCard(waiting, again.card) ||
+          hooked.asked.get(key) !== again.asked
+        )
+          return yield* new RequestNotFound({ threadId, requestId });
+        yield* noteAnswer(threadId, requestId, given);
+        yield* store.removeRequest(threadId, requestId);
+        yield* hub.publish({ type: "thread.requestResolved", threadId, requestId });
+        hooked.asked.set(key, {
+          ...again.asked,
+          actions: again.asked.actions.map((each) =>
+            each === again.action ? { ...each, decisionId: again.askAgain.id } : each,
+          ),
+        });
+        const decided = again.askAgain;
+        if (eventSink !== undefined)
+          yield* eventSink.noteAsk(
+            requestId,
+            {
+              decisionId: decided.id,
+              ...(decided.assignees === undefined ? {} : { assignees: decided.assignees }),
+              ...(decided.title === undefined ? {} : { title: decided.title }),
+            },
+            threadId,
+          );
+        const request: PendingRequest = {
+          ...again.card,
+          shown: randomUUID(),
+          ...(decided.reason === undefined || decided.reason.trim() === ""
+            ? {}
+            : { decisionReason: decided.reason }),
+        };
+        yield* store.putRequest(threadId, request, yield* Clock.currentTimeMillis);
+        yield* hub.publish({ type: "thread.request", threadId, request });
+        yield* setStatus(rt, "needsApproval");
+      }),
+    );
 
   const respondToSession = (
     threadId: ThreadId,
@@ -459,7 +532,11 @@ export const makeServerApprovals = ({
     shown: string | undefined,
   ) =>
     confirmedByHook(threadId, requestId, given, shown).pipe(
-      Effect.flatMap((confirmed) => deliverToSession(threadId, requestId, confirmed, given, shown)),
+      Effect.flatMap((confirmed) =>
+        "askAgain" in confirmed
+          ? askAgain(threadId, requestId, given, confirmed)
+          : deliverToSession(threadId, requestId, confirmed, given, shown),
+      ),
     );
 
   const deliverToSession = (
