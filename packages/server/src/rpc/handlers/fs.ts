@@ -15,7 +15,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import { Proc } from "@gram/git";
+import { Proc, realPath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { mkdir } from "node:fs/promises";
@@ -67,6 +67,12 @@ const sameNamedPath = (written: string, target: string): boolean =>
   namedPathKey(written) === namedPathKey(target);
 
 const VOCABULARY_TITLES = 200;
+
+const attemptRealPath = (path: string) =>
+  Effect.tryPromise({
+    try: () => realPath(path),
+    catch: () => new InvalidState({ message: `${path} changed while it was checked` }),
+  });
 
 const noThread = () => new InvalidState({ message: "Open a file from a thread to preview it" });
 
@@ -384,14 +390,14 @@ export const fsHandlers = Effect.gen(function* () {
           if (previewFiles === undefined) {
             return yield* new InvalidState({ message: "HTML previews aren't available here" });
           }
-          const { target } = yield* previewTarget(
-            shared.path,
-            [shared.root],
-            gateFor(threadId, shared.path, confined),
+          const page = yield* Effect.scoped(
+            Effect.flatMap(
+              openInRoots(shared.path, [shared.root], secrets, { noDotFolders: true }),
+              ({ target }) =>
+                attemptRealPath(target).pipe(Effect.map((real) => ({ target, real }))),
+            ),
           );
-          const real = yield* pageFolderCheck(target, false, [shared.root]);
-          yield* refuseSecretPath(real, secrets);
-          return { kind, path: target, url: yield* previewFiles.urlFor(real) } as const;
+          return { kind, path: page.target, url: yield* previewFiles.urlFor(page.real) } as const;
         }
         if (shared !== undefined) {
           const file = yield* readShared(shared, (target, opened) =>

@@ -7,9 +7,21 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Proc } from "@gram/git";
+import { gitPlatformTest } from "../git/platform.ts";
+import { fileReadsOn } from "../host/file-reads.ts";
+import { filesOn } from "../host/files.ts";
 import { bindAppTools } from "./registry.ts";
 import { showMockTool } from "./show-mock.ts";
 
@@ -160,5 +172,57 @@ describe("show_mock", () => {
       expect(yield* tool!.run({ path: elsewhere })).toMatchObject({ shown: "Not yours" });
       expect(chunks).toHaveLength(1);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("from another machine, checks the mock before it publishes any copy of it", () =>
+    Effect.gen(function* () {
+      const { mock } = yield* setup;
+      const proc = yield* Proc;
+      const here = join(mock, "..", "..", "..", "..", "..", "..", "here-shared");
+      mkdirSync(here, { recursive: true });
+      const chunks: Array<GramUIMessageChunk> = [];
+      const [tool] = bindAppTools(
+        [
+          showMockTool(
+            {
+              emitChunk: (_threadId, chunk) =>
+                Effect.sync(() => {
+                  chunks.push(chunk);
+                  return "m-1" as never;
+                }),
+            },
+            {
+              getThread: () =>
+                Effect.succeed({
+                  id: THREAD,
+                  checkout: { kind: "worktree", path: mock },
+                } as unknown as Thread),
+            },
+            () =>
+              Effect.succeed({
+                roots: [mock],
+                shared: { here, there: undefined, inStep: Effect.void },
+                machine: { name: "cachyos", reads: fileReadsOn(proc), files: filesOn(proc) },
+                secrets: [],
+              }),
+          ),
+        ],
+        THREAD,
+      );
+      // A version the record doesn't have: refused, and nothing is published.
+      const refused = yield* Effect.flip(tool!.run({ path: join(mock, "mock.json"), version: 9 }));
+      expect(refused.message).toContain("has no version 9");
+      expect(chunks).toEqual([]);
+      const files = (dir: string): Array<string> =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+          entry.isDirectory() ? files(join(dir, entry.name)) : [join(dir, entry.name)],
+        );
+      expect(files(here)).toEqual([]);
+      // The version it has: published, the card naming where the copy now is.
+      const shown = (yield* tool!.run({ path: join(mock, "mock.json") })) as { page: string };
+      expect(shown.page.startsWith(join(here, "attachments"))).toBe(true);
+      expect(shown.page).not.toContain(".gram-copy");
+      expect(readFileSync(shown.page, "utf8")).toBe("<!doctype html>");
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 });

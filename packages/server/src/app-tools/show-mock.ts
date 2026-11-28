@@ -1,6 +1,7 @@
 import {
   AppToolError,
   checkoutRoots,
+  type MockCardData,
   mockRefKind,
   splitPreviewTarget,
   type Thread,
@@ -11,16 +12,27 @@ import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { mockCard } from "../preview/mocks.ts";
-import {
-  localRoots,
-  placedPath,
-  type ThreadPlaces,
-  withCopiesTakenBack,
-} from "../preview/places.ts";
+import { type CopyBatch, publishedIn, stagedIn } from "../preview/copy-batch.ts";
+import { inCopyBatch, localRoots, placedPath, type ThreadPlaces } from "../preview/places.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
 
 const fail = (message: string) => new AppToolError({ tool: "show_mock", message });
+
+const cardPublished = (card: MockCardData, batch: CopyBatch): MockCardData => {
+  const at = (path: string) => publishedIn(batch, path);
+  return {
+    ...card,
+    page: at(card.page),
+    ...(card.record === undefined ? {} : { record: at(card.record) }),
+    directions: card.directions.map((direction) => ({
+      ...direction,
+      shots: Object.fromEntries(
+        Object.entries(direction.shots).map(([theme, shot]) => [theme, at(shot)]),
+      ),
+    })),
+  };
+};
 
 /**
  * `show_mock`: puts a mock in front of the user as a card in the reply rather than a path: its
@@ -59,15 +71,25 @@ export const showMockTool = (
         const places = yield* placesOf(thread);
         const named = splitPreviewTarget(path).path;
         const want = mockRefKind(named) === undefined ? "dir" : "file";
-        const card = yield* withCopiesTakenBack((made) =>
-          placedPath(places, named, want, made),
+        const card = yield* inCopyBatch(
+          places,
+          (batch) =>
+            placedPath(places, named, want, batch).pipe(
+              Effect.flatMap((placed) =>
+                mockCard(stagedIn(batch, placed), localRoots(places), version, places.secrets),
+              ),
+              Effect.map((staged) => (batch === undefined ? staged : cardPublished(staged, batch))),
+            ),
+          (shown) =>
+            runtimes.emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: shown }).pipe(
+              Effect.mapError(() => fail(`unknown thread ${threadId}`)),
+              Effect.as(shown),
+            ),
         ).pipe(
-          Effect.flatMap((placed) => mockCard(placed, localRoots(places), version, places.secrets)),
-          Effect.mapError((refused) => fail(refused.message)),
+          Effect.mapError((refused) =>
+            refused instanceof AppToolError ? refused : fail(refused.message),
+          ),
         );
-        yield* runtimes
-          .emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: card })
-          .pipe(Effect.mapError(() => fail(`unknown thread ${threadId}`)));
         return {
           shown: card.title,
           ...(card.version === undefined ? {} : { version: card.version }),

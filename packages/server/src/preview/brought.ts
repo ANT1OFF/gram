@@ -18,6 +18,13 @@ import { readInCheckoutThere } from "../embedding/reply-files.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { HostFiles } from "../host/files.ts";
 import { withFolderLock } from "../shared/folder-lock.ts";
+import {
+  type CopyBatch,
+  plainFoldersDown,
+  publishedIn,
+  Refusal,
+  writeIntoBatch,
+} from "./copy-batch.ts";
 import { MockRefused } from "./mocks.ts";
 
 /** The most files a folder brought from another machine may hold: a mock is a few dozen. */
@@ -61,9 +68,7 @@ type Want = "file" | "dir";
 
 const refuse = (message: string) => new MockRefused({ message });
 
-class Refusal extends Error {}
-
-const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 10);
+const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 24);
 
 const sharedFolderName = (raw: string) => {
   const safe = sanitizeAttachmentName(raw);
@@ -72,43 +77,7 @@ const sharedFolderName = (raw: string) => {
 
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
 
-const sameFolder = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) =>
-  a.dev === b.dev && a.ino === b.ino;
-
-const plainFoldersDown = async (root: string, parts: ReadonlyArray<string>) => {
-  const top = await lstat(root);
-  if (!top.isDirectory()) throw new Refusal(`${root} isn't a folder`);
-  const realRoot = await realPath(root);
-  let at = root;
-  let created: string | undefined;
-  for (const part of parts) {
-    at = join(at, part);
-    const made = await mkdir(at, { mode: 0o700 }).then(
-      () => true,
-      (error: unknown) => {
-        const exists =
-          typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST";
-        if (!exists) throw error;
-        return false;
-      },
-    );
-    if (made) created ??= at;
-    const info = await lstat(at);
-    if (info.isSymbolicLink() || !info.isDirectory()) {
-      throw new Refusal(
-        `${part} in the folder copies go in isn't a plain folder, so nothing was written`,
-      );
-    }
-  }
-  const real = await realPath(at);
-  if (real !== join(realRoot, ...parts)) {
-    throw new Refusal("The folder copies go in leads somewhere else, so nothing was written");
-  }
-  const { dev, ino } = await stat(at, { bigint: true });
-  return { path: at, real, identity: { dev, ino }, created };
-};
-
-const usageExcept = async (root: string, except: string) => {
+const usageExcept = async (root: string, except: string | undefined) => {
   let bytes = 0;
   let files = 0;
   const pending = [root];
@@ -117,7 +86,7 @@ const usageExcept = async (root: string, except: string) => {
     const entries: Dirent[] = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (isInside(except, path)) continue;
+      if (except !== undefined && isInside(except, path)) continue;
       if (entry.isDirectory()) pending.push(path);
       else if (entry.isFile()) {
         files += 1;
@@ -135,11 +104,12 @@ const usageExcept = async (root: string, except: string) => {
  * arrives is held to `BROUGHT_BYTES_MAX` by the bytes received, never by the size the host says;
  * every name to `isSharedPath`, with no dotfile or credential; and the place to its quota. It is
  * written into a staging folder made for this copy alone, in a folder whose every part was made a
- * plain folder here, and moved into place only while that folder is still the one checked. Answers
- * the copy of `remote` itself. Only a host that also refuses its own secret places
- * (`file-parts-secrets`) is copied from. The quota is counted and the copy published holding the
- * place's lock, so two copies at once can't both pass one count. `made` gets the copy when it is a
- * new one, as `takeBackCopies` takes it back.
+ * plain folder here, and moved into place only while that folder is still the one checked; with a
+ * `batch`, into the batch's stage instead, which `commitBatch` publishes with the rest of the
+ * request's copies. Answers the copy of `remote` itself, where it is once published. Only a host
+ * that also refuses its own secret places (`file-parts-secrets`) is copied from, each file read
+ * there with `visibleOnly`. The quota is counted and the copy written holding the place's lock, so
+ * two copies at once can't both pass one count.
  */
 export const copyFromMachine = (
   machine: PlacedMachine,
@@ -147,7 +117,7 @@ export const copyFromMachine = (
   roots: ReadonlyArray<string>,
   want: Want,
   place: BroughtPlace,
-  made?: Array<MadeCopy>,
+  batch?: CopyBatch,
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
     if (machine.reads.partsSecretsHeld !== true) {
@@ -170,10 +140,8 @@ export const copyFromMachine = (
         );
       }
     }
-    const parents = [
-      ...(place.folder === "" ? [] : [place.folder]),
-      `${sharedFolderName(machine.name)}-${digest(`${machine.id ?? machine.name}\u0000${source}`)}`,
-    ];
+    const machineFolder = `${sharedFolderName(machine.name)}-${digest(`${machine.id ?? machine.name}\u0000${source}`)}`;
+    const parents = [...(place.folder === "" ? [] : [place.folder]), machineFolder];
     const leaf = sharedFolderName(name);
     const tooLarge = `${name} is over the ${BROUGHT_BYTES_MAX / 2 ** 20} MB Gram brings from ${machine.name}`;
     const names = !withFolder
@@ -219,11 +187,13 @@ export const copyFromMachine = (
       read.push({ path, bytes: file.bytes });
     }
     const dest = join(place.root, ...parents, leaf);
+    const answered = (at: string) =>
+      withFolder && want !== "dir" ? join(at, pathName(remote)) : at;
     const publish = Effect.tryPromise({
       try: () =>
         withFolderLock(place.root, async () => {
           if (place.quota !== undefined) {
-            const used = await usageExcept(place.root, dest);
+            const used = await usageExcept(place.root, batch === undefined ? dest : undefined);
             if (
               used.bytes + total > place.quota.maxBytes ||
               used.files + read.length > place.quota.maxFiles
@@ -233,9 +203,13 @@ export const copyFromMachine = (
               );
             }
           }
+          if (batch !== undefined) {
+            const parts = [machineFolder, leaf];
+            await writeIntoBatch(batch, parts, read);
+            return publishedIn(batch, answered(join(batch.stage, ...parts)));
+          }
           const parent = await plainFoldersDown(place.root, parents);
           const staging = await mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`));
-          let kept = false;
           try {
             for (const file of read) {
               const target =
@@ -248,24 +222,20 @@ export const copyFromMachine = (
             if (read.length === 0) await mkdir(join(staging, leaf), { mode: 0o700 });
             const now = await stat(parent.path, { bigint: true });
             if (
-              !sameFolder(now, parent.identity) ||
+              now.dev !== parent.identity.dev ||
+              now.ino !== parent.identity.ino ||
               (await realPath(parent.path)) !== parent.real
             ) {
               throw new Refusal(
                 "The folder copies go in changed while it was written, so nothing was kept",
               );
             }
-            if (made !== undefined) {
-              made.push({ root: place.root, parents, dest, staging, staged: join(staging, leaf) });
-              kept = true;
-            } else {
-              await rm(dest, { recursive: true, force: true });
-              await rename(join(staging, leaf), dest);
-            }
+            await rm(dest, { recursive: true, force: true });
+            await rename(join(staging, leaf), dest);
           } finally {
-            if (!kept) await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+            await rm(staging, { recursive: true, force: true }).catch(() => undefined);
           }
-          return withFolder && want !== "dir" ? join(dest, pathName(remote)) : dest;
+          return answered(dest);
         }),
       catch: (error) =>
         refuse(
@@ -276,63 +246,3 @@ export const copyFromMachine = (
     });
     return yield* publish;
   });
-
-/**
- * A copy `copyFromMachine` made for a request, staged under a reserved name beside where it goes
- * (`.gram-copy-…`, which the sync, the previews and the reads leave alone) until the request is
- * kept (`keepCopies`) or not (`takeBackCopies`).
- */
-export interface MadeCopy {
-  readonly root: string;
-  readonly parents: ReadonlyArray<string>;
-  readonly dest: string;
-  readonly staging: string;
-  readonly staged: string;
-}
-
-/** Where `path`, a path in a copy `copyFromMachine` answered, is while `copy` is still staged. */
-export const stagedPathOf = (copy: MadeCopy, path: string): string | undefined => {
-  const rel = relativeInside(copy.dest, path);
-  return rel === undefined ? undefined : rel === "" ? copy.staged : join(copy.staged, rel);
-};
-
-/** Drops each of `made`'s staged copy: nothing of a refused request is ever placed. Never fails. */
-export const takeBackCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
-  Effect.forEach(
-    made,
-    (copy) =>
-      Effect.promise(() =>
-        withFolderLock(copy.root, () => rm(copy.staging, { recursive: true, force: true })).catch(
-          () => undefined,
-        ),
-      ),
-    { discard: true },
-  );
-
-/**
- * Places each of `made` where it goes, in order, holding its place's lock, once the request it was
- * made for is accepted: only into the folder it was staged in, still a plain folder at its real path.
- */
-export const keepCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void, MockRefused> =>
-  Effect.forEach(
-    made,
-    (copy) =>
-      Effect.tryPromise({
-        try: () =>
-          withFolderLock(copy.root, async () => {
-            try {
-              const parent = await plainFoldersDown(copy.root, copy.parents);
-              if (dirname(copy.dest) !== parent.path) {
-                throw new Refusal("The folder copies go in changed, so nothing was kept");
-              }
-              await rm(copy.dest, { recursive: true, force: true });
-              await rename(copy.staged, copy.dest);
-            } finally {
-              await rm(copy.staging, { recursive: true, force: true }).catch(() => undefined);
-            }
-          }),
-        catch: (error) =>
-          refuse(error instanceof Refusal ? error.message : "Couldn't place a copy it brought"),
-      }),
-    { discard: true },
-  );

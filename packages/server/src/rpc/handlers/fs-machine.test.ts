@@ -316,6 +316,17 @@ describe("a joined machine's thread's files", () => {
       writeFileSync(secret, "TOKEN=synthetic");
       const refused = yield* handlers["fs.file"]({ path: secret, threadId }).pipe(Effect.flip);
       expect(refused.message).toContain("may hold credentials");
+      // A page in a stage (a reserved, hidden folder) isn't granted, by its own name or through a
+      // visible link, so its hidden siblings are never served.
+      const stage = join(dataDir, "shared", "ws-1", "attachments", ".gram-copy-x", "leaf");
+      mkdirSync(stage, { recursive: true });
+      writeFileSync(join(stage, "v1.html"), "<!doctype html>");
+      writeFileSync(join(stage, "hidden.txt"), "staged, not yet anyone's");
+      symlinkSync(join(stage, "v1.html"), join(shared, "staged.html"));
+      for (const path of [join(stage, "v1.html"), join(shared, "staged.html")]) {
+        const hidden = yield* handlers["fs.preview"]({ path, threadId }).pipe(Effect.flip);
+        expect(hidden.message).toMatch(/isn't where it may be read from/);
+      }
       // A plain name linked to it, and one linked into another workspace's folder: what each
       // really is is checked on the file opened, not only the name given.
       symlinkSync(secret, join(shared, "notes.txt"));

@@ -282,6 +282,19 @@ describe("questions.md with references", () => {
     expect(cleared.ok && parseQuestions(cleared.content)[0]?.refs).toBeUndefined();
   });
 
+  it("keeps a path's own spaces, and refuses a line break in one", () => {
+    const spaced = askQuestion(
+      undefined,
+      { question: "Q?", refs: ["/data/shared/ws-1/two  spaces.md"] },
+      "x",
+    );
+    if (!spaced.ok) throw new Error(spaced.problem);
+    expect(parseQuestions(spaced.content)[0]?.refs).toEqual(["/data/shared/ws-1/two  spaces.md"]);
+    expect(
+      askQuestion(undefined, { question: "Q?", refs: ["/data/a.md\nRef: /etc/passwd"] }, "x"),
+    ).toMatchObject({ ok: false });
+  });
+
   it("refuses more than six, or a link that isn't one", () => {
     const many = Array.from({ length: 7 }, (_, n) => `/data/${n}.md`);
     expect(askQuestion(undefined, { question: "Q?", refs: many }, "x")).toMatchObject({

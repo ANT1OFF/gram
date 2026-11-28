@@ -12,7 +12,10 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  linkSync,
+  renameSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,8 +27,15 @@ import { sharedTree } from "../shared/tree.ts";
 import { fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { confineQuestionVisuals } from "./mocks.ts";
-import { copyFromMachine, type PlacedMachine, takeBackCopies, type MadeCopy } from "./brought.ts";
-import { BROUGHT_FOLDER, placedPath, type ThreadPlaces, withCopiesTakenBack } from "./places.ts";
+import { copyFromMachine, type PlacedMachine } from "./brought.ts";
+import { STAGE_PREFIX } from "./copy-batch.ts";
+import {
+  BROUGHT_FOLDER,
+  inCopyBatch,
+  placedPath,
+  reclaimAllStages,
+  type ThreadPlaces,
+} from "./places.ts";
 
 /**
  * A worker's worktree on another machine (`there`, a folder standing in for its disk), its mirror
@@ -80,6 +90,27 @@ const filesIn = (dir: string): Array<string> =>
         entry.isDirectory() ? filesIn(join(dir, entry.name)) : [entry.name],
       )
     : [];
+
+/** A question naming `refs`, placed in one batch and recorded by `record`. */
+const askedThen = <B, F>(
+  places: ThreadPlaces,
+  refs: ReadonlyArray<string>,
+  record: (placed: ReadonlyArray<string>) => Effect.Effect<B, F>,
+  kept?: (recorded: B) => boolean,
+) =>
+  inCopyBatch(
+    places,
+    (batch) =>
+      confineQuestionVisuals({ refs }, (path, want) => placedPath(places, path, want, batch)).pipe(
+        Effect.map((placed) => placed.refs ?? []),
+      ),
+    record,
+    kept,
+  );
+
+/** `askedThen`, recording nothing: the question's placed refs. */
+const asked = (places: ThreadPlaces, refs: ReadonlyArray<string>) =>
+  askedThen(places, refs, (placed) => Effect.succeed(placed));
 
 const refusal = <A>(effect: Effect.Effect<A, { readonly message: string }>) =>
   effect.pipe(
@@ -301,12 +332,7 @@ describe("placedPath", () => {
     Effect.gen(function* () {
       const { dir, here, mock, worktree, remote } = yield* setup;
       const refused = yield* refusal(
-        withCopiesTakenBack((made) =>
-          confineQuestionVisuals(
-            { refs: [join(mock, "v1.html"), join(dir, "there", "outside.png")] },
-            (path, want) => placedPath(remote, path, want, made),
-          ),
-        ),
+        asked(remote, [join(mock, "v1.html"), join(dir, "there", "outside.png")]),
       );
       expect(refused).toMatch(/outside.png is outside/);
       expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
@@ -391,37 +417,47 @@ describe("placedPath", () => {
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
-  it.effect("takes back only a copy still its own, never one another request put there since", () =>
+  it.effect("publishes a question's copies with one rename, and records it only then", () =>
     Effect.gen(function* () {
       const { here, mock, worktree, remote } = yield* setup;
-      const machine = remote.machine as PlacedMachine;
-      const place = { root: here, folder: BROUGHT_FOLDER };
-      const made: Array<MadeCopy> = [];
-      const page = yield* copyFromMachine(
-        machine,
-        join(mock, "v1.html"),
-        [mock],
-        "file",
-        place,
-        made,
+      const attachments = join(here, BROUGHT_FOLDER);
+      // The record fails: what the batch published is removed, and nothing else.
+      let recorded = 0;
+      const failed = yield* refusal(
+        askedThen(remote, [join(mock, "v1.html"), join(worktree, "notes.md")], () =>
+          Effect.suspend(() => {
+            recorded += 1;
+            return Effect.fail({ message: "the questions file is busy" });
+          }),
+        ),
       );
-      expect(made).toHaveLength(1);
-      // Another request brings the same page again, replacing the folder with its own.
-      yield* copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", place);
-      yield* takeBackCopies(made);
-      expect(existsSync(page)).toBe(true);
-      // Its own, untouched since, it does take back.
-      const mine: Array<MadeCopy> = [];
-      const notes = yield* copyFromMachine(
-        machine,
-        join(worktree, "notes.md"),
-        [worktree],
-        "file",
-        place,
-        mine,
+      expect(failed).toBe("the questions file is busy");
+      expect(recorded).toBe(1);
+      expect(filesIn(attachments)).toEqual([]);
+      // The folder copies go in is swapped while they are staged: nothing is published, and the
+      // question is never recorded.
+      const elsewhere = join(here, "elsewhere");
+      const swapped = yield* refusal(
+        inCopyBatch(
+          remote,
+          (batch) =>
+            placedPath(remote, join(mock, "v1.html"), "file", batch).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  renameSync(attachments, elsewhere);
+                  mkdirSync(attachments);
+                }),
+              ),
+            ),
+          () =>
+            Effect.sync(() => {
+              recorded += 1;
+            }),
+        ),
       );
-      yield* takeBackCopies(mine);
-      expect(existsSync(notes)).toBe(false);
+      expect(swapped).toMatch(/changed while they were written/);
+      expect(recorded).toBe(1);
+      expect(filesIn(attachments)).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
@@ -475,30 +511,22 @@ describe("placedPath", () => {
       }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
-  it.effect("puts back a copy a refused question had replaced, so earlier cards open it", () =>
+  it.effect("never changes what an earlier card opens, refused or kept", () =>
     Effect.gen(function* () {
       const { dir, mock, remote } = yield* setup;
-      const shown = yield* withCopiesTakenBack((made) =>
-        placedPath(remote, join(mock, "v1.html"), "file", made),
-      );
-      const before = readFileSync(shown, "utf8");
+      const [shown] = yield* asked(remote, [join(mock, "v1.html")]);
+      const before = readFileSync(shown!, "utf8");
       writeFileSync(join(mock, "v1.html"), "<!doctype html><p>changed");
       const refused = yield* refusal(
-        withCopiesTakenBack((made) =>
-          confineQuestionVisuals(
-            { refs: [join(mock, "v1.html"), join(dir, "there", "outside.png")] },
-            (path, want) => placedPath(remote, path, want, made),
-          ),
-        ),
+        asked(remote, [join(mock, "v1.html"), join(dir, "there", "outside.png")]),
       );
       expect(refused).toMatch(/outside.png is outside/);
-      expect(readFileSync(shown, "utf8")).toBe(before);
-      // Kept, the new one replaces it, and nothing of the old is left beside it.
-      yield* withCopiesTakenBack((made) => placedPath(remote, join(mock, "v1.html"), "file", made));
-      expect(readFileSync(shown, "utf8")).toBe("<!doctype html><p>changed");
-      expect(readdirSync(join(shown, "..", "..")).filter((name) => name.startsWith("."))).toEqual(
-        [],
-      );
+      expect(readFileSync(shown!, "utf8")).toBe(before);
+      // Kept, the new one is a copy of its own: the earlier card still opens what it showed.
+      const [again] = yield* asked(remote, [join(mock, "v1.html")]);
+      expect(again).not.toBe(shown);
+      expect(readFileSync(again!, "utf8")).toBe("<!doctype html><p>changed");
+      expect(readFileSync(shown!, "utf8")).toBe(before);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
@@ -549,10 +577,10 @@ describe("placedPath", () => {
       expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
       const part = fileReadsOn(proc).part!;
       const outside = { allowed: false, refusal: "outside" };
-      const asked = (visibleOnly: boolean) =>
+      const read = (visibleOnly: boolean) =>
         part(join(worktree, "visible.yml"), [worktree], outside, 0, 1024, visibleOnly);
-      expect((yield* asked(false)).size).toBeGreaterThan(0);
-      expect((yield* asked(true).pipe(Effect.flip)).message).toMatch(
+      expect((yield* read(false)).size).toBeGreaterThan(0);
+      expect((yield* read(true).pipe(Effect.flip)).message).toMatch(
         /isn't where it may be read from/,
       );
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
@@ -565,30 +593,89 @@ describe("placedPath", () => {
         const { here, mock, remote } = yield* setup;
         const tree = sharedTree(here);
         const listed = tree.list.pipe(Effect.map((listing) => listing.entries.map((e) => e.path)));
-        const before = yield* listed;
         let pending = "";
         // Placed and checked, but the question isn't accepted: nothing is placed.
-        yield* withCopiesTakenBack(
-          (made) =>
-            placedPath(remote, join(mock, "v1.html"), "file", made).pipe(
+        yield* askedThen(
+          remote,
+          [join(mock, "v1.html")],
+          (placed) =>
+            Effect.sync(() => {
+              pending = placed[0]!;
+              return placed;
+            }),
+          () => false,
+        ).pipe(Effect.tap(() => Effect.sync(() => expect(existsSync(pending)).toBe(false))));
+        expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+        // While staged, the copy is neither where it will be nor seen by the sync.
+        yield* asked(remote, [join(mock, "v1.html")]);
+        const published = yield* listed;
+        yield* inCopyBatch(
+          remote,
+          (batch) =>
+            placedPath(remote, join(mock, "v1.html"), "file", batch).pipe(
               Effect.tap((path) =>
                 Effect.gen(function* () {
-                  pending = path;
                   expect(existsSync(path)).toBe(false);
-                  expect(yield* listed).toEqual(before);
+                  expect(yield* listed).toEqual(published);
                 }),
               ),
             ),
-          () => false,
+          (path) =>
+            Effect.sync(() => {
+              expect(existsSync(path)).toBe(true);
+            }),
         );
-        expect(existsSync(pending)).toBe(false);
-        expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
-        // Accepted, it is placed where the question names it.
-        const kept = yield* withCopiesTakenBack((made) =>
-          placedPath(remote, join(mock, "v1.html"), "file", made),
-        );
-        expect(kept).toBe(pending);
-        expect(existsSync(kept)).toBe(true);
       }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect(
+    "reclaims a stage a request left behind, as the server starts or the next one begins",
+    () =>
+      Effect.gen(function* () {
+        const { here, mock, remote } = yield* setup;
+        const attachments = join(here, BROUGHT_FOLDER);
+        mkdirSync(join(attachments, `${STAGE_PREFIX}left-behind`, "x"), { recursive: true });
+        mkdirSync(join(attachments, `${STAGE_PREFIX}old`, "x"), { recursive: true });
+        writeFileSync(join(attachments, `${STAGE_PREFIX}old`, "x", "a.md"), "stale");
+        const hourAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+        utimesSync(join(attachments, `${STAGE_PREFIX}old`), hourAgo, hourAgo);
+        // The next request takes the old one for an orphan; one under way is left alone.
+        yield* asked(remote, [join(mock, "v1.html")]);
+        expect(existsSync(join(attachments, `${STAGE_PREFIX}old`))).toBe(false);
+        expect(existsSync(join(attachments, `${STAGE_PREFIX}left-behind`))).toBe(true);
+        // As the server starts, no request is under way: every stage goes.
+        yield* reclaimAllStages(join(here, ".."));
+        expect(readdirSync(attachments).filter((name) => name.startsWith(STAGE_PREFIX))).toEqual(
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("keeps no copy of a hard link to a file outside the folders, or to a secret", () =>
+    Effect.gen(function* () {
+      const { dir, here, worktree, remote } = yield* setup;
+      const proc = yield* Proc;
+      const secret = join(dir, "there", "token.txt");
+      writeFileSync(secret, "synthetic");
+      linkSync(secret, join(worktree, "notes-copy.txt"));
+      // Its name is plain and in the worktree: the host refuses it for having another name.
+      expect(yield* refusal(placedPath(remote, "notes-copy.txt"))).toMatch(/another name too/);
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+      // And a host's own reads know a configured secret by the file it is.
+      const read = yield* fileReadsOn(proc, [secret])
+        .file(
+          join(worktree, "notes-copy.txt"),
+          [worktree],
+          { allowed: false, refusal: "outside" },
+          1024,
+        )
+        .pipe(Effect.flip);
+      expect(read.message).toMatch(/credentials/);
+      // So does placing one here.
+      const local = { ...remote, machine: undefined, secrets: [secret] };
+      expect(yield* refusal(placedPath(local, join(worktree, "notes-copy.txt")))).toMatch(
+        /credentials/,
+      );
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 });

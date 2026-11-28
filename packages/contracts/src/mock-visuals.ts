@@ -68,6 +68,8 @@ export const mockRefKind = (path: string): MockRefKind | undefined =>
 export const QUESTION_REFS_MAX = 6;
 
 const URL_REF = /^https?:\/\//i;
+// oxlint-disable-next-line no-control-regex -- refusing control characters is the point
+const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
  * What a question's reference is, which decides how its Open button opens it: a web `url`, a mock
@@ -95,9 +97,9 @@ export const refName = (ref: string): string => {
   }
 };
 
-/** A question's `refs` as kept: each on one line, the empty ones left out. */
+/** A question's `refs` as kept: each as given, trimmed, the empty ones left out. */
 export const givenRefs = (refs: ReadonlyArray<string>): string[] =>
-  refs.map((ref) => ref.replaceAll(/\s+/g, " ").trim()).filter((ref) => ref !== "");
+  refs.map((ref) => ref.trim()).filter((ref) => ref !== "");
 
 /** Why a question's `refs` are refused, by their shape; `undefined` when they are fine. */
 export const refsProblem = (refs: ReadonlyArray<string> | undefined): string | undefined => {
@@ -108,6 +110,9 @@ export const refsProblem = (refs: ReadonlyArray<string> | undefined): string | u
   for (const raw of refs) {
     const ref = raw.trim();
     if (ref === "") return "A ref can't be empty: give a path in your folders or an https link.";
+    if (CONTROL.test(ref)) {
+      return `${pathName(ref)} has a line break or another control character in it, which a ref can't hold.`;
+    }
     if (ref.length > MOCK_PATH_MAX) return `Keep each ref shorter: ${pathName(ref)} isn't.`;
     if (refKind(ref) === "url") {
       if (!URL.canParse(ref)) return `${ref} isn't a link Gram can open.`;

@@ -61,7 +61,7 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { placedForQuestion, questionVisualsFor, threadPlacesHere } from "../preview/places.ts";
+import { placedQuestion, threadPlacesHere } from "../preview/places.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
@@ -130,7 +130,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     };
     const workerSandbox = yield* makeWorkerSandbox(planning);
     yield* orchestration.setWorkerAdmission(workerSandbox.admission);
-    const visualsFor = questionVisualsFor(store, yield* threadPlacesHere);
+    const askPlaced = placedQuestion(store, yield* threadPlacesHere);
     const sandboxPlans = new WeakMap<
       object,
       {
@@ -688,12 +688,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           if (problem !== undefined) {
             return yield* new AppToolError({ tool: "ask_question", message: problem });
           }
-          const question = yield* placedForQuestion(
+          const question = yield* askPlaced(
             "ask_question",
-            (made) =>
-              visualsFor("ask_question", worker, asked, made).pipe(
-                Effect.flatMap((confined) => orchestration.askQuestion(worker, confined)),
-              ),
+            worker,
+            asked,
+            (confined) => orchestration.askQuestion(worker, confined),
             (recorded) => recorded !== undefined,
           );
           const superseded =
@@ -1018,13 +1017,9 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           const shape = askQuestion(undefined, input, date);
           if (!shape.ok)
             return yield* new AppToolError({ tool: "ask_user", message: shape.problem });
-          const { write, result } = yield* placedForQuestion("ask_user", (made) =>
-            visualsFor("ask_user", caller, input, made).pipe(
-              Effect.flatMap((confined) =>
-                orchestration.memoryQuestions.modify(workspaceId, (current) =>
-                  questionEdit("ask_user", askQuestion(current, confined, date)),
-                ),
-              ),
+          const { write, result } = yield* askPlaced("ask_user", caller, input, (confined) =>
+            orchestration.memoryQuestions.modify(workspaceId, (current) =>
+              questionEdit("ask_user", askQuestion(current, confined, date)),
             ),
           );
           yield* showWrite(caller, workspaceId, write);

@@ -187,6 +187,11 @@ const filePart = (
     yield* refuseSecretNow(handle, scoped.target, secrets);
     const cant = new InvalidState({ message: `Can't read ${path}` });
     const info = yield* Effect.tryPromise({ try: () => handle.stat(), catch: () => cant });
+    if (visibleOnly && info.nlink > 1) {
+      return yield* new InvalidState({
+        message: `${path} has another name too (a hard link), so Gram keeps no copy of it`,
+      });
+    }
     const wanted = Math.max(0, Math.min(length, HOST_FILE_PART_BYTES, info.size - offset));
     const bytes = Buffer.alloc(wanted);
     let filled = 0;

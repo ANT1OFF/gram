@@ -1,7 +1,7 @@
 import { InvalidState } from "@gram/contracts";
 import { isInside, physicalPathAsync, tryRealPath, tryRealPathSync } from "@gram/git";
 import type { FileHandle } from "node:fs/promises";
-import { readlink } from "node:fs/promises";
+import { readlink, stat } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 
@@ -158,4 +158,26 @@ export const refuseSecretNow = (
             : []),
         ]);
         if (names.some((name) => insideSecret(name, now))) return yield* secretRefusal(path);
+        const opened = yield* Effect.promise(() => handle.stat({ bigint: true }));
+        if (yield* isSecretFile(opened, secrets)) return yield* secretRefusal(path);
+      });
+
+/**
+ * Whether `file`, by its device and inode, is one of the configured `secrets` that is a file: a
+ * hard link to a secret has another name, inside a checkout say, but is the same file.
+ */
+export const isSecretFile = (
+  file: { readonly dev: bigint; readonly ino: bigint },
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<boolean> =>
+  secrets.length === 0
+    ? Effect.succeed(false)
+    : Effect.promise(async () => {
+        for (const secret of secrets) {
+          const info = await stat(secret, { bigint: true }).catch(() => undefined);
+          if (info?.isFile() === true && info.dev === file.dev && info.ino === file.ino) {
+            return true;
+          }
+        }
+        return false;
       });

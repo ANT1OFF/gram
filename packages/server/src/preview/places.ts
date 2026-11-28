@@ -22,15 +22,15 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { SharedFolders, type SharedPlaces } from "../shared/shared-folders.ts";
 import { ServerConfig } from "../config.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { copyFromMachine, type PlacedMachine, SHARED_QUOTA } from "./brought.ts";
 import {
-  copyFromMachine,
-  type MadeCopy,
-  type PlacedMachine,
-  SHARED_QUOTA,
-  keepCopies,
-  stagedPathOf,
-  takeBackCopies,
-} from "./brought.ts";
+  commitBatch,
+  type CopyBatch,
+  discardBatch,
+  newCopyBatch,
+  reclaimStages,
+  stagedIn,
+} from "./copy-batch.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
 
 export {
@@ -93,7 +93,7 @@ export const placedPath = (
   places: ThreadPlaces,
   input: string,
   want: Want = "file",
-  made?: Array<MadeCopy>,
+  batch?: CopyBatch,
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
     const shared = places.shared;
@@ -131,11 +131,10 @@ export const placedPath = (
       places.roots,
       want,
       { root: places.shared.here, folder: BROUGHT_FOLDER, quota: SHARED_QUOTA },
-      made,
+      batch,
     );
-    const staged = made?.findLast((copy) => stagedPathOf(copy, local) !== undefined);
-    const now = staged === undefined ? local : stagedPathOf(staged, local)!;
-    yield* confinedPath(now, [places.shared.here], want, places.secrets);
+    yield* confinedPath(stagedIn(batch, local), [places.shared.here], want, places.secrets);
+    batch?.placed.push({ path: local, want });
     return local;
   });
 
@@ -158,6 +157,7 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
     const nameOf = yield* machineNames;
     const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
     const secrets = config?.secretPaths ?? [];
+    if (config !== undefined) yield* reclaimAllStages(join(config.dataDir, "shared"));
     return (thread) =>
       Effect.gen(function* () {
         const roots = checkoutRoots(thread);
@@ -186,6 +186,20 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
         );
         return { roots, shared, machine, secrets };
       });
+  });
+
+/**
+ * Removes every stage under each workspace's `attachments/` in `sharedRoot`, whatever its age: run
+ * as the server starts, when no request of its own is under way, for what one it ran before left.
+ */
+export const reclaimAllStages = (sharedRoot: string): Effect.Effect<void> =>
+  Effect.promise(async () => {
+    const workspaces = await readdir(sharedRoot, { withFileTypes: true }).catch(() => []);
+    for (const workspace of workspaces) {
+      if (workspace.isDirectory()) {
+        await reclaimStages(join(sharedRoot, workspace.name, BROUGHT_FOLDER), 0);
+      }
+    }
   });
 
 /** How many copies of other machines' pages `keepNewest` keeps for previews. */
@@ -217,11 +231,42 @@ const hasVisuals = (option: QuestionChoice): boolean =>
   option.image !== undefined || option.preview !== undefined;
 
 /**
- * `ask_user`'s and `ask_question`'s visuals and references placed for the thread that asks
- * (`confineQuestionVisuals` over `placedPath`), their copies staged in `made`: what has none passes
- * as it is. The caller places them once the question is accepted (`withCopiesTakenBack`).
+ * One request's copies, all or nothing: `stage` places what the request names, its copies staged
+ * in one batch; the batch is published with one rename and each published path checked again
+ * where it now is; and only then is `record` run, such as a question written down. When any step
+ * fails, is interrupted, or `kept` says the result wasn't accepted, everything the batch staged or
+ * published is removed: nothing an earlier card opens is ever replaced.
  */
-export const questionVisualsFor =
+export const inCopyBatch = <A, E, B, F>(
+  places: ThreadPlaces,
+  stage: (batch: CopyBatch | undefined) => Effect.Effect<A, E>,
+  record: (staged: A, batch: CopyBatch | undefined) => Effect.Effect<B, F>,
+  kept: (recorded: B) => boolean = () => true,
+): Effect.Effect<B, E | F | MockRefused> =>
+  Effect.suspend(() => {
+    const batch =
+      places.shared === undefined ? undefined : newCopyBatch(places.shared.here, BROUGHT_FOLDER);
+    const drop = batch === undefined ? Effect.void : discardBatch(batch);
+    return Effect.gen(function* () {
+      const staged = yield* stage(batch);
+      if (batch !== undefined) {
+        yield* commitBatch(batch);
+        for (const placed of batch.placed) {
+          yield* confinedPath(placed.path, [batch.root], placed.want, places.secrets);
+        }
+      }
+      const recorded = yield* record(staged, batch);
+      if (!kept(recorded)) yield* drop;
+      return recorded;
+    }).pipe(Effect.onError(() => drop));
+  });
+
+/**
+ * `ask_user`'s and `ask_question`'s visuals and references placed for the thread that asks
+ * (`confineQuestionVisuals` over `placedPath`), then the question recorded with them by `record`,
+ * all in one `inCopyBatch`; a question with none is recorded as it is. A refusal is the tool's.
+ */
+export const placedQuestion =
   (
     store: Pick<ThreadStoreShape, "getThread">,
     placesOf: (thread: Thread) => Effect.Effect<ThreadPlaces>,
@@ -232,57 +277,36 @@ export const questionVisualsFor =
       readonly mock?: string | undefined;
       readonly refs?: ReadonlyArray<string> | undefined;
     },
+    B,
+    F,
   >(
     tool: string,
     caller: ThreadId,
     input: I,
-    made: Array<MadeCopy>,
-  ): Effect.Effect<I, AppToolError> =>
+    record: (confined: I) => Effect.Effect<B, F>,
+    kept?: (recorded: B) => boolean,
+  ) =>
     Effect.gen(function* () {
       if (
         input.mock === undefined &&
         input.refs === undefined &&
         !(input.options ?? []).some(hasVisuals)
       )
-        return input;
+        return yield* record(input);
       const thread = yield* store
         .getThread(caller)
         .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
       const places = yield* placesOf(thread);
-      return yield* confineQuestionVisuals(input, (path, want) =>
-        placedPath(places, path, want, made),
-      ).pipe(Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })));
-    });
-
-/**
- * Runs `run`, whose copies stay staged (`MadeCopy`), and places them only when it succeeds and
- * `kept` says its result was accepted, such as a question recorded; otherwise drops them, so a
- * refused question leaves the shared folder, and every card made before, as they were.
- */
-export const withCopiesTakenBack = <A, E>(
-  run: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
-  kept: (result: A) => boolean = () => true,
-): Effect.Effect<A, E | MockRefused> =>
-  Effect.suspend(() => {
-    const made: Array<MadeCopy> = [];
-    return run(made).pipe(
-      Effect.onError(() => takeBackCopies(made)),
-      Effect.tap((result) => (kept(result) ? keepCopies(made) : takeBackCopies(made))),
+      return yield* inCopyBatch(
+        places,
+        (batch) =>
+          confineQuestionVisuals(input, (path, want) => placedPath(places, path, want, batch)),
+        (confined) => record(confined),
+        kept,
+      );
+    }).pipe(
+      Effect.catchIf(
+        (error): error is MockRefused => error instanceof MockRefused,
+        (refused) => Effect.fail(new AppToolError({ tool, message: refused.message })),
+      ),
     );
-  });
-
-/**
- * `withCopiesTakenBack` for `ask_user` and `ask_question`: the copies are placed only once the
- * question is recorded (`kept`), and a copy that can't be placed is the tool's refusal.
- */
-export const placedForQuestion = <A, E>(
-  tool: string,
-  run: (made: Array<MadeCopy>) => Effect.Effect<A, E>,
-  kept?: (result: A) => boolean,
-) =>
-  withCopiesTakenBack(run, kept).pipe(
-    Effect.catchIf(
-      (error): error is MockRefused => error instanceof MockRefused,
-      (refused) => Effect.fail(new AppToolError({ tool, message: refused.message })),
-    ),
-  );

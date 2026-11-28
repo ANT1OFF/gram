@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { openOutside } from "../fs/files.ts";
-import { insideSecret, secretPlacesNow } from "../fs/secret-paths.ts";
+import { insideSecret, isSecretFile, secretPlacesNow } from "../fs/secret-paths.ts";
 import { ServerConfig } from "../config.ts";
 import * as Option from "effect/Option";
 import { isInside, realPath, tryRealPath } from "@gram/git";
@@ -223,6 +223,11 @@ const serveFile = (
     yield* unchanged;
     const info = yield* Effect.tryPromise({ try: () => handle.stat(), catch: missing });
     if (!info.isFile() || info.size > PREVIEW_FILE_MAX_BYTES) return yield* missing();
+    const opened = yield* Effect.tryPromise({
+      try: () => handle.stat({ bigint: true }),
+      catch: missing,
+    });
+    if (yield* isSecretFile(opened, secrets)) return yield* missing();
     res.writeHead(200, {
       ...headers,
       "content-type": CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",

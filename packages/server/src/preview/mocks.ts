@@ -25,7 +25,7 @@ import { readdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { readUpTo, resolveScopedIn } from "../fs/files.ts";
 import { openInRoots } from "../fs/open-in-roots.ts";
-import { insideSecret, secretPlacesNow } from "../fs/secret-paths.ts";
+import { insideSecret, isSecretFile, secretPlacesNow } from "../fs/secret-paths.ts";
 
 /** Why a mock or a picture can't be shown, in words the agent can act on. */
 export class MockRefused extends Data.TaggedError("MockRefused")<{ readonly message: string }> {}
@@ -74,9 +74,10 @@ export const confinedPath = (
       return yield* refuse(`${name} may hold credentials`);
     }
     const info = yield* Effect.tryPromise({
-      try: () => stat(real),
+      try: () => stat(real, { bigint: true }),
       catch: () => refuse(`${name} doesn't exist`),
     });
+    if (yield* isSecretFile(info, secrets)) return yield* refuse(`${name} may hold credentials`);
     if (want === "file" && !info.isFile()) return yield* refuse(`${name} isn't a file`);
     if (want === "dir" && !info.isDirectory()) return yield* refuse(`${name} isn't a folder`);
     return target;
