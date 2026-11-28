@@ -1,22 +1,28 @@
 import { embeddingOn, type HostedDeviceDone, type HostedDeviceView } from "@gram/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { errorMessage } from "@/api/errors";
+import {
+  type HostedDeviceBridge,
+  hostedDeviceBridge,
+  useHostedDevice,
+} from "@/desktop/use-hosted-device";
 import { useServerSettings } from "@/settings-sync/store";
 
+import { SettingRow } from "./fields";
 import { HostedAsksSection } from "./hosted-asks-section";
 import { HostedDeviceActivityList } from "./hosted-device-activity";
 import { GROUP_TITLE, SETTINGS_CARD } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
 
-type Bridge = NonNullable<NonNullable<Window["gram"]>["hostedDevice"]>;
+type Bridge = HostedDeviceBridge;
 type Server = HostedDeviceView["servers"][number];
 type Workspace = Server["workspaces"][number];
 
-const bridgeOf = (): Bridge | undefined =>
-  typeof window === "undefined" ? undefined : window.gram?.hostedDevice;
+const bridgeOf = hostedDeviceBridge;
 
 const machine = () => (window.gram?.platform === "darwin" ? "this Mac" : "this computer");
 
@@ -32,20 +38,6 @@ const POLICY: Record<Workspace["policy"], string> = {
   on: "Commands and reads allowed",
   read: "Reads only",
   off: "Lending not allowed",
-};
-
-const useHostedDevice = (bridge: Bridge | undefined) => {
-  const [state, setState] = useState<HostedDeviceView | null>();
-  const read = useCallback(() => {
-    if (bridge === undefined) return;
-    void bridge.state().then(setState, () => setState(null));
-  }, [bridge]);
-  useEffect(() => {
-    if (bridge === undefined) return undefined;
-    read();
-    return bridge.onChange(read);
-  }, [bridge, read]);
-  return { state, read };
 };
 
 /**
@@ -281,6 +273,22 @@ function ServerCard({
             ? "Paused after three requests in a row were refused or went unanswered."
             : (server.problem ?? "Signed out. Sign in again.")}
         </p>
+      )}
+      {bridge.showInSidebar !== undefined && (
+        <SettingRow
+          label="Show in the sidebar"
+          description="Lists its workspaces beside yours, to open from there."
+          testId="hosted-sidebar"
+        >
+          <Switch
+            checked={server.sidebar !== false}
+            disabled={busy}
+            aria-label={`Show ${server.name} in the sidebar`}
+            onCheckedChange={(shown) =>
+              void act(async () => bridge.showInSidebar?.(server.origin, shown))
+            }
+          />
+        </SettingRow>
       )}
       {server.workspaces.map((workspace) => (
         <WorkspaceRow

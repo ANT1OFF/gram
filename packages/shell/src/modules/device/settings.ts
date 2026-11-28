@@ -38,6 +38,15 @@ const ServerSetting = Schema.Struct({
   workspaces: Schema.Array(WorkspaceSetting).check(Schema.isMaxLength(64)),
   paused: Schema.Boolean,
   asks: Schema.optionalKey(AsksSetting),
+  sidebar: Schema.optionalKey(Schema.Literal("hidden")),
+  listed: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String.check(Schema.isMaxLength(128)),
+        name: Schema.String.check(Schema.isMaxLength(256)),
+      }),
+    ).check(Schema.isMaxLength(64)),
+  ),
 });
 
 export const DeviceSettings = Schema.Struct({

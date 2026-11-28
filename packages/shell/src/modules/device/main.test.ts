@@ -73,6 +73,8 @@ const stateWith = (
       givesThreads: false,
       runsWork: false,
       paused,
+      sidebar: true,
+      listed: [],
       workspaces: [workspace(more)],
     },
   ],
