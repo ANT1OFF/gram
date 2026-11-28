@@ -24,6 +24,27 @@ every theme and in both modes.
   members through a mount option (`defaults.companion: "moss"`, `shell.companionSkins: [...]`), in
   the same way it sets `theme` and `defaults` today.
 
+## Version 2 (`gram.companion-skin/2`), as built
+
+Version 1 files are still read, and upgraded on import. Version 2 keeps the colour, glass, caps and
+safety rules below and adds:
+
+- **States.** `idle`, `working`, `needs`, `reply` and `error`, with `hover` and `listening` as
+  signals over them, and `blink` and `pop` as one-shot triggers. When several apply, the first of
+  error, needs, reply, working, idle wins.
+- **`renderer`.** `faces` (version 1's SVG or mark per state), `params` (Gram's own SVG renderer:
+  `shape`, `eyes`, `mouth`, `accessory`, `mark`), `rive` (a `.riv` asset, its artboard, state
+  machine and `GramCompanion` view model, only in a build with `VITE_COMPANION_RIVE=1`) or
+  `lottie` (refused for now). `fallback` is `pebble` or a `params` avatar, drawn whenever the
+  renderer can't be.
+- **`avatar.shape`.** Version 1's `rounded` is a `squircle`, so it isn't read as a radius name.
+- **`colours`.** `body`, `ink` and `accent` as token roles. Needs you and errors can't be remapped.
+- **`assets`.** The SVG and `.riv` files by id, which the renderer refers to.
+
+Built in: the set in `companion-presets.json`, designed in the companion studio (Pebble first). Idle is a still pose with a blink every 4
+to 9 s from a JS timer; only Working loops, and Motion Reduced or Off holds every skin still. Skins
+are kept in the browser's storage for now, not in the synced settings.
+
 ## The manifest (`gram.companion-skin/1`)
 
 | Field             | What it is                                                                                        |
@@ -46,8 +67,9 @@ because it needs a player library and a JSON format that is hard to bound.
 
 ## Picking, previewing and importing
 
-- **Settings → Appearance → Companion.** A card per skin plays its four states side by side. Beside
-  the cards: corner, size, motion and glass. A change shows on the live companion at once.
+- **The companion button.** Its setup dialog lists every skin as a tile with the lighter maker,
+  import and "describe it" beneath; right-clicking the icon opens Customize, with the same skins
+  as a compact row. A pick shows on the live companion at once. Settings has no companion section.
 - **Import.** A `.gramskin` file (a zip of `skin.json` plus `faces/` and `tools/`), or a single JSON
   file with the SVGs inline. Before anything is offered, the dialog lists what was checked and
   what was removed (board "Skin import").
@@ -71,7 +93,7 @@ because it needs a player library and a JSON format that is hard to bound.
   - Files: 512 KB per skin, 64 KB per SVG, at most 16 files.
   - SVG content: a `viewBox` is required, at most 2,000 elements, and nesting at most 32 deep.
   - The manifest is checked against its schema, and unknown fields are refused rather than ignored.
-- **Rendered inert.** Faces are drawn as `<img src="blob:…">` from the sanitized SVG, not inlined,
+- **Rendered inert.** Faces are drawn as `<img src="data:image/svg+xml,…">` from the sanitized SVG, not inlined,
   so even an SVG that got past the sanitizer cannot run code or reach the page.
 
   To colour faces by theme instead, the sanitized SVG is inlined in a closed shadow root with the
