@@ -100,7 +100,9 @@ fix what is yours:
 - **Conflicts with its base**: merge or rebase the base yourself, rerun your checks, push, and say in the
   pull request what you kept from each side. If the other side is a live worker's, ask it with
   `send_message` rather than guess.
-- **Failing checks**: fix and push. The monitor wakes you when they settle again.
+- **Failing checks**: fix and push. The monitor wakes you when they settle again. A failure seen while
+  other jobs still run gets one more wake when the run finishes, the moment its failed jobs can be
+  rerun; a rebind keeps the thread's monitors on the new pull request.
 - **A hold, a dependency, a required review or GitHub's rules**: keep the monitor on and wait for its
   owner. A `merge_freeze` on the base: wait with `schedule_wake`'s `freezeLifted` condition.
 - **GitHub refused**: the thread is told why. Fix it, then arm again.

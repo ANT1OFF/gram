@@ -44,6 +44,7 @@ import {
   dependencyBlocker,
   isBadgeOf,
   rebindBlocker,
+  reboundPr,
 } from "../git/extra-prs.ts";
 import { ghThreadEnv } from "../embedding/github-relay.ts";
 import { ghFolderOf } from "../fs/folders.ts";
@@ -276,7 +277,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           held = rebindBlocker(t, { repo, number }) ?? (same ? undefined : dependencyBlocker(t));
           if (held !== undefined) return t;
           return bindMainPr(t, {
-            ...(same ? t.boundPr : { repo, number }),
+            ...(same ? t.boundPr : reboundPr(t, { repo, number })),
             monitor: input.monitor ?? t.boundPr?.monitor ?? false,
           });
         });
@@ -450,7 +451,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_monitor",
         class: "self",
         description:
-          'Watch CI on this thread\'s pull request. When checks settle, Gram sends one message into this thread ("CI failed on #12: build" or "CI passed on #12"): mid-turn while you work where the agent supports it, otherwise waking you once you\'re idle, a newer one replacing any still waiting. Binds the branch\'s PR if none is bound.',
+          "Watch CI on this thread's pull request. When checks settle, Gram sends one message into this thread (\"CI failed on #12: build\" or \"CI passed on #12\"), and one more when a run that failed while still going finishes and can be rerun; pr_review_monitor covers CI the same way while it's on: mid-turn while you work where the agent supports it, otherwise waking you once you're idle, a newer one replacing any still waiting. Binds the branch's PR if none is bound.",
       },
       input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
       audience: OWN_PR_AUDIENCE,
@@ -1164,9 +1165,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   : undefined);
               if (refused !== undefined) return t;
               const bound: BoundPr =
-                t.boundPr !== undefined && samePr(t.boundPr, pr)
-                  ? t.boundPr
-                  : { repo: pr.repo, number: pr.number, monitor: false };
+                t.boundPr !== undefined && samePr(t.boundPr, pr) ? t.boundPr : reboundPr(t, pr);
               const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
               if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
                 refused = heldMessage(current);
