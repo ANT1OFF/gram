@@ -451,7 +451,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_monitor",
         class: "self",
         description:
-          "Watch CI on this thread's pull request. When checks settle, Gram sends one message into this thread (\"CI failed on #12: build\" or \"CI passed on #12\"), and one more when a run that failed while still going finishes and can be rerun; pr_review_monitor covers CI the same way while it's on: mid-turn while you work where the agent supports it, otherwise waking you once you're idle, a newer one replacing any still waiting. Binds the branch's PR if none is bound.",
+          'Watch CI on this thread\'s pull request. When checks settle, Gram sends one message into this thread ("CI failed on #12: build" or "CI passed on #12"): mid-turn while you work where the agent supports it, otherwise waking you once you\'re idle, a newer one replacing any still waiting. Binds the branch\'s PR if none is bound.',
       },
       input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
       audience: OWN_PR_AUDIENCE,
