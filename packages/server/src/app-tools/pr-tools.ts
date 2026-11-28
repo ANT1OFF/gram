@@ -45,6 +45,7 @@ import {
   dependencyBlocker,
   isBadgeOf,
   rebindBlocker,
+  reboundPr,
 } from "../git/extra-prs.ts";
 import { ghThreadEnv } from "../embedding/github-relay.ts";
 import { ghFolderOf } from "../fs/folders.ts";
@@ -273,7 +274,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           held = rebindBlocker(t, { repo, number }) ?? (same ? undefined : dependencyBlocker(t));
           if (held !== undefined) return t;
           return bindMainPr(t, {
-            ...(same ? t.boundPr : { repo, number }),
+            ...(same ? t.boundPr : reboundPr(t, { repo, number })),
             monitor: input.monitor ?? t.boundPr?.monitor ?? false,
           });
         });
@@ -1193,9 +1194,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   : undefined);
               if (refused !== undefined) return t;
               const bound: BoundPr =
-                t.boundPr !== undefined && samePr(t.boundPr, pr)
-                  ? t.boundPr
-                  : { repo: pr.repo, number: pr.number, monitor: false };
+                t.boundPr !== undefined && samePr(t.boundPr, pr) ? t.boundPr : reboundPr(t, pr);
               const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
               if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
                 refused = heldMessage(current);

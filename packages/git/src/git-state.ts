@@ -271,6 +271,7 @@ export const prFingerprint = (pr: PrStatus): string =>
     pr.headRefOid ?? "",
     pr.updatedAt ?? "",
     pr.checks,
+    String(pr.failedRunInProgress === true),
   ]);
 
 /** Swap in a PR and re-measure the rebase tier against its base; a timeout keeps `carried`'s tier. */
