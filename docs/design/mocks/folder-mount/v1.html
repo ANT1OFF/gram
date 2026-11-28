@@ -1,0 +1,663 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      Copy a folder from this Mac to a hosted workspace · directions · v1
+    </title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .fm-settings {
+        display: flex;
+        flex: 1 1 100%;
+        align-self: stretch;
+        position: relative;
+        min-height: 0;
+      }
+      .fm-nav {
+        width: 210px;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 12px;
+        border-right: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+      }
+      .fm-nav .sub {
+        padding-left: 30px;
+        font-size: var(--text-sm);
+      }
+      .fm-page {
+        flex: 1;
+        min-width: 0;
+        overflow: auto;
+        background: var(--surface-2);
+      }
+      .fm-page .content {
+        max-width: 680px;
+        margin: 0 auto;
+        gap: 16px;
+        padding: 24px;
+      }
+      .fm-card {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px 16px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-xl, 10px);
+        background: var(--surface-3);
+      }
+      .fm-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .fm-line .grow {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 180px;
+      }
+      .fm-folders {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-left: 2px;
+      }
+      .fm-folder {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 8px 10px;
+        border-radius: var(--radius-lg, 8px);
+        background: var(--surface-2);
+      }
+      .fm-folder .path {
+        font-family: var(--font-mono);
+        font-size: var(--text-sm);
+        flex: 1;
+        min-width: 160px;
+      }
+      .fm-title {
+        font-size: var(--text-xs, 12px);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--fg-muted);
+        padding: 0 4px;
+      }
+      .fm-sheet {
+        position: absolute;
+        inset: 0;
+        background: var(--scrim);
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        padding-top: 40px;
+      }
+      .fm-native {
+        width: 420px;
+        max-width: calc(100% - 32px);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 18px;
+        border-radius: var(--radius-xl, 10px);
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-lg, none);
+        font-size: var(--text-sm);
+      }
+      .fm-native .actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .fm-window {
+        width: 520px;
+        max-width: calc(100% - 32px);
+        display: flex;
+        flex-direction: column;
+        border-radius: var(--radius-xl, 10px);
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        box-shadow: var(--shadow-lg, none);
+        overflow: hidden;
+      }
+      .fm-window .body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 16px 18px;
+        font-size: var(--text-sm);
+      }
+      .fm-window .foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 12px 18px;
+        border-top: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+      }
+      .fm-facts {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 6px 14px;
+      }
+      .fm-facts dt {
+        color: var(--fg-muted);
+      }
+      .fm-facts dd {
+        margin: 0;
+      }
+      .fm-left {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: var(--radius-lg, 8px);
+        background: var(--surface-2);
+      }
+      .fm-left li {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .fm-left ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .fm-bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border-subtle);
+        overflow: hidden;
+        width: 100%;
+      }
+      .fm-bar i {
+        display: block;
+        height: 100%;
+        width: 38%;
+        background: var(--accent);
+      }
+      .vouched {
+        font-size: var(--text-xs, 12px);
+        color: var(--fg-subtle);
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Where a read-only copy of a folder on this Mac is started, decided and
+        followed, for a hosted workspace whose threads and workers then find it
+        beside their work. A makes a copy a property of a folder you already
+        lend; B gives copies a list and a decision window of their own, apart
+        from lending. Pick one by name.
+      </p>
+
+      <!-- ============================ A ============================ -->
+      <section
+        class="board"
+        data-name="A Beside lending"
+        data-size="1100x720"
+        data-states="off,decide,in-step,away"
+      >
+        <div class="board-frame">
+          <div class="app">
+            <div class="titlebar">
+              <span class="lights" aria-hidden="true"
+                ><i></i><i></i><i></i
+              ></span>
+              <span>Settings</span>
+            </div>
+            <div class="app-body">
+              <div class="fm-settings">
+                <nav class="fm-nav" aria-label="Settings sections">
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sliders"></i>General</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sparkle"></i>Agents &amp; models</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="orch"></i>Workspaces &amp; merging</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="globe"></i>Machines</a
+                  >
+                  <a class="nav-item sub" href="#" aria-current="page"
+                    >Hosted servers</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sun"></i>Appearance</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="bell"></i>Notifications</a
+                  >
+                </nav>
+                <div class="fm-page">
+                  <div class="content">
+                    <h2 style="margin: 0">Hosted servers</h2>
+
+                    <div class="fm-card">
+                      <div class="fm-line">
+                        <span class="grow">
+                          <strong>Example Co</strong>
+                          <span class="mono small muted"
+                            >https://gram.example.com</span
+                          >
+                          <span class="small muted"
+                            >Runs work sent from here · may borrow this
+                            Mac</span
+                          >
+                        </span>
+                        <button class="btn sm ghost" type="button">
+                          Refresh
+                        </button>
+                        <button class="btn sm ghost" type="button">
+                          Sign out
+                        </button>
+                      </div>
+
+                      <div class="divider"></div>
+
+                      <div class="fm-line">
+                        <span class="grow">
+                          <span
+                            >Platform
+                            <span class="muted">· Example Co</span></span
+                          >
+                          <span class="small muted">Lent · connected</span>
+                        </span>
+                        <button class="btn sm" type="button">Open</button>
+                        <button class="btn sm ghost" type="button">
+                          Stop lending
+                        </button>
+                      </div>
+
+                      <div class="fm-folders">
+                        <div class="fm-folder">
+                          <span class="path">~/code/app-assets</span>
+                          <span class="small muted" data-when="off,decide"
+                            >Asked for each command and file</span
+                          >
+                          <span class="badge success" data-when="in-step"
+                            ><i data-icon="check"></i>Copy in step · 14:02</span
+                          >
+                          <span class="badge warning" data-when="away"
+                            ><i data-icon="pause"></i>Copy as of 14:02 · this
+                            Mac is away</span
+                          >
+                          <label class="check small">
+                            <input
+                              class="switch"
+                              type="checkbox"
+                              data-when="off,decide"
+                              aria-label="Copy to Platform"
+                            />
+                            <input
+                              class="switch"
+                              type="checkbox"
+                              checked
+                              data-when="in-step,away"
+                              aria-label="Copy to Platform"
+                            />
+                            Copy to Platform
+                          </label>
+                        </div>
+                        <p
+                          class="small muted"
+                          style="margin: 0 2px"
+                          data-when="in-step"
+                        >
+                          312 files, 41 MB, read-only in every thread of
+                          Platform at
+                          <span class="mono">lent/app-assets</span>. Changes
+                          here follow while you are at this Mac. Turning the
+                          copy off deletes it on the server.
+                        </p>
+                        <p
+                          class="small muted"
+                          style="margin: 0 2px"
+                          data-when="away"
+                        >
+                          This Mac locked at 14:09. Threads still read the copy
+                          as it was at 14:02; changes follow again once you are
+                          back and lending is on.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="fm-title">Lending this Mac</div>
+                    <p class="small muted" style="margin: 0 4px">
+                      A hosted thread can ask to run a command or read a file in
+                      a folder you lend. Each request asks you first, and only
+                      while you are at this Mac. A folder you copy is also
+                      readable, without asking, by every thread of that
+                      workspace.
+                    </p>
+                  </div>
+                </div>
+
+                <!-- the decision: a dialog the system draws, as Lend this Mac… does today -->
+                <div class="fm-sheet" data-when="decide">
+                  <div
+                    class="fm-native"
+                    role="dialog"
+                    aria-label="Copy a folder"
+                  >
+                    <strong>Copy ~/code/app-assets to Platform?</strong>
+                    <span
+                      >312 files, 41 MB. Gram leaves out .git, 1,840 files Git
+                      ignores, 2 files that look like keys (.env.local,
+                      deploy/signing.pem) and 1 link.</span
+                    >
+                    <span
+                      >Every thread and member of Platform on gram.example.com,
+                      and its admins, can read the copy. Changes on this Mac
+                      follow while you are here. Nothing comes back to this
+                      Mac.</span
+                    >
+                    <span class="vouched"
+                      >Limits: 64 MB a file · 20,000 files · 2 GB a copy</span
+                    >
+                    <div class="actions">
+                      <button class="btn sm" type="button">Don't copy</button>
+                      <button class="btn sm primary" type="button">Copy</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================ B ============================ -->
+      <section
+        class="board"
+        data-name="B Copies of their own"
+        data-size="1100x760"
+        data-states="empty,review,copying,in-step,away,over-limit,org-off"
+      >
+        <div class="board-frame">
+          <div class="app">
+            <div class="titlebar">
+              <span class="lights" aria-hidden="true"
+                ><i></i><i></i><i></i
+              ></span>
+              <span>Settings</span>
+            </div>
+            <div class="app-body">
+              <div class="fm-settings">
+                <nav class="fm-nav" aria-label="Settings sections">
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sliders"></i>General</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sparkle"></i>Agents &amp; models</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="orch"></i>Workspaces &amp; merging</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="globe"></i>Machines</a
+                  >
+                  <a class="nav-item sub" href="#" aria-current="page"
+                    >Hosted servers</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="sun"></i>Appearance</a
+                  >
+                  <a class="nav-item" href="#"
+                    ><i data-icon="bell"></i>Notifications</a
+                  >
+                </nav>
+                <div class="fm-page">
+                  <div class="content">
+                    <h2 style="margin: 0">Hosted servers</h2>
+
+                    <div class="fm-card">
+                      <div class="fm-line">
+                        <span class="grow">
+                          <strong>Example Co</strong>
+                          <span class="mono small muted"
+                            >https://gram.example.com</span
+                          >
+                        </span>
+                        <button class="btn sm ghost" type="button">
+                          Refresh
+                        </button>
+                        <button class="btn sm ghost" type="button">
+                          Sign out
+                        </button>
+                      </div>
+                      <div class="divider"></div>
+                      <div class="fm-line">
+                        <span class="grow">
+                          <span
+                            >Platform
+                            <span class="muted">· Example Co</span></span
+                          >
+                          <span class="small muted">Lent · connected</span>
+                        </span>
+                        <button class="btn sm" type="button">Open</button>
+                        <button class="btn sm ghost" type="button">
+                          Stop lending
+                        </button>
+                      </div>
+                      <ul
+                        class="mono small muted"
+                        style="margin: 0; padding: 0 2px; list-style: none"
+                      >
+                        <li>~/code/app</li>
+                      </ul>
+                    </div>
+
+                    <!-- copies: a group of their own -->
+                    <div class="fm-title">Copies on gram.example.com</div>
+                    <div class="fm-card">
+                      <div class="fm-line">
+                        <span class="grow">
+                          <span>Read-only copies for Platform</span>
+                          <span
+                            class="small muted"
+                            data-when="empty,review,copying,in-step,away,over-limit"
+                            >Every thread of Platform, workers included, reads
+                            these without asking you. Nothing they do reaches
+                            this Mac.</span
+                          >
+                          <span class="small muted" data-when="org-off"
+                            >Example Co doesn't allow copies from members'
+                            computers in Platform.</span
+                          >
+                        </span>
+                        <button
+                          class="btn sm"
+                          type="button"
+                          data-when="empty,review,copying,in-step,away,over-limit"
+                          data-goto="B Copies of their own@review"
+                        >
+                          <i data-icon="plus"></i>Copy a folder…
+                        </button>
+                      </div>
+
+                      <p
+                        class="small muted"
+                        style="margin: 0"
+                        data-when="empty,review"
+                      >
+                        No copies yet. A copy is made once you pick a folder and
+                        allow it, and follows the folder while you are at this
+                        Mac.
+                      </p>
+
+                      <div
+                        class="fm-folders"
+                        data-when="copying,in-step,away,over-limit"
+                      >
+                        <div class="fm-folder">
+                          <span class="path">~/code/app-assets</span>
+                          <span class="small muted mono">lent/app-assets</span>
+                        </div>
+                        <div class="stack" style="gap: 6px; padding: 0 2px">
+                          <span class="small" data-when="copying"
+                            >Copying · 118 of 312 files · 16 of 41 MB</span
+                          >
+                          <div class="fm-bar" data-when="copying"><i></i></div>
+                          <span class="small" data-when="in-step"
+                            ><span class="badge success"
+                              ><i data-icon="check"></i>In step</span
+                            >
+                            312 files · 41 MB · last change 14:02</span
+                          >
+                          <span class="small" data-when="away"
+                            ><span class="badge warning"
+                              ><i data-icon="pause"></i>As of 14:02</span
+                            >
+                            This Mac locked at 14:09. Threads read the copy as
+                            it was; changes follow once you are back.</span
+                          >
+                          <span class="small" data-when="over-limit"
+                            ><span class="badge danger"
+                              ><i data-icon="alert"></i>Over the limit</span
+                            >
+                            The folder grew past 2 GB. The copy stays as it was
+                            at 14:02 and takes no more changes until it is
+                            smaller.</span
+                          >
+                          <span class="small muted"
+                            >Left out: .git, 1,840 files Git ignores, 2 files
+                            that look like keys, 1 link.</span
+                          >
+                          <div class="row" style="gap: 8px">
+                            <button class="btn sm ghost" type="button">
+                              Pause updates
+                            </button>
+                            <button class="btn sm ghost" type="button">
+                              Stop and delete the copy
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <span class="vouched"
+                        >Your copies in Platform: 41 MB of 5 GB · 64 MB a file ·
+                        20,000 files and 2 GB a copy</span
+                      >
+                    </div>
+                  </div>
+                </div>
+
+                <!-- the decision: a window of Gram's own, after the system's folder picker -->
+                <div class="fm-sheet" data-when="review">
+                  <div
+                    class="fm-window"
+                    role="dialog"
+                    aria-label="Copy a folder to Platform"
+                  >
+                    <div class="titlebar">
+                      <span class="lights" aria-hidden="true"
+                        ><i></i><i></i><i></i
+                      ></span>
+                      <span>Copy a folder to Platform</span>
+                    </div>
+                    <div class="body">
+                      <dl class="fm-facts">
+                        <dt>Folder</dt>
+                        <dd class="mono">/Users/ada/code/app-assets</dd>
+                        <dt>To</dt>
+                        <dd>
+                          https://gram.example.com
+                          <span class="muted"
+                            >· workspace Platform (the server says)</span
+                          >
+                        </dd>
+                        <dt>Copies</dt>
+                        <dd><strong>312 files, 41 MB</strong></dd>
+                      </dl>
+
+                      <div class="fm-left">
+                        <span class="small strong">Gram leaves these out</span>
+                        <ul class="small">
+                          <li>
+                            <span class="mono">.git</span
+                            ><span class="muted">always</span>
+                          </li>
+                          <li>
+                            <span>1,840 files Git ignores</span
+                            ><span class="muted">node_modules, dist, …</span>
+                          </li>
+                          <li>
+                            <span class="mono"
+                              >.env.local · deploy/signing.pem</span
+                            ><span class="muted">look like keys</span>
+                          </li>
+                          <li>
+                            <span class="mono">shared → ~/Dropbox/team</span
+                            ><span class="muted">a link</span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      <div class="callout">
+                        <i data-icon="eye"></i>
+                        <div class="stack">
+                          <span
+                            >Every thread and member of Platform, and the admins
+                            of Example Co, can read the copy. Agents read it
+                            without asking you, and what they read goes to their
+                            model.</span
+                          >
+                          <span
+                            >Changes on this Mac follow within seconds while you
+                            are here, and stop when it locks, sleeps or Gram
+                            quits. Nothing comes back to this Mac.</span
+                          >
+                        </div>
+                      </div>
+                    </div>
+                    <div class="foot">
+                      <span class="vouched"
+                        >Stop copying deletes the copy on the server.</span
+                      >
+                      <div class="row" style="gap: 8px">
+                        <button
+                          class="btn sm"
+                          type="button"
+                          data-goto="B Copies of their own@empty"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          class="btn sm primary"
+                          type="button"
+                          data-goto="B Copies of their own@copying"
+                        >
+                          Copy 312 files
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
