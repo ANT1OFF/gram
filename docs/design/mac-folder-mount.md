@@ -2,8 +2,9 @@
 
 [Up: lending this machine](personal-device.md) · [Mock](mocks/folder-mount/brief.md)
 
-Status: proposal, 28 November 2026. Nothing here is built. Building waits for a pick between the
-mock's directions and an independent security review of this note.
+Status: proposal, 28 November 2026. Johan approved the read-only copy and the mock's direction B
+the same day. Nothing here is built, and building waits for an independent security review of this
+note.
 
 [Lending this machine](personal-device.md) lets a hosted thread run one command or read one file on
 the person's computer, each asked on the computer, only for the thread the person is writing to,
@@ -314,8 +315,8 @@ device service in-process:
    not a sync.
 5. **Retention.** Default: 7 days without a resume, then deleted. Longer keeps work going over a
    holiday; shorter limits what a forgotten copy exposes.
-6. **Where it starts**: on a folder already lent (the mock's direction A) or in a group of its own
-   (direction B). The mock asks this.
+6. **Where it starts.** Decided on 28 November 2026: in a group of its own, apart from lending,
+   with Gram's own decision window (the mock's direction **B Copies of their own**, Johan).
 7. **The organisation's `copies` setting when nobody has set it.** Decided on 28 November 2026:
    **on** (Johan). It is a consent setting, not a feature flag. Every member can offer a copy as
    soon as this ships, each copy still decided by its person on their computer, and an admin can
