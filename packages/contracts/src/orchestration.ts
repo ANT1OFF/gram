@@ -1255,7 +1255,7 @@ const waitingLines = (waiting: DigestWaiting): ReadonlyArray<string> => {
   }
   if (waiting.resolved !== undefined && waiting.resolved.length > 0) {
     lines.push(
-      `Since your last digest these were marked done, by the user or by Gram from the user's words: ${waiting.resolved.map((title) => `"${inline(title)}"`).join(", ")}.`,
+      `Since your last digest marked done (by the user, or by Gram from their words): ${waiting.resolved.map((title) => `"${inline(title)}"`).join(", ")}.`,
     );
   }
   if (waiting.dismissed !== undefined && waiting.dismissed.length > 0) {
@@ -1327,7 +1327,7 @@ const questionLines = (
           : `${question.revised === true ? "answer changed by the user" : "answered by the user"}${question.recordedBy === "worker" ? " in a message to the worker, which recorded it word for word" : ""}${at}: ${quoted(question.answer ?? "", DIGEST_QUESTION_MAX)}${question.revised === true ? ". This replaces the answer you had: pass the change on to any worker you told the earlier one." : ""}`,
         question.delivered === undefined
           ? question.recordedBy === "worker"
-            ? "The worker recorded it itself, so there is nothing to pass on."
+            ? "The worker recorded it; nothing to pass on."
             : "No worker notification is recorded; the user's decision is still closed. Do not reopen or wake an archived worker."
           : `Worker notification: ${question.delivered}.`,
         "</worker-question>",
@@ -1426,7 +1426,7 @@ export const serializeDigest = (digest: OrchestrationDigest): string => {
   if (digest.paused !== undefined) {
     const detail = digest.paused.detail === undefined ? "" : `: ${digest.paused.detail}`;
     lines.push(
-      `Paused (${digest.paused.reason})${detail}. Spawning and messaging workers is refused until it is lifted. ${pauseLiftedBy(digest.paused.reason)}.`,
+      `Paused (${digest.paused.reason})${detail}. Spawning and messaging workers is refused. ${pauseLiftedBy(digest.paused.reason)}.`,
     );
   }
   if (digest.reasons.length > 0) {
