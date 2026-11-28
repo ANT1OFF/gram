@@ -595,8 +595,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
 
           // The second repo's PR moving is a reason of its own, under the repo's name.
           yield* digests(3);
-          expect(session.sent[2]?.text).toContain(
-            "'Mail trigger (acme/warehouse)': pull request opened; checks passed; pull request merged",
+          expect(session.sent[2]?.text).toMatch(
+            /'Mail trigger \(acme\/warehouse\)': pull request #(\d+) opened; checks passed; pull request #\1 merged/,
           );
         }),
       ),

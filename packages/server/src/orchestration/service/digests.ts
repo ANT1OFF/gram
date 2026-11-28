@@ -6,18 +6,15 @@ import {
   prioritizeDigestReports,
   DIGEST_REPORTS_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
-  type DigestReport,
   type DigestVariant,
   type OrchestrationDigest,
   type OrchestratorCharter,
-  type OrchestratorLedger,
   type WorkerLedgerEntry,
   type Thread,
   type ThreadId,
   type TurnId,
   type UserInput,
   type RosterModel,
-  type WorkerReport,
   type WorkspaceState,
   type WorkspaceId,
 } from "@gram/contracts";
@@ -50,6 +47,8 @@ import {
   digestGroups,
   markRepeatedInterfaces,
   quietWorkers,
+  unchangedWorkers,
+  userStillAway,
   rosterText,
   startMode,
   tidyNotes,
@@ -81,6 +80,7 @@ import {
 import type { OrchestrationShape } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Pauses } from "./pauses.ts";
+import { digestReports } from "./digest-reports.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -138,21 +138,6 @@ const charterLines = (
       ),
   ...(charter.otherWorkerModels === true ? [OTHER_WORKER_MODELS_LINE] : []),
 ];
-
-const digestReports = (
-  records: ReadonlyArray<{ readonly seq: number; readonly report: WorkerReport }>,
-  features: OrchestratorLedger["features"],
-): ReadonlyArray<DigestReport> => {
-  const known = new Map(
-    features.flatMap((feature) => feature.workers).map((worker) => [worker.threadId, worker]),
-  );
-  return records.flatMap(({ report }) => {
-    const worker = known.get(report.threadId);
-    return worker === undefined
-      ? []
-      : [{ ...report, title: worker.title, feature: worker.feature }];
-  });
-};
 
 /** What digests take from the rest of the service. */
 export interface DigestsDeps {
@@ -402,6 +387,16 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       });
       const limitNote = yield* orchestratorLimitNote(state, outbox, features, readAt);
       const questions = digestQuestions(outbox);
+      const unchanged = unchangedWorkers({
+        variant,
+        features,
+        changes: diff.changes,
+        reports,
+        asked: [...(questions?.triage ?? []), ...(questions?.closed ?? [])].map(
+          (question) => question.threadId,
+        ),
+        quiet,
+      });
       const awayMinutes = userAwayMinutes(
         Option.isSome(appActivity) ? yield* appActivity.value.inactiveSince : undefined,
         readAt,
@@ -440,6 +435,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
             }
           : {}),
         ...(quiet.length === 0 ? {} : { quiet }),
+        ...(unchanged.length === 0 ? {} : { unchanged }),
         ...(variant === "boot" || outbox.lastDigestAt === undefined
           ? {}
           : { lastDigestAt: outbox.lastDigestAt }),
@@ -461,6 +457,9 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ...(state.paused === undefined ? {} : { paused: state.paused }),
         ...(waiting === undefined ? {} : { waiting }),
         ...(awayMinutes === undefined ? {} : { userAwayMinutes: awayMinutes }),
+        ...(userStillAway(awayMinutes, outbox.lastDigestAt, readAt, variant)
+          ? { userStillAway: true as const }
+          : {}),
         ...(wroteMinutesAgo === undefined ? {} : { userWroteMinutesAgo: wroteMinutesAgo }),
         ...(questions === undefined ? {} : { questions }),
       };

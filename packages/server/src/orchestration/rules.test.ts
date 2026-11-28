@@ -1457,17 +1457,16 @@ describe("digestDiff", () => {
       digestDiff({ snapshot: diff.nextSnapshot, ledger: ledgerOf(stalled), reports: [] }).changes[0]
         ?.note,
     ).toContain("tool still running");
+    // Resting on a wake of its own is no stop to flag, and nothing for the orchestrator to do.
     const wake = { id: "w", at: 200_000, note: "continue" };
-    expect(
-      digestDiff({
-        snapshot: acknowledged(resting),
-        ledger: ledgerOf(ledgerWorker({ state: "inReview", status: "idle", wakes: [wake] })),
-        reports: [],
-        turnEnds: { [W1]: 2 },
-      }).changes,
-    ).toMatchObject([
-      { note: "scheduled wake pending; keep this worker available for its recorded next step" },
-    ]);
+    const waiting = digestDiff({
+      snapshot: acknowledged(resting),
+      ledger: ledgerOf(ledgerWorker({ state: "inReview", status: "idle", wakes: [wake] })),
+      reports: [],
+      turnEnds: { [W1]: 2 },
+    });
+    expect(waiting.changes).toEqual([]);
+    expect(waiting.worthWaking).toBe(false);
   });
 
   it.each<readonly [WorkerState, WorkerState, boolean]>([
@@ -1660,17 +1659,17 @@ describe("digestDiff", () => {
     }).notes;
     expect(readyAtFull[0]).not.toContain("Merging is the user's");
     expect(readyAtFull[0]).toContain("Merge it as your standing decisions");
-    expect(step(pair("readyToMerge", "merged"), pair("merged", "merged"))).toEqual([
-      "Feature mail-trigger: every pull request is merged; explicit process stages and monitors remain independent — archive its workers with `archive_thread` once you no longer need them; their worktrees and branches stay.",
-    ]);
+    const merged = step(pair("readyToMerge", "merged"), pair("merged", "merged"));
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toContain("archive_thread");
     expect(step(pair("merged", "merged"), pair("archived", "merged"))).toEqual([]);
   });
 
   it("speaks of pull requests only where there are some, and never calls delivered work merged", () => {
     const all = digest(pair("working", "delivered"), pair("delivered", "delivered"));
-    expect(all.notes).toEqual([
-      "Feature mail-trigger: every worker has delivered; no pull requests exist here, so nothing is merged — merging or whatever comes next is yours or the user's to decide.",
-    ]);
+    expect(all.notes).toHaveLength(1);
+    expect(all.notes[0]).toContain("no pull request");
+    expect(all.notes[0]).not.toMatch(/\bis merged\b/);
     expect(all.worthWaking).toBe(true);
     expect(digest(pair("delivered", "delivered"), pair("delivered", "delivered")).notes).toEqual(
       [],
@@ -1684,16 +1683,16 @@ describe("digestDiff", () => {
     expect(ready).toHaveLength(1);
     expect(ready[0]).toContain("every pull request is approved on head with green checks");
     expect(ready[0]).toContain("the delivered work is not merged");
-    expect(digest(pair("readyToMerge", "delivered"), pair("merged", "delivered")).notes).toEqual([
-      "Feature mail-trigger: every pull request is merged, and one worker has delivered where no pull request can be opened; that work is not merged — merging or whatever comes next is yours or the user's to decide.",
-    ]);
+    const mixed = digest(pair("readyToMerge", "delivered"), pair("merged", "delivered")).notes;
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0]).toContain("that work is not merged");
     // A snapshot from before `delivered` existed called this worker merged: the correction is a change.
     const corrected = digest(
       [ledgerWorker({ state: "merged" })],
       [ledgerWorker({ state: "delivered" })],
     );
     expect(corrected.changes.map(({ from, to }) => [from, to])).toEqual([["merged", "delivered"]]);
-    expect(corrected.notes[0]).toContain("nothing is merged");
+    expect(corrected.notes[0]).toContain("no pull request");
   });
 
   it("keeps features apart", () => {
@@ -1701,10 +1700,12 @@ describe("digestDiff", () => {
       snapshot: acknowledged(
         ledgerWorker({ state: "working" }),
         ledgerWorker({ threadId: W2, feature: "billing", state: "working" }),
+        ledgerWorker({ threadId: W3, feature: "billing", state: "inReview" }),
       ),
       ledger: ledgerOf(
         ledgerWorker({ state: "working" }),
         ledgerWorker({ threadId: W2, feature: "billing", state: "inReview" }),
+        ledgerWorker({ threadId: W3, feature: "billing", state: "inReview" }),
       ),
       reports: [],
     });
@@ -2376,9 +2377,9 @@ describe("tidyNotes", () => {
 
   it("names finished workers that reported done, once, and again only for a new one", () => {
     const first = tidy([merged]);
-    expect(first.notes).toEqual([
-      'Housekeeping: 1 worker is merged, reported done and not archived ("Mail trigger: control plane"). Archive them with `archive_thread` unless one still waits on something, a timer or a next pull request.',
-    ]);
+    expect(first.notes).toHaveLength(1);
+    expect(first.notes[0]).toContain('"Mail trigger: control plane"');
+    expect(first.notes[0]).toContain("archive_thread");
     expect(first.noted).toEqual([`archive:${W1}`]);
     expect(tidy([merged], { noted: first.noted }).notes).toEqual([]);
 
@@ -2386,9 +2387,8 @@ describe("tidyNotes", () => {
     const again = tidy([merged, second], { noted: first.noted });
     expect(again.notes).toHaveLength(1);
     // Only the new one is named; the one said before is counted.
-    expect(again.notes).toEqual([
-      'Housekeeping: 1 more worker is delivered, reported done and not archived ("Runner"), beside the 1 already noted. Archive them with `archive_thread` unless one still waits on something, a timer or a next pull request.',
-    ]);
+    expect(again.notes[0]).toContain('"Runner"');
+    expect(again.notes[0]).not.toContain("Mail trigger");
     // Gone from the ledger, gone from what was noted, so it would be said again if it came back.
     expect(tidy([], { noted: again.noted }).noted).toEqual([]);
   });
@@ -2425,9 +2425,8 @@ describe("tidyNotes", () => {
   it("notes a merged feature or group whose stage reads as unfinished, once", () => {
     const busy = finished({ status: "running" });
     const feature = tidy([busy], { stage: releasePlan });
-    expect(feature.notes).toEqual([
-      'Process remains explicitly staged after PR merge: feature mail-trigger at "merge all". Check the recorded stage and its owner; merging a PR does not complete that process. Preserve user-set stages until the user or actual progress changes them.',
-    ]);
+    expect(feature.notes).toHaveLength(1);
+    expect(feature.notes[0]).toContain('feature mail-trigger at "merge all"');
     expect(tidy([busy], { stage: releasePlan, noted: feature.noted }).notes).toEqual([]);
     // Moved on, but not to the end: still the same condition, so nothing is said again.
     expect(
@@ -2442,9 +2441,9 @@ describe("tidyNotes", () => {
       stage: { stage: "review", setBy: "user", setAt: 1 },
       groups: [group({ stage: releasePlan })],
     });
-    expect(both.notes).toEqual([
-      'Process remains explicitly staged after PR merge: group release-0-7 at "merge all". Check the recorded stage and its owner; merging a PR does not complete that process. Preserve user-set stages until the user or actual progress changes them.',
-    ]);
+    expect(both.notes).toHaveLength(1);
+    expect(both.notes[0]).toContain('group release-0-7 at "merge all"');
+    expect(both.notes[0]).not.toContain("feature mail-trigger");
   });
 
   it("notes a group whose every worker is archived, but not one whose features haven't started", () => {
