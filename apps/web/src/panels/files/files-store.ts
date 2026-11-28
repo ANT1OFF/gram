@@ -6,6 +6,7 @@ import { useLayoutStore } from "@/stores/layout";
 
 interface ThreadFiles {
   expanded: readonly string[];
+  foldedRoots?: readonly string[] | undefined;
   selected: string | undefined;
   open?: readonly string[] | undefined;
   line: number | undefined;
@@ -50,6 +51,7 @@ interface FilesState {
   mode: FilesMode;
   search: FilesSearch;
   toggle: (threadId: string, path: string) => void;
+  toggleRoot: (threadId: string, root: string) => void;
   select: (threadId: string, path: string | undefined) => void;
   closeFile: (threadId: string, path: string) => void;
   openAt: (threadId: string, path: string, line: number) => void;
@@ -85,6 +87,15 @@ export const useFilesStore = create<FilesState>()(
             ? current.expanded.filter((p) => p !== path)
             : [...current.expanded, path];
           return { byThread: { ...s.byThread, [threadId]: { ...current, expanded } } };
+        }),
+      toggleRoot: (threadId, root) =>
+        set((s) => {
+          const current = s.byThread[threadId] ?? EMPTY;
+          const folded = current.foldedRoots ?? [];
+          const foldedRoots = folded.includes(root)
+            ? folded.filter((p) => p !== root)
+            : [...folded, root];
+          return { byThread: { ...s.byThread, [threadId]: { ...current, foldedRoots } } };
         }),
       select: (threadId, selected) =>
         set((s) => ({
@@ -200,7 +211,7 @@ export function revealInFiles(threadId: string, root: string, path: string) {
 /**
  * Previews `path`, a file in one of the thread's checkout `roots`, with `line` to `end` highlighted
  * and scrolled to, and brings the right panel up on Files. For a file link in the transcript; a file
- * in the first root has its folders expanded in the tree.
+ * in one of the roots has its folders expanded in the tree.
  */
 export function showFileAt(
   threadId: ThreadId,
@@ -208,7 +219,7 @@ export function showFileAt(
   path: string,
   lines: { readonly line?: number | undefined; readonly end?: number | undefined } = {},
 ) {
-  const root = roots[0];
+  const root = roots.find((candidate) => path.startsWith(`${candidate}/`)) ?? roots[0];
   const relative =
     root !== undefined && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined;
   const folders = (relative ?? "")

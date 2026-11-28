@@ -85,7 +85,7 @@ test("the plan and the multi-repo caveat open by the keys, and Esc closes them w
   await page.keyboard.press("Enter");
   const caveat = page.getByTestId("beside-repos-popup");
   await expect(caveat).toContainText("api, web and docs");
-  await expect(caveat).toContainText("follow api only");
+  await expect(caveat).toContainText("put back api only");
   await page.keyboard.press("Escape");
   await expect(caveat).toHaveCount(0);
   await expect(pane(page)).toHaveAttribute("data-thread-id", made.inReview);
@@ -107,5 +107,5 @@ test("the same worker in the main view keeps its plan strip and its multi-repo n
   await openWorker(page);
   await pane(page).getByTestId("beside-open").click();
   await expect(page.getByTestId("plan-strip")).toBeVisible();
-  await expect(page.getByTestId("worker-banner-repos")).toContainText("api, web, docs");
+  await expect(page.getByTestId("worker-banner-repos")).toContainText("api, web and docs");
 });

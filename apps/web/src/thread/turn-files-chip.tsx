@@ -8,6 +8,7 @@ import { undoTurnErrorMessage } from "@/api/errors";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { formatStamp } from "@/lib/time";
+import { useThreadRepos } from "@/orchestration/use-thread-repos";
 import { turnTarget } from "@/panels/turn-diff";
 import { useLayoutStore } from "@/stores/layout";
 
@@ -44,6 +45,8 @@ export function TurnFilesChip({
     mutationFn: () => api.undoTurn(threadId, turnId),
     onSettled: () => setConfirming(false),
   });
+  const { names } = useThreadRepos(threadId);
+  const first = names !== undefined && names.others.length > 0 ? names.primary : undefined;
   const changed = data?.repo ? (data.files ?? []) : [];
   const count = changed.length;
   if (count === 0) return null;
@@ -76,6 +79,11 @@ export function TurnFilesChip({
         >
           <FileDiff aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
           {files(count)} changed
+          {first !== undefined && (
+            <span data-testid="turn-files-repo" className="font-normal text-muted-foreground">
+              in {first}
+            </span>
+          )}
         </Hint>
         <span
           className="font-mono text-meta tabular-nums"
@@ -143,6 +151,11 @@ export function TurnFilesChip({
           )}
         </span>
       </div>
+      {first !== undefined && undone === undefined && (
+        <p data-testid="turn-files-first-repo" className="text-meta text-subtle">
+          Undo puts back {first}'s files only, for now.
+        </p>
+      )}
       {refused !== undefined && (
         <p
           role="status"

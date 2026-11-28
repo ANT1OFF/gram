@@ -1,6 +1,6 @@
 import type { FsEntry, ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, GitBranch } from "lucide-react";
 import {
   createContext,
   useContext,
@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { useApi } from "@/api/context";
@@ -15,11 +16,12 @@ import { errorMessage } from "@/api/errors";
 import { folderAccessDenial } from "@/api/folder-access";
 import { FolderAccessRecovery } from "@/components/folder-access-recovery";
 import { cn } from "@/lib/utils";
-import { Shimmer } from "@/motion";
+import { Shimmer, Spinner } from "@/motion";
 
 import { fileIcon } from "./file-icon";
 import { useFilesStore } from "./files-store";
 import { filesProblem } from "./files-problem";
+import { RootMatches, rootMatches, useRootNames } from "./root-matches";
 
 export const filesQueryKey = (threadId: string, path: string, showHidden: boolean) =>
   ["fs.list", threadId, path, showHidden] as const;
@@ -79,12 +81,31 @@ export function treeKeyDown(event: KeyboardEvent<HTMLUListElement>) {
   next?.focus();
 }
 
+/** One repository's root in a tree of several: its folder, name and branch, and its PR's chip. */
+export interface TreeRoot {
+  readonly path: string;
+  readonly name: string;
+  readonly branch: string | undefined;
+  readonly chip?: ReactNode;
+  /** On this machine, where a filter can list every name under it at once. */
+  readonly local: boolean;
+}
+
 /**
- * The checkout as a lazily expanded tree: folders load when opened. One Tab stop; ↑ ↓ Home End
- * move, → / ← open and close a folder or step into and out of it, ⏎ opens a folder or previews a
- * file.
+ * The checkout as a lazily expanded tree: folders load when opened. With several `roots` (a thread
+ * across repositories), each is a row of its own, open until folded, that loads and empties on its
+ * own. One Tab stop; ↑ ↓ Home End move, → / ← open and close a folder or step into and out of it,
+ * ⏎ opens a folder or previews a file.
  */
-export function FileTree({ threadId, root }: { threadId: ThreadId; root: string }) {
+export function FileTree({
+  threadId,
+  root,
+  roots,
+}: {
+  threadId: ThreadId;
+  root: string;
+  roots?: readonly TreeRoot[] | undefined;
+}) {
   const [active, setActive] = useState<string>();
   const treeRef = useRef<HTMLUListElement>(null);
 
@@ -105,13 +126,123 @@ export function FileTree({ threadId, root }: { threadId: ThreadId; root: string 
         className="p-1 text-reading"
         onKeyDown={treeKeyDown}
       >
-        <TreeLevel threadId={threadId} path={root} depth={1} />
+        {roots !== undefined && roots.length > 1 ? (
+          roots.map((each) => <RootRow key={each.path} threadId={threadId} root={each} />)
+        ) : (
+          <TreeLevel threadId={threadId} path={root} depth={1} />
+        )}
       </ul>
     </ActiveItem.Provider>
   );
 }
 
-function TreeLevel({ threadId, path, depth }: { threadId: ThreadId; path: string; depth: number }) {
+function RootRow({ threadId, root }: { threadId: ThreadId; root: TreeRoot }) {
+  const api = useApi();
+  const showHidden = useFilesStore((s) => s.showHidden);
+  const folded = useFilesStore(
+    (s) => s.byThread[threadId]?.foldedRoots?.includes(root.path) ?? false,
+  );
+  const toggleRoot = useFilesStore((s) => s.toggleRoot);
+  const filter = useFilesStore((s) => s.filter.trim().toLowerCase());
+  const byName = filter !== "" && root.local;
+  const names = useRootNames(root.path, byName);
+  const listing = useQuery({
+    queryKey: filesQueryKey(threadId, root.path, showHidden),
+    queryFn: () => api.fsList(root.path, { threadId, showHidden }),
+    retry: false,
+  });
+  const loading = byName ? names.isPending : listing.isPending;
+  const count =
+    byName && names.data !== undefined ? rootMatches(names.data.entries, filter).length : undefined;
+  const { active, setActive } = useContext(ActiveItem);
+  const toggle = () => toggleRoot(threadId, root.path);
+  return (
+    <li
+      role="treeitem"
+      aria-label={root.name}
+      aria-level={1}
+      aria-expanded={!folded}
+      data-path={root.path}
+      data-testid="files-root"
+      data-root={root.name}
+      tabIndex={active === root.path ? 0 : -1}
+      className="group/row outline-none"
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setActive(root.path);
+      }}
+      onClick={(event) => {
+        event.stopPropagation();
+        toggle();
+      }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (
+          event.key === "Enter" ||
+          event.key === " " ||
+          event.key === (folded ? "ArrowRight" : "ArrowLeft")
+        ) {
+          event.preventDefault();
+          toggle();
+        }
+      }}
+    >
+      <div
+        title={root.path}
+        className="my-0.5 flex h-(--space-row) cursor-default items-center gap-1.5 rounded-md bg-surface-2 ps-1.5 pe-1.5 hover:bg-accent group-focus-visible/row:ring-2 group-focus-visible/row:ring-ring/50 phone:h-11"
+      >
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-icon-chip shrink-0 text-muted-foreground transition-transform duration-(--dur-move-fast)",
+            !folded && "rotate-90",
+          )}
+        />
+        <span className="shrink-0 font-semibold">{root.name}</span>
+        {root.branch !== undefined && (
+          <span className="flex min-w-0 items-center gap-1 font-mono text-meta text-muted-foreground">
+            <GitBranch aria-hidden className="size-icon-chip shrink-0" />
+            <span className="truncate">{root.branch}</span>
+          </span>
+        )}
+        <span className="ms-auto flex shrink-0 items-center gap-1.5">
+          {loading && (
+            <Spinner aria-label="Loading" className="size-icon-chip text-muted-foreground" />
+          )}
+          {count !== undefined && (
+            <span
+              data-testid="files-root-count"
+              className="text-meta text-muted-foreground tabular-nums"
+            >
+              {count}
+            </span>
+          )}
+          {root.chip}
+        </span>
+      </div>
+      {!folded && (
+        <ul role="group">
+          {byName ? (
+            <RootMatches threadId={threadId} root={root.path} name={root.name} filter={filter} />
+          ) : (
+            <TreeLevel threadId={threadId} path={root.path} depth={2} repoName={root.name} />
+          )}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function TreeLevel({
+  threadId,
+  path,
+  depth,
+  repoName,
+}: {
+  threadId: ThreadId;
+  path: string;
+  depth: number;
+  repoName?: string | undefined;
+}) {
   const api = useApi();
   const showHidden = useFilesStore((s) => s.showHidden);
   const filter = useFilesStore((s) => s.filter.trim().toLowerCase());
@@ -158,7 +289,11 @@ function TreeLevel({ threadId, path, depth }: { threadId: ThreadId; path: string
       ))}
       {entries.length === 0 && (
         <li role="none" className="py-1 text-meta text-muted-foreground" style={indent(depth + 1)}>
-          {filter ? "No matching files" : "Empty folder"}
+          {filter
+            ? repoName === undefined
+              ? "No matching files"
+              : `No file names match “${filter}” in ${repoName}`
+            : "Empty folder"}
         </li>
       )}
       {query.data.truncated && (

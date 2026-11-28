@@ -392,7 +392,11 @@
         "packages/server/src/transfer/**",
         "packages/server/src/attachments/**"
       ],
-      "tests": ["packages/server/src/fs/**/*.test.ts", "apps/web/e2e/{files,folder}*.spec.ts"],
+      "tests": [
+        "packages/server/src/fs/**/*.test.ts",
+        "packages/server/src/rpc/handlers/fs.test.ts",
+        "apps/web/e2e/{files,folder,multi-repo}*.spec.ts"
+      ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#workspace-shared-folder"],
       "ui": {
         "where": "The right panel's Files tab",
@@ -488,7 +492,8 @@
         "apps/web/src/reviews/*.test.ts",
         "packages/server/src/github/*.test.ts",
         "packages/server/src/babysit/*.test.ts",
-        "apps/web/e2e/pr*.spec.ts"
+        "apps/web/e2e/pr*.spec.ts",
+        "apps/web/e2e/multi-repo.spec.ts"
       ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#watching-the-default-branch-after-merges"],
       "ui": {

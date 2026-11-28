@@ -194,7 +194,7 @@ function Repos({ repos }: { repos: WorkerHeadRepos }) {
     >
       <p className="font-medium text-foreground">Works in {listed(all)}</p>
       <p className="mt-1 text-muted-foreground">
-        Rewind, Changes and the review monitor follow {repos.primary} only.
+        Undo and rewind put back {repos.primary} only, for now.
       </p>
     </HeadPopover>
   );
