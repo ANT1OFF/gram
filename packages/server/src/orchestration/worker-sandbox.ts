@@ -161,11 +161,6 @@ export const makeWorkerSandbox = ({
       seatHolds,
       busy,
     });
-    /**
-     * The workers of `caller`'s workspace that are resting: done with nothing pending in the
-     * ledger, and nothing going on in their session. Empty where the ledger can't be read, so
-     * every worker then counts.
-     */
     const restingFor = (caller: ThreadId) =>
       placedThreads({ store, orchestration }, caller, "spawn_worker").pipe(
         Effect.flatMap(({ threads, finished }) => {
@@ -357,7 +352,6 @@ export const makeWorkerSandbox = ({
             holder: attempt,
             tool,
           }));
-        /** What is said of the caller's machines other than `name` that have room now. */
         const roomElsewhere = (name: string) =>
           Effect.gen(function* () {
             const placed = yield* store.listThreads.pipe(Effect.orElseSucceed(() => []));
@@ -564,8 +558,6 @@ export const makeWorkerSandbox = ({
               const ask = yield* askFor(name, packing, elsewhere);
               yield* placement.place(ask).pipe(Effect.catch((error) => refused(error.message)));
               if (offer !== undefined) {
-                // The seats of workers there that hold no place now (archived, or resting) go in
-                // the same call: the provider counts the machine as this Gram does.
                 const detach = yield* placement.freed(name, mine(name), ask.resting);
                 const take = {
                   name,

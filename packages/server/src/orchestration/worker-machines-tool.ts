@@ -98,8 +98,6 @@ export const makeWorkerMachineTools = ({
           const on = theirs.filter(
             (thread) => hostOf(effectiveCheckout(thread)) === machine.id && thread.parked !== true,
           );
-          // Room as a spawn finds it: the resting (done, nothing pending, at rest) take none, the
-          // seats of spawns under way and seats the provider holds for nobody here take theirs.
           const resting = new Set(
             on
               .filter(
