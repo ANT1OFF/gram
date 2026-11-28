@@ -33,6 +33,7 @@ import type {
   ShellRoute,
   UseShellLocation,
 } from "./contract";
+import { carryMessages } from "./carried-messages";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
@@ -100,17 +101,18 @@ export const mountGram: MountGram = async (options) => {
     );
     useNavigationStore.getState().setHost(options.defaults?.navigation);
 
-    const api = await createApi(
+    const gram = await createApi(
       mock ? "mock" : "rpc",
       typeof options.server === "object" ? options.server.session : undefined,
     );
     if (mock) {
-      await withHostedMock(api);
+      await withHostedMock(gram);
       for (const thread of options.mockThreads ?? []) await window.gramMock?.simulateThread(thread);
     }
-    const settings = await api.getSettings();
+    const settings = await gram.getSettings();
     const hosted = embeddingOn(settings);
     const shell: ShellContributions = shellFor(settings, options.shell);
+    const api = shell.messages === undefined ? gram : carryMessages(gram, shell.messages);
 
     const queryClient = new QueryClient();
     const router = createAppRouter(queryClient, {
