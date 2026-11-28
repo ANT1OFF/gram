@@ -1096,6 +1096,19 @@ discovery names it, else the server's origin. The window:
 - has a preload of its own (`hosted-site.js`) that gives the page one call,
   `window.gramHostedSite.turnGrant(threadId)`.
 
+A window opens signed in as the app is, where the server names `site_session_endpoint`
+(`hosted-site-sign-in.ts`). The site's own sign-in often can't be done there: Electron serves no
+platform authenticator unless the app sets one up, and then only a device-bound one, so a synced
+passkey (Touch ID with iCloud Keychain, as Google's sign-in offers) never prompts. So as a new
+window opens, main asks the server, with the sign-in's `site:session` token, for a one-time
+sign-in for that workspace, and the window loads the address it answers, which must be on the
+server's origin, with `Authorization: DPoP <token>` and a proof of the device key made for that
+`GET` and that token. The server signs the window in and sends it on to a page of its own. A
+token copied from the window is no good without the device key, and the server takes it once and
+for a short while. Where the server names none, the sign-in doesn't carry the scope (it was made
+before the server offered it, or the person unticked it), or the server refuses, the window opens
+the page as before; signing in to the server again in Settings asks for the scope.
+
 The main process answers that call with a turn grant, signed as any other
 ([the turn grant](#the-turn-grant)) for the server, the workspace the window was opened for and
 that thread, only when all of these hold: it came from the window's main frame on the server's

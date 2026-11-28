@@ -104,6 +104,16 @@ A hosted server you sign in to may offer machines for your orchestrators' worker
   and can still read what a sibling wrote, including a token a sibling's tool stored. Work that reads what outsiders wrote, or holds a secret of its own, belongs on a machine
   of its own.
 
+## A hosted server's site, opened signed in
+
+Where a hosted server names `site_session_endpoint`, its site's window opens signed in as the app
+is ([embedding](EMBEDDING.md#the-servers-site-signed-in-in-the-apps-window)): main asks the server
+for a one-time token with the sign-in's `site:session` token, and the window's first request
+carries it with a proof of the device key. The window goes only to an address on the server's own
+origin. The server's site then holds a session of the same person as the app's sign-in, as a
+browser would after they signed in there, so the scope is asked for only of a server that names
+the endpoint, and the person grants it there as any other.
+
 ## What waits on you, sent to a hosted server
 
 With the app signed in to a hosted server that names `asks_endpoint`, the person can let one of

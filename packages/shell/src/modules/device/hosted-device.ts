@@ -52,6 +52,7 @@ import {
   type TokenKeeper,
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
+import { hostedSiteSignIn, type SiteSignIn } from "./hosted-site-sign-in.ts";
 import { capabilitiesOf, folderId, hostOf, markTaker } from "./hosted-device-parts.ts";
 import { signInKeeper } from "./sign-in-keeper.ts";
 import { machineMarkFor, parseSignIn, type StoredSignIn } from "./stored-sign-in.ts";
@@ -254,6 +255,11 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
   ) => SignedTurnGrant | undefined;
   /** Where the server's own site shows `workspace`, for its window. */
   readonly sitePage: (origin: string, workspace: string) => string | undefined;
+  /**
+   * A one-time sign-in to the server's site for `workspace`'s window (`hosted-site-sign-in.ts`),
+   * or undefined when the server or the sign-in offers none: the window opens the page then.
+   */
+  readonly siteSignIn: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
   /** Ends every connection and closes the log, as a quit does. */
   readonly close: () => Promise<void>;
 }
@@ -1194,6 +1200,13 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         return undefined;
       const pages = server.discovery.workspace_pages;
       return pages === undefined ? `${origin}/` : `${pages}${encodeURIComponent(workspace)}`;
+    },
+
+    siteSignIn: async (origin, workspace) => {
+      const server = known(origin);
+      if (server === undefined || !server.workspaces.some((each) => each.id === workspace))
+        return undefined;
+      return hostedSiteSignIn({ ...callsOf(server), origin, workspaceId: workspace });
     },
 
     activity: (most) => {

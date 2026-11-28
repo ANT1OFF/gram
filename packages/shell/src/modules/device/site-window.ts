@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { app, BrowserWindow, ipcMain, session as sessions, type WebContents } from "electron";
 import type { SignedTurnGrant } from "@gram/contracts";
 import { markDecisionWindow } from "../../electron/decision-windows.ts";
+import type { SiteSignIn } from "./hosted-site-sign-in.ts";
 import { HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
 import {
   fromSitePage,
@@ -31,6 +32,11 @@ export interface SiteWindowsOptions {
   ) => SignedTurnGrant | undefined;
   /** A link the site opens elsewhere, through the app's link-trust prompt. */
   readonly openLink: (url: string, from: BrowserWindow) => void;
+  /**
+   * A one-time sign-in to `origin`'s site for a new window of `workspace` (`hosted-site-sign-in.ts`),
+   * which the window loads in place of the page, so it opens signed in as the app is.
+   */
+  readonly signIn?: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
 }
 
 interface Site {
@@ -169,7 +175,14 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         if (open.get(key) === win) open.delete(key);
       });
       open.set(key, win);
-      void win.loadURL(page);
+      void (async () => {
+        const signIn = await options.signIn?.(origin, workspace).catch(() => undefined);
+        if (win.isDestroyed()) return;
+        const onServer = signIn !== undefined && new URL(signIn.url).origin === origin;
+        await (onServer
+          ? win.loadURL(signIn.url, { extraHeaders: signIn.extraHeaders })
+          : win.loadURL(page));
+      })().catch(() => undefined);
     },
     /** Closes the windows of a server, or of every server. */
     close: (origin?: string): void => {

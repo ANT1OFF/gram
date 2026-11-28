@@ -950,6 +950,22 @@ The choice is kept in the device's signed settings, by main, never by the server
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
 
+### The server's site, signed in, in the app's window
+
+A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land
+signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
+site window, as built"). The app asks for `site:session` at sign-in only of such a server.
+
+- **Ask.** `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,
+  answered `{url, token, token_type: "DPoP", expires_in}`. `url` must be on the server's origin,
+  or the window opens the workspace's page as before.
+- **Load.** The window's first request is `GET url` with `Authorization: DPoP <token>` and a
+  `DPoP` proof of the device key for that address and that token, with the server's last nonce.
+- **What the server owes.** Give a token only for a workspace the token's person holds in the
+  sign-in's organisation; take it once, within a minute, only with a proof of the key the sign-in
+  is bound to, for the same person and organisation as the sign-in is now; refuse a request that
+  carries an `Origin`; and send the window on only to a page of its own origin.
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.

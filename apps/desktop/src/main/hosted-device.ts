@@ -157,5 +157,6 @@ export const siteOpener = (
   makeSiteWindows({
     preload,
     turnGrant: (origin, workspace, thread) => host.device()?.turnGrant(origin, workspace, thread),
+    signIn: async (origin, workspace) => host.device()?.siteSignIn(origin, workspace),
     openLink: (url, from) => void openLink(url, from),
   }).open;
