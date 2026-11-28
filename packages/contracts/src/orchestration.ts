@@ -22,6 +22,7 @@ import type { WaitKind } from "./waits.ts";
 import { StoredWakeCondition, WakeCondition, wakeConditionWhen } from "./wake-conditions.ts";
 import { WorkerQuestion } from "./worker-questions.ts";
 import { WorkerPacking } from "./worker-packing.ts";
+import { budgetLines, utcMinute } from "./digest-budget-text.ts";
 
 /** What a thread is beyond a conversation: a workspace's orchestrator, or its memory's dream pass. */
 export const ThreadRole = Schema.Literals(["orchestrator", "dream"]);
@@ -846,6 +847,12 @@ export const OrchestrationDigest = Schema.Struct({
    */
   quiet: Schema.optionalKey(Schema.Array(ThreadId)),
   /**
+   * Live workers whose rows the text folds into one short line (feature, state, pull request):
+   * nothing about them changed and they filed no report since the digest the orchestrator last
+   * took, so it has their full row already. `list_workers` has it again. The card still shows them.
+   */
+  unchanged: Schema.optionalKey(Schema.Array(ThreadId)),
+  /**
    * Epoch ms the orchestrator took the digest before this one, on a `digest` or `away`: a stage set
    * before then is named without its plan and note, which it has read.
    */
@@ -861,6 +868,11 @@ export const OrchestrationDigest = Schema.Struct({
    * while the user is at the app or has been away less than `USER_AWAY_AFTER_MINUTES`.
    */
   userAwayMinutes: Schema.optionalKey(Schema.Int),
+  /**
+   * The user was already away when the orchestrator took its last digest, which told it how to
+   * write for their return; the text then gives only how long.
+   */
+  userStillAway: Schema.optionalKey(Schema.Boolean),
   /**
    * Whole minutes since the user last wrote in the orchestrator's own conversation, as the digest
    * was built; absent once that is `USER_IN_CONVERSATION_MINUTES` or more ago, and while they are
@@ -1178,50 +1190,6 @@ const workerLine = (worker: WorkerLedgerEntry): string => {
   return `- ${cells.join(" · ")}`;
 };
 
-const LIMIT_AGENT: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
-const LIMIT_WINDOW: Readonly<Record<LimitUse["window"], string>> = {
-  fiveHour: "5-hour",
-  weekly: "weekly",
-};
-
-const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;
-
-const creditBalanceText = (balance: string): string =>
-  balance.replace(/^\d+/, (whole) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
-
-const limitText = (limit: LimitUse): string =>
-  `${LIMIT_AGENT[limit.agent] ?? limit.agent} ${LIMIT_WINDOW[limit.window]} ${limit.usedPct}%` +
-  (limit.creditsUnlimited === true
-    ? " (unlimited credits)"
-    : limit.credits === true || limit.creditsAvailable === true
-      ? ` (on credits${limit.creditsBalance === undefined ? "" : `, ${creditBalanceText(limit.creditsBalance)} left`})`
-      : "") +
-  (limit.resetsAt === undefined ? "" : ` (resets ${utcMinute(limit.resetsAt)})`);
-
-const budgetLines = (budget: BudgetMeters): ReadonlyArray<string> => {
-  const limits = budget.limits ?? [];
-  const pause = budget.pauseAtPct;
-  const lines = [
-    `Workers: ${budget.liveWorkers}/${budget.maxConcurrentWorkers} live` +
-      (limits.length === 0 ? "" : ` · limits used: ${limits.map(limitText).join(", ")}`) +
-      (pause === undefined ? "" : ` · new workers pause at ${pause}% of a limit`),
-  ];
-  if (pause === undefined) return lines;
-  for (const limit of limits) {
-    if (limit.usedPct < pause && limit.hold === undefined) continue;
-    const name = `${LIMIT_AGENT[limit.agent] ?? limit.agent}'s ${LIMIT_WINDOW[limit.window]} limit`;
-    const until = limit.resetsAt === undefined ? "it resets" : utcMinute(limit.resetsAt);
-    lines.push(
-      limit.hold === "paused"
-        ? `New ${LIMIT_AGENT[limit.agent] ?? limit.agent} workers are paused until ${until}, as the user chose at ${pause}% of ${name}: spawn_worker refuses them, running workers carry on, and a digest follows the reset.`
-        : limit.hold === "keepGoing"
-          ? `The user chose to keep spawning past ${pause}% of ${name} until ${until}.`
-          : `${name} is at ${limit.usedPct}%: the next spawn_worker on it asks the user whether to pause new workers until ${until}.`,
-    );
-  }
-  return lines;
-};
-
 const WAIT_WORDS: Readonly<Record<WaitKind, readonly [one: string, many: string]>> = {
   draft: ["draft", "drafts"],
   review: ["review", "reviews"],
@@ -1339,25 +1307,48 @@ const named = (names: ReadonlyArray<string>, max: number): string =>
     ? names.join(", ")
     : `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
 
+const UNCHANGED_NAMED = 12;
+
+/** A worker as the unchanged line names it: its feature, state and open pull request. */
+const unchangedText = (worker: WorkerLedgerEntry): string => {
+  const pr = [worker.pr, ...(worker.alsoIn ?? []).map((repo) => repo.pr)].find(
+    (each) => each !== undefined && (each.state === undefined || each.state === "open"),
+  );
+  const repo = pr === undefined ? undefined : (pr.repo.split("/").at(-1) ?? pr.repo);
+  return `${inline(worker.feature)} (${worker.state}${pr === undefined ? "" : `, ${inline(repo ?? "")}#${pr.number}`})`;
+};
+
+/** Whether a digest goes to a session that has read the ledger's rows before. */
+const followsDigest = (digest: OrchestrationDigest): boolean =>
+  digest.variant === "digest" || digest.variant === "away";
+
 const ledgerLines = (digest: OrchestrationDigest): ReadonlyArray<string> => {
   const readAt = digest.lastDigestAt;
   const unread = (stage: FeatureStage | undefined): boolean =>
     stage !== undefined && (readAt === undefined || stage.setAt >= readAt);
   const quiet = new Set<string>(digest.quiet ?? []);
+  const unchangedIds = new Set<string>(followsDigest(digest) ? (digest.unchanged ?? []) : []);
   const shown = digest.features
     .map((feature) => ({
       feature,
       workers: unread(feature.stage)
         ? feature.workers
-        : feature.workers.filter((worker) => !quiet.has(worker.threadId)),
+        : feature.workers.filter(
+            (worker) => !quiet.has(worker.threadId) && !unchangedIds.has(worker.threadId),
+          ),
     }))
     .filter(({ workers }) => workers.length > 0);
+  const shownIds = new Set(shown.flatMap(({ workers }) => workers.map((each) => each.threadId)));
+  const unchanged = digest.features
+    .flatMap((feature) => feature.workers)
+    .filter((worker) => unchangedIds.has(worker.threadId) && !shownIds.has(worker.threadId));
   const inLedger = new Set(digest.features.map((feature) => feature.feature));
   const shownFeatures = new Set(shown.map(({ feature }) => feature.feature));
   const left = digest.features.filter((feature) => !shownFeatures.has(feature.feature));
   const leftWorkers =
     digest.features.flatMap((feature) => feature.workers).length -
-    shown.flatMap(({ workers }) => workers).length;
+    shown.flatMap(({ workers }) => workers).length -
+    unchanged.length;
   const lines = [digest.features.length === 0 ? "Ledger: no workers yet." : "Ledger:"];
   const folded: Array<string> = [];
   let archived = digest.archivedGroupCount ?? 0;
@@ -1385,9 +1376,12 @@ const ledgerLines = (digest: OrchestrationDigest): ReadonlyArray<string> => {
       folded.push(`${inline(group.group)} (${group.state}${stage})`);
     }
   }
-  if (folded.length > 0) lines.push(`Groups with nothing live or changed: ${folded.join(", ")}`);
-  if (archived > 0)
-    lines.push(`Archived groups: ${archived}; query with list_workers({includeArchived: true}).`);
+  // Neither line changes what to do next; a session that has read them once needn't again.
+  if (!followsDigest(digest)) {
+    if (folded.length > 0) lines.push(`Groups with nothing live or changed: ${folded.join(", ")}`);
+    if (archived > 0)
+      lines.push(`Archived groups: ${archived}; query with list_workers({includeArchived: true}).`);
+  }
   for (const { feature, workers } of shown) {
     const grouped = feature.group === undefined ? "" : ` [group ${inline(feature.group)}]`;
     lines.push(
@@ -1395,19 +1389,23 @@ const ledgerLines = (digest: OrchestrationDigest): ReadonlyArray<string> => {
       ...workers.map(workerLine),
     );
   }
-  if (leftWorkers > 0) {
-    const features =
-      left.length === 0
+  if (unchanged.length > 0 || leftWorkers > 0) {
+    const live = named([...new Set(unchanged.map(unchangedText))], UNCHANGED_NAMED);
+    const finished =
+      leftWorkers === 0
         ? ""
-        : ` (${named(
-            left.map((f) => inline(f.feature)),
-            QUIET_NAMED,
-          )})`;
+        : left.length === 0
+          ? `${leftWorkers} finished`
+          : `finished: ${named(
+              left.map((f) => inline(f.feature)),
+              QUIET_NAMED,
+            )}`;
     lines.push(
-      `Left out: ${leftWorkers === 1 ? "1 finished worker" : `${leftWorkers} finished workers`} with nothing new since your last digest${features}. \`list_workers\` has their rows.`,
+      `Unchanged since your last digest (\`list_workers\` has their rows): ${[live, finished].filter((each) => each !== "").join("; ")}.`,
     );
   }
-  return lines;
+  // With no row to head, the heading says nothing.
+  return shown.length === 0 && digest.features.length > 0 ? lines.slice(1) : lines;
 };
 
 /**
@@ -1435,7 +1433,9 @@ export const serializeDigest = (digest: OrchestrationDigest): string => {
   }
   if (digest.userAwayMinutes !== undefined) {
     lines.push(
-      `The user has been away from Gram for ${awayFor(digest.userAwayMinutes)}. Your next message to them is what they read first when they're back: open with whether anything needs them, then Needs you, Done, Failed and Still working, one sentence each.`,
+      digest.userStillAway === true
+        ? `The user is still away (${awayFor(digest.userAwayMinutes)}).`
+        : `The user has been away from Gram for ${awayFor(digest.userAwayMinutes)}. Your next message to them is what they read first when they're back: open with whether anything needs them, then Needs you, Done, Failed and Still working, one sentence each.`,
     );
   }
   if (digest.userWroteMinutesAgo !== undefined) {
@@ -1467,7 +1467,7 @@ export const serializeDigest = (digest: OrchestrationDigest): string => {
     );
   }
   lines.push(...ledgerLines(digest));
-  lines.push(...budgetLines(digest.budget));
+  lines.push(...budgetLines(digest.budget, !followsDigest(digest)));
   if (digest.waiting !== undefined && digest.variant !== "digest" && digest.variant !== "away")
     lines.push(...waitingLines(digest.waiting));
   if (digest.notes.length > 0 && digest.variant !== "digest" && digest.variant !== "away") {
