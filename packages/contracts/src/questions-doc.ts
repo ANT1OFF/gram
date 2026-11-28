@@ -15,6 +15,7 @@ const StoredQuestion = Schema.Struct({
   multiSelect: Schema.optionalKey(Schema.Boolean),
   recommended: Schema.optionalKey(Schema.String),
   mock: Schema.optionalKey(Schema.String),
+  refs: Schema.optionalKey(Schema.Array(Schema.String)),
   answer: Schema.optionalKey(Schema.String),
   pending: Schema.optionalKey(Schema.String),
 });

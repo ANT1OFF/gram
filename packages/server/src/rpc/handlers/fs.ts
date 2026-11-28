@@ -3,6 +3,7 @@ import {
   checkoutRoots,
   effectiveCheckout,
   hostOf,
+  isCredentialPath,
   isLocalHost,
   LOCAL_HOST_ID,
   previewFileKind,
@@ -17,7 +18,7 @@ import {
 import { Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   FILE_MAX_BYTES,
   FILE_MAX_BYTES_CEILING,
@@ -53,6 +54,8 @@ import { WorkerHosts } from "../../host/worker-host.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { filesWrittenBy, pageFolderCheck, PreviewFiles } from "../../preview/files.ts";
+import { copyFromMachine, keepNewest, sharedHere } from "../../preview/places.ts";
+import { SharedFolders } from "../../shared/shared-folders.ts";
 import { logDefects, type Handlers } from "./common.ts";
 import { editorHandlers } from "./editor.ts";
 import { docHandlers } from "./docs.ts";
@@ -97,6 +100,29 @@ export const fsHandlers = Effect.gen(function* () {
       );
   const vocabulary = makeVocabularyCache();
   const previewFiles = Option.getOrUndefined(yield* Effect.serviceOption(PreviewFiles));
+  const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
+  const remotePreviews = join(config.dataDir, "remote-previews");
+
+  const asSharedHere = (thread: Thread, path: string) =>
+    Effect.gen(function* () {
+      if (sharedFolders === undefined || !isAbsolute(expandHome(path.trim()))) return undefined;
+      const workspaceId = thread.workspaceId;
+      if (workspaceId === undefined) return undefined;
+      const here = yield* sharedFolders.folderOf(workspaceId);
+      if (here === undefined) return undefined;
+      const placed = (local: string) =>
+        isCredentialPath(local)
+          ? Effect.fail(new InvalidState({ message: `${path} may hold credentials` }))
+          : Effect.succeed({ path: local, root: here });
+      const local = sharedHere(path, { here, there: undefined, inStep: Effect.void });
+      if (local !== undefined) return yield* placed(local);
+      if (isLocalHost(effectiveCheckout(thread))) return undefined;
+      const places = yield* sharedFolders.placesOf(thread);
+      const there = sharedHere(path, places);
+      if (places === undefined || there === undefined) return undefined;
+      yield* places.inStep;
+      return yield* placed(there);
+    });
 
   const scopeRoot = (threadId: ThreadId | undefined) =>
     threadId === undefined
@@ -242,6 +268,16 @@ export const fsHandlers = Effect.gen(function* () {
         if (threadId === undefined) return yield* noThread();
         const limit = Math.min(maxBytes ?? FILE_MAX_BYTES, FILE_MAX_BYTES_CEILING);
         const thread = yield* threadOf(threadId);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined) {
+          return yield* preview(
+            shared.path,
+            thread,
+            [shared.root],
+            (target, opened) => readFilePreview(target, limit, opened),
+            confined,
+          );
+        }
         const roots = checkoutRoots(thread);
         const machine = yield* machineOf(thread);
         if (machine !== undefined) {
@@ -341,12 +377,54 @@ export const fsHandlers = Effect.gen(function* () {
           return yield* new InvalidState({ message: `${path} isn't Markdown or HTML` });
         }
         const thread = yield* threadOf(threadId);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined && kind === "html") {
+          if (previewFiles === undefined) {
+            return yield* new InvalidState({ message: "HTML previews aren't available here" });
+          }
+          const { target } = yield* previewTarget(
+            shared.path,
+            [shared.root],
+            gateFor(threadId, shared.path, confined),
+          );
+          const real = yield* pageFolderCheck(target, false, [shared.root]);
+          yield* refuseSecretPath(real, secrets);
+          return { kind, path: target, url: yield* previewFiles.urlFor(real) } as const;
+        }
+        if (shared !== undefined) {
+          const file = yield* preview(
+            shared.path,
+            thread,
+            [shared.root],
+            (target, opened) => readFilePreview(target, FILE_MAX_BYTES, opened),
+            confined,
+          );
+          if (file.content === undefined) {
+            return yield* new InvalidState({
+              message: file.binary ? `${path} isn't text` : `${path} is too large to preview`,
+            });
+          }
+          return { kind: "markdown", path: file.path, content: file.content } as const;
+        }
         const roots = [...checkoutRoots(thread), ...(thread.additionalDirectories ?? [])];
         const machine = yield* machineOf(thread);
         if (machine !== undefined && kind === "html") {
-          return yield* new InvalidState({
-            message: `Gram can't preview HTML from ${machine.name} yet. Open ${path} in the Files panel to read its source.`,
-          });
+          if (previewFiles === undefined) {
+            return yield* new InvalidState({ message: "HTML previews aren't available here" });
+          }
+          const reads = yield* machine.reads;
+          const remote = yield* reads.scope(path, roots);
+          const local = yield* copyFromMachine(
+            { name: machine.name, reads, files: machine.files },
+            remote,
+            roots,
+            "file",
+            remotePreviews,
+          ).pipe(Effect.mapError((refused) => new InvalidState({ message: refused.message })));
+          yield* keepNewest(remotePreviews);
+          const real = yield* pageFolderCheck(local, false, [remotePreviews]);
+          yield* refuseSecretPath(real, secrets);
+          return { kind, path: remote, url: yield* previewFiles.urlFor(real) } as const;
         }
         if (machine !== undefined) {
           const reads = yield* machine.reads;
@@ -395,8 +473,18 @@ export const fsHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         if (threadId === undefined) return yield* noThread();
         const thread = yield* threadOf(threadId);
-        const roots = [...new Set([thread.checkout.path, ...checkoutRoots(thread)])];
         const limit = Math.min(maxBytes ?? IMAGE_MAX_BYTES, IMAGE_MAX_BYTES);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined) {
+          return yield* preview(
+            shared.path,
+            thread,
+            [shared.root],
+            (target, opened) => readImage(target, limit, opened),
+            confined,
+          );
+        }
+        const roots = [...new Set([thread.checkout.path, ...checkoutRoots(thread)])];
         const machine = yield* machineOf(thread);
         if (machine !== undefined) {
           const reads = yield* machine.reads;

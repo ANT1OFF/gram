@@ -10,6 +10,8 @@ import {
   mockRefKind,
   parseMockRecord,
   pathName,
+  refKind,
+  refsProblem,
   splitPreviewTarget,
   visualsProblem,
   type MockCardData,
@@ -29,7 +31,7 @@ const refuse = (message: string) => new MockRefused({ message });
 
 const RECORD_MAX_BYTES = 64 * 1024;
 
-type Want = "file" | "dir";
+export type Want = "file" | "dir";
 
 /**
  * `input` as a path inside one of `roots`: a relative one against the first, an absolute one
@@ -49,7 +51,7 @@ export const confinedPath = (
         error._tag === "NotFound"
           ? refuse(`${name} doesn't exist`)
           : refuse(
-              `${name} is outside this thread's folders: show pictures and mocks from its own worktree or repo`,
+              `${name} is outside this thread's folders: show pictures and mocks from its own worktree or repo, or the shared folder`,
             ),
       ),
     );
@@ -63,30 +65,42 @@ export const confinedPath = (
     return target;
   });
 
-const confinedTarget = (target: string, roots: ReadonlyArray<string>) => {
+/** How a question's paths are made ones this machine reads: `confinedPath`, or `placedPath`. */
+export type PlacePath = (path: string, want?: Want) => Effect.Effect<string, MockRefused>;
+
+/** `confinedPath` over `roots`, as a `PlacePath`. */
+export const inRoots =
+  (roots: ReadonlyArray<string>): PlacePath =>
+  (path, want) =>
+    confinedPath(path, roots, want);
+
+const placeTarget = (target: string, place: PlacePath) => {
   const { path, board } = splitPreviewTarget(target);
-  return confinedPath(path, roots).pipe(Effect.map((page) => joinPreviewTarget(page, board)));
+  return place(path).pipe(Effect.map((page) => joinPreviewTarget(page, board)));
 };
 
 const given = (value: string | undefined): string | undefined =>
   value === undefined || value.trim() === "" ? undefined : value.trim();
 
 /**
- * A question's options and mock with every path confined to `roots` and made absolute, for
- * `ask_user` and `ask_question`; a path of the wrong kind or outside them refuses the question.
- * What was left out stays out, and an empty `mock` stays empty, which takes the mock away.
+ * A question's options, mock and references with every path placed by `place` (confined to the
+ * asking thread's folders, or brought from its machine) and made absolute, for `ask_user` and
+ * `ask_question`; a path of the wrong kind or outside them refuses the question. A link is kept as
+ * given. What was left out stays out, and an empty `mock` or `refs` stays empty, which takes it
+ * away.
  */
 export const confineQuestionVisuals = <
   I extends {
     readonly options?: ReadonlyArray<QuestionChoice> | undefined;
     readonly mock?: string | undefined;
+    readonly refs?: ReadonlyArray<string> | undefined;
   },
 >(
   input: I,
-  roots: ReadonlyArray<string>,
+  place: PlacePath,
 ): Effect.Effect<I, MockRefused> =>
   Effect.gen(function* () {
-    const problem = visualsProblem(input.options ?? [], input.mock);
+    const problem = visualsProblem(input.options ?? [], input.mock) ?? refsProblem(input.refs);
     if (problem !== undefined) return yield* refuse(problem);
     const options =
       input.options === undefined
@@ -98,20 +112,31 @@ export const confineQuestionVisuals = <
               const preview = given(option.preview);
               return {
                 ...rest,
-                ...(image === undefined ? {} : { image: yield* confinedPath(image, roots) }),
-                ...(preview === undefined
-                  ? {}
-                  : { preview: yield* confinedTarget(preview, roots) }),
+                ...(image === undefined ? {} : { image: yield* place(image) }),
+                ...(preview === undefined ? {} : { preview: yield* placeTarget(preview, place) }),
               };
             }),
           );
     const mock = given(input.mock);
+    const refs =
+      input.refs === undefined
+        ? undefined
+        : yield* Effect.forEach(input.refs, (raw) => {
+            const ref = raw.trim();
+            const kind = refKind(ref);
+            return kind === "url"
+              ? Effect.succeed(ref)
+              : kind === "page"
+                ? placeTarget(ref, place)
+                : place(ref);
+          });
     return {
       ...input,
       ...(options === undefined ? {} : { options }),
       ...(input.mock === undefined
         ? {}
-        : { mock: mock === undefined ? "" : yield* confinedTarget(mock, roots) }),
+        : { mock: mock === undefined ? "" : yield* placeTarget(mock, place) }),
+      ...(refs === undefined ? {} : { refs: [...new Set(refs)] }),
     };
   });
 

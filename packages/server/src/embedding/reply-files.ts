@@ -100,23 +100,34 @@ const readContainedHere = (
     return { path: target, bytes };
   }).pipe(Effect.scoped);
 
-const readInCheckoutThere = (
+/**
+ * `path` read on another machine, contained in `roots` there (`file-parts-contained`), in parts,
+ * whole and unchanged while it was read, or refused with why.
+ */
+export const readInCheckoutThere = (
   reads: HostFileReads,
   machine: string,
   path: string,
-  root: string,
+  roots: string | ReadonlyArray<string>,
   maxBytes: number,
+  overLimit: string = tooLarge(),
 ): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
   Effect.gen(function* () {
     const part = reads.partsContained === true ? reads.part : undefined;
     if (part === undefined)
       return yield* Effect.fail(
-        `gram-host on ${machine} is older than this Gram, so it can't send a reply's files. Update it.`,
+        `gram-host on ${machine} is older than this Gram, so it can't send its files here. Update it.`,
       );
     if (isCredentialPath(path)) return yield* Effect.fail(credentials(path));
     const outside = { allowed: false, refusal: "isn't in the thread's folder" };
     const read = (offset: number) =>
-      part(path, [root], outside, offset, HOST_FILE_PART_BYTES).pipe(
+      part(
+        path,
+        typeof roots === "string" ? [roots] : roots,
+        outside,
+        offset,
+        HOST_FILE_PART_BYTES,
+      ).pipe(
         Effect.mapError((error) =>
           error._tag === "NotFound"
             ? `File not found: ${path}`
@@ -127,7 +138,7 @@ const readInCheckoutThere = (
       );
     const first = yield* read(0);
     if (isCredentialPath(first.path)) return yield* Effect.fail(credentials(path));
-    if (first.size > maxBytes) return yield* Effect.fail(tooLarge());
+    if (first.size > maxBytes) return yield* Effect.fail(overLimit);
     const chunks = [Buffer.from(first.data, "base64")];
     let got = chunks[0]!.length;
     while (got < first.size) {

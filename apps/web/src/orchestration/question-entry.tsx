@@ -298,6 +298,7 @@ export function OpenQuestion({
           options={card.options}
           recommended={card.recommended}
           mock={card.mock}
+          refs={card.refs}
           className="pt-0.5"
         />
       )}

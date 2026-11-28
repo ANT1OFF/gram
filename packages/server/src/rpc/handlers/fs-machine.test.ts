@@ -5,15 +5,21 @@ import {
   HostId,
   HostUnavailable,
   InvalidState,
+  isPreviewFilesUrl,
+  type WorkspaceId,
 } from "@gram/contracts";
+import { Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitPlatformTest } from "../../git/platform.ts";
-import type { HostFileReads, OutsideAllowed } from "../../host/file-reads.ts";
-import type { HostFiles } from "../../host/files.ts";
+import { ServerConfig } from "../../config.ts";
+import { fileReadsOn, type HostFileReads, type OutsideAllowed } from "../../host/file-reads.ts";
+import { filesOn, type HostFiles } from "../../host/files.ts";
+import { PreviewFiles } from "../../preview/files.ts";
+import { makeSharedFolders, SharedFolders } from "../../shared/shared-folders.ts";
 import { WorkerHosts, type WorkerHost } from "../../host/worker-host.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { makeRuntimeTestLayer } from "../../runtime/test-harness.ts";
@@ -218,14 +224,45 @@ describe("a joined machine's thread's files", () => {
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
-  it.effect("refuse an HTML preview, and opening one in an editor here", () =>
+  it.effect("preview an HTML page from a copy of its folder here, but never open an editor", () =>
     Effect.gen(function* () {
-      const { threadId } = yield* remoteThread;
-      const handlers = yield* handlersWith([]);
-      const html = yield* handlers["fs.preview"]({ path: "index.html", threadId }).pipe(
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "gram-remote-preview-")));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dataDir, { recursive: true })));
+      const { here, threadId } = yield* remoteThread;
+      mkdirSync(join(here, "mock", "kit"), { recursive: true });
+      writeFileSync(join(here, "mock", "v1.html"), '<script src="kit/kit.js"></script>');
+      writeFileSync(join(here, "mock", "kit", "kit.js"), "/* kit */");
+      const proc = yield* Proc;
+      const local = (yield* WorkerHosts).local;
+      const box: WorkerHost = {
+        ...local,
+        id: MACHINE,
+        name: "box",
+        reads: fileReadsOn(proc),
+        files: filesOn(proc),
+      };
+      const hosts = WorkerHosts.fromHosts(local, [box], (id) =>
+        Effect.fail(new HostUnavailable({ hostId: id, message: "offline" })),
+      );
+      const config = { ...(yield* ServerConfig), dataDir };
+      const handlers = yield* fsHandlers.pipe(
+        Effect.provideService(WorkerHosts, hosts),
+        Effect.provideService(ServerConfig, config),
+        Effect.provide(yield* Layer.build(PreviewFiles.layer)),
+      );
+      // Before this change: "Gram can't preview HTML from box yet".
+      const page = yield* handlers["fs.preview"]({ path: "mock/v1.html", threadId });
+      expect(page.kind).toBe("html");
+      const url = "url" in page ? page.url : "";
+      expect(isPreviewFilesUrl(url)).toBe(true);
+      const kit = yield* Effect.promise(() => fetch(new URL("kit/kit.js", url)));
+      expect(yield* Effect.promise(() => kit.text())).toBe("/* kit */");
+      // A path outside the thread's folders on that machine is refused there.
+      const outside = yield* handlers["fs.preview"]({ path: "../elsewhere.html", threadId }).pipe(
         Effect.flip,
       );
-      expect(html.message).toContain("can't preview HTML from box");
+      expect(outside.message).not.toContain("kit");
+
       const editor = yield* editorHandlers;
       const opened = yield* editor["editor.open"]({ path: "report.txt", threadId }).pipe(
         Effect.flip,
@@ -237,6 +274,48 @@ describe("a joined machine's thread's files", () => {
         Effect.flip,
       );
       expect(revealed).toBeInstanceOf(InvalidState);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("read the workspace's shared folder here, a mock page in it included", () =>
+    Effect.gen(function* () {
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "gram-shared-preview-")));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dataDir, { recursive: true })));
+      const { threadId } = yield* remoteThread;
+      const store = yield* ThreadStore;
+      yield* store.updateThread(threadId, (thread) => ({
+        ...thread,
+        workspaceId: "ws-1" as WorkspaceId,
+      }));
+      const shared = join(dataDir, "shared", "ws-1", "mocks");
+      mkdirSync(shared, { recursive: true });
+      writeFileSync(join(shared, "v1.html"), "<!doctype html>");
+      writeFileSync(join(shared, "shot.png"), "png");
+      const calls: Array<Call> = [];
+      const local = (yield* WorkerHosts).local;
+      const hosts = WorkerHosts.fromHosts(local, [machineHost(calls)(local)], (id) =>
+        Effect.fail(new HostUnavailable({ hostId: id, message: "offline" })),
+      );
+      const folders = yield* makeSharedFolders(dataDir, hosts);
+      const config = { ...(yield* ServerConfig), dataDir };
+      const handlers = yield* fsHandlers.pipe(
+        Effect.provideService(WorkerHosts, hosts),
+        Effect.provideService(ServerConfig, config),
+        Effect.provideService(SharedFolders, folders),
+        Effect.provide(yield* Layer.build(PreviewFiles.layer)),
+      );
+      // Before this change: show_mock and the card refused it, as outside the thread's folders.
+      const page = yield* handlers["fs.preview"]({ path: join(shared, "v1.html"), threadId });
+      expect(page.kind).toBe("html");
+      expect(isPreviewFilesUrl("url" in page ? page.url : "")).toBe(true);
+      const image = yield* handlers["fs.image"]({ path: join(shared, "shot.png"), threadId });
+      expect(image.base64).toBe("cG5n");
+      // Read here, never asked of the thread's machine.
+      expect(calls).toEqual([]);
+      const secret = join(dataDir, "shared", "ws-1", ".env");
+      writeFileSync(secret, "TOKEN=synthetic");
+      const refused = yield* handlers["fs.file"]({ path: secret, threadId }).pipe(Effect.flip);
+      expect(refused.message).toContain("may hold credentials");
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

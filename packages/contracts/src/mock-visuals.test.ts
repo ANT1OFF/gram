@@ -248,3 +248,47 @@ describe("the mock card's pieces", () => {
     expect(parseMockRecord("[]")).toBeUndefined();
   });
 });
+
+describe("questions.md with references", () => {
+  const asked = askQuestion(
+    undefined,
+    {
+      question: "Ship the secret rotation now?",
+      context: "Ref: see the runbook first.",
+      refs: [
+        "/data/shared/ws-1/attachments/cachyos-1a2b/secret/v1.html",
+        "https://example.com/spec",
+      ],
+    },
+    "2026-11-28",
+  );
+
+  it("writes a Ref line per reference, reads them back, and keeps them through an edit", () => {
+    if (!asked.ok) throw new Error(asked.problem);
+    const [question] = parseQuestions(asked.content);
+    expect(question?.refs).toEqual([
+      "/data/shared/ws-1/attachments/cachyos-1a2b/secret/v1.html",
+      "https://example.com/spec",
+    ]);
+    // Context that only looks like one stays context.
+    expect(question?.detail).toBe("Ref: see the runbook first.");
+    const again = askQuestion(asked.content, { id: "Q1", question: question!.text }, "2026-11-29");
+    expect(again.ok && again.content).toBe(asked.content);
+    const cleared = askQuestion(
+      asked.content,
+      { id: "Q1", question: question!.text, refs: [] },
+      "x",
+    );
+    expect(cleared.ok && parseQuestions(cleared.content)[0]?.refs).toBeUndefined();
+  });
+
+  it("refuses more than six, or a link that isn't one", () => {
+    const many = Array.from({ length: 7 }, (_, n) => `/data/${n}.md`);
+    expect(askQuestion(undefined, { question: "Q?", refs: many }, "x")).toMatchObject({
+      ok: false,
+    });
+    expect(
+      askQuestion(undefined, { question: "Q?", refs: ["https://exa mple.com"] }, "x"),
+    ).toMatchObject({ ok: false });
+  });
+});

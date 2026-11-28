@@ -61,7 +61,10 @@ set_stage feature=<feature> plan=["mock", "approved", "build", "compare", "merge
    direction, each with its `image` (from the mock's `shots/`) and `preview`
    (`v1.html#<board id>`), and `mock` (its `mock.json`); the card shows the thumbnails, enlarges
    them and opens each in Preview. Their comments go back to the same worker, which runs
-   mock-review rounds.
+   mock-review rounds. A worker on another machine: its own `show_mock` or `ask_question` copies
+   the mock's folder into the workspace's shared folder (under `attachments/`), and its card and
+   answer name that copy; relay that path, which opens here and on any device. Anything else the
+   user should open to decide goes in the question's `refs`, an Open button each.
 3. **approved**: once the user approves and `handoff.md` is in the mock PR, set the stage.
    Merge the mock PR with the build, or close it once the build has merged.
 4. **build**: spawn the implementing worker with the handoff and the approved page named in its

@@ -1288,6 +1288,9 @@ const questionBody = (question: WorkerQuestion): ReadonlyArray<string> => [
     ? []
     : [`context: ${quoted(question.context, DIGEST_QUESTION_MAX)}`]),
   ...(question.mock === undefined ? [] : [`mock: ${quoted(question.mock, DIGEST_QUESTION_MAX)}`]),
+  ...(question.refs === undefined || question.refs.length === 0
+    ? []
+    : [`refs: ${question.refs.map((ref) => quoted(ref, DIGEST_QUESTION_MAX)).join("; ")}`]),
 ];
 
 const questionOpen = (question: WorkerQuestion, extra = ""): string =>

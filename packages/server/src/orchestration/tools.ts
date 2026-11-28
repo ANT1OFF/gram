@@ -11,7 +11,6 @@ import {
   FEATURE_STAGE_MAX,
   MAX_PLAN_STEPS,
   QUESTIONS_FILE,
-  type QuestionChoice,
   QUESTION_TEXT_MAX,
   QUESTION_CONTEXT_MAX,
   FORWARD_CONTEXT_MAX,
@@ -34,7 +33,6 @@ import {
   WorkerReportState,
   WorkerReportEvidence,
   WorkerState,
-  checkoutRoots,
   type MemoryWrite,
   seedOrchestratorPlan,
   type ThreadId,
@@ -63,7 +61,7 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { confineQuestionVisuals } from "../preview/mocks.ts";
+import { questionVisualsFor, threadPlacesHere } from "../preview/places.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
@@ -72,13 +70,13 @@ import { compactSharedRow } from "./worker-packing.ts";
 import {
   checkRevision,
   decodeWakeCondition,
-  hasVisuals,
   newStepId,
   NOT_AN_ORCHESTRATOR,
   questionEdit,
   questionOptions,
   underPrefix,
   VISUALS_HELP,
+  questionRefs,
   WorkerSandbox,
 } from "./tool-inputs.ts";
 import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from "./memory.ts";
@@ -132,25 +130,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     };
     const workerSandbox = yield* makeWorkerSandbox(planning);
     yield* orchestration.setWorkerAdmission(workerSandbox.admission);
-    const visualsFor = <
-      I extends {
-        readonly options?: ReadonlyArray<QuestionChoice> | undefined;
-        readonly mock?: string | undefined;
-      },
-    >(
-      tool: string,
-      caller: ThreadId,
-      input: I,
-    ) =>
-      Effect.gen(function* () {
-        if (input.mock === undefined && !(input.options ?? []).some(hasVisuals)) return input;
-        const thread = yield* store
-          .getThread(caller)
-          .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
-        return yield* confineQuestionVisuals(input, checkoutRoots(thread)).pipe(
-          Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
-        );
-      });
+    const visualsFor = questionVisualsFor(store, yield* threadPlacesHere);
     const sandboxPlans = new WeakMap<
       object,
       {
@@ -716,6 +696,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           Schema.String.check(Schema.isMaxLength(WORKER_RECOMMENDATION_MAX)),
         ),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
         withdraw: Schema.optionalKey(Schema.NonEmptyString),
         reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DISMISS_REASON_MAX))),
       }),
@@ -1050,6 +1031,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         multiSelect: Schema.optionalKey(Schema.Boolean),
         recommended: Schema.optionalKey(Schema.String),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
       }),
       handle: (caller, input) =>
         Effect.gen(function* () {

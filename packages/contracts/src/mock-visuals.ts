@@ -64,6 +64,63 @@ export const mockRefKind = (path: string): MockRefKind | undefined =>
       ? "page"
       : undefined;
 
+/** The most references one question carries. */
+export const QUESTION_REFS_MAX = 6;
+
+const URL_REF = /^https?:\/\//i;
+
+/**
+ * What a question's reference is, which decides how its Open button opens it: a web `url`, a mock
+ * or other HTML `page` (with an optional `#board`), an `image`, or any other `file`.
+ */
+export type RefKind = "url" | "page" | "image" | "file";
+
+export const refKind = (ref: string): RefKind => {
+  const value = ref.trim();
+  if (URL_REF.test(value)) return "url";
+  if (isMockPagePath(splitPreviewTarget(value).path)) return "page";
+  return isMockImagePath(value) ? "image" : "file";
+};
+
+/** What a reference's Open button says: a page's or file's name, a link's host and path. */
+export const refName = (ref: string): string => {
+  const value = ref.trim();
+  if (refKind(value) !== "url") return pathName(splitPreviewTarget(value).path) || value;
+  try {
+    const url = new URL(value);
+    const path = url.pathname === "/" ? "" : url.pathname;
+    return `${url.host}${path}`;
+  } catch {
+    return value;
+  }
+};
+
+/** A question's `refs` as kept: each on one line, the empty ones left out. */
+export const givenRefs = (refs: ReadonlyArray<string>): string[] =>
+  refs.map((ref) => ref.replaceAll(/\s+/g, " ").trim()).filter((ref) => ref !== "");
+
+/** Why a question's `refs` are refused, by their shape; `undefined` when they are fine. */
+export const refsProblem = (refs: ReadonlyArray<string> | undefined): string | undefined => {
+  if (refs === undefined) return undefined;
+  if (refs.length > QUESTION_REFS_MAX) {
+    return `Give at most ${QUESTION_REFS_MAX} \`refs\`: the ones the decision turns on.`;
+  }
+  for (const raw of refs) {
+    const ref = raw.trim();
+    if (ref === "") return "A ref can't be empty: give a path in your folders or an https link.";
+    if (ref.length > MOCK_PATH_MAX) return `Keep each ref shorter: ${pathName(ref)} isn't.`;
+    if (refKind(ref) === "url") {
+      if (!URL.canParse(ref)) return `${ref} isn't a link Gram can open.`;
+      continue;
+    }
+    const { path, board } = splitPreviewTarget(ref);
+    if (board !== undefined && isMockPagePath(path) && !BOARD.test(board)) {
+      return `${pathName(path)}'s board after the # has to be a board's id or name, such as c-hybrid-popover.`;
+    }
+  }
+  return undefined;
+};
+
 /** An option's pictures as `ask_user` and `ask_question` take them. */
 export interface ChoiceVisuals {
   readonly label: string;
@@ -109,6 +166,40 @@ export const visualsProblem = (
     }
   }
   return undefined;
+};
+
+const VISUAL_LINE = /^(image|preview):\s?(.*)$/i;
+const MOCK_LINE = /^mock:\s?(.*)$/i;
+const REF_LINE = /^ref:\s?(.*)$/i;
+
+/** An option's `Image:` or `Preview:` line in questions.md, when it names one of its kind. */
+export const visualLineOf = (
+  line: string,
+): { kind: "image" | "preview"; path: string } | undefined => {
+  const said = VISUAL_LINE.exec(line);
+  if (said === null) return undefined;
+  const kind = said[1]!.toLowerCase() === "image" ? "image" : "preview";
+  const path = said[2]!.trim();
+  const fits =
+    kind === "image" ? isMockImagePath(path) : isMockPagePath(splitPreviewTarget(path).path);
+  return path !== "" && fits ? { kind, path } : undefined;
+};
+
+/** A question's `Mock:` line in questions.md, when it names a mock's record or page. */
+export const mockLineOf = (line: string): string | undefined => {
+  const path = MOCK_LINE.exec(line)?.[1]?.trim();
+  return path !== undefined && path !== "" && mockRefKind(path) !== undefined ? path : undefined;
+};
+
+const PLACED = /^(?:\/|[A-Za-z]:[\\/]|https?:\/\/)/i;
+
+/**
+ * A question's `Ref:` line in questions.md: an absolute path, as every placed one is, or a link;
+ * a line of context that only starts the same way stays context.
+ */
+export const refLineOf = (line: string): string | undefined => {
+  const ref = REF_LINE.exec(line)?.[1]?.trim();
+  return ref !== undefined && PLACED.test(ref) ? ref : undefined;
 };
 
 /** A direction's screenshots, by the theme they were taken in. */
