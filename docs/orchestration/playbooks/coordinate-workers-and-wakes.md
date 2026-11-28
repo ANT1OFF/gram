@@ -137,6 +137,8 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
 - **Archive** a worker whose work merged or was delivered once it waits on nothing. Keep one with a
   wake pending or a next pull request to open. Archiving one with an open or monitored pull request is
   refused unless `force`.
-- **As a worker**: when you can't continue, `report` `blocked` with what you tried and ruled out. To
+- **As a worker**: a limit on one step (a refusal, a step only a person takes) is said plainly and
+  the rest finished first; `report` `blocked`, with what you tried and ruled out, only when nothing
+  else can move. To
   settle a conflict with a sibling, `send_message` it by its full `threadId`. After a restart, check
   your worktree, git history and GitHub before you repeat a push, a pull request or a comment.
