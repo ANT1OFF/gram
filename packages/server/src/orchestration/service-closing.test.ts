@@ -122,9 +122,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
               );
               expect(session.sent[count]!.text).not.toContain("archived → archived");
               expect(session.sent[count]!.text).not.toContain("a worker was");
-              expect(session.sent[count]!.text).toContain(
-                "Archived groups: 1; query with list_workers({includeArchived: true}).",
-              );
+              // The archived group is counted on the card; the text of a follow-up digest leaves it out.
+              expect(session.sent[count]!.text).not.toContain("Archived groups");
               expect(session.sent[count]!.text).not.toContain("old-release");
               expect(digest.archivedGroupCount).toBe(1);
               expect(digest.groups?.some((group) => group.group === "old-release")).toBe(false);
