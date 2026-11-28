@@ -3,7 +3,9 @@
 [Up: other machines](../MACHINES.md) · [Mock](mocks/hosted-in-sidebar/brief.md) ·
 [Lending this machine](personal-device.md)
 
-Status: design, mock v1 in review. Nothing here is built.
+Status: design decided on 29 November 2026. Johan picked **A Mixed** and **On** for the sidebar
+switch ([decisions 1 and 2](#9-decisions)); [mock v2](mocks/hosted-in-sidebar/v2.html) draws A alone.
+The build follows the order in [section 8](#8-recommendation).
 
 A person signed in to a hosted server in the desktop app can open that server's workspaces only
 from Settings → Machines → Hosted servers → **Open**. Each opens in a window of its own (the site
@@ -22,7 +24,7 @@ directions.
 6. [Where its workers show](#6-where-its-workers-show)
 7. [Security boundaries](#7-security-boundaries)
 8. [Recommendation](#8-recommendation)
-9. [Open decisions](#9-open-decisions)
+9. [Decisions](#9-decisions)
 
 ## 1. What exists
 
@@ -226,12 +228,16 @@ Build order, each a pull request that ships on:
 3. The pane in the main window: the view, its bounds, the overlays, inward navigation; the row
    opens the pane where the server names a pane page, else the window.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. **The direction.** A Mixed, B Server section or C Own window. Recommended: A.
-2. **Showing hosted workspaces in the sidebar.** It is a setting per server in Settings → Hosted
-   servers, since the reads tell the server when the app is open. Its default is the person's to
-   pick. Recommended: on, as signing in to a server is already a choice to see its work.
+1. **The direction: A Mixed** (Johan, 29 November 2026). B Server section and C Own window are
+   dropped; C's launcher is A's first build step.
+2. **Showing hosted workspaces in the sidebar: on by default** (Johan, 29 November 2026). It is a
+   setting per server in Settings → Hosted servers, "Show in the sidebar", since the reads tell
+   the server when the app is open. Signing in to a server is already a choice to see its work.
+
+Still open, each with the default the build takes:
+
 3. **Hosted workers.** Folded to the Workers tab, or listed in the sidebar. Recommended: folded.
 4. **Needs you.** Whether a hosted workspace's asks join the sidebar's pill and the Inbox, or stay
    on its row's count. Recommended: on its row only for now. Joining them needs each ask's words
