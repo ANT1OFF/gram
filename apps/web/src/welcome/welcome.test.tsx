@@ -1,5 +1,11 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, RECOMMENDED, type LaunchChecks, type Settings } from "@gram/contracts";
+import {
+  DEFAULT_SETTINGS,
+  keepRunningAfterQuitOn,
+  RECOMMENDED,
+  type LaunchChecks,
+  type Settings,
+} from "@gram/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -112,10 +118,18 @@ describe("first run", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/new-workspace"));
     expect(router.state.location.search).toEqual({ repo: "p-api", read: true });
     // Leaving the sheet with Esc comes back here; the sheet records it done. Going on keeps the
-    // Recommended setup, on, so the new workspace starts on it; nothing else is recorded.
+    // Recommended setup, on, so the new workspace starts on it, and the answer about quitting, No
+    // unless changed; nothing else is recorded.
     expect(screen.getByTestId("welcome")).toBeTruthy();
     expect(updateSettings.mock.calls).toEqual([
-      [{ agents: { recommendedSetup: { enabled: true, seen: RECOMMENDED.version } } }],
+      [
+        {
+          agents: {
+            recommendedSetup: { enabled: true, seen: RECOMMENDED.version },
+            keepRunningAfterQuit: false,
+          },
+        },
+      ],
     ]);
   });
 
@@ -133,10 +147,90 @@ describe("first run", () => {
     fireEvent.click(welcome.getByRole("button", { name: "Skip" }));
     await waitFor(() =>
       expect(updateSettings.mock.calls).toEqual([
-        [{ agents: { recommendedSetup: { enabled: false, seen: RECOMMENDED.version } } }],
+        [
+          {
+            agents: {
+              recommendedSetup: { enabled: false, seen: RECOMMENDED.version },
+              keepRunningAfterQuit: false,
+            },
+          },
+        ],
         [{ onboarding: { welcomeSeen: true } }],
       ]),
     );
+  });
+
+  it("asks once whether agents keep running after quit, No unless changed, and No installs nothing", async () => {
+    const { api, render, updateSettings } = load(withOnboarding({}));
+    await render();
+    const welcome = within(await screen.findByTestId("welcome"));
+    const ask = within(await welcome.findByTestId("welcome-keep-running"));
+    // It says plainly what Yes does: a service of yours, agents and their spend carrying on.
+    expect(
+      ask.getByRole("radio", { name: /Keep them running/ }).getAttribute("aria-description"),
+    ).toMatch(
+      /Installs a service of yours that runs agents after you quit, using your subscription/,
+    );
+    expect(ask.getByRole("radio", { name: /Stop them/ }).getAttribute("aria-checked")).toBe("true");
+    // Looking at it records nothing; leaving the welcome records the answer, No.
+    expect(updateSettings).not.toHaveBeenCalled();
+    fireEvent.click(welcome.getByRole("button", { name: "Skip" }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agents: expect.objectContaining({ keepRunningAfterQuit: false }),
+        }),
+      ),
+    );
+    // No: nothing is kept running, now or at the next start.
+    const settings = await api.getSettings();
+    expect(settings.agents.keepRunningAfterQuit).toBe(false);
+    expect(keepRunningAfterQuitOn(settings)).toBe(false);
+    expect(await api.keptHost()).toMatchObject({ on: false, running: false });
+
+    // Answered, it is never asked again, even if the first run shows once more.
+    cleanup();
+    const again = load(withOnboarding({}));
+    useServerSettings.setState({
+      settings: { ...settings, onboarding: { ...settings.onboarding, welcomeSeen: false } },
+    });
+    await again.render();
+    await screen.findByTestId("welcome-recommended");
+    expect(screen.queryByTestId("welcome-keep-running")).toBeNull();
+  });
+
+  it("records Keep them running when picked, and isn't asked where this machine can't keep them", async () => {
+    const { render, updateSettings } = load(withOnboarding({}));
+    await render();
+    const ask = within(await screen.findByTestId("welcome-keep-running"));
+    fireEvent.click(ask.getByRole("radio", { name: /Keep them running/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agents: expect.objectContaining({ keepRunningAfterQuit: true }),
+        }),
+      ),
+    );
+
+    cleanup();
+    const elsewhere = load(withOnboarding({}));
+    vi.spyOn(elsewhere.api, "keptHost").mockResolvedValue({
+      available: false,
+      on: false,
+      running: false,
+      sessions: 0,
+    });
+    await elsewhere.render();
+    await screen.findByTestId("welcome-recommended");
+    await waitFor(() => expect(elsewhere.api.keptHost).toHaveBeenCalled());
+    expect(screen.queryByTestId("welcome-keep-running")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    await waitFor(() =>
+      expect(elsewhere.updateSettings).toHaveBeenCalledWith({ onboarding: { welcomeSeen: true } }),
+    );
+    for (const [patch] of elsewhere.updateSettings.mock.calls)
+      expect(patch.agents ?? {}).not.toHaveProperty("keepRunningAfterQuit");
   });
 
   it("adds a repository found in the default folder before opening the sheet on it", async () => {
