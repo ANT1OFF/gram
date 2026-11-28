@@ -35,8 +35,8 @@ A feature merges switched on. Don't build it and leave it off behind a flag.
 - **A flag is a kill switch or a rollout step.** A kill switch turns off something risky if it
   misbehaves; a rollout step names when it ends. Either comes out once the feature is proven.
 - **A consent choice is a setting, not a flag.** What a person decides about their own privacy
-  or data, such as lending their machine or sending data off the device, is a setting, and the
-  change that adds it chooses and states its default.
+  or data, such as lending their machine or sending data off the device, is a setting. Its default
+  is decided on purpose: ask the person who owns the decision rather than pick one.
 - **No experimental gates.** Unfinished work doesn't merge behind an "experimental" switch:
   finish it, or keep it on its branch.
 
