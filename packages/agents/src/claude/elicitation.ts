@@ -16,6 +16,9 @@ export const elicitationKey = (request: ElicitationRequest): string =>
 
 export const ELICITATION_DECLINED: ElicitationResult = { action: "decline" };
 
+/** The answer to a prompt nobody answered because its turn or session ended: not a refusal. */
+export const ELICITATION_CANCELLED: ElicitationResult = { action: "cancel" };
+
 /**
  * The card for the prompt, or `undefined` where a yes or no can't answer it. Under an outward
  * gate at `all` (`gated`) it offers the one use only. Never "always": nothing here outlives the

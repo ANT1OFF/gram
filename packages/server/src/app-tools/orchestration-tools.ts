@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { threadCutOff } from "@gram/agents";
 import {
   aboveHigh,
   type AgentKind,
@@ -678,15 +679,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           const stopper = yield* store.getThread(caller).pipe(Effect.option);
           yield* runtimes.interrupt(target.thread.id, {
             endLimitWait: true,
-            ...(toldByWrapUp || Option.isNone(stopper)
-              ? {}
-              : {
-                  by: {
-                    kind: "thread",
-                    title: stopper.value.title,
-                    ...(stopper.value.role === "orchestrator" ? { orchestrator: true } : {}),
-                  },
-                }),
+            ...(toldByWrapUp || Option.isNone(stopper) ? {} : { by: threadCutOff(stopper.value) }),
           });
           return { threadId: target.thread.id, stopped: true };
         }).pipe(Effect.mapError(toolError("stop_thread"))),
@@ -726,9 +719,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
               ? caller
               : (yield* summaryOf(tool, threadId)).thread.id;
           const own = target === caller;
+          const asker = yield* store.getThread(caller).pipe(Effect.option);
           const outcome = yield* runtimes.restartSession(
             target,
             !own && interrupt === true ? "interrupt" : "afterTurn",
+            Option.isNone(asker) ? undefined : threadCutOff(asker.value),
           );
           return {
             threadId: target,

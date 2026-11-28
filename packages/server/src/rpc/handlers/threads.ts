@@ -368,7 +368,8 @@ export const threadHandlers = Effect.gen(function* () {
         return saved === undefined ? {} : { saved };
       }),
     "thread.stopTask": ({ threadId, taskId }) => runtimes.stopTask(threadId, taskId),
-    "thread.restartSession": ({ threadId, midTurn }) => runtimes.restartSession(threadId, midTurn),
+    "thread.restartSession": ({ threadId, midTurn }) =>
+      runtimes.restartSession(threadId, midTurn, { kind: "user" }),
     "thread.startSession": ({ threadId }) => runtimes.startSession(threadId),
     ...makeRespondHandlers(store, runtimes),
     "thread.setMode": ({ threadId, mode }) =>
