@@ -760,7 +760,10 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         );
       const { thread: caller, state } = authority;
       if (state.paused !== undefined)
-        return yield* toolError(tool, "Orchestration is paused; held spawns remain unchanged.");
+        return yield* toolError(
+          tool,
+          "Orchestration is paused, so held spawns stay as they are until it resumes. End your turn.",
+        );
       const workspaceId = state.workspace.id;
       const held = (yield* readOutbox(workspaceId)).heldBriefs?.find(
         (brief) => brief.id === input.id,

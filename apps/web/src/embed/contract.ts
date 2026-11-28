@@ -661,6 +661,35 @@ export interface ShellSettings {
   readonly pages?: readonly ShellSettingsPage[];
 }
 
+/**
+ * A message a person sends or steers into a thread (with its prompt box, or a card's button), as
+ * Gram offers it to the embedding app before its own server (`ShellMessages`).
+ */
+export interface ShellMessage {
+  readonly threadId: string;
+  readonly text: string;
+  /** `queue` for a send, `steer` into the running turn, `interrupt` to stop it and answer this. */
+  readonly mode: "queue" | "steer" | "interrupt";
+  /** How many files the person attached. An app that carries none refuses a message with any. */
+  readonly files: number;
+}
+
+/**
+ * Messages the embedding app carries to a thread itself, for a thread its server takes only from
+ * the app: one whose machine was started for a subject no person signs in as, which the app sends
+ * as after its own checks.
+ */
+export interface ShellMessages {
+  /**
+   * Offered each message a person writes, before Gram's server. Answer `{ queued }` once the app
+   * has taken it to the thread (`queued` when it waits behind a running turn), or `undefined` to
+   * leave it to Gram's server, as without the option. A rejection's message is shown where Gram's
+   * own refusal would be, and the person's draft is given back. The message is shown once the
+   * thread's feed has it. A notice, or a message another thread sent, is never offered.
+   */
+  readonly send: (message: ShellMessage) => Promise<{ readonly queued: boolean } | undefined>;
+}
+
 /** What the embedding app adds to Gram's shell. Everything is optional. */
 export interface ShellContributions {
   /** Pages beside Gram's own. Read once, when the app mounts. */
@@ -709,6 +738,8 @@ export interface ShellContributions {
   readonly environments?: ShellEnvironments;
   /** Which of Gram's Settings pages stay, and the app's own. Read once, when the app mounts. */
   readonly settings?: ShellSettings;
+  /** Messages the app carries to threads itself. Read once, when the app mounts. */
+  readonly messages?: ShellMessages;
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
    * where the server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken.

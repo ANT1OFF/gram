@@ -375,5 +375,5 @@ export const kickoffText = (
       `leave that thread unanswered, finish the rest, and ${agentOwnsPrEvents(thread) ? "use ask_question" : "ask the user"} with the thread and options.`,
     "Gram reruns a failing check once as a possible flake and requests a re-review when the bot stays quiet. Never merge, enable auto-merge, approve, or force-push.",
     "A bot review already on the PR comes as round 0: work through it the same way, but it doesn't count toward the round limit.",
-    `It stops and hands the PR back after ${budget.rounds ?? DEFAULT_BABYSIT_ROUNDS} new bot rounds, two declined rounds on one thread, the same check failing twice, or when the PR closes.`,
+    `It stops and hands the PR back after ${budget.rounds ?? DEFAULT_BABYSIT_ROUNDS} new bot rounds, two declined rounds on one thread, the same check failing twice, a force-push, or when the PR closes.`,
   ].join("\n");

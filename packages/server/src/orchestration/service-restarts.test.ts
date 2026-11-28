@@ -347,14 +347,14 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             expect((yield* outboxOf(first.workspaceId)).workers[first.idle]?.background).toBe(
               undefined,
             );
-            expect(digest).toContain(
-              `“Unknown PR” [thread ${first.unknown}] (idle until messaged)`,
-            );
+            // The note's own sentence on who is idle: a parked or completed worker isn't in it.
+            const idle = /off mid-turn\.(.*?) idle until messaged/s.exec(digest)?.[1] ?? "";
+            expect(idle).toContain(`“Unknown PR” [thread ${first.unknown}]`);
             expect(fake.sessions.filter((each) => each.options.threadId === first.unknown)).toEqual(
               [],
             );
             for (const over of first.over) {
-              expect(digest).not.toContain(`[thread ${over}] (`);
+              expect(idle).not.toContain(`[thread ${over}]`);
               expect(fake.sessions.filter((each) => each.options.threadId === over)).toEqual([]);
               expect((yield* outboxOf(first.workspaceId)).workers[over]?.background).toBe(
                 undefined,
@@ -424,7 +424,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* TestClock.adjust("60 seconds");
           const session = yield* waitSent(first.threadId, 1);
           expect(session.sent[0]?.text).toContain(
-            `“Mail trigger” [thread ${first.cut}] (idle until messaged)`,
+            `“Mail trigger” [thread ${first.cut}] is idle until messaged`,
           );
           yield* completeTurn(session);
         }),

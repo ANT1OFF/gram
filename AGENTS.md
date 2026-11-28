@@ -10,6 +10,10 @@ Codex CLIs on their own subscriptions. [README](README.md) introduces it,
   path or heading there matches nothing: fix the entry in the change that moves the code.
 - Keep gateways opt-in, subscription credentials isolated, helper context consent separate per
   provider and scope, and approval and ownership boundaries intact.
+- Ship a feature on. A flag is only a kill switch for something risky or a rollout step with a
+  named end, removed once the feature is proven; a person's privacy or consent choice is a
+  setting, and you ask what its default should be rather than pick one. No "experimental" gate
+  over unfinished work: finish it or don't merge it. See [features ship on](CONTRIBUTING.md#features-ship-on).
 - Keep personal infrastructure, private hosts and repositories, recorded private data and
   corporate defaults out of the tree. Fixtures are synthetic and set provider, auth and CLI
   state explicitly; they never inherit the host's GitHub login or a paid account.

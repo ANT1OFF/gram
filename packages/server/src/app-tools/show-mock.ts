@@ -57,7 +57,7 @@ export const showMockTool = (
       name: "show_mock",
       class: "self",
       description:
-        "Show the user a UI mock as a card in your reply, instead of its path: title, version, a thumbnail per direction (dark and light) and Open in Preview. `path` is its mock.json, its folder under docs/design/mocks or a version page, relative or absolute, in your worktree, repo or shared folder. Directions come from mock.json's `directions` ({name, board, shots: {dark, light}}), else its shots/ files. `version` picks another. An orchestrator can show a worker's mock from its worktree to relay it.",
+        "Show the user a UI mock as a card in your reply, instead of its path: title, version, a thumbnail per direction (dark and light) and Open in Preview. `path` is its mock.json, its folder under docs/design/mocks or a version page, relative or absolute, in your worktree, repo or shared folder. Directions come from mock.json's `directions` ({name, board, shots: {dark, light}}), else its shots/ files. `version` picks another. An orchestrator can relay a worker's mock when its worktree is inside the orchestrator's own folder.",
     },
     input: Schema.Struct({
       path: Schema.NonEmptyString,

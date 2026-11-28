@@ -168,7 +168,7 @@ export const waitAppTools = (
       descriptor: {
         name: "wait_on_user",
         class: "self",
-        description: `Use \`content\` for the body (\`body\`, \`text\` and \`message\` are aliases). Add to the user's Waiting on you list what they must act on outside this conversation: a \`draft\` to send elsewhere (Teams, mail, a PR), a \`review\` of a link, a \`decision\` you can't make, an \`action\` only they can take. Not for status. Write a draft in your reply too; \`copy\` is the exact text Copy copies, else the reply's quoted or fenced block. \`link\` is an http(s) URL to open. Pass an open item's \`id\` to update it rather than add another${orchestrator ? ", with a `threadId` to edit another thread's" : ""}. \`resolve_wait\` takes it off. At most ${MAX_OPEN_WAITS} open at once.`,
+        description: `Use \`content\` for the body (\`body\`, \`text\` and \`message\` are aliases). Add to the user's Waiting on you list what they must act on outside this conversation: a \`draft\` to send elsewhere (Teams, mail, a PR), a \`review\` of a link,${orchestrator ? "" : " a `decision` you can't make,"} an \`action\` only they can take. Not for status. Write a draft in your reply too; \`copy\` is the exact text Copy copies, else the reply's quoted or fenced block. \`link\` is an http(s) URL to open. Pass an open item's \`id\` to update it rather than add another${orchestrator ? ", with a `threadId` to edit another thread's" : ""}. \`resolve_wait\` takes it off. At most ${MAX_OPEN_WAITS} open at once.`,
       },
       audience: orchestrator ? ["orchestrator"] : ["plain", "worker"],
       input: orchestrator
