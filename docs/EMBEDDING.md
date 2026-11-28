@@ -772,7 +772,7 @@ POST /embed/v1/thread-fresh-session
 
 ## A person's thread started in repositories
 
-The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, one on the same branch in each other, and the person's first message.
+The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, where the session opens, one on the same branch in each other, and the person's first message. Every repository is otherwise equal: each one's own rules go into the session ([a workplace of repositories](THREAD_PROFILES.md#a-workplace-of-repositories)).
 
 ```
 POST /embed/v1/thread-starts

@@ -67,6 +67,8 @@ import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import { sharedFolderNote } from "../shared/note.ts";
+import type { WorkerHostsShape } from "../host/worker-host.ts";
+import { attachedRulesFor } from "./attached-rules.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
 import { scopedKeepingFailure } from "./session-scope.ts";
 
@@ -118,6 +120,8 @@ export interface SessionLifecycleDeps {
   readonly currentAppTools: () => AppToolRegistryPort | undefined;
   /** The workspace's shared folder on the thread's machine, for its session; none without one. */
   readonly sharedFolder: (thread: Thread) => Effect.Effect<string | undefined>;
+  /** The machines a thread's attached repos are on, to read their rules for its session. */
+  readonly workerHosts: Pick<WorkerHostsShape, "get">;
 }
 
 /** The sessions `ThreadRuntimes` runs, one per thread, each in `sessions`. */
@@ -164,7 +168,9 @@ export const makeSessionLifecycle = ({
   markShutdownFailed,
   currentAppTools,
   sharedFolder,
+  workerHosts,
 }: SessionLifecycleDeps) => {
+  const attachedRules = attachedRulesFor(store, workerHosts);
   const lostSessionContext = (rt: Runtime, agent: AgentKind, movedFrom?: string) =>
     recentTurnsOf(store, rt).pipe(
       Effect.map((turns) =>
@@ -560,10 +566,15 @@ export const makeSessionLifecycle = ({
           shared === undefined
             ? thread.additionalDirectories
             : [...(thread.additionalDirectories ?? []), shared];
+        const rules = thread.role === "dream" ? undefined : yield* attachedRules(thread);
         const instructions =
-          shared === undefined
+          shared === undefined && rules === undefined
             ? policy.instructions
-            : [policy.instructions, sharedFolderNote(shared)]
+            : [
+                policy.instructions,
+                rules,
+                shared === undefined ? undefined : sharedFolderNote(shared),
+              ]
                 .filter((part) => part !== undefined && part !== "")
                 .join("\n\n");
         const open = (options: ResumeOptions) =>
