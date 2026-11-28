@@ -105,7 +105,7 @@ out; the tools then say the server's browser couldn't open a page.
 ## Hosted features
 
 The features for running Gram as a service behind another one are off unless **Hosted features**
-is turned on, in Settings → About → Diagnostics. A server with no window takes the same setting
+is turned on, at the head of Settings → Machines → Hosted servers (`hosting.enabled`). A server with no window takes the same setting
 from its environment when it starts: `GRAM_EMBEDDING=1` turns it on, `GRAM_EMBEDDING=0` turns it
 off, and without the variable the stored setting stays as it is. Only the app on the server's own
 machine changes it; a paired phone can't.

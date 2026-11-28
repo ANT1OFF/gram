@@ -503,6 +503,50 @@ const dreamCursors = Effect.gen(function* () {
     ) FROM workspaces w`;
 });
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A stored settings row (or supplied patch) with its graduated `experimental` switches moved to
+ * their own names: `experimental.voiceInput` to `voice.enabled`, `experimental.embedding` to
+ * `hosting.enabled`. Only a boolean moves, and a value already under the new name wins. Answers
+ * `undefined` when there is nothing to move, including a row that isn't JSON: the read that
+ * follows sets that aside as it would any unreadable row.
+ */
+export const moveGraduatedSettings = (stored: string): string | undefined => {
+  let value: unknown;
+  try {
+    value = JSON.parse(stored);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value) || !("experimental" in value)) return undefined;
+  const { experimental, ...rest } = value;
+  const next: Record<string, unknown> = { ...rest };
+  const moved = isRecord(experimental) ? experimental : {};
+  for (const [from, section] of [
+    ["voiceInput", "voice"],
+    ["embedding", "hosting"],
+  ] as const) {
+    const choice = moved[from];
+    if (typeof choice !== "boolean") continue;
+    const held = next[section];
+    next[section] = { enabled: choice, ...(isRecord(held) ? held : {}) };
+  }
+  return JSON.stringify(next);
+};
+
+const graduatedSettings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings
+    WHERE key IN ('app', 'supplied')`;
+  for (const row of rows) {
+    const moved = moveGraduatedSettings(row.value);
+    if (moved !== undefined)
+      yield* sql`UPDATE settings SET value = ${moved} WHERE key = ${row.key}`;
+  }
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -522,6 +566,7 @@ export const migrations = {
   "0016_workspace_holders": workspaceHolders,
   "0017_project_origins": projectOrigins,
   "0018_dream_cursors": dreamCursors,
+  "0019_graduated_settings": graduatedSettings,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

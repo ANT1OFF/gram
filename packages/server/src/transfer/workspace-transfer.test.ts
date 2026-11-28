@@ -66,8 +66,8 @@ const hostedFeatures = (on: boolean) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
     yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding: on } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: on } }),
+      [["hosting", "enabled"]],
     );
   });
 

@@ -1237,8 +1237,8 @@ layer(testServer("https://device.tail123.ts.net:9443"), { excludeTestServices: t
             raw(port, { path, method: "POST", headers, body: JSON.stringify(body) });
           const hosted = (on: boolean) =>
             store.updateSettings(
-              (settings) => applySettingsPatch(settings, { experimental: { embedding: on } }),
-              [["experimental", "embedding"]],
+              (settings) => applySettingsPatch(settings, { hosting: { enabled: on } }),
+              [["hosting", "enabled"]],
             );
 
           // Off: the paths aren't there for the local app.

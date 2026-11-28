@@ -317,8 +317,8 @@ const until = <A, E, R>(
 const hostedFeatures = (embedding: boolean) =>
   Effect.gen(function* () {
     yield* (yield* ThreadStore).updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: embedding } }),
+      [["hosting", "enabled"]],
     );
   });
 

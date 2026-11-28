@@ -9,7 +9,7 @@ and so are the control plane's dial ([as built](#the-control-planes-dial-as-buil
 thread calls a device with ([as built](#the-tools-and-the-turn-binding-as-built)), and the hosted
 view that sends a message's grant, as the server's own site in a window of the app's
 ([as built](#the-hosted-site-window-as-built)). It sits
-behind the one hosted-features setting (`experimental.embedding`), and with that off none of it
+behind the one hosted-features setting (`hosting.enabled`), and with that off none of it
 exists.
 
 A Gram control plane can run headless on a server, with every session placed on hosts that join

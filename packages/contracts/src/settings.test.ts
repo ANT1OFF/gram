@@ -375,28 +375,36 @@ describe("workspaces.orchestratorConnectors", () => {
 describe("hosted features", () => {
   it("are off unless turned on, and turn off again", () => {
     expect(embeddingOn(DEFAULT_SETTINGS)).toBe(false);
-    const patch = Schema.decodeUnknownSync(SettingsPatch)({ experimental: { embedding: true } });
+    const patch = Schema.decodeUnknownSync(SettingsPatch)({ hosting: { enabled: true } });
     const on = applySettingsPatch(DEFAULT_SETTINGS, patch);
     expectRoundTrip(Settings, on);
     expect(embeddingOn(on)).toBe(true);
-    // Beside the other experimental switch, which it leaves as it was.
-    const both = applySettingsPatch(on, { experimental: { voiceInput: true } });
-    expect(embeddingOn(both)).toBe(true);
-    expect(embeddingOn(applySettingsPatch(both, { experimental: { embedding: false } }))).toBe(
-      false,
-    );
+    expect(embeddingOn(applySettingsPatch(on, { hosting: { enabled: false } }))).toBe(false);
+  });
+
+  it("can't be turned on by the name it had while it was experimental", () => {
+    // Migration 0019 moved a stored choice to `hosting.enabled`; the old name now means nothing.
+    const old = Schema.decodeUnknownSync(SettingsPatch)({ experimental: { embedding: true } });
+    expect(embeddingOn(applySettingsPatch(DEFAULT_SETTINGS, old))).toBe(false);
   });
 });
 
 describe("voice input", () => {
-  it("stays on for whoever turned it on while it was experimental", () => {
-    // The switch keeps its stored name after graduating: no migration, nothing to lose.
-    const stored = Schema.decodeUnknownSync(SettingsPatch)({ experimental: { voiceInput: true } });
-    expect(voiceInputOn(applySettingsPatch(DEFAULT_SETTINGS, stored))).toBe(true);
+  it("is on unless turned off, and turns on again", () => {
+    expect(voiceInputOn(DEFAULT_SETTINGS)).toBe(true);
+    const off = applySettingsPatch(
+      DEFAULT_SETTINGS,
+      Schema.decodeUnknownSync(SettingsPatch)({ voice: { enabled: false } }),
+    );
+    expectRoundTrip(Settings, off);
+    expect(voiceInputOn(off)).toBe(false);
+    expect(voiceInputOn(applySettingsPatch(off, { voice: { enabled: null } }))).toBe(true);
+    // The name it had while it was experimental now means nothing (migration 0019 moved it).
+    const old = Schema.decodeUnknownSync(SettingsPatch)({ experimental: { voiceInput: false } });
+    expect(voiceInputOn(applySettingsPatch(DEFAULT_SETTINGS, old))).toBe(true);
   });
 
-  it("is off unless turned on, and runs the Balanced stop's model until the slider moves", () => {
-    expect(voiceInputOn(DEFAULT_SETTINGS)).toBe(false);
+  it("keeps the microphone closed unless asked, and runs the Balanced stop's model until the slider moves", () => {
     expect(keepMicrophoneReadyOf(DEFAULT_SETTINGS)).toBe(false);
     expect(dictationSoundVolumeOf(DEFAULT_SETTINGS)).toBe(0.5);
     const quiet = applySettingsPatch(DEFAULT_SETTINGS, { voice: { soundVolume: 0.2 } });
@@ -426,8 +434,7 @@ describe("voice input", () => {
     expect(speechPerformanceOf(DEFAULT_SETTINGS)).toBe("balanced");
     expect(speechModelOf(DEFAULT_SETTINGS)).toBe("nemotron-speech-en-0.6b-560ms-int8");
     const patch = Schema.decodeUnknownSync(SettingsPatch)({
-      experimental: { voiceInput: true },
-      voice: { performance: "efficient" },
+      voice: { enabled: true, performance: "efficient" },
     });
     expectRoundTrip(SettingsPatch, patch);
     const on = applySettingsPatch(DEFAULT_SETTINGS, patch);

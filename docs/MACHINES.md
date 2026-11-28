@@ -574,7 +574,7 @@ checks and continuation budget still apply.
 
 ## Stop a machine and keep its disk
 
-Part of the hosted features (Settings → About → Diagnostics → Hosted features, off by default).
+Part of the hosted features (Settings → Machines → Hosted servers → Hosted features, off by default).
 With the setting off none of this is there: the routes below answer not found, and a thread on a
 machine that is away fails as it always did.
 

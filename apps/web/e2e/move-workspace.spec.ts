@@ -105,7 +105,7 @@ const setUp = async (page: Page, hosted: boolean) => {
   await expect(page.getByTestId("app-shell")).toBeVisible();
   return page.evaluate(async (on) => {
     const mock = window.gramMock!;
-    await mock.simulateSettingsChange({ experimental: { embedding: on } });
+    await mock.simulateSettingsChange({ hosting: { enabled: on } });
     return mock.simulateOrchestration();
   }, hosted);
 };

@@ -104,7 +104,7 @@ describe("a person's own settings", () => {
       const store = yield* ThreadStore;
       yield* handlers["settings.set"]({ patch: { layout: { grid: grid("t-mine") } } });
       yield* handlers["settings.set"](
-        { patch: { experimental: { embedding: true } } },
+        { patch: { hosting: { enabled: true } } },
         { headers: localAppHeadersForTests() },
       );
       yield* store.putSuppliedSettings({ layout: { grid: grid("t-supplied") } });
@@ -197,14 +197,14 @@ describe("hosted features", () => {
       expect(yield* embeddingEnabled).toBe(false);
       // A paired phone's call carries no local-app mark: refused, and nothing is stored.
       const refused = yield* handlers["settings.set"]({
-        patch: { experimental: { embedding: true } },
+        patch: { hosting: { enabled: true } },
       }).pipe(Effect.flip);
       expect(refused).toEqual(new InvalidState({ message: EMBEDDING_LOCAL_ONLY }));
       expect(yield* embeddingEnabled).toBe(false);
       // Its other settings writes still go through.
-      yield* handlers["settings.set"]({ patch: { experimental: { voiceInput: false } } });
+      yield* handlers["settings.set"]({ patch: { voice: { enabled: false } } });
       const on = yield* handlers["settings.set"](
-        { patch: { experimental: { embedding: true } } },
+        { patch: { hosting: { enabled: true } } },
         { headers: localAppHeadersForTests() },
       );
       expect(embeddingOn(on)).toBe(true);

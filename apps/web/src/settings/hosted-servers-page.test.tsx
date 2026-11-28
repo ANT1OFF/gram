@@ -87,7 +87,7 @@ let activity: HostedDeviceActivity | null = {
 
 const withHosted = (on: boolean, bridge: Bridge | undefined) => {
   useServerSettings.setState({
-    settings: applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: on } }),
+    settings: applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: on } }),
   });
   const target = window as { gram?: Partial<DesktopBridge> };
   if (bridge === undefined) delete target.gram;
@@ -115,15 +115,19 @@ afterEach(() => {
 });
 
 describe("Settings → Machines → Hosted servers", () => {
-  it("says signing in is the desktop app's, and turns hosted features on from here", async () => {
+  it("says signing in is the desktop app's, and turns hosted features on and off from here", async () => {
     withHosted(true, undefined);
     const { rerender } = render(page());
     expect(screen.getByTestId("hosted-servers-elsewhere")).toBeTruthy();
     withHosted(false, bridgeWith(view("off")));
     rerender(page());
+    expect(screen.getByTestId("hosted-servers-off")).toBeTruthy();
     expect(screen.queryByLabelText("Server address")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Turn on hosted features" }));
+    fireEvent.click(screen.getByRole("switch", { name: /Hosted features/ }));
     await waitFor(() => expect(embeddingOn(useServerSettings.getState().settings!)).toBe(true));
+    expect(useServerSettings.getState().settings!.hosting).toEqual({ enabled: true });
+    fireEvent.click(screen.getByRole("switch", { name: /Hosted features/ }));
+    await waitFor(() => expect(embeddingOn(useServerSettings.getState().settings!)).toBe(false));
   });
 
   it("sends what waits on you nowhere until allowed, and stops at once", async () => {

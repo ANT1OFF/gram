@@ -950,7 +950,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       const flag = yield* call(at, "/embed/v1/settings", {
         token: TOKEN,
         method: "PUT",
-        body: { settings: { experimental: { embedding: false } } },
+        body: { settings: { hosting: { enabled: false } } },
       });
       expect(flag.status).toBe(400);
 
