@@ -1,4 +1,4 @@
-import { ThreadId, WorkspaceId, type UserInput } from "@gram/contracts";
+import { type ModelRef, ThreadId, WorkspaceId, type UserInput } from "@gram/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Api } from "@/api/types";
@@ -31,7 +31,20 @@ const serverApi = () => {
   };
 };
 
-const model = { agent: "codex", model: "gpt-5", variant: "high" } as const;
+const model = {
+  agent: "codex",
+  model: "gpt-5",
+  profileId: "corp",
+  variant: "high",
+  speed: "fast",
+} as unknown as ModelRef;
+const picked = {
+  agent: "codex",
+  model: "gpt-5",
+  profileId: "corp",
+  variant: "high",
+  speed: "fast",
+};
 
 describe("messages the embedding app carries", () => {
   it("gives the app a message it takes, and Gram's server never sees it", async () => {
@@ -110,9 +123,9 @@ describe("messages the embedding app carries", () => {
       {
         threadId: thread,
         checkpoint: false,
-        model: { agent: "codex", model: "gpt-5", variant: "high" },
+        model: picked,
       },
-      { threadId: thread, model: { agent: "codex", model: "gpt-5", variant: "high" } },
+      { threadId: thread, model: picked },
     ]);
     for (const call of [
       server.interrupt,
