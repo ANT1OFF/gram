@@ -11,7 +11,7 @@ import {
 import { Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitPlatformTest } from "../../git/platform.ts";
@@ -316,6 +316,22 @@ describe("a joined machine's thread's files", () => {
       writeFileSync(secret, "TOKEN=synthetic");
       const refused = yield* handlers["fs.file"]({ path: secret, threadId }).pipe(Effect.flip);
       expect(refused.message).toContain("may hold credentials");
+      // A plain name linked to it, and one linked into another workspace's folder: what each
+      // really is is checked on the file opened, not only the name given.
+      symlinkSync(secret, join(shared, "notes.txt"));
+      const alias = yield* handlers["fs.file"]({ path: join(shared, "notes.txt"), threadId }).pipe(
+        Effect.flip,
+      );
+      expect(alias.message).toContain("may hold credentials");
+      const sibling = join(dataDir, "shared", "ws-2");
+      mkdirSync(sibling, { recursive: true });
+      writeFileSync(join(sibling, "plan.md"), "another workspace's plan");
+      symlinkSync(join(sibling, "plan.md"), join(shared, "plan.md"));
+      const across = yield* handlers["fs.file"]({ path: join(shared, "plan.md"), threadId }).pipe(
+        Effect.flip,
+      );
+      expect(across.message).not.toContain("another workspace");
+      expect(across).toBeInstanceOf(InvalidState);
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

@@ -5,10 +5,7 @@ import {
   hostOf,
   isCredentialPath,
   isLocalHost,
-  isSharedPath,
-  mockRefKind,
   pathName,
-  SHARED_RESERVED_PREFIX,
   splitPreviewTarget,
   type QuestionChoice,
   type Thread,
@@ -17,35 +14,29 @@ import {
 import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative } from "node:path";
-import { sanitizeAttachmentName } from "../attachments/attachments.ts";
-import { readInCheckoutThere } from "../embedding/reply-files.ts";
+import { readdir, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 import { expandHome } from "../fs/folders.ts";
-import type { HostFileReads } from "../host/file-reads.ts";
-import type { HostFiles } from "../host/files.ts";
 import { machineNames } from "../host/machine-name.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { SharedFolders, type SharedPlaces } from "../shared/shared-folders.ts";
+import { ServerConfig } from "../config.ts";
+import { realSecretPaths } from "../fs/secret-paths.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { copyFromMachine, type PlacedMachine, SHARED_QUOTA } from "./brought.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
 
-/** The most files a folder brought from another machine may hold: a mock is a few dozen. */
-export const BROUGHT_FILES_MAX = 200;
-/** The most bytes a folder or a file brought from another machine may come to. */
-export const BROUGHT_BYTES_MAX = 25 * 2 ** 20;
+export {
+  BROUGHT_BYTES_MAX,
+  BROUGHT_FILES_MAX,
+  copyFromMachine,
+  type PlacedMachine,
+} from "./brought.ts";
+
 /** Where in a workspace's shared folder what is brought from a machine goes. */
 export const BROUGHT_FOLDER = "attachments";
 
 const refuse = (message: string) => new MockRefused({ message });
-
-/** A thread's machine when it isn't this one: its files, read there for the thread. */
-export interface PlacedMachine {
-  readonly name: string;
-  readonly reads: HostFileReads;
-  readonly files: HostFiles;
-}
 
 /**
  * Where a thread's files are, as this machine reads them, for a question's references and
@@ -58,6 +49,8 @@ export interface ThreadPlaces {
   readonly shared: SharedPlaces | undefined;
   /** Absent for a thread on this machine; a refusal for one whose machine can't be read now. */
   readonly machine: PlacedMachine | string | undefined;
+  /** The deployment's secret places, where they really are (`realSecretPaths`): never read. */
+  readonly secrets: ReadonlyArray<string>;
 }
 
 type Want = "file" | "dir";
@@ -81,82 +74,6 @@ export const localRoots = (places: ThreadPlaces): ReadonlyArray<string> => [
   ...(places.shared === undefined ? [] : [places.shared.here]),
 ];
 
-const digest = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 10);
-
-const sharedFolderName = (raw: string) => {
-  const safe = sanitizeAttachmentName(raw);
-  return safe.startsWith(SHARED_RESERVED_PREFIX) ? `x${safe}` : safe;
-};
-
-const hidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
-
-const copyIn = (
-  machine: PlacedMachine,
-  remote: string,
-  roots: ReadonlyArray<string>,
-  want: Want,
-  dest: string,
-): Effect.Effect<void, MockRefused> =>
-  Effect.gen(function* () {
-    const name = pathName(remote);
-    const tooLarge = `${name} is over the ${BROUGHT_BYTES_MAX / 2 ** 20} MB Gram brings from ${machine.name}`;
-    const names =
-      want === "file"
-        ? [""]
-        : yield* machine.files.names(remote).pipe(
-            Effect.mapError(() => refuse(`Couldn't list ${name} on ${machine.name}`)),
-            Effect.flatMap((listing) => {
-              const files = listing.entries
-                .filter((entry) => entry.kind === "file")
-                .map((entry) => entry.path)
-                .filter((path) => isSharedPath(path) && !hidden(path) && !isCredentialPath(path));
-              return listing.truncated || files.length > BROUGHT_FILES_MAX
-                ? Effect.fail(
-                    refuse(
-                      `${name} on ${machine.name} holds more than ${BROUGHT_FILES_MAX} files: keep what you show in a folder of its own`,
-                    ),
-                  )
-                : Effect.succeed(files);
-            }),
-          );
-    let total = 0;
-    const read: Array<{ readonly path: string; readonly bytes: Buffer }> = [];
-    for (const path of names) {
-      const there = path === "" ? remote : `${remote}/${path}`;
-      const file = yield* readInCheckoutThere(
-        machine.reads,
-        machine.name,
-        there,
-        roots,
-        BROUGHT_BYTES_MAX - total,
-        tooLarge,
-      ).pipe(Effect.mapError(refuse));
-      total += file.bytes.length;
-      read.push({ path, bytes: file.bytes });
-    }
-    const staging = join(
-      dirname(dest),
-      `${SHARED_RESERVED_PREFIX}copy-${randomUUID().slice(0, 8)}`,
-    );
-    yield* Effect.tryPromise({
-      try: async () => {
-        for (const file of read) {
-          const target = file.path === "" ? staging : join(staging, ...file.path.split("/"));
-          await mkdir(dirname(target), { recursive: true });
-          await writeFile(target, file.bytes);
-        }
-        if (read.length === 0) await mkdir(staging, { recursive: true });
-        await rm(dest, { recursive: true, force: true });
-        await rename(staging, dest);
-      },
-      catch: () => refuse(`Couldn't keep a copy of ${name} from ${machine.name}`),
-    }).pipe(
-      Effect.tapError(() =>
-        Effect.promise(() => rm(staging, { recursive: true, force: true }).catch(() => undefined)),
-      ),
-    );
-  });
-
 /**
  * `input` as a path this machine can read, for a question's reference or a mock: inside the
  * thread's folders here, or its shared folder, or, for a thread on another machine, copied from
@@ -169,16 +86,19 @@ export const placedPath = (
   places: ThreadPlaces,
   input: string,
   want: Want = "file",
+  made?: Array<string>,
 ): Effect.Effect<string, MockRefused> =>
   Effect.gen(function* () {
     const shared = places.shared;
     const here = sharedHere(input, shared);
     if (here !== undefined && shared !== undefined) {
       if (shared.there !== undefined) yield* shared.inStep;
-      return yield* confinedPath(here, [shared.here], want);
+      return yield* confinedPath(here, [shared.here], want, places.secrets);
     }
     const machine = places.machine;
-    if (machine === undefined) return yield* confinedPath(input, localRoots(places), want);
+    if (machine === undefined) {
+      return yield* confinedPath(input, localRoots(places), want, places.secrets);
+    }
     if (typeof machine === "string") return yield* refuse(machine);
     const name = pathName(input) || input.trim();
     const remote = yield* machine.reads
@@ -203,35 +123,10 @@ export const placedPath = (
       remote,
       places.roots,
       want,
-      join(places.shared.here, BROUGHT_FOLDER),
+      { root: places.shared.here, folder: BROUGHT_FOLDER, quota: SHARED_QUOTA },
+      made,
     );
-    return yield* confinedPath(local, [places.shared.here], want);
-  });
-
-/**
- * `remote`, a path on `machine` already scoped to `roots` there, copied into a folder of its own
- * under `base` on this machine (the same folder each time for the same path): a folder whole, a
- * page or a mock's `mock.json` with its folder, so the page's own files come with it, or else the
- * file alone. Answers the copy of `remote` itself.
- */
-export const copyFromMachine = (
-  machine: PlacedMachine,
-  remote: string,
-  roots: ReadonlyArray<string>,
-  want: Want,
-  base: string,
-): Effect.Effect<string, MockRefused> =>
-  Effect.gen(function* () {
-    const withFolder = want === "dir" || mockRefKind(remote) !== undefined;
-    const source = want === "dir" || !withFolder ? remote : dirname(remote);
-    const dest = join(
-      base,
-      `${sharedFolderName(machine.name)}-${digest(source)}`,
-      sharedFolderName(pathName(source)),
-    );
-    yield* Effect.promise(() => mkdir(dirname(dest), { recursive: true }).catch(() => undefined));
-    yield* copyIn(machine, source, roots, withFolder ? "dir" : "file", dest);
-    return want === "dir" || !withFolder ? dest : join(dest, pathName(remote));
+    return yield* confinedPath(local, [places.shared.here], want, places.secrets);
   });
 
 /** `placedPath` for a page with an optional `#board`, which is kept. */
@@ -251,18 +146,21 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
     const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
     const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
     const nameOf = yield* machineNames;
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+    const secrets = realSecretPaths(config?.secretPaths ?? []);
     return (thread) =>
       Effect.gen(function* () {
         const roots = checkoutRoots(thread);
         const shared =
           sharedFolders === undefined ? undefined : yield* sharedFolders.placesOf(thread);
         const checkout = effectiveCheckout(thread);
-        if (isLocalHost(checkout)) return { roots, shared, machine: undefined };
+        if (isLocalHost(checkout)) return { roots, shared, machine: undefined, secrets };
         const name = nameOf(hostOf(checkout));
         if (hosts === undefined) {
           return {
             roots,
             shared,
+            secrets,
             machine: `This thread's files are on ${name}, which can't be read from here`,
           };
         }
@@ -276,7 +174,7 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
             () => `This thread's files are on ${name}, which can't be reached now`,
           ),
         );
-        return { roots, shared, machine };
+        return { roots, shared, machine, secrets };
       });
   });
 
@@ -310,7 +208,8 @@ const hasVisuals = (option: QuestionChoice): boolean =>
 
 /**
  * `ask_user`'s and `ask_question`'s visuals and references placed for the thread that asks
- * (`confineQuestionVisuals` over `placedPath`): what has none passes as it is.
+ * (`confineQuestionVisuals` over `placedPath`): what has none passes as it is, and a refused one
+ * keeps none of the copies it brought.
  */
 export const questionVisualsFor =
   (
@@ -339,7 +238,27 @@ export const questionVisualsFor =
         .getThread(caller)
         .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
       const places = yield* placesOf(thread);
-      return yield* confineQuestionVisuals(input, (path, want) =>
-        placedPath(places, path, want),
+      return yield* withCopiesTakenBack((made) =>
+        confineQuestionVisuals(input, (path, want) => placedPath(places, path, want, made)),
       ).pipe(Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })));
     });
+
+/**
+ * Runs `place`, and when it fails, removes the copies it brought that weren't there before: a
+ * question refused at its last ref leaves nothing of its first ones in the shared folder.
+ */
+export const withCopiesTakenBack = <A, E>(
+  place: (made: Array<string>) => Effect.Effect<A, E>,
+): Effect.Effect<A, E> =>
+  Effect.suspend(() => {
+    const made: Array<string> = [];
+    return place(made).pipe(
+      Effect.tapError(() =>
+        Effect.promise(() =>
+          Promise.all(
+            made.map((path) => rm(path, { recursive: true, force: true }).catch(() => undefined)),
+          ),
+        ),
+      ),
+    );
+  });

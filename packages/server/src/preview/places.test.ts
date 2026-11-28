@@ -12,6 +12,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,8 @@ import { gitPlatformTest } from "../git/platform.ts";
 import { fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { confineQuestionVisuals } from "./mocks.ts";
-import { BROUGHT_FOLDER, placedPath, type ThreadPlaces } from "./places.ts";
+import { copyFromMachine, type PlacedMachine } from "./brought.ts";
+import { BROUGHT_FOLDER, placedPath, type ThreadPlaces, withCopiesTakenBack } from "./places.ts";
 
 /**
  * A worker's worktree on another machine (`there`, a folder standing in for its disk), its mirror
@@ -58,11 +60,13 @@ const setup = Effect.gen(function* () {
     roots: [worktree],
     shared,
     machine: { name: "cachyos", reads: fileReadsOn(proc), files: filesOn(proc) },
+    secrets: [],
   };
   const local: ThreadPlaces = {
     roots: [worktree],
     shared: { ...shared, there: undefined },
     machine: undefined,
+    secrets: [],
   };
   return { dir, worktree, mock, mirror, here, remote, local, synced };
 });
@@ -182,6 +186,146 @@ describe("placedPath", () => {
         ),
       );
       expect(refused).toMatch(/hostname is outside this thread's folders/);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect(
+    "refuses a link in the folders to a credential file or a secret place, by what it is",
+    () =>
+      Effect.gen(function* () {
+        const { here, mock, local } = yield* setup;
+        // A plain name in the worktree and in the shared folder, each a link to a credential file.
+        symlinkSync(join(mock, ".env"), join(mock, "notes.txt"));
+        writeFileSync(join(here, "notes", ".env"), "TOKEN=synthetic");
+        symlinkSync(join(here, "notes", ".env"), join(here, "notes", "readme.txt"));
+        expect(yield* refusal(placedPath(local, join(mock, "notes.txt")))).toMatch(/credentials/);
+        expect(yield* refusal(placedPath(local, join(here, "notes", "readme.txt")))).toMatch(
+          /credentials/,
+        );
+        // A deployment's secret place, linked in under a plain name.
+        const vault = join(mock, "vault");
+        mkdirSync(vault);
+        writeFileSync(join(vault, "token"), "synthetic");
+        symlinkSync(join(vault, "token"), join(mock, "token.txt"));
+        expect(yield* placedPath(local, join(mock, "token.txt"))).toBe(join(mock, "token.txt"));
+        expect(
+          yield* refusal(placedPath({ ...local, secrets: [vault] }, join(mock, "token.txt"))),
+        ).toMatch(/credentials/);
+      }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("writes nothing through a link where copies go, nor past the folder's link", () =>
+    Effect.gen(function* () {
+      const { dir, here, mock, remote } = yield* setup;
+      const elsewhere = join(dir, "elsewhere");
+      mkdirSync(elsewhere);
+      // attachments/ itself a link out of the shared folder.
+      symlinkSync(elsewhere, join(here, BROUGHT_FOLDER));
+      expect(yield* refusal(placedPath(remote, join(mock, "v1.html")))).toMatch(
+        /isn't a plain folder, so nothing was written/,
+      );
+      expect(readdirSync(elsewhere)).toEqual([]);
+      // The copy's own folder a link, below a real attachments/.
+      rmSync(join(here, BROUGHT_FOLDER));
+      const first = yield* placedPath(remote, join(mock, "v1.html"));
+      const machineFolder = join(first, "..", "..");
+      rmSync(machineFolder, { recursive: true });
+      symlinkSync(elsewhere, machineFolder);
+      expect(yield* refusal(placedPath(remote, join(mock, "v1.html")))).toMatch(
+        /nothing was written/,
+      );
+      expect(readdirSync(elsewhere)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("refuses a host that sends more than it says, or more than a copy may be", () =>
+    Effect.gen(function* () {
+      const { here, mock, remote } = yield* setup;
+      const machine = remote.machine as PlacedMachine;
+      const lying = (size: number, data: string): PlacedMachine => ({
+        ...machine,
+        reads: {
+          ...machine.reads,
+          part: (path) => Effect.succeed({ path, size, mtime: 1, data }),
+        },
+      });
+      const big = Buffer.alloc(64).toString("base64");
+      const place = { root: here, folder: BROUGHT_FOLDER };
+      // Says 4 bytes, sends 64.
+      expect(
+        yield* refusal(
+          copyFromMachine(lying(4, big), join(mock, "notes.md"), [mock], "file", place),
+        ),
+      ).toMatch(/changed while it was read/);
+      // Says more than a copy may be.
+      expect(
+        yield* refusal(
+          copyFromMachine(lying(26 * 2 ** 20, big), join(mock, "notes.md"), [mock], "file", place),
+        ),
+      ).toMatch(/is over the 25 MB/);
+      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("holds copies to the folder's quota, counting what is there already", () =>
+    Effect.gen(function* () {
+      const { here, mock, remote } = yield* setup;
+      const machine = remote.machine as PlacedMachine;
+      const place = { root: here, folder: BROUGHT_FOLDER, quota: { maxBytes: 64, maxFiles: 10 } };
+      // notes/flow.png (3 bytes) is in the shared folder already; v1.html's folder is far more.
+      expect(
+        yield* refusal(copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", place)),
+      ).toMatch(/no room/);
+      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      const roomy = { ...place, quota: { maxBytes: 2 ** 20, maxFiles: 10 } };
+      yield* copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", roomy);
+      // The copy being replaced isn't counted against itself.
+      yield* copyFromMachine(machine, join(mock, "v1.html"), [mock], "file", {
+        ...roomy,
+        quota: { maxBytes: 2 ** 20, maxFiles: 6 },
+      });
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("keeps no copy a refused question brought, nor a name Git would take for its own", () =>
+    Effect.gen(function* () {
+      const { dir, here, mock, worktree, remote } = yield* setup;
+      const refused = yield* refusal(
+        withCopiesTakenBack((made) =>
+          confineQuestionVisuals(
+            { refs: [join(mock, "v1.html"), join(dir, "there", "outside.png")] },
+            (path, want) => placedPath(remote, path, want, made),
+          ),
+        ),
+      );
+      expect(refused).toMatch(/outside.png is outside/);
+      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
+      writeFileSync(join(worktree, "HEAD"), "ref: refs/heads/main");
+      expect(yield* refusal(placedPath(remote, "HEAD"))).toMatch(
+        /isn't a name Gram keeps a copy under/,
+      );
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("brings nothing from a secret place the other machine's own settings name", () =>
+    Effect.gen(function* () {
+      const { here, mock, remote } = yield* setup;
+      const proc = yield* Proc;
+      const vault = join(mock, "vault");
+      mkdirSync(vault);
+      writeFileSync(join(vault, "token.txt"), "synthetic");
+      const guarded: ThreadPlaces = {
+        ...remote,
+        machine: {
+          name: "cachyos",
+          reads: fileReadsOn(proc, [vault]),
+          files: filesOn(proc),
+        },
+      };
+      expect(yield* refusal(placedPath(guarded, join(vault, "token.txt")))).toMatch(/credentials/);
+      // Its folder, brought whole, is refused whole: no part of it is kept.
+      expect(yield* refusal(placedPath(guarded, join(mock, "v1.html")))).toMatch(/credentials/);
+      expect(existsSync(join(here, BROUGHT_FOLDER))).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 });

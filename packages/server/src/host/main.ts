@@ -31,6 +31,7 @@ import { gitOn } from "./git.ts";
 import { claudeTokenIn } from "./claude-token.ts";
 import { checksOn } from "./checks.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
+import { realSecretPaths, secretPathsFrom } from "../fs/secret-paths.ts";
 import { sharedOnHost } from "../shared/host-shared.ts";
 import { hostLoopback } from "./loopback.ts";
 import { threadPlacesOnHost } from "./thread-places.ts";
@@ -309,7 +310,7 @@ const hostService = (
       },
       files: filesOn(proc),
       folders,
-      reads: fileReadsOn(proc),
+      reads: fileReadsOn(proc, realSecretPaths(secretPathsFrom(process.env, hostHome()))),
       attachments: yield* attachmentsOnHost(hostAttachments()),
       shared: sharedOnHost(hostShared()),
       appTools: yield* makeAppToolsTunnel,

@@ -11,7 +11,12 @@ import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { mockCard } from "../preview/mocks.ts";
-import { localRoots, placedPath, type ThreadPlaces } from "../preview/places.ts";
+import {
+  localRoots,
+  placedPath,
+  type ThreadPlaces,
+  withCopiesTakenBack,
+} from "../preview/places.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
 
@@ -28,7 +33,12 @@ export const showMockTool = (
   runtimes: Pick<ThreadRuntimesShape, "emitChunk">,
   store: Pick<ThreadStoreShape, "getThread">,
   placesOf: (thread: Thread) => Effect.Effect<ThreadPlaces> = (thread) =>
-    Effect.succeed({ roots: checkoutRoots(thread), shared: undefined, machine: undefined }),
+    Effect.succeed({
+      roots: checkoutRoots(thread),
+      shared: undefined,
+      machine: undefined,
+      secrets: [],
+    }),
 ) =>
   defineAppTool({
     descriptor: {
@@ -49,10 +59,13 @@ export const showMockTool = (
         const places = yield* placesOf(thread);
         const named = splitPreviewTarget(path).path;
         const want = mockRefKind(named) === undefined ? "dir" : "file";
-        const card = yield* placedPath(places, named, want).pipe(
-          Effect.flatMap((placed) => mockCard(placed, localRoots(places), version)),
-          Effect.mapError((refused) => fail(refused.message)),
-        );
+        const card = yield* withCopiesTakenBack((made) =>
+          placedPath(places, named, want, made).pipe(
+            Effect.flatMap((placed) =>
+              mockCard(placed, localRoots(places), version, places.secrets),
+            ),
+          ),
+        ).pipe(Effect.mapError((refused) => fail(refused.message)));
         yield* runtimes
           .emitChunk(threadId, { type: "data-mock", id: randomUUID(), data: card })
           .pipe(Effect.mapError(() => fail(`unknown thread ${threadId}`)));

@@ -31,6 +31,7 @@ import {
   resolveScopedIn,
 } from "../fs/files.ts";
 import { readImage } from "../fs/images.ts";
+import { refuseSecretHandle } from "../fs/secret-paths.ts";
 import { makeVocabularySourcesCache } from "../fs/vocabulary.ts";
 import { DAY_MS } from "../zone-time.ts";
 
@@ -115,6 +116,7 @@ const fetchFile = (
   path: string,
   cwd: string,
   maxBytes: number,
+  realSecrets: ReadonlyArray<string> = [],
 ): Effect.Effect<HostFetchedFile, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const target = resolve(cwd, expandHome(path.trim()));
@@ -124,6 +126,7 @@ const fetchFile = (
       });
     }
     const handle = yield* openOutside(target, {}, () => true, { regularFile: true });
+    yield* refuseSecretHandle(handle, target, realSecrets);
     const tooLarge = new InvalidState({
       message: `${path} is over the ${megabytes(maxBytes)} MB a sent file may be`,
     });
@@ -146,6 +149,7 @@ const filePart = (
   outside: OutsideAllowed,
   offset: number,
   length: number,
+  realSecrets: ReadonlyArray<string> = [],
 ): Effect.Effect<HostFilePart, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const scoped = yield* previewTarget(path, roots, gateOf(outside));
@@ -163,6 +167,7 @@ const filePart = (
             realRoots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep)),
       { regularFile: true },
     );
+    yield* refuseSecretHandle(handle, scoped.target, realSecrets);
     const cant = new InvalidState({ message: `Can't read ${path}` });
     const info = yield* Effect.tryPromise({ try: () => handle.stat(), catch: () => cant });
     const wanted = Math.max(0, Math.min(length, HOST_FILE_PART_BYTES, info.size - offset));
@@ -184,8 +189,14 @@ const filePart = (
     };
   }).pipe(Effect.scoped);
 
-/** The file reads of the machine this runs on, its git run through `proc`. */
-export const fileReadsOn = (proc: ProcShape): HostFileReads => {
+/**
+ * The file reads of the machine this runs on, its git run through `proc`; what it sends off the
+ * machine (`fetch`, `part`) never comes from one of `realSecrets`, its own secret places.
+ */
+export const fileReadsOn = (
+  proc: ProcShape,
+  realSecrets: ReadonlyArray<string> = [],
+): HostFileReads => {
   const on = Effect.provideService(Proc, proc);
   const sources = makeVocabularySourcesCache();
   return {
@@ -214,8 +225,9 @@ export const fileReadsOn = (proc: ProcShape): HostFileReads => {
         return { files, unchecked: [...unchecked] };
       }),
     vocabulary: (root) => on(sources(root)),
-    fetch: fetchFile,
-    part: filePart,
+    fetch: (path, cwd, maxBytes) => fetchFile(path, cwd, maxBytes, realSecrets),
+    part: (path, roots, outside, offset, length) =>
+      filePart(path, roots, outside, offset, length, realSecrets),
     partsContained: true,
   };
 };

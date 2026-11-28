@@ -138,16 +138,20 @@ export const readInCheckoutThere = (
       );
     const first = yield* read(0);
     if (isCredentialPath(first.path)) return yield* Effect.fail(credentials(path));
-    if (first.size > maxBytes) return yield* Effect.fail(overLimit);
+    if (!Number.isSafeInteger(first.size) || first.size < 0 || first.size > maxBytes)
+      return yield* Effect.fail(overLimit);
+    const changed = `${path} changed while it was read; send it again.`;
     const chunks = [Buffer.from(first.data, "base64")];
     let got = chunks[0]!.length;
+    if (got > first.size) return yield* Effect.fail(changed);
     while (got < first.size) {
       const next = yield* read(got);
       const bytes = Buffer.from(next.data, "base64");
       if (next.size !== first.size || next.mtime !== first.mtime || bytes.length === 0)
-        return yield* Effect.fail(`${path} changed while it was read; send it again.`);
-      chunks.push(bytes);
+        return yield* Effect.fail(changed);
       got += bytes.length;
+      if (got > first.size) return yield* Effect.fail(changed);
+      chunks.push(bytes);
     }
     return { path: first.path, bytes: Buffer.concat(chunks) };
   });

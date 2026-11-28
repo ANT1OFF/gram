@@ -150,6 +150,7 @@ describe("show_mock", () => {
                 roots: [mock],
                 shared: { here: shared, there: undefined, inStep: Effect.void },
                 machine: undefined,
+                secrets: [],
               }),
           ),
         ],
