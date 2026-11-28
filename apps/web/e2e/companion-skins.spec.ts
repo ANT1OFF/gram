@@ -47,6 +47,8 @@ const openSetup = async (page: Page) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto("/");
   await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByRole("button", { name: /^More/ }).first().click();
+  await page.getByTestId("menu-view").click();
   await page.getByTestId("companion-enter").click();
   const setup = page.getByTestId("companion-setup");
   await expect(setup).toBeVisible();
@@ -193,6 +195,8 @@ test("a person customizes a look in the lighter maker and it is saved as their o
   await page.reload();
   await expect(figure(page)).toHaveAttribute("data-skin", "hexie");
   await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByRole("button", { name: /^More/ }).first().click();
+  await page.getByTestId("menu-view").click();
   await page.getByTestId("companion-enter").click();
   await page.getByTestId("companion-skin-remove-hexie").click();
   await expect(page.getByTestId("companion-skin-hexie")).toHaveCount(0);

@@ -46,6 +46,8 @@ test("the lighter maker swaps parts and colours with a live stage, and warns on 
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto("/");
   await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByRole("button", { name: /^More/ }).first().click();
+  await page.getByTestId("menu-view").click();
   await page.getByTestId("companion-enter").click();
   const setup = page.getByTestId("companion-setup");
   await setup.getByTestId("companion-make").click();
