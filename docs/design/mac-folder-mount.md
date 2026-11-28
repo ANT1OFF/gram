@@ -2,9 +2,10 @@
 
 [Up: lending this machine](personal-device.md) · [Mock](mocks/folder-mount/brief.md)
 
-Status: proposal, 28 November 2026. Johan approved the read-only copy and the mock's direction B
-the same day. Nothing here is built, and building waits for an independent security review of this
-note.
+Status: design approved on 28 November 2026. Johan approved the read-only copy, the mock's
+direction B and the organisation's `copies` setting on by default. Nothing here is built yet. The
+build's pull requests get an independent security review before they merge, as the lending device's
+did.
 
 [Lending this machine](personal-device.md) lets a hosted thread run one command or read one file on
 the person's computer, each asked on the computer, only for the thread the person is writing to,
@@ -271,8 +272,7 @@ whose contents the person didn't look at closely.
 
 ## 9. Build order and the acceptance test
 
-After a pick between the mock's directions and a security review of this note, each a pull request
-whose head gets its own review:
+Each a pull request whose head gets its own independent security review before it merges:
 
 1. **Contracts**: `copies` in the hello, `device.copies.follow` and `.withdraw`, the frames, the
    fixed reasons, the sink events, `copies` in the workspace policy.
