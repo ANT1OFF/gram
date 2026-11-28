@@ -6,6 +6,7 @@ import {
   MERGE_FREEZE_TOTAL_MAX_MINUTES,
   BranchName,
   MergeFreeze,
+  mergeAfterDependencies,
   mergeFreezeHolds,
   mergeFreezeText,
   repoFromPrUrl,
@@ -199,7 +200,10 @@ export const MergeFreezesLive = Layer.effect(
       Effect.gen(function* () {
         const owner = binderOf(yield* store.listThreads, repo, number);
         if (owner === undefined || owner.parked || owner.babysit !== undefined) return undefined;
-        if (owner.boundPr?.mergeWhenReady?.hold !== undefined) return undefined;
+        const bound = owner.boundPr;
+        const intent = bound?.mergeWhenReady;
+        if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) return undefined;
+        if (bound !== undefined && mergeAfterDependencies(bound).length > 0) return undefined;
         if (owner.workspaceId === undefined) return owner;
         const state = yield* store
           .getWorkspace(owner.workspaceId)

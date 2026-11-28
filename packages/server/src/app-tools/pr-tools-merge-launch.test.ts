@@ -45,7 +45,10 @@ import {
 } from "./pr-tools-kit.ts";
 import { sawOf, soloPr } from "./pr-tools-solo-kit.ts";
 
-const prMerges = () => ghCalls.filter((call) => command(call.slice(1)) === "pr merge");
+const prMerges = () =>
+  ghCalls.filter(
+    (call) => command(call.slice(1)) === "pr merge" && !call.includes("--disable-auto"),
+  );
 
 describe("merge_when_ready", () => {
   for (const scenario of [

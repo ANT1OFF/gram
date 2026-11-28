@@ -164,3 +164,48 @@ describe("a hold GitHub's auto-merge can't be turned off for", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("depends_on and GitHub's auto-merge of a PR full auto doesn't cover", () => {
+  for (const [what, author, autonomy] of [
+    ["another person's tracked PR at full", { login: "collaborator" }, "full"],
+    ["its own PR below full", undefined, "supervised"],
+  ] as const)
+    it.effect.skipIf(!hasGit)(`records the dependency on ${what}, leaving GitHub alone`, () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "tracked" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, autonomy, { mergeReviewPolicy: "bot" });
+            world.prHeads.set(12, {
+              headRefName: "feat/theirs",
+              ...(author === undefined ? {} : { author }),
+            });
+            world.prBadges.set(
+              "acme/app#30",
+              badge({ number: 30, url: "https://github.com/acme/app/pull/30" }),
+            );
+            const run = (name: string, args: Record<string, unknown>) =>
+              registry
+                .forTransport(worker.thread.id, "worker")
+                .find((t) => t.descriptor.name === name)!
+                .run(args);
+            yield* run("pr_bind", { repo: "acme/app", number: 12 });
+            // Its author armed GitHub's auto-merge.
+            world.autoMerges.set("acme/app#12", { base: "main", method: "squash" });
+            const declared = yield* run("depends_on", { pr: "acme/app#30" });
+            expect(declared).toMatchObject({ dependsOn: ["acme/app#30"] });
+            expect(JSON.stringify(declared)).toContain("was left as it is");
+            expect(armedOnGitHub(world)).toBe(true);
+            expect(world.ghCalls.filter((c) => c.includes("--disable-auto"))).toEqual([]);
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+});

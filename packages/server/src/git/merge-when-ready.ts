@@ -21,7 +21,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
-import { gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
+import { fullAutoMayChangeAutoMerge, gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
   userMergeAuthorizationMatches,
@@ -227,6 +227,8 @@ export interface MergeWhenReadyShape {
       readonly cancel?: boolean | undefined;
     },
   ) => Effect.Effect<LocalCheckStart>;
+  /** `fullAutoMayChangeAutoMerge`, with the server's own gh. */
+  readonly mayChangeAutoMerge: (callerId: ThreadId, targetId: ThreadId) => Effect.Effect<boolean>;
   /** `gitHubAutoMergeOff` for a gate only Gram knows of; a freeze lifting won't arm it again. */
   readonly stopGitHubAutoMerge: (
     threadId: ThreadId,
@@ -1747,16 +1749,32 @@ export const MergeWhenReadyLive = Layer.effect(
       );
 
     const stopGitHubAutoMerge: MergeWhenReadyShape["stopGitHubAutoMerge"] = (threadId, pr) =>
-      freezes.forget(pr.repo, pr.number).pipe(
-        Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
-        Effect.flatMap((cwd) =>
-          gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
-        ),
-        Effect.orElseSucceed(
-          () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
+      freezes.fence(
+        pr.repo,
+        freezes.forget(pr.repo, pr.number).pipe(
+          Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
+          Effect.flatMap((cwd) =>
+            gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
+          ),
+          Effect.orElseSucceed(
+            () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
+          ),
         ),
       );
 
-    return MergeWhenReady.of({ check, mutate, runLocalCheck, resolveFence, stopGitHubAutoMerge });
+    const mayChangeAutoMerge: MergeWhenReadyShape["mayChangeAutoMerge"] = (callerId, targetId) =>
+      fullAutoMayChangeAutoMerge(orchestration, callerId, targetId).pipe(
+        Effect.provideService(ThreadStore, store),
+        Effect.provideService(Proc, proc),
+      );
+
+    return MergeWhenReady.of({
+      check,
+      mutate,
+      runLocalCheck,
+      resolveFence,
+      stopGitHubAutoMerge,
+      mayChangeAutoMerge,
+    });
   }),
 );
