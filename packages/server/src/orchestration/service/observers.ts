@@ -656,7 +656,6 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
         const repo =
           key === thread.id || badge === undefined ? undefined : repoFromPrUrl(badge.url);
         const news = key === branchKey ? seenBefore : key !== thread.id;
-        // A PR first seen already merged or closed is old news (an archived worker's, after a restart).
         if (prMarks.has(key) || (news && mark?.state !== "merged" && mark?.state !== "closed")) {
           yield* wakeFor(
             workspaceId,

@@ -1309,7 +1309,6 @@ const named = (names: ReadonlyArray<string>, max: number): string =>
 
 const UNCHANGED_NAMED = 12;
 
-/** A worker as the unchanged line names it: its feature, state and open pull request. */
 const unchangedText = (worker: WorkerLedgerEntry): string => {
   const pr = [worker.pr, ...(worker.alsoIn ?? []).map((repo) => repo.pr)].find(
     (each) => each !== undefined && (each.state === undefined || each.state === "open"),
@@ -1318,7 +1317,6 @@ const unchangedText = (worker: WorkerLedgerEntry): string => {
   return `${inline(worker.feature)} (${worker.state}${pr === undefined ? "" : `, ${inline(repo ?? "")}#${pr.number}`})`;
 };
 
-/** Whether a digest goes to a session that has read the ledger's rows before. */
 const followsDigest = (digest: OrchestrationDigest): boolean =>
   digest.variant === "digest" || digest.variant === "away";
 
@@ -1376,7 +1374,6 @@ const ledgerLines = (digest: OrchestrationDigest): ReadonlyArray<string> => {
       folded.push(`${inline(group.group)} (${group.state}${stage})`);
     }
   }
-  // Neither line changes what to do next; a session that has read them once needn't again.
   if (!followsDigest(digest)) {
     if (folded.length > 0) lines.push(`Groups with nothing live or changed: ${folded.join(", ")}`);
     if (archived > 0)
@@ -1404,7 +1401,6 @@ const ledgerLines = (digest: OrchestrationDigest): ReadonlyArray<string> => {
       `Unchanged since your last digest (\`list_workers\` has their rows): ${[live, finished].filter((each) => each !== "").join("; ")}.`,
     );
   }
-  // With no row to head, the heading says nothing.
   return shown.length === 0 && digest.features.length > 0 ? lines.slice(1) : lines;
 };
 

@@ -1308,7 +1308,6 @@ const featureNote = (
       : `${delivered} workers have delivered where no pull request can be opened`;
   switch (state) {
     case "inReview":
-      // One worker's move to review is its own change row already.
       if (live.length < 2) return undefined;
       return delivered === 0
         ? "every worker now has a pull request in review"
