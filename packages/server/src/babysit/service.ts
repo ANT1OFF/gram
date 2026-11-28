@@ -297,7 +297,7 @@ export const BabysitLive = Layer.effect(
         if (agentOwnsPrEvents(found.thread)) {
           return yield* runtimes
             .sendNotice(found.thread.id, `babysit-ready:${badge.number}`, {
-              text: `#${badge.number} is ready to merge: approved on head, checks green, merge state clean. Not merged.`,
+              text: `#${badge.number} is ready to merge: approved on head, required checks green, GitHub would merge it. Not merged.`,
             })
             .pipe(Effect.ignore);
         }
@@ -305,7 +305,7 @@ export const BabysitLive = Layer.effect(
           type: "notify",
           kind: "done",
           title: `#${badge.number} is ready to merge`,
-          body: "Approved on head, checks green, merge state clean. Not merged.",
+          body: "Approved on head, required checks green, GitHub would merge it. Not merged.",
           threadId: found.thread.id,
         });
       });
