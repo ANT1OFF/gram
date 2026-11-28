@@ -112,6 +112,23 @@ describe("merge decline provenance oracle", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("passes the user's note on a decline through to the agent", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, call, card } = yield* setup();
+      yield* runtimes.respond(thread.id, card.id, {
+        kind: "approval",
+        decision: "deny",
+        scope: "once",
+        message: "Wait for the release first",
+      });
+      expect(yield* Fiber.join(call)).toMatchObject({
+        content: [
+          { type: "text", text: "The user declined merge_when_ready: Wait for the release first." },
+        ],
+      });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("records explicit Stop as runtime cancellation", () =>
     Effect.gen(function* () {
       const { runtimes, thread, call, executed } = yield* setup();

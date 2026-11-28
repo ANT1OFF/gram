@@ -478,7 +478,7 @@ export const MAX_LINES = {
     "packages/agents/src/claude/session.ts": 1756,
     "packages/agents/src/codex/mapper.ts": 1060,
     "packages/agents/src/codex/servers.ts": 968,
-    "packages/agents/src/codex/session.test.ts": 2558,
+    "packages/agents/src/codex/session.test.ts": 2213,
     "packages/agents/src/codex/session.ts": 1614,
     "packages/contracts/src/domain.ts": 870,
     "packages/contracts/src/orchestration.test.ts": 1207,
