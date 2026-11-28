@@ -3,13 +3,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import {
   actionsRunId,
+  checkRow,
   checkRuns,
   checksCounts,
   checkStatusOf,
   requiredRollupStatus,
   rollupStatus,
 } from "./pr-checks.ts";
-import { buildPrDetail, buildPrStatus, type PrInputs, reshapePrNode, withRequired } from "./pr.ts";
+import { buildPrDetail, buildPrStatus, parsePrChecks, type PrInputs, reshapePrNode } from "./pr.ts";
 import { Proc, type ProcShape } from "./proc.ts";
 
 type Json = Record<string, unknown>;
@@ -61,7 +62,7 @@ describe("check rollups", () => {
     // A cancelled check nothing replaced waits on a rerun; it is not a pass.
     expect(rollupStatus(r)).toBe("pending");
     expect(rollupStatus([r[0], r[2]])).toBe("passing");
-    expect(checksCounts(r)).toEqual({ passed: 3, total: 3 });
+    expect(checksCounts(r)).toEqual({ passed: 2, total: 3 });
     expect(
       rollupStatus([{ status: "COMPLETED", conclusion: "CANCELLED" }, { status: "IN_PROGRESS" }]),
     ).toBe("pending");
@@ -92,19 +93,6 @@ describe("check rollups", () => {
     ];
     expect(checkRuns(rows).map((run) => run.required)).toEqual([true, false]);
     expect(checkRuns([rows[1]]).map((run) => run.required)).toEqual([undefined]);
-    const view = rows.map((row) => ({ ...row, isRequired: undefined }));
-    expect(checkRuns(withRequired(view, checkRuns(rows))).map((run) => run.required)).toEqual([
-      true,
-      false,
-    ]);
-    expect(withRequired(view, [])).toBe(view);
-    // A check the lookup didn't see is left unmarked, not called optional.
-    const added = [...view, { name: "new gate", status: "COMPLETED", conclusion: "FAILURE" }];
-    expect(checkRuns(withRequired(added, checkRuns(rows))).map((run) => run.required)).toEqual([
-      true,
-      false,
-      undefined,
-    ]);
   });
 
   it("counts and normalises check rows", () => {
@@ -174,34 +162,48 @@ describe("check rollups", () => {
 // Shaped like a release PR whose first run was cancelled when it was marked ready: the
 // cancelled run left a failed job and jobs whose matrix names never expanded.
 const workflow = { databaseId: 77 };
-const job = (run: number, name: string, conclusion: string, isRequired = false): Json => ({
+interface JobOptions {
+  readonly required?: boolean;
+  readonly status?: string;
+  readonly suite?: string;
+  readonly event?: string;
+  readonly workflowId?: number;
+}
+const job = (
+  run: number,
+  name: string,
+  conclusion: string | null,
+  options: JobOptions = {},
+): Json => ({
   __typename: "CheckRun",
   name,
-  status: "COMPLETED",
-  conclusion,
-  isRequired,
-  detailsUrl: `https://github.com/acme/web/actions/runs/${run}/job/1`,
-  checkSuite: { workflowRun: { databaseId: run, event: "pull_request", workflow } },
+  status: options.status ?? "COMPLETED",
+  ...(conclusion === null ? {} : { conclusion }),
+  isRequired: options.required ?? false,
+  detailsUrl: `https://github.com/acme/web/actions/runs/4600${run}/job/1`,
+  checkSuite: {
+    status: options.suite ?? "COMPLETED",
+    workflowRun: {
+      runNumber: run,
+      event: options.event ?? "pull_request",
+      workflow: { databaseId: options.workflowId ?? workflow.databaseId },
+    },
+  },
 });
 const cancelledRun = [
-  job(1001, "classify", "CANCELLED"),
-  job(1001, "check tests ${{ matrix.shard }}/2", "CANCELLED"),
-  job(1001, "macos tests ${{ matrix.shard }}/3", "CANCELLED"),
-  job(1001, "qualification", "FAILURE", true),
+  job(11, "classify", "CANCELLED"),
+  job(11, "check tests ${{ matrix.shard }}/2", "CANCELLED"),
+  job(11, "macos tests ${{ matrix.shard }}/3", "CANCELLED"),
+  job(11, "qualification", "FAILURE", { required: true }),
 ];
 const newerRun = (qualification: string) => [
-  job(1002, "classify", "SUCCESS"),
-  job(1002, "check tests 1/2", "SUCCESS"),
-  job(1002, "check tests 2/2", "SUCCESS"),
-  job(1002, "macos tests 1/3", "SUCCESS"),
-  job(1002, "qualification", qualification, true),
+  job(12, "classify", "SUCCESS"),
+  job(12, "check tests 1/2", "SUCCESS"),
+  job(12, "check tests 2/2", "SUCCESS"),
+  job(12, "macos tests 1/3", "SUCCESS"),
+  job(12, "qualification", qualification, { required: true }),
 ];
-const otherWorkflow = {
-  ...job(990, "scaffold", "SUCCESS"),
-  checkSuite: {
-    workflowRun: { databaseId: 990, event: "pull_request", workflow: { databaseId: 78 } },
-  },
-};
+const otherWorkflow = job(5, "scaffold", "SUCCESS", { required: true, workflowId: 78 });
 const badge = (nodes: ReadonlyArray<Json>) => {
   const node = reshapePrNode({
     number: 5,
@@ -214,6 +216,15 @@ const badge = (nodes: ReadonlyArray<Json>) => {
   });
   return buildPrStatus([node], release).pipe(Effect.provideService(Proc, noGit));
 };
+const checksBody = (nodes: ReadonlyArray<Json>) => ({
+  data: {
+    repository: {
+      pullRequest: {
+        commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes } } } }] },
+      },
+    },
+  },
+});
 
 /** A row as `gh pr view --json statusCheckRollup` prints it: the workflow's name and run link. */
 const restRow = ({ checkSuite: _, isRequired: __, ...row }: Json): Json => ({
@@ -242,32 +253,63 @@ describe("a workflow run a newer run on the same head superseded", () => {
     }),
   );
 
-  it.effect("a cancelled run nothing replaced is not a pass", () =>
+  it.effect("keeps a required check waiting until the newer run reports it", () =>
     Effect.gen(function* () {
-      const cancelled = cancelledRun.filter((entry) => entry["name"] !== "qualification");
-      const status = yield* badge([...cancelled, otherWorkflow]);
-      expect(status?.checks).toBe("pending");
-      expect(mergePolicyReady(status!, "solo")).toBe(false);
+      // The newer run has started only an optional setup job: its required check isn't listed yet.
+      const setup = job(12, "classify", null, { status: "IN_PROGRESS", suite: "IN_PROGRESS" });
+      const early = yield* badge([...cancelledRun, setup, otherWorkflow]);
+      expect(early).toMatchObject({ checks: "pending", requiredChecks: "pending" });
+      expect(mergePolicyReady(early!, "solo")).toBe(false);
+      const queued = job(12, "qualification", null, {
+        required: true,
+        status: "QUEUED",
+        suite: "IN_PROGRESS",
+      });
+      const listed = yield* badge([...cancelledRun, setup, queued, otherWorkflow]);
+      expect(listed).toMatchObject({ checks: "pending", requiredChecks: "pending" });
+      expect(mergePolicyReady(listed!, "solo")).toBe(false);
     }),
   );
 
-  it("drops them from the check list and counts, on the gh --json shape too", () => {
-    const rest = [...cancelledRun, ...newerRun("SUCCESS")].map(restRow);
-    expect(rollupStatus(rest)).toBe("passing");
-    expect(checksCounts(rest)).toEqual({ passed: 5, total: 5 });
-    expect(checkRuns(rest).map((run) => run.name)).not.toContain(
+  it.effect("a cancelled run nothing replaced is not a pass", () =>
+    Effect.gen(function* () {
+      const sole = job(11, "qualification", "CANCELLED", { required: true });
+      const status = yield* badge([sole, otherWorkflow]);
+      expect(status).toMatchObject({ checks: "pending", requiredChecks: "pending" });
+      expect(mergePolicyReady(status!, "solo")).toBe(false);
+      expect(checksCounts([sole, otherWorkflow])).toEqual({ passed: 1, total: 2 });
+    }),
+  );
+
+  it("drops them from the check list and counts", () => {
+    const rows = [...cancelledRun, ...newerRun("SUCCESS"), otherWorkflow];
+    expect(checksCounts(rows)).toEqual({ passed: 6, total: 6 });
+    expect(checkRuns(rows).map((run) => run.name)).not.toContain(
       "check tests ${{ matrix.shard }}/2",
     );
-    expect(buildPrDetail({ statusCheckRollup: rest }, [], undefined).checks).toBe("passing");
-    expect(rollupStatus([...cancelledRun, ...newerRun("FAILURE")].map(restRow))).toBe("failing");
-    // A run of another event, or a check outside Actions, is never taken for an older attempt.
-    const push = {
-      ...job(1000, "qualification", "FAILURE"),
-      checkSuite: { workflowRun: { databaseId: 1000, event: "push", workflow } },
-    };
+    // A run of another workflow or event, or a check outside Actions, is never an older attempt.
+    const push = job(10, "qualification", "FAILURE", { event: "push" });
     expect(rollupStatus([...newerRun("SUCCESS"), push])).toBe("failing");
+    const sameName = job(3, "qualification", "FAILURE", { workflowId: 79 });
+    expect(rollupStatus([...newerRun("SUCCESS"), sameName])).toBe("failing");
     expect(rollupStatus([...newerRun("SUCCESS"), { context: "ci/lint", state: "FAILURE" }])).toBe(
       "failing",
     );
+  });
+
+  it("the detail view rolls up GraphQL's checks, as gh --json can't tell runs apart", () => {
+    const nodes = [
+      ...cancelledRun,
+      ...newerRun("SUCCESS"),
+      otherWorkflow,
+      { __typename: "StatusContext", context: "ci/lint", state: "PENDING", targetUrl: "u" },
+    ];
+    const rest = nodes.map((row) => (row["checkSuite"] === undefined ? row : restRow(row)));
+    // On its own the gh --json rollup keeps every run: no name says which run replaced which.
+    expect(rollupStatus(rest)).toBe("failing");
+    const checks = parsePrChecks(checksBody(nodes))!;
+    expect(checkRuns(checks.map(checkRow))).toEqual(checks);
+    const detail = buildPrDetail({ statusCheckRollup: checks.map(checkRow) }, [], undefined);
+    expect(detail).toMatchObject({ checks: "pending", checksPassed: 6, checksTotal: 7 });
   });
 });

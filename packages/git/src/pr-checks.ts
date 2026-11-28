@@ -19,42 +19,61 @@ const checkIsFailure = (conclusion: string, state: string): boolean =>
   state === "FAILURE" ||
   state === "ERROR";
 
-const workflowRunOf = (
-  entry: Json,
-): { readonly workflow: string; readonly run: number } | undefined => {
-  const workflowRun = record(record(entry["checkSuite"])?.["workflowRun"]);
-  if (workflowRun !== undefined) {
-    const run = workflowRun["databaseId"];
-    const workflowId = record(workflowRun["workflow"])?.["databaseId"];
-    if (typeof run !== "number" || typeof workflowId !== "number") return undefined;
-    return { workflow: `${workflowId}:${str(workflowRun, "event")}`, run };
-  }
-  const name = str(entry, "workflowName");
-  const run = Number(actionsRunId(str(entry, "detailsUrl")));
-  return name === "" || !Number.isSafeInteger(run) ? undefined : { workflow: `name:${name}`, run };
+interface Attempt {
+  readonly workflow: string;
+  readonly run: number;
+  readonly done: boolean;
+}
+
+const attemptOf = (entry: Json): Attempt | undefined => {
+  const suite = record(entry["checkSuite"]);
+  const workflowRun = record(suite?.["workflowRun"]);
+  const run = workflowRun?.["runNumber"];
+  const workflowId = record(workflowRun?.["workflow"])?.["databaseId"];
+  if (workflowRun === undefined || typeof run !== "number" || typeof workflowId !== "number")
+    return undefined;
+  return {
+    workflow: `${workflowId}:${str(workflowRun, "event")}`,
+    run,
+    done: field(suite ?? {}, "status") === "COMPLETED",
+  };
 };
 
+const awaitingRerun = ({ conclusion: _, ...entry }: Json): Json => ({ ...entry, status: "QUEUED" });
+
 /**
- * `rollup` without the checks of a superseded workflow run: GitHub keeps every run's check runs on
- * the head, so a run cancelled when a newer run of the same workflow started (concurrency, a PR
- * marked ready) still lists its failed or never-expanded jobs (`tests ${{ matrix.shard }}/2`). Only
- * the newest run of each workflow counts, as only it can still change; run ids grow over time. A
- * check's run is its `checkSuite.workflowRun` where GraphQL was asked for it, keyed by workflow and
- * event, else the `workflowName` and run link `gh pr view --json` prints. Status contexts and check
- * runs outside Actions always count.
+ * `rollup` over the latest attempt of each workflow: GitHub keeps every run's check runs on the
+ * head, so a run cancelled when a newer run of the same workflow and event started (concurrency, a
+ * PR marked ready) still lists its failed or never-expanded jobs (`tests ${{ matrix.shard }}/2`).
+ * An older run's check drops once the newest run (by run number) reports a check of its name or
+ * completes; until then it waits, queued, so a required check the newest run has yet to start is
+ * never skipped. Only GraphQL's `checkSuite { status workflowRun }` says which run a check belongs
+ * to: rows without it (`gh pr view --json`, status contexts, checks outside Actions) all count.
  */
 export const latestAttempts = (rollup: unknown): Array<Json> => {
   const entries = arr(rollup);
-  const newest = new Map<string, number>();
+  const newest = new Map<string, { readonly attempt: Attempt; readonly names: Set<string> }>();
   for (const entry of entries) {
-    const of = workflowRunOf(entry);
-    if (of !== undefined && of.run > (newest.get(of.workflow) ?? -1))
-      newest.set(of.workflow, of.run);
+    const attempt = attemptOf(entry);
+    if (attempt === undefined) continue;
+    const known = newest.get(attempt.workflow);
+    if (known === undefined || attempt.run > known.attempt.run)
+      newest.set(attempt.workflow, { attempt, names: new Set() });
   }
   if (newest.size === 0) return entries;
-  return entries.filter((entry) => {
-    const of = workflowRunOf(entry);
-    return of === undefined || of.run === newest.get(of.workflow);
+  for (const entry of entries) {
+    const attempt = attemptOf(entry);
+    const latest = attempt === undefined ? undefined : newest.get(attempt.workflow);
+    if (latest !== undefined && attempt?.run === latest.attempt.run)
+      latest.names.add(str(entry, "name"));
+  }
+  return entries.flatMap((entry) => {
+    const attempt = attemptOf(entry);
+    const latest = attempt === undefined ? undefined : newest.get(attempt.workflow);
+    if (latest === undefined || attempt?.run === latest.attempt.run) return [entry];
+    return latest.attempt.done || latest.names.has(str(entry, "name"))
+      ? []
+      : [awaitingRerun(entry)];
   });
 };
 
@@ -105,12 +124,15 @@ export const checkStatusOf = (entry: Json): CheckStatus => {
   return "pending";
 };
 
-/** "N/M checks passed": passed = not failing and not in flight. */
+/** "N/M checks passed": passed = not failing, not in flight and not cancelled, as the rollup reads. */
 export const checksCounts = (
   rollup: unknown,
 ): { readonly passed: number; readonly total: number } => {
   const entries = latestAttempts(rollup);
-  const passed = entries.filter((e) => ["passing", "neutral"].includes(checkStatusOf(e))).length;
+  const passed = entries.filter(
+    (e) =>
+      ["passing", "neutral"].includes(checkStatusOf(e)) && field(e, "conclusion") !== "CANCELLED",
+  ).length;
   return { passed, total: entries.length };
 };
 
@@ -170,4 +192,31 @@ export const checkRuns = (rollup: unknown): Array<PrCheck> => {
         : {}),
     };
   });
+};
+
+/**
+ * A row `checkRuns` reads back as `check`: the detail view rolls up the checks GraphQL listed by
+ * run, which `gh pr view --json` can't tell apart.
+ */
+export const checkRow = (check: PrCheck): Json => {
+  const common = {
+    name: check.name,
+    detailsUrl: check.link,
+    ...(check.startedAt === undefined ? {} : { startedAt: check.startedAt }),
+    ...(check.completedAt === undefined ? {} : { completedAt: check.completedAt }),
+    ...(check.required === undefined ? {} : { isRequired: check.required }),
+  };
+  if (check.conclusion !== undefined || check.phase === "running")
+    return {
+      ...common,
+      status:
+        check.phase === "running"
+          ? "IN_PROGRESS"
+          : check.phase === "queued"
+            ? "QUEUED"
+            : "COMPLETED",
+      ...(check.conclusion === undefined ? {} : { conclusion: check.conclusion }),
+    };
+  const state = { passing: "SUCCESS", failing: "FAILURE", pending: "PENDING", neutral: "SUCCESS" };
+  return { ...common, state: state[check.status] };
 };

@@ -22,6 +22,7 @@ import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import { parseGitDiffCapped, type DiffFile } from "./diff.ts";
 import {
+  checkRow,
   checkRuns,
   checksCounts,
   type PrCheck,
@@ -428,11 +429,12 @@ export const GQL_BRANCHES_PER_QUERY = 40;
 /** Which PR an aliased block in the batched document names. */
 export type PrLookupKind = "branch" | "number";
 
-const CHECK_SUITE_GQL_FIELD = "checkSuite{workflowRun{databaseId event workflow{databaseId}}}";
+const CHECK_SUITE_GQL_FIELD =
+  "checkSuite{status workflowRun{runNumber event workflow{databaseId}}}";
 
 const rollupGqlField = (number: string) =>
   "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename " +
-  `... on CheckRun{status conclusion isRequired(pullRequestNumber:$${number}) ${CHECK_SUITE_GQL_FIELD}} ` +
+  `... on CheckRun{name status conclusion isRequired(pullRequestNumber:$${number}) ${CHECK_SUITE_GQL_FIELD}} ` +
   `... on StatusContext{state isRequired(pullRequestNumber:$${number})}}}}}}}`;
 
 const REVIEW_REQUESTS_GQL_FIELD =
@@ -532,6 +534,7 @@ const reshapeBadgeNode = (node: Json): Json => ({
   ).map((c): Json =>
     c["__typename"] === "CheckRun"
       ? {
+          name: c["name"],
           status: c["status"],
           conclusion: c["conclusion"],
           isRequired: c["isRequired"],
@@ -1152,23 +1155,6 @@ export const parsePrChecks = (body: unknown): ReadonlyArray<PrCheck> | undefined
   );
 };
 
-/**
- * `rollup` with each check marked required or not as the same-named one in `runs` is: `runs` come
- * from a lookup that asks GitHub, `rollup` from one that can't. A check `runs` doesn't name stays
- * unmarked, and all of them do when `runs` marks none required.
- */
-export const withRequired = (
-  rollup: ReadonlyArray<Json>,
-  runs: ReadonlyArray<PrCheck>,
-): ReadonlyArray<Json> => {
-  if (!runs.some((run) => run.required === true)) return rollup;
-  const required = new Map(runs.map((run) => [run.name, run.required]));
-  return rollup.map((entry) => {
-    const marked = required.get(str(entry, "name") || str(entry, "context"));
-    return marked === undefined ? entry : { ...entry, isRequired: marked };
-  });
-};
-
 const PRIME_INPUT_CONCURRENCY = 8;
 
 /**
@@ -1392,7 +1378,7 @@ export const PrLive = Layer.effect(
           return {
             available: true,
             detail: buildPrDetail(
-              { ...fields, statusCheckRollup: withRequired(rollup, runs) },
+              { ...fields, statusCheckRollup: runs.length === 0 ? rollup : runs.map(checkRow) },
               files,
               note,
             ),
