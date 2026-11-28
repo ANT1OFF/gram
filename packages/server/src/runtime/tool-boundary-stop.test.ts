@@ -166,6 +166,10 @@ describe("stopAtToolBoundary", () => {
         "the stop request",
         Effect.sync(() => session.steered.some((input) => input.text === PAUSE_STOP_TEXT)),
       );
+      const asked = (yield* (yield* ThreadStore).listMessages(thread.id)).filter(
+        (m) => m.role === "user" && m.metadata?.delivery === "steer",
+      );
+      expect(asked.map((m) => m.metadata?.author)).toEqual(["server"]);
       yield* session.emit(toolEnds("c1"));
       for (let i = 0; i < 200; i++) yield* Effect.yieldNow;
       expect(session.interrupts).toBe(0);
