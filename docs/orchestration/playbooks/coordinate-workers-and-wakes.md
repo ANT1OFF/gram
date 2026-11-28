@@ -25,7 +25,8 @@ wherever this page is shorter.
 - **A running worker that turns out to need another repo** gets it with `add_worker_repo`, not a second
   worker.
 - **A repo outside the workspace** can be named by its project name, or by the absolute path of a git
-  repository's top folder. The call asks the user to add it. If they decline, carry on without it.
+  repository's top folder (a plain folder can't join; `request_directory` reads one). The call asks
+  the user to add it, at every autonomy level. If they decline, carry on without it.
 
 ## Write the spawn
 
