@@ -5,6 +5,7 @@ import {
   hostOf,
   isCredentialPath,
   isLocalHost,
+  isSharedPath,
   mockRefKind,
   pathName,
   SHARED_RESERVED_PREFIX,
@@ -108,7 +109,7 @@ const copyIn = (
               const files = listing.entries
                 .filter((entry) => entry.kind === "file")
                 .map((entry) => entry.path)
-                .filter((path) => !hidden(path) && !isCredentialPath(path));
+                .filter((path) => isSharedPath(path) && !hidden(path) && !isCredentialPath(path));
               return listing.truncated || files.length > BROUGHT_FILES_MAX
                 ? Effect.fail(
                     refuse(

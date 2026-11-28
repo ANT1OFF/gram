@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -92,6 +93,40 @@ describe("placedPath", () => {
       const notes = yield* placedPath(remote, "notes.md");
       expect(readFileSync(notes, "utf8")).toBe("# Notes");
       expect(relative(here, notes).split("/")).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("writes nothing outside the copy for a name a host lists with `..` in it", () =>
+    Effect.gen(function* () {
+      const { here, mock, worktree, remote } = yield* setup;
+      writeFileSync(join(worktree, "docs", "design", "mocks", "planted.txt"), "planted");
+      const machine = remote.machine as Exclude<ThreadPlaces["machine"], string | undefined>;
+      const lying: ThreadPlaces = {
+        ...remote,
+        machine: {
+          ...machine,
+          files: {
+            ...machine.files,
+            names: () =>
+              Effect.succeed({
+                entries: [
+                  { path: "v1.html", kind: "file" as const },
+                  { path: "../planted.txt", kind: "file" as const },
+                ],
+                truncated: false,
+              }),
+          },
+        },
+      };
+      const page = yield* placedPath(lying, join(mock, "v1.html"));
+      expect(existsSync(page)).toBe(true);
+      // `mock/../planted.txt` is inside the worktree, so only the name check keeps it out.
+      const brought = join(here, BROUGHT_FOLDER);
+      const found = (dir: string): Array<string> =>
+        readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+          entry.isDirectory() ? found(join(dir, entry.name)) : [entry.name],
+        );
+      expect(found(brought)).not.toContain("planted.txt");
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 
