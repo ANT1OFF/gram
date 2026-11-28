@@ -1215,11 +1215,21 @@ const actionEvidenceText = (worker: FeatureLedgerEntry["workers"][number]): stri
     if (pr.reviewDecision === "REVIEW_REQUIRED")
       return `${name}: awaiting requested review${pr.reviewRequests?.length ? ` from ${pr.reviewRequests.map((reviewer) => workText(reviewer.name)).join(", ")}` : ""}`;
   }
-  if (worker.runWatches?.length)
-    return `workflow monitors pending: ${worker.runWatches.map((run) => `${run.repo} run ${run.runId}`).join(", ")}; keep this worker available`;
-  if (worker.wakes?.length)
-    return "scheduled wake pending; keep this worker available for its recorded next step";
-  return "wait evidence changed; read this worker's current row before choosing the next action";
+  const open = prs.find((pr) => pr !== undefined);
+  if (open !== undefined) {
+    const facts = [
+      ...(open.checks === undefined ? [] : [`checks ${open.checks}`]),
+      ...(open.mergeState === undefined ? [] : [`merge ${open.mergeState}`]),
+    ];
+    return `${open.repo}#${open.number}: ${facts.length === 0 ? "no checks or review to wait for" : facts.join(", ")}`;
+  }
+  const merged = [
+    worker.pr,
+    ...(worker.morePrs ?? []),
+    ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
+  ].flatMap((pr) => (pr?.state === "merged" ? [`${pr.repo}#${pr.number}`] : []));
+  if (merged.length > 0) return `${merged.join(", ")} merged`;
+  return "no open pull request or request left";
 };
 
 const actionEvidenceKey = (worker: FeatureLedgerEntry["workers"][number]): string =>
@@ -1249,8 +1259,6 @@ const actionEvidenceKey = (worker: FeatureLedgerEntry["workers"][number]): strin
           request.kind,
           request.summary,
         ]),
-        wakes: worker.wakes,
-        runs: worker.runWatches,
         reportStands: worker.reportStands,
       }),
     )
@@ -1282,9 +1290,9 @@ const WORKTREE_GONE =
 const READY_NEXT = "Merging is the user's: tell them it is ready, and in what order to merge";
 const READY_NEXT_FULL =
   "Merge it as your standing decisions and the order of merging allow (`set_auto_merge`, or brief its workers), and tell the user what you merged; ask only what no decision covers";
-const DELIVERED_NEXT = "merging or whatever comes next is yours or the user's to decide";
+const DELIVERED_NEXT = "what comes next is yours or the user's to decide";
 const MERGED_NEXT =
-  "archive its workers with `archive_thread` once you no longer need them; their worktrees and branches stay";
+  "archive its workers with `archive_thread` once nothing waits on them (a stage or monitor of theirs still counts); their worktrees and branches stay";
 
 const featureNote = (
   state: WorkerState,
@@ -1300,6 +1308,7 @@ const featureNote = (
       : `${delivered} workers have delivered where no pull request can be opened`;
   switch (state) {
     case "inReview":
+      if (live.length < 2) return undefined;
       return delivered === 0
         ? "every worker now has a pull request in review"
         : `every pull request is now in review, and ${beside}`;
@@ -1309,10 +1318,10 @@ const featureNote = (
         : `every pull request is approved on head with green checks, and ${beside}. ${readyNext}; the delivered work is not merged`;
     case "delivered":
       return delivered === live.length
-        ? `every worker has delivered; no pull requests exist here, so nothing is merged — ${DELIVERED_NEXT}`
+        ? `delivered, with no pull request of its own to merge; act on its report, then archive its ${live.length === 1 ? "worker" : "workers"} with \`archive_thread\` — ${DELIVERED_NEXT}`
         : `every pull request is merged, and ${beside}; that work is not merged — ${DELIVERED_NEXT}`;
     case "merged":
-      return `every pull request is merged; explicit process stages and monitors remain independent — ${MERGED_NEXT}`;
+      return `every pull request is merged: ${MERGED_NEXT}`;
     default:
       return undefined;
   }
@@ -1599,6 +1608,33 @@ export const quietWorkers = (input: {
     .map((worker) => worker.threadId);
 };
 
+/**
+ * Live workers a digest's text folds into one line (`OrchestrationDigest.unchanged`): no change,
+ * report or question about them since the digest the orchestrator last took, so it holds their row
+ * already. Like `quietWorkers`, only for a `digest` or `away`; `quiet` ones are left to that.
+ */
+export const unchangedWorkers = (input: {
+  readonly variant: DigestVariant;
+  readonly features: ReadonlyArray<FeatureLedgerEntry>;
+  readonly changes: ReadonlyArray<Pick<DigestChange, "threadId">>;
+  readonly reports: ReadonlyArray<Pick<WorkerReport, "threadId">>;
+  /** Threads whose questions the digest carries. */
+  readonly asked?: ReadonlyArray<string>;
+  readonly quiet: ReadonlyArray<ThreadId>;
+}): ReadonlyArray<ThreadId> => {
+  if (input.variant !== "digest" && input.variant !== "away") return [];
+  const skip = new Set<string>([
+    ...input.changes.map((change) => change.threadId),
+    ...input.reports.map((report) => report.threadId),
+    ...(input.asked ?? []),
+    ...input.quiet,
+  ]);
+  return input.features
+    .flatMap((feature) => feature.workers)
+    .filter((worker) => worker.state !== "archived" && !skip.has(worker.threadId))
+    .map((worker) => worker.threadId);
+};
+
 /** What `interfacesRead` keeps of an interface: enough to tell the same one again. */
 export const interfaceHash = (contract: string): string =>
   createHash("sha256").update(contract, "utf8").digest("base64url").slice(0, 22);
@@ -1662,6 +1698,8 @@ export const requestWakeMs = (kind: string): number =>
 
 /** A PR badge reduced to what a wake turns on. */
 export interface PrMark {
+  /** The PR's number, so a worker moving to another PR reads as that one opening. */
+  readonly number?: number | undefined;
   readonly state: "open" | "merged" | "closed";
   readonly checks: ChecksRollup;
   readonly verdictOnHead?: "approved" | "changesRequested" | undefined;
@@ -1729,10 +1767,13 @@ const prReason = (
   current: PrMark | undefined,
 ): string | undefined => {
   if (current === undefined) return undefined;
-  if (previous === undefined || current.state !== previous.state) {
-    if (current.state === "merged") return "pull request merged";
-    if (current.state === "closed") return "pull request closed";
-    return previous === undefined ? "pull request opened" : "pull request reopened";
+  const pr = current.number === undefined ? "pull request" : `pull request #${current.number}`;
+  const another =
+    previous !== undefined && current.number !== undefined && previous.number !== current.number;
+  if (previous === undefined || another || current.state !== previous.state) {
+    if (current.state === "merged") return `${pr} merged`;
+    if (current.state === "closed") return `${pr} closed`;
+    return previous === undefined || another ? `${pr} opened` : `${pr} reopened`;
   }
   if (current.state !== "open") return undefined;
   if (current.mergeState === "DIRTY" && previous.mergeState !== "DIRTY")
@@ -1812,7 +1853,7 @@ export interface PendingReason {
 export const coalesceReasons = (pending: ReadonlyArray<PendingReason>): ReadonlyArray<string> => {
   const merged = new Set(
     pending
-      .filter((each) => each.type === "pr" && each.reason.endsWith(": pull request merged"))
+      .filter((each) => each.type === "pr" && /: pull request (#\d+ )?merged$/.test(each.reason))
       .map((each) => each.worker),
   );
   const kept = pending.filter(
@@ -1917,7 +1958,11 @@ export const tidyNotes = (input: {
   );
   const saidByFeature = new Set(
     input.features
-      .filter((feature) => feature.state === "merged" && previous.get(feature.feature) !== "merged")
+      .filter(
+        (feature) =>
+          (feature.state === "merged" || feature.state === "delivered") &&
+          previous.get(feature.feature) !== feature.state,
+      )
       .map((feature) => feature.feature),
   );
   const newIdle = idle.filter(
@@ -1927,9 +1972,8 @@ export const tidyNotes = (input: {
     const states = new Set(newIdle.map((worker) => worker.state));
     const how = states.size === 2 ? "merged or delivered" : [...states][0]!;
     const older = idle.length - newIdle.length;
-    const more = older === 0 ? "" : " more";
     notes.push(
-      `Housekeeping: ${newIdle.length === 1 ? `1${more} worker is` : `${newIdle.length}${more} workers are`} ${how}, reported done and not archived (${named(newIdle.map((worker) => label(worker.title)))})${older === 0 ? "" : `, beside the ${older} already noted`}. Archive them with \`archive_thread\` unless one still waits on something, a timer or a next pull request.`,
+      `Housekeeping: archive ${named(newIdle.map((worker) => label(worker.title)))} with \`archive_thread\`: ${newIdle.length === 1 ? "it is" : "they are"} ${how}, reported done and wait${newIdle.length === 1 ? "s" : ""} on nothing Gram can see. Keep any that still has a next step of its own.${older === 0 ? "" : ` (${older} more noted before.)`}`,
     );
   }
 
@@ -1951,7 +1995,7 @@ export const tidyNotes = (input: {
   if (newBehind.length > 0) {
     const at = newBehind.map(({ what, stage }) => `${what} at ${label(stage!.stage)}`);
     notes.push(
-      `Process remains explicitly staged after PR merge: ${at.join(", ")}. Check the recorded stage and its owner; merging a PR does not complete that process. Preserve user-set stages until the user or actual progress changes them.`,
+      `Merged, but its stage isn't the last: ${at.join(", ")}. A merge doesn't end that process: move the stage when the work does, and leave one the user set to them.`,
     );
   }
 
@@ -2670,6 +2714,22 @@ export const groupOf = (
   feature: string,
 ): string | undefined =>
   Object.entries(groups ?? {}).find(([, each]) => each.features.includes(feature))?.[0];
+
+/**
+ * Whether the user was already away when the orchestrator took its last digest, which told it how
+ * to write for their return (`OrchestrationDigest.userStillAway`). A `boot` starts a session that
+ * hasn't read it, so it never is.
+ */
+export const userStillAway = (
+  awayMinutes: number | undefined,
+  lastDigestAt: number | undefined,
+  now: number,
+  variant: DigestVariant,
+): boolean =>
+  variant !== "boot" &&
+  awayMinutes !== undefined &&
+  lastDigestAt !== undefined &&
+  lastDigestAt - (now - awayMinutes * 60_000) >= USER_AWAY_AFTER_MINUTES * 60_000;
 
 /**
  * Whole minutes the user has been away from Gram at `now`, for a digest to say, given when the app

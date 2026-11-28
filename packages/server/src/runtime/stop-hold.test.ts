@@ -477,7 +477,7 @@ describe("A stopped turn's next input says who stopped it", () => {
       );
       const told = session.sent[1]!.text;
       expect(told).toContain('The orchestrator "Orchestrator · Repo" stopped your last turn');
-      expect(told).not.toContain("The user");
+      expect(told).not.toMatch(/the user/i);
       expect(told.endsWith("\ntwo")).toBe(true);
       yield* session.completeTurn();
       yield* waitFor(

@@ -11,6 +11,7 @@ import {
   type WorkspaceState,
   type WorkspaceId,
   inlineText,
+  pauseLiftedBy,
 } from "@gram/contracts";
 import { realPathOrOwned, samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
@@ -612,7 +613,7 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
             tool,
             refusal(
               "paused",
-              `Orchestration is paused (${state.paused.reason}), so no thread is taken on. Only the user can resume it; end your turn.`,
+              `Orchestration is paused (${state.paused.reason}), so no thread is taken on. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
             ),
           );
         }
