@@ -1,20 +1,16 @@
 import {
   autonomyOf,
-  briefFooterOf,
-  routineWhenText,
   serializeDigest,
   prioritizeDigestReports,
   DIGEST_REPORTS_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
   type DigestVariant,
   type OrchestrationDigest,
-  type OrchestratorCharter,
   type WorkerLedgerEntry,
   type Thread,
   type ThreadId,
   type TurnId,
   type UserInput,
-  type RosterModel,
   type WorkspaceState,
   type WorkspaceId,
 } from "@gram/contracts";
@@ -49,7 +45,6 @@ import {
   quietWorkers,
   unchangedWorkers,
   userStillAway,
-  rosterText,
   startMode,
   tidyNotes,
   orchestratorWakeNote,
@@ -57,30 +52,24 @@ import {
   wakeWorthy,
   coalesceReasons,
   type PendingReason,
-  type RosterCatalogue,
-  type RosterUnavailable,
   type WakeEvent,
   userAwayMinutes,
   userWroteMinutesAgo,
 } from "../rules.ts";
 import { digestWaiting, waitsStaleIn } from "../digest-waiting.ts";
-import { packingLine } from "../worker-packing.ts";
+import { charterLines } from "./charter-lines.ts";
 import {
   DIGEST_KEY,
   IN_ERROR_DETAIL,
   AWAY_REASON,
-  AUTONOMY_LINES,
-  ROUTE_AT_LIMIT_LINE,
-  WATCH_DEFAULT_BRANCH_LINE,
-  footerLine,
   pausedFeatureOf,
   type OrchestrationKit,
-  OTHER_WORKER_MODELS_LINE,
 } from "./kit.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Pauses } from "./pauses.ts";
 import { digestReports } from "./digest-reports.ts";
+import { makeCoalesce } from "./coalesce.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -89,56 +78,6 @@ export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
 ];
 /** Consecutive failed deliveries after which orchestration pauses instead of trying again. */
 export const DELIVERY_FAILURES_BEFORE_PAUSE = 3;
-const routineLines = (charter: OrchestratorCharter): ReadonlyArray<string> => {
-  const on = (charter.routines ?? []).filter((routine) => routine.off !== true);
-  return on.length === 0
-    ? []
-    : [
-        `routines, each starting a fresh worker of yours (or, marked so, putting its brief in your digest) on its schedule; a digest notes each run, and routine_create and routine_update change them: ${on
-          .map(
-            (routine) =>
-              `"${routine.name}" ${routineWhenText(routine)}${routine.target === "orchestrator" ? " (to you)" : ""}`,
-          )
-          .join("; ")}`,
-      ];
-};
-
-const charterLines = (
-  charter: OrchestratorCharter,
-  mode: Thread["mode"],
-  here: {
-    readonly roster: ReadonlyArray<RosterModel>;
-    readonly unavailable: RosterUnavailable;
-    readonly catalogue?: RosterCatalogue | undefined;
-  },
-): ReadonlyArray<string> => [
-  `at most ${charter.maxConcurrentWorkers} workers at once; one more asks the user`,
-  ...(charter.pauseAtLimitPct === undefined
-    ? []
-    : [
-        `new workers pause at ${charter.pauseAtLimitPct}% of a subscription limit: spawn_worker asks the user once per window, and while they pause new workers it is refused until the reset; running workers carry on`,
-      ]),
-  AUTONOMY_LINES[autonomyOf(charter)],
-  `merge review policy: ${charter.mergeReviewPolicy ?? "bot"} (automatic uses approving configured bots, otherwise solo; solo requires passing CI or Gram's own full check of the head merged onto its base, which merge_when_ready runs itself, and GitHub merge rules)`,
-  ...(charter.repoMergeReviewPolicies ?? []).map(
-    ({ repo, policy }) => `merge review policy for ${repo}: ${policy}`,
-  ),
-  ...(charter.routeAtLimit === true ? [ROUTE_AT_LIMIT_LINE] : []),
-  ...(packingLine(charter) === undefined ? [] : [packingLine(charter)!]),
-  ...(charter.watchDefaultBranch === true ? [WATCH_DEFAULT_BRANCH_LINE] : []),
-  ...(briefFooterOf(charter) === undefined ? [] : [footerLine(briefFooterOf(charter)!)]),
-  ...routineLines(charter),
-  charter.workerModels === undefined
-    ? `workers start in ${mode} mode on your own model`
-    : rosterText(
-        `workers start in ${mode} mode, on one of these worker models (agent:model, then what the user wants it used for):`,
-        here.roster,
-        here.unavailable,
-        here.catalogue,
-      ),
-  ...(charter.otherWorkerModels === true ? [OTHER_WORKER_MODELS_LINE] : []),
-];
-
 /** What digests take from the rest of the service. */
 export interface DigestsDeps {
   readonly survey: LedgerWatch["survey"];
@@ -150,6 +89,7 @@ export interface DigestsDeps {
 export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
   const {
     wakeTimers,
+    wakeAlarms,
     runtimes,
     signals,
     reasons,
@@ -218,6 +158,8 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       yield* armWake(workspaceId, Duration.min(window, Duration.millis(Math.max(0, left))));
     });
 
+  const coalesce = makeCoalesce({ alarms: wakeAlarms, wake });
+
   const wakeFor = (workspaceId: WorkspaceId, event: WakeEvent, from?: Thread) =>
     Effect.gen(function* () {
       const reason = wakeWorthy(event);
@@ -271,6 +213,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ),
         autonomy: autonomyOf(state.charter),
         paused: new Set(state.pausedFeatures ?? []),
+        wakeAlso: state.charter.digestWakeAlso,
       });
       const variant: DigestVariant = !outbox.booted
         ? "boot"
@@ -286,6 +229,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         !wakeDue &&
         !liveRemoved
       ) {
+        if (diff.later) yield* coalesce.hold(workspaceId);
         return undefined;
       }
       return { state, settings, found, records, reports, diff, variant, readAt };
@@ -542,6 +486,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       const taken = carried.get(turnId) ?? [];
       carried.delete(turnId);
       if (generation === undefined) return;
+      yield* coalesce.release(workspaceId);
       bootWhilePaused.delete(workspaceId);
       if (selfResumed.has(workspaceId)) {
         const workspace = (yield* findWorkspace(workspaceId))?.workspace;

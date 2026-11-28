@@ -28,7 +28,7 @@ import {
   waitStatus,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf, notifications } from "./service-kit.ts";
+import { inServer, sessionsOf, notifications, wakeAlsoOn } from "./service-kit.ts";
 
 const HOUR = 3_600_000;
 
@@ -63,6 +63,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         );
 
         // Only what moved since that digest is a change in the next one.
+        yield* wakeAlsoOn(workspaceId, ["pullRequests", "checks"]);
         yield* publishGit(world, a.thread, { pr: prBadge({ checks: "pending" }) });
         yield* publishGit(world, a.thread, { pr: prBadge({ checks: "passing" }) });
         yield* TestClock.adjust("60 seconds");
@@ -86,6 +87,62 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         expect(session.sent).toHaveLength(3);
         expect(yield* runtimes.status(session.options.threadId)).toBe("idle");
         expect(yield* outboxOf(workspaceId)).toMatchObject({ generation: 3 });
+      }),
+    ),
+  );
+
+  it.effect("holds a pull request opening for a digest that goes anyway, or a quiet while", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const { session } = yield* openOrchestrator(world);
+        const orchestrator = session.options.threadId;
+        const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
+        const b = yield* spawn(session, { feature: "billing", title: "Billing" });
+        yield* publishGit(world, a.thread, {});
+        yield* publishGit(world, b.thread, {});
+        yield* settle;
+        const sentText = () =>
+          sessionsOf(orchestrator).pipe(
+            Effect.map((all) => all.flatMap((each) => each.sent.map((input) => input.text))),
+          );
+        const before = (yield* sentText()).length;
+        // A pull request opening is nothing to act on: no digest for it within the debounce.
+        yield* publishGit(world, a.thread, { pr: prBadge({ checks: "pending" }) });
+        yield* TestClock.adjust("60 seconds");
+        yield* settle;
+        expect(yield* sentText()).toHaveLength(before);
+        // A report that is a decision goes at once, and carries the held change with it.
+        yield* b.session.callTool("report", { state: "done", summary: "Billing finished." });
+        yield* TestClock.adjust("60 seconds");
+        yield* waitSent(orchestrator, before + 1);
+        const carried = session.sent.at(-1)!.text;
+        expect(carried).toContain("'Billing' reported done");
+        expect(carried).toMatch(/mail-trigger · .*: (new, |working → )inReview/);
+        yield* completeTurn(session);
+        // That digest took the held change, so no digest of its own follows a quiet while on.
+        yield* TestClock.adjust("21 minutes");
+        yield* settle;
+        expect(yield* sentText()).toHaveLength(before + 1);
+
+        // Held with nothing else to ride on, it goes alone once the window has passed.
+        yield* publishGit(world, b.thread, { pr: prBadge({ number: 13, checks: "pending" }) });
+        yield* TestClock.adjust("60 seconds");
+        yield* settle;
+        expect(yield* sentText()).toHaveLength(before + 1);
+        yield* TestClock.adjust("20 minutes");
+        yield* settle;
+        yield* TestClock.adjust("60 seconds");
+        yield* waitReal(
+          "the held digest",
+          sentText().pipe(
+            Effect.map((all) =>
+              all.some((text) => text.includes("updates held for a quiet while")),
+            ),
+          ),
+        );
+        const alone = (yield* sentText()).at(-1)!;
+        expect(alone).toMatch(/billing · "Billing" \[thread [^\]]+\]: \w+ → inReview/);
+        expect(alone).not.toContain("mail-trigger · ");
       }),
     ),
   );
@@ -125,7 +182,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         yield* waitSent(orchestrator, before + 1);
         const text = session.sent.at(-1)!.text;
         expect(text.split("\n")[1]).toContain("'Mail trigger (acme/shop)'");
-        expect(text).toContain("inReview → merged");
+        expect(text).toMatch(/: (new, |\w+ → )merged/);
       }),
     ),
   );
@@ -178,7 +235,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect("sends a digest within three windows of its first reason, however many follow", () =>
     inServer((world) =>
       Effect.gen(function* () {
-        const { session } = yield* openOrchestrator(world);
+        const { session, workspaceId } = yield* openOrchestrator(world);
+        yield* wakeAlsoOn(workspaceId, ["pullRequests"]);
         const orchestrator = session.options.threadId;
         const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
         yield* publishGit(world, a.thread, {});
@@ -293,7 +351,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect("doesn't call a turn quiet when it reported, even once that digest is taken", () =>
     inServer((world) =>
       Effect.gen(function* () {
-        const { session } = yield* openOrchestrator(world);
+        const { session, workspaceId } = yield* openOrchestrator(world);
+        yield* wakeAlsoOn(workspaceId, ["progress"]);
         const orchestrator = session.options.threadId;
         const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
         yield* a.session.callTool("report", { state: "progress", summary: "Halfway." });
@@ -386,6 +445,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
     inServer((world) =>
       Effect.gen(function* () {
         const { session, workspaceId } = yield* openOrchestrator(world);
+        yield* wakeAlsoOn(workspaceId, ["progress"]);
         const orchestrator = session.options.threadId;
         const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
         const b = yield* spawn(session, { feature: "billing", title: "Billing" });
@@ -497,8 +557,17 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             reports: [{ ...original, threadId: a.thread.id }],
           });
           expect(session.sent[1]!.text).toContain(
-            "full worker-authored evidence: get_thread or list_workers detail",
+            `The whole report: list_workers {reports: {threadId: "${a.thread.id}"}}`,
           );
+          // And that call gives it whole.
+          const read = (yield* session.callTool("list_workers", {
+            reports: { threadId: a.thread.id },
+          })) as {
+            readonly total: number;
+            readonly reports: ReadonlyArray<{ readonly interface?: string }>;
+          };
+          expect(read.total).toBe(1);
+          expect(read.reports[0]?.interface).toBe(longContract);
           expect((yield* outboxOf(workspaceId)).ackedReportSeq).toBe(0);
           expect(
             (yield* outboxOf(workspaceId)).inFlight?.interfacesRead?.[a.thread.id],

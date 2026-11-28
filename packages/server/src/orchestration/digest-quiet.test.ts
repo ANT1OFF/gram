@@ -58,6 +58,13 @@ const rearming = (minute: number, runId?: number) =>
     ...(runId === undefined ? {} : { runWatches: [{ repo: "example/app", runId, since: 1 }] }),
   });
 
+const diffOf = (resting: WorkerLedgerEntry, state: "progress" | "done") =>
+  digestDiff({
+    snapshot: acknowledged(resting),
+    ledger: ledgerOf(resting),
+    reports: [{ threadId: W1, state }],
+  });
+
 describe("digest quiet", () => {
   it("names the pull request a wake is about, and calls a new number opened, not reopened", () => {
     const moved = wakeWorthy({
@@ -140,5 +147,40 @@ describe("digest quiet", () => {
     );
     expect(diff.changes).toHaveLength(1);
     expect(diff.notes).toEqual([]);
+  });
+
+  it("holds progress from a worker at work, but not from one that rests with nothing armed", () => {
+    expect(diffOf(ledgerWorker(), "progress")).toMatchObject({ worthWaking: false, later: true });
+    // So does a pull request opening.
+    const opened = digest([ledgerWorker()], [ledgerWorker({ state: "inReview" })]);
+    expect(opened).toMatchObject({ worthWaking: false, later: true });
+    expect(diffOf(ledgerWorker(), "done").worthWaking).toBe(true);
+    expect(diffOf(ledgerWorker({ status: "idle" }), "progress").worthWaking).toBe(true);
+    const armed = ledgerWorker({ status: "idle", wakes: [{ id: "w", at: 9, note: "later" }] });
+    expect(diffOf(armed, "progress").worthWaking).toBe(false);
+  });
+
+  it("holds failing checks for the worker to fix, wakes on them when asked, and drops passing ones", () => {
+    const base = ledgerWorker({
+      state: "inReview",
+      status: "idle",
+      pr: { repo: "example/app", number: 2, state: "open", checks: "pending", mergeState: "CLEAN" },
+    });
+    const red = { ...base, pr: { ...base.pr!, checks: "failing" } };
+    expect(digest([base], [red])).toMatchObject({ worthWaking: false, later: true });
+    expect(
+      digestDiff({
+        snapshot: acknowledged(base),
+        ledger: ledgerOf(red),
+        reports: [],
+        wakeAlso: ["checks"],
+      }).worthWaking,
+    ).toBe(true);
+    const green = { ...base, pr: { ...base.pr!, checks: "passing" } };
+    expect(digest([base], [green])).toMatchObject({
+      changes: [],
+      worthWaking: false,
+      later: false,
+    });
   });
 });

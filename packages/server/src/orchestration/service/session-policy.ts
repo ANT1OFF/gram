@@ -92,6 +92,7 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             gated: outwardGate !== undefined,
             ...(workerMachines === undefined ? {} : { workerMachines }),
             place: placeOf(thread),
+            ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
             projects: state.workspace.projectIds.flatMap((id) => {
               const project = projects.get(id);
               return project === undefined
@@ -132,6 +133,7 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             gated: outwardGate !== undefined,
             ...(hasVerifyRecipe(thread) ? { verifyRecipe: true } : {}),
             place: placeOf(thread),
+            ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
             ...(joinedMachines().some(
               (machine) =>
                 machine.onDemand === "worker" && machine.id === hostOf(effectiveCheckout(thread)),

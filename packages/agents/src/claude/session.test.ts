@@ -1,15 +1,10 @@
 import { claudeUsage } from "../testing/subscription-limit-shapes.ts";
 import type {
-  CanUseTool,
   HookInput,
   HookJSONOutput,
   McpServerStatus,
   ModelInfo,
-  Options,
-  PermissionResult,
-  Query,
   SDKMessage,
-  SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,13 +20,12 @@ import {
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Redacted from "effect/Redacted";
-import { GatewayKeyProvider, type GatewayKeyProviderShape } from "../gateway.ts";
-import type { AgentSession, AppTool, ConnectorsSeen, OpenSessionOptions } from "../host.ts";
+import type { GatewayKeyProviderShape } from "../gateway.ts";
+import type { AppTool, ConnectorsSeen, OpenSessionOptions } from "../host.ts";
 import { APP_TOOL_SERVER } from "./apptools.ts";
 import { PEER_MESSAGING_SWITCH, REFUSE_PEER_MESSAGES } from "./env.ts";
 import {
@@ -46,9 +40,7 @@ import {
   type SeenServer,
 } from "./connectors.ts";
 import { environmentDiagnostic, type VersionNotice } from "./binary.ts";
-import { ClaudeEnvironment } from "./environment.ts";
-import { AsyncPushQueue } from "./input-queue.ts";
-import { ClaudeSdk, type ClaudeSdkShape } from "./sdk.ts";
+import type { ClaudeSdkShape } from "./sdk.ts";
 import {
   BLOCKING_ASK_TOOL,
   BROWSER_GATE_REASON,
@@ -59,7 +51,6 @@ import {
   CONFINED_DISALLOWED,
   CONFINED_MCP,
   ClaudeHost,
-  ClaudeHostLayer,
   IRREVERSIBLE_GATE_REASON,
   TOOL_GATE_REASON,
   MODELS_TTL_MS,
@@ -67,12 +58,23 @@ import {
   SHELL_OUTPUT_POLL_MS,
   SHELL_OUTPUT_READ_TIMEOUT_MS,
   SHELL_OUTPUT_TIMEOUTS,
-  type ClaudeHostConfig,
 } from "./session.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import { fixtureMessages } from "./testing.ts";
 
+import {
+  drain,
+  harness,
+  openSession,
+  query,
+  settle,
+  signal,
+  take,
+  type FakeQuery,
+} from "./session-harness.ts";
+
 /** An SDK task lifecycle message, trimmed to what the session reads. */
+
 const task = (subtype: string, task_id: string, extra: object = {}) =>
   ({ type: "system", subtype, task_id, session_id: "s", uuid: task_id, ...extra }) as never;
 
@@ -85,247 +87,6 @@ const listed = (...ids: Array<string>) =>
     session_id: "s",
     uuid: ids.join(),
   }) as never;
-
-class FakeQuery {
-  readonly output = new AsyncPushQueue<SDKMessage>();
-  readonly inputs: Array<SDKUserMessage> = [];
-  readonly calls: Array<string> = [];
-  closed = false;
-  initFails = false;
-  initError = "the CLI exited";
-  interruptResult: Promise<undefined> = Promise.resolve(undefined);
-  /** Modes `setPermissionMode` rejects, as the CLI does for a mode the session can't enter. */
-  refusedModes: ReadonlyArray<string> = [];
-
-  readonly options: Options;
-
-  constructor(options: Options, prompt: AsyncIterable<SDKUserMessage>) {
-    this.options = options;
-    void (async () => {
-      for await (const message of prompt) this.inputs.push(message);
-    })();
-  }
-
-  [Symbol.asyncIterator]() {
-    return this.output[Symbol.asyncIterator]();
-  }
-
-  initializationResult() {
-    if (this.initFails) return Promise.reject(new Error(this.initError));
-    return Promise.resolve({
-      commands: [{ name: "review", description: "Review a PR", argumentHint: "" }],
-      agents: [],
-      models: [],
-      account: {},
-    });
-  }
-
-  supportedModels() {
-    this.calls.push("supportedModels");
-    return Promise.resolve([
-      {
-        value: "default",
-        displayName: "Default (recommended)",
-        description: "Opus 5",
-        supportsEffort: true,
-        supportedEffortLevels: ["low", "high", "max"],
-      },
-      { value: "haiku", displayName: "Haiku", description: "" },
-    ]);
-  }
-
-  stopTask(taskId: string) {
-    this.calls.push(`stopTask:${taskId}`);
-    // As the SDK does for a task that has already ended.
-    return taskId === "gone" ? Promise.reject(new Error("no such task")) : Promise.resolve();
-  }
-
-  interrupt() {
-    this.calls.push("interrupt");
-    return this.interruptResult;
-  }
-
-  setPermissionMode(mode: string) {
-    this.calls.push(`setPermissionMode:${mode}`);
-    return this.refusedModes.includes(mode)
-      ? Promise.reject(new Error(`Cannot set permission mode to ${mode}`))
-      : Promise.resolve();
-  }
-
-  setModel(model?: string) {
-    this.calls.push(`setModel:${model}`);
-    return Promise.resolve();
-  }
-
-  applyFlagSettings(settings: Record<string, unknown>) {
-    this.calls.push(`applyFlagSettings:${JSON.stringify(settings)}`);
-    return Promise.resolve();
-  }
-
-  close() {
-    this.closed = true;
-    this.output.end();
-  }
-
-  canUseTool(...args: Parameters<CanUseTool>): Promise<PermissionResult> {
-    const canUseTool = this.options.canUseTool;
-    if (!canUseTool) throw new Error("no canUseTool");
-    return canUseTool(...args) as Promise<PermissionResult>;
-  }
-}
-
-interface ToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
-  readonly handler: (args: unknown, extra: unknown) => Promise<unknown>;
-  readonly extras?: { alwaysLoad?: boolean };
-}
-
-interface HarnessOptions {
-  readonly config?: ClaudeHostConfig;
-  /** Added to the environment the session runs in. */
-  readonly env?: Readonly<Record<string, string>>;
-  readonly warnings?: ReadonlyArray<string>;
-  readonly versionNotice?: VersionNotice;
-  readonly auth?: Effect.Effect<void, AgentUnavailable>;
-  /** Registers a gateway key provider, as the server does. */
-  readonly gateway?: GatewayKeyProviderShape;
-  /** The CLI writes this to stderr and exits during startup. */
-  readonly startupStderr?: string;
-  /** What the SDK's startup rejects with; with it, startup fails even without `startupStderr`. */
-  readonly startupError?: string;
-  /** The SDK's transcript reader; absent, the host reads no past sessions. */
-  readonly sessionMessages?: NonNullable<ClaudeSdkShape["getSessionMessages"]>;
-  /** The SDK's raw transcript reader; absent, the host reads no saved cost. */
-  readonly transcript?: NonNullable<ClaudeSdkShape["importSessionToStore"]>;
-  /** What `claude --version` reported; absent, it couldn't be read. */
-  readonly cliVersion?: string;
-  /** Stands in for each query's `supportedModels`, called with how many queries came before. */
-  readonly supportedModels?: (index: number) => Promise<ReadonlyArray<ModelInfo>>;
-  /** The query's `getTaskOutput`, which SDK 0.3.296 has but leaves out of `Query`; absent, none. */
-  readonly usage?: () => Promise<unknown>;
-  readonly taskOutput?: (taskId: string) => Promise<unknown>;
-}
-
-const harness = (options: HarnessOptions = {}) => {
-  const queries: Array<FakeQuery> = [];
-  const tools: Array<ToolDefinition> = [];
-  let ids = 0;
-  const sdk: ClaudeSdkShape = {
-    query: ((params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => {
-      const q = new FakeQuery(params.options ?? {}, params.prompt);
-      const supported = options.supportedModels;
-      if (supported !== undefined) {
-        const index = queries.length;
-        q.supportedModels = () => {
-          q.calls.push("supportedModels");
-          return supported(index) as ReturnType<FakeQuery["supportedModels"]>;
-        };
-      }
-      if (options.usage !== undefined) {
-        Object.assign(q, {
-          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: (opts: unknown) => {
-            q.calls.push(`get_usage:${JSON.stringify(opts)}`);
-            return options.usage!();
-          },
-        });
-      }
-      const taskOutput = options.taskOutput;
-      if (taskOutput !== undefined) {
-        Object.assign(q, {
-          getTaskOutput: (taskId: string) => {
-            q.calls.push(`getTaskOutput:${taskId}`);
-            return taskOutput(taskId);
-          },
-        });
-      }
-      if (options.startupStderr !== undefined) {
-        q.options.stderr?.(options.startupStderr);
-        q.initFails = true;
-      }
-      if (options.startupError !== undefined) {
-        q.initError = options.startupError;
-        q.initFails = true;
-      }
-      queries.push(q);
-      return q as unknown as Query;
-    }) as ClaudeSdkShape["query"],
-    tool: ((
-      name: string,
-      description: string,
-      inputSchema: Record<string, unknown>,
-      handler: ToolDefinition["handler"],
-      extras?: ToolDefinition["extras"],
-    ) => {
-      const definition = { name, description, inputSchema, handler, ...(extras ? { extras } : {}) };
-      tools.push(definition);
-      return definition;
-    }) as unknown as ClaudeSdkShape["tool"],
-    createSdkMcpServer: ((o: { name: string }) => ({
-      type: "sdk",
-      name: o.name,
-      instance: {},
-    })) as unknown as ClaudeSdkShape["createSdkMcpServer"],
-    version: "0.3.273",
-    ...(options.sessionMessages === undefined
-      ? {}
-      : { getSessionMessages: options.sessionMessages }),
-    ...(options.transcript === undefined ? {} : { importSessionToStore: options.transcript }),
-  };
-  const authChecks = { count: 0 };
-  const layer = ClaudeHostLayer({ newId: () => `id-${++ids}`, ...options.config }).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(ClaudeSdk)(sdk),
-        Layer.succeed(ClaudeEnvironment)({
-          invalidate: Effect.void,
-          prepare: Effect.succeed({
-            binaryPath: "/bin/claude",
-            sdkExecutable: "/bin/claude",
-            env: { PATH: "/bin", CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1", ...options.env },
-            warnings: options.warnings ?? [],
-            ...(options.versionNotice === undefined
-              ? {}
-              : { versionNotice: options.versionNotice }),
-            ...(options.cliVersion === undefined ? {} : { cliVersion: options.cliVersion }),
-          }),
-          checkAuth: () =>
-            Effect.suspend(() => {
-              authChecks.count += 1;
-              return options.auth ?? Effect.void;
-            }),
-        }),
-        ...(options.gateway === undefined
-          ? []
-          : [Layer.succeed(GatewayKeyProvider)(options.gateway)]),
-      ),
-    ),
-  );
-  return { queries, tools, layer, authChecks };
-};
-
-const openSession = (overrides: Partial<OpenSessionOptions> = {}) =>
-  Effect.gen(function* () {
-    const host = yield* ClaudeHost;
-    return yield* host.open({ threadId: ThreadId.make("t1"), cwd: "/repo", ...overrides });
-  });
-
-const take = (session: AgentSession, n: number) =>
-  Stream.runCollect(Stream.take(session.events, n));
-
-/** Lets pending promise callbacks and the fake's input loop run. */
-const settle = Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
-/** Enough turns of the event loop for the pump to read every message pushed so far. */
-const drain = Effect.forEach(Array.from({ length: 10 }), () => settle, { discard: true });
-
-const query = (h: ReturnType<typeof harness>): FakeQuery => {
-  const q = h.queries[0];
-  if (!q) throw new Error("query not opened");
-  return q;
-};
-
-const signal = () => new AbortController().signal;
 
 /** A `PreToolUse` hook's answer that sends the call to `canUseTool`, as the gate gives it. */
 const asksWith = (permissionDecisionReason: string) => ({
@@ -555,28 +316,6 @@ describe("ClaudeHost.open", () => {
           { type: "cost-state", sessionId, totalCostUSD: 1.25 },
         ]);
       };
-      const costOf = (h: ReturnType<typeof harness>, open: Partial<OpenSessionOptions>) =>
-        Effect.gen(function* () {
-          const session = yield* openSession(open).pipe(Effect.provide(h.layer));
-          yield* take(session, 2);
-          const q = query(h);
-          q.output.push({
-            type: "result",
-            subtype: "success",
-            is_error: false,
-            result: "",
-            errors: [],
-            usage: { input_tokens: 1, output_tokens: 2 },
-            modelUsage: {},
-            total_cost_usd: 1.5,
-            permission_denials: [],
-            session_id: "r1",
-            uuid: "u",
-          } as unknown as SDKMessage);
-          q.close();
-          const events = yield* Stream.runCollect(session.events);
-          return events.flatMap((e) => (e.type === "usage" ? [e.costUsd] : []));
-        });
 
       expect(yield* costOf(harness({ transcript }), { resumeId: "r1" })).toEqual([0.25]);
       expect(yield* costOf(harness({ transcript }), { resumeId: "r1", fork: true })).toEqual([
@@ -1101,6 +840,95 @@ describe("ClaudeHost resumeAt and listModels", () => {
     }),
   );
 });
+
+const costOf = (h: ReturnType<typeof harness>, open: Partial<OpenSessionOptions>) =>
+  Effect.gen(function* () {
+    const session = yield* openSession(open).pipe(Effect.provide(h.layer));
+    yield* take(session, 2);
+    const q = query(h);
+    q.output.push({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "",
+      errors: [],
+      usage: { input_tokens: 1, output_tokens: 2 },
+      modelUsage: {},
+      total_cost_usd: 1.5,
+      permission_denials: [],
+      session_id: "r1",
+      uuid: "u",
+    } as unknown as SDKMessage);
+    q.close();
+    const events = yield* Stream.runCollect(session.events);
+    return events.flatMap((e) => (e.type === "usage" ? [e.costUsd] : []));
+  });
+
+const gateFor = (outwardGate: NonNullable<OpenSessionOptions["outwardGate"]>) =>
+  Effect.gen(function* () {
+    const h = harness();
+    yield* openSession({ outwardGate, permissionMode: "bypassPermissions" }).pipe(
+      Effect.provide(h.layer),
+    );
+    const hooks = query(h).options.hooks ?? {};
+    expect(Object.keys(hooks)).toEqual([
+      "PreToolUse",
+      "PostToolUse",
+      "PostToolUseFailure",
+      "PermissionDenied",
+      "Stop",
+      "PostModelSwitch",
+      "PreCompact",
+      "PostCompact",
+    ]);
+    expect(hooks.PreToolUse).toHaveLength(1);
+    expect(hooks.PreToolUse![0]).not.toHaveProperty("matcher");
+    const gate = hooks.PreToolUse![0]!.hooks[0]!;
+    return (tool_name: string, tool_input: unknown, extra: object = {}) =>
+      Effect.promise((): Promise<HookJSONOutput> =>
+        gate(
+          {
+            hook_event_name: "PreToolUse",
+            session_id: "s",
+            transcript_path: "/t",
+            cwd: "/repo",
+            tool_name,
+            tool_input,
+            tool_use_id: "toolu_1",
+            ...extra,
+          },
+          "toolu_1",
+          { signal: signal() },
+        ),
+      );
+  });
+
+const peerHook = (options: Partial<OpenSessionOptions>) =>
+  Effect.gen(function* () {
+    // As `buildChildEnv` prepares it, and `withPeerMessaging` takes it back out.
+    const h = harness({ cliVersion: "2.1.301", env: { [PEER_MESSAGING_SWITCH]: "0" } });
+    const session = yield* openSession({ outwardGate: "irreversible", ...options }).pipe(
+      Effect.provide(h.layer),
+    );
+    const pre = query(h).options.hooks!.PreToolUse![0]!.hooks[0]!;
+    const call = (tool_name: string, tool_input: unknown) =>
+      Effect.promise((): Promise<HookJSONOutput> =>
+        pre(
+          {
+            hook_event_name: "PreToolUse",
+            session_id: "s",
+            transcript_path: "/t",
+            cwd: "/repo",
+            tool_name,
+            tool_input,
+            tool_use_id: "toolu_p",
+          },
+          "toolu_p",
+          { signal: signal() },
+        ),
+      );
+    return { h, session, call };
+  });
 
 describe("AgentSession", () => {
   it.effect("sends a caller-provided message id as the SDK uuid", () =>
@@ -1873,44 +1701,6 @@ describe("AgentSession", () => {
       yield* openSession({ outwardGate: false }).pipe(Effect.provide(off.layer));
       expect(Object.keys(query(off).options.hooks ?? {})).not.toContain("PreToolUse");
 
-      const gateFor = (outwardGate: NonNullable<OpenSessionOptions["outwardGate"]>) =>
-        Effect.gen(function* () {
-          const h = harness();
-          yield* openSession({ outwardGate, permissionMode: "bypassPermissions" }).pipe(
-            Effect.provide(h.layer),
-          );
-          const hooks = query(h).options.hooks ?? {};
-          expect(Object.keys(hooks)).toEqual([
-            "PreToolUse",
-            "PostToolUse",
-            "PostToolUseFailure",
-            "PermissionDenied",
-            "Stop",
-            "PostModelSwitch",
-            "PreCompact",
-            "PostCompact",
-          ]);
-          expect(hooks.PreToolUse).toHaveLength(1);
-          expect(hooks.PreToolUse![0]).not.toHaveProperty("matcher");
-          const gate = hooks.PreToolUse![0]!.hooks[0]!;
-          return (tool_name: string, tool_input: unknown, extra: object = {}) =>
-            Effect.promise((): Promise<HookJSONOutput> =>
-              gate(
-                {
-                  hook_event_name: "PreToolUse",
-                  session_id: "s",
-                  transcript_path: "/t",
-                  cwd: "/repo",
-                  tool_name,
-                  tool_input,
-                  tool_use_id: "toolu_1",
-                  ...extra,
-                },
-                "toolu_1",
-                { signal: signal() },
-              ),
-            );
-        });
       // `true` is the older spelling of `all`.
       for (const outwardGate of [true, "all"] as const) {
         const ask = yield* gateFor(outwardGate);
@@ -1947,32 +1737,6 @@ describe("AgentSession", () => {
 
   it.effect("refuses reaching another session, and every send once the CLI's switch fails", () =>
     Effect.gen(function* () {
-      const peerHook = (options: Partial<OpenSessionOptions>) =>
-        Effect.gen(function* () {
-          // As `buildChildEnv` prepares it, and `withPeerMessaging` takes it back out.
-          const h = harness({ cliVersion: "2.1.301", env: { [PEER_MESSAGING_SWITCH]: "0" } });
-          const session = yield* openSession({ outwardGate: "irreversible", ...options }).pipe(
-            Effect.provide(h.layer),
-          );
-          const pre = query(h).options.hooks!.PreToolUse![0]!.hooks[0]!;
-          const call = (tool_name: string, tool_input: unknown) =>
-            Effect.promise((): Promise<HookJSONOutput> =>
-              pre(
-                {
-                  hook_event_name: "PreToolUse",
-                  session_id: "s",
-                  transcript_path: "/t",
-                  cwd: "/repo",
-                  tool_name,
-                  tool_input,
-                  tool_use_id: "toolu_p",
-                },
-                "toolu_p",
-                { signal: signal() },
-              ),
-            );
-          return { h, session, call };
-        });
       const denied = expect.objectContaining({
         hookSpecificOutput: expect.objectContaining({ permissionDecision: "deny" }),
       });
@@ -2567,6 +2331,28 @@ describe("AgentSession", () => {
         'applyFlagSettings:{"effortLevel":null}',
       ]);
     }),
+  );
+
+  it.effect(
+    "an MCP prompt nobody answered is cancelled, not declined, when its session closes",
+    () =>
+      Effect.gen(function* () {
+        const h = harness();
+        const prompt = { serverName: "computer-use", message: "Allow Claude to use Notes?" };
+        const asked = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* openSession();
+            const ask = query(h).options.onElicitation!;
+            const aborted = new AbortController();
+            aborted.abort();
+            expect(
+              yield* Effect.promise(() => ask(prompt, { signal: aborted.signal, requestId: "e0" })),
+            ).toEqual({ action: "cancel" });
+            return ask(prompt, { signal: signal(), requestId: "e1" });
+          }),
+        ).pipe(Effect.provide(h.layer));
+        expect(yield* Effect.promise(() => asked)).toEqual({ action: "cancel" });
+      }),
   );
 
   it.effect("closes the query and denies pending requests when the scope closes", () =>

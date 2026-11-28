@@ -285,21 +285,16 @@ describe("a new workspace's orchestrator with nothing saved", () => {
   });
 });
 
+const escalationAfter = (variant: "low" | "medium" | "high" | "max") =>
+  escalationStep({ variant }).split(` at ${variant}, `)[1];
+
 describe("escalationStep", () => {
   it("goes one effort level up to high, then to the next tier, never past high", () => {
-    expect(escalationStep({ variant: "low" })).toBe(
-      "checks failing at low: next is medium, then high, then the next tier up",
-    );
-    expect(escalationStep({ variant: "medium" })).toBe(
-      "checks failing at medium: next is high, then the next tier up",
-    );
-    expect(escalationStep({ variant: "high" })).toBe(
-      "checks failing at high: effort stops at high, so next is the next tier up",
-    );
+    expect(escalationAfter("low")).toBe("medium, then high, then the next tier up");
+    expect(escalationAfter("medium")).toBe("high, then the next tier up");
+    expect(escalationAfter("high")).toBe("the next tier up");
     // A pinned model past the ceiling isn't told to go higher still.
-    expect(escalationStep({ variant: "max" })).toBe(
-      "checks failing at max: effort stops at high, so next is the next tier up",
-    );
+    expect(escalationAfter("max")).toBe("the next tier up");
     expect(escalationStep({})).toContain("never past high");
   });
 });

@@ -354,20 +354,21 @@ export const firstChoiceOf = (
 };
 
 /**
- * The next step for a worker whose checks are failing, in the order the orchestrator is taught:
- * one effort level up, never past high, then the next tier up at its own effort. "checks failing at
- * medium: next is high, then the next tier up". Where it is already at high, or past it on a pinned
- * model, only the next tier is left.
+ * What to try for a worker that stopped with its checks still failing, in the order the
+ * orchestrator is taught: first whether they are its to fix at all (a flake, a stale run, a check
+ * outside the change), then one effort level up, never past high, then the next tier up at its own
+ * effort. The ledger gives it only to a worker at rest with nothing armed: one still at work, or
+ * watching its own CI, is fixing them.
  */
 export const escalationStep = (model: Pick<ModelRef, "variant">): string => {
   const at = model.variant;
+  const lead = "stopped with checks failing: if they are its to fix and it can't";
   if (at === undefined)
-    return "checks failing at the model's default effort: next is one effort level up, never past high, then the next tier up";
+    return `${lead} at the model's default effort, raise effort one level (never past high), then the next tier up`;
   const index = EFFORT_ORDER.findIndex((effort) => effort === at);
   const high = EFFORT_ORDER.length - 1;
-  if (index === -1 || index >= high)
-    return `checks failing at ${at}: effort stops at high, so next is the next tier up`;
-  return `checks failing at ${at}: next is ${EFFORT_ORDER[index + 1]}${index + 1 < high ? ", then high" : ""}, then the next tier up`;
+  if (index === -1 || index >= high) return `${lead} at ${at}, the next tier up`;
+  return `${lead} at ${at}, ${EFFORT_ORDER[index + 1]}${index + 1 < high ? ", then high" : ""}, then the next tier up`;
 };
 
 /**

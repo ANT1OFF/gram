@@ -153,6 +153,12 @@ export interface ServerConfigShape {
    */
   readonly headless?: boolean;
   /**
+   * `GRAM_MERGE_UNAVAILABLE=<why>`: this deployment can't merge a pull request (an embedder whose
+   * GitHub route refuses merges). Agents aren't offered merging, and the merge tools refuse up
+   * front with the reason, so the pull request is left for a person. Absent: merging as usual.
+   */
+  readonly mergeUnavailable?: string;
+  /**
    * Asked before each outward action (`embedding/decision-hook.ts`): `GRAM_DECISION_HOOK_URL`,
    * with `GRAM_DECISION_HOOK_TOKEN`. Absent, nothing is asked. Given but unusable, everything
    * the hook would be asked about is refused: a mistyped URL must not turn the hook off.
@@ -281,6 +287,9 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
         ? { machineMoveWithin: Duration.minutes(moveMinutes) }
         : {}),
       ...(env["GRAM_HEADLESS"] === "1" ? { headless: true } : {}),
+      ...(env["GRAM_MERGE_UNAVAILABLE"]?.trim()
+        ? { mergeUnavailable: env["GRAM_MERGE_UNAVAILABLE"].trim().slice(0, 300) }
+        : {}),
       ...(env["GRAM_EMBEDDING"] === "1"
         ? { embedding: true }
         : env["GRAM_EMBEDDING"] === "0"
