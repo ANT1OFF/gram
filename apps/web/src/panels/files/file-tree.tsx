@@ -20,6 +20,7 @@ import { Shimmer, Spinner } from "@/motion";
 
 import { fileIcon } from "./file-icon";
 import { useFilesStore } from "./files-store";
+import { useFoldedRoots } from "./folded-roots";
 import { filesProblem } from "./files-problem";
 import { RootMatches, rootMatches, useRootNames } from "./root-matches";
 
@@ -139,10 +140,8 @@ export function FileTree({
 function RootRow({ threadId, root }: { threadId: ThreadId; root: TreeRoot }) {
   const api = useApi();
   const showHidden = useFilesStore((s) => s.showHidden);
-  const folded = useFilesStore(
-    (s) => s.byThread[threadId]?.foldedRoots?.includes(root.path) ?? false,
-  );
-  const toggleRoot = useFilesStore((s) => s.toggleRoot);
+  const folded = useFoldedRoots((s) => s.byThread[threadId]?.includes(root.path) ?? false);
+  const toggleRoot = useFoldedRoots((s) => s.toggle);
   const filter = useFilesStore((s) => s.filter.trim().toLowerCase());
   const byName = filter !== "" && root.local;
   const names = useRootNames(root.path, byName);

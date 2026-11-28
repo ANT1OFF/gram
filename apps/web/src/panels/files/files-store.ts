@@ -6,7 +6,6 @@ import { useLayoutStore } from "@/stores/layout";
 
 interface ThreadFiles {
   expanded: readonly string[];
-  foldedRoots?: readonly string[] | undefined;
   selected: string | undefined;
   open?: readonly string[] | undefined;
   line: number | undefined;
@@ -51,7 +50,6 @@ interface FilesState {
   mode: FilesMode;
   search: FilesSearch;
   toggle: (threadId: string, path: string) => void;
-  toggleRoot: (threadId: string, root: string) => void;
   select: (threadId: string, path: string | undefined) => void;
   closeFile: (threadId: string, path: string) => void;
   openAt: (threadId: string, path: string, line: number) => void;
@@ -87,15 +85,6 @@ export const useFilesStore = create<FilesState>()(
             ? current.expanded.filter((p) => p !== path)
             : [...current.expanded, path];
           return { byThread: { ...s.byThread, [threadId]: { ...current, expanded } } };
-        }),
-      toggleRoot: (threadId, root) =>
-        set((s) => {
-          const current = s.byThread[threadId] ?? EMPTY;
-          const folded = current.foldedRoots ?? [];
-          const foldedRoots = folded.includes(root)
-            ? folded.filter((p) => p !== root)
-            : [...folded, root];
-          return { byThread: { ...s.byThread, [threadId]: { ...current, foldedRoots } } };
         }),
       select: (threadId, selected) =>
         set((s) => ({
