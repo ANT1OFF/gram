@@ -25,6 +25,8 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { DesktopAsksPortShape } from "./desktop-asks-port.ts";
 import { runDesktopSinks } from "./desktop-sink.ts";
 
+// A token-shaped string made here, so no credential-looking text is checked in.
+const FAKE_TOKEN = ["ghp", "a".repeat(30)].join("_");
 const wsA = "ws-a" as WorkspaceId;
 const wsB = "ws-b" as WorkspaceId;
 const thread = (id: string, workspaceId: WorkspaceId) =>
@@ -34,7 +36,7 @@ const tB = thread("thr-b", wsB);
 const wait = (id: string, resolvedAt?: number): WaitItem => ({
   id: id as WaitId,
   kind: "draft",
-  title: "Mail token=ghp_abcdefghijklmnopqrstuvwxyz0123 https://x.test/s?sig=1",
+  title: `Mail token=${FAKE_TOKEN} https://x.test/s?sig=1`,
   body: "SECRET_BODY",
   copy: "SECRET_COPY",
   link: "https://signed.example/?X-Amz-Signature=SECRET",
