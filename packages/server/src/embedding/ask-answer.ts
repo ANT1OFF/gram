@@ -127,6 +127,7 @@ export interface AskAnswerDeps {
       id: WaitId,
       resolution: WaitResolution,
       revision: number,
+      person: string,
     ) => Effect.Effect<
       { readonly item: WaitItem; readonly changed: boolean },
       { readonly _tag: string; readonly message: string }
@@ -285,7 +286,13 @@ export const answerWait = (
       const note = deps.noteAnswer ?? (() => Effect.void);
       yield* note(askId, { answeredBy: person, proof });
       const outcome = yield* waits
-        .resolve(threadId, asked.waitId, { by: "user", at: Date.now(), ending: "done" }, revision)
+        .resolve(
+          threadId,
+          asked.waitId,
+          { by: "user", at: Date.now(), ending: "done" },
+          revision,
+          person,
+        )
         .pipe(
           Effect.provideService(ActingPerson, person),
           Effect.provideService(RoutedFor, { person }),

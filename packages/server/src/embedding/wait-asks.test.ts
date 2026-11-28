@@ -169,6 +169,42 @@ describe("Waiting on you as asks", () => {
     }),
   );
 
+  it.live("one member of a shared thread can't settle another member's item, here or there", () =>
+    Effect.gen(function* () {
+      const to = yield* receiver;
+      yield* Effect.gen(function* () {
+        yield* setHosted(true);
+        const waits = yield* ThreadWaits;
+        const store = yield* ThreadStore;
+        // Ada wrote the thread's latest message, so what the agent adds waits on Ada.
+        const thread = yield* startThread("ask ada").pipe(
+          Effect.provideService(ActingPerson, "person-1"),
+        );
+        const { item } = yield* waits.put(thread.id, { kind: "action", title: "Rotate" }, "agent");
+        expect(item.person).toBe("person-1");
+        const id = waitAskId(thread.id, item.id);
+
+        // Grace, who may write in the thread and reads the chip's id, is refused both ways.
+        expect(yield* postDone(thread.id, id, "r0")).toBe(404);
+        const tray = yield* waits
+          .resolve(thread.id, item.id, { by: "user", at: Date.now() }, undefined, "person-7")
+          .pipe(Effect.flip);
+        expect(tray._tag).toBe("NotFound");
+        expect((yield* store.getWait(thread.id, item.id)).resolvedAt).toBeUndefined();
+
+        // Ada herself may.
+        const own = yield* waits.resolve(
+          thread.id,
+          item.id,
+          { by: "user", at: Date.now() },
+          undefined,
+          "person-1",
+        );
+        expect(own.changed).toBe(true);
+      }).pipe(Effect.provide(serverLayer(undefined, to.url)));
+    }),
+  );
+
   it.live("a restart lists the items still open, so the receiver keeps their asks", () =>
     Effect.gen(function* () {
       const to = yield* receiver;
