@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { Proc, type ProcShape, realPath } from "@gram/git";
+import type { FileHandle } from "node:fs/promises";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -194,10 +195,20 @@ const filePart = (
     };
   }).pipe(Effect.scoped);
 
+const unlessSecret = <A>(
+  target: string,
+  opened: FileHandle | undefined,
+  secrets: ReadonlyArray<string>,
+  read: Effect.Effect<A, NotFound | InvalidState>,
+) =>
+  opened === undefined
+    ? read
+    : Effect.flatMap(refuseSecretNow(opened, target, secrets), () => read);
+
 /**
- * The file reads of the machine this runs on, its git run through `proc`; what it sends off the
- * machine (`fetch`, `part`) never comes from one of `secrets`, its own secret places as configured,
- * resolved at each read. Such a host names `file-parts-secrets` in its hello.
+ * The file reads of the machine this runs on, its git run through `proc`; nothing it reads for
+ * another machine (`file`, `image`, `fetch`, `part`) comes from one of `secrets`, its own secret
+ * places as configured, resolved at each read. Such a host names `file-parts-secrets` in its hello.
  */
 export const fileReadsOn = (
   proc: ProcShape,
@@ -209,11 +220,11 @@ export const fileReadsOn = (
     scope: (path, roots) => resolveScopedIn(path, roots),
     file: (path, roots, outside, maxBytes) =>
       readPreview(path, roots, gateOf(outside), (target, opened) =>
-        readFilePreview(target, maxBytes, opened),
+        unlessSecret(target, opened, secrets, readFilePreview(target, maxBytes, opened)),
       ),
     image: (path, roots, outside, maxBytes) =>
       readPreview(path, roots, gateOf(outside), (target, opened) =>
-        readImage(target, maxBytes, opened),
+        unlessSecret(target, opened, secrets, readImage(target, maxBytes, opened)),
       ),
     resolve: (paths, roots, outside) =>
       Effect.gen(function* () {

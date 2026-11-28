@@ -17,7 +17,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { SHARED_ABSENT } from "@gram/contracts";
+import { createHash } from "node:crypto";
 import { gitPlatformTest } from "../git/platform.ts";
+import { sharedTree } from "../shared/tree.ts";
 import { fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { confineQuestionVisuals } from "./mocks.ts";
@@ -420,5 +423,115 @@ describe("placedPath", () => {
       yield* takeBackCopies(mine);
       expect(existsSync(notes)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("keeps no copy of a hidden file or a page in a hidden folder, named outright", () =>
+    Effect.gen(function* () {
+      const { here, worktree, remote } = yield* setup;
+      mkdirSync(join(worktree, ".github"));
+      writeFileSync(join(worktree, ".github", "settings.yml"), "synthetic: true");
+      mkdirSync(join(worktree, ".storybook"));
+      writeFileSync(join(worktree, ".storybook", "v1.html"), "<!doctype html>");
+      writeFileSync(join(worktree, ".npmrc-notes"), "synthetic");
+      for (const path of [".github/settings.yml", ".storybook/v1.html", ".npmrc-notes"]) {
+        expect(yield* refusal(placedPath(remote, path))).toMatch(/hidden or may hold credentials/);
+      }
+      expect(filesIn(join(here, BROUGHT_FOLDER))).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect(
+    "counts one quota for a sync's write and an attachment published while it arrives",
+    () =>
+      Effect.gen(function* () {
+        const { here, worktree, remote } = yield* setup;
+        const machine = remote.machine as PlacedMachine;
+        writeFileSync(join(worktree, "a.md"), "x".repeat(40));
+        const limit = 64;
+        const tree = sharedTree(here, limit);
+        const synced = Buffer.from("y".repeat(40));
+        const part = (offset: number) =>
+          tree.write({
+            path: "notes/synced.md",
+            offset,
+            data: synced.subarray(offset, offset + 20).toString("base64"),
+            size: synced.length,
+            mtimeMs: 1_000,
+            sha256: createHash("sha256").update(synced).digest("hex"),
+            ifMatch: SHARED_ABSENT,
+          });
+        // The sync's first part passes its count (notes/flow.png is 3 bytes)...
+        expect(yield* part(0)).toEqual({ placed: false });
+        // ...an attachment fits beside what has arrived so far...
+        yield* copyFromMachine(machine, join(worktree, "a.md"), [worktree], "file", {
+          root: here,
+          folder: BROUGHT_FOLDER,
+          quota: { maxBytes: limit, maxFiles: 10 },
+        });
+        // ...so the sync's last part, placed, would take the folder past its limit: it is refused.
+        const last = yield* part(20).pipe(Effect.flip);
+        expect(last.message).toMatch(/The shared folder is full/);
+        expect(existsSync(join(here, "notes", "synced.md"))).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect("puts back a copy a refused question had replaced, so earlier cards open it", () =>
+    Effect.gen(function* () {
+      const { dir, mock, remote } = yield* setup;
+      const shown = yield* withCopiesTakenBack((made) =>
+        placedPath(remote, join(mock, "v1.html"), "file", made),
+      );
+      const before = readFileSync(shown, "utf8");
+      writeFileSync(join(mock, "v1.html"), "<!doctype html><p>changed");
+      const refused = yield* refusal(
+        withCopiesTakenBack((made) =>
+          confineQuestionVisuals(
+            { refs: [join(mock, "v1.html"), join(dir, "there", "outside.png")] },
+            (path, want) => placedPath(remote, path, want, made),
+          ),
+        ),
+      );
+      expect(refused).toMatch(/outside.png is outside/);
+      expect(readFileSync(shown, "utf8")).toBe(before);
+      // Kept, the new one replaces it, and nothing of the old is left beside it.
+      yield* withCopiesTakenBack((made) => placedPath(remote, join(mock, "v1.html"), "file", made));
+      expect(readFileSync(shown, "utf8")).toBe("<!doctype html><p>changed");
+      expect(readdirSync(join(shown, "..", "..")).filter((name) => name.startsWith("."))).toEqual(
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
+  );
+
+  it.effect(
+    "a host's own file read refuses its secret places, and same-named hosts copy apart",
+    () =>
+      Effect.gen(function* () {
+        const { here, mock, worktree, remote } = yield* setup;
+        const proc = yield* Proc;
+        const vault = join(worktree, "vault");
+        mkdirSync(vault);
+        writeFileSync(join(vault, "token.txt"), "synthetic");
+        const read = yield* fileReadsOn(proc, [vault])
+          .file(join(vault, "token.txt"), [worktree], { allowed: false, refusal: "outside" }, 1024)
+          .pipe(Effect.flip);
+        expect(read.message).toMatch(/credentials/);
+        const machine = remote.machine as PlacedMachine;
+        const place = { root: here, folder: BROUGHT_FOLDER };
+        const one = yield* copyFromMachine(
+          { ...machine, id: "host-a" },
+          join(mock, "v1.html"),
+          [mock],
+          "file",
+          place,
+        );
+        const two = yield* copyFromMachine(
+          { ...machine, id: "host-b" },
+          join(mock, "v1.html"),
+          [mock],
+          "file",
+          place,
+        );
+        expect(one).not.toBe(two);
+      }).pipe(Effect.scoped, Effect.provide(gitPlatformTest())),
   );
 });

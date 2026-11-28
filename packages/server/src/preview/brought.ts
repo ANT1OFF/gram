@@ -7,17 +7,17 @@ import {
   SHARED_FOLDER_MAX_BYTES,
   SHARED_RESERVED_PREFIX,
 } from "@gram/contracts";
-import { isInside, realPath } from "@gram/git";
+import { isInside, realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import { readInCheckoutThere } from "../embedding/reply-files.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { HostFiles } from "../host/files.ts";
-import { makeKeyedLock } from "../git/keyed-lock.ts";
+import { withFolderLock } from "../shared/folder-lock.ts";
 import { MockRefused } from "./mocks.ts";
 
 /** The most files a folder brought from another machine may hold: a mock is a few dozen. */
@@ -27,6 +27,8 @@ export const BROUGHT_BYTES_MAX = 25 * 2 ** 20;
 
 /** A thread's machine when it isn't this one: its files, read there for the thread. */
 export interface PlacedMachine {
+  /** Its host's id, which names its copies' folders apart from another machine's of the same name. */
+  readonly id?: string | undefined;
   readonly name: string;
   readonly reads: HostFileReads;
   readonly files: HostFiles;
@@ -58,8 +60,6 @@ export interface BroughtPlace {
 type Want = "file" | "dir";
 
 const refuse = (message: string) => new MockRefused({ message });
-
-const publishing = makeKeyedLock<string>();
 
 class Refusal extends Error {}
 
@@ -158,9 +158,21 @@ export const copyFromMachine = (
     const withFolder = want === "dir" || mockRefKind(remote) !== undefined;
     const source = want === "dir" || !withFolder ? remote : dirname(remote);
     const name = pathName(source);
+    for (const path of [remote, source]) {
+      const inRoot = roots
+        .map((root) => relativeInside(root, path))
+        .find((rel) => rel !== undefined);
+      if (inRoot === undefined)
+        return yield* refuse(`${pathName(path)} is outside this thread's folders`);
+      if (inRoot.split(sep).some((part) => part.startsWith(".")) || isCredentialPath(path)) {
+        return yield* refuse(
+          `${pathName(path)} is hidden or may hold credentials, so Gram keeps no copy of it`,
+        );
+      }
+    }
     const parents = [
       ...(place.folder === "" ? [] : [place.folder]),
-      `${sharedFolderName(machine.name)}-${digest(source)}`,
+      `${sharedFolderName(machine.name)}-${digest(`${machine.id ?? machine.name}\u0000${source}`)}`,
     ];
     const leaf = sharedFolderName(name);
     const tooLarge = `${name} is over the ${BROUGHT_BYTES_MAX / 2 ** 20} MB Gram brings from ${machine.name}`;
@@ -207,49 +219,58 @@ export const copyFromMachine = (
     }
     const dest = join(place.root, ...parents, leaf);
     const publish = Effect.tryPromise({
-      try: async () => {
-        if (place.quota !== undefined) {
-          const used = await usageExcept(place.root, dest);
-          if (
-            used.bytes + total > place.quota.maxBytes ||
-            used.files + read.length > place.quota.maxFiles
-          ) {
-            throw new Refusal(
-              `The shared folder has no room for ${name} from ${machine.name}: clear old attachments/ there first`,
+      try: () =>
+        withFolderLock(place.root, async () => {
+          if (place.quota !== undefined) {
+            const used = await usageExcept(place.root, dest);
+            if (
+              used.bytes + total > place.quota.maxBytes ||
+              used.files + read.length > place.quota.maxFiles
+            ) {
+              throw new Refusal(
+                `The shared folder has no room for ${name} from ${machine.name}: clear old attachments/ there first`,
+              );
+            }
+          }
+          const parent = await plainFoldersDown(place.root, parents);
+          const staging = await mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`));
+          try {
+            for (const file of read) {
+              const target =
+                file.path === ""
+                  ? join(staging, leaf)
+                  : join(staging, leaf, ...file.path.split("/"));
+              await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+              await writeFile(target, file.bytes, { flag: "wx", mode: 0o600 });
+            }
+            if (read.length === 0) await mkdir(join(staging, leaf), { mode: 0o700 });
+            const now = await stat(parent.path, { bigint: true });
+            if (
+              !sameFolder(now, parent.identity) ||
+              (await realPath(parent.path)) !== parent.real
+            ) {
+              throw new Refusal(
+                "The folder copies go in changed while it was written, so nothing was kept",
+              );
+            }
+            const before = await lstat(dest).then(
+              () => true,
+              () => false,
             );
-          }
-        }
-        const parent = await plainFoldersDown(place.root, parents);
-        const staging = await mkdtemp(join(parent.path, `${SHARED_RESERVED_PREFIX}copy-`));
-        try {
-          for (const file of read) {
-            const target =
-              file.path === "" ? join(staging, leaf) : join(staging, leaf, ...file.path.split("/"));
-            await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-            await writeFile(target, file.bytes, { flag: "wx", mode: 0o600 });
-          }
-          if (read.length === 0) await mkdir(join(staging, leaf), { mode: 0o700 });
-          const now = await stat(parent.path, { bigint: true });
-          if (!sameFolder(now, parent.identity) || (await realPath(parent.path)) !== parent.real) {
-            throw new Refusal(
-              "The folder copies go in changed while it was written, so nothing was kept",
-            );
-          }
-          const before = await lstat(dest).then(
-            () => true,
-            () => false,
-          );
-          await rm(dest, { recursive: true, force: true });
-          await rename(join(staging, leaf), dest);
-          if (!before) {
+            const previous =
+              before && made !== undefined
+                ? join(parent.path, `${SHARED_RESERVED_PREFIX}old-${randomUUID().slice(0, 8)}`)
+                : undefined;
+            if (previous !== undefined) await rename(dest, previous);
+            else await rm(dest, { recursive: true, force: true });
+            await rename(join(staging, leaf), dest);
             const { dev, ino } = await lstat(dest, { bigint: true });
-            made?.push({ root: place.root, path: dest, identity: { dev, ino } });
+            made?.push({ root: place.root, path: dest, identity: { dev, ino }, previous });
+          } finally {
+            await rm(staging, { recursive: true, force: true }).catch(() => undefined);
           }
-        } finally {
-          await rm(staging, { recursive: true, force: true }).catch(() => undefined);
-        }
-        return withFolder && want !== "dir" ? join(dest, pathName(remote)) : dest;
-      },
+          return withFolder && want !== "dir" ? join(dest, pathName(remote)) : dest;
+        }),
       catch: (error) =>
         refuse(
           error instanceof Refusal
@@ -257,7 +278,7 @@ export const copyFromMachine = (
             : `Couldn't keep a copy of ${name} from ${machine.name}`,
         ),
     });
-    return yield* publishing.withLock(place.root, publish);
+    return yield* publish;
   });
 
 /** A new copy `copyFromMachine` made: where, and which file or folder it was, so only it is taken back. */
@@ -265,24 +286,44 @@ export interface MadeCopy {
   readonly root: string;
   readonly path: string;
   readonly identity: { readonly dev: bigint; readonly ino: bigint };
+  /** Where the copy it replaced was put aside, until the request it was made for is kept or not. */
+  readonly previous?: string | undefined;
 }
 
 /**
- * Removes each of `made` that is still the very file or folder its copy made, holding its place's lock:
- * one another request has since put there in its place is left alone. Never fails.
+ * Undoes each of `made`, last first, holding its place's lock: a copy still the very file or
+ * folder it made is removed and the one it replaced, if any, put back, so a card made before opens
+ * what it did. A copy another request has since put in its place is left alone. Never fails.
  */
 export const takeBackCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
   Effect.forEach(
+    made.toReversed(),
+    (copy) =>
+      Effect.promise(() =>
+        withFolderLock(copy.root, async () => {
+          const now = await lstat(copy.path, { bigint: true }).catch(() => undefined);
+          const ours = now !== undefined && sameFolder(now, copy.identity);
+          if (ours) await rm(copy.path, { recursive: true, force: true });
+          if (copy.previous !== undefined) {
+            if (ours) await rename(copy.previous, copy.path);
+            else await rm(copy.previous, { recursive: true, force: true });
+          }
+        }).catch(() => undefined),
+      ),
+    { discard: true },
+  );
+
+/** Keeps each of `made`, dropping the copies they replaced, which no card opens any more. */
+export const keepCopies = (made: ReadonlyArray<MadeCopy>): Effect.Effect<void> =>
+  Effect.forEach(
     made,
     (copy) =>
-      publishing.withLock(
-        copy.root,
-        Effect.promise(async () => {
-          const now = await lstat(copy.path, { bigint: true }).catch(() => undefined);
-          if (now !== undefined && sameFolder(now, copy.identity)) {
-            await rm(copy.path, { recursive: true, force: true }).catch(() => undefined);
-          }
-        }),
-      ),
+      copy.previous === undefined
+        ? Effect.void
+        : Effect.promise(() =>
+            withFolderLock(copy.root, () =>
+              rm(copy.previous!, { recursive: true, force: true }),
+            ).catch(() => undefined),
+          ),
     { discard: true },
   );

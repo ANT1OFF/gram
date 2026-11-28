@@ -213,7 +213,7 @@ export const fsHandlers = Effect.gen(function* () {
               }),
             )
           : Effect.succeed(host.reads);
-      return { name, files: host.files, reads };
+      return { id: hostOf(checkout), name, files: host.files, reads };
     });
   const outsideOn = (
     threadId: ThreadId,
@@ -416,7 +416,7 @@ export const fsHandlers = Effect.gen(function* () {
             mkdir(remotePreviews, { recursive: true, mode: 0o700 }).catch(() => undefined),
           );
           const local = yield* copyFromMachine(
-            { name: machine.name, reads, files: machine.files },
+            { id: machine.id, name: machine.name, reads, files: machine.files },
             remote,
             roots,
             "file",

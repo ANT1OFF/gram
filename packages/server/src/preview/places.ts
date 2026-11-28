@@ -27,6 +27,7 @@ import {
   type MadeCopy,
   type PlacedMachine,
   SHARED_QUOTA,
+  keepCopies,
   takeBackCopies,
 } from "./brought.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
@@ -173,7 +174,7 @@ export const threadPlacesHere: Effect.Effect<(thread: Thread) => Effect.Effect<T
           Effect.map((host): PlacedMachine | string =>
             host.reads === undefined
               ? `gram-host on ${name} is older than this Gram, so its files can't be read from here. Update it (Settings → Machines, or rerun its install command there).`
-              : { name, reads: host.reads, files: host.files },
+              : { id: hostOf(checkout), name, reads: host.reads, files: host.files },
           ),
           Effect.orElseSucceed(
             () => `This thread's files are on ${name}, which can't be reached now`,
@@ -258,5 +259,8 @@ export const withCopiesTakenBack = <A, E>(
 ): Effect.Effect<A, E> =>
   Effect.suspend(() => {
     const made: Array<MadeCopy> = [];
-    return place(made).pipe(Effect.tapError(() => takeBackCopies(made)));
+    return place(made).pipe(
+      Effect.tap(() => keepCopies(made)),
+      Effect.tapError(() => takeBackCopies(made)),
+    );
   });

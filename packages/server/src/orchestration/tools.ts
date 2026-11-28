@@ -1020,7 +1020,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         description:
           "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and asking a closed one again reopens it." +
           VISUALS_HELP +
-          " A question picking a mock's direction always carries it this way, never as a bare path in `context`; `mock: \"\"` takes it away.",
+          ' A question picking a mock\'s direction always carries it this way, never as a bare path in `context`; `mock: ""` takes it away.',
       },
       audience: ["orchestrator"],
       input: Schema.Struct({

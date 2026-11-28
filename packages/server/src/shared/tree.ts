@@ -18,6 +18,7 @@ import { lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, utimes } from "
 import { dirname, join, resolve } from "node:path";
 import { isStrictlyInside } from "@gram/git";
 import { bytesOf } from "./bytes.ts";
+import { withFolderLock } from "./folder-lock.ts";
 
 const INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
 const MAX_DEPTH = 32;
@@ -240,6 +241,11 @@ export const sharedTree = (
     if (dirname(absolute) !== at) throw invalid(`${path} isn't inside the shared folder`);
   };
 
+  const full = (path: string) =>
+    invalid(
+      `The shared folder is full (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
+    );
+
   const write = (request: SharedWrite) =>
     attempt(`Couldn't write ${request.path}`, async () => {
       const { path, offset, size, sha256, ifMatch, mtimeMs } = request;
@@ -251,10 +257,7 @@ export const sharedTree = (
         throw invalid(`A part of ${path} that doesn't fit it`);
       if (offset === 0) {
         const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
-        if ((await bytesUnder(base)) - replaced + size > maxBytes)
-          throw invalid(
-            `The shared folder is full (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
-          );
+        if ((await bytesUnder(base)) - replaced + size > maxBytes) throw full(path);
       }
       await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
       const incoming = incomingOf(path, sha256);
@@ -280,14 +283,18 @@ export const sharedTree = (
       }
       try {
         if ((await hashFile(incoming)) !== sha256) throw invalid(`${path} didn't arrive whole`);
-        if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
-        await makeParents(absolute, path);
-        const seconds = mtimeMs / 1000;
-        await utimes(incoming, seconds, seconds);
-        await rename(incoming, absolute);
-        const info = await lstat(absolute);
-        known.set(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
-        return { placed: true };
+        return await withFolderLock(base, async () => {
+          if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
+          const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
+          if ((await bytesUnder(base)) - replaced > maxBytes) throw full(path);
+          await makeParents(absolute, path);
+          const seconds = mtimeMs / 1000;
+          await utimes(incoming, seconds, seconds);
+          await rename(incoming, absolute);
+          const info = await lstat(absolute);
+          known.set(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
+          return { placed: true };
+        });
       } finally {
         await rm(incoming, { force: true });
       }
