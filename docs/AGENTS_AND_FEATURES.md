@@ -1064,8 +1064,9 @@ the alternative under the merge policy.
 
 `merge_when_ready` runs the check when a passing check is all a merge lacks; `local_check` starts
 it early for a worker's own bound PR. Either runs the head's code on this machine only for the
-thread's own PR (open, not from a fork, opened by the account `gh` runs as; a bot's PR gets CI alone)
-or for the exact head the user approved merging; any other head waits for CI. Gram fetches the pinned head and base into its own bare
+thread's own PR (open, not from a fork, opened by the account `gh` runs as, with that exact head
+checked out in a worktree the thread holds here; a bot's PR gets CI alone) or for the exact head the
+user approved merging; any other head waits for CI. Gram fetches the pinned head and base into its own bare
 repository (hashing objects again and ignoring agent-writable config, attributes, hooks,
 replace refs and grafts), merges them and creates a fresh checkout with an unpredictable name.
 A stored pass is specific to the project, command, setup, timeout, exact head and base, and

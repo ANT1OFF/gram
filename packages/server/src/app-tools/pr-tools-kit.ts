@@ -94,13 +94,17 @@ const FakeGh = Layer.succeed(Proc, {
       ghCalls.push([bin, ...args]);
       ghDirs.push(cwd);
       const answer = gh.answer(args);
-      if (answer === ok && args[0] === "api" && args[1] === "user")
-        return {
-          status: 0,
-          stdout: "gram-test\n",
-          stderr: "",
-          truncated: false,
+      if (answer === ok && args[0] === "api" && args[1] === "graphql") {
+        const owner = args.find((arg) => arg.startsWith("owner="))?.slice(6);
+        const name = args.find((arg) => arg.startsWith("name="))?.slice(5);
+        const pullRequest = {
+          isCrossRepository: false,
+          headRepository: { nameWithOwner: `${owner}/${name}` },
+          author: { __typename: "User", login: "gram-test" },
         };
+        const data = { viewer: { login: "gram-test" }, repository: { pullRequest } };
+        return { status: 0, stdout: JSON.stringify({ data }), stderr: "", truncated: false };
+      }
       if (
         answer === ok &&
         args[0] === "pr" &&
@@ -120,7 +124,6 @@ const FakeGh = Layer.succeed(Proc, {
             state: shown?.state ?? "OPEN",
             headRefOid: shown?.headRefOid ?? "h1",
             baseRefName: shown?.baseRef ?? "main",
-            author: { login: "gram-test", is_bot: false },
           }),
           stderr: "",
           truncated: false,

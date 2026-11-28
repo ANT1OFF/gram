@@ -1,4 +1,4 @@
-import { ProcSpawnError, Proc } from "@gram/git";
+import { PR_PROVENANCE_QUERY, ProcSpawnError, Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,11 @@ export const TEST_GH_LOGIN = "gram-test";
 export const fakeGh = (world: World) => {
   const fakeRun = (bin: string, args: ReadonlyArray<string>, cwd: string, token?: string) => {
     if (bin === "git") {
-      if (args[0] === "symbolic-ref" || (args[0] === "worktree" && args[1] === "list")) {
+      if (
+        args[0] === "symbolic-ref" ||
+        args[0] === "rev-parse" ||
+        (args[0] === "worktree" && args[1] === "list")
+      ) {
         const out = spawnSync(bin, args, { cwd, encoding: "utf8", timeout: 2_000 });
         return {
           status: out.status ?? 1,
@@ -38,11 +42,31 @@ export const fakeGh = (world: World) => {
         truncated: false,
       };
     }
-    if (args[0] === "api" && args[1] === "user") {
-      const login = world.ghLogin === undefined ? TEST_GH_LOGIN : world.ghLogin;
-      return login === null
-        ? { status: 1, stdout: "", stderr: "not signed in", truncated: false }
-        : { status: 0, stdout: `${login}\n`, stderr: "", truncated: false };
+    if (
+      args[0] === "api" &&
+      args[1] === "graphql" &&
+      args.includes(`query=${PR_PROVENANCE_QUERY}`)
+    ) {
+      const value = (key: string) =>
+        args.find((arg) => arg.startsWith(`${key}=`))?.slice(key.length + 1);
+      const head = world.prHeads.get(Number(value("number")));
+      if (head === undefined)
+        return { status: 1, stdout: "", stderr: "Could not resolve", truncated: false };
+      const viewer = world.ghLogin === undefined ? TEST_GH_LOGIN : world.ghLogin;
+      const author = head.author ?? { login: viewer ?? TEST_GH_LOGIN };
+      const data = {
+        viewer: viewer === null ? null : { login: viewer },
+        repository: {
+          pullRequest: {
+            isCrossRepository: head.fork === true,
+            headRepository: {
+              nameWithOwner: `${head.fork === true ? "fork-owner" : value("owner")}/${value("name")}`,
+            },
+            author: { __typename: author.type ?? "User", login: author.login },
+          },
+        },
+      };
+      return { status: 0, stdout: JSON.stringify({ data }), stderr: "", truncated: false };
     }
     if (args[0] === "pr" && args[1] === "view" && !args.includes("--jq")) {
       const head = world.prHeads.get(Number(args[2]));
@@ -59,10 +83,6 @@ export const fakeGh = (world: World) => {
         state: head.state ?? "OPEN",
         headRefOid: head.headRefOid ?? "h1",
         baseRefName: head.baseRef ?? "main",
-        author: head.author ?? {
-          login: world.ghLogin ?? TEST_GH_LOGIN,
-          is_bot: false,
-        },
       };
       return {
         status: 0,

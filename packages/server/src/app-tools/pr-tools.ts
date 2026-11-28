@@ -4,6 +4,7 @@ import {
   currentBaseOf,
   isLocalHost,
   MERGE_AFTER_MAX,
+  mergeAfterDependencies,
   mergeFreezeText,
   type MergeIntent,
   mergeReviewPolicyOf,
@@ -62,6 +63,7 @@ import {
   ownershipRefusal,
   workerOwnsPr as ownsPr,
   workerPrOwnership,
+  workerPrBlocker,
   workerPrIdentity,
 } from "../git/worker-pr.ts";
 import { MachineBranchPr } from "../git/machine-branch-pr.ts";
@@ -468,7 +470,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "set_auto_merge",
         class: "outward",
         description:
-          "Merge a thread's pull request once GitHub allows it, or with enabled: false turn its auto-merge off: this thread's, or threadId's; its bound PR, else its branch's, unless number names another in the same repo. Solo development must use merge_when_ready for its CI and hold gates. A PR that can merge now (CLEAN) merges at once, pinned to the head its badge showed; otherwise GitHub auto-merge is armed. The result's `merged` or `autoMerge` says which. branch protection still applies. The user approves every call, except a worker on its own PR, or an orchestrator on its worker's, at `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened. Unverified ownership at full refuses with repair steps, never a card.",
+          "Merge a thread's pull request once GitHub allows it, or with enabled: false turn its auto-merge off: this thread's, or threadId's; its bound PR, else its branch's, unless number names another in the same repo. Solo development uses merge_when_ready instead. A CLEAN PR merges at once, pinned to the head its badge showed; otherwise GitHub auto-merge is armed (`merged` or `autoMerge` says which). Refused while merge_when_ready is armed on the PR or a dependency it must merge after is open. Branch protection applies. The user approves every call, except a worker on its own PR, or an orchestrator on its worker's, at `full`: open, non-fork, in a workspace project, opened by gh's account or a bot. Unverified ownership at full refuses with repair steps, never a card.",
       },
       input: Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
@@ -554,6 +556,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (enabled) {
             yield* refuseWhileFrozen(tool, thread, repo, seen?.baseRef, target);
             yield* requireGitHubAutoPolicy(thread, repo);
+            yield* refusePastMergeGates(tool, thread, { repo, number: target });
           }
           return {
             thread,
@@ -601,6 +604,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             if (enabled) {
               yield* refuseOverHold(tool, caller, latest);
               yield* requireGitHubAutoPolicy(latest, repo);
+              yield* refusePastMergeGates(tool, latest, { repo, number });
               if ((yield* freezes.active(repo, undefined)) !== undefined) {
                 const fresh = yield* view("baseRefName");
                 yield* refuseWhileFrozen(tool, latest, repo, fresh || undefined, number);
@@ -704,6 +708,52 @@ export const PrAppToolsLive = Layer.effectDiscard(
         return yield* orchestration.workerMergesOwn(caller);
       }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
+    const refusePastMergeGates = (
+      tool: string,
+      thread: Thread,
+      pr: { readonly repo: string; readonly number: number },
+    ) =>
+      Effect.gen(function* () {
+        const binders = (yield* store.listThreads).filter(
+          (each) => each.boundPr !== undefined && samePr(each.boundPr, pr),
+        );
+        const armed = binders.find((each) => each.boundPr?.mergeWhenReady !== undefined);
+        if (armed !== undefined)
+          return yield* new AppToolError({
+            tool,
+            message: `merge_when_ready is armed on ${prName(pr)}${armed.id === thread.id ? "" : ` by “${armed.title}”`}, and set_auto_merge would merge it past that intent's holds, \`after\` and checks. Let merge_when_ready merge it, or drop its intent with enabled: false first.`,
+          });
+        const cwd = yield* ghFolderOf(thread.checkout);
+        const waiting = yield* Effect.filter(
+          binders.flatMap((each) => mergeAfterDependencies(each.boundPr!)),
+          (dependency) =>
+            gh(
+              cwd,
+              [
+                "pr",
+                "view",
+                String(dependency.number),
+                "--repo",
+                dependency.repo,
+                "--json",
+                "state",
+                "--jq",
+                ".state",
+              ],
+              { env: ghThreadEnv(thread.id) },
+            ).pipe(
+              Effect.provideService(Proc, proc),
+              Effect.map((out) => out.status !== 0 || out.stdout.trim() !== "MERGED"),
+              Effect.orElseSucceed(() => true),
+            ),
+        );
+        if (waiting.length > 0)
+          return yield* new AppToolError({
+            tool,
+            message: `${prName(pr)} depends on ${waiting.map(prName).join(", ")} merging first (depends_on), and set_auto_merge would merge it before them. Let merge_when_ready merge it once they have.`,
+          });
+      });
+
     const endedState = (thread: Thread, pr: { readonly repo: string; readonly number: number }) =>
       Effect.gen(function* () {
         const badges = [
@@ -750,6 +800,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
       pr: { readonly repo: string; readonly number: number },
       tool: string,
       merge: boolean,
+      localCheck = false,
     ) =>
       Effect.gen(function* () {
         if (merge) {
@@ -760,6 +811,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         return yield* ownershipRefusal(thread, pr.repo, pr.number, {
           audience: caller === thread.id ? "worker" : "orchestrator",
           tool,
+          localCheck,
         }).pipe(Effect.provideService(ThreadStore, store), Effect.provideService(Proc, proc));
       }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
@@ -1304,7 +1356,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: LOCAL_CHECK,
         class: "outward",
         description:
-          "Under the solo merge review policy, have Gram run its own full check of your bound PR now: GitHub's head merged onto its base's current tip, in a clean worktree on this machine. It runs the PR's code outside your sandbox, so the user approves the call, except on your own PR, its head checked out in your worktree here, at autonomy `full`. A pass recorded for that exact head, base and check is reused, and merge_when_ready accepts it in place of CI; a failure is run again unless `rerun: false`, which only reports it. You are told how it ends. A push, a moved base or a changed command, setup or timeout needs a new check. With no configured command, or on a provisioned machine, the local gate is OFF; CI and GitHub rules apply. Self-reported checks never count. Unverified ownership at full refuses with repair steps, never a card.",
+          "Under the solo merge review policy, have Gram run its own full check of your bound PR now: GitHub's head merged onto its base's current tip, in a clean worktree on this machine. It runs the PR's code outside your sandbox, so the user approves the call, except on your own PR with its head checked out in your worktree, at `full`. A pass recorded for that exact head, base and check is reused, and merge_when_ready accepts it in place of CI; a failure is run again unless `rerun: false`, which only reports it. You are told how it ends. A push, a moved base or a changed command, setup or timeout needs a new check. With no configured command, or on a provisioned machine, the local gate is OFF; CI and GitHub rules apply. Self-reported checks never count. Unverified ownership at full refuses with repair steps, never a card.",
       },
       input: Schema.Struct({
         rerun: Schema.optionalKey(Schema.Boolean),
@@ -1317,14 +1369,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
           const thread = yield* store.getThread(caller);
           const bound = thread.boundPr;
           if (bound === undefined || !(yield* mergeDelegated(caller, thread))) return false;
-          return yield* workerOwnsPr(thread, bound.repo, bound.number);
+          const blocker = yield* workerPrBlocker(thread, bound.repo, bound.number).pipe(
+            Effect.provideService(ThreadStore, store),
+            Effect.provideService(Proc, proc),
+          );
+          return blocker === undefined;
         }).pipe(Effect.catchCause(() => Effect.succeed(false))),
       refuseInsteadOfAsking: (caller) =>
         Effect.gen(function* () {
           const thread = yield* store.getThread(caller);
           const bound = thread.boundPr;
           if (bound === undefined) return undefined;
-          return yield* refusalForAgent(caller, thread, bound, LOCAL_CHECK, false);
+          return yield* refusalForAgent(caller, thread, bound, LOCAL_CHECK, false, true);
         }).pipe(Effect.orElseSucceed(() => undefined)),
       describe: (caller, { cancel }) =>
         store.getThread(caller).pipe(

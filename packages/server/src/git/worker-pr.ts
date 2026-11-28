@@ -1,5 +1,5 @@
 import { type Checkout, hostOf, isLocalHost, LOCAL_HOST_ID, type Thread } from "@gram/contracts";
-import { ghViewerLogin, prHead, samePath } from "@gram/git";
+import { git, prHead, prProvenance, type Proc, samePath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { cloneUrlOf } from "../host/repos.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -18,6 +18,7 @@ export const OWNERSHIP_BLOCKERS = {
   stateUnknown: "its open state could not be verified",
   fork: "its head is from another repository",
   authorUnknown: "its author could not be verified",
+  headNotHere: "its head is not checked out in a worktree the worker holds here",
   headUnknown: "its head could not be verified",
   headMoved: "its head moved since the reviewed head was checked",
   unverified: "its ownership could not be verified",
@@ -67,8 +68,15 @@ const EXPLANATIONS: Record<string, OwnershipExplanation> = {
     unblocks: true,
   },
   [OWNERSHIP_BLOCKERS.authorUnknown]: {
-    reason: "Gram couldn't read who opened it, or which GitHub account gh runs as",
+    reason:
+      "Gram couldn't confirm that a GitHub user or bot opened it, or read which GitHub account gh runs as",
     fix: "Check that GitHub is reachable and gh is signed in, then retry; ask your orchestrator if it persists.",
+  },
+  [OWNERSHIP_BLOCKERS.headNotHere]: {
+    reason: "its head commit isn't checked out in a worktree Gram gave the worker on this machine",
+    fix: "CI on the head can satisfy the merge; to run Gram's own check, check that head out in the worktree Gram gave you and call again.",
+    orchestratorFix:
+      "CI on the head can satisfy the merge; to run Gram's own check, have the worker check that head out in the worktree Gram gave it.",
   },
   [OWNERSHIP_BLOCKERS.headUnknown]: {
     reason: "GitHub didn't say which commit its head is",
@@ -293,6 +301,23 @@ const boundByAnotherThreadOrUnreadable = (thread: Thread, repo: string, number: 
 
 type OpenedBy = "own-or-bot" | "own" | "anyone";
 
+const headCheckedOutHere = (
+  thread: Thread,
+  head: string | undefined,
+): Effect.Effect<boolean, never, Proc> =>
+  head === undefined
+    ? Effect.succeed(false)
+    : Effect.forEach(
+        heldWorktrees(thread).filter((checkout) => isLocalHost(checkout)),
+        (checkout) =>
+          git(checkout.path, ["rev-parse", "--verify", "--quiet", "HEAD"], {
+            timeoutMs: 2_000,
+          }).pipe(
+            Effect.map((out) => out.status === 0 && out.stdout.trim() === head),
+            Effect.orElseSucceed(() => false),
+          ),
+      ).pipe(Effect.map((here) => here.some(Boolean)));
+
 const checkWorkerPr = (
   thread: Thread,
   repo: string,
@@ -320,13 +345,13 @@ const checkWorkerPr = (
         : `it is ${head.state.toLowerCase()}`;
     if (head.fork) return OWNERSHIP_BLOCKERS.fork;
     if (authors !== "anyone") {
-      if (head.author === undefined) return OWNERSHIP_BLOCKERS.authorUnknown;
-      if (!(authors === "own-or-bot" && head.author.bot)) {
-        const own = yield* ghViewerLogin(cwd);
-        if (own === undefined) return OWNERSHIP_BLOCKERS.authorUnknown;
-        if (own.toLowerCase() !== head.author.login.toLowerCase())
-          return openedBy(head.author.login);
-      }
+      const provenance = yield* prProvenance(cwd, repo, number);
+      if (provenance === undefined) return OWNERSHIP_BLOCKERS.authorUnknown;
+      if (!provenance.sameRepo) return OWNERSHIP_BLOCKERS.fork;
+      const { login, kind } = provenance.author;
+      if (kind === "other") return OWNERSHIP_BLOCKERS.authorUnknown;
+      const ownLogin = kind === "User" && login.toLowerCase() === provenance.viewer.toLowerCase();
+      if (!ownLogin && !(authors === "own-or-bot" && kind === "Bot")) return openedBy(login);
     }
     if (reviewedHead !== undefined && head.headRefOid !== reviewedHead)
       return head.headRefOid === undefined
@@ -338,6 +363,8 @@ const checkWorkerPr = (
       return OWNERSHIP_BLOCKERS.otherRepo;
     if (yield* boundByAnotherThreadOrUnreadable(thread, repo, number))
       return OWNERSHIP_BLOCKERS.otherThread;
+    if (authors === "own" && !(yield* headCheckedOutHere(thread, head.headRefOid)))
+      return OWNERSHIP_BLOCKERS.headNotHere;
     return { path: cwd, branch: head.headRefName };
   }).pipe(Effect.catchCause(() => Effect.succeed(OWNERSHIP_BLOCKERS.unverified)));
 
@@ -377,8 +404,9 @@ export const ownedPrNoLongerStands = (
   ).pipe(Effect.catchCause(() => Effect.succeed(true)));
 
 /**
- * Why Gram won't run its own check of this PR's head: anything but the workspace's own account's
- * PR (a bot's head gets CI alone), with optional pinning to a previously reviewed head.
+ * Why Gram won't run its own check of this PR's head on this machine, outside the agent's sandbox:
+ * anything but the workspace's own account's PR with that exact head checked out in a worktree
+ * the worker holds here. Every other head, a bot's included, gets CI alone.
  */
 export const workerPrBlocker = (
   thread: Thread,
@@ -412,10 +440,18 @@ export const ownershipRefusal = (
     readonly audience: "worker" | "orchestrator";
     /** The tool to call again. */
     readonly tool: string;
+    /** Judge it as Gram's own local check does (`workerPrBlocker`), not as a merge. */
+    readonly localCheck?: boolean;
   },
 ) =>
   Effect.gen(function* () {
-    const ownership = yield* workerPrOwnership(thread, repo, number);
+    const ownership = yield* checkWorkerPr(
+      thread,
+      repo,
+      number,
+      undefined,
+      options.localCheck === true ? "own" : "own-or-bot",
+    );
     if (typeof ownership !== "string") return undefined;
     const state =
       ownership === "it is merged" ? "merged" : ownership === "it is closed" ? "closed" : undefined;

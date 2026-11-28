@@ -120,8 +120,8 @@ export interface World {
     {
       readonly headRefName: string;
       readonly fork?: boolean;
-      /** Who opened it: the workspace's own login (`ghLogin`) when unset. */
-      readonly author?: { readonly login: string; readonly is_bot?: boolean };
+      /** Who opened it, a `User` unless `type` says: the workspace's own login when unset. */
+      readonly author?: { readonly login: string; readonly type?: "User" | "Bot" | "Mannequin" };
       readonly state?: string;
       readonly headRefOid?: string;
       readonly baseRef?: string;

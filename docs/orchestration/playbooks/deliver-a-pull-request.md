@@ -85,7 +85,8 @@ CI its base declares in `.gram/merge-ci.json`, passing on its head.
 - To help with a review the user was asked for, read the diff and offer a `spawn_task` chip ("Pre-review
   #123"), or hand the user a draft with `send_file`. Never approve, request changes or comment as the
   user.
-- `set_auto_merge` is for a pull request outside solo development. If it stays open once clean, call it
+- `set_auto_merge` is for a pull request outside solo development. It refuses while `merge_when_ready`
+  is armed on it or a dependency it must merge after is open. If it stays open once clean, call it
   again; branch protection still applies.
 
 ## 7. When it stops
@@ -96,7 +97,8 @@ fix what is yours:
 - **Unverified ownership** at `full` refuses to you with the reason, never a card for the user. Full
   auto merges an open, non-fork PR in a workspace project that gh's account or a bot opened and no
   other thread binds, from any branch. Another person's PR, a fork or another thread's isn't yours:
-  leave it, or ask your orchestrator.
+  leave it, or ask your orchestrator. Gram's own local check also needs that head checked out in
+  your worktree; otherwise CI decides.
 - **Conflicts with its base**: merge or rebase the base yourself, rerun your checks, push, and say in the
   pull request what you kept from each side. If the other side is a live worker's, ask it with
   `send_message` rather than guess.

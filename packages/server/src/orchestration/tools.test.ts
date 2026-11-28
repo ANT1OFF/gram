@@ -9,6 +9,7 @@ import {
   type GramUIMessage,
   type ThreadId,
 } from "@gram/contracts";
+import { PR_PROVENANCE_QUERY } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -2206,10 +2207,10 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             "--repo",
             "acme/app",
             "--json",
-            "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner,author",
+            "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
           ];
-          const login = ["gh", "api", "user", "--jq", ".login"];
-          expect(world.ghCalls.slice(0, 4)).toEqual([headView, login, headView, login]);
+          const read = world.ghCalls.slice(0, 4).map((c) => (c[2] === "graphql" ? c[4] : c));
+          expect(read).toEqual([headView, `query=${PR_PROVENANCE_QUERY}`, headView, read[1]]);
           expect(world.ghCalls[4]).toEqual([
             "gh",
             "pr",

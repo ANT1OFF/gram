@@ -40,24 +40,7 @@ export interface PrHead {
   readonly baseRef?: string;
   /** `owner/name` of the repository the head branch lives in, when GitHub names it. */
   readonly headRepo?: string;
-  /** Who opened it, when GitHub names them; `bot` for an app or bot account. */
-  readonly author?: { readonly login: string; readonly bot: boolean };
 }
-
-const BOT_LOGIN = /^app\/|\[bot\]$/;
-
-/**
- * The GitHub login `gh` runs as in `cwd` (`gh api user`), the identity Gram's own PRs are opened
- * with; `undefined` when it can't be read.
- */
-export const ghViewerLogin = (cwd: string): Effect.Effect<string | undefined, never, Proc> =>
-  gh(cwd, ["api", "user", "--jq", ".login"], { timeoutMs: 15_000 }).pipe(
-    Effect.map((out) => {
-      const login = out.status === 0 ? out.stdout.trim() : "";
-      return /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(login) ? login : undefined;
-    }),
-    Effect.orElseSucceed(() => undefined),
-  );
 
 /**
  * The local branch a PR checks out to: a same-repo PR keeps its head's name; a fork's head becomes
@@ -95,7 +78,7 @@ export const prHead = (
         String(number),
         ...(repo === undefined ? [] : ["--repo", repo]),
         "--json",
-        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner,author",
+        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
       ],
       { timeoutMs: 15_000 },
     ).pipe(Effect.mapError((e) => fail(e.message)));
@@ -116,17 +99,6 @@ export const prHead = (
     };
     const headOwner = nested("headRepositoryOwner", "login");
     const headName = nested("headRepository", "name");
-    const authorLogin = nested("author", "login");
-    const rawAuthor = view["author"];
-    const author =
-      authorLogin === undefined
-        ? undefined
-        : {
-            login: authorLogin,
-            bot:
-              (Predicate.isObject(rawAuthor) && rawAuthor["is_bot"] === true) ||
-              BOT_LOGIN.test(authorLogin),
-          };
     if (nwo === undefined || text("headRefName") === "") {
       return yield* fail(`gh didn't describe pull request #${number}`);
     }
@@ -143,7 +115,6 @@ export const prHead = (
       ...(headOwner === undefined || headName === undefined
         ? {}
         : { headRepo: `${headOwner}/${headName}` }),
-      ...(author === undefined ? {} : { author }),
     };
   });
 

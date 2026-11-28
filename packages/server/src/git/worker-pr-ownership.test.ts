@@ -14,7 +14,7 @@ import {
 import { fakeGh, TEST_GH_LOGIN } from "../orchestration/test-gh.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { hasGit } from "./test-repo.ts";
+import { hasGit, run } from "./test-repo.ts";
 import {
   openedBy,
   OWNERSHIP_BLOCKERS,
@@ -24,10 +24,19 @@ import {
   workerPrOwnership,
 } from "./worker-pr.ts";
 
-/** A worker in a workspace on acme/app, with what `gh pr view` says of PR 12 set by `head`. */
-const ownershipOf = (head: World["prHeads"] extends Map<number, infer H> ? H : never) =>
+type Head = World["prHeads"] extends Map<number, infer H> ? H : never;
+
+/**
+ * A worker in a workspace on acme/app, with what GitHub says of PR 12 set by `head`; `checkedOut`
+ * makes its head the commit the worker's worktree has checked out, `ghLogin` who gh runs as.
+ */
+const ownershipOf = (
+  head: Head,
+  options: { readonly checkedOut?: boolean; readonly ghLogin?: string | null } = {},
+) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
+    world.ghLogin = options.ghLogin;
     return yield* withServer(
       world,
       Effect.gen(function* () {
@@ -35,8 +44,9 @@ const ownershipOf = (head: World["prHeads"] extends Map<number, infer H> ? H : n
         const { session } = yield* openOrchestrator(world);
         const worker = yield* spawn(session, { feature: "own" });
         yield* completeTurn(worker.session);
-        world.prHeads.set(12, head);
         const thread = yield* store.getThread(worker.thread.id);
+        const here = run(thread.checkout.path, "rev-parse", "HEAD").trim();
+        world.prHeads.set(12, { ...head, ...(options.checkedOut ? { headRefOid: here } : {}) });
         return {
           owned: yield* workerPrOwnership(thread, "acme/app", 12),
           localCheck: yield* workerPrBlocker(thread, "acme/app", 12),
@@ -47,33 +57,44 @@ const ownershipOf = (head: World["prHeads"] extends Map<number, infer H> ? H : n
   }).pipe(Effect.scoped);
 
 describe.skipIf(!hasGit)("which pull requests full auto takes as the workspace's own", () => {
-  it.effect("a PR from a branch no worktree of the worker holds, opened by its own login", () =>
+  it.effect("merges its own login's PR from any branch; checks locally only a head held here", () =>
     Effect.gen(function* () {
-      const found = yield* ownershipOf({
-        headRefName: "feat/follow-up-pushed-elsewhere",
-      });
-      expect(found.owned).toMatchObject({
-        branch: "feat/follow-up-pushed-elsewhere",
-      });
-      expect(found.localCheck).toBeUndefined();
+      const elsewhere = yield* ownershipOf({ headRefName: "feat/follow-up-pushed-elsewhere" });
+      expect(elsewhere.owned).toMatchObject({ branch: "feat/follow-up-pushed-elsewhere" });
+      // Its head isn't checked out in a worktree the worker holds: CI alone, no host-side check.
+      expect(elsewhere.localCheck).toBe(OWNERSHIP_BLOCKERS.headNotHere);
+      const held = yield* ownershipOf({ headRefName: "feat/held" }, { checkedOut: true });
+      expect(held.localCheck).toBeUndefined();
     }),
   );
 
-  it.effect("a bot's PR merges at full, but Gram runs no local check of its head", () =>
+  it.effect("merges a bot's PR at full, by GitHub's own type, but never checks it locally", () =>
     Effect.gen(function* () {
       for (const author of [
-        { login: "app/renovate", is_bot: true },
-        { login: "release-please[bot]" },
+        { login: "renovate", type: "Bot" as const },
+        { login: "release-please", type: "Bot" as const },
       ]) {
-        const found = yield* ownershipOf({
-          headRefName: "renovate/deps",
-          author,
-        });
-        expect(found.owned, author.login).toMatchObject({
-          branch: "renovate/deps",
-        });
+        const found = yield* ownershipOf(
+          { headRefName: "renovate/deps", author },
+          { checkedOut: true },
+        );
+        expect(found.owned, author.login).toMatchObject({ branch: "renovate/deps" });
         expect(found.localCheck, author.login).toBe(openedBy(author.login));
       }
+    }),
+  );
+
+  it.effect("never takes a user named like a bot, or a non-user actor, for a bot", () =>
+    Effect.gen(function* () {
+      for (const login of ["x[bot]", "app/renovate"])
+        expect((yield* ownershipOf({ headRefName: "feat/x", author: { login } })).owned).toBe(
+          openedBy(login),
+        );
+      const mannequin = yield* ownershipOf({
+        headRefName: "feat/x",
+        author: { login: "migrated", type: "Mannequin" },
+      });
+      expect(mannequin.owned).toBe(OWNERSHIP_BLOCKERS.authorUnknown);
     }),
   );
 
@@ -81,7 +102,7 @@ describe.skipIf(!hasGit)("which pull requests full auto takes as the workspace's
     Effect.gen(function* () {
       const found = yield* ownershipOf({
         headRefName: "feat/theirs",
-        author: { login: "collaborator", is_bot: false },
+        author: { login: "collaborator" },
       });
       expect(found.owned).toBe(openedBy("collaborator"));
       expect(found.localCheck).toBe(openedBy("collaborator"));
@@ -92,37 +113,20 @@ describe.skipIf(!hasGit)("which pull requests full auto takes as the workspace's
 
   it.effect("refuses a fork, even one its own login opened", () =>
     Effect.gen(function* () {
-      const found = yield* ownershipOf({
-        headRefName: "feat/fork",
-        fork: true,
-      });
+      const found = yield* ownershipOf({ headRefName: "feat/fork", fork: true });
       expect(found.owned).toBe(OWNERSHIP_BLOCKERS.fork);
       expect(found.identity).toBe(false);
     }),
   );
 
-  it.effect("refuses when gh can't say whose PR it is or which account it runs as", () =>
+  it.effect("fails closed when gh can't say which account it runs as, for a bot's PR too", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld;
-      yield* withServer(
-        world,
-        Effect.gen(function* () {
-          const store = yield* ThreadStore;
-          const { session } = yield* openOrchestrator(world);
-          const worker = yield* spawn(session, { feature: "unknown" });
-          yield* completeTurn(worker.session);
-          world.prHeads.set(12, {
-            headRefName: "feat/x",
-            author: { login: TEST_GH_LOGIN },
-          });
-          world.ghLogin = null;
-          const thread = yield* store.getThread(worker.thread.id);
-          expect(yield* workerPrOwnership(thread, "acme/app", 12)).toBe(
-            OWNERSHIP_BLOCKERS.authorUnknown,
-          );
-        }).pipe(Effect.provide(fakeGh(world))),
-      );
-    }).pipe(Effect.scoped),
+      for (const author of [{ login: TEST_GH_LOGIN }, { login: "renovate", type: "Bot" as const }])
+        expect(
+          (yield* ownershipOf({ headRefName: "feat/x", author }, { ghLogin: null })).owned,
+          author.login,
+        ).toBe(OWNERSHIP_BLOCKERS.authorUnknown);
+    }),
   );
 
   it.effect("refuses a PR another thread binds, and one outside the workspace's projects", () =>
