@@ -294,7 +294,8 @@ export const AgentSettings = Schema.Struct({
   /**
    * Runs this machine's host as a service of the user's that outlives the app, so agents keep
    * working after Gram quits and Gram picks them up when it opens again. Off unless turned on;
-   * read through `keepRunningAfterQuitOn`. Takes effect when Gram next starts.
+   * read through `keepRunningAfterQuitOn`. Takes effect when Gram next starts. A new install's
+   * welcome asks once, No unless changed, and stores the answer here; absent is never answered.
    */
   keepRunningAfterQuit: Schema.optionalKey(Schema.Boolean),
   /** A new chat's model: pinned, or following a tier. Absent follows the CLI's own default. */

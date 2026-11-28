@@ -1823,7 +1823,11 @@ shows what the driver chose to keep, never that it passed. A run on a joined mac
 
 ## Agents after Gram quits
 
-Off by default. **Settings → General → Running work → Run agents after quit** runs this machine's
+Off by default. A new install's first run asks once, under **When you quit Gram** on the welcome,
+on a machine that can keep them (macOS and Linux): **Stop them** is picked unless you change it,
+and the answer is stored as `agents.keepRunningAfterQuit` when you leave the welcome, so it is
+never asked again. Installs from before the question keep what they had and aren't asked.
+**Settings → General → Running work → Run agents after quit** runs this machine's
 host as a service of your user that outlives the app, the way a [joined machine's](MACHINES.md#the-background-service)
 `gram-host` already runs. It takes effect when Gram next starts.
 
