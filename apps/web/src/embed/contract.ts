@@ -719,8 +719,18 @@ export interface ShellFreshSession {
    * thread or a worker, which starts fresh only on another model.
    */
   readonly checkpoint?: boolean;
-  /** The agent and model the fresh session opens on, where the person picked one. */
-  readonly model?: { readonly agent: string; readonly model: string };
+  /**
+   * What the fresh session opens on, where the person picked it: the agent and model, and the
+   * gateway profile, reasoning variant and speed they chose with it. An app that can't open on one
+   * of those refuses the call rather than open on another.
+   */
+  readonly model?: {
+    readonly agent: string;
+    readonly model: string;
+    readonly profileId?: string;
+    readonly variant?: string;
+    readonly speed?: string;
+  };
 }
 
 /** What the embedding app adds to Gram's shell. Everything is optional. */

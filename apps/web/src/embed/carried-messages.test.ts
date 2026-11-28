@@ -107,8 +107,12 @@ describe("messages the embedding app carries", () => {
     expect(resumes).toEqual([{ threadId: thread }]);
     expect(freshes).toEqual([
       { threadId: thread, checkpoint: true },
-      { threadId: thread, checkpoint: false, model: { agent: "codex", model: "gpt-5" } },
-      { threadId: thread, model: { agent: "codex", model: "gpt-5" } },
+      {
+        threadId: thread,
+        checkpoint: false,
+        model: { agent: "codex", model: "gpt-5", variant: "high" },
+      },
+      { threadId: thread, model: { agent: "codex", model: "gpt-5", variant: "high" } },
     ]);
     for (const call of [
       server.interrupt,

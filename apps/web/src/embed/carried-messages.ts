@@ -16,6 +16,9 @@ const offered = (
 const offeredModel = (model: ModelRef): NonNullable<ShellFreshSession["model"]> => ({
   agent: model.agent,
   model: model.model,
+  ...(model.profileId === undefined ? {} : { profileId: model.profileId }),
+  ...(model.variant === undefined ? {} : { variant: model.variant }),
+  ...(model.speed === undefined ? {} : { speed: model.speed }),
 });
 
 /**

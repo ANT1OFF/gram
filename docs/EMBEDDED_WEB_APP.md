@@ -272,7 +272,8 @@ The same option may carry a thread's other calls the same way, each optional: `s
 for Stop on its turn, `resume({ threadId })` for resuming a thread a lost machine cut off, and
 `fresh({ threadId, checkpoint, model })` for a fresh session, an orchestrator's (`checkpoint`
 `false` is a hard cut, without saving to memory first) or a plain thread's or a worker's on another
-model (`model` is the agent and model the person picked, and `checkpoint` is absent). Answer `true`
+model (`model` is the agent and model the person picked, with the profile, reasoning variant and
+speed they chose, and `checkpoint` is absent; refuse one your app can't open on as picked). Answer `true`
 once your app has made the call itself, or `undefined` to leave it to Gram's server; a rejection's
 message is shown as Gram's own refusal is. Your app makes them through [a person's message for a
 thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
