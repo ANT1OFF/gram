@@ -361,7 +361,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
             .pipe(Effect.orElseSucceed(() => "cold" as const));
           if (status !== "running" && status !== "starting") continue;
           yield* runtimes
-            .interrupt(worker.id)
+            .interrupt(worker.id, { by: { kind: "user", why: `pausing feature ${feature}` } })
             .pipe(
               Effect.catch((e) =>
                 Effect.logWarning("a paused feature's worker couldn't be stopped").pipe(

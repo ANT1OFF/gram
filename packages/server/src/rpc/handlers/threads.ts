@@ -341,7 +341,8 @@ export const threadHandlers = Effect.gen(function* () {
         ),
       );
     },
-    "thread.interrupt": ({ threadId }) => runtimes.interrupt(threadId, { endLimitWait: true }),
+    "thread.interrupt": ({ threadId }) =>
+      runtimes.interrupt(threadId, { endLimitWait: true, by: { kind: "user" } }),
     "thread.resumeLimitWait": ({ threadId }) => runtimes.resumeLimitWait(threadId),
     "thread.cancelLimitWait": ({ threadId }) => runtimes.cancelLimitWait(threadId),
     "thread.resumeAfterMachineLost": ({ threadId }) =>

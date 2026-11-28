@@ -672,7 +672,22 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             return { threadId: target.thread.id, stopped: false, status: target.status };
           }
           if (orchestration !== undefined) yield* orchestration.noteStop(caller, target.thread.id);
-          yield* runtimes.interrupt(target.thread.id, { endLimitWait: true });
+          const toldByWrapUp =
+            orchestration !== undefined &&
+            (yield* orchestration.isDelegated(caller, target.thread.id));
+          const stopper = yield* store.getThread(caller).pipe(Effect.option);
+          yield* runtimes.interrupt(target.thread.id, {
+            endLimitWait: true,
+            ...(toldByWrapUp || Option.isNone(stopper)
+              ? {}
+              : {
+                  by: {
+                    kind: "thread",
+                    title: stopper.value.title,
+                    ...(stopper.value.role === "orchestrator" ? { orchestrator: true } : {}),
+                  },
+                }),
+          });
           return { threadId: target.thread.id, stopped: true };
         }).pipe(Effect.mapError(toolError("stop_thread"))),
     });

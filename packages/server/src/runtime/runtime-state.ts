@@ -278,6 +278,8 @@ export interface Runtime {
   activeWorktreeHook?: boolean | undefined;
   resumedWorktreeNotice?: QueueItemId | undefined;
   worktreeHookNote?: string | undefined;
+  /** Who stopped the last turn (`stopNote`), told to the agent with the next input it is sent. */
+  stopNote?: string | undefined;
   switchSource?: AgentSession | undefined;
   /**
    * Set while a switch's old session stops, outside the lock: what it did meanwhile (asked a

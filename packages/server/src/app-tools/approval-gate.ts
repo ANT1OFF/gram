@@ -172,11 +172,17 @@ export const makeApprovalGate = (
             ...(thread === undefined ? {} : { permissionMode: thread.mode }),
           };
           const userRejected = resolution.origin === "user" && resolution.reason === "rejected";
+          const answeredButUnrecorded = resolution.reason.endsWith("-cleanup-failed");
+          const withdrawn = resolution.origin === "runtime" && !answeredButUnrecorded;
+          const request =
+            resolution.requestId === undefined ? "" : ` Request ${resolution.requestId}.`;
           return yield* new AppToolError({
             tool: name,
             message: userRejected
               ? `The user declined ${name}.${because}`
-              : `Gram did not execute ${name}: approval ${resolution.origin === "runtime" ? "cancelled by the runtime" : "denied without decision provenance"} (${resolution.reason}).${resolution.requestId === undefined ? "" : ` Request ${resolution.requestId}.`} Check the thread's current state before retrying.${because}`,
+              : withdrawn
+                ? `Gram did not run ${name}: Gram withdrew its approval card before anyone answered it, so nobody denied it (${resolution.reason}).${request} Read any new message, then call it again if it is still needed.${because}`
+                : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread's current state before retrying.${because}`,
             approvalRequired: true,
             approvalResolution: resolution,
           });
