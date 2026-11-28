@@ -174,3 +174,34 @@ describe("a shared tree's writes", () => {
     expect(await text(small.root, kept!.path)).toBe("cccccccc");
   });
 });
+
+describe("a mirror that lost its files", () => {
+  const agreeOn = async (count: number, folder = "frames") => {
+    await put(server.root, "notes.md", "keep me");
+    for (let n = 0; n < count; n += 1) await put(server.root, `${folder}/f-${n}.txt`, `f${n}`);
+    const first = await round({});
+    expect(first.copied).toBe(count + 1);
+    return first;
+  };
+  const serverFiles = async () => (await run(server.list)).entries.length;
+
+  it("is filled again when its folder is missing, and the canonical copy keeps every file", async () => {
+    const first = await agreeOn(30);
+    await rm(host.root, { recursive: true, force: true });
+    const done = await round(first.base);
+    expect(done.deleted).toBe(0);
+    expect(await serverFiles()).toBe(31);
+    expect(await text(host.root, "frames/f-29.txt")).toBe("f29");
+  });
+
+  it("is filled again when its folder is replaced by an empty one between rounds", async () => {
+    const first = await agreeOn(30);
+    await rm(host.root, { recursive: true, force: true });
+    await mkdir(host.root);
+    host = sharedTree(host.root);
+    const done = await round(first.base);
+    expect(done.deleted).toBe(0);
+    expect(await serverFiles()).toBe(31);
+    expect(await text(host.root, "notes.md")).toBe("keep me");
+  });
+});
