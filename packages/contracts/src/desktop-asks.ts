@@ -159,3 +159,12 @@ export const minimalAskBatch = (
   const sent = { v, source, events: kept };
   return JSON.stringify(sent).length <= ASK_BATCH_SENT_MOST_BYTES ? sent : undefined;
 };
+
+/**
+ * Whether an ask id is one a desktop sent (`d-` and a token): such an ask is shown elsewhere and
+ * answered only in Gram on that computer, so an answer sent here for it is refused, saying so.
+ */
+export const isDesktopAskId = (id: string): boolean => OPAQUE_ID.test(id);
+
+/** What an answer to a desktop's ask is told. */
+export const DESKTOP_ASK_REFUSAL = "This item lives on a desktop. Answer it in Gram there.";

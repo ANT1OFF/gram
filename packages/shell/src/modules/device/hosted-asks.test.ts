@@ -192,7 +192,11 @@ describe("a computer's asks, as main sends them", () => {
     const huge = batch(
       Array.from({ length: 200 }, () => ({
         type: "sink.started",
-        data: { openAsks: Array.from({ length: 2000 }, (_, at) => ({ id: `d-${at.toString(16).padStart(32, "0")}` })) },
+        data: {
+          openAsks: Array.from({ length: 2000 }, (_, at) => ({
+            id: `d-${at.toString(16).padStart(32, "0")}`,
+          })),
+        },
       })),
     );
     expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", huge)).ok).toBe(false);

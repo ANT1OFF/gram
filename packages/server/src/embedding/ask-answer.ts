@@ -38,6 +38,7 @@ import {
   parseOrchestratorQuestionAskId,
 } from "./orchestrator-question-asks.ts";
 import { parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
+import { DESKTOP_ASK_REFUSAL, isDesktopAskId } from "@gram/contracts";
 import {
   ANSWER_OVER_HTTP,
   ASK_ANSWER_MAX_BYTES,
@@ -188,6 +189,7 @@ export const answerAsk = (
           ),
         )
         .pipe(Effect.catchCause((cause) => Effect.logError("an answer went unrecorded", cause)));
+    if (isDesktopAskId(requestId)) return refusal(409, "InvalidState", DESKTOP_ASK_REFUSAL);
     const waited = parseWaitAskId(requestId);
     if (waited !== undefined) {
       const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);
