@@ -118,8 +118,12 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           return refusal(404, "there is no such thread");
         const planned = planMessageAttachments(attachmentsDir(config.dataDir), id, key, files);
 
+        const writer = body?.["person"];
         const input: UserInput = {
           text,
+          ...(Predicate.isObject(writer) && typeof writer["name"] === "string"
+            ? { writtenBy: writer["name"].trim() }
+            : {}),
           ...(planned.attachments.length === 0 ? {} : { attachments: planned.attachments }),
           ...(conversation === undefined
             ? {}

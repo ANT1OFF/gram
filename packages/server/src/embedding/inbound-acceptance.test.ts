@@ -266,6 +266,9 @@ layer(
   );
 });
 
+/** What the agent reads of a message the platform wrote for Ada: her name above her words. */
+const adaWrote = (text: string) => `[Written by Ada.]\n${text}`;
+
 layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
   excludeTestServices: true,
 })("an embedded server", (it) => {
@@ -428,7 +431,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         yield* eventually(
           "the message sent to the agent",
           control.latest(thread.id).pipe(
-            Effect.map((session) => session.sent.some((input) => input.text === message.text)),
+            Effect.map((session) =>
+              session.sent.some((input) => input.text === adaWrote(message.text)),
+            ),
             Effect.orElseSucceed(() => false),
           ),
         );
@@ -436,7 +441,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         // Sent again under its key, as a caller that never heard the answer would: one message.
         const again = yield* call(at, "/embed/v1/thread-messages", { token: TOKEN, body: message });
         expect(JSON.parse(again.body)).toEqual({ queued: false });
-        expect(session.sent.filter((input) => input.text === message.text)).toHaveLength(1);
+        expect(session.sent.filter((input) => input.text === adaWrote(message.text))).toHaveLength(
+          1,
+        );
         const recorded = yield* store.listActorEvents();
         expect(recorded).toContainEqual(
           expect.objectContaining({
@@ -457,7 +464,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           body: { ...message, key: "m-3", text: "Skip the lint step.", mode: "steer" },
         });
         expect(steered.status).toBe(200);
-        expect(session.steered.map((input) => input.text)).toContain("Skip the lint step.");
+        expect(session.steered.map((input) => input.text)).toContain(
+          adaWrote("Skip the lint step."),
+        );
 
         // From one of the platform's conversations: the thread owns it as the message goes in.
         const conversation = { id: "slack:T1/C2/1700000000.000100", label: "Slack · #runbooks" };
@@ -496,7 +505,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           Effect.sync(() => {
             const found = control.sessions
               .flatMap((each) => each.sent)
-              .filter((input) => input.text === withFiles.text);
+              .filter((input) => input.text === adaWrote(withFiles.text));
             return found.length > 0 && found;
           }),
         );
