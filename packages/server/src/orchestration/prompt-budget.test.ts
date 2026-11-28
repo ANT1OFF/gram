@@ -114,11 +114,18 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * worker's reports whole where a digest quotes only an excerpt and the newest five: before it, a
  * report past the excerpt couldn't be read back. Measured then at 65,324; it is the price of
  * digests that quote less.
+ * All three lowered on 2026-11-28, after a review of every text agents read. The role prompts lost
+ * what a playbook, a tool's description or the digest itself already says (the orchestrator's
+ * system prompt went from 20,174 characters to 15,290, the worker's from 8,299 to 6,823), with the
+ * reviewer and council recipe and the limit and hold rules of a spawn moved into the
+ * `coordinate-workers-and-wakes` playbook; `spawn_worker`, `merge_when_ready`, `local_check`,
+ * `list_workers` and the question tools lost the same repeats. Measured before at 62,413, 40,674 and
+ * 22,181, and after at 56,403, 38,814 and 21,867; each limit sits about 1% over.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 65_350,
-  worker: 41_450,
-  plain: 22_200,
+  orchestrator: 57_000,
+  worker: 39_200,
+  plain: 22_050,
 };
 
 const AUTONOMIES: ReadonlyArray<Autonomy> = ["supervised", "publish", "full"];

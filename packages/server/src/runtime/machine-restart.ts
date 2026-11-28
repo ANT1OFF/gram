@@ -11,7 +11,8 @@ export const machineRestartText = (machine: string, moved?: true): string =>
     ? machineMovedText(machine)
     : `Note: ${machine}, the machine this session runs on, restarted and cut your last turn short. ` +
       "This is the same conversation, resumed there. Anything that was running with it (shells, " +
-      "background tasks, subagents) stopped. Continue where you left off.";
+      "background tasks, subagents) stopped, and a call it cut off may not have finished: check what it " +
+      "left, then continue where you left off.";
 
 /** The note a turn a machine move cut short continues with, in Gram's words. */
 export const machineMovedText = (machine: string): string =>
