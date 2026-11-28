@@ -69,7 +69,14 @@ import {
   localCheckPassedText,
   prName,
 } from "./check-texts.ts";
-import { mergedText, refusedText, uncertaintyText, waitingText } from "./merge-texts.ts";
+import {
+  mergedText,
+  notYetMergedText,
+  refusedText,
+  uncertaintyText,
+  waitingText,
+} from "./merge-texts.ts";
+export { parsePrRef } from "./pr-ref.ts";
 export { localCheckFailedText, prName } from "./check-texts.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 
@@ -89,17 +96,6 @@ const MOVED_BASES_KEPT = 32;
 
 const baseKey = (repo: string, baseRef: string | undefined) =>
   `${repo.toLowerCase()}\u0000${baseRef ?? ""}`;
-
-/** `owner/repo#N`, or a pull request's URL, as the PR it names. */
-export const parsePrRef = (
-  text: string,
-): { readonly repo: string; readonly number: number } | undefined => {
-  const trimmed = text.trim();
-  const match =
-    /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(trimmed) ??
-    /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(trimmed);
-  return match === null ? undefined : { repo: match[1]!, number: Number(match[2]) };
-};
 
 const ASK_AGAIN = "call merge_when_ready again, so the user approves what it would merge now";
 
@@ -1046,6 +1042,7 @@ export const MergeWhenReadyLive = Layer.effect(
                             }),
                           ),
                         ),
+                        Effect.map((r) => ("out" in r ? { ...r, merged: !unsettled.has(key) } : r)),
                         Effect.onInterrupt(() => watchFence(key)),
                       );
                     });
@@ -1168,6 +1165,8 @@ export const MergeWhenReadyLive = Layer.effect(
           return yield* tell(thread.value, bound, refusedText(bound, head, why));
         }
         yield* setIntent(threadId, bound, () => undefined, intent.setAt);
+        if (!launched.merged)
+          return yield* tell(thread.value, bound, notYetMergedText(bound, head));
         yield* Effect.logInfo("merge_when_ready merged").pipe(
           Effect.annotateLogs({ threadId, pr: prName(bound), head }),
         );
