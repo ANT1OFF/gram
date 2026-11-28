@@ -1,6 +1,7 @@
 // Moving a workspace between two servers, each the real orchestration service, tools, runtimes,
 // store, memory and archive over the fake agent: the first exports a workspace with history, the
 // second imports the bundle as it would arrive over HTTP, and its orchestrator carries on there.
+import { wakeOnEverything } from "../orchestration/service-kit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   applySettingsPatch,
@@ -92,6 +93,7 @@ const exportedFrom = (laptop: World) =>
       const runtimes = yield* ThreadRuntimes;
       const transfer = yield* WorkspaceTransfer;
       const { session, thread, workspaceId } = yield* openOrchestrator(laptop);
+      yield* wakeOnEverything(session);
       yield* runtimes.send(thread.id, { text: "Ship the mail trigger before anything else." });
       yield* waitSent(thread.id, 2);
       yield* session.callTool("memory_write", { path: "goals.md", content: GOALS });
