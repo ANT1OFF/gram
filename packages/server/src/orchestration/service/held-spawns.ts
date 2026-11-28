@@ -397,7 +397,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
               )
             : refusal(
                 "limit_unanswered",
-                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the user wasn't able to answer whether to pause new workers, so none is spawned. End your turn.`,
+                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the question to the user about pausing new workers closed before anyone answered it, so no worker started. Nobody refused it: call spawn_worker again to ask again.`,
               ),
         );
       }

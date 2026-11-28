@@ -100,9 +100,11 @@ const closedRefusal = (question: StoredWorkerQuestion): QuestionRefusal => ({
   code: "closed",
   refused:
     question.withdrawal !== undefined
-      ? `${question.id} is closed already: ${question.withdrawal.how}, says ${
-          question.withdrawal.by === "worker" ? "the worker" : "the orchestrator"
-        }.`
+      ? question.withdrawal.threadLeft !== undefined
+        ? `${question.id} is closed already: Gram withdrew it when its thread was ${question.withdrawal.threadLeft}.`
+        : `${question.id} is closed already: ${question.withdrawal.how}, says ${
+            question.withdrawal.by === "worker" ? "the worker" : "the orchestrator"
+          }.`
       : `${question.id} is ${question.stage} already${
           question.closedBy === undefined
             ? ""
