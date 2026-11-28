@@ -66,7 +66,13 @@ export const waitResolution = (
     item === undefined || item.deletedAt !== undefined
       ? "withdrawn"
       : (waitEndingOf(item) ?? "withdrawn");
-  const by = ending === "done" ? answer?.answeredBy : undefined;
+  const ours =
+    answer !== undefined &&
+    item !== undefined &&
+    item.resolvedBy === "user" &&
+    answer.resolvedAt !== undefined &&
+    item.resolvedAt === answer.resolvedAt;
+  const by = ending === "done" && ours ? answer.answeredBy : undefined;
   return {
     id,
     how: by === undefined ? ending : "answered",

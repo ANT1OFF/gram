@@ -75,6 +75,12 @@ export interface AnswerNote {
   readonly answeredBy?: string;
   /** The request the answer came in, where it came as one (`ask-answer.ts`). */
   readonly proof?: AnswerProof;
+  /**
+   * For a Done to an item of Waiting on you: the time of the resolution it is the answer of. The
+   * note is the item's answer only when the item was resolved at that time, by its person, so a
+   * Done refused, or beaten by another, never lends its proof to the resolution that happened.
+   */
+  readonly resolvedAt?: number;
 }
 
 const ANSWER_NOTES_KEPT = 1000;
