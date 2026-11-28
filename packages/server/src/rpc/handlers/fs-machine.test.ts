@@ -19,6 +19,10 @@ import { ServerConfig } from "../../config.ts";
 import { fileReadsOn, type HostFileReads, type OutsideAllowed } from "../../host/file-reads.ts";
 import { filesOn, type HostFiles } from "../../host/files.ts";
 import { PreviewFiles } from "../../preview/files.ts";
+import { REMOTE_PART_DEADLINE } from "../../embedding/reply-files.ts";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { makeSharedFolders, SharedFolders } from "../../shared/shared-folders.ts";
 import { WorkerHosts, type WorkerHost } from "../../host/worker-host.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -26,6 +30,10 @@ import { makeRuntimeTestLayer } from "../../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { editorHandlers } from "./editor.ts";
 import { fsHandlers } from "./fs.ts";
+
+/** A call to a machine that says it was asked, then never answers. */
+const hang = (asked: Deferred.Deferred<void>) => () =>
+  Effect.andThen(Deferred.succeed(asked, undefined), Effect.never);
 
 const TestLayer = Layer.merge(makeRuntimeTestLayer(), gitPlatformTest());
 
@@ -353,6 +361,57 @@ describe("a joined machine's thread's files", () => {
       const handlers = yield* handlersWith(calls);
       const vocabulary = yield* handlers["fs.vocabulary"]({ threadId });
       expect(vocabulary.terms).toContainEqual({ term: "remoteSymbol", kind: "symbol" });
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("answer, or give up, at a deadline when the machine stalls", () =>
+    Effect.gen(function* () {
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "gram-stalled-machine-")));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dataDir, { recursive: true })));
+      const { here, threadId } = yield* remoteThread;
+      const store = yield* ThreadStore;
+      yield* store.updateThread(threadId, (thread) => ({
+        ...thread,
+        workspaceId: "ws-1" as WorkspaceId,
+      }));
+      const calls: Array<Call> = [];
+      const local = (yield* WorkerHosts).local;
+      const answering = machineHost(calls)(local);
+      // It answers file reads, but never where its shared-folder mirror is, nor any scope.
+      const opened = yield* Deferred.make<void>();
+      const scoped = yield* Deferred.make<void>();
+      const stalled: WorkerHost = {
+        ...answering,
+        reads: { ...answering.reads!, scope: hang(scoped) },
+        shared: { open: hang(opened) } as unknown as WorkerHost["shared"],
+      };
+      const hosts = WorkerHosts.fromHosts(local, [stalled], (id) =>
+        Effect.fail(new HostUnavailable({ hostId: id, message: "offline" })),
+      );
+      const folders = yield* makeSharedFolders(dataDir, hosts);
+      const config = { ...(yield* ServerConfig), dataDir };
+      const handlers = yield* fsHandlers.pipe(
+        Effect.provideService(WorkerHosts, hosts),
+        Effect.provideService(ServerConfig, config),
+        Effect.provideService(SharedFolders, folders),
+        Effect.provide(yield* Layer.build(PreviewFiles.layer)),
+      );
+      const read = yield* Effect.forkScoped(
+        handlers["fs.file"]({ path: join(here, "report.txt"), threadId }),
+      );
+      const page = yield* Effect.forkScoped(
+        handlers["fs.preview"]({ path: "mock/v1.html", threadId }).pipe(Effect.flip),
+      );
+      yield* Deferred.await(opened);
+      yield* Deferred.await(scoped);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(REMOTE_PART_DEADLINE);
+      // The absolute read goes on without the mirror's path, and is read on the machine.
+      expect((yield* Fiber.join(read)).content).toBe(REMOTE_CONTENT);
+      // The page's scope never came: refused, rather than waiting for ever.
+      expect((yield* Fiber.join(page)).message).toMatch(
+        /didn't answer about mock\/v1.html in time/,
+      );
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

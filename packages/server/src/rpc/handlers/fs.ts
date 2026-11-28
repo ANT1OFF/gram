@@ -52,6 +52,7 @@ import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { filesWrittenBy, pageFolderCheck, PreviewFiles } from "../../preview/files.ts";
 import { copyFromMachine, keepNewest, sharedHere } from "../../preview/places.ts";
 import { openInRoots } from "../../fs/open-in-roots.ts";
+import { REMOTE_PART_DEADLINE } from "../../embedding/reply-files.ts";
 import { SharedFolders } from "../../shared/shared-folders.ts";
 import { logDefects, type Handlers } from "./common.ts";
 import { editorHandlers } from "./editor.ts";
@@ -417,7 +418,17 @@ export const fsHandlers = Effect.gen(function* () {
             return yield* new InvalidState({ message: "HTML previews aren't available here" });
           }
           const reads = yield* machine.reads;
-          const remote = yield* reads.scope(path, roots);
+          const remote = yield* reads.scope(path, roots).pipe(
+            Effect.timeoutOrElse({
+              duration: REMOTE_PART_DEADLINE,
+              orElse: () =>
+                Effect.fail(
+                  new InvalidState({
+                    message: `${machine.name} didn't answer about ${path} in time; try again`,
+                  }),
+                ),
+            }),
+          );
           yield* Effect.promise(() =>
             mkdir(remotePreviews, { recursive: true, mode: 0o700 }).catch(() => undefined),
           );

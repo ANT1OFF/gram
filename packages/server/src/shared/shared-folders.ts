@@ -36,6 +36,11 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
+/**
+ * How long `placesOf` waits for a machine to say where its mirror is before it goes on without
+ * it: the folder here is still read, and a path in the mirror there is checked like any other.
+ */
+export const SHARED_OPEN_WAIT = Duration.seconds(30);
 
 export interface SharedFoldersShape {
   /**
@@ -252,7 +257,11 @@ export const makeSharedFolders = (
         if (host._tag === "None" || host.value.shared === undefined) {
           return { here, there: undefined, inStep: Effect.void };
         }
-        const { path } = yield* host.value.shared.open(workspaceId);
+        const opened = yield* host.value.shared
+          .open(workspaceId)
+          .pipe(Effect.timeoutOption(SHARED_OPEN_WAIT));
+        if (opened._tag === "None") return { here, there: undefined, inStep: Effect.void };
+        const { path } = opened.value;
         const inStep = round(hostId, workspaceId).pipe(
           Effect.timeoutOption(waits.round),
           Effect.asVoid,
