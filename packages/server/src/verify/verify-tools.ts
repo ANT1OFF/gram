@@ -243,9 +243,7 @@ const driversOnHead = (deps: VerifyDeps, thread: Thread, drivers: readonly Verif
     };
   });
 
-/** A skipped Actions job can satisfy the recipe when its workflow finished cleanly. */
-const ciSatisfies = (check: PrCheckRun, runs: ReadonlyArray<PrCheckRun>): boolean => {
-  if (check.status === "passing") return true;
+const skippedInCleanRun = (check: PrCheckRun, runs: ReadonlyArray<PrCheckRun>): boolean => {
   if (check.conclusion !== "SKIPPED" || check.runId === undefined) return false;
   const workflow = runs.filter((run) => run.runId === check.runId);
   return (
@@ -306,7 +304,7 @@ export const requiredOnHead = (
       const job = ci?.find((run) => run.name === driver.name);
       if (check?.status === "passed" || job?.status === "passing") {
         passed.push(driver.name);
-      } else if (ci === undefined || job === undefined || !ciSatisfies(job, ci)) {
+      } else if (ci === undefined || job === undefined || !skippedInCleanRun(job, ci)) {
         missing.push(driver.name);
       }
     }

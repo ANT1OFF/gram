@@ -299,6 +299,19 @@ describe("verify", () => {
   );
 });
 
+const ciJob = (name: string, conclusion: "SUCCESS" | "SKIPPED" | "FAILURE") => ({
+  name,
+  conclusion,
+  status:
+    conclusion === "SUCCESS"
+      ? ("passing" as const)
+      : conclusion === "SKIPPED"
+        ? ("neutral" as const)
+        : ("failing" as const),
+  link: "",
+  runId: "7",
+});
+
 describe("required drivers on a worker's head", () => {
   it.effect("credits passing CI jobs and a skipped job in a clean run on the report head", () =>
     Effect.gen(function* () {
@@ -315,18 +328,6 @@ describe("required drivers on a worker's head", () => {
         number: 12,
         checks: "passing",
       } as const;
-      const check = (name: string, conclusion: "SUCCESS" | "SKIPPED" | "FAILURE") => ({
-        name,
-        conclusion,
-        status:
-          conclusion === "SUCCESS"
-            ? ("passing" as const)
-            : conclusion === "SKIPPED"
-              ? ("neutral" as const)
-              : ("failing" as const),
-        link: "",
-        runId: "7",
-      });
       const checks = (
         _cwd: string,
         number: number,
@@ -335,9 +336,9 @@ describe("required drivers on a worker's head", () => {
       ) => {
         expect([repo, number, options?.expectedHead]).toEqual(["example/app", 12, HEAD]);
         return Effect.succeed([
-          check("static", "SUCCESS"),
-          check("unit", "SUCCESS"),
-          check("native", "SKIPPED"),
+          ciJob("static", "SUCCESS"),
+          ciJob("unit", "SUCCESS"),
+          ciJob("native", "SKIPPED"),
         ]);
       };
       const required = (ci: NonNullable<Parameters<typeof harness>[7]>) =>
@@ -352,9 +353,9 @@ describe("required drivers on a worker's head", () => {
           badge,
           checks: () =>
             Effect.succeed([
-              check("static", "SUCCESS"),
-              check("unit", "FAILURE"),
-              check("native", "SKIPPED"),
+              ciJob("static", "SUCCESS"),
+              ciJob("unit", "FAILURE"),
+              ciJob("native", "SKIPPED"),
             ]),
         }),
       ).toEqual({ head: HEAD, passed: ["static"], missing: ["unit", "native"] });
