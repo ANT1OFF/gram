@@ -14,7 +14,11 @@ const workspaces = [
   { id: "hw-1", name: "One", organisation: "Acme" },
   { id: "hw-2", name: "Two", organisation: "Acme" },
 ] as unknown as ReadonlyArray<HostedWorkspace>;
-const allowed: AsksChoice = { workspaceId: "hw-1", local: [{ id: "ws-a", name: "Here A" }] };
+const allowed: AsksChoice = {
+  mark: "mark-ada",
+  workspaceId: "hw-1",
+  local: [{ id: "ws-a", name: "Here A" }],
+};
 
 const batch = (events: ReadonlyArray<Record<string, unknown>>) => ({
   v: 1,
@@ -39,7 +43,12 @@ const opened = (workspaceId = "ws-a") => ({
 });
 
 const setup = (
-  server: { asks?: AsksChoice | undefined; signedOut?: boolean; paused?: boolean } = {},
+  server: {
+    asks?: AsksChoice | undefined;
+    signedOut?: boolean;
+    paused?: boolean;
+    mark?: string;
+  } = {},
 ) => {
   const discovery = {
     name: "Example hosted",
@@ -76,6 +85,7 @@ const setup = (
     keeper,
     limits: { paused: () => server.paused === true },
     workspaces,
+    machineMark: server.mark ?? "mark-ada",
     asks: "asks" in server ? server.asks : allowed,
   };
   const asks = hostedAsks({
@@ -99,11 +109,11 @@ describe("a computer's asks, as main sends them", () => {
         server: "Example hosted",
         workspaceId: "hw-1",
         workspace: "One",
-        account: "ada",
+        account: "mark-ada",
         local: ["ws-a"],
       },
     ]);
-    expect(await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).toEqual({
+    expect(await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened()]))).toEqual({
       ok: true,
       ack: 1,
     });
@@ -140,23 +150,31 @@ describe("a computer's asks, as main sends them", () => {
   });
 
   it("go nowhere but the exact target allowed, and nothing but what an ask may carry", async () => {
-    for (const server of [{ asks: undefined }, { signedOut: true }, { paused: true }]) {
+    // Signed in again there as someone else: what Ada allowed allows nothing.
+    for (const server of [
+      { asks: undefined },
+      { signedOut: true },
+      { paused: true },
+      { mark: "mark-bob" },
+    ]) {
       const { asks, sent } = setup(server);
       expect(asks.asksTargets()).toEqual([]);
-      expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).ok).toBe(false);
+      expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened()]))).ok).toBe(false);
       expect(sent).toEqual([]);
     }
     const { asks, sent } = setup();
-    expect((await asks.sendAsks(ORIGIN, "hw-2", "ada", batch([opened()]))).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-2", "mark-ada", batch([opened()]))).ok).toBe(false);
     expect((await asks.sendAsks(ORIGIN, "hw-1", "bob", batch([opened()]))).ok).toBe(false);
     // An ask of a local workspace not chosen, or any other event, refuses the whole batch.
-    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened("ws-b")]))).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened("ws-b")]))).ok).toBe(
+      false,
+    );
     expect(
       (
         await asks.sendAsks(
           ORIGIN,
           "hw-1",
-          "ada",
+          "mark-ada",
           batch([{ type: "message", workspaceId: "ws-a", data: { id: "m1" } }]),
         )
       ).ok,
@@ -167,19 +185,23 @@ describe("a computer's asks, as main sends them", () => {
         data: { openAsks: Array.from({ length: 2000 }, (_, at) => ({ id: `wt:t:w-${at}` })) },
       })),
     );
-    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", huge)).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", huge)).ok).toBe(false);
     expect(sent).toEqual([]);
   });
 
   it("stop at once when stopped, and are allowed only to a workspace of the person's there", async () => {
     const { asks, decisions, sent } = setup();
     await decisions.stopAsks(ORIGIN);
-    expect((await asks.sendAsks(ORIGIN, "hw-1", "ada", batch([opened()]))).ok).toBe(false);
+    expect((await asks.sendAsks(ORIGIN, "hw-1", "mark-ada", batch([opened()]))).ok).toBe(false);
     expect(sent).toEqual([]);
-    expect((await decisions.allowAsks(ORIGIN, { ...allowed, workspaceId: "hw-9" })).ok).toBe(false);
-    expect((await decisions.allowAsks(ORIGIN, { ...allowed, local: [] })).ok).toBe(false);
+    expect(
+      (await decisions.allowAsks(ORIGIN, { workspaceId: "hw-9", local: allowed.local })).ok,
+    ).toBe(false);
+    expect((await decisions.allowAsks(ORIGIN, { workspaceId: "hw-1", local: [] })).ok).toBe(false);
     expect(asks.asksTargets()).toEqual([]);
-    expect(await decisions.allowAsks(ORIGIN, allowed)).toEqual({ ok: true });
+    expect(
+      await decisions.allowAsks(ORIGIN, { workspaceId: "hw-1", local: allowed.local }),
+    ).toEqual({ ok: true });
     expect(asks.asksTargets()).toHaveLength(1);
   });
 });

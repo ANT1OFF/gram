@@ -20,6 +20,8 @@ import {
  * Gram's own id with the name they had when it was chosen. Kept in the device's signed settings.
  */
 export interface AsksChoice {
+  /** The sign-in it was allowed under (`machineMark`): another account there allows nothing. */
+  readonly mark: string;
   readonly workspaceId: string;
   readonly local: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
@@ -49,6 +51,7 @@ interface AsksServerSide {
   readonly keeper: TokenKeeper;
   readonly limits: { readonly paused: () => boolean };
   readonly workspaces: ReadonlyArray<HostedWorkspace>;
+  readonly machineMark: string | undefined;
   asks: AsksChoice | undefined;
 }
 
@@ -66,7 +69,7 @@ export interface AsksDecisions {
    */
   readonly allowAsks: (
     origin: string,
-    choice: AsksChoice,
+    choice: Omit<AsksChoice, "mark">,
   ) => Promise<{ readonly ok: true } | Failed>;
   /** Stops sending to `origin` at once: the next batch for it is refused. */
   readonly stopAsks: (origin: string) => Promise<void>;
@@ -91,8 +94,11 @@ export const asksDecisions = <S extends AsksServerSide>(deps: {
       !choice.local.every((each) => ID.test(each.id) && each.name.length <= 128)
     )
       return failed(`Choose between 1 and ${ASKS_LOCAL_MOST} of this computer's workspaces.`);
+    const mark = server.machineMark;
+    if (mark === undefined) return failed("Sign in to that server again first.");
     const before = server.asks;
     server.asks = {
+      mark,
       workspaceId: choice.workspaceId,
       local: choice.local.map(({ id, name }) => ({ id, name: [...name].slice(0, 128).join("") })),
     };
@@ -122,7 +128,9 @@ const targetOf = (server: AsksServerSide): AsksTarget | undefined => {
     choice === undefined ||
     server.discovery.asks_endpoint === undefined ||
     server.keeper.signedOut() ||
-    server.limits.paused()
+    server.limits.paused() ||
+    server.machineMark === undefined ||
+    choice.mark !== server.machineMark
   )
     return undefined;
   const workspace = server.workspaces.find((each) => each.id === choice.workspaceId);
@@ -133,7 +141,7 @@ const targetOf = (server: AsksServerSide): AsksTarget | undefined => {
         server: server.discovery.name,
         workspaceId: workspace.id,
         workspace: workspace.name,
-        account: server.keeper.subject,
+        account: choice.mark,
         local: choice.local.map((each) => each.id),
       };
 };

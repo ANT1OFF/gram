@@ -319,6 +319,8 @@ interface Retained {
   readonly problem: string;
 }
 
+const signedInAfresh = ({ asks: _allowedBefore, ...kept }: SavedServer): SavedServer => kept;
+
 const savedOf = (server: Server): SavedServer => ({
   origin: server.origin,
   paused: server.limits.paused(),
@@ -573,7 +575,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       }),
       grants: makeGrantLedger(key, options.now, options.elapsed),
       workspaces: [],
-      asks: saved?.asks,
+      asks: saved?.asks?.mark === signIn.machineMark ? saved?.asks : undefined,
       lent: new Map(),
       connected: new Set(),
     };
@@ -797,7 +799,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       if (keeper.signedOut()) return await giveUp({ ok: false, why: "The sign-in ended." });
       const current = servers.get(origin);
       const kept = retained.get(origin);
-      const before = current === undefined ? kept?.saved : savedOf(current);
+      const carried = current === undefined ? kept?.saved : savedOf(current);
+      const before = carried === undefined ? undefined : signedInAfresh(carried);
       const server = makeServer(origin, found.discovery, key, first, before, keeper);
       servers.delete(origin);
       retained.delete(origin);

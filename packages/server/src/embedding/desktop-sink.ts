@@ -28,16 +28,53 @@ import {
 } from "./event-sink.ts";
 import { storeSinkReaders } from "./sink-readers.ts";
 
+const TOOL = /^[A-Za-z0-9_.:-]{1,64}$/u;
+const WAIT_WORDS: Readonly<Record<string, string>> = {
+  decision: "A decision",
+  review: "A review",
+  action: "Something to do",
+  draft: "A draft to send",
+};
+
+/**
+ * A desktop's ask title, made here and never taken from the ask: what kind it is, the tool for an
+ * approval, and the thread it is in, by the thread's screened title. What the agent wrote (a
+ * command, a path, a tool's input, a question, an item's own title) is not in it.
+ */
+export const desktopAskTitle = (
+  data: Readonly<Record<string, unknown>>,
+  thread: string | undefined,
+): string => {
+  const where =
+    thread === undefined || thread.trim() === "" ? "a thread" : screenedAskTitle(thread);
+  const tool =
+    typeof data["toolName"] === "string" && TOOL.test(data["toolName"])
+      ? data["toolName"]
+      : "a tool";
+  const what =
+    data["kind"] === "approval"
+      ? `Approve ${tool}`
+      : data["kind"] === "plan"
+        ? "A plan to approve"
+        : data["kind"] === "wait"
+          ? (WAIT_WORDS[String(data["wait"])] ?? "Something to do")
+          : "A question";
+  return `${what} in ${where}`.slice(0, 200);
+};
+
 /**
  * What a desktop's sink keeps of what is recorded, for one target: the asks of its local
  * workspaces (`local`) alone, and of each only what it may send. `ask.opened` keeps its id, kind,
- * a wait's kind, its card key and a screened title (`screenedAskTitle`); `ask.resolved` its id
+ * a wait's kind, its card key and a title made here (`desktopAskTitle`); `ask.resolved` its id
  * and how it ended; `sink.started` what is open. An ask's text, copy, link, command, choices or
  * plan, who answered and the proof, and every other event (threads, statuses, usage, decisions,
  * feature cards, messages) are dropped before anything is kept, so they never leave this computer.
  */
 export const minimalAsks =
-  (local: ReadonlySet<string>) =>
+  (
+    local: ReadonlySet<string>,
+    threadTitle: (threadId: string) => string | undefined = () => undefined,
+  ) =>
   (events: ReadonlyArray<SinkRecord>): ReadonlyArray<SinkRecord> =>
     events.flatMap((event): ReadonlyArray<SinkRecord> => {
       const { data } = event;
@@ -78,7 +115,10 @@ export const minimalAsks =
             kind: data["kind"],
             ...(data["kind"] === "wait" ? { wait: data["wait"] } : {}),
             ...(typeof data["shown"] === "string" ? { shown: data["shown"] } : {}),
-            title: screenedAskTitle(typeof data["title"] === "string" ? data["title"] : ""),
+            title: desktopAskTitle(
+              data,
+              event.threadId === undefined ? undefined : threadTitle(event.threadId),
+            ),
           },
         },
       ];
@@ -154,6 +194,7 @@ export const runDesktopSinks = (
 ): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
     const running = new Map<string, { readonly scope: Scope.Closeable; readonly file: string }>();
+    const titles = new Map<string, string>();
     const stop = (key: string) =>
       Effect.gen(function* () {
         const held = running.get(key);
@@ -191,7 +232,7 @@ export const runDesktopSinks = (
               if (!sent.ok) return yield* Effect.fail({ message: sent.why });
               return { ack: sent.ack };
             }),
-          keep: minimalAsks(local),
+          keep: minimalAsks(local, (threadId) => titles.get(threadId)),
           file,
           on: Effect.succeed(true),
           threads: scoped.listThreads,
@@ -203,6 +244,7 @@ export const runDesktopSinks = (
         }).pipe(Scope.provide(scope));
       });
     const follow = Effect.gen(function* () {
+      for (const thread of yield* store.listThreads) titles.set(thread.id, thread.title);
       const targets = yield* port.targets();
       const wanted = new Map(targets.map((target) => [desktopTargetKey(target), target]));
       for (const key of running.keys()) if (!wanted.has(key)) yield* stop(key);

@@ -112,9 +112,10 @@ their workspaces there take what waits on them in workspaces of this computer th
 dialog the app's main process draws; Stop ends it at once.
 
 - **What goes.** For each approval, question and Waiting on you item of the chosen workspaces: what
-  kind it is and its title, screened of links and anything that looks like a credential. Never its
-  text, a draft, a link, a command, choices, a plan, or anything of a thread's messages, statuses,
-  usage, digests or reports.
+  kind it is, an approval's tool name, and its thread's title, screened of links and anything that
+  looks like a credential. Never its own title or text, a draft, a link, a command, a tool's input,
+  choices, a plan, or anything of a thread's messages, statuses, usage, digests or reports. Signing
+  in again clears what was allowed.
 - **How.** Through main, with a token narrowed to `asks:mirror` and bound to the device key. Main
   holds the person's choice and checks every batch against it, field by field, before it leaves;
   the server process can't widen where asks go or what they carry.

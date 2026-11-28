@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { DesktopAsksPortShape } from "./desktop-asks-port.ts";
-import { runDesktopSinks } from "./desktop-sink.ts";
+import { minimalAsks, runDesktopSinks } from "./desktop-sink.ts";
 
 // A token-shaped string made here, so no credential-looking text is checked in.
 const FAKE_TOKEN = ["ghp", "a".repeat(30)].join("_");
@@ -118,6 +118,33 @@ const run = (w: ReturnType<typeof world>, dataDir?: string) =>
   });
 
 describe("a desktop's asks", () => {
+  it("name an approval by its tool and thread alone, never its command, input or words", () => {
+    const [kept] = minimalAsks(
+      new Set([wsA]),
+      () => "Release prep",
+    )([
+      {
+        type: "ask.opened",
+        threadId: tA.id,
+        workspaceId: wsA,
+        data: {
+          id: "req-1",
+          kind: "approval",
+          toolName: "Bash",
+          title: "Bash: cat /home/ada/.aws/credentials",
+          command: "cat /home/ada/.aws/credentials",
+          description: "SECRET_DESCRIPTION",
+          input: { command: "SECRET_INPUT" },
+        },
+      },
+    ]);
+    expect(kept!.data).toEqual({
+      id: "req-1",
+      kind: "approval",
+      title: "Approve Bash in Release prep",
+    });
+  });
+
   it.live("go only from the workspaces authorized, as a kind and a screened title", () =>
     Effect.gen(function* () {
       const w = world();
@@ -140,7 +167,7 @@ describe("a desktop's asks", () => {
         kind: "wait",
         wait: "draft",
         shown: "r0",
-        title: "Mail token=[redacted] [link]",
+        title: "A draft to send in thr-a",
       });
       expect(opened.workspaceId).toBe(wsA);
       expect(JSON.stringify(w.sent)).not.toContain("SECRET");

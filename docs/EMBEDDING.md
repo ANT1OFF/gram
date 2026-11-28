@@ -931,11 +931,13 @@ The choice is kept in the device's signed settings, by main, never by the server
   (`desktop-asks-<key>.db`, keyed by all four). What one target queued never goes to another; a
   target that is stopped, signed out or changed is stopped at once and its outbox deleted.
 - **Only what an ask is.** `ask.opened` keeps its id, kind, a wait's kind, its card key and a
-  screened title (`screenedAskTitle`: no links, signed tokens, credential shapes, values after
-  words like `password` or `token`, or long opaque runs, at most 120 characters); `ask.resolved`
-  its id and how it ended; `sink.started` what is open. An ask's text, a draft's copy, a link, a
-  command, choices, a plan, who answered and the proof stay here, as do threads, statuses, usage,
-  decisions, feature cards and messages (`minimalAsks`). Asks are answered here.
+  title made here, never taken from the ask: what kind it is, an approval's tool, and its thread's
+  screened title ("Approve Bash in Release prep", `desktopAskTitle`); `ask.resolved` its id and how
+  it ended; `sink.started` what is open. An ask's own title and text, a draft's copy, a link, a
+  command, a tool's input, choices, a plan, who answered and the proof stay here, as do threads,
+  statuses, usage, decisions, feature cards and messages (`minimalAsks`). Asks are answered here.
+- **Bound to the sign-in.** What the person allowed holds for the account it was allowed under
+  (`machineMark`); signing in to the server again, as anyone, clears it.
 - **Checked again in main.** Main sends only to the exact target allowed now, and rebuilds every
   batch from those fields alone for the local workspaces allowed (`minimalAskBatch`), at most
   256 KiB, refusing the whole batch otherwise. Stopping takes effect on the next batch: nothing

@@ -23,6 +23,7 @@ const WorkspaceSetting = Schema.Struct({
 });
 
 const AsksSetting = Schema.Struct({
+  mark: Schema.String.check(Schema.isMaxLength(256)),
   workspaceId: Schema.String.check(Schema.isMaxLength(128)),
   local: Schema.Array(
     Schema.Struct({
