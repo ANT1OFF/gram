@@ -962,11 +962,15 @@ site window, as built"). The app asks for `site:session` at sign-in only of such
   or the window opens the workspace's page as before.
 - **Load.** The window's first request is `GET url` with `Authorization: DPoP <token>` and a
   `DPoP` proof of the device key for that address and that token, with the server's last nonce.
+- **End.** As the person signs out of the server here, main sends `POST site_session_endpoint/end`
+  with a `site:session` token, then closes the server's windows and clears their partition,
+  whatever the server answered.
 - **What the server owes.** Give a token only for a workspace the token's person holds in the
   sign-in's organisation; take it once, within a minute, only with a proof of the key the sign-in
   is bound to, for the same person and organisation as the sign-in is now; refuse a request that
   carries an `Origin`; sign the window in only on that request, never from anything in an
-  address; end the window's session when the app's sign-in ends; ask for the scope at consent as
+  address; end the window's session when the app's sign-in ends or the app calls `/end`, and when the
+  organisation's own rules would end the sign-in; let it give no one access that outlasts it; ask for the scope at consent as
   the person's own choice, saying the app's windows are signed in as them; and send the window on
   only to a page of its own origin.
 

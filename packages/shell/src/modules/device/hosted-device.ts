@@ -52,7 +52,7 @@ import {
   type TokenKeeper,
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
-import { hostedSiteSignIn, type SiteSignIn } from "./hosted-site-sign-in.ts";
+import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
 import { capabilitiesOf, folderId, hostOf, markTaker } from "./hosted-device-parts.ts";
 import { signInKeeper } from "./sign-in-keeper.ts";
 import { machineMarkFor, parseSignIn, type StoredSignIn } from "./stored-sign-in.ts";
@@ -895,6 +895,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
             fetch: options.fetch,
             deviceId: server.deviceId,
           });
+        await signOutOfSite({ ...callsOf(server), origin });
         await server.keeper.signOut();
       }
       accepted.delete(origin);

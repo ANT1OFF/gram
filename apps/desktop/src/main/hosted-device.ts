@@ -147,16 +147,19 @@ export const devicePlatform = (platform: NodeJS.Platform): "darwin" | "linux" | 
 
 /**
  * Opens a server's site for a workspace in its window (`site-window.ts`), whose one call is
- * answered by the device of the moment: none while there is none.
+ * answered by the device of the moment: none while there is none. `forget` closes a server's
+ * windows and clears what they kept, as the person signs out there.
  */
 export const siteOpener = (
   host: Pick<DeviceHost, "device">,
   openLink: (url: string, from: BrowserWindow) => Promise<boolean>,
   preload: string,
-) =>
-  makeSiteWindows({
+) => {
+  const windows = makeSiteWindows({
     preload,
     turnGrant: (origin, workspace, thread) => host.device()?.turnGrant(origin, workspace, thread),
     signIn: async (origin, workspace) => host.device()?.siteSignIn(origin, workspace),
     openLink: (url, from) => void openLink(url, from),
-  }).open;
+  });
+  return Object.assign(windows.open, { forget: windows.forget });
+};

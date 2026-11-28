@@ -388,7 +388,15 @@ export interface HostedDeviceIpcOptions {
    * Opens a server's site for a workspace in its window (`site-window.ts`), for the app's page in
    * `from`, which signs it in only after the person's own click or Enter there.
    */
-  readonly openSite?: (origin: string, workspace: string, page: string, from: WebContents) => void;
+  readonly openSite?: ((
+    origin: string,
+    workspace: string,
+    page: string,
+    from: WebContents,
+  ) => void) & {
+    /** Closes `origin`'s windows and clears what they kept, once the person signed out there. */
+    readonly forget?: (origin: string) => Promise<void>;
+  };
 }
 
 /**
@@ -428,7 +436,14 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
     Channels.hostedDeviceSignOut,
     withDevice((device, arg) => {
       const { origin } = target(arg);
-      return origin === undefined ? undefined : device.signOut(origin);
+      if (origin === undefined) return undefined;
+      return (async () => {
+        try {
+          await device.signOut(origin);
+        } finally {
+          await options.openSite?.forget?.(origin).catch(() => undefined);
+        }
+      })();
     }),
   );
   serve(

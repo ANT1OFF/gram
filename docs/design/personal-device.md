@@ -1102,10 +1102,13 @@ platform authenticator unless the app sets one up, and then only a device-bound 
 passkey (Touch ID with iCloud Keychain, as Google's sign-in offers) never prompts. So as a new
 window opens, after the person's own click or Enter in the app's page that asked for it (at most
 two seconds before, one window per gesture, which no script there can make, so a page of the app
-can't sign a window in by itself), main asks the server, with the sign-in's `site:session` token, for a one-time
+can't sign a window in by itself; a navigation of that page forgets the gesture), main asks the
+server, with the sign-in's `site:session` token, for a one-time
 sign-in for that workspace, and the window loads the address it answers, which must be on the
 server's origin, with `Authorization: DPoP <token>` and a proof of the device key made for that
-`GET` and that token. The server signs the window in and sends it on to a page of its own. A
+`GET` and that token. Until that load lands, a redirect off the server's origin is refused and
+the window opens the page instead, so the request's headers go nowhere else. The server signs the
+window in and sends it on to a page of its own. A
 token copied from the window is no good without the device key, and the server takes it once and
 for a short while. Where the server names none, the sign-in doesn't carry the scope (it was made
 before the server offered it, or the person unticked it), or the server refuses, the window opens
@@ -1129,8 +1132,10 @@ Where this differs from the design above:
   gesture, the server's own binding (only the person's own thread, that turn alone) and the ask
   on this machine, which shows every command exactly. A grant never carries more than the turn
   binding gives.
-- **The window outlives a sign-out.** Signing out, forgetting the server or turning the hosted
-  features off leaves an open window open and its partition kept; it gets no grant then, since
-  each is checked against the device as it is.
+- **Signing out of the server closes its windows.** Main asks the server to end the sessions its
+  windows hold (`site_session_endpoint/end`), then closes them and clears their partition, whatever
+  the server answered. Forgetting a server not loaded, or turning the hosted features off, leaves
+  an open window open and its partition kept; it gets no grant then, since each is checked against
+  the device as it is.
 - **A window opened for one workspace grants for that one.** A send from another workspace's page
   in it carries a grant naming the first, which binds nothing there.

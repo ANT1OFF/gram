@@ -476,8 +476,9 @@ export const HostedDiscovery = Schema.Struct({
    * so the window opens signed in as the app is: `POST {workspaceId}` with the person's sign-in
    * (`site:session`), answered `{url, token, token_type: "DPoP"}`. The window loads `url`, on this
    * origin, with `Authorization: DPoP <token>` and a proof of the device key for that `GET`; the
-   * server signs the window in and sends it on to a page of its own. Absent: the window opens the
-   * page as it is.
+   * server signs the window in and sends it on to a page of its own. `POST <it>/end`, with the same
+   * scope, ends every session the sign-in's windows hold, as the person signs out. Absent: the
+   * window opens the page as it is.
    */
   site_session_endpoint: Schema.optionalKey(Address),
 });

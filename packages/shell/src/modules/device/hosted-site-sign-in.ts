@@ -82,3 +82,33 @@ export const hostedSiteSignIn = async (
   });
   return { url: address, extraHeaders: `Authorization: DPoP ${token}\nDPoP: ${proof}\n` };
 };
+
+/**
+ * As the person signs out of `origin` here: ends every session the server's site holds for this
+ * sign-in's windows (`POST site_session_endpoint/end`, `site:session`), before the sign-in is
+ * dropped. The app then closes those windows and clears their partition whatever the server
+ * answered (`SiteWindows.forget`). Answers whether the server said it ended them; false when it
+ * couldn't be asked or didn't answer so.
+ */
+export const signOutOfSite = async (
+  calls: HostedCalls & { readonly origin: string },
+): Promise<boolean> => {
+  const endpoint = calls.discovery.site_session_endpoint;
+  let ended = endpoint === undefined;
+  if (endpoint !== undefined && !calls.keeper.signedOut()) {
+    const response = await authorizedCall(
+      calls.keeper,
+      calls.key,
+      "site:session",
+      calls.fetch,
+      "POST",
+      `${endpoint}/end`,
+      {},
+      SITE_SIGN_IN_WAIT_MS,
+    ).catch(() => undefined);
+    ended = response !== undefined && !("why" in response) && response.status === 200;
+    if (response !== undefined && !("why" in response))
+      await response.body?.cancel().catch(() => undefined);
+  }
+  return ended;
+};

@@ -7,7 +7,7 @@ import type { HostedDiscovery } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import type { HostedScope, TokenKeeper } from "./hosted.ts";
 import { scopesAskedOf } from "./hosted-scopes.ts";
-import { hostedSiteSignIn } from "./hosted-site-sign-in.ts";
+import { hostedSiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
 import { devicePrivateKeyFrom, devicePublicKeyText, generateDeviceKey } from "./keys.ts";
 
 const ORIGIN = "https://hosted.example.test";
@@ -56,7 +56,19 @@ const setup = (answer: { status?: number; body?: unknown } = {}, discovery: obje
       origin: ORIGIN,
       workspaceId: "hw-1",
     });
-  return { signIn, scopes, sent };
+  const signOut = () =>
+    signOutOfSite({
+      discovery: {
+        name: "Example hosted",
+        site_session_endpoint: `${ORIGIN}/desktop/site-session`,
+        ...discovery,
+      } as unknown as HostedDiscovery,
+      keeper,
+      key,
+      fetch,
+      origin: ORIGIN,
+    });
+  return { signIn, signOut, scopes, sent };
 };
 
 const headersOf = (extra: string) =>
@@ -136,5 +148,16 @@ describe("the server's site, signed in, in its window", () => {
     const named = { site_session_endpoint: `${ORIGIN}/desktop/site-session` };
     expect(scopesAskedOf(named as unknown as HostedDiscovery)).toContain("site:session");
     expect(scopesAskedOf({} as unknown as HostedDiscovery)).not.toContain("site:session");
+  });
+
+  it("ends the windows' sessions on the server as the person signs out", async () => {
+    const { signOut, scopes, sent } = setup({ body: { ended: 1 } });
+    expect(await signOut()).toBe(true);
+    expect(scopes).toEqual(["site:session"]);
+    expect(sent.map((each) => each.url)).toEqual([`${ORIGIN}/desktop/site-session/end`]);
+  });
+
+  it("says so when the server can't say it ended them", async () => {
+    expect(await setup({ status: 503, body: {} }).signOut()).toBe(false);
   });
 });

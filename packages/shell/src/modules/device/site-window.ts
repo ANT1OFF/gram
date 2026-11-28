@@ -58,6 +58,13 @@ const partitionOf = (origin: string) =>
   `persist:gram-hosted-site-${createHash("sha256").update(origin).digest("hex").slice(0, 32)}`;
 
 const DENY_ALL = () => false;
+const onOrigin = (url: string, origin: string): boolean => {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+};
 const ONE_LINK_PROMPT_IN_MS = 3_000;
 
 export const makeSiteWindows = (options: SiteWindowsOptions) => {
@@ -72,6 +79,9 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     contents.on("before-input-event", (_event, input) => gestures.input(input));
     contents.on("input-event", (_event, input) => {
       if (input.type === "mouseDown") gestures.pointer();
+    });
+    contents.on("did-start-navigation", (event) => {
+      if (event.isMainFrame && !event.isSameDocument) gestures.navigated();
     });
   };
   for (const contents of allContents.getAllWebContents()) watch(contents);
@@ -174,7 +184,14 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         offer(url);
         return { action: "deny" };
       });
+      let handingOff = false;
       const stay = (event: { preventDefault(): void; url: string }) => {
+        if (handingOff && !onOrigin(event.url, origin)) {
+          handingOff = false;
+          event.preventDefault();
+          void win.loadURL(page).catch(() => undefined);
+          return;
+        }
         if (staysIn(event.url, origin)) return;
         event.preventDefault();
         offer(event.url);
@@ -189,7 +206,10 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         choose("");
       });
       const retitle = (words: string) => win.setTitle(siteTitle(contents.getURL(), origin, words));
-      contents.on("did-navigate", () => retitle(""));
+      contents.on("did-navigate", () => {
+        handingOff = false;
+        retitle("");
+      });
       contents.on("page-title-updated", (event, title) => {
         event.preventDefault();
         retitle(title);
@@ -205,11 +225,25 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
             ? await options.signIn?.(origin, workspace).catch(() => undefined)
             : undefined;
         if (win.isDestroyed()) return;
-        const onServer = signIn !== undefined && new URL(signIn.url).origin === origin;
-        await (onServer
+        handingOff = signIn !== undefined && onOrigin(signIn.url, origin);
+        await (handingOff && signIn !== undefined
           ? win.loadURL(signIn.url, { extraHeaders: signIn.extraHeaders })
           : win.loadURL(page));
       })().catch(() => undefined);
+    },
+    /**
+     * As the person signs out of `origin`: closes its windows and clears what their partition
+     * kept (cookies, storage, cache), so nothing signed in to it stays on this machine.
+     */
+    forget: async (origin: string): Promise<void> => {
+      for (const [key, win] of open)
+        if (key.startsWith(`${origin} `)) {
+          open.delete(key);
+          if (!win.isDestroyed()) win.destroy();
+        }
+      const kept = sessions.fromPartition(partitionOf(origin));
+      await kept.clearStorageData();
+      await kept.clearCache();
     },
     /** Closes the windows of a server, or of every server. */
     close: (origin?: string): void => {
