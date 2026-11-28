@@ -459,6 +459,13 @@ export const HostedDiscovery = Schema.Struct({
   worker_machines_endpoint: Schema.optionalKey(Address),
   worker_machine_connect: Schema.optionalKey(Address),
   /**
+   * Where this machine sends what waits on the person here (approval cards, questions, Waiting on
+   * you), for the server to list with its own asks: `POST {workspaceId, batch}`, the batch the
+   * event sink sends, holding only ask events, answered `{ack}`, with the person's sign-in
+   * (`asks:mirror`). Absent on a server that takes none.
+   */
+  asks_endpoint: Schema.optionalKey(Address),
+  /**
    * Where the server's own site shows a workspace: this address with the workspace's id after it,
    * which the app opens in a window of its own. Absent: the window opens on the server's origin.
    */
@@ -543,6 +550,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.machine_start_endpoint,
       discovery.models_endpoint,
       discovery.worker_machines_endpoint,
+      discovery.asks_endpoint,
       discovery.workspace_pages,
     ].filter((address) => address !== undefined),
   ];

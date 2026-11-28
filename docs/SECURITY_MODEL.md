@@ -104,6 +104,24 @@ A hosted server you sign in to may offer machines for your orchestrators' worker
   and can still read what a sibling wrote, including a token a sibling's tool stored. Work that reads what outsiders wrote, or holds a secret of its own, belongs on a machine
   of its own.
 
+## What waits on you, sent to a hosted server
+
+With the app signed in to a hosted server that names `asks_endpoint`, the person can let one of
+their workspaces there take what waits on them in workspaces of this computer they choose
+([embedding](EMBEDDING.md#a-desktops-asks-for-a-hosted-server)). Off until they allow it, in a
+dialog the app's main process draws; Stop ends it at once.
+
+- **What goes.** For each approval, question and Waiting on you item of the chosen workspaces: what
+  kind it is, as one of five fixed labels, under an opaque id this computer made. Never its own id,
+  title or text, a tool's or server's name, the thread's title, a draft, a link, a command, a tool's input, choices, a
+  plan, or anything of a thread's messages, statuses, usage, digests or reports. Signing in again
+  clears what was allowed.
+- **How.** Through main, with a token narrowed to `asks:mirror` and bound to the device key. Main
+  holds the person's choice and checks every batch against it, field by field, before it leaves;
+  the server process can't widen where asks go or what they carry.
+- **Does not.** Let the server answer them: they are answered here. Offline, they wait in the
+  target's own outbox and go once the server answers; nothing queued for one target goes to another.
+
 ## How to judge a finding
 
 Rate who could do it and what they would get:

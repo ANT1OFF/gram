@@ -917,6 +917,39 @@ goes: never the thread's messages.
   is required, and an item revised since is refused (409), as is one no longer open. A Done to any
   other ask is refused (400).
 
+### A desktop's asks for a hosted server
+
+A desktop app signed in to a hosted server that names `asks_endpoint` in its discovery can send
+that server what waits on the person here, for its inbox. Nothing is sent until the person allows
+it: in Settings → Machines → Hosted servers they choose one of their workspaces there and which of
+this computer's workspaces it takes from, and confirm in a dialog the app's main process draws.
+The choice is kept in the device's signed settings, by main, never by the server.
+
+- **Only where allowed.** Each allowed target (`AsksTarget`: the server, its workspace, the sign-in,
+  the local workspaces) has a sink of its own, which reads only those local workspaces' threads,
+  cards, waits and questions (`storeOfWorkspaces`, `desktop-sink.ts`), from an outbox of its own
+  (`desktop-asks-<key>.db`, keyed by all four). What one target queued never goes to another; a
+  target that is stopped, signed out or changed is stopped at once and its outbox deleted.
+- **Only what an ask is.** `ask.opened` keeps an opaque id, its kind, a wait's kind, its card key
+  and one of five fixed labels ("Approval waiting", "Question waiting", "Review waiting", "Plan
+  waiting", "Action waiting", `desktopAskTitle`); `ask.resolved` the id and how it ended;
+  `sink.started` the ids open. Every ask id leaves as `d-` and an HMAC of the local id under this
+  computer's key and the target (`opaqueIds`), so no id Gram or an agent chose leaves; nothing
+  comes back by it, as a desktop's asks are answered here. An ask's own title and text, a tool's or
+  server's name, the thread's title, a draft, a link, a command, a tool's input, choices, a plan,
+  who answered and the proof stay here, as do threads and messages (`minimalAsks`). Main sends only
+  those labels and token ids (`isDesktopAskTitle`, `minimalAskBatch`).
+- **Bound to the sign-in.** What the person allowed holds for the account it was allowed under
+  (`machineMark`); signing in to the server again, as anyone, clears it.
+- **Checked again in main.** Main sends only to the exact target allowed now, and rebuilds every
+  batch from those fields alone for the local workspaces allowed (`minimalAskBatch`), at most
+  256 KiB, refusing the whole batch otherwise. Stopping takes effect on the next batch: nothing
+  allowed is kept anywhere else.
+- **How.** `POST asks_endpoint {workspaceId, batch}` through main, with a token narrowed to
+  `asks:mirror` and bound to the device key, the scope asked only of a server that names the
+  endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
+  to five minutes apart.
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.

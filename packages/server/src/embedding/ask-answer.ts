@@ -1,6 +1,8 @@
 import { NOT_READABLE, readableByOf, readerMay } from "./readable-by.ts";
 import {
   type AnswerQuestionResult,
+  DESKTOP_ASK_REFUSAL,
+  isDesktopAskId,
   type AnswerWorkerQuestionInput,
   type MemoryQuestion,
   InvalidState,
@@ -128,6 +130,7 @@ export interface AskAnswerDeps {
       resolution: WaitResolution,
       revision: number,
       person: string,
+      changing: Effect.Effect<void>,
     ) => Effect.Effect<
       { readonly item: WaitItem; readonly changed: boolean },
       { readonly _tag: string; readonly message: string }
@@ -187,6 +190,7 @@ export const answerAsk = (
           ),
         )
         .pipe(Effect.catchCause((cause) => Effect.logError("an answer went unrecorded", cause)));
+    if (isDesktopAskId(requestId)) return refusal(409, "InvalidState", DESKTOP_ASK_REFUSAL);
     const waited = parseWaitAskId(requestId);
     if (waited !== undefined) {
       const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);
@@ -285,9 +289,15 @@ export const answerWait = (
       const askId = waitAskId(threadId, asked.waitId);
       const note = deps.noteAnswer ?? (() => Effect.void);
       const at = Date.now();
-      yield* note(askId, { answeredBy: person, proof, resolvedAt: at });
       const outcome = yield* waits
-        .resolve(threadId, asked.waitId, { by: "user", at, ending: "done" }, revision, person)
+        .resolve(
+          threadId,
+          asked.waitId,
+          { by: "user", at, ending: "done" },
+          revision,
+          person,
+          note(askId, { answeredBy: person, proof, resolvedAt: at }),
+        )
         .pipe(
           Effect.provideService(ActingPerson, person),
           Effect.provideService(RoutedFor, { person }),

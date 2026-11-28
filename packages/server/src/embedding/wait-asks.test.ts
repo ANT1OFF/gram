@@ -205,6 +205,42 @@ describe("Waiting on you as asks", () => {
     }),
   );
 
+  it.live("an answer to a desktop's ask is refused, saying where it is answered", () =>
+    Effect.gen(function* () {
+      const to = yield* receiver;
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const thread = yield* startThread("anything");
+        const body = JSON.stringify({
+          threadId: thread.id,
+          requestId: "d-0123456789abcdef0123456789abcdef",
+          answer: { kind: "wait", ending: "done" },
+        });
+        const response = yield* answerAsk(
+          { runtimes: { respond: () => Effect.die("not a card") }, store },
+          HttpServerRequest.fromWeb(
+            new Request("http://127.0.0.1/asks/answer", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "content-length": String(Buffer.byteLength(body)),
+              },
+              body,
+            }),
+          ),
+          { id: "person-7", name: "P", role: "member" },
+          "signed",
+        );
+        const web = HttpServerResponse.toWeb(response);
+        expect(web.status).toBe(409);
+        expect(yield* Effect.promise(() => web.json())).toEqual({
+          _tag: "InvalidState",
+          message: "This item lives on a desktop. Answer it in Gram there.",
+        });
+      }).pipe(Effect.provide(serverLayer(undefined, to.url)));
+    }),
+  );
+
   it.live("a restart lists the items still open, so the receiver keeps their asks", () =>
     Effect.gen(function* () {
       const to = yield* receiver;
