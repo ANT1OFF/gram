@@ -398,7 +398,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         );
         expect(digest.text).toContain("acme/app#100, which its PR depends on, drags on");
         expect(digest.text).toContain(
-          "PR acme/shop#12 (checks pending, merge DIRTY) ← acme/app#100",
+          "PR acme/shop#12 (checks pending, conflicts with its base) ← acme/app#100",
         );
         expect(digest.text).toContain("consider stacking #12 on feat/base");
 

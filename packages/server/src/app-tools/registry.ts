@@ -460,7 +460,7 @@ export const bindAppTools = (
                   (refused) =>
                     new AppToolError({
                       tool: descriptor.name,
-                      message: `${refused.message} ${REFUSAL_FOR_AGENT}`,
+                      message: `${refused.message} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
                     }),
                 ),
               );

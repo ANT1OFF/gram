@@ -32,7 +32,7 @@ import {
   waitSent,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf, notifications } from "./service-kit.ts";
+import { inServer, sessionsOf, notifications, wakeOnEverything } from "./service-kit.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -122,9 +122,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
               );
               expect(session.sent[count]!.text).not.toContain("archived → archived");
               expect(session.sent[count]!.text).not.toContain("a worker was");
-              expect(session.sent[count]!.text).toContain(
-                "Archived groups: 1; query with list_workers({includeArchived: true}).",
-              );
+              // The archived group is counted on the card; the text of a follow-up digest leaves it out.
+              expect(session.sent[count]!.text).not.toContain("Archived groups");
               expect(session.sent[count]!.text).not.toContain("old-release");
               expect(digest.archivedGroupCount).toBe(1);
               expect(digest.groups?.some((group) => group.group === "old-release")).toBe(false);
@@ -780,6 +779,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
       Effect.gen(function* () {
         const fake = yield* FakeAgentControl;
         const { session } = yield* openOrchestrator(world);
+        // About events queued behind a stalled one still arriving, not which events wait.
+        yield* wakeOnEverything(session);
         const busy = yield* spawn(session, { feature: "billing", title: "Billing" });
         const worker = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
         yield* settle;

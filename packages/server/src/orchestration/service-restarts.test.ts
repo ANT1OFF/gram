@@ -29,7 +29,7 @@ import {
   waitStatus,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf } from "./service-kit.ts";
+import { inServer, sessionsOf, wakeOnEverything } from "./service-kit.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -173,6 +173,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           world,
           Effect.gen(function* () {
             const { session, thread } = yield* openOrchestrator(world);
+            yield* wakeOnEverything(session);
             const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
             const b = yield* spawn(session, { feature: "billing", title: "Billing" });
             for (const [worker, text] of [
@@ -439,6 +440,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           const runtimes = yield* ThreadRuntimes;
           const orchestration = yield* Orchestration;
           const { session, workspaceId, other } = yield* openOrchestratorAcross(world);
+          yield* wakeOnEverything(session);
           const across = yield* spawn(session, {
             feature: "mail-trigger",
             title: "Mail trigger",
@@ -523,7 +525,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* digests(2);
           expect(session.sent[1]?.text).toContain("advisory overlap, not a verified git conflict");
           expect(session.sent[1]?.text).toContain(
-            "also in warehouse (no local check configured for warehouse; local gate OFF — CI and GitHub rules ap…, branch feat/mail-trigger, 1 changed)",
+            "also in warehouse (local gate off, branch feat/mail-trigger, 1 changed)",
           );
           yield* completeTurn(session);
 
@@ -595,8 +597,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
 
           // The second repo's PR moving is a reason of its own, under the repo's name.
           yield* digests(3);
-          expect(session.sent[2]?.text).toContain(
-            "'Mail trigger (acme/warehouse)': pull request opened; checks passed; pull request merged",
+          expect(session.sent[2]?.text).toMatch(
+            /'Mail trigger \(acme\/warehouse\)': pull request #(\d+) opened; checks passed; pull request #\1 merged/,
           );
         }),
       ),

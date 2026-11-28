@@ -14,6 +14,7 @@ import {
   WORKER_QUESTIONS_KEPT_CLOSED,
   WORKER_QUESTION_TRIAGE_MS,
   type WorkspaceId,
+  pauseLiftedBy,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -96,7 +97,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -490,7 +491,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -808,7 +809,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so its questions are the user's. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so its questions are the user's. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -878,7 +879,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           return yield* toolError(
             tool,
             found.withdrawal !== undefined
-              ? `${found.id} was closed as ${found.withdrawal.how} by ${found.withdrawal.by === "worker" ? "its worker" : "an orchestrator"}, not the user, so there are no words of the user's to attach. Nothing was sent.`
+              ? `${found.id} was closed as ${found.withdrawal.how} by ${found.withdrawal.threadLeft !== undefined ? `Gram when its thread was ${found.withdrawal.threadLeft}` : found.withdrawal.by === "worker" ? "its worker" : "an orchestrator"}, not the user, so there are no words of the user's to attach. Nothing was sent.`
               : found.closedBy === "orchestrator"
                 ? `${found.id} was answered by an orchestrator, not the user, so there are no words of the user's to attach. Nothing was sent.`
                 : found.closedBy === "user"

@@ -65,6 +65,7 @@ export * from "./model-catalogue.ts";
 export * from "./recommended.ts";
 export * from "./issues.ts";
 export * from "./orchestration.ts";
+export * from "./pause-lift.ts";
 export * from "./digest-waiting.ts";
 export * from "./routines.ts";
 export * from "./rules/worker-state.ts";

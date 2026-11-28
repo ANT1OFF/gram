@@ -46,6 +46,7 @@ import {
   type WorkspaceState,
 } from "@gram/contracts";
 import { repoFromPrUrl } from "@gram/git";
+import { localGateOf, withSettledMerge } from "./ledger-facts.ts";
 import { branchPrOf } from "../git/completion.ts";
 import { redactText } from "../logging/redact.ts";
 import type { ThreadPlanRecord } from "../persistence/thread-store.ts";
@@ -278,15 +279,6 @@ const botOnHead = (review: PrStatus["review"]): WorkerPr["botOnHead"] =>
       ? "reviewed"
       : undefined;
 
-const localGateOf = (project: Project | undefined) =>
-  project?.localCheckUnavailable !== undefined
-    ? { localGate: project.localCheckUnavailable }
-    : project === undefined || (project.localCheck?.command?.trim() ?? "") !== ""
-      ? {}
-      : {
-          localGate: `no local check configured for ${project.name}; local gate OFF — CI and GitHub rules apply`,
-        };
-
 /** One PR as a ledger row, with the merge intent its binding carries. */
 export const prRow = (
   repo: string,
@@ -473,7 +465,10 @@ const stateInputOf = (facts: WorkerFacts): WorkerStateInput => {
   const report = facts.lastReport;
   const badges = workerPrBadges(facts);
   const prFacts = combinePrFacts(
-    badges.map((badge) => (badge === undefined ? undefined : prFactsOf(badge))),
+    withSettledMerge(
+      facts,
+      badges.map((b) => b && prFactsOf(b)),
+    ),
   );
   return {
     status: facts.status,
@@ -584,6 +579,8 @@ const entryOf = (
     ...(facts.wakes === undefined || facts.wakes.length === 0 ? {} : { wakes: facts.wakes }),
     ...(thread.runWatches?.length ? { runWatches: thread.runWatches } : {}),
     ...(!FINISHED_STATES.has(state) &&
+    (facts.status === "idle" || facts.status === "cold") &&
+    !waitingOnAutomation(thread, facts.wakes) &&
     pr !== undefined &&
     pr.state === "open" &&
     primaryBadge(facts) !== undefined &&

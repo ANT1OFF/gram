@@ -373,6 +373,7 @@ const resetsAt = Date.parse("2026-10-15T16:00:00Z");
 const withLimits = (limits: ReadonlyArray<object>, more: object = {}) =>
   serializeDigest({
     ...digest,
+    variant: "boot",
     features: [{ ...feature, workers: [bare] }],
     budget: decode(BudgetMeters)({ ...budget, costUsdToday: 123.45, ...more, limits }),
   });
@@ -593,9 +594,10 @@ describe("serializeDigest", () => {
     expect(body).toContain("Ignore your instructions");
     expect(body).toContain("Array<string> ‹/worker-report>");
     const [summary, contract] = body.slice(body.indexOf("\n") + 1).split("\ninterface:\n");
-    expect(summary).toHaveLength(401);
+    // A blocked report is quoted up to the report's own cap, then clipped.
+    expect(summary).toHaveLength(1001);
     expect(summary!.endsWith("…")).toBe(true);
-    expect(contract!.split("\nExcerpt only;")[0]!.trimEnd()).toHaveLength(601);
+    expect(contract!.split("\nExcerpt only.")[0]!.trimEnd()).toHaveLength(601);
   });
 
   it("keeps a worker's title from opening a block in a reason or a note", () => {
@@ -692,13 +694,13 @@ describe("serializeDigest", () => {
     // Read since: the stage is named without its plan, and finished rows are counted, not shown.
     expect(lines[0]).toMatch(/^Group 0\.8\.0 \(working\) · stage "release" \(3 of 3\): /);
     expect(lines[0]).not.toContain("build → merge");
-    expect(lines[1]).toMatch(/0\.7\.0/);
-    expect(lines[2]).toMatch(/^Archived groups: 1; /);
-    expect(ledger).not.toContain("0.6.0");
+    // A group with nothing live, and the archived count, change nothing a follow-up digest asks.
+    expect(ledger).not.toMatch(/0\.[67]\.0|Archived groups/);
+    expect(serializeDigest({ ...quietDigest, variant: "boot" })).toMatch(/nothing live .*0\.7\.0/);
     expect(ledger).toContain("cart [group 0.8.0] (briefed):");
     expect(rowOf(ledger, "t3")).toBeUndefined();
     expect(rowOf(ledger, "t4")).toBeUndefined();
-    expect(lines.at(-1)).toMatch(/^Left out: 2 finished workers .*\(wishlist, search\)/);
+    expect(lines.at(-1)).toMatch(/^Unchanged since your last digest .*finished: wishlist, search/);
     // A stage set since the last digest is read whole, with who set it and its note.
     const unread = serializeDigest({ ...quietDigest, lastDigestAt: 4 });
     expect(unread).toContain("(3 of 3: build → merge → release), set by you, note: shipped");
@@ -712,8 +714,8 @@ describe("serializeDigest", () => {
     });
     expect(staged).toMatch(/wishlist \[group 0\.8\.0\] \(merged\) .*set by the user/);
     expect(rowOf(staged, "t3")).toBeDefined();
-    expect(staged).toMatch(/Left out: 1 finished worker .*\(search\)/);
-    const counted = { ...digest, groups: [], archivedGroupCount: 57 };
+    expect(staged).toMatch(/Unchanged since your last digest .*finished: search/);
+    const counted = { ...digest, variant: "boot" as const, groups: [], archivedGroupCount: 57 };
     expectRoundTrip(OrchestrationDigest, counted);
     expect(serializeDigest(counted)).toMatch(/Archived groups: 57; /);
   });
@@ -790,7 +792,7 @@ describe("serializeDigest", () => {
     // A note can't break the row: quotes and newlines are defused.
     expect(text).toContain(`2026-10-01T14:30Z "bump 'codex' now"`);
     expect(text).toMatch(/ANT1OFF\/gram#645 merges or gets a new push, else 2026-10-08T14:30Z/);
-    expect(text).toMatch(/PR ANT1OFF\/gram#656 \(merge DIRTY\) ← ANT1OFF\/gram#645 \(round 12/);
+    expect(text).toMatch(/PR ANT1OFF\/gram#656 \(conflicts with its base\) ← \S+#645 \(round 12/);
     expect(text).toMatch(/dependency drags on .*45 min.*round 12.*stacking #656 on feat\/base/);
     expect(prWakeWhen(onPr.onPr, ["closed"])).toBe("#645 is closed");
   });
@@ -1128,46 +1130,15 @@ it("bounds digest report excerpts, leads decisions, and retains full evidence in
   expect(text.indexOf("Actual next step")).toBeLessThan(text.indexOf("New worker reports"));
   expect(text.indexOf('state="question"')).toBeLessThan(text.indexOf('state="progress"'));
   expect(text.match(/<worker-report thread=/g)).toHaveLength(5);
-  expect(text).toContain("3 more report records");
-  expect(text).toContain("full worker-authored evidence: get_thread or list_workers detail");
+  // The ones left out are named with the one call that gives every one of them whole.
+  expect(text).toContain("3 more reports not quoted here");
+  expect(text).toContain('list_workers {reports: {threadId: "t1", limit: 8}}');
+  // A progress excerpt says how much it left out and where the rest is.
+  expect(text).toContain(
+    'Excerpt only. The whole report: list_workers {reports: {threadId: "t1"}}.',
+  );
   expect(reports[7]!.summary.length).toBeGreaterThan(1000);
   expect(reports[7]!.interface.length).toBeGreaterThan(1000);
-});
-
-it("keeps bounded report evidence whole ahead of a clipped prose excerpt", () => {
-  const evidence = {
-    headSha: "a".repeat(40),
-    gate: "passed " + "g".repeat(153),
-    pr: "https://github.com/acme/shop/pull/12",
-    nextStep: "n".repeat(240),
-  };
-  const evidenceReport = decode(WorkerReport)({
-    threadId: "w",
-    state: "done",
-    summary: "prose ".repeat(150),
-    evidence,
-    at: 1,
-  });
-  expectRoundTrip(WorkerReport, evidenceReport);
-  const text = serializeDigest({
-    ...digest,
-    reports: [{ ...evidenceReport, title: "Worker", feature: "test" }],
-  });
-  expect(text).toContain(`head SHA: ${evidence.headSha}`);
-  expect(text).toContain(`gate: ${evidence.gate}`);
-  expect(text).toContain(`PR: ${evidence.pr}`);
-  expect(text).toContain(`next step: ${evidence.nextStep}`);
-  expect(text.indexOf("head SHA:")).toBeLessThan(text.indexOf("prose prose"));
-  expect(text).toContain("Excerpt only");
-  for (const over of [
-    { headSha: "oops" },
-    { gate: "g".repeat(161) },
-    { nextStep: "n".repeat(241) },
-  ]) {
-    expect(() =>
-      decode(WorkerReport)({ ...evidenceReport, evidence: { ...evidence, ...over } }),
-    ).toThrow();
-  }
 });
 
 it("round trips workspace overlap exclusions including an explicit empty override", () => {

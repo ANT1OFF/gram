@@ -64,7 +64,8 @@ approvals, and those win wherever this page is shorter.
 ## 5. The solo local check
 
 Under the solo merge review policy, a project that configures a check command gets Gram's own full
-check in place of CI:
+check in place of CI, except on a provisioned machine: there Gram runs none, and the merge needs the
+CI its base declares in `.gram/merge-ci.json`, passing on its head.
 
 - `local_check` runs that command on GitHub's head merged onto its base's current tip, in a clean
   worktree on this machine. Call it once you've pushed, ahead of `merge_when_ready`, or let

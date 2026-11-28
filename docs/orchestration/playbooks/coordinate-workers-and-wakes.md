@@ -25,7 +25,8 @@ wherever this page is shorter.
 - **A running worker that turns out to need another repo** gets it with `add_worker_repo`, not a second
   worker.
 - **A repo outside the workspace** can be named by its project name, or by the absolute path of a git
-  repository's top folder. The call asks the user to add it. If they decline, carry on without it.
+  repository's top folder (a plain folder can't join; `request_directory` reads one). The call asks
+  the user to add it, at every autonomy level. If they decline, carry on without it.
 
 ## Write the spawn
 
@@ -130,13 +131,15 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
   gone. If the branch is gone everywhere, `fromPr: true` recreates it from its pull request's head. The
   thread is cold afterwards: message it to carry on.
 - **Its setup changed** (settings, MCP servers, CLAUDE.md or AGENTS.md, skills): `restart_session`.
-- **The wrong model**: `set_thread_model`, which the user approves.
+- **The wrong model**: `set_thread_model` (no card on your own worker).
 - **Handing work on**: the old worker commits and pushes its branch and reports where it stopped
   (`nextStep`). Spawn the new one with `base` set to that branch and its own `branch`, briefed with
   what the report says is left.
 - **Archive** a worker whose work merged or was delivered once it waits on nothing. Keep one with a
   wake pending or a next pull request to open. Archiving one with an open or monitored pull request is
   refused unless `force`.
-- **As a worker**: when you can't continue, `report` `blocked` with what you tried and ruled out. To
+- **As a worker**: a limit on one step (a refusal, a step only a person takes) is said plainly and
+  the rest finished first; `report` `blocked`, with what you tried and ruled out, only when nothing
+  else can move. To
   settle a conflict with a sibling, `send_message` it by its full `threadId`. After a restart, check
   your worktree, git history and GitHub before you repeat a push, a pull request or a comment.

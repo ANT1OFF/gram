@@ -181,8 +181,8 @@ export const makeApprovalGate = (
             message: userRejected
               ? `The user declined ${name}.${because}`
               : withdrawn
-                ? `Gram did not run ${name}: Gram withdrew its approval card before anyone answered it, so nobody denied it (${resolution.reason}).${request} Read any new message, then call it again if it is still needed.${because}`
-                : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread's current state before retrying.${because}`,
+                ? `Gram did not run ${name}: its approval card was withdrawn unanswered (${resolution.reason}); nobody denied it. Call it again if still needed.${because}`
+                : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread before retrying.${because}`,
             approvalRequired: true,
             approvalResolution: resolution,
           });

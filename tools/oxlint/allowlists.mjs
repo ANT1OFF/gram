@@ -481,7 +481,6 @@ export const MAX_LINES = {
     "packages/agents/src/codex/session.test.ts": 2558,
     "packages/agents/src/codex/session.ts": 1614,
     "packages/contracts/src/domain.ts": 870,
-    "packages/contracts/src/orchestration.test.ts": 1207,
     "packages/contracts/src/orchestration.ts": 1053,
     "packages/contracts/src/questions.ts": 825,
     "packages/contracts/src/rpc/host.ts": 852,

@@ -33,7 +33,6 @@ import {
   wakeConditionWhen,
   WorkerReportState,
   WorkerReportEvidence,
-  WorkerState,
   type MemoryWrite,
   seedOrchestratorPlan,
   type ThreadId,
@@ -67,7 +66,6 @@ import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
 import { ThreadWakes, type WakeInput } from "../wakes/thread-wakes.ts";
-import { compactSharedRow } from "./worker-packing.ts";
 import {
   checkRevision,
   decodeWakeCondition,
@@ -89,6 +87,7 @@ import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { makeWorkerSandbox } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
+import { listWorkersTool } from "./list-workers-tool.ts";
 
 /**
  * The tools only an orchestrator or a worker is bound, and the wake
@@ -348,40 +347,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       handle: (caller, input) => orchestration.adoptThread(caller, input),
     });
 
-    const listWorkers = defineAppTool({
-      descriptor: {
-        name: "list_workers",
-        class: "read",
-        description:
-          "The ledger of your workers, grouped by feature with each feature's stage and group, and the groups with theirs; how many workers are live beside the charter's cap; the subscription limits in use and the share at which new workers pause; the workspace's `autonomy`; `app`, the running Gram's version and build; and `workerModels`, the models spawn_worker takes, each with what the user wants it for (`useFor`) and the `default`. A full window on credits is no reason to avoid that agent's models. Each worker's row gives its state, machine, branch, pull requests, the start of its last report and its pending requests with their requestId; what is empty is left out. `detail` gives full rows: the whole last report with its interface, the activity line, context use and how many messages you sent it. `live` keeps the workers that count against the cap, `state` those in the states named. Archived groups, their stage notes and archived workers are left out unless includeArchived (or `state` names `archived`); `since` (epoch ms) also leaves out archived, merged and delivered ones last active before it. Reading a row: read_playbook coordinate-workers-and-wakes. Link a thread for the user as [title](#threadId).",
-      },
-      audience: ["orchestrator"],
-      input: Schema.Struct({
-        includeArchived: Schema.optionalKey(Schema.Boolean),
-        since: Schema.optionalKey(Schema.Number),
-        state: Schema.optionalKey(Schema.Array(WorkerState)),
-        live: Schema.optionalKey(Schema.Boolean),
-        detail: Schema.optionalKey(Schema.Boolean),
-      }),
-      handle: (caller, { state, detail, ...options }) =>
-        orchestration
-          .listWorkers(caller, { ...options, ...(state === undefined ? {} : { states: state }) })
-          .pipe(
-            Effect.map((ledger) => {
-              const { costUsdToday: _, ...budget } = ledger.budget;
-              return detail === true
-                ? { ...ledger, budget }
-                : {
-                    ...ledger,
-                    budget,
-                    features: ledger.features.map((feature) => ({
-                      ...feature,
-                      workers: feature.workers.map(compactSharedRow),
-                    })),
-                  };
-            }),
-          ),
-    });
+    const listWorkers = listWorkersTool({ orchestration, store });
 
     const report = defineAppTool({
       descriptor: {

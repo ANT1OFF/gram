@@ -404,6 +404,13 @@ export const WorkersPerMachine = Schema.Int.check(
  * What the user lets an orchestrator do. The one limit is how many workers run at once: what an
  * orchestrator spends, and for how long, is bounded by the user's provider, not by Gram.
  */
+/**
+ * More a user may want an orchestrator woken for: `progress` reports, `pullRequests` opening or
+ * going back to work, and `checks` moving on a pull request (failing ones at once, the rest beside).
+ */
+export const DigestWakeAlso = Schema.Literals(["progress", "pullRequests", "checks"]);
+export type DigestWakeAlso = typeof DigestWakeAlso.Type;
+
 export const OrchestratorCharter = Schema.Struct({
   /**
    * The new items (reports that say what they learned, merges, answered questions, finished
@@ -469,6 +476,12 @@ export const OrchestratorCharter = Schema.Struct({
   overlapIgnorePaths: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   /** Exact owner/repo overrides, confined to this workspace. */
   repoMergeReviewPolicies: Schema.optionalKey(RepoMergeReviewPolicies),
+  /**
+   * What wakes the orchestrator at once beyond what it must act on (`DigestWakeAlso`). Absent
+   * wakes it only for that; the rest rides along on its next digest, or comes on its own after a
+   * quiet while.
+   */
+  digestWakeAlso: Schema.optionalKey(Schema.Array(DigestWakeAlso)),
   /**
    * The user's standing instructions for this workspace's workers, which Gram appends to every
    * worker brief spawned here under a line saying whose they are. Absent or blank appends nothing;
