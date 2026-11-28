@@ -557,8 +557,17 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             reports: [{ ...original, threadId: a.thread.id }],
           });
           expect(session.sent[1]!.text).toContain(
-            "full worker-authored evidence: get_thread or list_workers detail",
+            `The whole report: list_workers {reports: {threadId: "${a.thread.id}"}}`,
           );
+          // And that call gives it whole.
+          const read = (yield* session.callTool("list_workers", {
+            reports: { threadId: a.thread.id },
+          })) as {
+            readonly total: number;
+            readonly reports: ReadonlyArray<{ readonly interface?: string }>;
+          };
+          expect(read.total).toBe(1);
+          expect(read.reports[0]?.interface).toBe(longContract);
           expect((yield* outboxOf(workspaceId)).ackedReportSeq).toBe(0);
           expect(
             (yield* outboxOf(workspaceId)).inFlight?.interfacesRead?.[a.thread.id],

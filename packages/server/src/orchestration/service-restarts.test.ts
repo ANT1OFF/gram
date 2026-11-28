@@ -525,7 +525,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* digests(2);
           expect(session.sent[1]?.text).toContain("advisory overlap, not a verified git conflict");
           expect(session.sent[1]?.text).toContain(
-            "also in warehouse (no local check configured for warehouse; local gate OFF — CI and GitHub rules ap…, branch feat/mail-trigger, 1 changed)",
+            "also in warehouse (local gate off, branch feat/mail-trigger, 1 changed)",
           );
           yield* completeTurn(session);
 
