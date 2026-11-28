@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { threadCutOff } from "@gram/agents";
 import {
   aboveHigh,
   type AgentKind,
@@ -469,7 +470,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "send_message",
         class: "crossThread",
         description:
-          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads or list_workers; shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, for a paste the worker needs. Link a thread for the user as [title](#threadId).',
+          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads or list_workers; shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
       },
       input: inputAliases(
         Schema.Struct({
@@ -641,7 +642,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
       descriptor: {
         name: "stop_thread",
         class: "crossThread",
-        description: "Stop another thread's running turn. The user approves it.",
+        description: "Stop another thread's turn. Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({ threadId: Schema.NonEmptyString }),
       needsApproval,
@@ -672,7 +673,14 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             return { threadId: target.thread.id, stopped: false, status: target.status };
           }
           if (orchestration !== undefined) yield* orchestration.noteStop(caller, target.thread.id);
-          yield* runtimes.interrupt(target.thread.id, { endLimitWait: true });
+          const toldByWrapUp =
+            orchestration !== undefined &&
+            (yield* orchestration.isDelegated(caller, target.thread.id));
+          const stopper = yield* store.getThread(caller).pipe(Effect.option);
+          yield* runtimes.interrupt(target.thread.id, {
+            endLimitWait: true,
+            ...(toldByWrapUp || Option.isNone(stopper) ? {} : { by: threadCutOff(stopper.value) }),
+          });
           return { threadId: target.thread.id, stopped: true };
         }).pipe(Effect.mapError(toolError("stop_thread"))),
     });
@@ -682,7 +690,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "restart_session",
         class: "crossThread",
         description:
-          "Restart an agent session so it rereads its setup (settings, MCP servers and connectors, CLAUDE.md or AGENTS.md, skills, the agent CLI) after a change; the conversation carries on. Without threadId it is your own, restarting once this turn ends, so end your turn. Another thread's restarts at once when at rest, stopping its background tasks; mid-turn it restarts when the turn ends, unless interrupt: true cuts the turn off. On your own worker at full autonomy this needs no approval; on any other thread the user approves it.",
+          "Restart an agent session so it rereads its setup (settings, MCP servers and connectors, CLAUDE.md or AGENTS.md, skills, the agent CLI) after a change; the conversation carries on. Without threadId it is your own, restarting once this turn ends, so end your turn. Another thread's restarts at once when at rest, stopping its background tasks; mid-turn it restarts when the turn ends, unless interrupt: true cuts the turn off. On your own worker this needs no approval; on any other thread the user approves it.",
       },
       input: Schema.Struct({
         threadId: Schema.optionalKey(Schema.NonEmptyString),
@@ -711,9 +719,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
               ? caller
               : (yield* summaryOf(tool, threadId)).thread.id;
           const own = target === caller;
+          const asker = yield* store.getThread(caller).pipe(Effect.option);
           const outcome = yield* runtimes.restartSession(
             target,
             !own && interrupt === true ? "interrupt" : "afterTurn",
+            Option.isNone(asker) ? undefined : threadCutOff(asker.value),
           );
           return {
             threadId: target,
@@ -730,7 +740,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "set_thread_model",
         class: "crossThread",
         description:
-          "Switch another thread to a different model of its agent, optionally through a gateway profile (the thread's current profile when omitted). The user approves it.",
+          "Switch another thread to another model of its agent, optionally through a gateway profile (its current one when omitted). Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,
@@ -797,7 +807,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "set_thread_effort",
         class: "crossThread",
         description:
-          "Use `effort` (`variant` is an alias). Set another thread's reasoning effort, when its model has the setting. The user approves it.",
+          "Use `effort` (`variant` is an alias). Set another thread's reasoning effort, where its model has one. Asks the user unless it's your own worker.",
       },
       input: inputAliases(
         Schema.Struct({ threadId: Schema.NonEmptyString, variant: ReasoningVariant }),
@@ -842,7 +852,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "archive_thread",
         class: "crossThread",
         description:
-          "Archive another thread: it's parked off the active list; nothing is deleted. An archived thread isn't woken by its pull request's checks or review, so archiving one with an open or monitored pull request is refused unless `force`. The user approves it.",
+          "Archive another thread: it's parked off the active list; nothing is deleted. One with an open or monitored pull request, which would no longer wake it, is refused unless `force`. Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,

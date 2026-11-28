@@ -32,6 +32,8 @@ import {
 } from "./definition.ts";
 import { inputLengthProblem } from "./input.ts";
 import { DecisionHook, REFUSAL_FOR_AGENT } from "../embedding/decision-hook.ts";
+import { ASKED_ALREADY, notifyRepeatsAsk } from "../embedding/ask-notices.ts";
+import { ServerConfig } from "../config.ts";
 import { RoutedFor, threadOwner } from "../host/ownership.ts";
 import {
   anyPrivate,
@@ -51,6 +53,7 @@ import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { sendFileTool } from "./file-tools.ts";
 import { sentFromMachinesHere } from "./sent-from-machines.ts";
+import { threadPlacesHere } from "../preview/places.ts";
 import { setPlanTool } from "./plan-tool.ts";
 import { sessionAppTools } from "./session-tools.ts";
 import { showMockTool } from "./show-mock.ts";
@@ -459,7 +462,7 @@ export const bindAppTools = (
                   (refused) =>
                     new AppToolError({
                       tool: descriptor.name,
-                      message: `${refused.message} ${REFUSAL_FOR_AGENT}`,
+                      message: `${refused.message} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
                     }),
                 ),
               );
@@ -518,7 +521,9 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
       const waits = yield* ThreadWaits;
       const checkouts = yield* CheckoutService;
       const sentFromMachines = yield* sentFromMachinesHere;
+      const placesOf = yield* threadPlacesHere;
       const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
+      const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
       const lineage = (threadId: ThreadId) =>
         store.getThread(threadId).pipe(
           Effect.map((thread) => threadOwner(hosts?.ownerOf ?? (() => undefined), thread)),
@@ -716,15 +721,18 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
           kind: Schema.optionalKey(Schema.Literals(["needsInput", "done", "error", "info"])),
         }),
         handle: (threadId, { title, body, kind = "info" }) =>
-          hub
-            .publish({
+          Effect.gen(function* () {
+            if (yield* notifyRepeatsAsk(config, store, threadId, kind))
+              return { notified: false, why: ASKED_ALREADY };
+            yield* hub.publish({
               type: "notify",
               kind,
               title,
               ...(body === undefined ? {} : { body }),
               threadId,
-            })
-            .pipe(Effect.as({ notified: true })),
+            });
+            return { notified: true };
+          }),
       });
 
       const definitions: Array<AppToolDefinition> = [
@@ -740,7 +748,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         notifyUser,
         showPanelTool(hub),
         sendFileTool(runtimes, store, sentFromMachines),
-        showMockTool(runtimes, store),
+        showMockTool(runtimes, store, placesOf),
         ...sessionAppTools(runtimes, store),
         moveToWorktreeTool(runtimes, store, checkouts),
         showWidgetTool(runtimes),

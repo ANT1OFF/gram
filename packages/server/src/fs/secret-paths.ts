@@ -1,7 +1,7 @@
 import { InvalidState } from "@gram/contracts";
 import { isInside, physicalPathAsync, tryRealPath, tryRealPathSync } from "@gram/git";
 import type { FileHandle } from "node:fs/promises";
-import { readlink } from "node:fs/promises";
+import { readlink, stat } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import { delimiter, dirname, isAbsolute, resolve } from "node:path";
 
@@ -112,3 +112,72 @@ export const refuseSecretHandle = (
         (real) =>
           insideSecret(real, realSecrets) ? Effect.fail(secretRefusal(path)) : Effect.void,
       );
+
+/**
+ * `secrets` as they are now: each as configured and where it really is at this moment, so a
+ * configured link whose target was changed since the server started is held to its new target.
+ */
+export const secretPlacesNow = (
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<string>> =>
+  secrets.length === 0
+    ? Effect.succeed([])
+    : Effect.promise(async () => [
+        ...new Set(
+          (
+            await Promise.all(
+              secrets.map(async (secret) => [
+                resolve(secret),
+                (await tryRealPath(secret)) ?? resolve(secret),
+              ]),
+            )
+          ).flat(),
+        ),
+      ]);
+
+/**
+ * Refuses the file `handle` holds, opened as `path`, when it is one of the deployment's `secrets`
+ * as configured, resolved now (`secretPlacesNow`): by the name `path` was given, where that leads,
+ * and the name the kernel gives the open file on Linux, which no link swapped in after the open
+ * can change.
+ */
+export const refuseSecretNow = (
+  handle: FileHandle,
+  path: string,
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<void, InvalidState> =>
+  secrets.length === 0
+    ? Effect.void
+    : Effect.gen(function* () {
+        const now = yield* secretPlacesNow(secrets);
+        const names = yield* Effect.promise(async () => [
+          resolve(path),
+          await physicalPathAsync(resolve(path)),
+          ...(process.platform === "linux"
+            ? [await readlink(`/proc/self/fd/${handle.fd}`).catch(() => resolve(path))]
+            : []),
+        ]);
+        if (names.some((name) => insideSecret(name, now))) return yield* secretRefusal(path);
+        const opened = yield* Effect.promise(() => handle.stat({ bigint: true }));
+        if (yield* isSecretFile(opened, secrets)) return yield* secretRefusal(path);
+      });
+
+/**
+ * Whether `file`, by its device and inode, is one of the configured `secrets` that is a file: a
+ * hard link to a secret has another name, inside a checkout say, but is the same file.
+ */
+export const isSecretFile = (
+  file: { readonly dev: bigint; readonly ino: bigint },
+  secrets: ReadonlyArray<string>,
+): Effect.Effect<boolean> =>
+  secrets.length === 0
+    ? Effect.succeed(false)
+    : Effect.promise(async () => {
+        for (const secret of secrets) {
+          const info = await stat(secret, { bigint: true }).catch(() => undefined);
+          if (info?.isFile() === true && info.dev === file.dev && info.ino === file.ino) {
+            return true;
+          }
+        }
+        return false;
+      });

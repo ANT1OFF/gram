@@ -1,5 +1,16 @@
 import { dreamSupportFor, type OutwardGate, type ToolAudience } from "@gram/agents";
 import {
+  actionUrgency,
+  moreUrgent,
+  reportUrgency,
+  stateUrgency,
+  waitsOnSomeone,
+  wakeOf,
+  type Urgency,
+} from "./wake-policy.ts";
+import { actionEvidenceKey, actionEvidenceText } from "./action-evidence.ts";
+import { workText } from "./work-text.ts";
+import {
   AgentKind,
   type Autonomy,
   autonomyOf,
@@ -21,6 +32,7 @@ import {
   type DigestChange,
   type DigestReport,
   type DigestVariant,
+  type DigestWakeAlso,
   FEATURE_PLAN_MAX_STAGES,
   FEATURE_STAGE_MAX,
   FEATURE_STAGE_NOTE_MAX,
@@ -78,7 +90,6 @@ import {
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
-import { redactText } from "../logging/redact.ts";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
 import { ROLE_AGENTS } from "./role-agents.ts";
 
@@ -1185,77 +1196,6 @@ export const newDigestReports = (
   });
 };
 
-const actionEvidenceText = (worker: FeatureLedgerEntry["workers"][number]): string => {
-  const request = worker.pendingRequests[0];
-  if (request !== undefined)
-    return `user: answer ${request.kind}${request.requestId ? ` [request ${request.requestId}]` : ""}`;
-  const prs = [
-    worker.pr,
-    ...(worker.morePrs ?? []),
-    ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
-  ].filter((pr) => pr?.state === "open");
-  for (const pr of prs) {
-    if (pr === undefined) continue;
-    const name = `${pr.repo}#${pr.number}`;
-    if (pr.mergeState === "DIRTY")
-      return `verified git conflict on ${name}; this worker must resolve it`;
-    if (pr.mergeWhenReady?.hold !== undefined)
-      return `${name}: merge held: ${workText(pr.mergeWhenReady.hold)}; preserve the hold until its owner releases it`;
-    const dependencies = (pr.dependsOn ?? []).filter(
-      (dependency) => dependency.mergeAfter !== false && dependency.state !== "merged",
-    );
-    if (dependencies.length > 0)
-      return `${name}: wait for dependencies ${dependencies.map((dependency) => `${dependency.repo}#${dependency.number}${dependency.threadId ? ` [thread ${dependency.threadId}]` : ""}`).join(", ")}`;
-    if (pr.checks?.startsWith("failing"))
-      return `${name}: CI failing; this worker must inspect and fix the failed checks`;
-    if (pr.checks?.startsWith("pending")) return `${name}: CI pending; wait for checks to settle`;
-    if (pr.verdictOnHead === "changesRequested" || pr.reviewDecision === "CHANGES_REQUESTED")
-      return `${name}: review requests changes; this worker must address the findings`;
-    if (pr.botOnHead === "reviewing") return `${name}: review in flight; wait for its findings`;
-    if (pr.reviewDecision === "REVIEW_REQUIRED")
-      return `${name}: awaiting requested review${pr.reviewRequests?.length ? ` from ${pr.reviewRequests.map((reviewer) => workText(reviewer.name)).join(", ")}` : ""}`;
-  }
-  if (worker.runWatches?.length)
-    return `workflow monitors pending: ${worker.runWatches.map((run) => `${run.repo} run ${run.runId}`).join(", ")}; keep this worker available`;
-  if (worker.wakes?.length)
-    return "scheduled wake pending; keep this worker available for its recorded next step";
-  return "wait evidence changed; read this worker's current row before choosing the next action";
-};
-
-const actionEvidenceKey = (worker: FeatureLedgerEntry["workers"][number]): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify({
-        prs: [
-          worker.pr,
-          ...(worker.morePrs ?? []),
-          ...(worker.alsoIn ?? []).flatMap((repo) => [repo.pr, ...(repo.morePrs ?? [])]),
-        ]
-          .filter((pr) => pr !== undefined && pr.state !== "closed")
-          .map((pr) =>
-            pr?.state === "merged"
-              ? { repo: pr.repo, number: pr.number, state: pr.state }
-              : {
-                  ...pr,
-                  conflictedMin: undefined,
-                  dependsOn: pr?.dependsOn?.map((dependency) => ({
-                    ...dependency,
-                    rounds: undefined,
-                  })),
-                },
-          ),
-        requests: worker.pendingRequests.map((request) => [
-          request.requestId,
-          request.kind,
-          request.summary,
-        ]),
-        wakes: worker.wakes,
-        runs: worker.runWatches,
-        reportStands: worker.reportStands,
-      }),
-    )
-    .digest("hex");
-
 /** The ledger as of the last acknowledged digest, by thread id; plain JSON, so the outbox stores it as is. */
 export type DigestSnapshot = Readonly<Record<string, WorkerSnapshot>>;
 
@@ -1264,8 +1204,13 @@ export interface DigestDiff {
   readonly changes: ReadonlyArray<DigestChange>;
   /** Feature-level transitions, for `OrchestrationDigest.notes`. */
   readonly notes: ReadonlyArray<string>;
-  /** Whether this diff alone justifies a turn of the orchestrator. */
+  /** Whether this diff alone justifies a turn of the orchestrator now (`Urgency` `now`). */
   readonly worthWaking: boolean;
+  /**
+   * Nothing in it is `now`, but something is `later`: it rides along on the next digest, or goes on
+   * its own after `COALESCE_WINDOW_MS`.
+   */
+  readonly later: boolean;
   /** What to persist once the digest carrying this diff is acknowledged. */
   readonly nextSnapshot: DigestSnapshot;
 }
@@ -1282,9 +1227,9 @@ const WORKTREE_GONE =
 const READY_NEXT = "Merging is the user's: tell them it is ready, and in what order to merge";
 const READY_NEXT_FULL =
   "Merge it as your standing decisions and the order of merging allow (`set_auto_merge`, or brief its workers), and tell the user what you merged; ask only what no decision covers";
-const DELIVERED_NEXT = "merging or whatever comes next is yours or the user's to decide";
+const DELIVERED_NEXT = "what comes next is yours or the user's to decide";
 const MERGED_NEXT =
-  "archive its workers with `archive_thread` once you no longer need them; their worktrees and branches stay";
+  "archive its workers with `archive_thread` once nothing waits on them (a stage or monitor of theirs still counts); their worktrees and branches stay";
 
 const featureNote = (
   state: WorkerState,
@@ -1300,6 +1245,7 @@ const featureNote = (
       : `${delivered} workers have delivered where no pull request can be opened`;
   switch (state) {
     case "inReview":
+      if (live.length < 2) return undefined;
       return delivered === 0
         ? "every worker now has a pull request in review"
         : `every pull request is now in review, and ${beside}`;
@@ -1309,10 +1255,10 @@ const featureNote = (
         : `every pull request is approved on head with green checks, and ${beside}. ${readyNext}; the delivered work is not merged`;
     case "delivered":
       return delivered === live.length
-        ? `every worker has delivered; no pull requests exist here, so nothing is merged — ${DELIVERED_NEXT}`
+        ? `delivered, with no pull request of its own to merge; act on its report, then archive its ${live.length === 1 ? "worker" : "workers"} with \`archive_thread\` — ${DELIVERED_NEXT}`
         : `every pull request is merged, and ${beside}; that work is not merged — ${DELIVERED_NEXT}`;
     case "merged":
-      return `every pull request is merged; explicit process stages and monitors remain independent — ${MERGED_NEXT}`;
+      return `every pull request is merged: ${MERGED_NEXT}`;
     default:
       return undefined;
   }
@@ -1354,8 +1300,12 @@ const snapshotStates = (snapshot: DigestSnapshot): ReadonlyMap<string, WorkerSta
 export const digestDiff = (input: {
   readonly snapshot: DigestSnapshot;
   readonly ledger: { readonly features: ReadonlyArray<FeatureLedgerEntry> };
-  /** Reports filed since the last acknowledged digest. */
-  readonly reports: ReadonlyArray<Pick<WorkerReport, "threadId">>;
+  /** Reports filed since the last acknowledged digest; one without a state counts as a decision. */
+  readonly reports: ReadonlyArray<
+    Pick<WorkerReport, "threadId"> & { readonly state?: WorkerReport["state"] | undefined }
+  >;
+  /** What the charter has wake the orchestrator at once beyond what it must act on. */
+  readonly wakeAlso?: ReadonlyArray<DigestWakeAlso> | undefined;
   /** Workers removed while parked, including ones archived since the last delivered snapshot. */
   readonly archivedRemovals?: ReadonlyArray<ThreadId> | undefined;
   /** By thread id, how many of each worker's turns have ended with nothing queued behind them. */
@@ -1390,11 +1340,20 @@ export const digestDiff = (input: {
   const changes: Array<DigestChange> = [];
   const notes: Array<string> = [];
   const next: Record<string, WorkerSnapshot> = {};
-  let loud = false;
+  let urgency: Urgency = "none";
+  const workers = new Map(
+    ledger.features
+      .flatMap((feature) => feature.workers)
+      .map((worker) => [worker.threadId, worker]),
+  );
+  const also = new Set(input.wakeAlso ?? []);
   const ownedCi = ciFixOwnedPrs(ledger.features.flatMap((feature) => feature.workers));
 
   for (const feature of ledger.features) {
     const quietFeature = held(feature.feature);
+    const raise = (by: Urgency) => {
+      if (!quietFeature) urgency = moreUrgent(urgency, by);
+    };
     for (const worker of feature.workers) {
       const before = snapshot[worker.threadId];
       const contract =
@@ -1433,7 +1392,7 @@ export const digestDiff = (input: {
               : `the thread of its worker ${label(worker.title)} is closed`,
           ),
         );
-        loud ||= !quietFeature;
+        raise("now");
       }
       if (worker.state === "archived") continue;
       const named = { threadId: worker.threadId, feature: worker.feature, title: worker.title };
@@ -1475,20 +1434,19 @@ export const digestDiff = (input: {
           }`,
         );
       }
-      const actionChanged =
-        before?.actionKey !== undefined && before.actionKey !== actionEvidenceKey(worker);
-      if (actionChanged) {
-        remarks.push(actionEvidenceText(worker));
-      }
+      const action =
+        before?.actionKey !== undefined && before.actionKey !== actionEvidenceKey(worker)
+          ? actionUrgency(worker, also)
+          : "none";
+      if (action !== "none") remarks.push(actionEvidenceText(worker));
+      const alarming = wentQuiet || switched || worker.worktreeMissing === true;
       if (before === undefined) {
         changes.push({
           ...named,
           to: worker.state,
           ...(remarks.length === 0 ? {} : { note: remarks.join("; ") }),
         });
-        loud ||=
-          !quietFeature &&
-          (wentQuiet || worker.worktreeMissing === true || !QUIET_STATES.has(worker.state));
+        raise(alarming ? "now" : stateUrgency(undefined, worker.state, also));
         continue;
       }
       if (before.interface !== undefined && contract !== before.interface) {
@@ -1503,15 +1461,11 @@ export const digestDiff = (input: {
         to: worker.state,
         ...(remarks.length === 0 ? {} : { note: remarks.join("; ") }),
       });
-      loud ||=
-        !quietFeature &&
-        (wentQuiet ||
-          switched ||
-          actionChanged ||
-          worker.worktreeMissing === true ||
-          contract !== before.interface ||
-          (before.state !== worker.state &&
-            (!QUIET_STATES.has(before.state) || !QUIET_STATES.has(worker.state))));
+      raise(
+        alarming || contract !== before.interface
+          ? "now"
+          : moreUrgent(action, stateUrgency(before.state, worker.state, also)),
+      );
     }
   }
 
@@ -1527,7 +1481,7 @@ export const digestDiff = (input: {
       to: "archived",
       note: "no longer your worker: it was detached or closed",
     });
-    loud ||= !held(before.feature);
+    if (!held(before.feature)) urgency = "now";
     for (const key of before.failing ?? []) {
       if (ownedCi.has(key) || before.orphaned?.includes(key) === true) continue;
       notes.push(
@@ -1553,7 +1507,20 @@ export const digestDiff = (input: {
   return {
     changes,
     notes,
-    worthWaking: loud || input.reports.some((report) => !heldThreads.has(report.threadId)),
+    ...wakeOf(
+      input.reports
+        .filter((report) => !heldThreads.has(report.threadId))
+        .reduce<Urgency>(
+          (most, report) =>
+            moreUrgent(
+              most,
+              report.state === undefined || waitsOnSomeone(workers.get(report.threadId))
+                ? "now"
+                : reportUrgency(report.state, also),
+            ),
+          urgency,
+        ),
+    ),
     nextSnapshot: next,
   };
 };
@@ -1596,6 +1563,33 @@ export const quietWorkers = (input: {
         worker.overlapsWith.length === 0 &&
         (worker.wakes ?? []).length === 0,
     )
+    .map((worker) => worker.threadId);
+};
+
+/**
+ * Live workers a digest's text folds into one line (`OrchestrationDigest.unchanged`): no change,
+ * report or question about them since the digest the orchestrator last took, so it holds their row
+ * already. Like `quietWorkers`, only for a `digest` or `away`; `quiet` ones are left to that.
+ */
+export const unchangedWorkers = (input: {
+  readonly variant: DigestVariant;
+  readonly features: ReadonlyArray<FeatureLedgerEntry>;
+  readonly changes: ReadonlyArray<Pick<DigestChange, "threadId">>;
+  readonly reports: ReadonlyArray<Pick<WorkerReport, "threadId">>;
+  /** Threads whose questions the digest carries. */
+  readonly asked?: ReadonlyArray<string>;
+  readonly quiet: ReadonlyArray<ThreadId>;
+}): ReadonlyArray<ThreadId> => {
+  if (input.variant !== "digest" && input.variant !== "away") return [];
+  const skip = new Set<string>([
+    ...input.changes.map((change) => change.threadId),
+    ...input.reports.map((report) => report.threadId),
+    ...(input.asked ?? []),
+    ...input.quiet,
+  ]);
+  return input.features
+    .flatMap((feature) => feature.workers)
+    .filter((worker) => worker.state !== "archived" && !skip.has(worker.threadId))
     .map((worker) => worker.threadId);
 };
 
@@ -1662,6 +1656,8 @@ export const requestWakeMs = (kind: string): number =>
 
 /** A PR badge reduced to what a wake turns on. */
 export interface PrMark {
+  /** The PR's number, so a worker moving to another PR reads as that one opening. */
+  readonly number?: number | undefined;
   readonly state: "open" | "merged" | "closed";
   readonly checks: ChecksRollup;
   readonly verdictOnHead?: "approved" | "changesRequested" | undefined;
@@ -1729,10 +1725,13 @@ const prReason = (
   current: PrMark | undefined,
 ): string | undefined => {
   if (current === undefined) return undefined;
-  if (previous === undefined || current.state !== previous.state) {
-    if (current.state === "merged") return "pull request merged";
-    if (current.state === "closed") return "pull request closed";
-    return previous === undefined ? "pull request opened" : "pull request reopened";
+  const pr = current.number === undefined ? "pull request" : `pull request #${current.number}`;
+  const another =
+    previous !== undefined && current.number !== undefined && previous.number !== current.number;
+  if (previous === undefined || another || current.state !== previous.state) {
+    if (current.state === "merged") return `${pr} merged`;
+    if (current.state === "closed") return `${pr} closed`;
+    return previous === undefined || another ? `${pr} opened` : `${pr} reopened`;
   }
   if (current.state !== "open") return undefined;
   if (current.mergeState === "DIRTY" && previous.mergeState !== "DIRTY")
@@ -1812,7 +1811,7 @@ export interface PendingReason {
 export const coalesceReasons = (pending: ReadonlyArray<PendingReason>): ReadonlyArray<string> => {
   const merged = new Set(
     pending
-      .filter((each) => each.type === "pr" && each.reason.endsWith(": pull request merged"))
+      .filter((each) => each.type === "pr" && /: pull request (#\d+ )?merged$/.test(each.reason))
       .map((each) => each.worker),
   );
   const kept = pending.filter(
@@ -1917,7 +1916,11 @@ export const tidyNotes = (input: {
   );
   const saidByFeature = new Set(
     input.features
-      .filter((feature) => feature.state === "merged" && previous.get(feature.feature) !== "merged")
+      .filter(
+        (feature) =>
+          (feature.state === "merged" || feature.state === "delivered") &&
+          previous.get(feature.feature) !== feature.state,
+      )
       .map((feature) => feature.feature),
   );
   const newIdle = idle.filter(
@@ -1927,9 +1930,8 @@ export const tidyNotes = (input: {
     const states = new Set(newIdle.map((worker) => worker.state));
     const how = states.size === 2 ? "merged or delivered" : [...states][0]!;
     const older = idle.length - newIdle.length;
-    const more = older === 0 ? "" : " more";
     notes.push(
-      `Housekeeping: ${newIdle.length === 1 ? `1${more} worker is` : `${newIdle.length}${more} workers are`} ${how}, reported done and not archived (${named(newIdle.map((worker) => label(worker.title)))})${older === 0 ? "" : `, beside the ${older} already noted`}. Archive them with \`archive_thread\` unless one still waits on something, a timer or a next pull request.`,
+      `Housekeeping: archive ${named(newIdle.map((worker) => label(worker.title)))} with \`archive_thread\`: ${newIdle.length === 1 ? "it is" : "they are"} ${how}, reported done and wait${newIdle.length === 1 ? "s" : ""} on nothing Gram can see. Keep any that still has a next step of its own.${older === 0 ? "" : ` (${older} more noted before.)`}`,
     );
   }
 
@@ -1951,7 +1953,7 @@ export const tidyNotes = (input: {
   if (newBehind.length > 0) {
     const at = newBehind.map(({ what, stage }) => `${what} at ${label(stage!.stage)}`);
     notes.push(
-      `Process remains explicitly staged after PR merge: ${at.join(", ")}. Check the recorded stage and its owner; merging a PR does not complete that process. Preserve user-set stages until the user or actual progress changes them.`,
+      `Merged, but its stage isn't the last: ${at.join(", ")}. A merge doesn't end that process: move the stage when the work does, and leave one the user set to them.`,
     );
   }
 
@@ -1999,18 +2001,6 @@ type BackgroundWork = Pick<BackgroundTask, "kind" | "description" | "command" | 
 /** How many pieces of stopped background work a restart names before it counts the rest. */
 export const RESTART_WORK_NAMED = 5;
 
-const workText = (text: string): string => {
-  const line = redactText(text)
-    .replaceAll(/\s+/g, " ")
-    .trim()
-    .replaceAll("<", "‹")
-    .replaceAll(">", "›")
-    .replaceAll("`", "'")
-    .replaceAll("“", '"')
-    .replaceAll("”", '"');
-  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
-};
-
 const workLabel = (work: BackgroundWork): string => {
   const shown = workText(work.command ?? work.description);
   switch (work.kind) {
@@ -2053,12 +2043,10 @@ export const restartNote = (costs: ReadonlyArray<RestartCost>): string | undefin
   if (cut.length === 0 && stopped.length === 0) return undefined;
   const parts: Array<string> = [];
   if (cut.length > 0) {
-    const listed = cut.map(
-      (cost) =>
-        `${who(cost)} (${cost.continued ? "asked to continue where it left off" : "idle until messaged"})`,
-    );
+    const resumed = cut.filter((cost) => cost.continued).map(who);
+    const idle = cut.filter((cost) => !cost.continued).map(who);
     parts.push(
-      `A restart cut ${cut.length === 1 ? "this worker" : `these ${cut.length} workers`} off mid-turn, so ${cut.length === 1 ? "it isn't" : "none is"} working now whatever the ledger says: ${listed.join(", ")}. Before you set one going again, have it check its worktree, git history and GitHub so no push, pull request or comment goes out twice.`,
+      `A restart cut ${cut.length === 1 ? "this worker" : `these ${cut.length} workers`} off mid-turn.${resumed.length === 0 ? "" : ` Gram asked ${resumed.join(", ")} to continue where ${resumed.length === 1 ? "it" : "they"} left off: leave ${resumed.length === 1 ? "it" : "them"}.`}${idle.length === 0 ? "" : ` ${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle until messaged, whatever the ledger says: before you set one going again, have it check its worktree, git history and GitHub so no push, pull request or comment goes out twice.`}`,
     );
   }
   if (stopped.length > 0) {
@@ -2670,6 +2658,22 @@ export const groupOf = (
   feature: string,
 ): string | undefined =>
   Object.entries(groups ?? {}).find(([, each]) => each.features.includes(feature))?.[0];
+
+/**
+ * Whether the user was already away when the orchestrator took its last digest, which told it how
+ * to write for their return (`OrchestrationDigest.userStillAway`). A `boot` starts a session that
+ * hasn't read it, so it never is.
+ */
+export const userStillAway = (
+  awayMinutes: number | undefined,
+  lastDigestAt: number | undefined,
+  now: number,
+  variant: DigestVariant,
+): boolean =>
+  variant !== "boot" &&
+  awayMinutes !== undefined &&
+  lastDigestAt !== undefined &&
+  lastDigestAt - (now - awayMinutes * 60_000) >= USER_AWAY_AFTER_MINUTES * 60_000;
 
 /**
  * Whole minutes the user has been away from Gram at `now`, for a digest to say, given when the app

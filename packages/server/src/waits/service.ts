@@ -5,6 +5,7 @@ import {
   WaitId,
   waitData,
   waitContentOf,
+  waitIsFor,
   withWaitChange,
   type MessageId,
   type GramUIMessageChunk,
@@ -94,13 +95,18 @@ export interface ThreadWaitsShape {
    * resolving one already resolved keeps the first resolution.
    * Reopening is refused while `MAX_OPEN_WAITS` are open, as adding one is. With `revision`, an item
    * revised since (`waitRevision`) is left as it is: the resolver read another version of it.
-   * A deleted item is left as it is too.
+   * A deleted item is left as it is too. With `person`, a person's own Done, Dismiss or Undo, an
+   * item that waits on someone else (`waitIsFor`) is refused as not found: a person settles only
+   * their own items and the ones for anyone, wherever they read its id. `changing` runs once this
+   * call changed the item, under the write lock, before anyone hears of it.
    */
   resolve(
     threadId: ThreadId,
     id: WaitId,
     resolution: WaitResolution | undefined,
     revision?: number,
+    person?: string,
+    changing?: Effect.Effect<void>,
   ): Effect.Effect<{ readonly item: WaitItem; readonly changed: boolean }, NotFound | WaitsFull>;
   /**
    * Deletes an item: resolves it as withdrawn when it is open, then keeps it only as the record of
@@ -283,10 +289,16 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
               } satisfies WaitPut;
             }),
           ),
-        resolve: (threadId, id, resolution, revision) =>
+        resolve: (threadId, id, resolution, revision, person, changing) =>
           writes.withPermits(1)(
             Effect.gen(function* () {
               const before = yield* store.getWait(threadId, id);
+              if (person !== undefined && !waitIsFor(before, person))
+                return yield* new NotFound({
+                  entity: "wait",
+                  id,
+                  message: `no item ${id} waits on you in this thread`,
+                });
               if (
                 before.deletedAt !== undefined ||
                 (revision !== undefined && waitRevision(before) !== revision)
@@ -300,6 +312,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
               const item = yield* store.resolveWait(threadId, id, resolution);
               const changed = before.resolvedAt !== item.resolvedAt;
               if (changed) {
+                if (changing !== undefined) yield* changing;
                 yield* publish(threadId);
                 yield* restyle(threadId, item);
               }

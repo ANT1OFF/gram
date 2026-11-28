@@ -28,6 +28,18 @@ Run `bun run check:scaffold` and the checks the change calls for, chosen from th
 [verification matrix](docs/VERIFICATION.md#task-verification-matrix). `bun run check` is the
 complete application check; browser and native checks have their own setup.
 
+## Features ship on
+
+A feature merges switched on. Don't build it and leave it off behind a flag.
+
+- **A flag is a kill switch or a rollout step.** A kill switch turns off something risky if it
+  misbehaves; a rollout step names when it ends. Either comes out once the feature is proven.
+- **A consent choice is a setting, not a flag.** What a person decides about their own privacy
+  or data, such as lending their machine or sending data off the device, is a setting. Its default
+  is decided on purpose: ask the person who owns the decision rather than pick one.
+- **No experimental gates.** Unfinished work doesn't merge behind an "experimental" switch:
+  finish it, or keep it on its branch.
+
 ## Rules live in checks
 
 The code is what an agent reads most, so a rule works best when the code enforces it. In order of preference, a rule is:

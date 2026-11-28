@@ -24,6 +24,8 @@ export interface QuestionCard {
   readonly recommended: string | undefined;
   /** The mock the question is about, its `mock.json` or a page: "Open mocks". */
   readonly mock?: string | undefined;
+  /** What else to open: a path in the asking thread's reach or a link, an Open button each. */
+  readonly refs?: readonly string[] | undefined;
   /**
    * The thread that asked, whose folders the options' screenshots and mock pages are in and whose
    * Preview opens them; absent when there is none to read them through.
@@ -59,6 +61,7 @@ export const memoryQuestionCard = (
   multiSelect: question.multiSelect === true,
   recommended: question.recommended,
   mock: question.mock,
+  refs: question.refs,
   seenFrom: orchestratorId,
   to: "orchestrator",
   dismissable: false,
@@ -77,6 +80,7 @@ export const workerQuestionCard = (question: WorkerQuestion): QuestionCard => {
     recommended: options.length > 0 ? question.recommended : undefined,
     recommendation: options.length === 0 ? question.recommended : undefined,
     mock: question.mock,
+    refs: question.refs,
     seenFrom: question.threadId,
     asker: { threadId: question.threadId, title: question.title, feature: question.feature },
     note: question.note,

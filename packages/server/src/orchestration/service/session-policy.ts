@@ -14,7 +14,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionPolicy } from "../../runtime/thread-runtimes.ts";
 import { dreamRolePromptFor } from "../dream-prompt.ts";
-import { plainPrompt, rolePrompt, workerPrompt } from "../prompt.ts";
+import { plainPrompt, rolePrompt, type SessionPlace, workerPrompt } from "../prompt.ts";
 import {
   admittedForRole,
   browserGrant,
@@ -34,12 +34,26 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
   const { store, findWorkspace, findThread, openedInAuto, workerMachinesOffered, joinedMachines } =
     kit;
 
+  const placeOf = (thread: Thread): SessionPlace | undefined => {
+    const checkout = effectiveCheckout(thread);
+    if (isLocalHost(checkout)) return { kind: "local" };
+    const machine = joinedMachines().find((each) => each.id === hostOf(checkout));
+    if (machine === undefined) return undefined;
+    return machine.kind === "provisioned"
+      ? { kind: "provisioned", name: machine.name }
+      : { kind: "joined", name: machine.name };
+  };
+
   const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
       const confined = thread.role === "dream" ? { confineWrites: true } : {};
       if (thread.role === undefined && thread.spawnedBy === undefined) {
-        const instructions = plainPrompt({ agent: thread.model.agent });
+        const place = placeOf(thread);
+        const instructions = plainPrompt({
+          agent: thread.model.agent,
+          ...(place === undefined ? {} : { place }),
+        });
         return {
           audience: "plain",
           outwardGate: undefined,
@@ -77,6 +91,8 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             agent: thread.model.agent,
             gated: outwardGate !== undefined,
             ...(workerMachines === undefined ? {} : { workerMachines }),
+            place: placeOf(thread),
+            ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
             projects: state.workspace.projectIds.flatMap((id) => {
               const project = projects.get(id);
               return project === undefined
@@ -116,6 +132,8 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             agent: thread.model.agent,
             gated: outwardGate !== undefined,
             ...(hasVerifyRecipe(thread) ? { verifyRecipe: true } : {}),
+            place: placeOf(thread),
+            ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
             ...(joinedMachines().some(
               (machine) =>
                 machine.onDemand === "worker" && machine.id === hostOf(effectiveCheckout(thread)),

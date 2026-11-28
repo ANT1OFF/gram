@@ -1,23 +1,16 @@
 import {
   autonomyOf,
-  briefFooterOf,
-  routineWhenText,
   serializeDigest,
   prioritizeDigestReports,
   DIGEST_REPORTS_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
-  type DigestReport,
   type DigestVariant,
   type OrchestrationDigest,
-  type OrchestratorCharter,
-  type OrchestratorLedger,
   type WorkerLedgerEntry,
   type Thread,
   type ThreadId,
   type TurnId,
   type UserInput,
-  type RosterModel,
-  type WorkerReport,
   type WorkspaceState,
   type WorkspaceId,
 } from "@gram/contracts";
@@ -50,7 +43,8 @@ import {
   digestGroups,
   markRepeatedInterfaces,
   quietWorkers,
-  rosterText,
+  unchangedWorkers,
+  userStillAway,
   startMode,
   tidyNotes,
   orchestratorWakeNote,
@@ -58,29 +52,24 @@ import {
   wakeWorthy,
   coalesceReasons,
   type PendingReason,
-  type RosterCatalogue,
-  type RosterUnavailable,
   type WakeEvent,
   userAwayMinutes,
   userWroteMinutesAgo,
 } from "../rules.ts";
 import { digestWaiting, waitsStaleIn } from "../digest-waiting.ts";
-import { packingLine } from "../worker-packing.ts";
+import { charterLines } from "./charter-lines.ts";
 import {
   DIGEST_KEY,
   IN_ERROR_DETAIL,
   AWAY_REASON,
-  AUTONOMY_LINES,
-  ROUTE_AT_LIMIT_LINE,
-  WATCH_DEFAULT_BRANCH_LINE,
-  footerLine,
   pausedFeatureOf,
   type OrchestrationKit,
-  OTHER_WORKER_MODELS_LINE,
 } from "./kit.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Pauses } from "./pauses.ts";
+import { digestReports } from "./digest-reports.ts";
+import { makeCoalesce } from "./coalesce.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -89,71 +78,6 @@ export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
 ];
 /** Consecutive failed deliveries after which orchestration pauses instead of trying again. */
 export const DELIVERY_FAILURES_BEFORE_PAUSE = 3;
-const routineLines = (charter: OrchestratorCharter): ReadonlyArray<string> => {
-  const on = (charter.routines ?? []).filter((routine) => routine.off !== true);
-  return on.length === 0
-    ? []
-    : [
-        `routines, each starting a fresh worker of yours (or, marked so, putting its brief in your digest) on its schedule; a digest notes each run, and routine_create and routine_update change them: ${on
-          .map(
-            (routine) =>
-              `"${routine.name}" ${routineWhenText(routine)}${routine.target === "orchestrator" ? " (to you)" : ""}`,
-          )
-          .join("; ")}`,
-      ];
-};
-
-const charterLines = (
-  charter: OrchestratorCharter,
-  mode: Thread["mode"],
-  here: {
-    readonly roster: ReadonlyArray<RosterModel>;
-    readonly unavailable: RosterUnavailable;
-    readonly catalogue?: RosterCatalogue | undefined;
-  },
-): ReadonlyArray<string> => [
-  `at most ${charter.maxConcurrentWorkers} workers at once; one more asks the user`,
-  ...(charter.pauseAtLimitPct === undefined
-    ? []
-    : [
-        `new workers pause at ${charter.pauseAtLimitPct}% of a subscription limit: spawn_worker asks the user once per window, and while they pause new workers it is refused until the reset; running workers carry on`,
-      ]),
-  AUTONOMY_LINES[autonomyOf(charter)],
-  `merge review policy: ${charter.mergeReviewPolicy ?? "bot"} (automatic uses approving configured bots, otherwise solo; solo requires passing CI or Gram's own full check of the head merged onto its base, which merge_when_ready runs itself, and GitHub merge rules)`,
-  ...(charter.repoMergeReviewPolicies ?? []).map(
-    ({ repo, policy }) => `merge review policy for ${repo}: ${policy}`,
-  ),
-  ...(charter.routeAtLimit === true ? [ROUTE_AT_LIMIT_LINE] : []),
-  ...(packingLine(charter) === undefined ? [] : [packingLine(charter)!]),
-  ...(charter.watchDefaultBranch === true ? [WATCH_DEFAULT_BRANCH_LINE] : []),
-  ...(briefFooterOf(charter) === undefined ? [] : [footerLine(briefFooterOf(charter)!)]),
-  ...routineLines(charter),
-  charter.workerModels === undefined
-    ? `workers start in ${mode} mode on your own model`
-    : rosterText(
-        `workers start in ${mode} mode, on one of these worker models (agent:model, then what the user wants it used for):`,
-        here.roster,
-        here.unavailable,
-        here.catalogue,
-      ),
-  ...(charter.otherWorkerModels === true ? [OTHER_WORKER_MODELS_LINE] : []),
-];
-
-const digestReports = (
-  records: ReadonlyArray<{ readonly seq: number; readonly report: WorkerReport }>,
-  features: OrchestratorLedger["features"],
-): ReadonlyArray<DigestReport> => {
-  const known = new Map(
-    features.flatMap((feature) => feature.workers).map((worker) => [worker.threadId, worker]),
-  );
-  return records.flatMap(({ report }) => {
-    const worker = known.get(report.threadId);
-    return worker === undefined
-      ? []
-      : [{ ...report, title: worker.title, feature: worker.feature }];
-  });
-};
-
 /** What digests take from the rest of the service. */
 export interface DigestsDeps {
   readonly survey: LedgerWatch["survey"];
@@ -165,6 +89,7 @@ export interface DigestsDeps {
 export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
   const {
     wakeTimers,
+    wakeAlarms,
     runtimes,
     signals,
     reasons,
@@ -233,6 +158,8 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       yield* armWake(workspaceId, Duration.min(window, Duration.millis(Math.max(0, left))));
     });
 
+  const coalesce = makeCoalesce({ alarms: wakeAlarms, wake });
+
   const wakeFor = (workspaceId: WorkspaceId, event: WakeEvent, from?: Thread) =>
     Effect.gen(function* () {
       const reason = wakeWorthy(event);
@@ -286,6 +213,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ),
         autonomy: autonomyOf(state.charter),
         paused: new Set(state.pausedFeatures ?? []),
+        wakeAlso: state.charter.digestWakeAlso,
       });
       const variant: DigestVariant = !outbox.booted
         ? "boot"
@@ -301,6 +229,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         !wakeDue &&
         !liveRemoved
       ) {
+        if (diff.later) yield* coalesce.hold(workspaceId);
         return undefined;
       }
       return { state, settings, found, records, reports, diff, variant, readAt };
@@ -340,11 +269,10 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
                 Effect.catchTag("NotFound", () => Effect.succeed("")),
                 Effect.catch((e) => Effect.succeed({ unreadable: e.message })),
               ),
-              charterLines: charterLines(
-                state.charter,
-                startMode(settings, state.charter),
-                yield* rosterHere(state.charter.workerModels ?? [], state.charter),
-              ),
+              charterLines: charterLines(state.charter, startMode(settings, state.charter), {
+                ...(yield* rosterHere(state.charter.workerModels ?? [], state.charter)),
+                ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
+              }),
             })
           : [];
       const holder = state.workspace.orchestratorThreadId;
@@ -402,6 +330,16 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       });
       const limitNote = yield* orchestratorLimitNote(state, outbox, features, readAt);
       const questions = digestQuestions(outbox);
+      const unchanged = unchangedWorkers({
+        variant,
+        features,
+        changes: diff.changes,
+        reports,
+        asked: [...(questions?.triage ?? []), ...(questions?.closed ?? [])].map(
+          (question) => question.threadId,
+        ),
+        quiet,
+      });
       const awayMinutes = userAwayMinutes(
         Option.isSome(appActivity) ? yield* appActivity.value.inactiveSince : undefined,
         readAt,
@@ -440,6 +378,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
             }
           : {}),
         ...(quiet.length === 0 ? {} : { quiet }),
+        ...(unchanged.length === 0 ? {} : { unchanged }),
         ...(variant === "boot" || outbox.lastDigestAt === undefined
           ? {}
           : { lastDigestAt: outbox.lastDigestAt }),
@@ -461,6 +400,9 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ...(state.paused === undefined ? {} : { paused: state.paused }),
         ...(waiting === undefined ? {} : { waiting }),
         ...(awayMinutes === undefined ? {} : { userAwayMinutes: awayMinutes }),
+        ...(userStillAway(awayMinutes, outbox.lastDigestAt, readAt, variant)
+          ? { userStillAway: true as const }
+          : {}),
         ...(wroteMinutesAgo === undefined ? {} : { userWroteMinutesAgo: wroteMinutesAgo }),
         ...(questions === undefined ? {} : { questions }),
       };
@@ -543,6 +485,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       const taken = carried.get(turnId) ?? [];
       carried.delete(turnId);
       if (generation === undefined) return;
+      yield* coalesce.release(workspaceId);
       bootWhilePaused.delete(workspaceId);
       if (selfResumed.has(workspaceId)) {
         const workspace = (yield* findWorkspace(workspaceId))?.workspace;

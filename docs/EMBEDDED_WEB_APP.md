@@ -256,6 +256,18 @@ as starting in the default. A workspace with one of its own runs on a machine of
 your host provider starts in it ([EMBEDDING.md](EMBEDDING.md#a-workspaces-own-machine)); what an
 environment installs and may reach is your app's. Without the option the field is not shown. Read once, at mount.
 
+**Messages the app carries.** `messages: { send }` is offered each message a person writes in a
+thread, from its prompt box or a card's button, before Gram's server is: `send({ threadId, text,
+mode, files })`, where `mode` is `queue` for a send, `steer` into the running turn or `interrupt`
+to stop it and answer this, and `files` counts what the person attached. Answer `{ queued }` once
+your app has taken it to the thread itself, or `undefined` to leave it to Gram's server as without
+the option. A rejection's message is shown as Gram's own refusal is, with the draft given back.
+The message is shown once the thread's feed has it. It is for a thread whose server takes a
+person's message only from your app, such as one on a machine started for a subject no person
+signs in as, which your app writes as through [a person's message for a
+thread](EMBEDDING.md#a-persons-message-for-a-thread) once it has checked the writer. A notice, or a
+message another thread sent, is never offered. Read once, at mount.
+
 **More agents for the roles.** `roleAgents: ["grok", "antigravity"]` offers Grok Build and
 Antigravity beside Claude Code and Codex where a workspace's orchestrator and workers are picked;
 list either or both. The server decides: it admits each to those roles only when it runs with it

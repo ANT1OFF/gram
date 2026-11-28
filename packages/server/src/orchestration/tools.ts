@@ -3,6 +3,7 @@ import {
   AppToolError,
   DISMISS_REASON_MAX,
   askQuestion,
+  askQuestionProblem,
   BriefPriority,
   closeQuestion,
   CONVERSATIONS_PER_THREAD_MAX,
@@ -11,7 +12,6 @@ import {
   FEATURE_STAGE_MAX,
   MAX_PLAN_STEPS,
   QUESTIONS_FILE,
-  type QuestionChoice,
   QUESTION_TEXT_MAX,
   QUESTION_CONTEXT_MAX,
   FORWARD_CONTEXT_MAX,
@@ -33,8 +33,6 @@ import {
   wakeConditionWhen,
   WorkerReportState,
   WorkerReportEvidence,
-  WorkerState,
-  checkoutRoots,
   type MemoryWrite,
   seedOrchestratorPlan,
   type ThreadId,
@@ -63,22 +61,22 @@ import { OnDemand } from "../embedding/on-demand.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { confineQuestionVisuals } from "../preview/mocks.ts";
+import { questionPlacing, threadPlacesHere } from "../preview/places.ts";
+import { savedQuestionNames } from "../preview/saved-questions.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
 import { ThreadWakes, type WakeInput } from "../wakes/thread-wakes.ts";
-import { compactSharedRow } from "./worker-packing.ts";
 import {
   checkRevision,
   decodeWakeCondition,
-  hasVisuals,
   newStepId,
   NOT_AN_ORCHESTRATOR,
   questionEdit,
   questionOptions,
   underPrefix,
   VISUALS_HELP,
+  questionRefs,
   WorkerSandbox,
 } from "./tool-inputs.ts";
 import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from "./memory.ts";
@@ -90,6 +88,7 @@ import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { makeWorkerSandbox } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
+import { listWorkersTool } from "./list-workers-tool.ts";
 
 /**
  * The tools only an orchestrator or a worker is bound, and the wake
@@ -132,25 +131,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     };
     const workerSandbox = yield* makeWorkerSandbox(planning);
     yield* orchestration.setWorkerAdmission(workerSandbox.admission);
-    const visualsFor = <
-      I extends {
-        readonly options?: ReadonlyArray<QuestionChoice> | undefined;
-        readonly mock?: string | undefined;
-      },
-    >(
-      tool: string,
-      caller: ThreadId,
-      input: I,
-    ) =>
-      Effect.gen(function* () {
-        if (input.mock === undefined && !(input.options ?? []).some(hasVisuals)) return input;
-        const thread = yield* store
-          .getThread(caller)
-          .pipe(Effect.mapError(() => new AppToolError({ tool, message: "unknown thread" })));
-        return yield* confineQuestionVisuals(input, checkoutRoots(thread)).pipe(
-          Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
-        );
-      });
+    const askPlaced = yield* questionPlacing(
+      store,
+      yield* threadPlacesHere,
+      savedQuestionNames(orchestration),
+    );
     const sandboxPlans = new WeakMap<
       object,
       {
@@ -169,7 +154,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "spawn_worker",
         class: "crossThread",
         description:
-          "Start a worker thread on a brief, in a new git worktree of one of this workspace's projects. This, not `spawn_task`, is how work for this workspace starts. `alsoIn` names the other repos a change spans (most of the work goes in `project`): a worktree in each on the same branch, one pull request per repo; if any can't give it a worktree, no worker starts. Workers sharing a `feature` are one group in the ledger and share its branch (feat/<feature>) unless `branch` says otherwise. The worker sees only `brief`, so make it stand alone. `title` is a concise, task-specific sidebar name of 2–5 words. `group` puts the feature in a group run as one effort, making it if need be. `model` names one of the charter's worker models as `list_workers` lists them (`agent:model`, or the bare id when only one entry has it); without it, the default one, else your model. `scope` is an advisory list of paths it will touch (overlaps with a live worker come back as a warning); `readAlso` lists your own workers whose worktrees it may read (on its machine: `shareWith` puts it there); `clientRequestId` makes a retried call return the worker or held brief it already made (a retry without one holds a second copy). `machine` puts it on a joined machine (list_workers' `machines`; `local` means here); only when the user asks. Where offered, `sandbox` says where it runs: `{own: true, size, architecture, isolation, environment}` a machine of its own, as your workspace allows (each by the option's id or name as offered; `environment`: what it installs and may reach, left out your machine's; a pick not offered is refused with the ones that are), with `exclusive: true` never shared; `{shared: true}` one of your shared machines with room, or a new one; `{shareWith}` a machine your workers have (its name, or a worker's threadId on it); `{own: false}` yours. Left out: the workspace's default, yours unless the user set another. A machine takes only so many workers, and those on one can read each other's files. Give `reason` with it, one sentence the user reads on the worker's row. Over your total it is refused with `over_total`. `plan` is the brief's checklist as the worker's first plan, which the board counts. `userMessages` (1–5) appends the user's latest messages after the brief, word for word. Inside the charter this needs no approval; a project outside the workspace (in `project` or `alsoIn`), or one worker more than the charter allows at once, asks the user. When a subscription limit the worker would run on stands at the workspace's pause threshold, the user is asked once whether to pause new workers until it resets; while paused, the call is refused and running workers carry on. `priority: \"low\"` marks a brief that can wait, never what the user is waiting on: when its agent refuses turns at a subscription limit, or the limit is at the user's pause threshold, it is held instead (`held: true`, and in list_workers' `held`) until the limit allows or the user starts it; a share alone, even 100%, never holds it. A recent auth, model-unavailable or network failure before any output also holds spawns on that model, at either priority. `manage_held_spawn` cancels or retargets a held brief. A spawn a limit stops may return `routeOffer: true` with `alternatives`; `atLimit: \"stay\"` keeps the model you named. Refused while orchestration is paused. `browser: true` lends it the user's signed-in browser, if Settings allow. `conversations` hands it ones you own; they come back when it closes. Examples and recovery: read_playbook coordinate-workers-and-wakes.",
+          "Start a worker thread on a brief, in a new git worktree of one of this workspace's projects. This, not `spawn_task`, is how work for this workspace starts. `alsoIn` names the other repos a change spans (most of the work goes in `project`): a worktree in each on the same branch, one pull request per repo; if any can't give it a worktree, no worker starts. Workers sharing a `feature` are one group in the ledger and share its branch (feat/<feature>) unless `branch` says otherwise. The worker sees only `brief`, so make it stand alone. `title` is a concise, task-specific sidebar name of 2–5 words. `group` puts the feature in a group run as one effort, making it if need be. `model` names one of the charter's worker models as `list_workers` lists them (`agent:model`, or the bare id when only one entry has it); without it, the default one, else your model. `scope` is an advisory list of paths it will touch (overlaps with a live worker come back as a warning); `readAlso` lists your own workers whose worktrees it may read (on its machine: `shareWith` puts it there); `clientRequestId` makes a retried call return the worker or held brief it already made (a retry without one holds a second copy). `machine` puts it on a joined machine (list_workers' `machines`; `local` means here); only when the user asks. Where offered, `sandbox` says where it runs: `{own: true, size, architecture, isolation, environment}` a machine of its own (each by the option's id or name as offered; `environment`: what it installs and may reach; a pick not offered is refused with the ones that are), with `exclusive: true` never shared; `{shared: true}` one of your shared machines with room, or a new one; `{shareWith}` a machine your workers have (its name, or a worker's threadId on it); `{own: false}` yours. Left out: the workspace's default. Give `reason` with it, one sentence the user reads on the worker's row. `plan` is the brief's checklist as the worker's first plan, which the board counts. `userMessages` (1–5) appends the user's latest messages after the brief, word for word. Inside the charter this needs no approval; a project outside the workspace (in `project` or `alsoIn`), or one worker more than the charter allows at once, asks the user. `priority: \"low\"` marks a brief that can wait, never what the user is waiting on. A subscription limit, or a recent failure on the model, can hold the brief (`held: true`; `manage_held_spawn` cancels or retargets it), offer other models (`routeOffer: true`; `atLimit: \"stay\"` keeps yours) or, at the user's pause threshold, ask them once and refuse while they pause: the result says which. Refused while orchestration is paused. `browser: true` lends it the user's signed-in browser, if Settings allow. `conversations` hands it ones you own; they come back when it closes. Placing workers, and a spawn that doesn't start: read_playbook coordinate-workers-and-wakes.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -329,7 +314,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "add_worker_repo",
         class: "crossThread",
         description:
-          "Give one of your own workers a worktree in another of this workspace's projects, on the branch it already works on, when its work turns out to reach there. The worker is told where the worktree is and keeps going; it opens a pull request there if the change needs one. Prefer this to a second worker for a small follow-on in another repo. On your own worker this needs no approval, unless the project is outside the workspace, which asks the user to add it. Refused while orchestration is paused, for a worker the user has written to since its last report, and for a repo the worker already works in.",
+          "Give one of your own workers a worktree in another of this workspace's projects, on the branch it already works on, when its work turns out to reach there. The worker is told where the worktree is and keeps going; it opens a pull request there if the change needs one. Prefer this to a second worker for a small follow-on in another repo. On your own worker this needs no approval, unless the project is outside the workspace, which asks the user to add it. Refused while orchestration or the worker's feature is paused, and for a repo the worker already works in.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({ threadId: Schema.NonEmptyString, project: Schema.NonEmptyString }),
@@ -367,40 +352,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       handle: (caller, input) => orchestration.adoptThread(caller, input),
     });
 
-    const listWorkers = defineAppTool({
-      descriptor: {
-        name: "list_workers",
-        class: "read",
-        description:
-          "The ledger of your workers, grouped by feature with each feature's stage and group, and the groups with theirs; how many workers are live beside the charter's cap; the subscription limits in use and the share at which new workers pause; the workspace's `autonomy`; `app`, the running Gram's version and build; and `workerModels`, the models spawn_worker takes, each with what the user wants it for (`useFor`) and the `default`. A full window on credits is no reason to avoid that agent's models. Each worker's row gives its state, machine, branch, pull requests, the start of its last report and its pending requests with their requestId; what is empty is left out. `detail` gives full rows: the whole last report with its interface, the activity line, context use and how many messages you sent it. `live` keeps the workers that count against the cap, `state` those in the states named. Archived groups, their stage notes and archived workers are left out unless includeArchived (or `state` names `archived`); `since` (epoch ms) also leaves out archived, merged and delivered ones last active before it. Reading a row: read_playbook coordinate-workers-and-wakes. Link a thread for the user as [title](#threadId).",
-      },
-      audience: ["orchestrator"],
-      input: Schema.Struct({
-        includeArchived: Schema.optionalKey(Schema.Boolean),
-        since: Schema.optionalKey(Schema.Number),
-        state: Schema.optionalKey(Schema.Array(WorkerState)),
-        live: Schema.optionalKey(Schema.Boolean),
-        detail: Schema.optionalKey(Schema.Boolean),
-      }),
-      handle: (caller, { state, detail, ...options }) =>
-        orchestration
-          .listWorkers(caller, { ...options, ...(state === undefined ? {} : { states: state }) })
-          .pipe(
-            Effect.map((ledger) => {
-              const { costUsdToday: _, ...budget } = ledger.budget;
-              return detail === true
-                ? { ...ledger, budget }
-                : {
-                    ...ledger,
-                    budget,
-                    features: ledger.features.map((feature) => ({
-                      ...feature,
-                      workers: feature.workers.map(compactSharedRow),
-                    })),
-                  };
-            }),
-          ),
-    });
+    const listWorkers = listWorkersTool({ orchestration, store });
 
     const report = defineAppTool({
       descriptor: {
@@ -701,7 +653,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_question",
         class: "self",
         description:
-          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; otherwise it goes to the user as you wrote it. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
+          "Ask a decision you need, without waiting for it. Your orchestrator sees it first and answers it only when your brief, a standing decision or its memory settles it; else the user gets it as written. The answer, or the user dismissing it, reaches you as a message naming the question's id. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`: the label you would pick, or with no options your own short recommendation. Put what the decision needs in `context`. Not for approvals: those your tools ask for themselves. To take back an open one, give its id as `withdraw` and a `reason`; with a new `question` too, that one supersedes it." +
           VISUALS_HELP,
       },
       audience: ["worker"],
@@ -716,6 +668,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           Schema.String.check(Schema.isMaxLength(WORKER_RECOMMENDATION_MAX)),
         ),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
         withdraw: Schema.optionalKey(Schema.NonEmptyString),
         reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DISMISS_REASON_MAX))),
       }),
@@ -735,8 +688,18 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             });
             return { withdrawn: closed.id };
           }
-          const confined = yield* visualsFor("ask_question", worker, { ...rest, question: words });
-          const question = yield* orchestration.askQuestion(worker, confined);
+          const asked = { ...rest, question: words };
+          const problem = askQuestionProblem(asked);
+          if (problem !== undefined) {
+            return yield* new AppToolError({ tool: "ask_question", message: problem });
+          }
+          const question = yield* askPlaced(
+            "ask_question",
+            worker,
+            asked,
+            (confined) => orchestration.askQuestion(worker, confined),
+            (recorded) => recorded !== undefined,
+          );
           const superseded =
             withdraw === undefined
               ? {}
@@ -1037,9 +1000,9 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_user",
         class: "self",
         description:
-          "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and asking a closed one again reopens it." +
+          "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and a closed one's `id` reopens it." +
           VISUALS_HELP +
-          " A question picking a mock's direction always carries the mock this way, never as a bare path in `context`. A worker's mock is in its worktree, under your repo; `mock: \"\"` takes the mock away.",
+          ' A question picking a mock\'s direction always carries it this way, never as a bare path in `context`; `mock: ""` takes it away.',
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -1050,15 +1013,19 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         multiSelect: Schema.optionalKey(Schema.Boolean),
         recommended: Schema.optionalKey(Schema.String),
         mock: Schema.optionalKey(Schema.String),
+        refs: Schema.optionalKey(questionRefs),
       }),
       handle: (caller, input) =>
         Effect.gen(function* () {
           const workspaceId = yield* memoryOf("ask_user", caller);
-          const confined = yield* visualsFor("ask_user", caller, input);
           const date = yield* today;
-          const { write, result } = yield* orchestration.memoryQuestions.modify(
-            workspaceId,
-            (current) => questionEdit("ask_user", askQuestion(current, confined, date)),
+          const shape = askQuestion(undefined, input, date);
+          if (!shape.ok)
+            return yield* new AppToolError({ tool: "ask_user", message: shape.problem });
+          const { write, result } = yield* askPlaced("ask_user", caller, input, (confined) =>
+            orchestration.memoryQuestions.modify(workspaceId, (current) =>
+              questionEdit("ask_user", askQuestion(current, confined, date)),
+            ),
           );
           yield* showWrite(caller, workspaceId, write);
           return { id: result.id, updated: result.updated, reopened: result.reopened };

@@ -287,7 +287,14 @@ each turn's usage, and every decision the hook made.
 - Each start opens with `sink.started`, which lists every open thread, for a receiver to put
   right what a crash kept from being recorded.
   It also lists the cards open now (`openAsks`): any other card a receiver holds open was
-  withdrawn. A server drops its cards when it restarts, so the list is then empty.
+  withdrawn. A server drops its cards when it restarts, so the list is then empty of cards, but
+  it still lists the items of Waiting on you that wait, which a restart keeps.
+- Each item of Waiting on you is an ask too, `wt:<threadId>:<itemId>`: see
+  [Waiting on you as asks](EMBEDDING.md#waiting-on-you-as-asks).
+- With `GRAM_ASKS_NOTIFY_PEOPLE=1` the receiver says it tells the people an ask waits on of it
+  itself: an orchestrator's `notify_user` that it needs the user, sent while a card of a thread in
+  its workspace is open, is dropped, and the orchestrator is told why. Unset, every notification
+  goes as before.
 - With sign-in through a fronting proxy, a thread's events say who started it (`createdBy`).
   Each usage reading names its turn (`turnId`); readings are running totals for that turn.
 - The last 10,000 confirmed events are kept in case the receiver falls back. If it asks for older
@@ -351,6 +358,9 @@ services:
       GRAM_HEADLESS: "1"
 ```
 
+- A deployment whose GitHub route can't merge sets `GRAM_MERGE_UNAVAILABLE` to why. Agents are
+  then not offered merging, and `merge_when_ready` and `set_auto_merge` refuse up front with that
+  reason, so a ready pull request is left for a person.
 - A machine gets in as any does: joined over Tailscale, or, with no tailnet around the
   container, registered by its key as a [provisioned host](PROVISIONED_HOSTS.md).
 - A thread whose request names no machine goes on the confirmed machine online now that joined

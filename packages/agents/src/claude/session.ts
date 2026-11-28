@@ -63,6 +63,7 @@ import { offSiteAddress } from "../browser-scope.ts";
 import { narrowsMcp, reportedLists, type McpLists } from "../mcp-lists.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { PAUSE_STOP_TEXT } from "../pause.ts";
+import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import {
   APP_TOOL_SERVER,
   MAIN_AGENT_APP_TOOLS,
@@ -108,6 +109,7 @@ import { addTokens } from "./usage.ts";
 import { toAgentModel, userModelSwitch } from "./models.ts";
 import { outwardBashKind, resolveRequest, toPendingRequest } from "./permissions.ts";
 import {
+  ELICITATION_CANCELLED,
   ELICITATION_DECLINED,
   elicitationCard,
   elicitationGranted,
@@ -331,14 +333,6 @@ const userMessage = (
   ...(options.uuid === undefined ? {} : { uuid: options.uuid }),
 });
 
-/**
- * Added to what an interrupting steer tells the agent. The CLI answers every tool call the
- * interrupt cut off with its own "The user doesn't want to take this action right now…", which
- * Gram can't replace; this says it was not so.
- */
-export const INTERRUPT_NOTE =
-  "(This message interrupted your turn. A tool call cut off by it was not declined by the user: run it again if you still need it.)";
-
 interface Pending {
   readonly request: PendingRequest;
   readonly input: Record<string, unknown>;
@@ -449,8 +443,6 @@ const PEER_DENIED = {
       "Gram routes messages between sessions. Use its own messaging tools instead.",
   },
 };
-
-const CANCELLED: PermissionResult = { behavior: "deny", message: "The request was cancelled." };
 
 /** Why a call is refused while the tool gate is closed (`AgentSession.closeToolGate`). */
 export const TOOL_GATE_REASON = PAUSE_STOP_TEXT;
@@ -849,7 +841,7 @@ export const makeClaudeHost = (
               behavior: "deny",
               message: "Dream may use only its bounded file bridge",
             });
-          if (closed) return resolve({ behavior: "deny", message: "The session was closed." });
+          if (closed) return resolve(CLOSED);
           const request = toPendingRequest(
             toolName,
             toolInput,
@@ -876,8 +868,8 @@ export const makeClaudeHost = (
       const granted = new Set<string>();
       const onElicitation: OnElicitation = (prompt, { signal, requestId }) =>
         new Promise<ElicitationResult>((resolve) => {
-          if (signal.aborted || closed || o.dreamFilesOnly === true)
-            return resolve(ELICITATION_DECLINED);
+          if (signal.aborted || closed) return resolve(ELICITATION_CANCELLED);
+          if (o.dreamFilesOnly === true) return resolve(ELICITATION_DECLINED);
           const promptGated = level === "all" || browserAsks;
           if (!promptGated && granted.has(elicitationKey(prompt)))
             return resolve(elicitationGranted(prompt));
@@ -897,7 +889,7 @@ export const makeClaudeHost = (
             emit({ type: "requestResolved", requestId: request.id });
             resolve(result);
           };
-          const onAbort = () => settle({ action: "cancel" }, false);
+          const onAbort = () => settle(ELICITATION_CANCELLED, false);
           signal.addEventListener("abort", onAbort, { once: true });
           prompts.set(request.id, { prompt, settle });
           emit({ type: "request", request });
@@ -1053,9 +1045,9 @@ export const makeClaudeHost = (
           Effect.gen(function* () {
             closed = true;
             for (const p of pending.values()) {
-              p.settle({ behavior: "deny", message: "The session was closed." });
+              p.settle(CLOSED);
             }
-            for (const p of prompts.values()) p.settle(ELICITATION_DECLINED, false);
+            for (const p of prompts.values()) p.settle(ELICITATION_CANCELLED, false);
             input.end();
             yield* stopCli(query);
             query.close();
@@ -1474,12 +1466,7 @@ export const makeClaudeHost = (
             turnStarts();
             if (steerOptions?.interrupt === true) {
               interrupts++;
-              input.push(
-                userMessage(
-                  { ...message, text: `${message.text}\n\n${INTERRUPT_NOTE}` },
-                  { priority: "now" },
-                ),
-              );
+              input.push(userMessage(withInterruptNote(message), { priority: "now" }));
               return;
             }
             const uuid = randomUUID();

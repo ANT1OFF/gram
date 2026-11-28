@@ -875,7 +875,7 @@ With sign-in through a fronting proxy, an item of Waiting on you names the perso
 An item keeps who it waits on when it is updated, kept, resolved or reopened.
 
 - A signed-in person is sent, and `thread.listWaits` answers them, their own items and the ones for anyone: in `threads.snapshot`, in `thread.waits` and in what the helper resolved lately. So the tray, the sidebar count and the board hold nobody else's.
-- This is what a person's list shows, not a permission. The chip an item draws in the transcript is the thread's, and everyone who reads the thread sees it; `thread.resolveWait` takes an item's id from anyone who may write.
+- The chip an item draws in the transcript is the thread's, and everyone who reads the thread sees it, but only the person an item waits on (or anyone, for an item for anyone) may settle it: `thread.resolveWait` and a Done through `asks/answer` refuse another's item as not found.
 - The agent's side is the thread's: `list_waits`, the note it gets with the next message and the limit of open items count every item, whoever each waits on.
 - Where nobody signs in that way, which is the desktop app, no item names a person and nothing differs from before.
 
@@ -890,6 +890,65 @@ An item of Waiting on you ends one of three ways, recorded on the item as `endin
 The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for the other two, so a client that knows only `done` still draws it as resolved. The thread that added the item hears which with its next message, as it hears of Done; an orchestrator's digest lists what the user dismissed, and what a worker withdrew itself, apart from what they marked done. `list_waits` answers a resolved item's `state` as its ending.
 
 `resolve_wait` with `ending: "deleted"` takes an item off every list: it is resolved as withdrawn if it was open, so its chip reads withdrawn, and kept only as the record of what it was, with `deletedAt` and a `deleted` entry in its `history`. `thread.listWaits`, the tray, the counts and the digest leave it out; `list_waits` with `state: "deleted"` reads it. Nothing is removed from `wait_items`.
+
+### Waiting on you as asks
+
+With the event sink on ([DOCKER.md](DOCKER.md#event-sink)), each open item of Waiting on you is
+an ask, as cards and questions are, so a receiver can list it with them. Only what the item says
+goes: never the thread's messages.
+
+- `ask.opened` `{id, kind: "wait", wait, shown, title, body?, copy?, link?, assignees?}`. `id` is
+  `wt:<threadId>:<itemId>`, the same for as long as the item lives. `wait` is what the person is
+  to do: `decision`, `review`, `action` or `draft`. `shown` is the item's card key, `r<revision>`:
+  an edit in place opens the ask again under the same `id` with the new key and what the item says
+  now. `copy` is the exact text the item's Copy copies, where it has one (a draft's message);
+  `link` the http(s) link it opens. `assignees` is `[{kind: "person", id}]`, the person it waits
+  on, where the server knew one (see [A person's own Waiting on you](#a-persons-own-waiting-on-you)).
+- `ask.resolved` `{id, how, ending, answeredBy?, proof?}` once the item no longer waits, however
+  that came about: the user's Done or Dismiss, the agent's `resolve_wait`, the helper's, its
+  orchestrator's, a deletion, or its thread removed. `ending` is how it ended (`done`, `dismissed`,
+  `withdrawn`), and `how` is the same, except `answered` for a person's Done given through
+  `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does. An
+  item reopened after it ended is not opened again.
+- `sink.started`'s `openAsks` lists every item still open, with its `shown`, followed by its
+  `ask.opened`: a restart keeps items, unlike cards.
+- `POST /asks/answer` with `{threadId, requestId: "wt:…", shown, answer: {kind: "wait", ending:
+  "done"}}` marks the item done as the signed-in person's own Done, as the tray's would. `shown`
+  is required, and an item revised since is refused (409), as is one no longer open. A Done to any
+  other ask is refused (400).
+
+### A desktop's asks for a hosted server
+
+A desktop app signed in to a hosted server that names `asks_endpoint` in its discovery can send
+that server what waits on the person here, for its inbox. Nothing is sent until the person allows
+it: in Settings → Machines → Hosted servers they choose one of their workspaces there and which of
+this computer's workspaces it takes from, and confirm in a dialog the app's main process draws.
+The choice is kept in the device's signed settings, by main, never by the server.
+
+- **Only where allowed.** Each allowed target (`AsksTarget`: the server, its workspace, the sign-in,
+  the local workspaces) has a sink of its own, which reads only those local workspaces' threads,
+  cards, waits and questions (`storeOfWorkspaces`, `desktop-sink.ts`), from an outbox of its own
+  (`desktop-asks-<key>.db`, keyed by all four). What one target queued never goes to another; a
+  target that is stopped, signed out or changed is stopped at once and its outbox deleted.
+- **Only what an ask is.** `ask.opened` keeps an opaque id, its kind, a wait's kind, its card key
+  and one of five fixed labels ("Approval waiting", "Question waiting", "Review waiting", "Plan
+  waiting", "Action waiting", `desktopAskTitle`); `ask.resolved` the id and how it ended;
+  `sink.started` the ids open. Every ask id leaves as `d-` and an HMAC of the local id under this
+  computer's key and the target (`opaqueIds`), so no id Gram or an agent chose leaves; nothing
+  comes back by it, as a desktop's asks are answered here. An ask's own title and text, a tool's or
+  server's name, the thread's title, a draft, a link, a command, a tool's input, choices, a plan,
+  who answered and the proof stay here, as do threads and messages (`minimalAsks`). Main sends only
+  those labels and token ids (`isDesktopAskTitle`, `minimalAskBatch`).
+- **Bound to the sign-in.** What the person allowed holds for the account it was allowed under
+  (`machineMark`); signing in to the server again, as anyone, clears it.
+- **Checked again in main.** Main sends only to the exact target allowed now, and rebuilds every
+  batch from those fields alone for the local workspaces allowed (`minimalAskBatch`), at most
+  256 KiB, refusing the whole batch otherwise. Stopping takes effect on the next batch: nothing
+  allowed is kept anywhere else.
+- **How.** `POST asks_endpoint {workspaceId, batch}` through main, with a token narrowed to
+  `asks:mirror` and bound to the device key, the scope asked only of a server that names the
+  endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
+  to five minutes apart.
 
 ### An orchestrator's view of its workspace
 

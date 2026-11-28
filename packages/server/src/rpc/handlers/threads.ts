@@ -341,7 +341,8 @@ export const threadHandlers = Effect.gen(function* () {
         ),
       );
     },
-    "thread.interrupt": ({ threadId }) => runtimes.interrupt(threadId, { endLimitWait: true }),
+    "thread.interrupt": ({ threadId }) =>
+      runtimes.interrupt(threadId, { endLimitWait: true, by: { kind: "user" } }),
     "thread.resumeLimitWait": ({ threadId }) => runtimes.resumeLimitWait(threadId),
     "thread.cancelLimitWait": ({ threadId }) => runtimes.cancelLimitWait(threadId),
     "thread.resumeAfterMachineLost": ({ threadId }) =>
@@ -367,7 +368,8 @@ export const threadHandlers = Effect.gen(function* () {
         return saved === undefined ? {} : { saved };
       }),
     "thread.stopTask": ({ threadId, taskId }) => runtimes.stopTask(threadId, taskId),
-    "thread.restartSession": ({ threadId, midTurn }) => runtimes.restartSession(threadId, midTurn),
+    "thread.restartSession": ({ threadId, midTurn }) =>
+      runtimes.restartSession(threadId, midTurn, { kind: "user" }),
     "thread.startSession": ({ threadId }) => runtimes.startSession(threadId),
     ...makeRespondHandlers(store, runtimes),
     "thread.setMode": ({ threadId, mode }) =>

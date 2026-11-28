@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { confinedPath, confineQuestionVisuals, mockCard } from "./mocks.ts";
+import { confinedPath, confineQuestionVisuals, inRoots, mockCard } from "./mocks.ts";
 
 // The needs-you-home mock as the design-brief worker left it in its worktree: mock.json, one
 // version, and thirteen screenshots in shots/, dark and light.
@@ -74,7 +74,7 @@ describe("confinedPath", () => {
     Effect.gen(function* () {
       const { repo, worktree, mock, outside } = yield* setup;
       expect(yield* refusal(confinedPath(outside, [worktree]))).toBe(
-        "elsewhere.png is outside this thread's folders: show pictures and mocks from its own worktree or repo",
+        "elsewhere.png is outside this thread's folders: show pictures and mocks from its own worktree or repo, or the shared folder",
       );
       expect(yield* refusal(confinedPath("../../elsewhere.png", [worktree]))).toMatch(/outside/);
       expect(
@@ -110,7 +110,7 @@ describe("confineQuestionVisuals", () => {
           ],
           mock: `${folder}/mock.json`,
         },
-        [worktree],
+        inRoots([worktree]),
       );
       expect(confined).toEqual({
         question: "Which direction?",
@@ -125,7 +125,9 @@ describe("confineQuestionVisuals", () => {
         mock: join(mock, "mock.json"),
       });
       // An empty mock stays empty, which takes it away.
-      expect(yield* confineQuestionVisuals({ mock: "" }, [worktree])).toEqual({ mock: "" });
+      expect(yield* confineQuestionVisuals({ mock: "" }, inRoots([worktree]))).toEqual({
+        mock: "",
+      });
     }).pipe(Effect.scoped),
   );
 
@@ -134,20 +136,24 @@ describe("confineQuestionVisuals", () => {
       const { worktree, mock, outside } = yield* setup;
       expect(
         yield* refusal(
-          confineQuestionVisuals({ options: [{ label: "A", image: outside }, { label: "B" }] }, [
-            worktree,
-          ]),
+          confineQuestionVisuals(
+            { options: [{ label: "A", image: outside }, { label: "B" }] },
+            inRoots([worktree]),
+          ),
         ),
       ).toMatch(/elsewhere.png is outside this thread's folders/);
       expect(
         yield* refusal(
-          confineQuestionVisuals({ options: [{ label: "A", preview: "/etc/passwd.html" }] }, [
-            worktree,
-          ]),
+          confineQuestionVisuals(
+            { options: [{ label: "A", preview: "/etc/passwd.html" }] },
+            inRoots([worktree]),
+          ),
         ),
       ).toMatch(/outside this thread's folders/);
       expect(
-        yield* refusal(confineQuestionVisuals({ mock: join(mock, "brief.md") }, [worktree])),
+        yield* refusal(
+          confineQuestionVisuals({ mock: join(mock, "brief.md") }, inRoots([worktree])),
+        ),
       ).toMatch(/`mock` has to be a mock's mock.json/);
     }).pipe(Effect.scoped),
   );

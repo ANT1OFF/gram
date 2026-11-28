@@ -27,6 +27,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { AgentHost, AgentSession } from "./host.ts";
 import { GatewayKeyProvider } from "./gateway.ts";
+import { WITHDRAWN_REQUEST_TEXT } from "./interruption.ts";
 import { ClaudeHostLive } from "./claude/live.ts";
 import { ClaudeHost } from "./claude/session.ts";
 import { CodexHostLive } from "./codex/live.ts";
@@ -524,7 +525,7 @@ describe.skipIf(process.platform === "win32")(
                     request_id: cardId,
                     response: {
                       behavior: "deny",
-                      message: "The request was cancelled.",
+                      message: WITHDRAWN_REQUEST_TEXT,
                       toolUseID: "synthetic-tool",
                     },
                   },

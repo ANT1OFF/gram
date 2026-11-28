@@ -15,6 +15,7 @@ import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
+import { declineReason, interruptNote, senderOf } from "../interruption.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
@@ -296,6 +297,11 @@ export const openAcpSession = (
               if (turn !== undefined) {
                 cancel();
                 await turn;
+                void prompt({
+                  ...input,
+                  text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
+                });
+                return;
               }
               void prompt(input);
             })
@@ -323,7 +329,12 @@ export const openAcpSession = (
         pending.delete(requestId);
         waiting.answer({ outcome: { outcome: "selected", optionId: option.optionId } });
         emit(current.resolved(requestId));
-        return Effect.void;
+        const why = declineReason(answer);
+        return why === undefined || turn === undefined || interject === undefined
+          ? Effect.void
+          : quietly(`${name} didn't take why the call was declined`, async () =>
+              interject([...(await promptOf({ text: why }))], why),
+            );
       },
       setMode: (next) =>
         Effect.tryPromise({

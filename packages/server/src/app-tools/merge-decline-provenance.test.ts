@@ -3,9 +3,11 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
+import type { RequestId } from "@gram/contracts";
+import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { RuntimeTestLayer, respondAsShown, waitFor } from "../runtime/test-harness.ts";
 import { RETRY_DEADLINE, ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { callAppTool } from "./http-mcp.ts";
 import { AppToolRegistry, defineAppTool } from "./registry.ts";
@@ -109,6 +111,66 @@ describe("merge decline provenance oracle", () => {
         },
       });
       expect(executed()).toBe(false);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("passes the user's note on a decline through to the agent", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, call, card } = yield* setup();
+      yield* runtimes.respond(thread.id, card.id, {
+        kind: "approval",
+        decision: "deny",
+        scope: "once",
+        message: "Wait for the release first",
+      });
+      expect(yield* Fiber.join(call)).toMatchObject({
+        content: [
+          { type: "text", text: "The user declined merge_when_ready: Wait for the release first." },
+        ],
+      });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect('names a person other than the thread\'s user who declined, never "the user"', () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, call, card } = yield* setup().pipe(
+        Effect.provideService(ActingPerson, "owner-1"),
+      );
+      expect(thread.startedBy).toBe("owner-1");
+      yield* runtimes
+        .respond(thread.id, card.id, { kind: "approval", decision: "deny", scope: "once" })
+        .pipe(Effect.provideService(ActingPerson, "member-2"));
+      expect(yield* Fiber.join(call)).toMatchObject({
+        content: [
+          { type: "text", text: "member-2, not the thread's user, declined merge_when_ready." },
+        ],
+      });
+      const session = yield* (yield* FakeAgentControl).latest(thread.id);
+      yield* session.emit({
+        type: "request",
+        request: {
+          kind: "approval",
+          id: "agent-card" as RequestId,
+          toolName: "Bash",
+          displayName: "Bash",
+          input: { command: "git push" },
+          suggestions: [],
+        },
+      });
+      yield* waitFor(
+        "the agent's card",
+        (yield* ThreadStore)
+          .listRequests(thread.id)
+          .pipe(Effect.map((all) => all.some((r) => r.id === "agent-card"))),
+      );
+      yield* respondAsShown(runtimes, thread.id, "agent-card" as RequestId, {
+        kind: "approval",
+        decision: "deny",
+        scope: "once",
+      }).pipe(Effect.provideService(ActingPerson, "member-2"));
+      expect(session.responses.at(-1)?.answer).toMatchObject({
+        message: "member-2, not the thread's user, declined this.",
+      });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

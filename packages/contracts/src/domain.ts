@@ -489,8 +489,12 @@ export const MonitorMark = Schema.Struct({
   head: Schema.optionalKey(Schema.String),
   /** The CI monitor's rollup (every check). */
   ci: Schema.optionalKey(ChecksRollup),
+  /** `ci` was failing with a failed run still going (`PrStatus.failedRunInProgress`). */
+  ciRunning: Schema.optionalKey(Schema.Literal(true)),
   /** The review monitor's: the required checks, the verdict on `head` and the merge state. */
   checks: Schema.optionalKey(ChecksRollup),
+  /** `checks` were failing with a failed run still going (`PrStatus.failedRunInProgress`). */
+  checksRunning: Schema.optionalKey(Schema.Literal(true)),
   verdict: Schema.optionalKey(ReviewVerdict),
   mergeState: Schema.optionalKey(Schema.String),
   /** The latest bot summary review, whose successor is a new round. */

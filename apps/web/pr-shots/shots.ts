@@ -7,6 +7,7 @@ import { openOverviewDensity } from "../e2e/overview-density";
 import { openPanelTab } from "../e2e/panel-tab";
 import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
+import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 
@@ -3165,6 +3166,7 @@ const WORKER_HEAD_SHOTS: readonly Shot[] = [
 ];
 
 export const SHOTS: readonly Shot[] = [
+  ...QUESTION_REFS_SHOTS,
   {
     name: "new-workspace-refused",
     title:

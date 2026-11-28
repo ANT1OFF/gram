@@ -18,6 +18,10 @@ export const mergedText = (
       : `Gram's own full check passed on this head merged onto ${localCheck.base.slice(0, 7)} (${localCheck.host}, ${new Date(localCheck.finishedAt ?? 0).toISOString()})`
   } and GitHub allowed the merge.${gateNotice === undefined ? "" : ` Local gate OFF: ${gateNotice}.`}`;
 
+/** What the thread is told when `gh pr merge` succeeded but GitHub doesn't show the PR merged. */
+export const notYetMergedText = (bound: Pick<BoundPr, "repo" | "number">, head: string) =>
+  `GitHub took the merge of ${prName(bound)} at ${head.slice(0, 7)} but doesn't show it merged yet; check the PR before counting it merged.`;
+
 /** What the thread is told of a merge that has been waiting a while; it keeps asking. */
 export const waitingText = (bound: Pick<BoundPr, "repo" | "number">, why: string) =>
   `merge_when_ready hasn't merged ${prName(bound)} yet and keeps checking: ${why}.`;

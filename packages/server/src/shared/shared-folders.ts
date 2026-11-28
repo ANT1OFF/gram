@@ -36,6 +36,11 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
+/**
+ * How long `placesOf` waits for a machine to say where its mirror is before it goes on without
+ * it: the folder here is still read, and a path in the mirror there is checked like any other.
+ */
+export const SHARED_OPEN_WAIT = Duration.seconds(30);
 
 export interface SharedFoldersShape {
   /**
@@ -49,6 +54,19 @@ export interface SharedFoldersShape {
   readonly folderOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
   /** One round now for each workspace mirrored on `hostId`: before it stops, say. */
   readonly flush: (hostId: HostId) => Effect.Effect<void>;
+  /**
+   * A thread's shared folder as this machine reads it: `here`, the control plane's own, and for a
+   * thread on another machine `there`, its mirror on that machine, with `inStep` bringing what was
+   * written there here (for at most `SHARED_ROUND_WAIT`). `undefined` for a thread with none.
+   */
+  readonly placesOf: (thread: Thread) => Effect.Effect<SharedPlaces | undefined>;
+}
+
+/** A thread's shared folder on this machine and on the thread's own. */
+export interface SharedPlaces {
+  readonly here: string;
+  readonly there: string | undefined;
+  readonly inStep: Effect.Effect<void>;
 }
 
 const keyOf = (hostId: HostId, workspaceId: WorkspaceId) => `${hostId}\u0000${workspaceId}`;
@@ -226,5 +244,37 @@ export const makeSharedFolders = (
         },
       );
 
-    return SharedFolders.of({ forSession, folderOf, flush });
+    const placesOf: SharedFoldersShape["placesOf"] = (thread) =>
+      Effect.gen(function* () {
+        const workspaceId = thread.workspaceId;
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return undefined;
+        const here = yield* folderOf(workspaceId);
+        if (here === undefined) return undefined;
+        const checkout = effectiveCheckout(thread);
+        if (isLocalHost(checkout)) return { here, there: undefined, inStep: Effect.void };
+        const hostId = hostOf(checkout);
+        const host = yield* hosts.get(hostId).pipe(Effect.option);
+        if (host._tag === "None" || host.value.shared === undefined) {
+          return { here, there: undefined, inStep: Effect.void };
+        }
+        const opened = yield* host.value.shared
+          .open(workspaceId)
+          .pipe(Effect.timeoutOption(SHARED_OPEN_WAIT));
+        if (opened._tag === "None") return { here, there: undefined, inStep: Effect.void };
+        const { path } = opened.value;
+        const inStep = round(hostId, workspaceId).pipe(
+          Effect.timeoutOption(waits.round),
+          Effect.asVoid,
+        );
+        return { here, there: path, inStep };
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("shared folder: couldn't place one").pipe(
+            Effect.annotateLogs({ threadId: thread.id, cause: String(cause) }),
+            Effect.as(undefined),
+          ),
+        ),
+      );
+
+    return SharedFolders.of({ forSession, folderOf, flush, placesOf });
   });

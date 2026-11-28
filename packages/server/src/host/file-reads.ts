@@ -12,6 +12,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { Proc, type ProcShape, realPath } from "@gram/git";
+import type { FileHandle } from "node:fs/promises";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -31,6 +32,7 @@ import {
   resolveScopedIn,
 } from "../fs/files.ts";
 import { readImage } from "../fs/images.ts";
+import { refuseSecretNow } from "../fs/secret-paths.ts";
 import { makeVocabularySourcesCache } from "../fs/vocabulary.ts";
 import { DAY_MS } from "../zone-time.ts";
 
@@ -96,12 +98,18 @@ export interface HostFileReads {
     outside: OutsideAllowed,
     offset: number,
     length: number,
+    visibleOnly?: boolean,
   ) => Effect.Effect<HostFilePart, NotFound | InvalidState>;
   /**
    * Whether `part` opens a path inside `roots` only where its real path, as opened, is still
    * inside them (`file-parts-contained`), so no link swapped in after the check reaches out.
    */
   readonly partsContained?: true;
+  /**
+   * Whether `part` and `fetch` also refuse the host's own configured secret places
+   * (`file-parts-secrets`): what Gram requires before it keeps a copy of a file from the machine.
+   */
+  readonly partsSecretsHeld?: true;
 }
 
 const gateOf = (outside: OutsideAllowed) => ({
@@ -115,6 +123,7 @@ const fetchFile = (
   path: string,
   cwd: string,
   maxBytes: number,
+  secrets: ReadonlyArray<string> = [],
 ): Effect.Effect<HostFetchedFile, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const target = resolve(cwd, expandHome(path.trim()));
@@ -124,6 +133,7 @@ const fetchFile = (
       });
     }
     const handle = yield* openOutside(target, {}, () => true, { regularFile: true });
+    yield* refuseSecretNow(handle, target, secrets);
     const tooLarge = new InvalidState({
       message: `${path} is over the ${megabytes(maxBytes)} MB a sent file may be`,
     });
@@ -146,6 +156,8 @@ const filePart = (
   outside: OutsideAllowed,
   offset: number,
   length: number,
+  secrets: ReadonlyArray<string> = [],
+  visibleOnly = false,
 ): Effect.Effect<HostFilePart, NotFound | InvalidState> =>
   Effect.gen(function* () {
     const scoped = yield* previewTarget(path, roots, gateOf(outside));
@@ -158,13 +170,28 @@ const filePart = (
       scoped.target,
       {},
       realRoots === undefined
-        ? () => true
+        ? () => !visibleOnly
         : (real) =>
-            realRoots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep)),
+            realRoots.some((root) => {
+              if (!real.startsWith(root.endsWith(sep) ? root : root + sep)) return false;
+              return (
+                !visibleOnly ||
+                !real
+                  .slice(root.length)
+                  .split(sep)
+                  .some((part) => part.startsWith("."))
+              );
+            }),
       { regularFile: true },
     );
+    yield* refuseSecretNow(handle, scoped.target, secrets);
     const cant = new InvalidState({ message: `Can't read ${path}` });
     const info = yield* Effect.tryPromise({ try: () => handle.stat(), catch: () => cant });
+    if (visibleOnly && info.nlink > 1) {
+      return yield* new InvalidState({
+        message: `${path} has another name too (a hard link), so Gram keeps no copy of it`,
+      });
+    }
     const wanted = Math.max(0, Math.min(length, HOST_FILE_PART_BYTES, info.size - offset));
     const bytes = Buffer.alloc(wanted);
     let filled = 0;
@@ -184,19 +211,36 @@ const filePart = (
     };
   }).pipe(Effect.scoped);
 
-/** The file reads of the machine this runs on, its git run through `proc`. */
-export const fileReadsOn = (proc: ProcShape): HostFileReads => {
+const unlessSecret = <A>(
+  target: string,
+  opened: FileHandle | undefined,
+  secrets: ReadonlyArray<string>,
+  read: Effect.Effect<A, NotFound | InvalidState>,
+) =>
+  opened === undefined
+    ? read
+    : Effect.flatMap(refuseSecretNow(opened, target, secrets), () => read);
+
+/**
+ * The file reads of the machine this runs on, its git run through `proc`; nothing it reads for
+ * another machine (`file`, `image`, `fetch`, `part`) comes from one of `secrets`, its own secret
+ * places as configured, resolved at each read. Such a host names `file-parts-secrets` in its hello.
+ */
+export const fileReadsOn = (
+  proc: ProcShape,
+  secrets: ReadonlyArray<string> = [],
+): HostFileReads => {
   const on = Effect.provideService(Proc, proc);
   const sources = makeVocabularySourcesCache();
   return {
     scope: (path, roots) => resolveScopedIn(path, roots),
     file: (path, roots, outside, maxBytes) =>
       readPreview(path, roots, gateOf(outside), (target, opened) =>
-        readFilePreview(target, maxBytes, opened),
+        unlessSecret(target, opened, secrets, readFilePreview(target, maxBytes, opened)),
       ),
     image: (path, roots, outside, maxBytes) =>
       readPreview(path, roots, gateOf(outside), (target, opened) =>
-        readImage(target, maxBytes, opened),
+        unlessSecret(target, opened, secrets, readImage(target, maxBytes, opened)),
       ),
     resolve: (paths, roots, outside) =>
       Effect.gen(function* () {
@@ -214,9 +258,11 @@ export const fileReadsOn = (proc: ProcShape): HostFileReads => {
         return { files, unchecked: [...unchecked] };
       }),
     vocabulary: (root) => on(sources(root)),
-    fetch: fetchFile,
-    part: filePart,
+    fetch: (path, cwd, maxBytes) => fetchFile(path, cwd, maxBytes, secrets),
+    part: (path, roots, outside, offset, length, visibleOnly) =>
+      filePart(path, roots, outside, offset, length, secrets, visibleOnly === true),
     partsContained: true,
+    partsSecretsHeld: true,
   };
 };
 

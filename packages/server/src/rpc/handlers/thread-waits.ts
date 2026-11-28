@@ -1,6 +1,7 @@
 import { InvalidState, NotFound, plainWaitText, waitTitleOf, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadStore } from "../../persistence/thread-store.ts";
+import { ActingPerson } from "../../embedding/person.ts";
 import { ThreadWaits } from "../../waits/service.ts";
 import type { Handlers } from "./common.ts";
 
@@ -25,6 +26,7 @@ export const threadWaitHandlers = Effect.gen(function* () {
     "thread.resolveWait": ({ threadId, id, undo, dismiss, note }) =>
       Effect.gen(function* () {
         yield* store.getThread(threadId);
+        const person = yield* ActingPerson;
         const why = note === undefined ? "" : plainWaitText(note);
         const { item } = yield* waits
           .resolve(
@@ -38,6 +40,8 @@ export const threadWaitHandlers = Effect.gen(function* () {
                   ...(dismiss === true ? { ending: "dismissed" as const } : {}),
                   ...(dismiss === true && why !== "" ? { note: why } : {}),
                 },
+            undefined,
+            person,
           )
           .pipe(Effect.catchTag("WaitsFull", waitsFull(threadId)));
         return item;

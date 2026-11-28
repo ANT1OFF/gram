@@ -400,6 +400,7 @@ export function AskItem({
           options={ask.visuals.options}
           recommended={ask.visuals.recommended}
           mock={ask.visuals.mock}
+          refs={ask.visuals.refs}
           className="basis-full pl-6.5"
         />
       )}

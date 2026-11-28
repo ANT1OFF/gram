@@ -3,6 +3,7 @@ import {
   checkoutRoots,
   effectiveCheckout,
   hostOf,
+  isCredentialPath,
   isLocalHost,
   LOCAL_HOST_ID,
   previewFileKind,
@@ -14,10 +15,11 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import { Proc } from "@gram/git";
+import { Proc, realPath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
 import {
   FILE_MAX_BYTES,
   FILE_MAX_BYTES_CEILING,
@@ -35,12 +37,7 @@ import {
   writesPath,
 } from "../../fs/files.ts";
 import { browseFolders, expandHome } from "../../fs/folders.ts";
-import {
-  isSecretPath,
-  realSecretPaths,
-  refuseSecretHandle,
-  refuseSecretPath,
-} from "../../fs/secret-paths.ts";
+import { isSecretPath, refuseSecretNow, refuseSecretPath } from "../../fs/secret-paths.ts";
 import { ServerConfig } from "../../config.ts";
 import { openerFenced } from "../../platform/opener.ts";
 import { IMAGE_MAX_BYTES, readImage } from "../../fs/images.ts";
@@ -53,6 +50,10 @@ import { WorkerHosts } from "../../host/worker-host.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { filesWrittenBy, pageFolderCheck, PreviewFiles } from "../../preview/files.ts";
+import { copyFromMachine, keepNewest, sharedHere } from "../../preview/places.ts";
+import { openInRoots } from "../../fs/open-in-roots.ts";
+import { REMOTE_PART_DEADLINE } from "../../embedding/reply-files.ts";
+import { SharedFolders } from "../../shared/shared-folders.ts";
 import { logDefects, type Handlers } from "./common.ts";
 import { editorHandlers } from "./editor.ts";
 import { docHandlers } from "./docs.ts";
@@ -67,6 +68,12 @@ const sameNamedPath = (written: string, target: string): boolean =>
   namedPathKey(written) === namedPathKey(target);
 
 const VOCABULARY_TITLES = 200;
+
+const attemptRealPath = (path: string) =>
+  Effect.tryPromise({
+    try: () => realPath(path),
+    catch: () => new InvalidState({ message: `${path} changed while it was checked` }),
+  });
 
 const noThread = () => new InvalidState({ message: "Open a file from a thread to preview it" });
 
@@ -83,7 +90,6 @@ export const fsHandlers = Effect.gen(function* () {
   const nameOf = yield* machineNames;
   const config = yield* ServerConfig;
   const secrets = config.secretPaths ?? [];
-  const realSecrets = realSecretPaths(secrets);
   const transcriptVouches = (thread: Thread) =>
     !openerFenced(config) && sessionHostOf(thread) === LOCAL_HOST_ID;
 
@@ -97,6 +103,39 @@ export const fsHandlers = Effect.gen(function* () {
       );
   const vocabulary = makeVocabularyCache();
   const previewFiles = Option.getOrUndefined(yield* Effect.serviceOption(PreviewFiles));
+  const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
+  const remotePreviews = join(config.dataDir, "remote-previews");
+
+  const readShared = <A>(
+    shared: { readonly path: string; readonly root: string },
+    read: (target: string, opened: FileHandle) => Effect.Effect<A, NotFound | InvalidState>,
+  ) =>
+    Effect.scoped(
+      Effect.flatMap(
+        openInRoots(shared.path, [shared.root], secrets, { noDotFolders: true }),
+        ({ target, handle }) => read(target, handle),
+      ),
+    );
+  const asSharedHere = (thread: Thread, path: string) =>
+    Effect.gen(function* () {
+      if (sharedFolders === undefined || !isAbsolute(expandHome(path.trim()))) return undefined;
+      const workspaceId = thread.workspaceId;
+      if (workspaceId === undefined) return undefined;
+      const here = yield* sharedFolders.folderOf(workspaceId);
+      if (here === undefined) return undefined;
+      const placed = (local: string) =>
+        isCredentialPath(local)
+          ? Effect.fail(new InvalidState({ message: `${path} may hold credentials` }))
+          : Effect.succeed({ path: local, root: here });
+      const local = sharedHere(path, { here, there: undefined, inStep: Effect.void });
+      if (local !== undefined) return yield* placed(local);
+      if (isLocalHost(effectiveCheckout(thread))) return undefined;
+      const places = yield* sharedFolders.placesOf(thread);
+      const there = sharedHere(path, places);
+      if (places === undefined || there === undefined) return undefined;
+      yield* places.inStep;
+      return yield* placed(there);
+    });
 
   const scopeRoot = (threadId: ThreadId | undefined) =>
     threadId === undefined
@@ -154,7 +193,7 @@ export const fsHandlers = Effect.gen(function* () {
       Effect.scoped(
         Effect.gen(function* () {
           const handle = opened ?? (yield* openForRead(target));
-          yield* refuseSecretHandle(handle, target, realSecrets);
+          yield* refuseSecretNow(handle, target, secrets);
           return yield* read(target, handle);
         }),
       ),
@@ -181,7 +220,7 @@ export const fsHandlers = Effect.gen(function* () {
               }),
             )
           : Effect.succeed(host.reads);
-      return { name, files: host.files, reads };
+      return { id: hostOf(checkout), name, files: host.files, reads };
     });
   const outsideOn = (
     threadId: ThreadId,
@@ -242,6 +281,12 @@ export const fsHandlers = Effect.gen(function* () {
         if (threadId === undefined) return yield* noThread();
         const limit = Math.min(maxBytes ?? FILE_MAX_BYTES, FILE_MAX_BYTES_CEILING);
         const thread = yield* threadOf(threadId);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined) {
+          return yield* readShared(shared, (target, opened) =>
+            readFilePreview(target, limit, opened),
+          );
+        }
         const roots = checkoutRoots(thread);
         const machine = yield* machineOf(thread);
         if (machine !== undefined) {
@@ -341,12 +386,63 @@ export const fsHandlers = Effect.gen(function* () {
           return yield* new InvalidState({ message: `${path} isn't Markdown or HTML` });
         }
         const thread = yield* threadOf(threadId);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined && kind === "html") {
+          if (previewFiles === undefined) {
+            return yield* new InvalidState({ message: "HTML previews aren't available here" });
+          }
+          const page = yield* Effect.scoped(
+            Effect.flatMap(
+              openInRoots(shared.path, [shared.root], secrets, { noDotFolders: true }),
+              ({ target }) =>
+                attemptRealPath(target).pipe(Effect.map((real) => ({ target, real }))),
+            ),
+          );
+          return { kind, path: page.target, url: yield* previewFiles.urlFor(page.real) } as const;
+        }
+        if (shared !== undefined) {
+          const file = yield* readShared(shared, (target, opened) =>
+            readFilePreview(target, FILE_MAX_BYTES, opened),
+          );
+          if (file.content === undefined) {
+            return yield* new InvalidState({
+              message: file.binary ? `${path} isn't text` : `${path} is too large to preview`,
+            });
+          }
+          return { kind: "markdown", path: file.path, content: file.content } as const;
+        }
         const roots = [...checkoutRoots(thread), ...(thread.additionalDirectories ?? [])];
         const machine = yield* machineOf(thread);
         if (machine !== undefined && kind === "html") {
-          return yield* new InvalidState({
-            message: `Gram can't preview HTML from ${machine.name} yet. Open ${path} in the Files panel to read its source.`,
-          });
+          if (previewFiles === undefined) {
+            return yield* new InvalidState({ message: "HTML previews aren't available here" });
+          }
+          const reads = yield* machine.reads;
+          const remote = yield* reads.scope(path, roots).pipe(
+            Effect.timeoutOrElse({
+              duration: REMOTE_PART_DEADLINE,
+              orElse: () =>
+                Effect.fail(
+                  new InvalidState({
+                    message: `${machine.name} didn't answer about ${path} in time; try again`,
+                  }),
+                ),
+            }),
+          );
+          yield* Effect.promise(() =>
+            mkdir(remotePreviews, { recursive: true, mode: 0o700 }).catch(() => undefined),
+          );
+          const local = yield* copyFromMachine(
+            { id: machine.id, name: machine.name, reads, files: machine.files },
+            remote,
+            roots,
+            "file",
+            { root: remotePreviews, folder: "" },
+          ).pipe(Effect.mapError((refused) => new InvalidState({ message: refused.message })));
+          yield* keepNewest(remotePreviews);
+          const real = yield* pageFolderCheck(local, false, [remotePreviews]);
+          yield* refuseSecretPath(real, secrets);
+          return { kind, path: remote, url: yield* previewFiles.urlFor(real) } as const;
         }
         if (machine !== undefined) {
           const reads = yield* machine.reads;
@@ -395,8 +491,12 @@ export const fsHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         if (threadId === undefined) return yield* noThread();
         const thread = yield* threadOf(threadId);
-        const roots = [...new Set([thread.checkout.path, ...checkoutRoots(thread)])];
         const limit = Math.min(maxBytes ?? IMAGE_MAX_BYTES, IMAGE_MAX_BYTES);
+        const shared = yield* asSharedHere(thread, path);
+        if (shared !== undefined) {
+          return yield* readShared(shared, (target, opened) => readImage(target, limit, opened));
+        }
+        const roots = [...new Set([thread.checkout.path, ...checkoutRoots(thread)])];
         const machine = yield* machineOf(thread);
         if (machine !== undefined) {
           const reads = yield* machine.reads;

@@ -120,6 +120,8 @@ export interface AskVisuals {
   readonly options: readonly QuestionChoice[];
   readonly recommended?: string | undefined;
   readonly mock?: string | undefined;
+  /** What else to open, an Open button each. */
+  readonly refs?: readonly string[] | undefined;
 }
 
 const visualsOf = (
@@ -127,12 +129,14 @@ const visualsOf = (
   options: readonly QuestionChoice[],
   recommended: string | undefined,
   mock: string | undefined,
+  refs: readonly string[] | undefined,
 ): AskVisuals | undefined =>
   threadId === undefined ||
   (mock === undefined &&
+    (refs === undefined || refs.length === 0) &&
     !options.some((option) => option.image !== undefined || option.preview !== undefined))
     ? undefined
-    : { threadId, options, recommended, mock };
+    : { threadId, options, recommended, mock, ...(refs === undefined ? {} : { refs }) };
 
 export interface Ask {
   /** Its holds' ids, joined: an ask that loses or gains a member is another ask. */
@@ -405,6 +409,7 @@ export const memoryAskOf = (
     question.options ?? [],
     question.recommended,
     question.mock,
+    question.refs,
   );
   const base = {
     ...(visuals === undefined ? {} : { visuals }),
@@ -463,6 +468,7 @@ export const workerAskOf = (workspaceId: WorkspaceId, question: WorkerQuestion):
     question.options ?? [],
     question.recommended,
     question.mock,
+    question.refs,
   );
   const base = {
     ...(visuals === undefined ? {} : { visuals }),

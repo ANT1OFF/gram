@@ -189,7 +189,7 @@ export const resolveRequest = (
   return {
     result: withId({
       behavior: "deny",
-      message: `Gram received a ${answer.kind} answer for a ${request.kind} request.`,
+      message: `Gram mixed up its answer (${answer.kind} for a ${request.kind}); nobody answered this. Rerun it if still needed.`,
     }),
   };
 };

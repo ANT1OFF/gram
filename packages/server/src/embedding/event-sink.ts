@@ -8,9 +8,7 @@ import {
   type FeatureCard,
   type MemoryQuestion,
   type OrchestrationPause,
-  parseQuestions,
   type PendingRequest,
-  QUESTIONS_FILE,
   type RequestId,
   type ServerEvent,
   SinkAck,
@@ -39,8 +37,6 @@ import { join } from "node:path";
 import { ENDPOINT_UNUSABLE, type EndpointConfig, ServerConfig } from "../config.ts";
 import { EventHub, isOwnEvent, type OwnEvent } from "../events/event-hub.ts";
 import { type StoredMessage, ThreadStore } from "../persistence/thread-store.ts";
-import { readOutbox as readStoredOutbox } from "../orchestration/outbox.ts";
-import { publicQuestion, questionsOf } from "../orchestration/worker-questions.ts";
 import { askContent } from "./ask-content.ts";
 import { postJson } from "./endpoint.ts";
 import { messageEvent } from "./message-event.ts";
@@ -59,7 +55,9 @@ import {
   orchestratorQuestionHow,
 } from "./orchestrator-question-asks.ts";
 import { OrchestrationMemory } from "../orchestration/memory.ts";
-import { type OpenAsk, openAsksOf } from "./open-asks.ts";
+import type { OpenAsk } from "./open-asks.ts";
+import { makeWaitAsks, type SinkWaits, type WaitAskRecord } from "./wait-ask-tracker.ts";
+import { storeSinkReaders } from "./sink-readers.ts";
 
 /** An event as server code records it: the sink adds when, and the outbox its number. */
 export type SinkRecord = Omit<SinkEventInput, "at" | "type"> & { readonly type: SinkEventType };
@@ -77,6 +75,12 @@ export interface AnswerNote {
   readonly answeredBy?: string;
   /** The request the answer came in, where it came as one (`ask-answer.ts`). */
   readonly proof?: AnswerProof;
+  /**
+   * For a Done to an item of Waiting on you: the time of the resolution it is the answer of. The
+   * note is the item's answer only when the item was resolved at that time, by its person, so a
+   * Done refused, or beaten by another, never lends its proof to the resolution that happened.
+   */
+  readonly resolvedAt?: number;
 }
 
 const ANSWER_NOTES_KEPT = 1000;
@@ -137,8 +141,18 @@ const pauseData = (pause: OrchestrationPause): Record<string, unknown> => ({
   ...(pause.detail === undefined ? {} : { detail: pause.detail }),
 });
 
+/** How a batch is sent where it isn't POSTed to an endpoint here: its answer, as the ack's JSON. */
+export type SinkSend = (batch: SinkBatch) => Effect.Effect<unknown, { readonly message: string }>;
+
 export interface EventSinkOptions {
-  readonly endpoint: EndpointConfig;
+  readonly endpoint: EndpointConfig | SinkSend;
+  /** What the outbox keeps of each event recorded (`desktop-sink.ts`); absent, every one. */
+  readonly keep?: (events: ReadonlyArray<SinkRecord>) => ReadonlyArray<SinkRecord>;
+  /**
+   * Where the events go now, as a key: a change while on starts a new source, so the new place
+   * opens with everything open. Absent, always the one endpoint.
+   */
+  readonly destination?: () => string | undefined;
   /** The outbox's file; `:memory:` for one that goes with the process. */
   readonly file: string;
   /** Whether hosted features are on now; asked again every `recheck`. */
@@ -164,6 +178,8 @@ export interface EventSinkOptions {
   readonly orchestrators?: (
     workspaceId?: WorkspaceId,
   ) => Effect.Effect<ReadonlyArray<SinkOrchestrator>>;
+  /** Threads' Waiting on you, for the `wt:` asks of open items (`wait-asks.ts`); absent, none. */
+  readonly waits?: SinkWaits;
   /** The server's events to record; absent in a test that records by hand. */
   readonly events?: Stream.Stream<ServerEvent | OwnEvent>;
   /**
@@ -273,13 +289,15 @@ export const makeEventSink = (
     let refreshCards: ((workspaceId: WorkspaceId) => Effect.Effect<void>) | undefined;
     let streaming: (threadId: ThreadId) => ReadonlySet<string> = noneStreaming;
     let on = false;
+    let destination: string | undefined;
     let checkedAt = Number.NEGATIVE_INFINITY;
 
     const append = (events: ReadonlyArray<SinkRecord>) =>
       Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
+        const kept = options.keep === undefined ? events : options.keep(events);
         return yield* Effect.try(() => {
-          outbox.append(events.map((event) => ({ ...event, at })));
+          outbox.append(kept.map((event) => ({ ...event, at })));
           return outbox.last() - outbox.confirmed();
         }).pipe(
           Effect.catch((error) =>
@@ -474,6 +492,16 @@ export const makeEventSink = (
         ),
       );
 
+    const waitAsks = makeWaitAsks(options.waits, (askId) => {
+      const answer = answerNotes.get(askId);
+      answerNotes.delete(askId);
+      return answer;
+    });
+    const scopedAsk = (event: WaitAskRecord): SinkRecord => ({
+      ...event,
+      ...scoped(event.threadId),
+    });
+
     const opening = Effect.gen(function* () {
       openQuestions.clear();
       openOrchestratorAsks.clear();
@@ -481,6 +509,7 @@ export const makeEventSink = (
       pausedThreads.clear();
       const asks = (yield* questionEvents()).filter((event) => event.type !== "thread.upsert");
       const first = yield* started;
+      const waits = yield* waitAsks.opening;
       return [
         {
           ...first,
@@ -489,10 +518,12 @@ export const makeEventSink = (
             openAsks: [
               ...first.data.openAsks,
               ...[...openQuestions.keys(), ...openOrchestratorAsks.keys()].map((id) => ({ id })),
+              ...waits.listed,
             ],
           },
         },
         ...asks,
+        ...waits.events.map(scopedAsk),
       ];
     });
 
@@ -541,9 +572,14 @@ export const makeEventSink = (
       if (on && now - checkedAt < Duration.toMillis(recheck)) return on;
       checkedAt = now;
       const next = yield* options.on;
+      const to = options.destination?.();
       if (next && !on) {
         on = true;
+        destination = to;
         yield* write(yield* opening);
+      } else if (next && to !== destination) {
+        destination = to;
+        yield* newSource("all");
       }
       on = next;
       return on;
@@ -581,6 +617,7 @@ export const makeEventSink = (
           ];
         }
         case "thread.removed": {
+          const withdrawn = waitAsks.removed(event.threadId).map(scopedAsk);
           const where = scoped(event.threadId);
           workspaces.delete(event.threadId);
           models.delete(event.threadId);
@@ -589,7 +626,7 @@ export const makeEventSink = (
               outbox.setCreator(event.threadId, undefined);
             } catch (_leftInTheFileItNamesAThreadThat) {}
           }
-          return [{ type: "thread.removed", ...where, data: { id: event.threadId } }];
+          return [...withdrawn, { type: "thread.removed", ...where, data: { id: event.threadId } }];
         }
         case "thread.status":
           return [
@@ -745,6 +782,9 @@ export const makeEventSink = (
             if (!(yield* isOn)) return;
             if (isOwnEvent(event)) return yield* recordMessages(event);
             yield* write(eventsOf(event));
+            if (event.type === "thread.waits") {
+              yield* write((yield* waitAsks.changed(event.threadId, event.waits)).map(scopedAsk));
+            }
             if (event.type === "memory.changed") {
               yield* write(yield* orchestratorEvents(event.workspaceId));
             }
@@ -768,7 +808,7 @@ export const makeEventSink = (
       const held: ReadonlyArray<SinkEvent> = outbox.after(confirmed, batchSize);
       if (held.length === 0) return "empty" as const;
       let events = held;
-      if (options.messages !== undefined) {
+      if (options.messages !== undefined || options.batchBytes !== undefined) {
         let bytes = 0;
         const fits = held.findIndex(
           (event) => (bytes += JSON.stringify(event).length) > batchBytes,
@@ -777,7 +817,12 @@ export const makeEventSink = (
       }
       const source = outbox.source();
       const batch: SinkBatch = { v: EMBEDDING_WIRE_VERSION, source, events };
-      const answer = yield* postJson(options.endpoint, batch, options.timeoutMs ?? 30_000).pipe(
+      const { endpoint } = options;
+      const sent =
+        typeof endpoint === "function"
+          ? endpoint(batch)
+          : postJson(endpoint, batch, options.timeoutMs ?? 30_000);
+      const answer = yield* sent.pipe(
         Effect.map(decodeAck),
         Effect.catch((error) =>
           Effect.logWarning("event sink: a batch was not delivered").pipe(
@@ -951,13 +996,15 @@ export const makeEventSink = (
     };
   });
 
-const recorded = (event: ServerEvent): boolean =>
+/** The server's events a sink records from. */
+export const recorded = (event: ServerEvent): boolean =>
   event.type === "thread.upsert" ||
   event.type === "thread.removed" ||
   event.type === "thread.status" ||
   event.type === "thread.request" ||
   event.type === "thread.requestResolved" ||
   event.type === "thread.usage" ||
+  event.type === "thread.waits" ||
   event.type === "orchestration.changed" ||
   event.type === "memory.changed";
 
@@ -1003,73 +1050,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           file: inMemory ? ":memory:" : eventSinkFile(config.dataDir),
           on: store.getSettings.pipe(Effect.map(embeddingOn)),
           threads: store.listThreads,
-          openAsks: openAsksOf(store),
-          workerQuestions: (workspaceId) =>
-            Effect.gen(function* () {
-              const ids =
-                workspaceId === undefined
-                  ? (yield* store.listWorkspaces).map((state) => state.workspace.id)
-                  : [workspaceId];
-              const lists = yield* Effect.forEach(
-                ids,
-                (id) =>
-                  store
-                    .getOutbox(id)
-                    .pipe(
-                      Effect.map((row) =>
-                        questionsOf(readStoredOutbox(row).state).map(publicQuestion),
-                      ),
-                    ),
-                { concurrency: 4 },
-              );
-              return lists.flat();
-            }),
-          orchestrators: (workspaceId) =>
-            Effect.gen(function* () {
-              const states =
-                workspaceId === undefined
-                  ? yield* store.listWorkspaces
-                  : yield* store.getWorkspace(workspaceId).pipe(
-                      Effect.map((state) => [state]),
-                      Effect.catchTag("NotFound", () => Effect.succeed([])),
-                    );
-              const found = yield* Effect.forEach(
-                states,
-                (state) =>
-                  Effect.gen(function* () {
-                    const threadId = state.workspace.orchestratorThreadId;
-                    if (threadId === undefined) {
-                      const none: SinkOrchestrator[] = [
-                        { workspaceId: state.workspace.id, questions: [] },
-                      ];
-                      return none;
-                    }
-                    const thread = yield* store.getThread(threadId);
-                    const content = yield* memory
-                      .read(state.workspace.id, QUESTIONS_FILE)
-                      .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
-                    const one: SinkOrchestrator[] = [
-                      {
-                        workspaceId: state.workspace.id,
-                        thread,
-                        paused: state.paused,
-                        questions: content === undefined ? [] : parseQuestions(content),
-                      },
-                    ];
-                    return one;
-                  }).pipe(
-                    Effect.catchCause((cause) =>
-                      Effect.logError("event sink: an orchestrator could not be read", cause).pipe(
-                        Effect.as([
-                          { workspaceId: state.workspace.id, questions: [], unread: true },
-                        ] as SinkOrchestrator[]),
-                      ),
-                    ),
-                  ),
-                { concurrency: 4 },
-              );
-              return found.flat();
-            }),
+          ...storeSinkReaders(store, memory),
           events:
             config.eventSinkMessages === true
               ? hub.ownEvents((event) => isOwnEvent(event) || recorded(event), "event sink")

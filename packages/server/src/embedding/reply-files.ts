@@ -9,6 +9,7 @@ import {
   type Thread,
 } from "@gram/contracts";
 import { realPath } from "@gram/git";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -61,6 +62,8 @@ const inside =
   (real: string): boolean =>
     roots.some((root) => real.startsWith(root.endsWith(sep) ? root : root + sep));
 
+const base64Length = (bytes: number) => Math.ceil(Math.min(bytes, HOST_FILE_PART_BYTES) / 3) * 4;
+
 const readContainedHere = (
   path: string,
   roots: ReadonlyArray<string>,
@@ -100,45 +103,102 @@ const readContainedHere = (
     return { path: target, bytes };
   }).pipe(Effect.scoped);
 
-const readInCheckoutThere = (
+/** How long one part of a file may take to arrive from another machine before the read gives up. */
+export const REMOTE_PART_DEADLINE = Duration.seconds(30);
+
+/**
+ * `path` read on another machine, contained in `roots` there (`file-parts-contained`), in parts,
+ * each handed to `sink` as it arrives, never more than one part in memory: whole and unchanged
+ * while it was read, held to the bytes received and to `maxBytes`, or refused with why. Answers
+ * where the file is there and how many bytes it came to.
+ */
+export const streamFromMachine = <E>(
   reads: HostFileReads,
   machine: string,
   path: string,
-  root: string,
+  roots: string | ReadonlyArray<string>,
   maxBytes: number,
-): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
+  sink: (bytes: Buffer) => Effect.Effect<void, E>,
+  options: { readonly overLimit?: string; readonly visibleOnly?: boolean } = {},
+): Effect.Effect<{ readonly path: string; readonly size: number }, string | E> =>
   Effect.gen(function* () {
+    const overLimit = options.overLimit ?? tooLarge();
     const part = reads.partsContained === true ? reads.part : undefined;
     if (part === undefined)
       return yield* Effect.fail(
-        `gram-host on ${machine} is older than this Gram, so it can't send a reply's files. Update it.`,
+        `gram-host on ${machine} is older than this Gram, so it can't send its files here. Update it.`,
       );
     if (isCredentialPath(path)) return yield* Effect.fail(credentials(path));
     const outside = { allowed: false, refusal: "isn't in the thread's folder" };
     const read = (offset: number) =>
-      part(path, [root], outside, offset, HOST_FILE_PART_BYTES).pipe(
+      part(
+        path,
+        typeof roots === "string" ? [roots] : roots,
+        outside,
+        offset,
+        HOST_FILE_PART_BYTES,
+        options.visibleOnly === true,
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: REMOTE_PART_DEADLINE,
+          orElse: () =>
+            Effect.fail(
+              `${machine} didn't send a part of ${path} within ${Duration.toSeconds(REMOTE_PART_DEADLINE)} seconds; try again`,
+            ),
+        }),
         Effect.mapError((error) =>
-          error._tag === "NotFound"
-            ? `File not found: ${path}`
-            : error.message.includes("isn't in the thread's folder")
-              ? notHere(path)
-              : `${error.message} (on ${machine})`,
+          typeof error === "string"
+            ? error
+            : error._tag === "NotFound"
+              ? `File not found: ${path}`
+              : error.message.includes("isn't in the thread's folder")
+                ? notHere(path)
+                : `${error.message} (on ${machine})`,
         ),
       );
     const first = yield* read(0);
     if (isCredentialPath(first.path)) return yield* Effect.fail(credentials(path));
-    if (first.size > maxBytes) return yield* Effect.fail(tooLarge());
-    const chunks = [Buffer.from(first.data, "base64")];
-    let got = chunks[0]!.length;
+    if (!Number.isSafeInteger(first.size) || first.size < 0 || first.size > maxBytes)
+      return yield* Effect.fail(overLimit);
+    const changed = `${path} changed while it was read; send it again.`;
+    if (first.data.length > base64Length(first.size)) return yield* Effect.fail(changed);
+    const opening = Buffer.from(first.data, "base64");
+    let got = opening.length;
+    if (got > first.size) return yield* Effect.fail(changed);
+    yield* sink(opening);
     while (got < first.size) {
       const next = yield* read(got);
+      if (next.data.length > base64Length(first.size - got)) return yield* Effect.fail(changed);
       const bytes = Buffer.from(next.data, "base64");
       if (next.size !== first.size || next.mtime !== first.mtime || bytes.length === 0)
-        return yield* Effect.fail(`${path} changed while it was read; send it again.`);
-      chunks.push(bytes);
+        return yield* Effect.fail(changed);
       got += bytes.length;
+      if (got > first.size) return yield* Effect.fail(changed);
+      yield* sink(bytes);
     }
-    return { path: first.path, bytes: Buffer.concat(chunks) };
+    return { path: first.path, size: got };
+  });
+
+/** `streamFromMachine` gathered into one buffer: for a reply's files, which are sent whole. */
+export const readInCheckoutThere = (
+  reads: HostFileReads,
+  machine: string,
+  path: string,
+  roots: string | ReadonlyArray<string>,
+  maxBytes: number,
+  overLimit: string = tooLarge(),
+): Effect.Effect<{ readonly path: string; readonly bytes: Buffer }, string> =>
+  Effect.suspend(() => {
+    const chunks: Array<Buffer> = [];
+    return streamFromMachine(
+      reads,
+      machine,
+      path,
+      roots,
+      maxBytes,
+      (bytes) => Effect.sync(() => void chunks.push(bytes)),
+      { overLimit },
+    ).pipe(Effect.map(({ path: there }) => ({ path: there, bytes: Buffer.concat(chunks) })));
   });
 
 /**

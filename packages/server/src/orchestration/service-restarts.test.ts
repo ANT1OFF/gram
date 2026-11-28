@@ -29,7 +29,7 @@ import {
   waitStatus,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf } from "./service-kit.ts";
+import { inServer, sessionsOf, wakeOnEverything } from "./service-kit.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -173,6 +173,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           world,
           Effect.gen(function* () {
             const { session, thread } = yield* openOrchestrator(world);
+            yield* wakeOnEverything(session);
             const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
             const b = yield* spawn(session, { feature: "billing", title: "Billing" });
             for (const [worker, text] of [
@@ -346,14 +347,14 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             expect((yield* outboxOf(first.workspaceId)).workers[first.idle]?.background).toBe(
               undefined,
             );
-            expect(digest).toContain(
-              `“Unknown PR” [thread ${first.unknown}] (idle until messaged)`,
-            );
+            // The note's own sentence on who is idle: a parked or completed worker isn't in it.
+            const idle = /off mid-turn\.(.*?) idle until messaged/s.exec(digest)?.[1] ?? "";
+            expect(idle).toContain(`“Unknown PR” [thread ${first.unknown}]`);
             expect(fake.sessions.filter((each) => each.options.threadId === first.unknown)).toEqual(
               [],
             );
             for (const over of first.over) {
-              expect(digest).not.toContain(`[thread ${over}] (`);
+              expect(idle).not.toContain(`[thread ${over}]`);
               expect(fake.sessions.filter((each) => each.options.threadId === over)).toEqual([]);
               expect((yield* outboxOf(first.workspaceId)).workers[over]?.background).toBe(
                 undefined,
@@ -423,7 +424,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* TestClock.adjust("60 seconds");
           const session = yield* waitSent(first.threadId, 1);
           expect(session.sent[0]?.text).toContain(
-            `“Mail trigger” [thread ${first.cut}] (idle until messaged)`,
+            `“Mail trigger” [thread ${first.cut}] is idle until messaged`,
           );
           yield* completeTurn(session);
         }),
@@ -439,6 +440,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           const runtimes = yield* ThreadRuntimes;
           const orchestration = yield* Orchestration;
           const { session, workspaceId, other } = yield* openOrchestratorAcross(world);
+          yield* wakeOnEverything(session);
           const across = yield* spawn(session, {
             feature: "mail-trigger",
             title: "Mail trigger",
@@ -523,7 +525,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           yield* digests(2);
           expect(session.sent[1]?.text).toContain("advisory overlap, not a verified git conflict");
           expect(session.sent[1]?.text).toContain(
-            "also in warehouse (no local check configured for warehouse; local gate OFF — CI and GitHub rules ap…, branch feat/mail-trigger, 1 changed)",
+            "also in warehouse (local gate off, branch feat/mail-trigger, 1 changed)",
           );
           yield* completeTurn(session);
 
@@ -595,8 +597,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
 
           // The second repo's PR moving is a reason of its own, under the repo's name.
           yield* digests(3);
-          expect(session.sent[2]?.text).toContain(
-            "'Mail trigger (acme/warehouse)': pull request opened; checks passed; pull request merged",
+          expect(session.sent[2]?.text).toMatch(
+            /'Mail trigger \(acme\/warehouse\)': pull request #(\d+) opened; checks passed; pull request #\1 merged/,
           );
         }),
       ),

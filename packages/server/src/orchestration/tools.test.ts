@@ -9,6 +9,7 @@ import {
   type GramUIMessage,
   type ThreadId,
 } from "@gram/contracts";
+import { PR_PROVENANCE_QUERY } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -1198,8 +1199,8 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           yield* settle;
           expect(session.sent).toHaveLength(1);
           yield* b.session.callTool("report", {
-            state: "progress",
-            summary: "Tracked implementation ready.",
+            state: "blocked",
+            summary: "Waiting on the Runner's edit to tracked.txt.",
           });
           yield* TestClock.adjust("60 seconds");
           yield* waitSent(session.options.threadId, 2);
@@ -2112,7 +2113,10 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
 
           const branch = (yield* store.getThread(worker.thread.id)).checkout.branch!;
           world.prHeads.set(12, { headRefName: branch });
-          world.prHeads.set(13, { headRefName: "somebody-else" });
+          world.prHeads.set(13, {
+            headRefName: "somebody-else",
+            author: { login: "collaborator" },
+          });
           world.prHeads.set(14, { headRefName: branch, fork: true });
 
           const delegated =
@@ -2125,7 +2129,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
               expect(yield* asOrchestrator({ threadId: worker.thread.id, number: 12 })).toBe(
                 ownWorker,
               );
-              // The worker is its own, the PR isn't: another branch's, or a fork's of the same name.
+              // The worker is its own, the PR isn't: another account's, or a fork's of the same name.
               expect(yield* asOrchestrator({ threadId: worker.thread.id, number: 13 })).toBe(false);
               expect(yield* asOrchestrator({ threadId: worker.thread.id, number: 14 })).toBe(false);
               expect(yield* asOrchestrator({ threadId: worker.thread.id, number: 99 })).toBe(false);
@@ -2194,7 +2198,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             autoMerge: true,
             method: "squash",
           });
-          // The head is read from GitHub for the gate, and again right before the merge.
+          // The head and the login gh runs as are read for the gate, and again right before the merge.
           const headView = [
             "gh",
             "pr",
@@ -2205,8 +2209,9 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             "--json",
             "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
           ];
-          expect(world.ghCalls.slice(0, 2)).toEqual([headView, headView]);
-          expect(world.ghCalls[2]).toEqual([
+          const read = world.ghCalls.slice(0, 4).map((c) => (c[2] === "graphql" ? c[4] : c));
+          expect(read).toEqual([headView, `query=${PR_PROVENANCE_QUERY}`, headView, read[1]]);
+          expect(world.ghCalls[4]).toEqual([
             "gh",
             "pr",
             "merge",
@@ -2216,7 +2221,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             "--repo",
             "acme/app",
           ]);
-          expect(world.ghCalls).toHaveLength(4);
+          expect(world.ghCalls).toHaveLength(6);
           expect(yield* store.listRequests(thread.id)).toEqual([]);
 
           // A key the tool doesn't take is refused, not dropped in favour of the bound PR.
@@ -2224,7 +2229,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             .run({ threadId: worker.thread.id, pr: 13 })
             .pipe(Effect.flip);
           expect(misnamed.message).toMatch(/^Invalid input: /);
-          expect(world.ghCalls).toHaveLength(4);
+          expect(world.ghCalls).toHaveLength(6);
 
           const decline = (input: Record<string, unknown>, description: string) =>
             Effect.gen(function* () {
@@ -2250,23 +2255,18 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             { threadId: stranger.id, number: 13 },
             "Merge acme/app#13 (squash) once GitHub allows it, on “The user's own thread”",
           );
-          // A branch nobody holds, here or in any worktree: the orchestrator is told how its
-          // worker can hold it, and the user isn't asked.
-          const unheld = yield* gated
+          // Another account's PR: the orchestrator is told whose it is, and the user isn't asked.
+          const theirs = yield* gated
             .run({ threadId: worker.thread.id, number: 13 })
             .pipe(Effect.flip);
-          expect(unheld.message).toContain(
-            "Have the worker check it out in the worktree Gram gave it (`git fetch origin somebody-else` then `git switch somebody-else`), then call set_auto_merge again",
-          );
+          expect(theirs.message).toContain("it was opened by collaborator");
           expect(yield* store.listRequests(thread.id)).toEqual([]);
           yield* runtimes.updateThread(worker.thread.id, (t) => ({
             ...t,
             boundPr: { repo: "elsewhere/tools", number: 12, monitor: false },
           }));
           const outside = yield* gated.run({ threadId: worker.thread.id }).pipe(Effect.flip);
-          expect(outside.message).toContain(
-            "its repository isn't a workspace project the worker has a worktree in",
-          );
+          expect(outside.message).toContain("its repository isn't one of the workspace's projects");
           expect(outside.message).toContain("Then call set_auto_merge again");
           expect(yield* store.listRequests(thread.id)).toEqual([]);
           expect(world.ghCalls.filter((call) => call[2] === "merge")).toHaveLength(1);
@@ -2330,12 +2330,8 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           yield* whenReady.run({ threadId: worker.thread.id });
           expect(yield* intent).toMatchObject({ allowedBy: "autonomy" });
           expect(yield* store.listRequests(thread.id)).toEqual([]);
-          // The worktree's repo stops being one of the workspace's projects while the PR waits.
-          const checkout = worker.thread.checkout;
-          yield* runtimes.updateThread(worker.thread.id, (t) => ({
-            ...t,
-            checkout: { ...t.checkout, repoRoot: world.dir },
-          }));
+          // The PR reads as another account's while it waits.
+          world.prHeads.set(12, { headRefName: branch, author: { login: "collaborator" } });
           yield* publish(true);
           yield* waitReal(
             "the intent dropped",
@@ -2344,7 +2340,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           expect(merges()).toEqual([]);
 
           // As it was, the same intent merges once the PR is ready.
-          yield* runtimes.updateThread(worker.thread.id, (t) => ({ ...t, checkout }));
+          world.prHeads.set(12, { headRefName: branch });
           yield* publish(false);
           yield* whenReady.run({ threadId: worker.thread.id });
           yield* publish(true);

@@ -53,13 +53,28 @@ export interface DecisionHookShape {
   decide(question: DecisionQuestion): Effect.Effect<Decided>;
 }
 
+/**
+ * How many cards one action raises at most: the hook asks again when someone it doesn't name
+ * answered, so an answer from anyone else neither lets the action through nor ends it.
+ */
+export const CARDS_PER_ACTION = 5;
+
+/** Why an action is refused once its cards are spent with no answer the hook takes. */
+export const ASKED_TOO_OFTEN =
+  "It was answered too many times by people who may not approve it, so it was not done.";
+
 /** What the endpoint being unreachable, slow or unreadable is said as. */
 export const DECISION_UNAVAILABLE =
-  "The decision endpoint could not be asked, so this was refused.";
+  "Gram couldn't reach the host's decision service; nothing was done, and no policy decided it.";
+
+/** What the agent is told after `DECISION_UNAVAILABLE`, in place of `REFUSAL_FOR_AGENT`. */
+export const UNAVAILABLE_FOR_AGENT = "Tell the user; retry later if still needed.";
 
 /** A refusal as a person and an agent read it. */
 export const refusalText = (action: DecisionAction, reason: string | undefined): string =>
-  `Refused by policy (${action})${reason === undefined || reason.trim() === "" ? "." : `: ${reason.trim()}`}`;
+  reason === DECISION_UNAVAILABLE
+    ? `Not done (${action}): ${reason}`
+    : `Refused by policy (${action})${reason === undefined || reason.trim() === "" ? "." : `: ${reason.trim()}`}`;
 
 /**
  * What the agent is told after a refusal, beside its text. The host's reason is about its own
@@ -71,7 +86,7 @@ export const REFUSAL_FOR_AGENT =
 
 /** A refusal as the agent that asked reads it. */
 export const refusalForAgent = (action: DecisionAction, reason: string | undefined): string =>
-  `${refusalText(action, reason)} ${REFUSAL_FOR_AGENT}`;
+  `${refusalText(action, reason)} ${reason === DECISION_UNAVAILABLE ? UNAVAILABLE_FOR_AGENT : REFUSAL_FOR_AGENT}`;
 
 const threadOf = (thread: DecisionSubject): DecisionRequest["thread"] => ({
   id: thread.id,

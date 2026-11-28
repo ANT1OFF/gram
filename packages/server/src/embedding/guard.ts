@@ -6,7 +6,10 @@ import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
+  ASKED_TOO_OFTEN,
+  CARDS_PER_ACTION,
   DECISION_UNAVAILABLE,
+  UNAVAILABLE_FOR_AGENT,
   DecisionHook,
   refusalText,
   type DecisionHookShape,
@@ -16,6 +19,8 @@ import {
 /** An action the decision hook, or the person it sent it to, did not let through. */
 export class ActionRefused extends Data.TaggedError("ActionRefused")<{
   readonly message: string;
+  /** What the agent is told beside `message`; absent, `REFUSAL_FOR_AGENT`. */
+  readonly forAgent?: string;
 }> {}
 
 /** The card a person sees when the hook answers `ask`. */
@@ -44,15 +49,7 @@ export interface ActionGuardDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "requestApproval">;
 }
 
-/**
- * How many cards one action raises at most: the hook asks again when someone it doesn't name
- * answered, so an answer from anyone else neither lets the action through nor ends it.
- */
-export const CARDS_PER_ACTION = 5;
-
-/** Why an action is refused once its cards are spent with no answer the hook takes. */
-export const ASKED_TOO_OFTEN =
-  "It was answered too many times by people who may not approve it, so it was not done.";
+export { ASKED_TOO_OFTEN, CARDS_PER_ACTION };
 
 export const makeActionGuard =
   ({ hook, store, runtimes }: ActionGuardDeps): ActionGuard =>
@@ -61,6 +58,7 @@ export const makeActionGuard =
       if (hook === undefined || !(yield* hook.enabled)) return false;
       const unavailable = new ActionRefused({
         message: refusalText(question.action, DECISION_UNAVAILABLE),
+        forAgent: UNAVAILABLE_FOR_AGENT,
       });
       const thread = yield* store.getThread(threadId).pipe(Effect.mapError(() => unavailable));
       const first = yield* hook.decide({ ...question, thread });

@@ -21,6 +21,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
+import { fullAutoMayChangeAutoMerge, gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
   userMergeAuthorizationMatches,
@@ -60,17 +61,23 @@ import {
   workerPrBlocker,
   workerPrIdentity,
   workerPrOwnership,
-  withMachines,
 } from "./worker-pr.ts";
-import { WorkerHosts } from "../host/worker-host.ts";
 import {
   localCheckCancelledText,
   localCheckFailedText,
   localCheckPassedText,
   prName,
 } from "./check-texts.ts";
-import { mergedText, refusedText, uncertaintyText, waitingText } from "./merge-texts.ts";
+import {
+  mergedText,
+  notYetMergedText,
+  refusedText,
+  uncertaintyText,
+  waitingText,
+} from "./merge-texts.ts";
+export { parsePrRef } from "./pr-ref.ts";
 export { localCheckFailedText, prName } from "./check-texts.ts";
+import { featurePaused, PAUSED_BLOCKER, pauseKeys, pausedFor } from "./merge-pauses.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 
 const LAUNCH_TRIES = 3;
@@ -89,17 +96,6 @@ const MOVED_BASES_KEPT = 32;
 
 const baseKey = (repo: string, baseRef: string | undefined) =>
   `${repo.toLowerCase()}\u0000${baseRef ?? ""}`;
-
-/** `owner/repo#N`, or a pull request's URL, as the PR it names. */
-export const parsePrRef = (
-  text: string,
-): { readonly repo: string; readonly number: number } | undefined => {
-  const trimmed = text.trim();
-  const match =
-    /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(trimmed) ??
-    /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(trimmed);
-  return match === null ? undefined : { repo: match[1]!, number: Number(match[2]) };
-};
 
 const ASK_AGAIN = "call merge_when_ready again, so the user approves what it would merge now";
 
@@ -155,15 +151,6 @@ export const mergeBlocker = (
           : "not fresh, green (or locally checked on its head) and allowed by GitHub yet";
   return undefined;
 };
-
-const PAUSED_BLOCKER = "the workspace is paused";
-
-const featurePaused = (
-  workspace: { readonly pausedFeatures?: ReadonlyArray<string> | undefined },
-  thread: Pick<Thread, "spawnedBy">,
-): boolean =>
-  thread.spawnedBy !== undefined &&
-  workspace.pausedFeatures?.includes(thread.spawnedBy.feature) === true;
 
 const repoDirOf = (thread: Thread) =>
   Effect.gen(function* () {
@@ -228,6 +215,13 @@ export interface MergeWhenReadyShape {
       readonly cancel?: boolean | undefined;
     },
   ) => Effect.Effect<LocalCheckStart>;
+  /** `fullAutoMayChangeAutoMerge`, with the server's own gh. */
+  readonly mayChangeAutoMerge: (callerId: ThreadId, targetId: ThreadId) => Effect.Effect<boolean>;
+  /** `gitHubAutoMergeOff` for a gate only Gram knows of; a freeze lifting won't arm it again. */
+  readonly stopGitHubAutoMerge: (
+    threadId: ThreadId,
+    pr: Pick<BoundPr, "repo" | "number">,
+  ) => Effect.Effect<string | undefined>;
 }
 
 interface BaseTurn {
@@ -257,7 +251,6 @@ export const MergeWhenReadyLive = Layer.effect(
     const publisher = yield* GitStatePublisher;
     const hub = yield* EventHub;
     const proc = yield* Proc;
-    const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
     const providerPr = yield* Pr;
     const refreshes = yield* GitRefresh;
     const recheckMs = yield* MergeRecheckMs;
@@ -306,7 +299,7 @@ export const MergeWhenReadyLive = Layer.effect(
                 .pipe(Effect.orElseSucceed(() => undefined));
         const bots = reviewBotsOf(yield* store.getSettings);
         return {
-          paused: workspace?.paused !== undefined,
+          paused: pausedFor(workspace, thread),
           policy: mergeReviewPolicyOf(workspace?.charter, repo, bots),
           bots,
         };
@@ -321,7 +314,7 @@ export const MergeWhenReadyLive = Layer.effect(
     ) =>
       Effect.gen(function* () {
         const { paused, policy, bots } = yield* policyFor(thread, repo);
-        if (paused) return PAUSED_BLOCKER;
+        if (paused !== undefined) return paused;
         const localCheck =
           policy !== "solo"
             ? undefined
@@ -351,7 +344,6 @@ export const MergeWhenReadyLive = Layer.effect(
           !(yield* workerPrIdentity(scope.thread, bound.repo, bound.number, head).pipe(
             Effect.provideService(ThreadStore, store),
             Effect.provideService(Proc, proc),
-            withMachines(machines),
           ))
         )
           return undefined;
@@ -712,12 +704,7 @@ export const MergeWhenReadyLive = Layer.effect(
             let owned:
               | {
                   readonly projects: string;
-                  readonly folders: string;
-                  readonly at: {
-                    readonly path: string;
-                    readonly hostId?: string;
-                    readonly branch: string;
-                  };
+                  readonly branch: string;
                 }
               | undefined;
             if (intent.allowedBy === "autonomy") {
@@ -727,14 +714,12 @@ export const MergeWhenReadyLive = Layer.effect(
                   : yield* store
                       .getWorkspace(now.value.workspaceId)
                       .pipe(Effect.orElseSucceed(() => undefined));
-              if (workspace?.paused !== undefined) return undefined;
+              if (pausedFor(workspace, now.value) !== undefined) return undefined;
               let why: string | undefined;
               let fix: string | undefined;
               if (workspace === undefined) why = "the worker no longer belongs to a workspace";
               else if (autonomyOf(workspace.charter) !== "full")
                 why = "the workspace's autonomy is no longer full";
-              else if (featurePaused(workspace, now.value))
-                why = `the user paused feature ${now.value.spawnedBy?.feature}`;
               else if (
                 orchestration === undefined ||
                 !(yield* orchestration.workerMergesOwn(threadId))
@@ -749,14 +734,12 @@ export const MergeWhenReadyLive = Layer.effect(
                 ).pipe(
                   Effect.provideService(ThreadStore, store),
                   Effect.provideService(Proc, proc),
-                  withMachines(machines),
                 );
                 const ownership = typeof found === "string" ? found : undefined;
                 if (typeof found === "object")
                   owned = {
                     projects: JSON.stringify(workspace.workspace.projectIds),
-                    folders: JSON.stringify([now.value.checkout, now.value.extraCheckouts]),
-                    at: found,
+                    branch: found.branch,
                   };
                 if (ownership !== undefined) {
                   why = `the pull request is no longer this worker's own: ${explainOwnershipBlocker(ownership).reason}`;
@@ -866,8 +849,6 @@ export const MergeWhenReadyLive = Layer.effect(
                         workspace === undefined ||
                         owned === undefined ||
                         JSON.stringify(workspace.workspace.projectIds) !== owned.projects ||
-                        JSON.stringify([latest.checkout, latest.extraCheckouts]) !==
-                          owned.folders ||
                         autonomyOf(workspace.charter) !== "full" ||
                         workspace.paused !== undefined ||
                         featurePaused(workspace, latest) ||
@@ -877,12 +858,8 @@ export const MergeWhenReadyLive = Layer.effect(
                           latest,
                           bound.repo,
                           bound.number,
-                          owned.at,
                           prHostOf(fresh.url),
-                        ).pipe(
-                          Effect.provideService(ThreadStore, store),
-                          Effect.provideService(Proc, proc),
-                        ))
+                        ).pipe(Effect.provideService(ThreadStore, store)))
                       )
                         return undefined;
                     }
@@ -960,10 +937,7 @@ export const MergeWhenReadyLive = Layer.effect(
                             target: current,
                             state: context.workspace,
                           }) &&
-                          JSON.stringify(context.workspace?.workspace.projectIds) ===
-                            owned.projects &&
-                          JSON.stringify([current.checkout, current.extraCheckouts]) ===
-                            owned.folders
+                          JSON.stringify(context.workspace?.workspace.projectIds) === owned.projects
                         );
                       if (intent.userAuthorization?.reused === true) {
                         const approval = intent.userAuthorization;
@@ -987,7 +961,7 @@ export const MergeWhenReadyLive = Layer.effect(
                       }
                       return true;
                     };
-                    const reservedBranch = owned?.at.branch ?? fresh.headRef;
+                    const reservedBranch = owned?.branch ?? fresh.headRef;
                     const merge = Effect.gen(function* () {
                       const reserved = yield* reserveFence(
                         key,
@@ -1046,6 +1020,7 @@ export const MergeWhenReadyLive = Layer.effect(
                             }),
                           ),
                         ),
+                        Effect.map((r) => ("out" in r ? { ...r, merged: !unsettled.has(key) } : r)),
                         Effect.onInterrupt(() => watchFence(key)),
                       );
                     });
@@ -1168,6 +1143,8 @@ export const MergeWhenReadyLive = Layer.effect(
           return yield* tell(thread.value, bound, refusedText(bound, head, why));
         }
         yield* setIntent(threadId, bound, () => undefined, intent.setAt);
+        if (!launched.merged)
+          return yield* tell(thread.value, bound, notYetMergedText(bound, head));
         yield* Effect.logInfo("merge_when_ready merged").pipe(
           Effect.annotateLogs({ threadId, pr: prName(bound), head }),
         );
@@ -1310,7 +1287,6 @@ export const MergeWhenReadyLive = Layer.effect(
           return verdict === "gone" ? take(turn.queued) : verdict;
         }),
       );
-    const provenanceVerified = new Set<string>();
     const checkProvenance = (
       thread: Thread,
       bound: BoundPr,
@@ -1325,19 +1301,11 @@ export const MergeWhenReadyLive = Layer.effect(
           approvalBlocker(intent, badge) === undefined
         )
           return undefined;
-        const key = `${thread.id}\u0000${head}\u0000${currentBaseOf(badge) ?? ""}`;
-        if (provenanceVerified.has(key)) return undefined;
-        const blocker = yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
+        return yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
           Effect.provideService(ThreadStore, store),
           Effect.provideService(Proc, proc),
-          withMachines(machines),
           Effect.orElseSucceed(() => OWNERSHIP_BLOCKERS.unverified),
         );
-        if (blocker === undefined) {
-          if (provenanceVerified.size >= 1_000) provenanceVerified.clear();
-          provenanceVerified.add(key);
-        }
-        return blocker;
       });
 
     const startLocalCheck = (
@@ -1472,24 +1440,18 @@ export const MergeWhenReadyLive = Layer.effect(
       { replay: true },
     );
 
-    const pausedWorkspaces = new Set(
-      (yield* store.listWorkspaces)
-        .filter((state) => state.paused !== undefined)
-        .map((state) => state.workspace.id),
-    );
+    let paused = new Set(pauseKeys(yield* store.listWorkspaces));
     const onWorkspaces = Effect.gen(function* () {
-      const resumed: Array<string> = [];
-      for (const state of yield* store.listWorkspaces) {
-        const id = state.workspace.id;
-        if (state.paused !== undefined) pausedWorkspaces.add(id);
-        else if (pausedWorkspaces.delete(id)) resumed.push(id);
-      }
+      const now = new Set(pauseKeys(yield* store.listWorkspaces));
+      const resumed = [...paused].filter((key) => !now.has(key));
+      paused = now;
       if (resumed.length === 0) return;
       for (const thread of yield* store.listThreads) {
+        const id = thread.workspaceId;
         if (
-          thread.workspaceId !== undefined &&
-          resumed.includes(thread.workspaceId) &&
-          thread.boundPr?.mergeWhenReady !== undefined
+          id !== undefined &&
+          thread.boundPr?.mergeWhenReady !== undefined &&
+          (resumed.includes(id) || resumed.includes(`${id}\u0000${thread.spawnedBy?.feature}`))
         ) {
           yield* check(thread.id);
         }
@@ -1769,6 +1731,33 @@ export const MergeWhenReadyLive = Layer.effect(
         Effect.ensuring(check(threadId)),
       );
 
-    return MergeWhenReady.of({ check, mutate, runLocalCheck, resolveFence });
+    const stopGitHubAutoMerge: MergeWhenReadyShape["stopGitHubAutoMerge"] = (threadId, pr) =>
+      freezes.fence(
+        pr.repo,
+        freezes.forget(pr.repo, pr.number).pipe(
+          Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
+          Effect.flatMap((cwd) =>
+            gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
+          ),
+          Effect.orElseSucceed(
+            () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
+          ),
+        ),
+      );
+
+    const mayChangeAutoMerge: MergeWhenReadyShape["mayChangeAutoMerge"] = (callerId, targetId) =>
+      fullAutoMayChangeAutoMerge(orchestration, callerId, targetId).pipe(
+        Effect.provideService(ThreadStore, store),
+        Effect.provideService(Proc, proc),
+      );
+
+    return MergeWhenReady.of({
+      check,
+      mutate,
+      runLocalCheck,
+      resolveFence,
+      stopGitHubAutoMerge,
+      mayChangeAutoMerge,
+    });
   }),
 );

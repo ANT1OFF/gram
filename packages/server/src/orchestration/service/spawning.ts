@@ -24,6 +24,7 @@ import {
   type UserInput,
   workerBrowserOn,
   type WorkspaceId,
+  pauseLiftedBy,
 } from "@gram/contracts";
 import { OWNERS_DIFFER, sameOwner } from "../../host/ownership.ts";
 import { samePath } from "@gram/git";
@@ -528,7 +529,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               tool,
               refusal(
                 "paused",
-                `Orchestration is paused (${state.paused.reason}), so no worker is spawned. Only the user can resume it; end your turn.`,
+                `Orchestration is paused (${state.paused.reason}), so no worker is spawned. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
               ),
             );
           }

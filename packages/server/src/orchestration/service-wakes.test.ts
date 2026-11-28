@@ -353,7 +353,12 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         });
         expect(
           yield* session.callTool("depends_on", { threadId: worker.thread.id, pr: "acme/app#100" }),
-        ).toEqual({ pr: "acme/shop#12", dependsOn: ["acme/app#100"] });
+        ).toEqual({
+          pr: "acme/shop#12",
+          dependsOn: ["acme/app#100"],
+          // Below full, Gram records it and leaves GitHub's own auto-merge alone.
+          note: expect.stringContaining("was left as it is"),
+        });
         expect(world.prWatches.get("dependencies")).toEqual([
           { threadId: worker.thread.id, repo: "acme/app", number: 100, reviews: true },
         ]);
@@ -398,7 +403,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         );
         expect(digest.text).toContain("acme/app#100, which its PR depends on, drags on");
         expect(digest.text).toContain(
-          "PR acme/shop#12 (checks pending, merge DIRTY) ← acme/app#100",
+          "PR acme/shop#12 (checks pending, conflicts with its base) ← acme/app#100",
         );
         expect(digest.text).toContain("consider stacking #12 on feat/base");
 

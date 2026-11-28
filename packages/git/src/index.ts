@@ -22,6 +22,7 @@ export * from "./names.ts";
 export * from "./open-prs.ts";
 export * from "./paths.ts";
 export * from "./pr.ts";
+export * from "./pr-checks.ts";
 export {
   CheckoutRepos,
   type CheckoutRepoLookup,
@@ -31,6 +32,7 @@ export * from "./pr-actions.ts";
 export * from "./pr-cache.ts";
 export * from "./pr-memo.ts";
 export * from "./pr-checkout.ts";
+export * from "./pr-provenance.ts";
 export * from "./pr-comments.ts";
 export * from "./pr-people.ts";
 export * from "./proc.ts";

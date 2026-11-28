@@ -82,7 +82,9 @@ export const removeExtraPr = (thread: Thread, ref: PrRef): Thread =>
 const MARK_KEYS = [
   "head",
   "ci",
+  "ciRunning",
   "checks",
+  "checksRunning",
   "verdict",
   "mergeState",
   "reviewId",
@@ -129,14 +131,14 @@ export const unmarked = (bound: BoundPr): BoundPr => {
 const prunedPr = (pr: BoundPr, main: boolean): BoundPr => {
   const seen = pr.seen;
   if (seen === undefined) return pr;
-  const { ci, head, ...review } = seen;
+  const { ci, ciRunning, head, ...review } = seen;
   const reviewing = main && pr.reviewMonitor === true;
   const ciOn = pr.monitor && !reviewing && ci !== undefined;
   const reviewOn = reviewing && Object.keys(review).length > 0;
   if (!ciOn && !reviewOn) return unmarked(pr);
   const kept: MonitorMark = {
     ...(head === undefined ? {} : { head }),
-    ...(ciOn ? { ci } : {}),
+    ...(ciOn ? { ci, ...(ciRunning === true ? { ciRunning } : {}) } : {}),
     ...(reviewOn ? review : {}),
   };
   return sameMark(kept, seen) ? pr : { ...pr, seen: kept };
@@ -164,6 +166,19 @@ export const prunedMarks = (thread: Thread): Thread => {
  * that entry goes, since the main binding now covers it. (`normalizeThreadPrs` in the store is the
  * backstop for writers that don't come through here.)
  */
+/**
+ * A new main binding for `ref` that keeps the watches the thread had on its last main PR: the CI
+ * monitor, and the review monitor unless babysitting, which is tied to the PR it started on.
+ */
+export const reboundPr = (thread: Thread, ref: PrRef): BoundPr => ({
+  repo: ref.repo,
+  number: ref.number,
+  monitor: thread.boundPr?.monitor ?? false,
+  ...(thread.boundPr?.reviewMonitor === true && thread.babysit === undefined
+    ? { reviewMonitor: true }
+    : {}),
+});
+
 export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => ({
   ...removeExtraPr(thread, boundPr),
   boundPr,

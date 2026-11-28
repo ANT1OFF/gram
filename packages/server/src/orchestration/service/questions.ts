@@ -1,4 +1,5 @@
 import {
+  givenRefs,
   WORKER_ANSWER_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   type ThreadId,
@@ -13,6 +14,7 @@ import {
   WORKER_QUESTIONS_KEPT_CLOSED,
   WORKER_QUESTION_TRIAGE_MS,
   type WorkspaceId,
+  pauseLiftedBy,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -95,7 +97,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -405,6 +407,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           : { preview: option.preview.trim() }),
       }));
       const mock = input.mock?.trim() ?? "";
+      const refs = givenRefs(input.refs ?? []);
       const context = input.context === undefined ? "" : questionWords(input.context);
       const recommended = input.recommended === undefined ? "" : questionWords(input.recommended);
       const paused = state.paused !== undefined || pausedFeatureOf(state, worker) !== undefined;
@@ -422,6 +425,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
             : {}),
           ...(recommended === "" ? {} : { recommended }),
           ...(mock === "" ? {} : { mock }),
+          ...(refs.length === 0 ? {} : { refs }),
           askedAt: now,
           triageUntil: now + WORKER_QUESTION_TRIAGE_MS,
           ...(paused
@@ -487,7 +491,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so you answer nothing for the user. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -805,7 +809,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           tool,
           refusal(
             "paused",
-            `Orchestration is paused (${state.paused.reason}), so its questions are the user's. Only the user can resume it; end your turn.`,
+            `Orchestration is paused (${state.paused.reason}), so its questions are the user's. ${pauseLiftedBy(state.paused.reason)}; end your turn.`,
           ),
         );
       }
@@ -875,7 +879,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           return yield* toolError(
             tool,
             found.withdrawal !== undefined
-              ? `${found.id} was closed as ${found.withdrawal.how} by ${found.withdrawal.by === "worker" ? "its worker" : "an orchestrator"}, not the user, so there are no words of the user's to attach. Nothing was sent.`
+              ? `${found.id} was closed as ${found.withdrawal.how} by ${found.withdrawal.threadLeft !== undefined ? `Gram when its thread was ${found.withdrawal.threadLeft}` : found.withdrawal.by === "worker" ? "its worker" : "an orchestrator"}, not the user, so there are no words of the user's to attach. Nothing was sent.`
               : found.closedBy === "orchestrator"
                 ? `${found.id} was answered by an orchestrator, not the user, so there are no words of the user's to attach. Nothing was sent.`
                 : found.closedBy === "user"

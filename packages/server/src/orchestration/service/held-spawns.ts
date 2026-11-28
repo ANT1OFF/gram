@@ -397,7 +397,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
               )
             : refusal(
                 "limit_unanswered",
-                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the user wasn't able to answer whether to pause new workers, so none is spawned. End your turn.`,
+                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the question to the user about pausing new workers closed unanswered, so no worker started. Call spawn_worker again to re-ask.`,
               ),
         );
       }
@@ -760,7 +760,10 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         );
       const { thread: caller, state } = authority;
       if (state.paused !== undefined)
-        return yield* toolError(tool, "Orchestration is paused; held spawns remain unchanged.");
+        return yield* toolError(
+          tool,
+          "Orchestration is paused, so held spawns stay as they are until it resumes. End your turn.",
+        );
       const workspaceId = state.workspace.id;
       const held = (yield* readOutbox(workspaceId)).heldBriefs?.find(
         (brief) => brief.id === input.id,

@@ -4,7 +4,6 @@
 // asserts the fix. The two controls keep the normal own-PR launch and a failed reservation write.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { hasGit, run } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -48,96 +47,6 @@ const corrupt = (world: World, id: string) => {
 const merges = (world: World) => world.ghCalls.filter((c) => c[2] === "merge");
 
 describe("merge_when_ready fails closed", () => {
-  for (const damage of ["move", "invalid-gitdir"] as const) {
-    for (const phase of ["arm", "launch"] as const) {
-      it.effect.skipIf(!hasGit)(
-        `a sibling whose HEAD is unreadable (${damage}) after an unsampled switch blocks the ${phase}`,
-        () =>
-          Effect.gen(function* () {
-            const world = yield* makeWorld;
-            yield* withServer(
-              world,
-              Effect.gen(function* () {
-                const store = yield* ThreadStore;
-                const registry = yield* AppToolRegistry;
-                const { session, thread } = yield* openOrchestrator(world);
-                const worker = yield* spawn(session, { feature: "owner" });
-                const sibling = yield* spawn(session, { feature: "sibling" });
-                yield* completeTurn(worker.session);
-                yield* completeTurn(sibling.session);
-                yield* atAutonomy(thread, "full");
-                const branch = worker.thread.checkout.branch!;
-                world.prHeads.set(phase === "arm" ? 21 : 12, { headRefName: branch });
-                // The sibling really takes the branch, then its HEAD becomes unreadable: its folder
-                // moves, or its `.git` file names a git directory that isn't there.
-                const damageSibling = () => {
-                  run(sibling.thread.checkout.path, "checkout", "--ignore-other-worktrees", branch);
-                  expect(
-                    run(sibling.thread.checkout.path, "symbolic-ref", "--short", "HEAD").trim(),
-                  ).toBe(branch);
-                  if (damage === "move")
-                    run(
-                      world.repo,
-                      "worktree",
-                      "move",
-                      sibling.thread.checkout.path,
-                      `${sibling.thread.checkout.path}-moved`,
-                    );
-                  else
-                    writeFileSync(
-                      `${sibling.thread.checkout.path}/.git`,
-                      "gitdir: /synthetic/missing-git-directory\n",
-                    );
-                };
-                const tools = registry.forTransport(worker.thread.id, "worker");
-                const merge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
-                if (phase === "arm") {
-                  damageSibling();
-                  expect((yield* store.getThread(sibling.thread.id)).checkout.branch).not.toBe(
-                    branch,
-                  );
-                  // An unreadable HEAD may hold the branch: full auto no longer covers the PR.
-                  expect(yield* merge.delegatedAtFullAutonomy!({ pr: 21 })).toBe(false);
-                } else {
-                  yield* tools
-                    .find((t) => t.descriptor.name === "pr_bind")!
-                    .run({ repo: "acme/app", number: 12 });
-                  const publish = (approved: boolean) =>
-                    store
-                      .getThread(worker.thread.id)
-                      .pipe(
-                        Effect.flatMap((t) =>
-                          publishGit(world, t, { pr: armedWorkerBadge(approved) }),
-                        ),
-                      );
-                  yield* publish(false);
-                  yield* merge.run({});
-                  let changed = false;
-                  world.freshPrRead = Effect.sync(() => {
-                    world.freshPrRead = undefined;
-                    damageSibling();
-                    changed = true;
-                  });
-                  yield* publish(true);
-                  yield* waitReal(
-                    "damaged sibling",
-                    Effect.sync(() => changed || undefined),
-                  );
-                  yield* settle;
-                  expect((yield* store.getThread(sibling.thread.id)).checkout.branch).not.toBe(
-                    branch,
-                  );
-                  expect(world.freshPrReads).toContain("acme/app#12");
-                  expect(merges(world)).toHaveLength(0);
-                }
-                expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-              }),
-            );
-          }).pipe(Effect.scoped),
-      );
-    }
-  }
-
   it.effect.skipIf(!hasGit)(
     "a pr_bind after the durable launch reservation is refused, not committed beside it",
     () =>
@@ -332,7 +241,10 @@ describe("merge_when_ready fails closed", () => {
               yield* merge.run({});
               const original = store.reserveMergeFence;
               let restored:
-                | { readonly parked: boolean; readonly bound: number | undefined }
+                | {
+                    readonly parked: boolean;
+                    readonly bound: number | undefined;
+                  }
                 | undefined;
               // After the reservation commits and before gh starts, the sibling comes back through
               // the real paths: `thread.park`'s `updateThread`, or a closed thread's re-insertion.

@@ -153,6 +153,12 @@ export interface ServerConfigShape {
    */
   readonly headless?: boolean;
   /**
+   * `GRAM_MERGE_UNAVAILABLE=<why>`: this deployment can't merge a pull request (an embedder whose
+   * GitHub route refuses merges). Agents aren't offered merging, and the merge tools refuse up
+   * front with the reason, so the pull request is left for a person. Absent: merging as usual.
+   */
+  readonly mergeUnavailable?: string;
+  /**
    * Asked before each outward action (`embedding/decision-hook.ts`): `GRAM_DECISION_HOOK_URL`,
    * with `GRAM_DECISION_HOOK_TOKEN`. Absent, nothing is asked. Given but unusable, everything
    * the hook would be asked about is refused: a mistyped URL must not turn the hook off.
@@ -173,6 +179,12 @@ export interface ServerConfigShape {
    * (`GRAM_EVENT_SINK_MESSAGES=1`). Nothing without `eventSink`.
    */
   readonly eventSinkMessages?: boolean;
+  /**
+   * The sink's receiver tells the people an ask waits on of it itself, as a notification of its
+   * own (`GRAM_ASKS_NOTIFY_PEOPLE=1`): an orchestrator's `notify_user` that only repeats a worker's
+   * open card is dropped (`embedding/ask-notices.ts`). Nothing without `eventSink`.
+   */
+  readonly asksNotifyPeople?: boolean;
   /**
    * Where the deployment keeps its secrets (`fs/secret-paths.ts`): files and folders no preview or
    * file read opens, whatever a thread's messages say. Absent, none beyond `isCredentialPath`.
@@ -275,6 +287,9 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
         ? { machineMoveWithin: Duration.minutes(moveMinutes) }
         : {}),
       ...(env["GRAM_HEADLESS"] === "1" ? { headless: true } : {}),
+      ...(env["GRAM_MERGE_UNAVAILABLE"]?.trim()
+        ? { mergeUnavailable: env["GRAM_MERGE_UNAVAILABLE"].trim().slice(0, 300) }
+        : {}),
       ...(env["GRAM_EMBEDDING"] === "1"
         ? { embedding: true }
         : env["GRAM_EMBEDDING"] === "0"
@@ -285,6 +300,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       ...(githubRoute === undefined ? {} : { githubRoute }),
       ...(eventSink === undefined ? {} : { eventSink }),
       ...(env["GRAM_EVENT_SINK_MESSAGES"] === "1" ? { eventSinkMessages: true } : {}),
+      ...(env["GRAM_ASKS_NOTIFY_PEOPLE"] === "1" ? { asksNotifyPeople: true } : {}),
       ...(secretPaths.length === 0 ? {} : { secretPaths }),
     };
   };

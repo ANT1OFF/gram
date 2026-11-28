@@ -53,9 +53,11 @@ import {
   buildReport,
   alreadyReported,
   checkDecision,
+  ciRunOf,
   citedShas,
   countRound,
   isCiOnly,
+  isCiReason,
   isReadyToMerge,
   kickoffText,
   leavesWork,
@@ -297,7 +299,7 @@ export const BabysitLive = Layer.effect(
         if (agentOwnsPrEvents(found.thread)) {
           return yield* runtimes
             .sendNotice(found.thread.id, `babysit-ready:${badge.number}`, {
-              text: `#${badge.number} is ready to merge: approved on head, checks green, merge state clean. Not merged.`,
+              text: `#${badge.number} is ready to merge: approved on head, required checks green, GitHub would merge it. Not merged.`,
             })
             .pipe(Effect.ignore);
         }
@@ -305,7 +307,7 @@ export const BabysitLive = Layer.effect(
           type: "notify",
           kind: "done",
           title: `#${badge.number} is ready to merge`,
-          body: "Approved on head, checks green, merge state clean. Not merged.",
+          body: "Approved on head, required checks green, GitHub would merge it. Not merged.",
           threadId: found.thread.id,
         });
       });
@@ -473,6 +475,7 @@ export const BabysitLive = Layer.effect(
         const previous = seen.get(thread.id) ?? markedSnapshot(bound.seen, badge.headRefOid);
         const current: MonitorSnapshot = {
           checks: requiredChecksOf(badge),
+          running: badge.failedRunInProgress === true,
           ...(badge.reviewUnread === true
             ? {
                 verdict: previous?.head === badge.headRefOid ? previous?.verdict : undefined,
@@ -505,8 +508,7 @@ export const BabysitLive = Layer.effect(
         }
         if (current.checks === "pending") {
           const pending = reasons.get(thread.id);
-          pending?.delete("ci");
-          pending?.delete("ciCatchUp");
+          for (const reason of pending ?? []) if (isCiReason(reason)) pending?.delete(reason);
           if (pending?.size === 0) {
             reasons.delete(thread.id);
             yield* FiberMap.remove(noticeTimers, thread.id);
@@ -554,6 +556,7 @@ export const BabysitLive = Layer.effect(
           ...(mark?.ci === undefined ? {} : { ci: mark.ci }),
           ...(current.head === undefined ? {} : { head: current.head }),
           checks: current.checks,
+          ...(current.running === true ? { checksRunning: true as const } : {}),
           ...(current.verdict === undefined ? {} : { verdict: current.verdict }),
           ...(current.mergeState === undefined ? {} : { mergeState: current.mergeState }),
           ...(reviewId === undefined ? {} : { reviewId }),
@@ -712,6 +715,9 @@ export const BabysitLive = Layer.effect(
         const details = failed ? yield* failingChecks(pr, cwd, bound, badge) : [];
         const failing = details ?? [];
         const failedWithoutDetails = failed && details === undefined;
+        const runGoing = failed && badge.failedRunInProgress === true;
+        if (phase === "watching" && runGoing && isCiOnly(taken))
+          return yield* dropped(threadId, "a failed run is still going", taken);
         if (taken.has("merge")) {
           const actionable =
             ["DIRTY", "CONFLICTING", "BEHIND"].includes(badge.mergeState ?? "") ||
@@ -748,7 +754,7 @@ export const BabysitLive = Layer.effect(
                   ...(reviewId === undefined ? {} : { countedReviewId: reviewId }),
                 }
               : state;
-          const checks = checkDecision(counted, failing, head);
+          const checks = checkDecision(counted, runGoing ? [] : failing, head);
           return {
             state: checks.state,
             rerun: checks.rerun,
@@ -801,6 +807,7 @@ export const BabysitLive = Layer.effect(
           blockers,
           suggestions,
           ciFailed,
+          ...ciRunOf(failing, ciFailed, runGoing, watching !== undefined),
         };
         const latest = yield* target(threadId).pipe(Effect.orElseSucceed(() => undefined));
         if (

@@ -34,6 +34,9 @@ export const hostedDevicePreload = (ipc: PreloadIpc): Pick<DesktopBridge, "hoste
     resume: (origin, workspace) => ipc.invoke(Channels.hostedDeviceResume, { origin, workspace }),
     stop: (origin, workspace) => ipc.invoke(Channels.hostedDeviceStop, { origin, workspace }),
     liftPause: (origin) => ipc.invoke(Channels.hostedDeviceLiftPause, { origin }),
+    allowAsks: (origin, workspace, local) =>
+      ipc.invoke(Channels.hostedDeviceAllowAsks, { origin, workspace, local }),
+    stopAsks: (origin) => ipc.invoke(Channels.hostedDeviceStopAsks, { origin }),
     startAfresh: () => ipc.invoke(Channels.hostedDeviceStartAfresh),
     activity: () => ipc.invoke(Channels.hostedDeviceActivity),
     openSite: (origin, workspace) =>

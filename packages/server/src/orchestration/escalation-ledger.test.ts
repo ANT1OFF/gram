@@ -41,6 +41,11 @@ describe("a worker whose checks are failing", () => {
           expect(failing.nextStep).toBe(escalationStep(worker.thread.model));
           expect(failing.nextStep).toContain("then the next tier up");
 
+          // Watching its own CI, it is fixing them: no advice to escalate.
+          yield* worker.session.callTool("schedule_wake", { inMinutes: 20, note: "recheck CI" });
+          yield* settle;
+          expect(yield* entry()).not.toHaveProperty("nextStep");
+
           yield* publishGit(world, worker.thread, { pr: prBadge({ checks: "passing" }) });
           yield* settle;
           expect(yield* entry()).not.toHaveProperty("nextStep");

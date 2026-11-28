@@ -1,3 +1,4 @@
+import { wakeOnEverything } from "./service-kit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   isOpenQuestion,
@@ -589,6 +590,9 @@ describe.skipIf(!hasGit)("worker questions", () => {
             .dismissQuestionAsUser({ workspaceId, questionId: "WQ1" })
             .pipe(Effect.flip);
           expect(late.message).toContain("WQ1 is closed already");
+          // Gram withdrew it as the thread left, so it isn't put down to the worker.
+          expect(late.message).toContain("Gram withdrew it");
+          expect(late.message).not.toContain("says the worker");
           return { workspaceId, threadId: worker.thread.id };
         }),
       );
@@ -939,6 +943,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
         Effect.gen(function* () {
           const orchestration = yield* Orchestration;
           const { session, workspaceId, worker } = yield* withWorker(world);
+          yield* wakeOnEverything(session);
           yield* asked(worker.session);
           yield* asked(worker.session, { question: "Rename the table?" });
           yield* session.callTool("forward_question", { questionId: "WQ1" });

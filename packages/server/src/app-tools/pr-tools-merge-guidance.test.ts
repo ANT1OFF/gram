@@ -1,14 +1,9 @@
 // merge_when_ready at full autonomy: what the agent can fix itself is refused to it with the fix,
 // never put to the user; dropping an intent and a merged PR need neither ownership nor a card.
 import { describe, expect, it } from "@effect/vitest";
-import { HostId } from "@gram/contracts";
-import { Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { spawnSync } from "node:child_process";
 import * as Fiber from "effect/Fiber";
 import { hasGit, run } from "../git/test-repo.ts";
-import { cloneIdentityOf } from "../host/repos.ts";
-import { workerPrOwnership } from "../git/worker-pr.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
@@ -48,249 +43,7 @@ const DEPLOY = "release/prod-6d5d5050";
 
 describe("merge_when_ready guidance at full autonomy", () => {
   it.effect.skipIf(!hasGit)(
-    "refuses a PR whose branch the worktree doesn't hold with the fix, then merges it once held",
-    () =>
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        yield* withServer(
-          world,
-          Effect.gen(function* () {
-            const store = yield* ThreadStore;
-            const registry = yield* AppToolRegistry;
-            const { session, thread } = yield* openOrchestrator(world);
-            const worker = yield* spawn(session, { feature: "release" });
-            yield* completeTurn(worker.session);
-            yield* atAutonomy(thread, "full");
-            world.prHeads.set(21, { headRefName: DEPLOY });
-            const merge = registry
-              .forTransport(worker.thread.id, "worker")
-              .find((t) => t.descriptor.name === "merge_when_ready")!;
-            expect(yield* merge.delegatedAtFullAutonomy!({ pr: 21 })).toBe(false);
-            const refused = yield* merge.run({ pr: 21 }).pipe(Effect.flip);
-            // The refusal carries the fix: the branch to check out, and how.
-            expect(refused.message).toContain(`acme/app#21's head branch \`${DEPLOY}\``);
-            expect(refused.message).toContain(`git switch ${DEPLOY}`);
-            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-            expect((yield* store.getThread(worker.thread.id)).boundPr).toBeUndefined();
-
-            // Following the fix: the branch checked out in its own worktree makes the PR its own.
-            run(worker.thread.checkout.path, "switch", "-q", "-c", DEPLOY);
-            expect(yield* merge.delegatedAtFullAutonomy!({ pr: 21 })).toBe(true);
-            yield* merge.run({ pr: 21 });
-            expect((yield* store.getThread(worker.thread.id)).boundPr).toMatchObject({
-              number: 21,
-              mergeWhenReady: { allowedBy: "autonomy" },
-            });
-            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-          }),
-        );
-      }).pipe(Effect.scoped),
-  );
-
-  for (const claim of ["bound", "held"] as const) {
-    it.effect.skipIf(!hasGit)(
-      `checking out a sibling's ${claim === "bound" ? "bound PR's branch" : "branch"} doesn't make it the worker's own`,
-      () =>
-        Effect.gen(function* () {
-          const world = yield* makeWorld;
-          yield* withServer(
-            world,
-            Effect.gen(function* () {
-              const store = yield* ThreadStore;
-              const runtimes = yield* ThreadRuntimes;
-              const registry = yield* AppToolRegistry;
-              const { session, thread } = yield* openOrchestrator(world);
-              const worker = yield* spawn(session, { feature: "taker" });
-              const sibling = yield* spawn(session, { feature: "owner" });
-              yield* completeTurn(worker.session);
-              yield* completeTurn(sibling.session);
-              yield* atAutonomy(thread, "full");
-              const theirs = sibling.thread.checkout.branch!;
-              world.prHeads.set(30, { headRefName: theirs });
-              if (claim === "bound") {
-                // The sibling's PR, its branch since left in the sibling's worktree.
-                yield* runtimes.updateThread(sibling.thread.id, (t) => ({
-                  ...t,
-                  boundPr: { repo: "acme/app", number: 30, monitor: false },
-                }));
-                run(sibling.thread.checkout.path, "switch", "-q", "--detach");
-                run(worker.thread.checkout.path, "switch", "-q", theirs);
-              } else {
-                // Still checked out in the sibling's worktree; forced out here as well.
-                run(
-                  worker.thread.checkout.path,
-                  "checkout",
-                  "-q",
-                  "--ignore-other-worktrees",
-                  theirs,
-                );
-              }
-              const merge = registry
-                .forTransport(worker.thread.id, "worker")
-                .find((t) => t.descriptor.name === "merge_when_ready")!;
-              expect(yield* merge.delegatedAtFullAutonomy!({ pr: 30 })).toBe(false);
-              const refused = yield* merge.run({ pr: 30 }).pipe(Effect.flip);
-              expect(refused.message).toContain("another thread has it as its pull request");
-              expect(refused.message).toContain(
-                "Ask your orchestrator to merge it on the thread that holds this PR",
-              );
-              expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-              expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
-            }),
-          );
-        }).pipe(Effect.scoped),
-    );
-  }
-
-  /**
-   * What a worker on a joined machine holds `feat/remote-held` under, as Gram recorded its clone:
-   * the project's own origin, its aliases (which name the same repository), an identity that names
-   * none, and another repository. Only the last claims nothing.
-   */
-  const REMOTE_IDENTITIES = [
-    { label: "the project's origin", identity: cloneIdentityOf("https://github.com/acme/app.git") },
-    { label: "it without .git", identity: cloneIdentityOf("https://github.com/acme/app") },
-    { label: "its scp form", identity: cloneIdentityOf("git@github.com:acme/app.git") },
-    {
-      label: "its ssh form in other case",
-      identity: cloneIdentityOf("ssh://git@github.com/ACME/App.git"),
-    },
-    { label: "an identity naming no repository", identity: "not-an-identity" },
-    // The .git suffix in mixed case, as git and GitHub take it: still the project's repository.
-    { label: "a .GIT suffix", identity: cloneIdentityOf("https://github.com/acme/app.GIT") },
-    { label: "a .Git suffix", identity: cloneIdentityOf("https://github.com/acme/app.Git") },
-    {
-      label: "a .gIt suffix in scp form",
-      identity: cloneIdentityOf("git@github.com:acme/app.gIt"),
-    },
-    { label: "an encoded owner", identity: cloneIdentityOf("https://github.com/%61cme/app.git") },
-    {
-      label: "an encoded repository",
-      identity: cloneIdentityOf("https://github.com/acme/%61pp.git"),
-    },
-    {
-      label: "an encoded separator",
-      identity: cloneIdentityOf("https://github.com/acme%2Fapp.git"),
-    },
-    // Cyrillic а in place of a: recorded as its clone would be, whether or not a URL reads back.
-    {
-      label: "a lookalike character",
-      identity: JSON.stringify(["https:", "github.com", "443", "", "/acme/\u0430pp.git"]),
-    },
-    { label: "a subpath", identity: cloneIdentityOf("https://github.com/prefix/acme/app.git") },
-    {
-      label: "a numeric subpath",
-      identity: cloneIdentityOf("https://github.com/123/acme/app.git"),
-    },
-    {
-      label: "an extra segment",
-      identity: cloneIdentityOf("https://github.com/acme/app/extra.git"),
-    },
-    {
-      label: "an enterprise host",
-      identity: cloneIdentityOf("https://ghe.example.test/elsewhere/other.git"),
-    },
-    // Hosts spelled like inherited object keys, naming another repository.
-    {
-      label: "a constructor host",
-      identity: cloneIdentityOf("https://constructor/elsewhere/other.git"),
-    },
-    {
-      label: "a __proto__ host",
-      identity: cloneIdentityOf("https://__proto__/elsewhere/other.git"),
-    },
-    {
-      label: "another repository",
-      identity: cloneIdentityOf("https://github.com/elsewhere/other.git"),
-    },
-  ] as const;
-  const MACHINE = HostId.make("m-0123456789abcdef01234567");
-  const REMOTE_BRANCH = "feat/remote-held";
-  /** A sibling that only follows `number` and holds `branch` in a worktree on the joined machine. */
-  const remoteHolder = (
-    runtimes: ThreadRuntimes["Service"],
-    id: Parameters<ThreadRuntimes["Service"]["updateThread"]>[0],
-    identity: string,
-    branch: string,
-    number: number,
-  ) =>
-    runtimes.updateThread(id, (t) => ({
-      ...t,
-      extraPrs: [{ repo: "acme/app", number, monitor: true }],
-      checkout: {
-        kind: "worktree" as const,
-        path: "/synthetic/worktree",
-        repoRoot: "/synthetic/clone",
-        branch,
-        hostId: MACHINE,
-        cloneIdentity: identity,
-      },
-    }));
-
-  // One world for every identity: a refused merge_when_ready changes nothing, so each identity is
-  // recorded on the sibling in turn and asked about over the same worker and PR.
-  it.effect.skipIf(!hasGit)(
-    "a branch a live worker holds on another machine stays that worker's under every form of its repository, and another repository claims nothing",
-    () =>
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        world.joinedMachine = {
-          id: MACHINE,
-          online: true,
-          worktrees: new Map([
-            [
-              "/synthetic/worktree",
-              {
-                clone: "/synthetic/clone",
-                origin: "https://github.com/acme/app.git",
-                branch: REMOTE_BRANCH,
-              },
-            ],
-          ]),
-        };
-        yield* withServer(
-          world,
-          Effect.gen(function* () {
-            const store = yield* ThreadStore;
-            const runtimes = yield* ThreadRuntimes;
-            const registry = yield* AppToolRegistry;
-            const { session, thread } = yield* openOrchestrator(world);
-            const worker = yield* spawn(session, { feature: "local-adopter" });
-            const sibling = yield* spawn(session, { feature: "remote-holder" });
-            yield* completeTurn(worker.session);
-            yield* completeTurn(sibling.session);
-            yield* atAutonomy(thread, "full");
-            world.prHeads.set(21, { headRefName: REMOTE_BRANCH });
-            run(worker.thread.checkout.path, "switch", "-q", "-c", REMOTE_BRANCH);
-            const merge = registry
-              .forTransport(worker.thread.id, "worker")
-              .find((t) => t.descriptor.name === "merge_when_ready")!;
-            // The repository that claims nothing goes last: it would leave the merge armed.
-            const ordered = REMOTE_IDENTITIES.toSorted(
-              (a, b) =>
-                Number(a.label === "another repository") - Number(b.label === "another repository"),
-            );
-            for (const { label, identity } of ordered) {
-              const claims = label !== "another repository";
-              expect(identity, label).toBeDefined();
-              yield* remoteHolder(runtimes, sibling.thread.id, identity!, REMOTE_BRANCH, 21);
-              expect(yield* merge.delegatedAtFullAutonomy!({ pr: 21 }), label).toBe(!claims);
-              if (!claims) continue;
-              const refused = yield* merge.run({ pr: 21 }).pipe(Effect.flip);
-              expect(refused.message, label).toContain("another thread has it as its pull request");
-              expect(yield* store.listRequests(worker.thread.id), label).toEqual([]);
-              expect(
-                (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
-                label,
-              ).toBeUndefined();
-            }
-          }),
-        );
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(!hasGit)(
-    "a branch recorded for a sibling's folder under another machine's id still claims it",
+    "checking out a sibling's bound PR's branch doesn't make it the worker's own",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
@@ -302,174 +55,34 @@ describe("merge_when_ready guidance at full autonomy", () => {
             const registry = yield* AppToolRegistry;
             const { session, thread } = yield* openOrchestrator(world);
             const worker = yield* spawn(session, { feature: "taker" });
-            const sibling = yield* spawn(session, { feature: "recorded-holder" });
+            const sibling = yield* spawn(session, { feature: "owner" });
             yield* completeTurn(worker.session);
             yield* completeTurn(sibling.session);
             yield* atAutonomy(thread, "full");
-            const recorded = "feat/recorded-elsewhere";
-            // The sibling's folder is on its own branch; the record of the PR's branch names a
-            // machine, as no record Gram writes does, and must still count.
+            const theirs = sibling.thread.checkout.branch!;
+            world.prHeads.set(30, { headRefName: theirs });
+            // The sibling's PR, its branch since left in the sibling's worktree.
             yield* runtimes.updateThread(sibling.thread.id, (t) => ({
               ...t,
-              ownedBranches: [
-                { path: sibling.thread.checkout.path, branch: recorded, hostId: MACHINE },
-              ],
+              boundPr: { repo: "acme/app", number: 30, monitor: false },
             }));
-            world.prHeads.set(31, { headRefName: recorded });
-            run(worker.thread.checkout.path, "switch", "-q", "-c", recorded);
+            run(sibling.thread.checkout.path, "switch", "-q", "--detach");
+            run(worker.thread.checkout.path, "switch", "-q", theirs);
             const merge = registry
               .forTransport(worker.thread.id, "worker")
               .find((t) => t.descriptor.name === "merge_when_ready")!;
-            expect(yield* merge.delegatedAtFullAutonomy!({ pr: 31 })).toBe(false);
-            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-          }),
-        );
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(!hasGit)(
-    "renaming the shared origin to an alias of its repository keeps a remote holder's claim",
-    () =>
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        const projectOrigin = "https://github.com/acme/app.git";
-        run(world.repo, "remote", "add", "origin", projectOrigin);
-        yield* withServer(
-          world,
-          Effect.gen(function* () {
-            const store = yield* ThreadStore;
-            const runtimes = yield* ThreadRuntimes;
-            const { session, thread } = yield* openOrchestrator(world);
-            const worker = yield* spawn(session, { feature: "local-adopter-real" });
-            const sibling = yield* spawn(session, { feature: "remote-holder-real" });
-            yield* completeTurn(worker.session);
-            yield* completeTurn(sibling.session);
-            yield* atAutonomy(thread, "full");
-            yield* remoteHolder(
-              runtimes,
-              sibling.thread.id,
-              cloneIdentityOf(projectOrigin)!,
-              REMOTE_BRANCH,
-              21,
+            expect(yield* merge.delegatedAtFullAutonomy!({ pr: 30 })).toBe(false);
+            const refused = yield* merge.run({ pr: 30 }).pipe(Effect.flip);
+            expect(refused.message).toContain("another thread has it as its pull request");
+            expect(refused.message).toContain(
+              "Ask your orchestrator to merge it on the thread that holds this PR",
             );
-            run(worker.thread.checkout.path, "switch", "-q", "-c", REMOTE_BRANCH);
-            // Real git for origins and branches; gh describes the PR, and nothing else runs.
-            const proc = {
-              run: (bin: string, args: ReadonlyArray<string>, options: { readonly cwd: string }) =>
-                Effect.sync(() => {
-                  if (bin === "git") {
-                    const out = spawnSync("git", [...args], { cwd: options.cwd, encoding: "utf8" });
-                    return {
-                      status: out.status ?? 1,
-                      stdout: out.stdout,
-                      stderr: out.stderr,
-                      truncated: false,
-                    };
-                  }
-                  if (bin === "gh" && args[0] === "pr" && args[1] === "view")
-                    return {
-                      status: 0,
-                      stdout: JSON.stringify({
-                        number: 21,
-                        url: "https://github.com/acme/app/pull/21",
-                        title: "t",
-                        headRefName: REMOTE_BRANCH,
-                        isCrossRepository: false,
-                        state: "OPEN",
-                        headRefOid: "h1",
-                      }),
-                      stderr: "",
-                      truncated: false,
-                    };
-                  throw new Error(`unexpected ${bin} ${args.join(" ")}`);
-                }),
-            };
-            const ownership = (origin: string) =>
-              Effect.gen(function* () {
-                run(worker.thread.checkout.path, "remote", "set-url", "origin", origin);
-                const local = yield* store.getThread(worker.thread.id);
-                return yield* workerPrOwnership(local, "acme/app", 21).pipe(
-                  Effect.provideService(Proc, proc as never),
-                );
-              });
-            for (const origin of [
-              projectOrigin,
-              "https://github.com/acme/app",
-              "git@github.com:acme/app.git",
-              "https://github.com/ACME/App.git",
-              "https://github.com/acme/app.GIT",
-              "git@github.com:acme/app.gIt",
-            ])
-              expect(yield* ownership(origin)).toBe("another thread binds it or holds its branch");
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+            expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
           }),
         );
       }).pipe(Effect.scoped),
   );
-
-  for (const { label, identity } of REMOTE_IDENTITIES.filter((each) =>
-    // Each form's matching is checked above; these check the fresh read asks it again.
-    [
-      "its scp form",
-      "a lookalike character",
-      "a __proto__ host",
-      "a .gIt suffix in scp form",
-    ].includes(each.label),
-  )) {
-    it.effect.skipIf(!hasGit)(
-      `a worker on another machine taking the armed PR's branch under ${label} during the fresh read stops its merge`,
-      () =>
-        Effect.gen(function* () {
-          const world = yield* makeWorld;
-          yield* withServer(
-            world,
-            Effect.gen(function* () {
-              const store = yield* ThreadStore;
-              const runtimes = yield* ThreadRuntimes;
-              const registry = yield* AppToolRegistry;
-              const { session, thread } = yield* openOrchestrator(world);
-              const worker = yield* spawn(session, { feature: "armed" });
-              const sibling = yield* spawn(session, { feature: "late-holder" });
-              yield* completeTurn(worker.session);
-              yield* completeTurn(sibling.session);
-              yield* atAutonomy(thread, "full");
-              const branch = worker.thread.checkout.branch!;
-              world.prHeads.set(12, { headRefName: branch });
-              const tools = registry.forTransport(worker.thread.id, "worker");
-              yield* tools
-                .find((t) => t.descriptor.name === "pr_bind")!
-                .run({ repo: "acme/app", number: 12 });
-              const publish = (approved: boolean) =>
-                store
-                  .getThread(worker.thread.id)
-                  .pipe(
-                    Effect.flatMap((t) => publishGit(world, t, { pr: armedWorkerBadge(approved) })),
-                  );
-              yield* publish(false);
-              yield* tools.find((t) => t.descriptor.name === "merge_when_ready")!.run({});
-              expect(
-                (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
-              ).toMatchObject({ allowedBy: "autonomy" });
-              let claimed = false;
-              world.freshPrRead = Effect.suspend(() => {
-                world.freshPrRead = undefined;
-                return remoteHolder(runtimes, sibling.thread.id, identity!, branch, 12).pipe(
-                  Effect.tap(() => Effect.sync(() => void (claimed = true))),
-                  Effect.asVoid,
-                  Effect.orDie,
-                );
-              });
-              yield* publish(true);
-              yield* waitReal(
-                "the claim",
-                Effect.sync(() => claimed || undefined),
-              );
-              yield* settle;
-              expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
-            }),
-          );
-        }).pipe(Effect.scoped),
-    );
-  }
 
   for (const state of ["MERGED", "CLOSED"] as const) {
     it.effect.skipIf(!hasGit)(
@@ -633,7 +246,7 @@ describe("merge_when_ready guidance at full autonomy", () => {
               expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(false);
               const refused = yield* merge.run({}).pipe(Effect.flip);
               expect(refused.message).toContain(
-                "it is in another repository than the worktree Gram gave the worker",
+                "it is in another repository than the workspace project's",
               );
               expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
               expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
@@ -764,34 +377,6 @@ describe("merge_when_ready guidance at full autonomy", () => {
           }).pipe(Effect.scoped),
       );
     }
-
-  it.effect.skipIf(!hasGit)("tells an orchestrator how its worker can hold the branch", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      yield* withServer(
-        world,
-        Effect.gen(function* () {
-          const store = yield* ThreadStore;
-          const registry = yield* AppToolRegistry;
-          const { session, thread } = yield* openOrchestrator(world);
-          const worker = yield* spawn(session, { feature: "release" });
-          yield* completeTurn(worker.session);
-          yield* atAutonomy(thread, "full");
-          world.prHeads.set(21, { headRefName: DEPLOY });
-          const merge = registry
-            .forTransport(thread.id, "orchestrator")
-            .find((t) => t.descriptor.name === "merge_when_ready")!;
-          const refused = yield* merge
-            .run({ threadId: worker.thread.id, pr: 21 })
-            .pipe(Effect.flip);
-          expect(refused.message).toContain(
-            `Have the worker check it out in the worktree Gram gave it (\`git fetch origin ${DEPLOY}\` then \`git switch ${DEPLOY}\`), then call merge_when_ready again`,
-          );
-          expect(yield* store.listRequests(thread.id)).toEqual([]);
-        }),
-      );
-    }).pipe(Effect.scoped),
-  );
 
   it.effect.skipIf(!hasGit)("still asks below full autonomy", () =>
     Effect.gen(function* () {

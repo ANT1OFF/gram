@@ -21,6 +21,15 @@ import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import { parseGitDiffCapped, type DiffFile } from "./diff.ts";
+import {
+  checkRow,
+  checkRuns,
+  checksCounts,
+  type PrCheck,
+  failedRunInProgress,
+  requiredRollupStatus,
+  rollupStatus,
+} from "./pr-checks.ts";
 import { gh, ghApi, git, repoTop, tryRepoTop } from "./exec.ts";
 import { asGhCaller, ghCallEnvOf, ghCallerKey } from "./gh-caller.ts";
 import { fromGitPath } from "./paths.ts";
@@ -67,116 +76,6 @@ const optionalCount = (value: Json, key: string): number | undefined => {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined;
 };
 const arr = (value: unknown): Array<Json> => (Array.isArray(value) ? value.filter(isJson) : []);
-
-const field = (entry: Json, key: string) => str(entry, key).toUpperCase();
-
-const checkIsFailure = (conclusion: string, state: string): boolean =>
-  ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(conclusion) ||
-  state === "FAILURE" ||
-  state === "ERROR";
-
-/** Collapse a mixed CheckRun/StatusContext rollup. Failing beats pending beats passing. */
-export const rollupStatus = (rollup: unknown): ChecksRollup => {
-  const entries = arr(rollup);
-  if (entries.length === 0) return "none";
-  let pending = false;
-  for (const entry of entries) {
-    const conclusion = field(entry, "conclusion");
-    const state = field(entry, "state");
-    if (checkIsFailure(conclusion, state)) return "failing";
-    const status = field(entry, "status");
-    if ((status !== "" && status !== "COMPLETED") || state === "PENDING" || state === "EXPECTED") {
-      pending = true;
-    }
-  }
-  return pending ? "pending" : "passing";
-};
-
-/**
- * The rollup over the checks branch protection requires, or `undefined` when none is marked
- * required: GitHub wasn't asked (the REST path), or can't say, and then every check counts.
- */
-export const requiredRollupStatus = (rollup: unknown): ChecksRollup | undefined => {
-  const required = arr(rollup).filter((entry) => entry["isRequired"] === true);
-  return required.length === 0 ? undefined : rollupStatus(required);
-};
-
-export type CheckStatus = "passing" | "failing" | "pending" | "neutral";
-
-export const checkStatusOf = (entry: Json): CheckStatus => {
-  const conclusion = field(entry, "conclusion");
-  const state = field(entry, "state");
-  if (checkIsFailure(conclusion, state)) return "failing";
-  if (conclusion === "SUCCESS" || state === "SUCCESS") return "passing";
-  if (["NEUTRAL", "SKIPPED", "CANCELLED", "STALE"].includes(conclusion)) return "neutral";
-  return "pending";
-};
-
-/** "N/M checks passed": passed = not failing and not in flight. */
-export const checksCounts = (
-  rollup: unknown,
-): { readonly passed: number; readonly total: number } => {
-  const entries = arr(rollup);
-  const passed = entries.filter((e) => ["passing", "neutral"].includes(checkStatusOf(e))).length;
-  return { passed, total: entries.length };
-};
-
-export type CheckPhase = "queued" | "running" | "completed";
-
-export interface PrCheck {
-  readonly name: string;
-  readonly status: CheckStatus;
-  readonly link: string;
-  /** The GitHub Actions run behind the check, when its link names one. */
-  readonly runId?: string;
-  /** GitHub's raw conclusion (SUCCESS, FAILURE, CANCELLED, …); absent until the check completes. */
-  readonly conclusion?: string;
-  readonly phase?: CheckPhase;
-  /** ISO-8601. */
-  readonly startedAt?: string;
-  /** ISO-8601. */
-  readonly completedAt?: string;
-  /** Branch protection requires it; absent when no check of the PR is marked required. */
-  readonly required?: boolean;
-}
-
-/** The Actions run id in a check link such as `…/actions/runs/<id>/job/<job>`. */
-export const actionsRunId = (link: string): string | undefined =>
-  /\/actions\/runs\/(\d+)/.exec(link)?.[1];
-
-const checkPhaseOf = (entry: Json): CheckPhase => {
-  const status = field(entry, "status");
-  if (status === "COMPLETED") return "completed";
-  if (status === "IN_PROGRESS") return "running";
-  if (status !== "") return "queued";
-  const state = field(entry, "state");
-  return state === "PENDING" || state === "EXPECTED" ? "queued" : "completed";
-};
-
-export const checkRuns = (rollup: unknown): Array<PrCheck> => {
-  const entries = arr(rollup);
-  const marked = entries.some((entry) => entry["isRequired"] === true);
-  return entries.map((entry) => {
-    const link = str(entry, "detailsUrl") || str(entry, "targetUrl");
-    const runId = actionsRunId(link);
-    const conclusion = optionalStr(entry, "conclusion");
-    const startedAt = optionalStr(entry, "startedAt");
-    const completedAt = optionalStr(entry, "completedAt");
-    return {
-      name: str(entry, "name") || str(entry, "context"),
-      status: checkStatusOf(entry),
-      link,
-      phase: checkPhaseOf(entry),
-      ...(runId === undefined ? {} : { runId }),
-      ...(conclusion === undefined ? {} : { conclusion }),
-      ...(startedAt === undefined ? {} : { startedAt }),
-      ...(completedAt === undefined ? {} : { completedAt }),
-      ...(marked && typeof entry["isRequired"] === "boolean"
-        ? { required: entry["isRequired"] }
-        : {}),
-    };
-  });
-};
 
 export interface PrCommit {
   readonly oid: string;
@@ -435,6 +334,7 @@ const toPrStatus = (
   const personCommentsFrom = isJson(read) ? personCommentsFromOf(read) : undefined;
   const checks = rollupStatus(p["statusCheckRollup"]);
   const requiredChecks = requiredRollupStatus(p["statusCheckRollup"]);
+  const failing = (requiredChecks ?? checks) === "failing";
   return {
     number: num(p, "number"),
     state: prState(str(p, "state")),
@@ -443,6 +343,9 @@ const toPrStatus = (
     isDraft: p["isDraft"] === true,
     checks,
     ...(requiredChecks === undefined ? {} : { requiredChecks }),
+    ...(failing && failedRunInProgress(p["statusCheckRollup"])
+      ? { failedRunInProgress: true as const }
+      : {}),
     headMatches: anchoring.headMatches,
     aheadOfPr: anchoring.aheadOfPr,
     ...Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)),
@@ -531,9 +434,12 @@ export const GQL_BRANCHES_PER_QUERY = 40;
 /** Which PR an aliased block in the batched document names. */
 export type PrLookupKind = "branch" | "number";
 
+const CHECK_SUITE_GQL_FIELD =
+  "checkSuite{status workflowRun{runNumber event workflow{databaseId}}}";
+
 const rollupGqlField = (number: string) =>
   "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename " +
-  `... on CheckRun{status conclusion isRequired(pullRequestNumber:$${number})} ` +
+  `... on CheckRun{name status conclusion isRequired(pullRequestNumber:$${number}) ${CHECK_SUITE_GQL_FIELD}} ` +
   `... on StatusContext{state isRequired(pullRequestNumber:$${number})}}}}}}}`;
 
 const REVIEW_REQUESTS_GQL_FIELD =
@@ -632,7 +538,13 @@ const reshapeBadgeNode = (node: Json): Json => ({
     at(node, ["commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes"]),
   ).map((c): Json =>
     c["__typename"] === "CheckRun"
-      ? { status: c["status"], conclusion: c["conclusion"], isRequired: c["isRequired"] }
+      ? {
+          name: c["name"],
+          status: c["status"],
+          conclusion: c["conclusion"],
+          isRequired: c["isRequired"],
+          checkSuite: c["checkSuite"],
+        }
       : c["__typename"] === "StatusContext"
         ? { state: c["state"], isRequired: c["isRequired"] }
         : {},
@@ -1233,7 +1145,7 @@ export { prChecksStamp } from "@gram/contracts";
 export const PR_CHECKS_QUERY =
   "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){" +
   "commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename " +
-  "... on CheckRun{name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber:$p)} " +
+  `... on CheckRun{name status conclusion detailsUrl startedAt completedAt isRequired(pullRequestNumber:$p) ${CHECK_SUITE_GQL_FIELD}} ` +
   "... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$p)}}}}}}}}}}";
 
 /**
@@ -1246,23 +1158,6 @@ export const parsePrChecks = (body: unknown): ReadonlyArray<PrCheck> | undefined
   return checkRuns(
     at(pullRequest, ["commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes"]),
   );
-};
-
-/**
- * `rollup` with each check marked required or not as the same-named one in `runs` is: `runs` come
- * from a lookup that asks GitHub, `rollup` from one that can't. A check `runs` doesn't name stays
- * unmarked, and all of them do when `runs` marks none required.
- */
-export const withRequired = (
-  rollup: ReadonlyArray<Json>,
-  runs: ReadonlyArray<PrCheck>,
-): ReadonlyArray<Json> => {
-  if (!runs.some((run) => run.required === true)) return rollup;
-  const required = new Map(runs.map((run) => [run.name, run.required]));
-  return rollup.map((entry) => {
-    const marked = required.get(str(entry, "name") || str(entry, "context"));
-    return marked === undefined ? entry : { ...entry, isRequired: marked };
-  });
 };
 
 const PRIME_INPUT_CONCURRENCY = 8;
@@ -1488,7 +1383,7 @@ export const PrLive = Layer.effect(
           return {
             available: true,
             detail: buildPrDetail(
-              { ...fields, statusCheckRollup: withRequired(rollup, runs) },
+              { ...fields, statusCheckRollup: runs.length === 0 ? rollup : runs.map(checkRow) },
               files,
               note,
             ),
