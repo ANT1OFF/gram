@@ -351,6 +351,9 @@ services:
       GRAM_HEADLESS: "1"
 ```
 
+- A deployment whose GitHub route can't merge sets `GRAM_MERGE_UNAVAILABLE` to why. Agents are
+  then not offered merging, and `merge_when_ready` and `set_auto_merge` refuse up front with that
+  reason, so a ready pull request is left for a person.
 - A machine gets in as any does: joined over Tailscale, or, with no tailnet around the
   container, registered by its key as a [provisioned host](PROVISIONED_HOSTS.md).
 - A thread whose request names no machine goes on the confirmed machine online now that joined

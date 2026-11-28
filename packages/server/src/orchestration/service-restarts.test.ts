@@ -29,7 +29,7 @@ import {
   waitStatus,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf } from "./service-kit.ts";
+import { inServer, sessionsOf, wakeOnEverything } from "./service-kit.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -173,6 +173,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           world,
           Effect.gen(function* () {
             const { session, thread } = yield* openOrchestrator(world);
+            yield* wakeOnEverything(session);
             const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
             const b = yield* spawn(session, { feature: "billing", title: "Billing" });
             for (const [worker, text] of [
@@ -439,6 +440,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           const runtimes = yield* ThreadRuntimes;
           const orchestration = yield* Orchestration;
           const { session, workspaceId, other } = yield* openOrchestratorAcross(world);
+          yield* wakeOnEverything(session);
           const across = yield* spawn(session, {
             feature: "mail-trigger",
             title: "Mail trigger",

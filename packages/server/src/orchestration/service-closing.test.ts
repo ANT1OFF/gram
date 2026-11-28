@@ -32,7 +32,7 @@ import {
   waitSent,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf, notifications } from "./service-kit.ts";
+import { inServer, sessionsOf, notifications, wakeOnEverything } from "./service-kit.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -779,6 +779,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
       Effect.gen(function* () {
         const fake = yield* FakeAgentControl;
         const { session } = yield* openOrchestrator(world);
+        // About events queued behind a stalled one still arriving, not which events wait.
+        yield* wakeOnEverything(session);
         const busy = yield* spawn(session, { feature: "billing", title: "Billing" });
         const worker = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
         yield* settle;
