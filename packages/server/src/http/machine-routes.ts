@@ -35,6 +35,7 @@ import { installScript, updateCommand } from "../host/install-script.ts";
 import type { DialAccess, DialRoute } from "../host/paired-machines.ts";
 import { type HostFolders, MAX_LISTED } from "../host/folders.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { offlineTooLong } from "../host/stale-machines.ts";
 import type { McpTokens } from "../app-tools/mcp-tokens.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { bearerToken } from "./auth.ts";
@@ -331,7 +332,10 @@ const machinesStatus = (
   return {
     machines: hosts
       .list(access ?? (remote !== undefined ? "on" : "off"))
-      .filter((machine) => hosts.machines.get(machine.id)?.setAside === undefined),
+      .filter(
+        (machine) =>
+          hosts.machines.get(machine.id)?.setAside === undefined && !offlineTooLong(machine),
+      ),
     ...(joinLink === undefined ? {} : { joinLink }),
     protocol: HOST_PROTOCOL_VERSION,
     ...(release === undefined ? {} : { release }),

@@ -40,6 +40,30 @@ describe("stop marks", () => {
     expect(marks.stoppedAt(machine)).toBeUndefined();
   });
 
+  it("keeps when a machine was last there, across a restart", () => {
+    let kept: MachineMarksByHost = {};
+    const persisted = () => ({
+      initial: kept,
+      save: (all: MachineMarksByHost) => {
+        kept = structuredClone(all);
+      },
+    });
+    let at = 100;
+    const marks = makeStopMarks(() => at, undefined, undefined, undefined, persisted());
+    expect(marks.lastThere(machine)).toBeUndefined();
+    marks.arrive(machine, disk("aaaaaaaa"));
+    expect(marks.lastThere(machine)).toBe(100);
+    // Online for a long while, then dropped with no stop: the drop is when it was last there.
+    at = 5000;
+    marks.away(machine);
+    at = 9000;
+    expect(marks.lastThere(machine)).toBe(5000);
+    expect(
+      makeStopMarks(() => at, undefined, undefined, undefined, persisted()).lastThere(machine),
+    ).toBe(5000);
+    expect(marks.lastThere(other)).toBeUndefined();
+  });
+
   it("owes a resume until one completes, and tells when threads may open", () => {
     let at = 0;
     const marks = makeStopMarks(() => at);
