@@ -384,8 +384,11 @@ export interface HostedDeviceIpcOptions {
   /** The dialogs, attached to the window that asked. */
   readonly decisions: (sender: WebContents) => DeviceDecisions;
   readonly machine: string;
-  /** Opens a server's site for a workspace in its window (`site-window.ts`). */
-  readonly openSite?: (origin: string, workspace: string, page: string) => void;
+  /**
+   * Opens a server's site for a workspace in its window (`site-window.ts`), for the app's page in
+   * `from`, which signs it in only after the person's own click or Enter there.
+   */
+  readonly openSite?: (origin: string, workspace: string, page: string, from: WebContents) => void;
 }
 
 /**
@@ -610,7 +613,7 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
 
   serve(
     Channels.hostedDeviceOpenSite,
-    withDevice((device, arg) => {
+    withDevice((device, arg, sender) => {
       const { origin, workspace } = target(arg);
       const page =
         origin === undefined || workspace === undefined
@@ -620,7 +623,7 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
         return { ok: false, why: "Gram doesn't know that workspace there." };
       if (options.openSite === undefined)
         return { ok: false, why: "This app can't open the server's site." };
-      options.openSite(origin, workspace, page);
+      options.openSite(origin, workspace, page, sender);
       return { ok: true };
     }),
   );

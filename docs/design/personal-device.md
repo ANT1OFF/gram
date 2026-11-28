@@ -1100,7 +1100,9 @@ A window opens signed in as the app is, where the server names `site_session_end
 (`hosted-site-sign-in.ts`). The site's own sign-in often can't be done there: Electron serves no
 platform authenticator unless the app sets one up, and then only a device-bound one, so a synced
 passkey (Touch ID with iCloud Keychain, as Google's sign-in offers) never prompts. So as a new
-window opens, main asks the server, with the sign-in's `site:session` token, for a one-time
+window opens, after the person's own click or Enter in the app's page that asked for it (at most
+two seconds before, one window per gesture, which no script there can make, so a page of the app
+can't sign a window in by itself), main asks the server, with the sign-in's `site:session` token, for a one-time
 sign-in for that workspace, and the window loads the address it answers, which must be on the
 server's origin, with `Authorization: DPoP <token>` and a proof of the device key made for that
 `GET` and that token. The server signs the window in and sends it on to a page of its own. A

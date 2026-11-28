@@ -956,7 +956,8 @@ A server that names `site_session_endpoint` in its discovery lets **Open** on a 
 signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
 site window, as built"). The app asks for `site:session` at sign-in only of such a server.
 
-- **Ask.** `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,
+- **Ask.** Only for a window the person opened with their own click or Enter, main sends
+  `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,
   answered `{url, token, token_type: "DPoP", expires_in}`. `url` must be on the server's origin,
   or the window opens the workspace's page as before.
 - **Load.** The window's first request is `GET url` with `Authorization: DPoP <token>` and a
@@ -964,7 +965,10 @@ site window, as built"). The app asks for `site:session` at sign-in only of such
 - **What the server owes.** Give a token only for a workspace the token's person holds in the
   sign-in's organisation; take it once, within a minute, only with a proof of the key the sign-in
   is bound to, for the same person and organisation as the sign-in is now; refuse a request that
-  carries an `Origin`; and send the window on only to a page of its own origin.
+  carries an `Origin`; sign the window in only on that request, never from anything in an
+  address; end the window's session when the app's sign-in ends; ask for the scope at consent as
+  the person's own choice, saying the app's windows are signed in as them; and send the window on
+  only to a page of its own origin.
 
 ### An orchestrator's view of its workspace
 
