@@ -35,6 +35,12 @@ export function createComposerMock(world: MockWorld, persist: boolean) {
 
   const api: ComposerApi = {
     paletteFilters: async () => [],
+    describeCompanionSkin: async (_threadId, description) => ({
+      name: description.trim().split(/\s+/).slice(0, 3).join(" ").slice(0, 40) || "Mock",
+      params: { shape: "blob", eyes: "arc", mouth: "smile", accessory: "leaf", mark: "state" },
+      colours: { body: "accent", ink: "on-accent", accent: "fg" },
+      motion: "calm",
+    }),
     uploadAttachment: async (target, file) => {
       if ("threadId" in target) world.summary(target.threadId);
       const folder = "threadId" in target ? target.threadId : `_drafts/${target.draftId}`;

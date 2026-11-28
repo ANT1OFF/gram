@@ -11,4 +11,6 @@ interface ImportMetaEnv {
   readonly VITE_MOCK_FAULTS?: string;
   /** The fault profile's own seed, a non-negative integer (default 1). */
   readonly VITE_MOCK_FAULT_SEED?: string;
+  /** `1`: the companion draws Rive skins and imports `.riv` files (`companion/rive-face.tsx`). */
+  readonly VITE_COMPANION_RIVE?: string;
 }

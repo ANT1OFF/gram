@@ -1,0 +1,886 @@
+{
+  "schema": "gram.companion-presets/1",
+  "presets": [
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "pebble",
+      "name": "Pebble",
+      "avatar": {
+        "shape": "circle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "params",
+        "params": {
+          "shape": "circle",
+          "eyes": "none",
+          "mouth": "none",
+          "accessory": "none",
+          "mark": "cross"
+        }
+      },
+      "motion": {
+        "intensity": "calm"
+      },
+      "colours": {
+        "body": "fg",
+        "ink": "surface-1",
+        "accent": "accent"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "gram",
+      "name": "Gram",
+      "avatar": {
+        "shape": "circle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "params",
+        "params": {
+          "shape": "circle",
+          "eyes": "dot",
+          "mouth": "smile",
+          "accessory": "none",
+          "mark": "none"
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "lively"
+      },
+      "colours": {
+        "body": "accent",
+        "ink": "on-accent",
+        "accent": "fg"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "sprout",
+      "name": "Sprout",
+      "avatar": {
+        "shape": "circle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "params",
+        "params": {
+          "shape": "blob",
+          "eyes": "arc",
+          "mouth": "smile",
+          "accessory": "leaf",
+          "mark": "none"
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "calm"
+      },
+      "colours": {
+        "body": "fg",
+        "ink": "surface-1",
+        "accent": "accent"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "beacon",
+      "name": "Beacon",
+      "avatar": {
+        "shape": "squircle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "params",
+        "params": {
+          "shape": "squircle",
+          "eyes": "line",
+          "mouth": "flat",
+          "accessory": "antenna",
+          "mark": "none"
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "lively"
+      },
+      "colours": {
+        "body": "accent-text",
+        "ink": "surface-1",
+        "accent": "fg"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "pip",
+      "name": "Pip",
+      "avatar": {
+        "shape": "squircle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "kit",
+        "kit": {
+          "body": {
+            "kind": "squircle",
+            "scale": 0.97,
+            "aspect": 1,
+            "y": 0.5,
+            "tilt": 0,
+            "roundness": 0.625
+          },
+          "eyes": {
+            "kind": "dot",
+            "size": 1,
+            "spacing": 12,
+            "x": 0,
+            "y": 0,
+            "stroke": 1.8,
+            "tilt": 0
+          },
+          "brows": {
+            "kind": "none"
+          },
+          "mouth": {
+            "kind": "smile",
+            "width": 1,
+            "x": 0,
+            "y": 0,
+            "stroke": 1.8,
+            "curve": 1,
+            "tilt": 0
+          },
+          "accessories": [
+            {
+              "kind": "ears",
+              "scale": 1,
+              "x": 0,
+              "y": 1,
+              "tilt": 0,
+              "stroke": 1.6,
+              "style": "cat"
+            }
+          ],
+          "mark": {
+            "kind": "none"
+          },
+          "outline": "none",
+          "texture": {
+            "kind": "none"
+          },
+          "depth": "soft",
+          "expressions": {
+            "hover": {
+              "lookY": -1,
+              "eyeScale": 1.15
+            },
+            "listening": {
+              "mouth": "o",
+              "lookY": 1.5
+            },
+            "reply": {
+              "mouth": "open"
+            },
+            "error": {
+              "eyes": "line",
+              "mouth": "frown"
+            }
+          },
+          "motion": {
+            "blink": true,
+            "fidget": true,
+            "gaze": {
+              "enabled": true,
+              "range": 1.8
+            },
+            "states": {
+              "hover": [
+                {
+                  "target": "accessory",
+                  "preset": "flick",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-out"
+                },
+                {
+                  "target": "stage",
+                  "preset": "pop",
+                  "intensity": 0.25,
+                  "duration": 0.6,
+                  "easing": "ease-out"
+                }
+              ],
+              "listening": [
+                {
+                  "target": "accessory",
+                  "preset": "perk",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "overshoot"
+                }
+              ],
+              "working": [
+                {
+                  "target": "body",
+                  "preset": "breathe",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "sway",
+                  "intensity": 0.33,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                }
+              ],
+              "needs": [
+                {
+                  "target": "stage",
+                  "preset": "hop",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-out"
+                }
+              ],
+              "reply": [
+                {
+                  "target": "stage",
+                  "preset": "flip",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "emphasized"
+                },
+                {
+                  "target": "eyes",
+                  "preset": "surprise",
+                  "intensity": 0.8,
+                  "duration": 1,
+                  "easing": "overshoot"
+                }
+              ],
+              "error": [
+                {
+                  "target": "accessory",
+                  "preset": "droop",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-out"
+                },
+                {
+                  "target": "stage",
+                  "preset": "shake",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "lively"
+      },
+      "colours": {
+        "body": "accent",
+        "ink": "on-accent",
+        "accent": "fg",
+        "accessory": "fg-muted"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "prism",
+      "name": "Prism",
+      "avatar": {
+        "shape": "circle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "kit",
+        "kit": {
+          "body": {
+            "kind": "diamond",
+            "scale": 1,
+            "aspect": 1,
+            "y": 0.5,
+            "tilt": 0,
+            "roundness": 0.625
+          },
+          "eyes": {
+            "kind": "visor",
+            "size": 1,
+            "spacing": 12,
+            "x": 0,
+            "y": 1,
+            "stroke": 1.8,
+            "tilt": 0,
+            "pupil": 0.5
+          },
+          "brows": {
+            "kind": "none"
+          },
+          "mouth": {
+            "kind": "none"
+          },
+          "accessories": [
+            {
+              "kind": "halo",
+              "scale": 1,
+              "x": 0,
+              "y": 0,
+              "tilt": 0,
+              "stroke": 1.8
+            }
+          ],
+          "mark": {
+            "kind": "none"
+          },
+          "outline": "none",
+          "texture": {
+            "kind": "none"
+          },
+          "depth": "soft",
+          "expressions": {
+            "hover": {
+              "eyeScale": 1.05
+            },
+            "listening": {
+              "lookY": 1
+            },
+            "error": {
+              "eyes": "line"
+            }
+          },
+          "motion": {
+            "blink": true,
+            "fidget": true,
+            "gaze": {
+              "enabled": true,
+              "range": 2
+            },
+            "states": {
+              "hover": [
+                {
+                  "target": "stage",
+                  "preset": "wobble",
+                  "intensity": 0.5,
+                  "duration": 0.5,
+                  "easing": "ease-out"
+                }
+              ],
+              "listening": [
+                {
+                  "target": "eyes",
+                  "preset": "look",
+                  "intensity": 0.8,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                }
+              ],
+              "working": [
+                {
+                  "target": "body",
+                  "preset": "morph",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "emphasized",
+                  "morphTo": "circle"
+                },
+                {
+                  "target": "body",
+                  "preset": "breathe",
+                  "intensity": 0.8,
+                  "duration": 0.88,
+                  "easing": "ease-in-out"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "glow",
+                  "intensity": 1,
+                  "duration": 0.66,
+                  "easing": "ease-in-out"
+                }
+              ],
+              "needs": [
+                {
+                  "target": "stage",
+                  "preset": "wobble",
+                  "intensity": 0.8,
+                  "duration": 0.94,
+                  "easing": "anticipate"
+                }
+              ],
+              "reply": [
+                {
+                  "target": "body",
+                  "preset": "morph",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "emphasized",
+                  "morphTo": "squircle"
+                },
+                {
+                  "target": "stage",
+                  "preset": "pop",
+                  "intensity": 0.6,
+                  "duration": 1.1,
+                  "easing": "emphasized"
+                }
+              ],
+              "error": [
+                {
+                  "target": "body",
+                  "preset": "morph",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "emphasized",
+                  "morphTo": "square"
+                },
+                {
+                  "target": "stage",
+                  "preset": "glitch",
+                  "intensity": 0.8,
+                  "duration": 0.8,
+                  "easing": "steps-2"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "calm"
+      },
+      "colours": {
+        "body": "accent-text",
+        "ink": "surface-1",
+        "accent": "fg",
+        "accessory": "fg-muted"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "spark",
+      "name": "Spark",
+      "avatar": {
+        "shape": "square",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "kit",
+        "kit": {
+          "body": {
+            "kind": "square",
+            "scale": 1,
+            "aspect": 1,
+            "y": 0,
+            "tilt": 0,
+            "roundness": 0.5
+          },
+          "eyes": {
+            "kind": "line",
+            "size": 1,
+            "spacing": 12,
+            "x": 0,
+            "y": 0.5,
+            "stroke": 2,
+            "tilt": 0
+          },
+          "brows": {
+            "kind": "flat",
+            "size": 0.8,
+            "y": 0,
+            "stroke": 1.6,
+            "tilt": 0
+          },
+          "mouth": {
+            "kind": "flat",
+            "width": 1,
+            "x": 0,
+            "y": 0,
+            "stroke": 1.8,
+            "curve": 1,
+            "tilt": 0
+          },
+          "accessories": [
+            {
+              "kind": "antenna",
+              "scale": 1,
+              "x": 0,
+              "y": 0,
+              "tilt": 0,
+              "stroke": 1.6
+            }
+          ],
+          "mark": {
+            "kind": "none"
+          },
+          "outline": "none",
+          "texture": {
+            "kind": "none"
+          },
+          "depth": "soft",
+          "expressions": {
+            "hover": {
+              "lookY": -1
+            },
+            "listening": {
+              "brows": "arched",
+              "mouth": "o",
+              "lookY": 1.5
+            },
+            "reply": {
+              "mouth": "open"
+            },
+            "error": {
+              "brows": "angry",
+              "mouth": "frown"
+            }
+          },
+          "motion": {
+            "blink": true,
+            "fidget": true,
+            "gaze": {
+              "enabled": true,
+              "range": 1.6
+            },
+            "states": {
+              "hover": [
+                {
+                  "target": "accessory",
+                  "preset": "flick",
+                  "intensity": 1,
+                  "duration": 1.26,
+                  "easing": "ease-out"
+                }
+              ],
+              "listening": [
+                {
+                  "target": "accessory",
+                  "preset": "perk",
+                  "intensity": 0.7,
+                  "duration": 1.06,
+                  "easing": "overshoot"
+                }
+              ],
+              "working": [
+                {
+                  "target": "accessory",
+                  "preset": "sway",
+                  "intensity": 1,
+                  "duration": 0.92,
+                  "easing": "ease-in-out"
+                },
+                {
+                  "target": "body",
+                  "preset": "breathe",
+                  "intensity": 0.3,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                }
+              ],
+              "needs": [
+                {
+                  "target": "stage",
+                  "preset": "wobble",
+                  "intensity": 0.7,
+                  "duration": 1.03,
+                  "easing": "ease-out"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "flick",
+                  "intensity": 1,
+                  "duration": 1.84,
+                  "easing": "ease-out"
+                }
+              ],
+              "reply": [
+                {
+                  "target": "stage",
+                  "preset": "squash",
+                  "intensity": 1,
+                  "duration": 0.92,
+                  "easing": "emphasized"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "flick",
+                  "intensity": 1,
+                  "duration": 1.26,
+                  "easing": "ease-out"
+                }
+              ],
+              "error": [
+                {
+                  "target": "stage",
+                  "preset": "glitch",
+                  "intensity": 1,
+                  "duration": 1.08,
+                  "easing": "steps-1"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "droop",
+                  "intensity": 0.8,
+                  "duration": 1.07,
+                  "easing": "ease-out"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "lively"
+      },
+      "colours": {
+        "body": "fg-muted",
+        "ink": "surface-1",
+        "accent": "accent",
+        "accessory": "fg"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
+      "id": "mochi",
+      "name": "Mochi",
+      "avatar": {
+        "shape": "circle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "kit",
+        "kit": {
+          "body": {
+            "kind": "blob",
+            "scale": 1,
+            "aspect": 1.04,
+            "y": 0.5,
+            "tilt": 0,
+            "roundness": 0.4
+          },
+          "eyes": {
+            "kind": "arc",
+            "size": 1,
+            "spacing": 12,
+            "x": 0,
+            "y": 0.5,
+            "stroke": 1.8,
+            "tilt": 0
+          },
+          "brows": {
+            "kind": "none"
+          },
+          "mouth": {
+            "kind": "smile",
+            "width": 0.8,
+            "x": 0,
+            "y": 0,
+            "stroke": 1.8,
+            "curve": 0.8,
+            "tilt": 0
+          },
+          "accessories": [
+            {
+              "kind": "motes",
+              "scale": 1,
+              "x": 0,
+              "y": 0,
+              "tilt": 0,
+              "stroke": 1.6,
+              "count": 3,
+              "show": "working"
+            }
+          ],
+          "mark": {
+            "kind": "none"
+          },
+          "outline": "none",
+          "texture": {
+            "kind": "dots",
+            "opacity": 0.14,
+            "scale": 1.2,
+            "angle": -30
+          },
+          "depth": "soft",
+          "expressions": {
+            "hover": {
+              "eyeScale": 1.05
+            },
+            "listening": {
+              "mouth": "o",
+              "lookY": 1.5
+            },
+            "reply": {
+              "mouth": "open"
+            },
+            "error": {
+              "eyes": "line",
+              "mouth": "frown"
+            }
+          },
+          "motion": {
+            "blink": true,
+            "fidget": true,
+            "gaze": {
+              "enabled": true,
+              "range": 1.5
+            },
+            "states": {
+              "hover": [
+                {
+                  "target": "stage",
+                  "preset": "bounce",
+                  "intensity": 0.6,
+                  "duration": 1,
+                  "easing": "ease-out"
+                },
+                {
+                  "target": "eyes",
+                  "preset": "blink2",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-in-out"
+                }
+              ],
+              "listening": [
+                {
+                  "target": "stage",
+                  "preset": "squash",
+                  "intensity": 0.5,
+                  "duration": 0.65,
+                  "easing": "overshoot"
+                }
+              ],
+              "working": [
+                {
+                  "target": "body",
+                  "preset": "breathe",
+                  "intensity": 1,
+                  "duration": 1.17,
+                  "easing": "ease-in-out"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "orbit",
+                  "intensity": 1,
+                  "duration": 1.33,
+                  "easing": "linear"
+                }
+              ],
+              "needs": [
+                {
+                  "target": "stage",
+                  "preset": "hop",
+                  "intensity": 1,
+                  "duration": 1.08,
+                  "easing": "ease-out"
+                }
+              ],
+              "reply": [
+                {
+                  "target": "stage",
+                  "preset": "squash",
+                  "intensity": 1,
+                  "duration": 1.15,
+                  "easing": "emphasized"
+                },
+                {
+                  "target": "accessory",
+                  "preset": "burst",
+                  "intensity": 1,
+                  "duration": 1,
+                  "easing": "ease-out"
+                }
+              ],
+              "error": [
+                {
+                  "target": "stage",
+                  "preset": "shake",
+                  "intensity": 0.8,
+                  "duration": 1.05,
+                  "easing": "ease-in-out"
+                },
+                {
+                  "target": "body",
+                  "preset": "squash",
+                  "intensity": 0.5,
+                  "duration": 0.88,
+                  "easing": "ease-in-out"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "fallback": "pebble",
+      "motion": {
+        "intensity": "lively"
+      },
+      "colours": {
+        "body": "fg",
+        "ink": "surface-3",
+        "accent": "accent-text",
+        "texture": "surface-3",
+        "accessory": "fg-muted"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    }
+  ]
+}

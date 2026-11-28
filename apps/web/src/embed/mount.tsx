@@ -37,6 +37,7 @@ import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
 import { installLookDefaults } from "@/theme/look-defaults";
+import { installHostedSkins } from "@/companion/skin-store";
 
 import { bootTheme } from "./theme-boot";
 
@@ -111,6 +112,7 @@ export const mountGram: MountGram = async (options) => {
     const settings = await api.getSettings();
     const hosted = embeddingOn(settings);
     const shell: ShellContributions = shellFor(settings, options.shell);
+    installHostedSkins(shell.companionSkins, options.defaults?.companion);
 
     const queryClient = new QueryClient();
     const router = createAppRouter(queryClient, {

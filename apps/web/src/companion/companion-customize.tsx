@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
+import { SkinPicker } from "./skin-picker";
 
 const RECONNECT_WORDS = {
   idle: "Connected tools gone quiet?",
@@ -27,7 +28,8 @@ export const backdropStyle = (backdrop: number | undefined): string | undefined 
 
 /**
  * The small popover a right-click on the icon opens: how see-through the glass is, applied as it
- * is dragged and kept, the skin, and putting sized surfaces back to fitting their content.
+ * is dragged and kept, the look to wear (customizing one is in the title bar button's setup), and
+ * putting sized surfaces back to fitting their content.
  */
 export function Customize({
   windowed,
@@ -44,6 +46,8 @@ export function Customize({
   const sized = useCompanion((s) => Object.keys(s.sizes).length > 0);
   const resetSizes = useCompanion((s) => s.resetSizes);
   const close = useCompanion((s) => s.setCustomizing);
+  const skin = useCompanion((s) => s.skin);
+  const setSkin = useCompanion((s) => s.setSkin);
   const shown = backdrop ?? defaultBackdrop(windowed);
   const percent = Math.round(shown * 100);
 
@@ -79,18 +83,9 @@ export function Customize({
           className="w-full accent-primary"
         />
       </label>
-      <div className="flex items-center justify-between gap-2 text-meta">
-        <span>Skin</span>
-        <div role="radiogroup" aria-label="Skin" className="flex gap-1">
-          <button
-            type="button"
-            role="radio"
-            aria-checked
-            className="h-6 rounded-full border border-edge px-2.5 text-meta outline-none focus-visible:focus-ring"
-          >
-            {PEBBLE.name}
-          </button>
-        </div>
+      <div className="flex flex-col gap-1.5 text-meta">
+        <span>Look</span>
+        <SkinPicker value={skin} onChange={setSkin} compact />
       </div>
       {threadId !== undefined && (
         <div className="flex items-center justify-between gap-2 text-meta">

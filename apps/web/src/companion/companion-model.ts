@@ -1,19 +1,95 @@
-import type {
-  GramUIMessage,
-  OrchestratorLedger,
-  ThreadId,
-  ThreadPlan,
-  ThreadSummary,
-  WorkerLedgerEntry,
+import {
+  COMPANION_STATE_PRIORITY,
+  type CompanionState,
+  type CompanionToolKind,
+  type GramUIMessage,
+  type OrchestratorLedger,
+  type ThreadId,
+  type ThreadPlan,
+  type ThreadSummary,
+  type WorkerLedgerEntry,
 } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, toolPhase, type AnyToolPart } from "@/thread/parts";
 import { stepLabel } from "@/thread/tool-group-model";
 
-export type AvatarState = "idle" | "working" | "error";
+/** What the threads alone say: its own thread failed, something it watches runs, or rest. */
+export type AvatarMood = "idle" | "working" | "error";
+
+/**
+ * The one state the avatar shows: `gram.companion-skin/2`'s state input. When several hold,
+ * error outranks needs, then reply, then working (`COMPANION_STATE_PRIORITY`).
+ */
+export type AvatarState = CompanionState;
 
 /** What the tool under way is, for the avatar's glyph. */
-export type ToolKind = "terminal" | "search" | "file" | "worker" | "web" | "other";
+export type ToolKind = CompanionToolKind;
+
+/** What every renderer is given: the state, and the window's own signals beside it. */
+export interface AvatarSignals {
+  readonly state: AvatarState;
+  /** The pointer is over the icon, or the keyboard is on it. */
+  readonly hover: boolean;
+  /** The dropdown's input has focus and words in it. */
+  readonly listening: boolean;
+  readonly tool: ToolKind | "none";
+}
+
+/** One-shot cues a renderer plays: a blink from Gram's timer, a pop when a reply or ask lands. */
+export type AvatarTrigger = "blink" | "pop";
+
+/** A state or signal shown on its own, as the Settings preview lays them out. */
+export type AvatarPose = AvatarState | "hover" | "listening";
+
+/** Every pose, in the order the Settings preview shows them. */
+export const AVATAR_POSES: readonly AvatarPose[] = [
+  "idle",
+  "hover",
+  "listening",
+  "working",
+  "needs",
+  "reply",
+  "error",
+];
+
+/** The signals that draw `pose` alone, for previews. */
+export const signalsOfPose = (pose: AvatarPose): AvatarSignals => ({
+  state: pose === "hover" || pose === "listening" ? "idle" : pose,
+  hover: pose === "hover",
+  listening: pose === "listening",
+  tool: pose === "working" ? "terminal" : "none",
+});
+
+/** The state to show when what holds is `mood`, an ask (`asks`) and a reply on show (`replying`). */
+export function companionState({
+  mood,
+  asks,
+  replying,
+}: {
+  readonly mood: AvatarMood;
+  readonly asks: boolean;
+  readonly replying: boolean;
+}): AvatarState {
+  const holds: Record<AvatarState, boolean> = {
+    error: mood === "error",
+    needs: asks,
+    reply: replying,
+    working: mood === "working",
+    idle: true,
+  };
+  return COMPANION_STATE_PRIORITY.find((state) => holds[state]) ?? "idle";
+}
+
+/** A pop plays when the state turns to a reply or an ask, not while one stays. */
+export const popsOn = (before: AvatarState, now: AvatarState): boolean =>
+  now !== before && (now === "reply" || now === "needs");
+
+/** The shortest and longest wait between blinks: a still face with a blink now and then. */
+export const BLINK_MS = { min: 4000, max: 9000 } as const;
+
+/** The wait before the next blink, `random` in [0, 1). */
+export const nextBlinkDelay = (random: number): number =>
+  Math.round(BLINK_MS.min + random * (BLINK_MS.max - BLINK_MS.min));
 
 export interface ActiveTool {
   readonly kind: ToolKind;
@@ -27,7 +103,7 @@ export interface ActiveTool {
 export function avatarState(
   own: Pick<ThreadSummary, "status"> | undefined,
   threads: readonly Pick<ThreadSummary, "status">[],
-): AvatarState {
+): AvatarMood {
   if (own?.status === "error") return "error";
   if (threads.some((t) => t.status === "running" || t.status === "starting")) return "working";
   return "idle";

@@ -55,6 +55,7 @@ import {
   type CompanionTask,
 } from "./companion-model";
 import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
+import { followStoredSkins } from "./skin-store";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
 
 function useCompanionWorkspace(): WorkspaceState | undefined {
@@ -139,6 +140,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
   useSubscription(() => followStoredCompanion(), []);
+  useSubscription(() => followStoredSkins(), []);
 
   const backdrop = backdropStyle(useCompanion((s) => s.backdrop));
   useLayoutSync(() => {
@@ -510,6 +512,7 @@ function EndingLine({ task }: { task: CompanionTask }) {
 function Say({ summary }: { summary: ThreadSummary }) {
   const api = useApi();
   const [text, setText] = useState("");
+  const setListening = useCompanion((s) => s.setListening);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const attachments = useAttachments({ threadId: summary.thread.id });
@@ -525,6 +528,7 @@ function Say({ summary }: { summary: ThreadSummary }) {
       ...(ready.length > 0 ? { attachments: ready } : {}),
     };
     setText("");
+    setListening(false);
     attachments.clear();
     const going =
       summary.status === "running"
@@ -579,7 +583,12 @@ function Say({ summary }: { summary: ThreadSummary }) {
           aria-label="Message the orchestrator"
           placeholder="Message the orchestrator…"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value);
+            setListening(event.target.value.trim() !== "");
+          }}
+          onFocus={() => setListening(text.trim() !== "")}
+          onBlur={() => setListening(false)}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
             event.preventDefault();

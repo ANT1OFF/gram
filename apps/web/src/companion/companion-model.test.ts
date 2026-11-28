@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import {
   activeTool,
+  AVATAR_POSES,
   avatarState,
+  BLINK_MS,
+  companionState,
+  nextBlinkDelay,
+  popsOn,
+  signalsOfPose,
   excerpt,
   historyOf,
   lastExchange,
@@ -387,5 +393,44 @@ describe("openTasks", () => {
       "failed",
       "doing",
     ]);
+  });
+});
+
+const at = (mood: "idle" | "working" | "error", asks: boolean, replying: boolean) =>
+  companionState({ mood, asks, replying });
+
+describe("companionState", () => {
+  it("shows one state, error over needs over reply over working over idle", () => {
+    expect(at("error", true, true)).toBe("error");
+    expect(at("working", true, true)).toBe("needs");
+    expect(at("working", false, true)).toBe("reply");
+    expect(at("working", false, false)).toBe("working");
+    expect(at("idle", false, false)).toBe("idle");
+    expect(at("idle", true, false)).toBe("needs");
+  });
+
+  it("pops when a reply or an ask arrives, and not while one stays or work starts", () => {
+    expect(popsOn("working", "reply")).toBe(true);
+    expect(popsOn("idle", "needs")).toBe(true);
+    expect(popsOn("reply", "reply")).toBe(false);
+    expect(popsOn("idle", "working")).toBe(false);
+  });
+
+  it("previews hover and listening over a resting face, and a tool only while working", () => {
+    expect(AVATAR_POSES).toHaveLength(7);
+    expect(signalsOfPose("hover")).toEqual({
+      state: "idle",
+      hover: true,
+      listening: false,
+      tool: "none",
+    });
+    expect(signalsOfPose("listening").listening).toBe(true);
+    expect(signalsOfPose("working").tool).toBe("terminal");
+    expect(signalsOfPose("error").tool).toBe("none");
+  });
+
+  it("blinks every 4 to 9 seconds", () => {
+    expect(nextBlinkDelay(0)).toBe(BLINK_MS.min);
+    expect(nextBlinkDelay(0.999_999)).toBe(BLINK_MS.max);
   });
 });
