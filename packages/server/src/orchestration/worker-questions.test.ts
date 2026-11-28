@@ -590,6 +590,9 @@ describe.skipIf(!hasGit)("worker questions", () => {
             .dismissQuestionAsUser({ workspaceId, questionId: "WQ1" })
             .pipe(Effect.flip);
           expect(late.message).toContain("WQ1 is closed already");
+          // Gram withdrew it as the thread left, so it isn't put down to the worker.
+          expect(late.message).toContain("Gram withdrew it");
+          expect(late.message).not.toContain("says the worker");
           return { workspaceId, threadId: worker.thread.id };
         }),
       );
