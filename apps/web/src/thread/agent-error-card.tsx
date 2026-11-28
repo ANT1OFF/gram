@@ -243,7 +243,7 @@ function ErrorCard({
       ? early
         ? `${USAGE_LIMIT_SHORT} · resets ${resetText(retryAt, now)}`
         : USAGE_LIMIT
-      : failureLabel(error.kind, error.retryable);
+      : failureLabel(error.kind, error.retryable, error.httpStatus);
   const canRetryNow = text !== undefined && (error.retryable || !early);
   const throttledAgain =
     limited && repeat && error.retryable && !early && current && retried === undefined && !waiting;
@@ -309,7 +309,18 @@ function ErrorCard({
             .
           </p>
         )}
-        {onGateway && GATEWAY_FIXES.has(error.kind) && (
+        {error.action !== undefined && (
+          <a
+            href={error.action.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="agent-error-action"
+            className={`${buttonVariants({ size: "sm" })} mt-2 w-fit`}
+          >
+            {error.action.label}
+          </a>
+        )}
+        {onGateway && GATEWAY_FIXES.has(error.kind) && error.action === undefined && (
           <Link
             to="/settings/gateways"
             data-testid="agent-error-gateways"

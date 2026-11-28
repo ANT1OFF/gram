@@ -9,5 +9,6 @@ export const workerErrorOf = (thread: Thread): WorkerError | undefined => {
     ...(error.httpStatus === undefined ? {} : { httpStatus: error.httpStatus }),
     text: error.text,
     ...(error.machineLost === undefined ? {} : { lostMachine: true as const }),
+    ...(error.action === undefined ? {} : { action: error.action }),
   };
 };

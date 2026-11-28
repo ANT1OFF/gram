@@ -479,6 +479,7 @@ export const workspaceWorkersText = ({
 
 const EDGE_WORDS: Readonly<Record<string, string>> = {
   "stopped on an error": "failed",
+  "paused at spend cap": "spend cap",
   "Under your control": "held by you",
 };
 

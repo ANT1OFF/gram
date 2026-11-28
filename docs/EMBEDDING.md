@@ -756,6 +756,15 @@ POST /embed/v1/conversation-files
 - **Handing one on.** An orchestrator hands conversations it owns to a worker it spawns (`spawn_worker`'s `conversations`) and takes one back from its worker (`take_conversation`). A worker's go back to the orchestrator that spawned it when it closes, or to nobody when that orchestrator is gone. Each change is sent as `conversation.owner` `{conversation, owner?}`: send the conversation's next messages to `owner`.
 - **What it is not.** Ownership says who may reply, not who may read: the platform chooses which thread a message goes to.
 
+## A spend cap the platform keeps
+
+A platform whose model gateway caps what a thread may spend answers a call past the cap with **HTTP 402 Payment Required**, its reason in the error's message. Claude Code and Codex print a 402's message as it is and don't retry it; a 403 they read as a refused sign-in. Gram reads any 402 from the model API as a spend cap (`isSpendCap`: kind `costGuard`, `httpStatus` 402, not retryable):
+
+- **The thread** says "Spend cap reached", then the platform's own words, with the CLI's wrapping (`API Error: 402`, `unexpected status 402 …, url: …`) taken off. Nothing offers a retry or a sign-in.
+- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Board's failures and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
+- **The orchestrator** reads "paused at spend cap" in its ledger and digests, never an error kind and status.
+- On the host protocol it is the `costGuard` kind every release already takes, so joined machines of older releases carry it as a spending limit.
+
 ## A fresh orchestrator session for a person
 
 The platform can start a workspace's orchestrator on a fresh session for a person it signed in, as Fresh session does in the web app ([a fresh orchestrator session](AGENTS_AND_FEATURES.md#a-fresh-orchestrator-session)).

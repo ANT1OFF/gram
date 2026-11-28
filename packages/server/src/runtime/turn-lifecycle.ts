@@ -36,6 +36,7 @@ import type {
   ThreadId,
   UsageSummary,
 } from "@gram/contracts";
+import { followSpendCap } from "./spend-cap-waits.ts";
 import {
   unavailableMessage,
   unavailableError,
@@ -330,6 +331,7 @@ export const makeTurnLifecycle = ({
         })
         .pipe(Effect.orDie);
       yield* publishUpsert(next);
+      yield* followSpendCap(waits, rt.threadId, thread.value.lastError, next.lastError, at);
       return next.lastError;
     });
 
@@ -356,6 +358,14 @@ export const makeTurnLifecycle = ({
           agent: thread.model.agent,
           gateway: profileId !== undefined,
           gatewayURL: profile?.baseURL,
+          ...(config.spendCapUrl === undefined
+            ? {}
+            : {
+                spendCapUrl: config.spendCapUrl.replaceAll(
+                  "$threadId",
+                  encodeURIComponent(rt.threadId),
+                ),
+              }),
         },
         at,
         turnId,

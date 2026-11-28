@@ -1,6 +1,7 @@
 import {
   KEPT_WORK_GONE_CODE,
   MODEL_NOT_GRANTED,
+  isSpendCap,
   THREAD_ERROR_TEXT_MAX,
   type AgentFailure,
   type AgentKind,
@@ -22,7 +23,28 @@ export interface FailureContext {
    * its host is compared, and nothing of it is shown.
    */
   readonly gatewayURL?: string | undefined;
+  /** Where this deployment raises a spend cap, for this thread (`ServerConfigShape.spendCapUrl`). */
+  readonly spendCapUrl?: string | undefined;
 }
+
+/** The words a person follows to raise a spend cap (`ThreadError.action`). */
+export const RAISE_CAP = "Raise cap";
+
+/** The Waiting on you item a thread stopped at a spend cap raises, while the cap stands. */
+export const SPEND_CAP_WAIT_TITLE = "Spend cap reached: raise it to carry on";
+
+const CLI_WRAPPING = [
+  /^\s*(?:Failed to authenticate\.\s*)?API Error:\s*\d{3}\s*/i,
+  /^\s*unexpected status \d{3}[^:]*:\s*/i,
+  /,\s*url:\s*\S+\s*$/i,
+];
+
+/**
+ * What the model API's host said of a refusal, without what the agent's CLI wrapped it in:
+ * Claude Code's `API Error: 402 …`, Codex's `unexpected status 402 Payment Required: …, url: …`.
+ */
+export const hostWords = (detail: string): string =>
+  CLI_WRAPPING.reduce((text, wrapping) => text.replace(wrapping, ""), detail.trim()).trim();
 
 /** A failure the adapter couldn't classify, which is also what an agent with no mapping reports. */
 export const UNKNOWN_FAILURE: AgentFailure = { kind: "unknown", retryable: true };
@@ -104,12 +126,20 @@ export const failureText = (
     switch (failure.kind) {
       case "gatewayRefused":
         return `Gateway refused the request: no deployment supports this request${status}. Sending it again won't help; try another model.`;
-      case "costGuard":
+      case "costGuard": {
+        if (isSpendCap(failure)) {
+          const lead = "Spend cap reached: ";
+          const words = hostWords(detail);
+          return words === ""
+            ? `${where} refused the call over a spend cap${status}. Ask whoever sets it to raise it.`
+            : `${lead}${excerpt(words, THREAD_ERROR_TEXT_MAX - lead.length)}`;
+        }
         return failure.code === "sessionBudgetExceeded"
           ? "Codex stopped: this session's budget is spent."
           : context.gateway
             ? `The gateway disabled this key over its spending limit${status}. Check your gateway's billing and key limits.`
             : `The provider refused the request over billing or a spending limit${status}.`;
+      }
       case "rateLimit":
         return failure.retryable
           ? `${where} is rate limiting requests${status}.`
@@ -149,6 +179,9 @@ export const threadError = (
 ): ThreadError => ({
   ...failure,
   text: failureText(failure, detail, context),
+  ...(isSpendCap(failure) && context.spendCapUrl !== undefined
+    ? { action: { label: RAISE_CAP, url: context.spendCapUrl } }
+    : {}),
   ...(turnId === undefined ? {} : { turnId }),
   at,
   ...(machineLost === undefined ? {} : { machineLost }),
