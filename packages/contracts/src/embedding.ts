@@ -135,14 +135,20 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   `context` and `recommended` pick where it gave them; it is answered through `asks/answer` like
  *   any question, and resolved however it closed: `answered` only for a person's answer, wherever
  *   they gave it, and `withdrawn` for one dismissed, withdrawn or settled by its orchestrator.
- *   `sink.started`'s `openAsks` lists those still waiting.
- * - `ask.resolved` `{id, how, decision?, answeredBy?, proof?}`: `how` is `answered` when a person
+ *   `sink.started`'s `openAsks` lists those still waiting. An item of Waiting on you opens as
+ *   `{id: "wt:<threadId>:<itemId>", kind: "wait", wait, shown: "r<revision>", title, body?,
+ *   copy?, link?, assignees?}`, `wait` being `decision`, `review`, `action` or `draft`; an edit
+ *   opens it again under a new `shown`, and `sink.started` lists every open item, a restart
+ *   keeping them (`docs/EMBEDDING.md`, "Waiting on you as asks").
+ * - `ask.resolved` `{id, how, decision?, answeredBy?, proof?, ending?}`: `how` is `answered` when a person
  *   answered it and `withdrawn` when it went unanswered (the turn stopped, the session went, the
  *   agent took it back). `decision` is the person's `approve` or `reject` of an approval or a
  *   plan; `answeredBy` is their id, where the server knows who is signed in. `proof`, with sign-in
  *   through a fronting proxy, is the request the answer came in, exactly as received:
  *   `{statement, method, path, body}`, the front's signed statement and what it signed, for a
- *   receiver to check who answered without taking the server's word for it.
+ *   receiver to check who answered without taking the server's word for it. A `wt:` ask's
+ *   `ending` is how its item ended (`done`, `dismissed`, `withdrawn`), and its `how` is the same
+ *   but for `answered`, a person's Done through `asks/answer`.
  * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version}`.
  * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, costUsd?}`.
  * - `decision` `{id, action, decision, reason?}`: each call to the decision hook and its outcome.

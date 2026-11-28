@@ -7,6 +7,8 @@ import {
   RequestAnswer,
   RequestId,
   ThreadId,
+  type WaitId,
+  type WaitItem,
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
@@ -15,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Actor } from "../http/fronted-identity.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { WaitResolution } from "../persistence/wait-resolution.ts";
 import { keylessRefusal } from "../runtime/card-key.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import { actorEventsOf } from "../rpc/actor-guard.ts";
@@ -34,6 +37,7 @@ import {
   orchestratorQuestionAskId,
   parseOrchestratorQuestionAskId,
 } from "./orchestrator-question-asks.ts";
+import { parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
 import {
   ANSWER_OVER_HTTP,
   ASK_ANSWER_MAX_BYTES,
@@ -44,10 +48,16 @@ import {
 
 export { ANSWER_OVER_HTTP, ASK_ANSWER_PATH, type AnswerProof, AnswerProofRef };
 
+const WaitDoneAnswer = Schema.Struct({
+  kind: Schema.Literal("wait"),
+  ending: Schema.Literal("done"),
+});
+type WaitDoneAnswer = typeof WaitDoneAnswer.Type;
+
 const AnswerBody = Schema.Struct({
   threadId: ThreadId,
   requestId: RequestId,
-  answer: RequestAnswer,
+  answer: Schema.Union([RequestAnswer, WaitDoneAnswer]),
   shown: Schema.optionalKey(Schema.String),
 });
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(AnswerBody));
@@ -106,6 +116,24 @@ export interface AskAnswerDeps {
     /** Whether this fiber's person may reach the orchestrator's thread. */
     readonly mayReach: (workspaceId: WorkspaceId, threadId: ThreadId) => Effect.Effect<boolean>;
   };
+  /**
+   * For an item of Waiting on you's ask (`wait-asks.ts`): resolves it as `ThreadWaits.resolve`
+   * does, and says whether this fiber's person may reach its thread. Absent, such an ask is
+   * refused.
+   */
+  readonly waits?: {
+    readonly resolve: (
+      threadId: ThreadId,
+      id: WaitId,
+      resolution: WaitResolution,
+      revision: number,
+      person: string,
+    ) => Effect.Effect<
+      { readonly item: WaitItem; readonly changed: boolean },
+      { readonly _tag: string; readonly message: string }
+    >;
+    readonly mayReach: (threadId: ThreadId) => Effect.Effect<boolean>;
+  };
   /** Keeps who answered, and the proof, for the ask's `ask.resolved`. */
   readonly noteAnswer?: (askId: string, note: AnswerNote | undefined) => Effect.Effect<void>;
 }
@@ -159,6 +187,16 @@ export const answerAsk = (
           ),
         )
         .pipe(Effect.catchCause((cause) => Effect.logError("an answer went unrecorded", cause)));
+    const waited = parseWaitAskId(requestId);
+    if (waited !== undefined) {
+      const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);
+      yield* record(failed);
+      return failed === undefined
+        ? json(200, {})
+        : refusal(failed.status, failed.tag, failed.message);
+    }
+    if (answer.kind === "wait")
+      return refusal(400, "BadRequest", "only an item of Waiting on you takes Done");
     const entry = parseOrchestratorQuestionAskId(requestId);
     if (entry !== undefined) {
       const failed = yield* answerOrchestratorQuestion(
@@ -204,6 +242,81 @@ export const answerAsk = (
   });
 
 const answering = makeKeyedLock<string>();
+
+/**
+ * A person's Done to an item of Waiting on you, through its `wt:` ask: resolves it as theirs, as
+ * the tray's Done does, only while it still reads as the card they answered (`shown`, its
+ * revision), and keeps who and the request's proof for the ask's `ask.resolved`. `undefined` when
+ * it was taken.
+ */
+export const answerWait = (
+  deps: AskAnswerDeps,
+  asked: { readonly threadId: string; readonly waitId: WaitId },
+  threadId: ThreadId,
+  answer: RequestAnswer | WaitDoneAnswer,
+  shown: string | undefined,
+  person: string,
+  proof: AnswerProof,
+) =>
+  answering.withLock(
+    waitAskId(threadId, asked.waitId),
+    Effect.gen(function* () {
+      const waits = deps.waits;
+      if (waits === undefined || asked.threadId !== threadId)
+        return { status: 404, tag: "NotFound", message: "no such item" } as const;
+      if (answer.kind !== "wait")
+        return {
+          status: 400,
+          tag: "BadRequest",
+          message: "an item of Waiting on you takes Done",
+        } as const;
+      const revision = shown === undefined ? undefined : revisionOfShown(shown);
+      if (revision === undefined)
+        return {
+          status: 409,
+          tag: "InvalidState",
+          message: "name the item's card (`shown`) as its ask carried it",
+        } as const;
+      const reachable = yield* waits
+        .mayReach(threadId)
+        .pipe(Effect.provideService(RoutedFor, { person }));
+      if (!reachable)
+        return { status: 403, tag: "InvalidState", message: NOT_YOUR_MACHINE } as const;
+      const askId = waitAskId(threadId, asked.waitId);
+      const note = deps.noteAnswer ?? (() => Effect.void);
+      const at = Date.now();
+      yield* note(askId, { answeredBy: person, proof, resolvedAt: at });
+      const outcome = yield* waits
+        .resolve(threadId, asked.waitId, { by: "user", at, ending: "done" }, revision, person)
+        .pipe(
+          Effect.provideService(ActingPerson, person),
+          Effect.provideService(RoutedFor, { person }),
+          Effect.map((done) => (done.changed ? undefined : done.item)),
+          Effect.catch((error) => Effect.succeed(error)),
+          Effect.catchCause((cause) =>
+            Effect.logError("a Done to an item of Waiting on you failed", cause).pipe(
+              Effect.as({ _tag: "Failed", message: "the answer could not be taken" }),
+            ),
+          ),
+        );
+      if (outcome === undefined) return undefined;
+      yield* note(askId, undefined);
+      if ("_tag" in outcome)
+        return outcome._tag === "NotFound"
+          ? ({ status: 404, tag: "NotFound", message: "no such item" } as const)
+          : outcome._tag === "Failed"
+            ? ({ status: 500, tag: "Failed", message: outcome.message } as const)
+            : ({ status: 409, tag: "InvalidState", message: outcome.message } as const);
+      return {
+        status: 409,
+        tag: "InvalidState",
+        message:
+          outcome.resolvedAt !== undefined || outcome.deletedAt !== undefined
+            ? `${asked.waitId} no longer waits on anyone`
+            : `${asked.waitId} has changed since; read it again`,
+      } as const;
+    }),
+  );
 
 /**
  * A person's answer to a worker question's ask: its words, from the question answer the receiver

@@ -5,6 +5,8 @@ import { answerAsk, ASK_ANSWER_PATH } from "../embedding/ask-answer.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
 import { GitHubRelayLive } from "../embedding/github-relay.ts";
 import { type AnswerNote, EventSink } from "../embedding/event-sink.ts";
+import { ThreadWaits } from "../waits/service.ts";
+import { waitAnswers } from "../embedding/wait-answers.ts";
 import { UsageLimitPoller } from "../usage/limit-poller.ts";
 import { PlanPrFactsLive } from "../plans/pr-facts.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -298,6 +300,11 @@ export const AuthMiddleware = HttpRouter.middleware(
     const runtimes = Option.getOrUndefined(yield* Effect.serviceOption(ThreadRuntimes));
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
+    const waits = waitAnswers(
+      Option.getOrUndefined(yield* Effect.serviceOption(ThreadWaits)),
+      store,
+      remoteHosts,
+    );
     const hub = Option.getOrUndefined(yield* Effect.serviceOption(EventHub));
     const answerQuestionAsUser =
       orchestration === undefined ||
@@ -519,6 +526,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                         noteAnswer: (askId: string, note: AnswerNote | undefined) =>
                           eventSink.noteAnswer(RequestId.make(askId), note),
                       }),
+                  ...(waits === undefined ? {} : { waits }),
                   ...(answerQuestionAsUser === undefined || orchestration === undefined
                     ? {}
                     : {
