@@ -1,0 +1,41 @@
+{
+  "title": "Hosted orchestrators in the sidebar",
+  "slug": "hosted-in-sidebar",
+  "status": "in-review",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-11-29"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Mixed",
+      "board": "a-mixed",
+      "shots": {
+        "dark": "shots/a-mixed-dark.png",
+        "light": "shots/a-mixed-light.png"
+      }
+    },
+    {
+      "name": "B Server section",
+      "board": "b-server-section",
+      "shots": {
+        "dark": "shots/b-server-section-dark.png",
+        "light": "shots/b-server-section-light.png"
+      }
+    },
+    {
+      "name": "C Own window",
+      "board": "c-own-window",
+      "shots": {
+        "dark": "shots/c-own-window-dark.png",
+        "light": "shots/c-own-window-light.png"
+      }
+    }
+  ]
+}
