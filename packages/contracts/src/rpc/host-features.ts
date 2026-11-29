@@ -31,5 +31,6 @@ export const HostFeature = Schema.Literals([
   "loopback-tunnels",
   "worktree-hooks",
   "repository-check-setup",
+  "memory-events",
 ]);
 export type HostFeature = typeof HostFeature.Type;

@@ -214,6 +214,13 @@ export const HostStatus = Schema.Struct({
 });
 export type HostStatus = typeof HostStatus.Type;
 
+/** The cumulative Linux cgroup OOM-kill counter and the identity of its counter file. */
+export const HostMemorySample = Schema.Struct({
+  counterId: Schema.String.check(Schema.isMaxLength(80)),
+  oomKills: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type HostMemorySample = typeof HostMemorySample.Type;
+
 /** How a host's last update ended, as it keeps it across the restart. */
 export const HostUpdateOutcome = Schema.Struct({
   /** The release it tried to move to. */
@@ -737,6 +744,9 @@ export const HostRpcs = RpcGroup.make(
   }),
   Rpc.make("host.loopback.end", { payload: { tunnelId: LoopbackTunnelId } }),
   Rpc.make("host.status", { success: HostStatus }),
+  Rpc.make("host.memoryEvents", {
+    success: Schema.Struct({ sample: Schema.optionalKey(HostMemorySample) }),
+  }),
   Rpc.make("host.update.check", { success: HostUpdateCheck }),
   Rpc.make("host.update.start", {
     payload: { release: Schema.String.check(Schema.isMaxLength(64)) },

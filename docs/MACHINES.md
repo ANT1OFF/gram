@@ -615,6 +615,13 @@ the local app, as the other `/machines/*` routes are.
   with "The thread's work saved at the remote didn't come from this folder", the snapshot stays
   in the folder's own ref, and the thread's saved line says the last save failed. A remote that
   has no such ref any more, or one the commit holds, is written as before.
+- On a Linux joined machine with cgroup v2, Gram watches the kernel's `oom_kill` counter for
+  the host's cgroup. An increase records the number of processes killed. Threads with commands
+  running there get a notice that the victim may be any of the processes sharing the cgroup.
+  Gram can steer that notice into a running agent without starting a turn for it. Reconnects
+  and new cgroups establish a baseline. One fresh observation feeds one heavy-step memory
+  incident for an on-demand worker machine. A second observation during a worker's commands
+  within an hour also tells the workspace's orchestrator.
 - A machine that is lost (its node gone, its process killed) gets no stop. So, with the hosted
   features on, Gram keeps a thread's work on a joined machine under the same hidden ref while it
   works: five seconds after each of its turns ends, and while a turn runs whenever the last keep

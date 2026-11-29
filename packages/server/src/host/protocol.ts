@@ -16,6 +16,7 @@ import {
   type HostStatus,
   type HostStopKept,
   type HostStopPrepared,
+  type HostMemorySample,
   type HostStopRestored,
   type HostUpdateCheck,
   type HostUpdateProgress,
@@ -63,6 +64,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -100,6 +102,7 @@ import type { HostSessionsService } from "./sessions.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
+import { hostMemoryEvents } from "./memory-events.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -341,6 +344,7 @@ const handlersFor = (host: HostService) => {
         (host.status ?? Effect.succeed(UNKNOWN_STATUS)).pipe(
           Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
         ),
+      "host.memoryEvents": () => hostMemoryEvents,
       "host.update.check": () =>
         (host.update?.check ?? Effect.succeed({})).pipe(
           Effect.catchCause(() => Effect.succeed({})),
@@ -841,6 +845,7 @@ export interface HostConnection {
    * doesn't answer, is too old to know the call, or has gone.
    */
   readonly status?: Effect.Effect<HostStatus>;
+  readonly memoryEvents?: Effect.Effect<HostMemorySample | undefined>;
   /** Its project checks; absent on a host that doesn't serve `checks`, an older one say. */
   readonly checks?: HostChecksConnection;
   /** Its own update, when it serves `update`. */
@@ -1666,6 +1671,16 @@ export const connectHost = (
         }),
         Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
       ),
+      ...(hello.platform === "linux" && hostServes(hello, "memory-events")
+        ? {
+            memoryEvents: guarded(client["host.memoryEvents"]()).pipe(
+              Effect.map((reply) => reply.sample),
+              Effect.timeoutOption("1 second"),
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            ),
+          }
+        : {}),
       stop: {
         prepare: (request) =>
           stopCall(

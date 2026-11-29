@@ -45,6 +45,44 @@ const authors = (threadId: ThreadId) =>
   });
 
 describe("notice provenance", () => {
+  it.effect("a mid-turn-only notice never starts a turn or enters the queue", () =>
+    Effect.gen(function* () {
+      const dir = mkdtempSync(join(tmpdir(), "gram-notice-"));
+      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
+      yield* Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const fake = yield* FakeAgentControl;
+        const thread = yield* runtimes.create({
+          projectRoot: "/work/repo",
+          checkout: { kind: "main", path: "/work/repo" },
+          input: { text: "Run a check." },
+        });
+        const session = yield* waitFor(
+          "the first message",
+          fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+        );
+        const note = runtimes.sendNotice(
+          thread.id,
+          "fixture-memory",
+          { text: "Check the process." },
+          { steer: "only" },
+        );
+        yield* fake.setSteerFails(true);
+        expect(yield* note).toMatchObject({ queued: false, steered: false });
+        yield* fake.setSteerFails(false);
+        expect(yield* note).toMatchObject({ queued: false, steered: true });
+        yield* session.completeTurn();
+        yield* waitFor(
+          "the thread at rest",
+          runtimes.status(thread.id).pipe(Effect.map((status) => status === "idle")),
+        );
+        expect(yield* note).toMatchObject({ queued: false, steered: false });
+        expect(session.sent).toHaveLength(1);
+        expect((yield* runtimes.snapshot)[0]?.queue).toEqual([]);
+      }).pipe(Effect.provide(layerAt(join(dir, "gram.db"))));
+    }),
+  );
+
   it.effect("a notice is never the user's words: at rest, steered, edited or replayed", () =>
     Effect.gen(function* () {
       const dir = mkdtempSync(join(tmpdir(), "gram-notice-"));
