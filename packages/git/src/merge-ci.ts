@@ -169,12 +169,6 @@ const runJobs = (cwd: string, repo: string, run: Record<string, unknown>) =>
 
 type DeclaredPolicy = typeof Policy.Type;
 
-/**
- * The lanes the actual base..head diff selects, diffed in `dir`, a clone of the repository. A clone
- * that lacks either commit fetches both from its `origin` once and diffs again: a PR pushed from
- * another machine, or a base that moved since the clone last fetched. Where no diff can be had,
- * every lane, so a job its lane skipped never passes for one that ran.
- */
 const laneDiff = (dir: string, base: string, head: string) =>
   Effect.gen(function* () {
     const diff = git(dir, ciDiffArgs(base, head)).pipe(
