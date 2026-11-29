@@ -1060,7 +1060,7 @@
     },
     {
       "name": "Companion mode",
-      "purpose": "An experimental mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator; in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
+      "purpose": "A mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator; in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
       "code": [
         "apps/web/src/companion/**",
         "apps/web/src/styles/companion.css",
