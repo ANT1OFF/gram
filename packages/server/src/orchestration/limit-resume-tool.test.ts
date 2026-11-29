@@ -101,6 +101,14 @@ describe("restart_session on a worker held at a usage limit", () => {
           );
           expect(ledger).toContain(`"since":${held.since}`);
           expect(ledger).toContain(`"refused":${again.refused}`);
+          // Asked again straight after a refusal, it doesn't try: no resume loop against the limit.
+          expect(
+            yield* session.callTool("restart_session", { threadId: worker.thread.id }),
+          ).toMatchObject({ outcome: "held" });
+          expect((yield* store.getThread(worker.thread.id)).limitWait).toMatchObject({
+            refused: again.refused,
+          });
+          expect((yield* store.getThread(worker.thread.id)).limitWait?.cleared).toBeUndefined();
         }),
       ),
   );

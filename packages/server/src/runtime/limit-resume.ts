@@ -119,8 +119,10 @@ export const makeLimitResume = ({
   reopenNow,
 }: LimitResumeDeps) => {
   const admissions = new Map<string, number>();
-  const refusedHits = new Map<string, number>();
+  const refusedHits = new Map<string, { readonly at: number; readonly evidence: boolean }>();
   const retrying = new Set<ThreadId>();
+  const evidenceTried = new Set<ThreadId>();
+  const askedTries = new Set<ThreadId>();
   const hitAt = (account: string): number => {
     const hit = limitHits.get(account);
     if (hit !== undefined) return hit;
@@ -254,7 +256,7 @@ export const makeLimitResume = ({
         yield* rejectedUntil(account, now),
         undefined,
         before?.resetsAt,
-        ahead === undefined ? others : Math.max(others ?? -Infinity, ahead),
+        ahead === undefined || failure.retryable ? others : Math.max(others ?? -Infinity, ahead),
       );
       if (found === undefined) return undefined;
       const since = before?.since ?? now;
@@ -280,6 +282,7 @@ export const makeLimitResume = ({
           ...said,
         } satisfies LimitWait;
       }
+      if (rt.earlyFrom !== undefined && retrying.has(rt.threadId)) evidenceTried.add(rt.threadId);
       const resetsAt = found.resetsAt ?? now + LIMIT_UNKNOWN_RESET_MS;
       if (found.resetsAt !== undefined) hitResets.set(account, found.resetsAt);
       else hitResets.delete(account);
@@ -301,8 +304,8 @@ export const makeLimitResume = ({
       if (hit) {
         const now = yield* Clock.currentTimeMillis;
         limitHits.set(wait.account, now);
-        if (wait.refused !== undefined) refusedHits.set(wait.account, now);
-        else refusedHits.delete(wait.account);
+        if (wait.refused === undefined) refusedHits.delete(wait.account);
+        else refusedHits.set(wait.account, { at: now, evidence: evidenceTried.has(rt.threadId) });
       }
       const thread = yield* storeWait(rt, wait);
       rt.resumedFrom = undefined;
@@ -405,7 +408,7 @@ export const makeLimitResume = ({
       const holding = limits.filter((thread) => !released.includes(thread));
       if (holding.length === 0) return;
       const refusal = refusedHits.get(account);
-      const tried = refusal !== undefined && refusal === hit ? refusal : undefined;
+      const tried = refusal?.at === hit ? refusal : undefined;
       const named = hitResets.get(account);
       const latest = named !== undefined && named > now ? named : undefined;
       const reset =
@@ -434,10 +437,12 @@ export const makeLimitResume = ({
           (at !== wait.resumeAt || wait.cleared !== undefined || resetsAt !== wait.resetsAt)
         ) {
           const { cleared: _, resetsAt: __, ...kept } = wait;
+          if (wait.cleared !== undefined) retrying.delete(thread.id);
+          if (wait.cleared !== undefined && tried?.evidence === true) evidenceTried.add(thread.id);
           yield* storeWait(rt, {
             ...kept,
             ...(resetsAt === undefined ? {} : { resetsAt }),
-            ...(wait.cleared === undefined || tried === undefined ? {} : { refused: tried }),
+            ...(wait.cleared === undefined || tried === undefined ? {} : { refused: tried.at }),
             resumeAt: at,
           });
         }
@@ -531,8 +536,10 @@ export const makeLimitResume = ({
             (early || byUser) && wait.resetsAt !== undefined && wait.resetsAt > now
               ? wait.resetsAt
               : undefined;
-          const retry = ahead !== undefined && (byUser || retrying.has(threadId));
-          retrying.delete(threadId);
+          const retry =
+            ahead !== undefined && (byUser || retrying.has(threadId) || askedTries.has(threadId));
+          askedTries.delete(threadId);
+          if (byUser) retrying.delete(threadId);
           const thread = yield* storeWait(
             rt,
             undefined,
@@ -592,7 +599,12 @@ export const makeLimitResume = ({
       }
       yield* FiberMap.remove(limitTimers, rt.threadId);
       const thread = yield* storeWait(rt, undefined);
-      rt.resumedFrom = wait;
+      const now = yield* Clock.currentTimeMillis;
+      const ahead = wait.resetsAt !== undefined && wait.resetsAt > now ? wait.resetsAt : undefined;
+      const { resetsAt: _, ...rest } = wait;
+      rt.resumedFrom = ahead === undefined ? wait : rest;
+      rt.earlyFrom = ahead;
+      retrying.delete(rt.threadId);
       rt.admitted = true;
       if (rt.session !== undefined) yield* reopenWhenIdle(rt);
       yield* notifyObservers(rt.threadId, "onLimitWait", (observer) =>
@@ -665,24 +677,27 @@ export const makeLimitResume = ({
       );
     });
 
-  const { startRelease, credentialsChanged, turnWentThrough, watchReadings } = makeLimitRelease({
-    store,
-    runtimes,
-    getRuntime,
-    notifyObservers,
-    limitReadings,
-    accountChanged,
-    earlyReleases,
-    admissions,
-    retrying,
-    releasing,
-    releaseLock,
-    hitAt,
-    releasable,
-    storeWait,
-    armResume,
-    reopenNow,
-  });
+  const { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings } =
+    makeLimitRelease({
+      store,
+      runtimes,
+      getRuntime,
+      notifyObservers,
+      limitReadings,
+      accountChanged,
+      earlyReleases,
+      admissions,
+      retrying,
+      evidenceTried,
+      askedTries,
+      releasing,
+      releaseLock,
+      hitAt,
+      releasable,
+      storeWait,
+      armResume,
+      reopenNow,
+    });
 
   return {
     hitAt,
@@ -693,6 +708,7 @@ export const makeLimitResume = ({
     waitWithAccount,
     startRelease,
     credentialsChanged,
+    tryLimitWait,
     turnWentThrough,
     watchReadings,
     scheduleAccount,

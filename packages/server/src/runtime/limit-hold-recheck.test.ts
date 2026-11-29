@@ -17,6 +17,7 @@ import {
   NOW,
   RESET,
   CLAUDE_LIMIT,
+  BARE_429,
   settle,
   sessionOf,
   sentTo,
@@ -153,5 +154,87 @@ describe("a hold that may no longer apply", () => {
         expect(yield* sentTo(here.id)).toEqual(["one"]);
       }).pipe(Effect.provide(loginLayer(() => undefined, Effect.succeed(undefined), machine)));
     },
+  );
+
+  it.effect(
+    "backs off a bare 429 met by a try before the reset, rather than holding for days",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const runtimes = yield* ThreadRuntimes;
+        const { thread } = yield* running();
+        yield* fail(thread.id, CLAUDE_LIMIT);
+        yield* runtimes.resumeLimitWait(thread.id);
+        yield* waitSent(thread.id, 2);
+        yield* fail(thread.id, {
+          type: "turnEnd",
+          reason: "error",
+          error: "API Error: 429",
+          failure: BARE_429,
+        });
+        expect(yield* waitOf(thread.id)).toMatchObject({ kind: "backoff", attempt: 1 });
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("keeps the try on evidence for a hold whose Resume was refused before", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const runtimes = yield* ThreadRuntimes;
+      const { thread: held } = yield* running();
+      yield* fail(held.id, CLAUDE_LIMIT);
+      yield* runtimes.resumeLimitWait(held.id);
+      yield* waitSent(held.id, 2);
+      yield* fail(held.id, CLAUDE_LIMIT);
+      expect(yield* waitOf(held.id)).toMatchObject({ refused: expect.any(Number) });
+      // The login is swapped after that refusal: a turn on an unread login now still tries it.
+      yield* TestClock.adjust("1 minute");
+      const { thread: other } = yield* running();
+      yield* complete(other.id);
+      yield* settle;
+      expect(yield* waitOf(held.id)).toMatchObject({ cleared: expect.any(Number) });
+      yield* TestClock.adjust(EARLY_FIRST_BATCH);
+      yield* waitSent(held.id, 3);
+    }).pipe(Effect.provide(loginLayer(() => undefined))),
+  );
+
+  it.effect(
+    "holds a message typed into a held thread to the reset when refused, without backing off",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const runtimes = yield* ThreadRuntimes;
+        const { thread } = yield* running();
+        yield* fail(thread.id, CLAUDE_LIMIT);
+        yield* runtimes.send(thread.id, { text: "go on" });
+        yield* waitSent(thread.id, 2);
+        yield* fail(thread.id, CLAUDE_LIMIT);
+        expect(yield* waitOf(thread.id)).toMatchObject({
+          kind: "limit",
+          resetsAt: RESET,
+          refused: expect.any(Number),
+        });
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("staggers an orchestrator's resumes of many held workers as a reset's resume", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const runtimes = yield* ThreadRuntimes;
+      const workers: Array<ThreadId> = [];
+      for (let i = 0; i < 4; i++) workers.push((yield* running()).thread.id);
+      for (const id of workers) yield* fail(id, CLAUDE_LIMIT);
+      const now = yield* Clock.currentTimeMillis;
+      const at: Array<number | undefined> = [];
+      for (const id of workers) at.push(yield* runtimes.tryLimitWait(id));
+      // Three at once, the fourth a batch later; asking again doesn't move one already going.
+      expect(at).toEqual([now, now, now, now + LIMIT_RESUME_BATCH_GAP_MS]);
+      expect(yield* runtimes.tryLimitWait(workers[3]!)).toBe(now + LIMIT_RESUME_BATCH_GAP_MS);
+      yield* settle;
+      for (const id of workers.slice(0, 3)) yield* waitSent(id, 2);
+      expect(yield* sentTo(workers[3]!)).toEqual(["one"]);
+      yield* TestClock.adjust(LIMIT_RESUME_BATCH_GAP_MS);
+      yield* waitSent(workers[3]!, 2);
+      expect(yield* sentTo(workers[3]!)).toEqual(["one", LIMIT_RETRY_TEXT]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });

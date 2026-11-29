@@ -361,10 +361,12 @@ describe("loginEvidence", () => {
     expect(loginEvidence(on("m1", "login-a"), on("m2", "login-a"))).toBe("same");
     expect(loginEvidence(on("m1", "login-a"), on("m1", "login-b"))).toBeUndefined();
   });
-  it("may speak for a login neither side could read, on the same agent's own login", () => {
+  it("may speak for a wait on a login Gram couldn't read, on the same agent's own login", () => {
     expect(loginEvidence(on("m1", "unknown"), on("m2", "login-a"))).toBe("maybe");
     expect(loginEvidence(on("local", "thread:t1"), on("local", "thread:t2"))).toBe("maybe");
     expect(loginEvidence("claude/", on("local", "login-a"))).toBe("maybe");
+    // A wait on a login Gram read is never tried on an unread one's turn.
+    expect(loginEvidence(on("m1", "login-a"), on("m2", "unknown"))).toBeUndefined();
   });
   it("never crosses agents or gateway profiles", () => {
     expect(loginEvidence(on("m1", "unknown", "codex"), on("m1", "unknown"))).toBeUndefined();

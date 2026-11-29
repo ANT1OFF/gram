@@ -36,6 +36,7 @@ import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { selectableModels } from "../runtime/model-efforts.ts";
 import { limitQueuedNote } from "../runtime/limit-wait.ts";
+import { resumeHeld } from "./resume-held.ts";
 import { ThreadRuntimes, type JoinQueued, type JoinResult } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
 import { inputAliases } from "./input.ts";
@@ -726,15 +727,9 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
               : yield* summaryOf(tool, threadId);
           const target = summary?.thread.id ?? caller;
           const own = target === caller;
-          const wait = summary?.thread.limitWait;
-          if (!own && wait !== undefined && wait.cancelled !== true) {
-            yield* runtimes.resumeLimitWait(target);
-            return {
-              threadId: target,
-              outcome: "resumed" as const,
-              note: "It was held at a usage limit: it tries its turn once now, in a fresh session. If the agent refuses it again, it holds until the reset the refusal names, and list_workers says the try was refused.",
-            };
-          }
+          const held =
+            own || summary === undefined ? undefined : yield* resumeHeld(runtimes, summary.thread);
+          if (held !== undefined) return held;
           const asker = yield* store.getThread(caller).pipe(Effect.option);
           const outcome = yield* runtimes.restartSession(
             target,

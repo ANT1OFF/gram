@@ -871,7 +871,8 @@ export const makeAgentEvents = ({
             rt.earlyFrom = undefined;
             yield* turnWentThrough(rt);
           }
-          if (wait !== undefined) yield* enterWait(rt, wait, true);
+          if (wait === undefined) rt.earlyFrom = undefined;
+          else yield* enterWait(rt, wait, true);
           yield* finishTurn(rt, event.reason, "adapter", wait !== undefined);
           if (wait !== undefined) {
             yield* setStatus(rt, "idle");

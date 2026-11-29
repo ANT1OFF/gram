@@ -320,18 +320,18 @@ const accountParts = (
 
 /**
  * What a turn that went through on account `other` says of a wait on account `held`, another key:
- * `same`, the one login seen from another machine (its opaque login matches); `maybe`, a login
- * neither side could read (a setup token, a CLI that names none) on the same agent and the CLI's
- * own login, which may be the one the wait is on, or the one it would run on now; otherwise
- * nothing. A gateway profile's limits are its own; two logins Gram read and found different never
- * speak for each other. It ends a wait only to try it once: a wait it can't speak for holds again.
+ * `same`, the one login seen from another machine (its opaque login matches); `maybe`, a wait on a
+ * login Gram couldn't read (a setup token, a CLI that names none), on the same agent and the CLI's
+ * own login, which the turn's may be; otherwise nothing. A gateway profile's limits are its own; a
+ * login Gram read is spoken for only by that login, never by another or an unread one. It ends a
+ * wait only to try it once: a wait it can't speak for holds again.
  */
 export const loginEvidence = (held: string, other: string): "same" | "maybe" | undefined => {
   if (held === other) return "same";
   const a = accountParts(held);
   const b = accountParts(other);
   if (a.base !== b.base || !a.base.endsWith("/")) return undefined;
-  if (known(a.login) && known(b.login)) return a.login === b.login ? "same" : undefined;
+  if (known(a.login)) return known(b.login) && a.login === b.login ? "same" : undefined;
   return a.login === "gateway" || b.login === "gateway" ? undefined : "maybe";
 };
 

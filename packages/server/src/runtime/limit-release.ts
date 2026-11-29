@@ -12,7 +12,10 @@ import {
   windowsOf,
   LIMIT_RESUME_DELAY_MS,
   resumePlan,
+  releaseBatchAt,
+  LIMIT_RESUME_BATCH_GAP_MS,
   type EarlyReleases,
+  type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
 import {
@@ -45,6 +48,8 @@ export interface LimitReleaseDeps {
   readonly earlyReleases: Map<string, EarlyReleases>;
   readonly admissions: Map<string, number>;
   readonly retrying: Set<ThreadId>;
+  readonly evidenceTried: Set<ThreadId>;
+  readonly askedTries: Set<ThreadId>;
   readonly releasing: FiberMap.FiberMap<string>;
   readonly releaseLock: Semaphore.Semaphore;
   readonly hitAt: (account: string) => number;
@@ -74,6 +79,8 @@ export const makeLimitRelease = ({
   earlyReleases,
   admissions,
   retrying,
+  evidenceTried,
+  askedTries,
   releasing,
   releaseLock,
   hitAt,
@@ -138,16 +145,16 @@ export const makeLimitRelease = ({
     waiting: ReadonlyArray<Thread>,
     now: number,
     reopen: (thread: Thread) => boolean,
+    plan: ReadonlyMap<ThreadId, number> = resumePlan(
+      waiting.map((thread) => ({
+        threadId: thread.id,
+        wait: thread.limitWait!,
+        orchestrator: thread.role === "orchestrator",
+      })),
+      now - LIMIT_RESUME_DELAY_MS,
+    ),
   ): Effect.Effect<void, never> =>
     Effect.gen(function* () {
-      const plan = resumePlan(
-        waiting.map((thread) => ({
-          threadId: thread.id,
-          wait: thread.limitWait!,
-          orchestrator: thread.role === "orchestrator",
-        })),
-        now - LIMIT_RESUME_DELAY_MS,
-      );
       for (const each of waiting) {
         const at = plan.get(each.id)!;
         const rt = yield* getRuntime(each.id).pipe(Effect.orDie);
@@ -190,7 +197,7 @@ export const makeLimitRelease = ({
             const evidence = loginEvidence(wait.account, account);
             if (evidence === undefined) return false;
             if (startedAt <= Math.max(wait.since, wait.refused ?? -Infinity)) return false;
-            return evidence === "same" || wait.refused === undefined;
+            return evidence === "same" || !evidenceTried.has(thread.id);
           });
           if (waiting.length === 0) return;
           for (const thread of waiting) {
@@ -253,6 +260,26 @@ export const makeLimitRelease = ({
         ),
       );
 
+  let asked: ReleaseWave | undefined;
+  const tryLimitWait = (threadId: ThreadId): Effect.Effect<number | undefined> =>
+    releaseLock.withPermits(1)(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
+        const wait = thread.limitWait;
+        if (wait === undefined || wait.cancelled === true) return undefined;
+        if (wait.cleared !== undefined) return wait.resumeAt;
+        const next = asked === undefined ? undefined : releaseBatchAt(asked.count, asked.start);
+        if (asked === undefined || next === undefined || now >= next + LIMIT_RESUME_BATCH_GAP_MS)
+          asked = { start: now, count: 0 };
+        const at = Math.max(now, releaseBatchAt(asked.count, asked.start));
+        asked = { start: asked.start, count: asked.count + 1 };
+        askedTries.add(threadId);
+        yield* letGo([thread], now, () => true, new Map([[threadId, at]]));
+        return at;
+      }),
+    );
+
   const startRelease = (account: string, byTurn?: string) =>
     FiberMap.run(releasing, account, releaseEarly(account, byTurn), {
       onlyIfMissing: byTurn === undefined,
@@ -268,6 +295,8 @@ export const makeLimitRelease = ({
 
   const turnWentThrough = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
+      retrying.delete(rt.threadId);
+      evidenceTried.delete(rt.threadId);
       const account = rt.quota;
       const turn = rt.turn;
       if (account === undefined || turn === undefined) return;
@@ -294,27 +323,29 @@ export const makeLimitRelease = ({
       if (others) yield* startProbe(account, model, turn.startedAt);
     });
 
-  const watchReadings: Effect.Effect<void, never, Scope.Scope> = Option.isNone(limitReadings)
-    ? Effect.void
-    : limitReadings.value.changes.pipe(
-        Stream.runForEach(() =>
-          Effect.forEach(
-            new Set(
-              [...runtimes.values()].flatMap((each) =>
-                each.limitWait?.kind === "limit" &&
-                each.limitWait.cancelled !== true &&
-                each.limitWait.cleared === undefined
-                  ? [each.limitWait.account]
-                  : [],
+  const watchReadings: Effect.Effect<void, never, Scope.Scope> = Effect.suspend(() =>
+    Option.isNone(limitReadings)
+      ? Effect.void
+      : limitReadings.value.changes.pipe(
+          Stream.runForEach(() =>
+            Effect.forEach(
+              new Set(
+                [...runtimes.values()].flatMap((each) =>
+                  each.limitWait?.kind === "limit" &&
+                  each.limitWait.cancelled !== true &&
+                  each.limitWait.cleared === undefined
+                    ? [each.limitWait.account]
+                    : [],
+                ),
               ),
+              (account) => startRelease(account),
+              { discard: true },
             ),
-            (account) => startRelease(account),
-            { discard: true },
           ),
+          Effect.forkScoped,
+          Effect.asVoid,
         ),
-        Effect.forkScoped,
-        Effect.asVoid,
-      );
+  );
 
-  return { startRelease, credentialsChanged, turnWentThrough, watchReadings };
+  return { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings };
 };

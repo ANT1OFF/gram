@@ -1060,8 +1060,7 @@ const pendingText = (request: WorkerPendingRequest): string => {
 
 const utcText = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;
 
-/** A held worker's ledger words: why, since when, when it resumes, and a resume refused. */
-export const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): string =>
+const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): string =>
   [
     `${wait.kind === "limit" ? "usage limit" : "rate limited"}${wait.since === undefined ? "" : ` since ${utcText(wait.since)}`}`,
     wait.cleared === undefined

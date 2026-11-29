@@ -584,6 +584,7 @@ const make = Effect.gen(function* () {
     waitWithAccount,
     startRelease,
     credentialsChanged,
+    tryLimitWait,
     turnWentThrough,
     watchReadings,
     scheduleAccount,
@@ -1590,6 +1591,7 @@ const make = Effect.gen(function* () {
     ...limitMethods,
     cancelLimitWait,
     credentialsChanged,
+    tryLimitWait,
     stopInMissingFolder: (threadId) =>
       Effect.suspend(() => {
         const rt = runtimes.get(threadId);

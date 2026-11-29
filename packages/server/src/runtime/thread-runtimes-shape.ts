@@ -309,6 +309,12 @@ export interface ThreadRuntimesShape {
    * staggered; one refused again holds to the reset the refusal names.
    */
   credentialsChanged(host: HostId, agent: AgentKind): Effect.Effect<void>;
+  /**
+   * An orchestrator's resume of a thread held at a limit: it tries its turn once in a fresh
+   * session, in batches as a reset's resume goes (the first at once), and holds again if refused.
+   * When it goes, or undefined when nothing holds it (or the user cancelled the wait).
+   */
+  tryLimitWait(threadId: ThreadId): Effect.Effect<number | undefined, ThreadNotFound>;
   /** Stops a thread's limit wait: no resume comes, and it stands failed until the user sends. */
   cancelLimitWait(threadId: ThreadId): Effect.Effect<void, ThreadNotFound>;
   /** Adds a hold every timed resume asks first, for as long as the scope lasts. */
