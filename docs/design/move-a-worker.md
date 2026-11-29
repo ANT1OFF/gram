@@ -1,0 +1,113 @@
+# Moving a worker to another machine
+
+[Up: other machines](../MACHINES.md#move-a-worker-to-another-machine) ·
+[Several workers on one machine](../EMBEDDING.md#several-workers-on-one-machine)
+
+Status: the first slice is built (a move between two other machines, for a worker that isn't in a
+turn). The rest is in [the order below](#build-order).
+
+A move takes one thread that runs on machine A and continues it on machine B: the same thread, the
+same conversation, the same branch and pull request, with what it hadn't committed. It is not
+[moving a thread to another Gram](move-a-thread.md), which bundles a thread for another server and
+leaves the agent's session behind.
+
+## What moves, and what doesn't
+
+The thread never moves. Its record, the transcript, the queue, its plan, pull requests, merge
+intents, monitors, wakes and questions are in this Gram's database, keyed by thread. Where its
+folders are is one field of that record (`Thread.checkout`), and writing it is the switch.
+
+| Piece                                                             | On a move                                                                                                                        |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Commits, pushed or not                                            | Moved: unpushed commits are ancestors of the kept commit.                                                                        |
+| Uncommitted and untracked files                                   | Moved on the folder's hidden ref (`host.stop.keep`). Staged changes come back unstaged.                                          |
+| Folders in other repositories (`extraCheckouts`)                  | Moved, all of them or none.                                                                                                      |
+| The agent's own conversation                                      | Moved for Claude Code and Codex (`host.sessionCarry.*`). Otherwise a new session is given the recent turns, and the thread says. |
+| Files git ignores (installs, build output, `.env`)                | Not moved. They were never kept, build output is no use on another architecture, and a secret in one stays where it is.          |
+| Stashes, other branches, tags, git hooks and config               | Not moved: they are the clone's, shared by every thread there.                                                                   |
+| Sign-ins, tokens and keys                                         | Never read and never moved. A session runs on the credentials of the machine it is on.                                           |
+| Terminals, background tasks, previews                             | Don't move: processes can't. They end where they ran.                                                                            |
+| "Always allow" answers, a held size, access a machine was granted | Not moved: asked again.                                                                                                          |
+| Folders the user granted (`request_directory`)                    | A path on the old machine. The move is refused until they are taken away.                                                        |
+| Checkpoints for undoing a turn                                    | Not moved: turns before the move can't be undone after it.                                                                       |
+
+## The agent's conversation
+
+Claude Code keeps a session as `<config>/projects/<folder path with - for every other character>/<session id>.jsonl`,
+with a folder of the same name for subagents and large tool results. Codex keeps one as
+`<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`. Each resumes a session by its
+id from that file, and neither file is on the machine a thread moves to.
+
+A host that names `session-carry` reads and places those files:
+
+- `host.sessionCarry.list` and `.read` give one session's files, each with its size and digest.
+- `host.sessionCarry.write` stages a file on the other host, and `.place` puts the staged files
+  where the CLI looks for the thread's new folder, once every one has the size and digest named.
+  All of them or none; a different session of that id already there is never replaced.
+- `host.sessionCarry.drop` removes a session's files, where a thread left or a move was abandoned.
+
+Both ends hold every name to `isCarriedFileOf`: a session's own transcript and what is under its
+own folder, or its own rollout. No name reaches another session, a settings file or a sign-in,
+links are not followed out of the sessions folder, and the roots are the host's own, never a
+caller's. The bytes are relayed by this Gram, which keeps no copy. They are never parsed: both
+formats are their CLI's own. A session over 64 MB isn't carried.
+
+What a carried conversation still loses: the model's earlier reasoning, when the new machine runs
+on another account (the provider drops it without an error); the prompt cache, once; and paths in
+its history, which name the old machine when the folder's path changed.
+
+## The sequence
+
+`host/worker-move.ts`, around `ThreadRuntimes.relocate`:
+
+1. **Check.** Refused with the reason, nothing changed: a thread in a turn, on this computer, in a
+   folder Gram didn't make from a clone, working in another worktree than its own, or given
+   folders that are only on its machine; a machine too old to take another's work.
+2. **Claim.** No send, turn or session of the thread starts until the move lets go. Its place on
+   the new machine is taken, by the same decision as a spawn's.
+3. **Quiesce.** Its session is put to rest.
+4. **Snapshot.** The machine it leaves keeps every folder on its hidden ref and pushes it, and
+   gives the session's files.
+5. **Build and verify.** The other machine makes each folder from that ref, held to the commit
+   kept, and places the session's files, each held to its digest.
+6. **Switch.** One write, under the thread's lock, only if nothing started and the thread is still
+   where the move found it: its folders, its place and where it came from (`Thread.relocated`).
+7. **Resume.** A session opens on the new machine. The agent's next input starts with Gram's note
+   of the move, and the transcript marks it.
+8. **Release.** Only then are the folders and the conversation's files removed from the machine
+   it left.
+
+Until the switch the machine it leaves is untouched but for a hidden ref, and everything made on
+the other is removed again, so a move abandoned at any step leaves the worker working where it
+was. A thread has one checkout and a session opens only where it points, so nothing of it runs in
+two places.
+
+**A machine that is gone** (`source: "gone"`, `move_worker`'s `lost`): nothing is asked of it. Each
+folder comes back as its last keep left it at the remote, a turn it was in ends, and the agent
+starts a new session given the recent turns, told when its work was last saved. The same key asked
+again does nothing twice, and the move returns once the switch is written: carrying a cut turn on
+is the caller's own step.
+
+## Who may move a worker
+
+- An orchestrator, its own workers (`move_worker`). A worker has no such tool.
+- Its place on the new machine is decided as a spawn's is (`worker-placement.ts`), so a move
+  never puts a worker where a spawn of it would have been refused.
+- A worker placed on an exclusive machine moves only to another exclusive machine of its own.
+- Between two machines a provider started, an orchestrator's move needs no card. One that leaves
+  or reaches a machine a person joined asks the user, with where it goes and that the workers on a
+  machine can read each other's files.
+- A provider that keeps something per machine for a worker, such as the right to push its
+  branches, says `sharing.moves` and is told where the worker came from as its seat is taken
+  ([what the provider keeps](../EMBEDDING.md#several-workers-on-one-machine)).
+
+## Build order
+
+1. A move between two other machines for a worker that isn't in a turn, with its conversation,
+   and from a machine that is gone. Built.
+2. This computer as the machine it leaves or moves to.
+3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
+   back the real conversation.
+4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries
+   on where the thread lands.
+5. "Move to…" on a thread, the plan the user reads first, and the board's state, mock first.

@@ -1489,7 +1489,7 @@ const make = Effect.gen(function* () {
               .updateThread(
                 threadId,
                 ({ currentCheckout: _current, awaitingMachine: _awaited, ...t }) => ({
-                  ...t,
+                  ...(plan.rewrite?.({ ...t, checkout }) ?? t),
                   checkout,
                 }),
               )

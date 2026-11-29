@@ -7,8 +7,9 @@ import { useNow } from "@/lib/use-now";
 /**
  * The marker's line: `Session restarted · config reloaded · 14:32`, or `· MCP config changed ·` for
  * a restart Gram made on its own, or `cachyos restarted · continued the turn · 14:32` where a
- * joined machine restarted under the session, with the date before the time when it wasn't today
- * (`formatStamp`). `intl` pins the zone, for tests.
+ * joined machine restarted under the session, or `Moved from cachyos to worker-1 · the same
+ * conversation · 14:32` where the thread was moved to another machine, with the date before the
+ * time when it wasn't today (`formatStamp`). `intl` pins the zone, for tests.
  */
 export const sessionRestartLabel = (
   restart: SessionRestartData,
@@ -16,6 +17,14 @@ export const sessionRestartLabel = (
   intl: { readonly timeZone?: string } = {},
 ): string => {
   const at = formatStamp(restart.at, now, intl);
+  const relocated = restart.relocated;
+  if (relocated !== undefined) {
+    const what =
+      relocated.session === "carried"
+        ? "the same conversation"
+        : "a new session, given its recent turns";
+    return `Moved from ${relocated.from} to ${relocated.to} · ${what} · ${at}`;
+  }
   const machine = restart.machineRestart;
   if (machine !== undefined) {
     const what = machine.continued === "turn" ? "continued the turn" : "resumed the session";
@@ -27,13 +36,17 @@ export const sessionRestartLabel = (
 };
 
 const restartTitle = (restart: SessionRestartData): string =>
-  restart.machineRestart?.moved === true
-    ? `${restart.machineRestart.machine} was replaced while this agent ran there. It came back with the same disk, so Gram resumed the same conversation on it and carried on.`
-    : restart.machineRestart !== undefined
-      ? `${restart.machineRestart.machine} restarted while this agent ran there, so Gram resumed the same conversation on it and carried on.`
-      : restart.reason === "mcpConfig"
-        ? "An MCP server or connector this agent uses changed, so its session was restarted on the same conversation once it was idle, to load it."
-        : "The agent's session was restarted on the same conversation, and read its settings, MCP servers, connectors, instructions and skills again.";
+  restart.relocated !== undefined
+    ? restart.relocated.session === "carried"
+      ? `This thread was moved from ${restart.relocated.from} to ${restart.relocated.to} with its work, and its agent resumed the same conversation there.`
+      : `This thread was moved from ${restart.relocated.from} to ${restart.relocated.to} with its work. Its agent's own conversation didn't come with it, so a new session was given the recent turns.`
+    : restart.machineRestart?.moved === true
+      ? `${restart.machineRestart.machine} was replaced while this agent ran there. It came back with the same disk, so Gram resumed the same conversation on it and carried on.`
+      : restart.machineRestart !== undefined
+        ? `${restart.machineRestart.machine} restarted while this agent ran there, so Gram resumed the same conversation on it and carried on.`
+        : restart.reason === "mcpConfig"
+          ? "An MCP server or connector this agent uses changed, so its session was restarted on the same conversation once it was idle, to load it."
+          : "The agent's session was restarted on the same conversation, and read its settings, MCP servers, connectors, instructions and skills again.";
 
 /** Where the agent session was restarted to reload its config, as a quiet divider like a compaction's. */
 export function SessionRestartMarker({ restart }: { restart: SessionRestartData }) {

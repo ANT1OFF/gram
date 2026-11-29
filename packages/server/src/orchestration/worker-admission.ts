@@ -8,7 +8,7 @@ import {
   type WorkerPlacement,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { newSeat } from "../embedding/worker-seats.ts";
+import { newSeat, type WorkerMoved } from "../embedding/worker-seats.ts";
 import { releaseFence, seatRefusedWords, type SeatHolds } from "./worker-packing.ts";
 import { charterOf, workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
 import { occupantKey, type WorkerPlacementService } from "./worker-placement.ts";
@@ -49,6 +49,13 @@ const UNDECIDED =
  * decided then, as a return from the archive is, whatever led its session to open (a message to
  * an archived worker, a close undone, a thread started on the machine by hand).
  */
+/** A moved worker's place on the machine it goes to (`WorkerAdmissionHook.moving`). */
+export interface MovingPlace {
+  readonly placement: WorkerPlacement | undefined;
+  readonly handOver?: (branches: WorkerMoved["branches"]) => Effect.Effect<void, AppToolError>;
+  readonly giveUp: Effect.Effect<void>;
+}
+
 export const makeWorkerAdmission = ({
   deps,
   placement,
@@ -77,9 +84,9 @@ export const makeWorkerAdmission = ({
     caller: ThreadId,
     hostId: string | undefined,
     given: WorkerPlacement | undefined,
+    tool: "spawn_worker" | "move_worker" = "spawn_worker",
   ): Effect.Effect<WorkerPlacement | undefined, AppToolError> =>
     Effect.gen(function* () {
-      const tool = "spawn_worker";
       const machine = workersMachine(hostId);
       if (machine === undefined) return given;
       const fail = (message: string) => new AppToolError({ tool, message });
@@ -121,7 +128,7 @@ export const makeWorkerAdmission = ({
           return yield* fail(
             answered.kind === "refused"
               ? seatRefusedWords(machine.name, answered.code, answered.message)
-              : `Whether ${machine.name} has room for this worker couldn't be confirmed (${answered.message}), so it wasn't placed there. Spawn again in a moment.`,
+              : `Whether ${machine.name} has room for this worker couldn't be confirmed (${answered.message}), so it wasn't placed there. ${tool === "move_worker" ? "Move it" : "Spawn"} again in a moment.`,
           );
         }
         if (answered.kind === "seats") tookSeat(seat);
@@ -218,6 +225,67 @@ export const makeWorkerAdmission = ({
         : yield* reviving(thread);
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(UNDECIDED)));
 
-  return { confirm, adopting, reviving, opening };
+  const moving = (
+    caller: ThreadId,
+    thread: Thread,
+    hostId: string | undefined,
+    given: WorkerPlacement | undefined,
+  ): Effect.Effect<MovingPlace, AppToolError> =>
+    Effect.gen(function* () {
+      const tool = "move_worker";
+      const machine = workersMachine(hostId);
+      if (machine === undefined) return { placement: given, giveUp: Effect.void };
+      const placed = yield* confirm(caller, hostId, given, tool);
+      const seat = placed?.seat;
+      if (placed === undefined || seat === undefined)
+        return { placement: placed, giveUp: Effect.void };
+      const source = yield* workerMachineSourceFor(deps, caller, tool);
+      const seats = source === undefined || "refused" in source ? undefined : source;
+      const offer = seats === undefined ? undefined : yield* seats.sharing;
+      const was = thread.spawnedBy?.placement;
+      const left =
+        was === undefined
+          ? undefined
+          : joined().find((each) => each.name === was.machine && each.onDemand === "worker");
+      const tells =
+        seats !== undefined && offer?.moves === true && left !== undefined && seats.theirs(left);
+      let handed: WorkerMoved | undefined;
+      const handOver = (branches: WorkerMoved["branches"]) =>
+        Effect.gen(function* () {
+          if (!tells || seats === undefined || was === undefined) return;
+          const movedFrom: WorkerMoved = { name: was.machine, seat: was.seat, branches };
+          const answered = yield* seats.seats({
+            name: machine.name,
+            orchestrator: caller,
+            attach: { worker: seat, environment: placed.picks?.["environment"], movedFrom },
+          });
+          if (answered.kind !== "seats")
+            return yield* new AppToolError({
+              tool,
+              message:
+                answered.kind === "refused"
+                  ? `${machine.name}'s provider didn't take the move: ${answered.message}`
+                  : `Whether ${machine.name}'s provider took the move couldn't be confirmed${answered.kind === "unknown" ? ` (${answered.message})` : ""}, so the worker wasn't moved. Move it again in a moment.`,
+            });
+          handed = movedFrom;
+        });
+      const giveUp = Effect.gen(function* () {
+        seatHolds.release(machine.name, seat);
+        if (seats === undefined || offer === undefined) return;
+        if (handed !== undefined && was !== undefined)
+          yield* seats.seats({
+            name: was.machine,
+            orchestrator: caller,
+            attach: {
+              worker: was.seat ?? newSeat(),
+              movedFrom: { name: machine.name, seat, branches: handed.branches },
+            },
+          });
+        else yield* seats.seats({ name: machine.name, detach: [seat] });
+      }).pipe(Effect.ignore);
+      return { placement: placed, handOver, giveUp };
+    });
+
+  return { confirm, adopting, reviving, opening, moving };
 };
 export type WorkerAdmission = ReturnType<typeof makeWorkerAdmission>;

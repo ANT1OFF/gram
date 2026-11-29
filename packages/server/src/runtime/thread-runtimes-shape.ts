@@ -624,6 +624,12 @@ export interface ThreadRuntimesShape {
        * ends as interrupted when its session stops.
        */
       readonly endWork?: boolean;
+      /**
+       * What else of the thread's record follows the placement, written in the same write as the
+       * checkout: its other folders, its place on the machine, what the move left behind. Read
+       * once `prepare` has run. The checkout is always the one `prepare` made.
+       */
+      readonly rewrite?: (thread: Thread) => Thread;
     },
   ): Effect.Effect<Thread, ThreadNotFound | InvalidState | E>;
   /**

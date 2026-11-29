@@ -51,6 +51,11 @@ export interface KeptRecord {
   readonly branch?: string;
   /** Epoch ms this Gram heard it was kept. */
   readonly at?: number;
+  /**
+   * The ref it was kept under, as the machine named it: what another machine reads when the
+   * thread moves to it and this one is gone. Absent when `caughtUp`, and from before it was kept.
+   */
+  readonly ref?: string;
   /** What the save holds against the branch's base, when the machine said. */
   readonly saved?: SavedDiff;
 }
@@ -80,6 +85,7 @@ const KeptRecordStored = Schema.Struct({
   remote: Schema.optionalKey(Schema.String),
   branch: Schema.optionalKey(Schema.String),
   at: Schema.optionalKey(Schema.Number),
+  ref: Schema.optionalKey(Schema.String),
 });
 
 /** One machine's marks as kept across a restart of this Gram. */

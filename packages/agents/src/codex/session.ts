@@ -21,7 +21,6 @@ import {
   type UserInput,
 } from "@gram/contracts";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -76,7 +75,8 @@ import type { ThreadTurnsListResponse } from "./protocol/v2/ThreadTurnsListRespo
 import type { Turn } from "./protocol/v2/Turn.ts";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.ts";
 import { GATE_ACCEPT, gateVerdict, responseFor, toPendingRequest } from "./requests.ts";
-import { isServerRequest, type CodexRpc, type CodexRpcError } from "./rpc.ts";
+import { threadNotOpened, unavailable, unavailableNaming } from "./open-failure.ts";
+import { isServerRequest, type CodexRpc } from "./rpc.ts";
 import { makeCodexHelper } from "./helper.ts";
 import {
   confinedConfig,
@@ -127,28 +127,6 @@ export interface CodexHostConfig {
   readonly interruptTimeoutMs?: number;
   readonly newId?: () => string;
 }
-
-const unavailable = (what: string) => (error: CodexRpcError) =>
-  new AgentUnavailable({
-    agent: "codex",
-    reason: "startup-failed",
-    message: `${what}: ${error.message}`,
-  });
-
-const unavailableNaming =
-  (what: string, paths: ReadonlyArray<string>) =>
-  (error: CodexRpcError): AgentUnavailable => {
-    const failed = unavailable(what)(error);
-    if (!error.message.includes("No such file or directory")) return failed;
-    const missing = paths.filter((path) => !existsSync(path));
-    return missing.length === 0
-      ? failed
-      : new AgentUnavailable({
-          agent: failed.agent,
-          ...(failed.reason === undefined ? {} : { reason: failed.reason }),
-          message: `${failed.message}; missing ${missing.join(", ")}`,
-        });
-  };
 
 const VARIANTS: ReadonlySet<string> = new Set(ReasoningVariant.literals);
 
@@ -961,7 +939,7 @@ export const makeCodexHost = (
           Effect.mapError((error) =>
             error instanceof AgentUnavailable
               ? error
-              : unavailableNaming("Codex couldn't open the thread", needs)(error),
+              : threadNotOpened(o.resumeId !== undefined && o.fork !== true, needs)(error),
           ),
         );
       const threadId = started.thread.id;

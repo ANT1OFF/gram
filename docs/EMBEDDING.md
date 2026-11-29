@@ -553,6 +553,16 @@ follows, and this Gram's own cap is all that bounds a machine.
   `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch` or `released`. The
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
   or `501`: it keeps none.
+- A provider that keeps something per machine for a worker (which machine may push its branches,
+  say) adds `"moves": true` to `sharing`. When a worker is [moved](MACHINES.md#move-a-worker-to-another-machine)
+  between two of its machines, the seat it takes on the new one is asked for once more just
+  before the thread is switched, with where it came from: `attach: { worker, environment?,
+  movedFrom: { name, seat?, branches: [{ repository, branch }] } }`. `name` and `seat` are the
+  machine it left and its seat there, which the provider gives up in the same call, and `branches`
+  are the branches this Gram made the worker's folders on, each by its repository as
+  `host/owner/name`: this Gram's own record, never an agent's words. Any answer but `200` leaves
+  the worker where it was. Should the switch then not be written, the same is asked the other way
+  round. A provider that doesn't say `moves` is told nothing of a move.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage?: { cpu, memoryGb } }] }`.

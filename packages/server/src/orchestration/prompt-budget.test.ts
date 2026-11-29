@@ -126,9 +126,14 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * folder, and wait for a file by name): 526 characters for both, their descriptions cut to one
  * sentence each first. Measured before at 56,617, 39,094 and 21,936, and after at 57,143, 39,620
  * and 22,462.
+ * The orchestrator's raised by 1,060 on 2026-11-29, on purpose, for `move_worker` (one of its own
+ * workers moved to another machine with its conversation and its work): 1,056 characters, of
+ * which about 700 are the `sandbox` choices it takes as `spawn_worker` does, its description cut
+ * from 900 characters to 350 first, with what moved and what didn't left to the result. Measured
+ * before at 57,143 and after at 58,199.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 57_530,
+  orchestrator: 58_590,
   worker: 39_730,
   plain: 22_580,
 };

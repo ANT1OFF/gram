@@ -109,6 +109,12 @@ export interface OnDemandChoices {
   readonly sharing?: {
     readonly workers: Readonly<Record<string, number>>;
     readonly size?: string;
+    /**
+     * It takes a worker's move between two of its machines (`WorkerSeatsAsk.attach.movedFrom`):
+     * whatever it keeps per machine for that worker, such as the right to push its branches,
+     * goes with it. Absent: it is told nothing of a move.
+     */
+    readonly moves?: true;
   };
 }
 
@@ -306,7 +312,11 @@ const parseSharing = (value: unknown): OnDemandChoices["sharing"] => {
     workers[size] = most;
   }
   const size = (value as { size?: unknown }).size;
-  return { workers, ...(typeof size === "string" && CHOICE_ID.test(size) ? { size } : {}) };
+  return {
+    workers,
+    ...(typeof size === "string" && CHOICE_ID.test(size) ? { size } : {}),
+    ...((value as { moves?: unknown }).moves === true ? { moves: true as const } : {}),
+  };
 };
 
 /**

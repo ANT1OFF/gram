@@ -30,6 +30,7 @@ import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
 import { HostId, ProfileId, RequestId, TerminalId, ThreadId, WorkspaceId } from "../ids.ts";
+import { hostSessionCarryRpcs } from "./host-session-carry.ts";
 import { SHARED_PART_BYTES, SharedListing, SharedPart } from "../shared-folder.ts";
 import { TerminalEvent, TerminalInfo, TerminalOpened } from "../terminal.ts";
 import { ProfileFile } from "../thread-profile.ts";
@@ -674,6 +675,7 @@ export const HostRpcs = RpcGroup.make(
     error: readErrors,
   }),
   Rpc.make("host.attachments.remove", { payload: { threadId: ThreadId } }),
+  ...hostSessionCarryRpcs(readErrors),
   Rpc.make("host.shared.open", {
     payload: { workspaceId: WorkspaceId },
     success: Schema.Struct({ path: Schema.String }),

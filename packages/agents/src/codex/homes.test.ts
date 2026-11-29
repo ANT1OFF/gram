@@ -426,7 +426,17 @@ describe.skipIf(process.platform === "win32")("Codex homes over real app-servers
 
           // The other home doesn't have it: that's what pinning a thread to its home avoids.
           const wrongHome = yield* Effect.flip(identityOf(host, { ...pinned, codexHome: "user" }));
-          expect(wrongHome).toMatchObject({ _tag: "AgentUnavailable" });
+          // Told apart from every other failure to start: the conversation isn't on this machine
+          // (its thread moved here, say), so the runtime opens a new session given the recent
+          // turns, as it does for Claude Code. A fork of one that isn't there is no such thing.
+          expect(wrongHome).toMatchObject({
+            _tag: "AgentUnavailable",
+            reason: "session-not-found",
+          });
+          const forkOfNone = yield* Effect.flip(
+            identityOf(host, { ...pinned, codexHome: "user", fork: true }),
+          );
+          expect(forkOfNone.reason).not.toBe("session-not-found");
         }),
       ),
     60_000,

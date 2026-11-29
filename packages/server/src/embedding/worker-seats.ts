@@ -69,10 +69,41 @@ export interface WorkerSeatsAsk {
         readonly worker: string;
         /** The environment the worker is meant for, when its spawn named one. */
         readonly environment?: string | undefined;
+        /**
+         * The worker moved here from another of the provider's machines (`WorkerMoved`), for a
+         * provider that says `sharing.moves`. Its seat there is given up in the same call.
+         */
+        readonly movedFrom?: WorkerMoved | undefined;
       }
     | undefined;
   readonly detach?: ReadonlyArray<string> | undefined;
 }
+
+/**
+ * Where a worker that takes a seat came from, and what goes with it: the machine it left, its
+ * seat there, and the branches this Gram gave it, each by the repository it is in (`host/owner/
+ * name`, lower case). The names are this Gram's own record of the worktrees it made for the
+ * worker, never an agent's words.
+ */
+export interface WorkerMoved {
+  readonly name: string;
+  readonly seat?: string | undefined;
+  readonly branches: ReadonlyArray<{ readonly repository: string; readonly branch: string }>;
+}
+
+const MAX_MOVED_BRANCHES = 16;
+const REPOSITORY = /^[a-z0-9.-]{1,253}(?:\/[A-Za-z0-9._-]{1,100}){2}$/;
+const movedIsWellFormed = (moved: WorkerMoved) =>
+  NAME.test(moved.name) &&
+  (moved.seat === undefined || isSeat(moved.seat)) &&
+  moved.branches.length <= MAX_MOVED_BRANCHES &&
+  moved.branches.every(
+    (each) =>
+      REPOSITORY.test(each.repository) &&
+      each.branch.length > 0 &&
+      each.branch.length <= 255 &&
+      !/[\0\n\r ~^:?*[\\]/.test(each.branch),
+  );
 
 /** Why a provider gave a worker no seat. `other`: a refusal this Gram has no word for. */
 export type SeatRefusal = typeof KnownSeatRefusal.Type | "other";
@@ -164,7 +195,8 @@ const seatsAreWellFormed = (ask: WorkerSeatsAsk) =>
   NAME.test(ask.name) &&
   (ask.attach === undefined ||
     (isSeat(ask.attach.worker) &&
-      (ask.attach.environment === undefined || text(ask.attach.environment, 64) !== undefined))) &&
+      (ask.attach.environment === undefined || text(ask.attach.environment, 64) !== undefined) &&
+      (ask.attach.movedFrom === undefined || movedIsWellFormed(ask.attach.movedFrom)))) &&
   (ask.detach ?? []).every(isSeat) &&
   (ask.detach ?? []).length <= MAX_SEATS;
 
@@ -178,6 +210,20 @@ export const seatsBody = (ask: WorkerSeatsAsk): Record<string, unknown> => ({
         attach: {
           worker: ask.attach.worker,
           ...(ask.attach.environment === undefined ? {} : { environment: ask.attach.environment }),
+          ...(ask.attach.movedFrom === undefined
+            ? {}
+            : {
+                movedFrom: {
+                  name: ask.attach.movedFrom.name,
+                  ...(ask.attach.movedFrom.seat === undefined
+                    ? {}
+                    : { seat: ask.attach.movedFrom.seat }),
+                  branches: ask.attach.movedFrom.branches.map(({ repository, branch }) => ({
+                    repository,
+                    branch,
+                  })),
+                },
+              }),
         },
       }),
   ...(ask.detach === undefined || ask.detach.length === 0 ? {} : { detach: [...ask.detach] }),

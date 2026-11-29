@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { makeMoveWorker, type MovePlanner } from "./move-worker-tool.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import {
   countedOnMachine,
@@ -33,17 +34,21 @@ const AT_REST: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error"]);
 
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
-  readonly runtimes: Pick<ThreadRuntimesShape, "status">;
+  readonly runtimes: Pick<ThreadRuntimesShape, "status"> &
+    Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession">>;
+  /** The planner of a spawn's `sandbox`, which places a moved worker too; without it, no `move_worker`. */
+  readonly workerSandbox?: MovePlanner | undefined;
 }
 
 /**
  * The tools an orchestrator and its workers look after hosted machines with: `request_resources`
- * (a worker's machine holds more for a heavy step) and `worker_machines` (which machines, who is
- * on each, how much room).
+ * (a worker's machine holds more for a heavy step), `worker_machines` (which machines, who is
+ * on each, how much room) and `move_worker` (one of its workers, to another machine).
  */
 export const makeWorkerMachineTools = ({
   sandbox,
   runtimes,
+  workerSandbox,
 }: WorkerMachineToolsDeps): Effect.Effect<ReadonlyArray<ReturnType<typeof defineAppTool>>> =>
   Effect.sync(() => {
     const { store, joined } = sandbox;
@@ -185,5 +190,17 @@ export const makeWorkerMachineTools = ({
     const requestResources = makeRequestResources((caller, input) =>
       requestWorkerResize(sandbox, caller, input),
     );
-    return [requestResources, workerMachines];
+    const { relocate, startSession } = runtimes;
+    if (workerSandbox === undefined || relocate === undefined || startSession === undefined)
+      return [requestResources, workerMachines];
+    const moveWorker = makeMoveWorker({
+      orchestration: sandbox.orchestration,
+      store,
+      runtimes: { relocate, startSession },
+      joined,
+      ownerOf: sandbox.workerHosts?.ownerOf ?? (() => undefined),
+      headless: sandbox.workerHosts?.headless !== undefined,
+      planner: workerSandbox,
+    });
+    return [requestResources, workerMachines, moveWorker.tool];
   });

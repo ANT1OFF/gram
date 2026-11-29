@@ -1,0 +1,312 @@
+import {
+  AppToolError,
+  effectiveCheckout,
+  type HostId,
+  hostOf,
+  InvalidState,
+  type Thread,
+  ThreadId,
+  type WorkerPlacement,
+} from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
+import { defineAppTool } from "../app-tools/definition.ts";
+import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
+import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import { repositoryOfIdentity } from "../host/repos.ts";
+import {
+  makeWorkerMove,
+  moveRefusal,
+  type MovePlace,
+  type WorkerMoved,
+} from "../host/worker-move.ts";
+import type { ThreadStore } from "../persistence/thread-store.ts";
+import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { machineNamedIn } from "./service/machine-named.ts";
+import type { OrchestrationShape } from "./service/shape.ts";
+import { orchestratorsMachine, workerMachine } from "./service/spawning.ts";
+import { WorkerSandbox } from "./tool-inputs.ts";
+import type { MovingPlace, WorkerAdmission } from "./worker-admission.ts";
+
+const TOOL = "move_worker";
+const fail = (message: string) => new AppToolError({ tool: TOOL, message });
+const asInvalid = (error: AppToolError) => new InvalidState({ message: error.message });
+
+/** Where an orchestrator's move goes, once its `sandbox` is resolved to a machine. */
+export interface MoveWorkerTarget {
+  readonly threadId: string;
+  /** The machine it moves to, by name or id; left out, the orchestrator's own. */
+  readonly machine?: string | undefined;
+  /** Its place there as `sandbox` resolved it; none for a machine named outright. */
+  readonly placement?: WorkerPlacement | undefined;
+  /** The machine it runs on is lost or can't be asked: its work is as last kept. */
+  readonly lost?: boolean | undefined;
+  /** What makes a repeated call the same move. */
+  readonly key: string;
+}
+
+interface ListedMachine {
+  readonly id: HostId;
+  readonly name: string;
+  readonly confirmed?: boolean | undefined;
+  readonly kind?: string | undefined;
+  readonly owner?: string | undefined;
+  readonly onDemand?: "personal" | "thread" | "worker" | undefined;
+  readonly via?: string | undefined;
+}
+
+/** What the planner of a spawn's `sandbox` gives a move: the machine, and how it is brought up. */
+export interface MovePlanner {
+  (
+    caller: ThreadId,
+    input: {
+      readonly title: string;
+      readonly feature: string;
+      readonly project: string;
+      readonly clientRequestId?: string | undefined;
+      readonly chosen?: Thread["model"] | undefined;
+      readonly machine?: string | undefined;
+    },
+    given: WorkerSandbox | undefined,
+  ): Effect.Effect<
+    | {
+        readonly name: string;
+        readonly givesBack: boolean;
+        readonly prepare: MovePrepare;
+        readonly placement: WorkerPlacement;
+      }
+    | undefined,
+    AppToolError
+  >;
+  readonly byName: (machine: string | undefined) => { readonly prepare: MovePrepare } | undefined;
+  readonly admission: Pick<WorkerAdmission, "moving">;
+}
+type MovePrepare = Effect.Effect<
+  { readonly abandon?: Effect.Effect<void> | undefined },
+  AppToolError,
+  Scope.Scope
+>;
+
+export interface MoveWorkerDeps {
+  readonly orchestration: Pick<OrchestrationShape, "authorityOf" | "isDelegated" | "checkSend">;
+  readonly store: Pick<ThreadStore["Service"], "getThread">;
+  readonly runtimes: Pick<ThreadRuntimesShape, "relocate" | "startSession">;
+  readonly joined: () => ReadonlyArray<ListedMachine>;
+  readonly ownerOf: OwnerOf;
+  readonly headless: boolean;
+  readonly planner: MovePlanner;
+  /** The joined machines' connections; left out, the server's own (`RemoteHosts`). */
+  readonly hosts?: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list"> | undefined;
+}
+
+/** Why a worker placed on an exclusive machine isn't moved anywhere else by an orchestrator. */
+export const EXCLUSIVE_STAYS =
+  'It was placed on an exclusive machine, so that nothing else reads its files and it reads nobody\'s. It moves only to another exclusive machine of its own (sandbox: {"own": true, "exclusive": true}). Any other place for it is the user\'s own to choose.';
+
+/** What the orchestrator reads of a move that went through. */
+export const movedResult = (moved: WorkerMoved) => ({
+  threadId: moved.thread.id,
+  moved: moved.moved,
+  from: moved.from,
+  to: moved.to,
+  session: moved.session,
+  ...(moved.sessionNote === undefined ? {} : { sessionNote: moved.sessionNote }),
+  folders: moved.folders.map((folder) => ({
+    path: folder.to,
+    commit: folder.commit,
+    kept: folder.kept,
+    ...(folder.savedAt === undefined ? {} : { savedAt: new Date(folder.savedAt).toISOString() }),
+  })),
+  omitted: moved.omitted,
+  ...(moved.sourceKept === undefined ? {} : { sourceKept: moved.sourceKept }),
+});
+
+const placeFrom = (place: MovingPlace): MovePlace => ({
+  placement: place.placement,
+  giveUp: place.giveUp,
+  ...(place.handOver === undefined
+    ? {}
+    : {
+        handOver: (branches) =>
+          place.handOver!(
+            branches.flatMap(({ identity, branch }) => {
+              const repository = repositoryOfIdentity(identity);
+              return repository === undefined ? [] : [{ repository, branch }];
+            }),
+          ).pipe(Effect.mapError(asInvalid)),
+      }),
+});
+
+/**
+ * `move_worker` and what decides it: an orchestrator's own worker, to a machine its spawns could
+ * be placed on, by the same placement decision as a spawn (`worker-admission.ts`), moved with its
+ * work by `host/worker-move.ts`.
+ */
+export const makeMoveWorker = (deps: MoveWorkerDeps) => {
+  const { orchestration, store, joined, planner } = deps;
+  const confirmed = () => joined().filter((each) => each.confirmed !== false);
+  const hosted = (hostId: HostId | undefined) =>
+    hostId !== undefined && confirmed().find((each) => each.id === hostId)?.kind === "provisioned";
+  const nameOf = (hostId: HostId | undefined) =>
+    hostId === undefined
+      ? "this computer"
+      : (confirmed().find((each) => each.id === hostId)?.name ?? hostId);
+
+  const destination = (caller: Thread, named: string | undefined) =>
+    Effect.gen(function* () {
+      const own = orchestratorsMachine(caller);
+      const found = named === undefined ? undefined : machineNamedIn(confirmed(), named);
+      if (found?.kind === "refused") return yield* fail(found.message);
+      const record =
+        found === undefined
+          ? undefined
+          : found.kind === "here"
+            ? ("here" as const)
+            : (confirmed().find((each) => each.id === found.id) ?? { id: found.id });
+      const placed = workerMachine(record, {
+        own,
+        ownOwner: own === undefined ? undefined : deps.ownerOf(own),
+        headless: deps.headless,
+      });
+      if ("error" in placed) return yield* fail(placed.error);
+      if (!sameOwner(deps.ownerOf, effectiveCheckout(caller), { hostId: placed.hostId }))
+        return yield* fail(OWNERS_DIFFER);
+      return placed.hostId;
+    });
+
+  const workerOf = (callerId: ThreadId, threadId: string) =>
+    Effect.gen(function* () {
+      const authority = yield* orchestration.authorityOf(callerId);
+      if (authority === undefined)
+        return yield* fail("Only a workspace's orchestrator moves a worker.");
+      const worker = yield* store
+        .getThread(ThreadId.make(threadId))
+        .pipe(Effect.mapError(() => fail(`There is no thread ${threadId}.`)));
+      if (worker.id === callerId || !(yield* orchestration.isDelegated(callerId, worker.id)))
+        return yield* fail(`${threadId} isn't one of your workers, so it isn't yours to move.`);
+      return { caller: authority.thread, worker };
+    });
+
+  const targetOf = (callerId: ThreadId, target: MoveWorkerTarget) =>
+    Effect.gen(function* () {
+      const { caller, worker } = yield* workerOf(callerId, target.threadId);
+      return { caller, worker, to: yield* destination(caller, target.machine) };
+    });
+
+  const needsApproval = (callerId: ThreadId, target: MoveWorkerTarget) =>
+    targetOf(callerId, target).pipe(
+      Effect.map(({ worker, to }) => !(hosted(hostOf(worker.checkout)) && hosted(to))),
+      Effect.catchCause(() => Effect.succeed(true)),
+    );
+
+  const describe = (callerId: ThreadId, target: MoveWorkerTarget) =>
+    targetOf(callerId, target).pipe(
+      Effect.map(
+        ({ worker, to }) =>
+          `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${nameOf(to)}, with its conversation and its uncommitted work. The workers on a machine can read each other's files.`,
+      ),
+      Effect.catchCause(() => Effect.succeed("Move a worker to another machine")),
+    );
+
+  const move = (callerId: ThreadId, target: MoveWorkerTarget) =>
+    Effect.gen(function* () {
+      const { caller, worker, to } = yield* targetOf(callerId, target);
+      yield* orchestration.checkSend(callerId, worker.id);
+      if (
+        worker.spawnedBy?.placement?.packing === "exclusive" &&
+        target.placement?.packing !== "exclusive"
+      )
+        return yield* fail(EXCLUSIVE_STAYS);
+      const hosts = deps.hosts ?? Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+      if (hosts === undefined || to === undefined)
+        return yield* fail(
+          "Moving a worker to this computer isn't built yet: name another machine, or give sandbox.",
+        );
+      const refused = moveRefusal(worker, to);
+      if (refused !== undefined) return yield* fail(refused);
+      const mover = makeWorkerMove({ hosts, store, runtimes: deps.runtimes });
+      return yield* mover
+        .move({
+          threadId: worker.id,
+          to,
+          key: target.key,
+          ...(target.lost === true ? { source: "gone" as const } : {}),
+          place: planner.admission
+            .moving(caller.id, worker, to, target.placement)
+            .pipe(Effect.map(placeFrom), Effect.mapError(asInvalid)),
+        })
+        .pipe(Effect.mapError((error) => fail(error.message)));
+    });
+
+  const plans = new WeakMap<object, MovePrepare>();
+  const tool = defineAppTool({
+    descriptor: {
+      name: TOOL,
+      class: "crossThread",
+      description:
+        "Move one of your own workers to another machine with its conversation, branch, pull request and uncommitted work. `machine` names it, or `sandbox` asks for one as spawn_worker does; it is placed by a spawn's rules. Refused mid-turn. `lost: true` when its machine is gone: its work is then as last saved. The result says what came and what didn't.",
+    },
+    audience: ["orchestrator"],
+    input: Schema.Struct({
+      threadId: Schema.NonEmptyString,
+      machine: Schema.optionalKey(Schema.NonEmptyString),
+      sandbox: Schema.optionalKey(WorkerSandbox),
+      lost: Schema.optionalKey(Schema.Boolean),
+      clientRequestId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100))),
+    }),
+    resolve: (caller, { sandbox, clientRequestId, ...asked }) =>
+      Effect.gen(function* () {
+        if (sandbox !== undefined && asked.machine !== undefined)
+          return yield* fail("Give machine or sandbox, not both.");
+        if (sandbox === undefined && asked.machine === undefined)
+          return yield* fail(
+            "Say where it moves to: machine names a machine, sandbox asks for one.",
+          );
+        const { worker } = yield* workerOf(caller, asked.threadId);
+        const key = `move:${worker.id}:${clientRequestId ?? String(worker.relocated?.at ?? 0)}`;
+        const placed = yield* planner(
+          caller,
+          {
+            title: worker.title,
+            feature: worker.spawnedBy?.feature ?? "",
+            project: worker.projectId,
+            clientRequestId: key,
+            chosen: worker.model,
+            machine: asked.machine,
+          },
+          sandbox,
+        ).pipe(Effect.mapError((error) => fail(error.message)));
+        const resolved: MoveWorkerTarget = {
+          threadId: asked.threadId,
+          key,
+          ...(asked.lost === true ? { lost: true } : {}),
+          ...(placed === undefined
+            ? asked.machine === undefined
+              ? {}
+              : { machine: asked.machine }
+            : { machine: placed.name, placement: placed.placement }),
+        };
+        if (placed !== undefined) plans.set(resolved, placed.prepare);
+        return resolved;
+      }),
+    needsApproval: (caller, _input, resolved) => needsApproval(caller, resolved),
+    describe: (caller, resolved) => describe(caller, resolved),
+    title: () => Effect.succeed("Move this worker to another machine?"),
+    handle: (caller, target) =>
+      Effect.gen(function* () {
+        const prepare = plans.get(target) ?? planner.byName(target.machine)?.prepare;
+        plans.delete(target);
+        const prepared = prepare === undefined ? undefined : yield* prepare;
+        const giveBack = prepared?.abandon ?? Effect.void;
+        return yield* move(caller, target).pipe(
+          Effect.map(movedResult),
+          Effect.tapError(() => giveBack),
+          Effect.onInterrupt(() => giveBack),
+        );
+      }).pipe(Effect.scoped),
+  });
+
+  return { tool, move, needsApproval, describe };
+};

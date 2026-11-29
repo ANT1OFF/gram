@@ -767,6 +767,24 @@
       }
     },
     {
+      "name": "Moving a worker to another machine",
+      "purpose": "An orchestrator's move_worker: one of its workers continues on another machine with its folders, uncommitted work and its agent's own conversation.",
+      "code": [
+        "packages/server/src/host/worker-move.ts",
+        "packages/server/src/host/session-carry.ts",
+        "packages/server/src/orchestration/move-worker-tool.ts",
+        "packages/server/src/runtime/session-arrival.ts",
+        "packages/server/src/runtime/relocated-note.ts",
+        "packages/contracts/src/session-carry.ts"
+      ],
+      "tests": [
+        "packages/server/src/host/worker-move.acceptance.test.ts",
+        "packages/server/src/host/session-carry.test.ts",
+        "packages/server/src/orchestration/worker-moves.test.ts"
+      ],
+      "docs": ["docs/MACHINES.md#move-a-worker-to-another-machine", "docs/design/move-a-worker.md"]
+    },
+    {
       "name": "Hosted servers",
       "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the server's own window), and lending this computer to them.",
       "code": [

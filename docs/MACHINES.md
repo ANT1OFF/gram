@@ -561,6 +561,44 @@ machine is moving, to see whether the host goes too: a host stopped with its who
 can pass on its agent's end, killed by the same signal, before its own connection closes. When the
 host stays, the end is the agent's own and the turn fails as before.
 
+## Move a worker to another machine
+
+An orchestrator can move one of its own workers from one machine to another (`move_worker`): the
+same thread, conversation, branch and pull request, with what it had committed and what it
+hadn't. It says where as `spawn_worker` does, with `machine` or `sandbox`, and the worker is
+placed there by the same rules as a spawn. The [design note](design/move-a-worker.md) has the
+whole sequence and what is built so far.
+
+- **What comes with it.** Its folders, in every repository it works in: unpushed commits, and
+  uncommitted and untracked files, which come back uncommitted. Its agent's own conversation, for
+  Claude Code and Codex, so the session resumes where it was. When the conversation can't be
+  carried (a machine on an older `gram-host`, another agent, more than 64 MB), the move still
+  goes ahead: the agent starts a new session given the recent turns, and the thread says so.
+- **What doesn't.** Files git ignores (installs, build output, `.env`), stashes, anything that was
+  running (terminals, background tasks, previews), "always allow" answers, and anything the old
+  machine had been granted. No sign-in, token or key is read or moved: the session runs on the new
+  machine's own.
+- **When it is refused.** In the middle of a turn (move it once the turn has ended), to or from
+  this computer, for a thread in a folder Gram didn't make from a clone, for one given folders
+  that are only on its machine, and where a spawn there would be refused. A worker placed on an
+  exclusive machine moves only to another exclusive machine of its own. A refused move changes
+  nothing.
+- **When it asks.** A move between two machines a provider started needs no card. One that leaves
+  or reaches a machine you joined shows a card first, naming both machines: the workers on a
+  machine can read each other's files.
+- **If it fails part way.** Until the thread is switched, the machine it runs on is as it was,
+  and what was made on the other is removed again: the worker carries on where it was.
+- **After it.** The transcript marks the move, `Moved from build-box to worker-1 · the same
+  conversation · 14:32`, and the agent's next turn starts with Gram's note of where it runs now,
+  what came and what didn't. The folders and the conversation's files are removed from the
+  machine it left once a session has opened on the new one.
+- **A machine that is gone** (`lost: true`). Nothing is asked of it: the worker's folders come
+  back as [last kept](#stop-a-machine-and-keep-its-disk), at most a few minutes old, and its agent
+  starts a new session given the recent turns.
+
+Both machines need a `gram-host` of this release or newer for the conversation to come with it;
+with an older one only the folders do.
+
 ## Stop a machine and keep its disk
 
 Part of the hosted features (Settings → About → Diagnostics → Hosted features, off by default).

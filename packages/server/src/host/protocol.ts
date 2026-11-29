@@ -80,6 +80,7 @@ import type { HostCheckRequest, HostChecks } from "./checks.ts";
 import type { HostFiles } from "./files.ts";
 import type { HostFolders } from "./folders.ts";
 import type { HostShared } from "../shared/host-shared.ts";
+import type { HostSessionCarry } from "./session-carry.ts";
 import { NOT_A_CLAUDE_TOKEN } from "./host-config.ts";
 import type { HostGit } from "./git.ts";
 import type { HostRepos } from "./repos.ts";
@@ -169,6 +170,8 @@ export interface HostService {
   readonly stop?: HostStop;
   /** Its mirrors of workspaces' shared folders; a test's host may leave them out. */
   readonly shared?: HostShared<InvalidState | HostFailed>;
+  /** Reading and placing an agent's own session for a thread that moves; a test's host may have none. */
+  readonly sessionCarry?: HostSessionCarry;
   /** Its sessions' app-tool calls, carried over its connection (`app-tools-tunnel`). */
   readonly appTools?: HostAppTools;
   /** Its loopback tunnels (`loopback.ts`); a test's host may leave them out. */
@@ -264,6 +267,7 @@ const seenToWire = (seen: ConnectorsSeen) => ({
 const noFolders = new HostFailed({ message: "This host doesn't list its folders." });
 const noAppTools = new HostFailed({ message: "This host carries no app-tool calls." });
 const noShared = new HostFailed({ message: "This host keeps no shared folders." });
+const noCarry = new HostFailed({ message: "This host carries no agent sessions." });
 const noLoopback = new HostFailed({ message: "This host opens no loopback tunnels." });
 const noWorktreeHooks = new HostFailed({ message: "This host runs no worktree hooks." });
 const noThreadPlaces = new HostFailed({
@@ -325,6 +329,15 @@ const handlersFor = (host: HostService) => {
         host.shared === undefined
           ? Effect.fail(noShared)
           : host.shared.remove(workspaceId, path, ifMatch),
+      "host.sessionCarry.list": (ref) => host.sessionCarry?.list(ref) ?? Effect.fail(noCarry),
+      "host.sessionCarry.read": (request) =>
+        host.sessionCarry?.read(request) ?? Effect.fail(noCarry),
+      "host.sessionCarry.write": (request) =>
+        host.sessionCarry?.write(request) ?? Effect.fail(noCarry),
+      "host.sessionCarry.place": (request) =>
+        host.sessionCarry?.place(request) ?? Effect.fail(noCarry),
+      "host.sessionCarry.drop": (request) =>
+        host.sessionCarry?.drop(request) ?? Effect.fail(noCarry),
       "host.threadPlaces.make": ({ threadId, files }) =>
         host.threadPlaces === undefined
           ? Effect.fail(noThreadPlaces)
@@ -807,6 +820,8 @@ export interface HostConnection {
   readonly threadPlaces: HostThreadPlaces | undefined;
   /** Absent for a host from a build that doesn't serve `shared-folders`. */
   readonly shared?: HostShared<InvalidState | HostFailed | HostUnavailable> | undefined;
+  /** Absent for a host from a build that doesn't serve `session-carry`. */
+  readonly sessionCarry?: HostSessionCarry<InvalidState | HostFailed | HostUnavailable> | undefined;
   /** Its sessions' app-tool calls, absent from a host that doesn't name `app-tools-tunnel`. */
   readonly appTools?: HostAppToolsConnection | undefined;
   readonly repos: {
@@ -1209,6 +1224,13 @@ export const connectHost = (
       remove: (workspaceId, path, ifMatch) =>
         sharedCall(client["host.shared.remove"]({ workspaceId, path, ifMatch })),
     };
+    const sessionCarry: HostSessionCarry<InvalidState | HostFailed | HostUnavailable> = {
+      list: (ref) => sharedCall(client["host.sessionCarry.list"](ref)),
+      read: (request) => sharedCall(client["host.sessionCarry.read"](request)),
+      write: (request) => sharedCall(client["host.sessionCarry.write"](request)),
+      place: (request) => sharedCall(client["host.sessionCarry.place"](request)),
+      drop: (request) => sharedCall(client["host.sessionCarry.drop"](request)),
+    };
     const threadPlaces: HostThreadPlaces = {
       make: (threadId, laid) =>
         invalidCall(client["host.threadPlaces.make"]({ threadId, files: laid })),
@@ -1609,6 +1631,7 @@ export const connectHost = (
       attachments: hello.capabilities.includes("attachments") ? attachments : undefined,
       threadPlaces: hostServes(hello, "thread-places") ? threadPlaces : undefined,
       shared: hostServes(hello, "shared-folders") ? shared : undefined,
+      sessionCarry: hostServes(hello, "session-carry") ? sessionCarry : undefined,
       ...(hostServes(hello, "app-tools-tunnel")
         ? {
             appTools: {
