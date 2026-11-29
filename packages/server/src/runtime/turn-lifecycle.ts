@@ -596,6 +596,7 @@ export const makeTurnLifecycle = ({
         producedOutput: turn.producedOutput === true,
         synthesized: origin !== "adapter",
         queueEmpty: rt.queue.length === 0 && rt.deliveries.size === 0,
+        ...(rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id ? { stopAsked: true } : {}),
         endedAt,
         lastTool: rt.lastTool,
         ...(turn.idleCompaction === undefined

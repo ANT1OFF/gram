@@ -347,7 +347,9 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       const deliberateWait =
         end.reason !== "error" && waitingOnAutomation(thread, wakesOf(before, thread.id));
       yield* updateMemo(state.workspace.id, thread.id, (memo) => {
-        const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...rest } = memo;
+        const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...kept } = memo;
+        const rest =
+          end.stopAsked === true || stopAsked ? { ...kept, stoppedTurn: end.turnId } : kept;
         const turnEnds = end.queueEmpty ? memo.turnEnds + 1 : memo.turnEnds;
         if (reportInTurn !== true)
           return end.queueEmpty && !deliberateWait

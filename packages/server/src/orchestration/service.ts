@@ -9,6 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -39,6 +40,8 @@ import { makeAdoption } from "./service/adoption.ts";
 import { makeFeatures } from "./service/features.ts";
 import { makePauses } from "./service/pauses.ts";
 import { makeDigests } from "./service/digests.ts";
+import { makeIdleSweep } from "./service/idle-sweep.ts";
+import { IDLE_OPEN_WORK_SWEEP_MS } from "./idle-open-work.ts";
 import { makeWakeAlarms, preWakeOrOff } from "./service/wake-alarms.ts";
 import { makeWorkers } from "./service/workers.ts";
 import { makeSessionPolicy } from "./service/session-policy.ts";
@@ -264,6 +267,8 @@ export const OrchestrationLive = Layer.effect(
                 : performFresh(signal.workspaceId, state.workspace.orchestratorThreadId),
             ),
           );
+        case "idleSweep":
+          return idleSweep.sweep;
         case "boot":
           return onBoot;
       }
@@ -366,6 +371,7 @@ export const OrchestrationLive = Layer.effect(
       pause: (...args) => pause(...args),
       endRecovery: (workspaceId) => endRecovery(workspaceId),
     });
+    const idleSweep = makeIdleSweep(kit, { survey, wake });
 
     const {
       keepsWakesOf,
@@ -741,6 +747,11 @@ export const OrchestrationLive = Layer.effect(
           ),
         ),
       ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+    yield* Effect.sleep(Duration.millis(IDLE_OPEN_WORK_SWEEP_MS)).pipe(
+      Effect.andThen(signals.offer({ type: "idleSweep" })),
       Effect.forever,
       Effect.forkScoped,
     );

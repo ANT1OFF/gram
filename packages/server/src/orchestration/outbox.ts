@@ -158,6 +158,10 @@ export const WorkerMemo = Schema.Struct({
   scope: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Its background work as last reported; absent when it has none. A restart stops all of it. */
   background: Schema.optionalKey(Schema.Array(BackgroundWork)),
+  /** The last turn the user or its orchestrator asked to stop: a stop, never a cut (`openWork`). */
+  stoppedTurn: Schema.optionalKey(Schema.String),
+  /** Epoch ms its orchestrator was last told it sits idle with open work (`idleWithOpenWork`). */
+  idleToldAt: Schema.optionalKey(Schema.Number),
 });
 export type WorkerMemo = typeof WorkerMemo.Type;
 

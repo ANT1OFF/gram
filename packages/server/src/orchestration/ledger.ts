@@ -21,6 +21,7 @@ import {
   type GitState,
   type HeldBrief,
   isLocalHost,
+  openStep,
   type WorkerQuestion,
   type LimitUse,
   type MergeIntent,
@@ -33,6 +34,7 @@ import {
   type Thread,
   type ThreadId,
   type ThreadStatus,
+  type TurnEndReason,
   type TurnId,
   type UsageSummary,
   type WorkerLedgerEntry,
@@ -89,7 +91,14 @@ export interface WorkerFacts {
    * The turn it started last, as the store wrote it on opening: what `Thread.lastError` is
    * judged against, so nothing that lags behind the runtime decides whether a failure stands.
    */
-  readonly lastTurn?: { readonly id: TurnId; readonly startedAt: number } | undefined;
+  readonly lastTurn?:
+    | {
+        readonly id: TurnId;
+        readonly startedAt: number;
+        readonly endedAt?: number | undefined;
+        readonly reason?: TurnEndReason | undefined;
+      }
+    | undefined;
   readonly pendingRequests: ReadonlyArray<WorkerPendingRequest>;
   readonly completedReason: CompletedReason | undefined;
   /** The publisher's cached state for the worker's checkout. */
@@ -220,6 +229,33 @@ const quietOfWorker = (facts: WorkerFacts, state: WorkerState): WorkerQuiet | un
   )
     return undefined;
   return quiet;
+};
+
+/**
+ * Work left that the worker's state doesn't show (`WorkerLedgerEntry.openWork`): its last turn
+ * was cut short (a restart, a crash) after its last report and nobody asked it to stop, or it is
+ * merged or delivered with steps of its thread plan still open.
+ */
+export const openWorkOf = (
+  facts: Pick<WorkerFacts, "thread" | "status" | "lastTurn" | "lastReport" | "memo" | "plan">,
+  state: WorkerState,
+): WorkerLedgerEntry["openWork"] => {
+  if (state === "archived" || facts.thread.parked) return undefined;
+  const turn = facts.lastTurn;
+  if (
+    turn?.reason === "interrupted" &&
+    turn.endedAt !== undefined &&
+    (facts.status === "idle" || facts.status === "cold" || facts.status === "error") &&
+    facts.memo?.stoppedTurn !== turn.id &&
+    (facts.lastReport?.at ?? -Infinity) < turn.endedAt
+  )
+    return "turnCut";
+  if (
+    (state === "merged" || state === "delivered") &&
+    (facts.plan?.plan?.steps ?? []).some(openStep)
+  )
+    return "planLeft";
+  return undefined;
 };
 
 const planOfWorker = (facts: WorkerFacts): WorkerLedgerEntry["plan"] => {
@@ -531,6 +567,7 @@ const entryOf = (
   const lastError = workerErrorOf(thread);
   const plan = planOfWorker(facts);
   const quiet = quietOfWorker(facts, state);
+  const openWork = openWorkOf(facts, state);
   const stands =
     (report?.state === "blocked" || report?.state === "question") &&
     (memo?.lastInputAt === undefined || report.at >= memo.lastInputAt);
@@ -555,6 +592,7 @@ const entryOf = (
       ? { moving: true as const }
       : {}),
     ...(quiet === undefined ? {} : { quiet }),
+    ...(openWork === undefined ? {} : { openWork }),
     ...(lastError === undefined ? {} : { lastError }),
     ...(thread.limitWait === undefined || thread.limitWait.cancelled === true
       ? {}
@@ -848,6 +886,7 @@ export type CompactWorkerRow = Pick<WorkerLedgerEntry, "threadId" | "title" | "s
       | "runWatches"
       | "plan"
       | "quiet"
+      | "openWork"
       | "compacting"
       | "moving"
       | "waitingOnAutomation"
@@ -877,6 +916,7 @@ export const compactWorkerRow = (worker: WorkerLedgerEntry): CompactWorkerRow =>
     ...(worker.compacting === true ? { compacting: true as const } : {}),
     ...(worker.moving === true ? { moving: true as const } : {}),
     ...(worker.quiet === undefined ? {} : { quiet: worker.quiet }),
+    ...(worker.openWork === undefined ? {} : { openWork: worker.openWork }),
     ...(worker.waitingOnAutomation === true ? { waitingOnAutomation: true as const } : {}),
     ...(worker.limitWait === undefined ? {} : { limitWait: worker.limitWait }),
     project: worker.project,

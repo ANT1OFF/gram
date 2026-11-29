@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { featuresOf, type WorkerFacts } from "./ledger.ts";
+import { featuresOf, isLiveWorker, type WorkerFacts } from "./ledger.ts";
 
 // A worker's state while some of what decides it is still to be looked up.
 
@@ -56,5 +56,42 @@ describe("a merged worker whose PR badge isn't looked up yet", () => {
     expect(row(facts({ completedReason: undefined }, { completedReason: undefined })).state).toBe(
       "inReview",
     );
+  });
+});
+
+describe("a merged worker with work left", () => {
+  const step = (status: "todo" | "done") => ({
+    id: `s-${status}`,
+    text: status,
+    status,
+    source: "agent",
+  });
+  const planned = (...statuses: ReadonlyArray<"todo" | "done">) =>
+    ({
+      plan: { goal: "g", steps: statuses.map(step), basis: "", updatedAt: 1, updatedBy: "agent" },
+      turnPlan: undefined,
+    }) as unknown as WorkerFacts["plan"];
+  const done = { threadId: "w", state: "done", summary: "s", at: 10 } as WorkerFacts["lastReport"];
+
+  it("has open work while its plan has steps left, and is finished once they are done", () => {
+    const left = row(facts({ plan: planned("done", "todo"), lastReport: done }));
+    expect(left.state).toBe("merged");
+    expect(left.openWork).toBe("planLeft");
+    expect(isLiveWorker(left)).toBe(true);
+    const finished = row(facts({ plan: planned("done", "done"), lastReport: done }));
+    expect(finished.openWork).toBeUndefined();
+    expect(isLiveWorker(finished)).toBe(false);
+  });
+
+  it("has open work when its last turn was cut after its report, unless a stop was asked", () => {
+    const cut = { id: "t2", startedAt: 20, endedAt: 30, reason: "interrupted" } as const;
+    expect(row(facts({ lastReport: done, lastTurn: cut })).openWork).toBe("turnCut");
+    const asked = { started: true, stoppedTurn: "t2" } as WorkerFacts["memo"];
+    expect(row(facts({ lastReport: done, lastTurn: cut, memo: asked })).openWork).toBeUndefined();
+    const reportedAfter = { ...done!, at: 40 };
+    expect(row(facts({ lastReport: reportedAfter, lastTurn: cut })).openWork).toBeUndefined();
+    expect(
+      row(facts({ lastReport: done, lastTurn: { ...cut, reason: "completed" } })).openWork,
+    ).toBeUndefined();
   });
 });
