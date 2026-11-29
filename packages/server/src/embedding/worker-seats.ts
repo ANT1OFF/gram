@@ -86,6 +86,15 @@ const KnownSeatRefusal = Schema.Literals([
 const isKnownSeatRefusal = Schema.is(KnownSeatRefusal);
 
 /**
+ * Why a provider says a machine under its cap takes no more workers: too little memory left for
+ * one more heavy step (`headroom`), or no fresh reading of it (`unmeasured`). Either way another
+ * machine may well have room, where a full count says the same of every machine its size.
+ */
+export const MachineFullReason = Schema.Literals(["headroom", "unmeasured"]);
+export type MachineFullReason = typeof MachineFullReason.Type;
+const isMachineFullReason = Schema.is(MachineFullReason);
+
+/**
  * How an ask about a machine's seats came out. `none`: the provider keeps no seats, or knows no
  * such machine, so nothing was taken or given up. `unknown`: no answer, or one that says nothing,
  * so whether a seat was taken isn't known.
@@ -104,6 +113,8 @@ export type WorkerSeats =
       readonly message: string;
       readonly cap?: number;
       readonly workers?: ReadonlyArray<string>;
+      /** Why a machine under its cap is full (`machine_full` only); absent, by its count. */
+      readonly reason?: MachineFullReason;
     }
   | { readonly kind: "none" }
   | { readonly kind: "unknown"; readonly message: string };
@@ -143,12 +154,14 @@ export const parseSeatsAnswer = (status: number, body: unknown): WorkerSeats => 
   if (status === 404 || status === 501) return { kind: "none" };
   if (status === 409) {
     const code = fields["code"];
+    const reason = fields["reason"];
     return {
       kind: "refused",
       code: isKnownSeatRefusal(code) ? code : "other",
       message: text(fields["message"], 300) ?? "The machine takes no more workers.",
       ...(cap === undefined ? {} : { cap }),
       ...(workers === undefined ? {} : { workers }),
+      ...(code === "machine_full" && isMachineFullReason(reason) ? { reason } : {}),
     };
   }
   if (status >= 400 && status < 500)

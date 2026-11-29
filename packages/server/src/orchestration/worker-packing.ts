@@ -194,6 +194,28 @@ export const unaccountedSeats = (
   return row.workers.filter((seat) => !known.has(seat)).length;
 };
 
+/**
+ * How long this Gram keeps a provider's refusal of a seat for headroom (`MachineFullReason`) in
+ * mind, so the next spawns pass the machine over: as long as a provider's memory reading stands.
+ */
+export const NO_ROOM_FOR_MS = 120_000;
+
+/**
+ * Whether a machine under its cap takes nobody more, as its provider says it: its `usage.room` is
+ * false, or it refused a seat for headroom less than `NO_ROOM_FOR_MS` ago (`refusedAt`). Only
+ * while someone has a seat there (`occupied`): a provider never checks a machine's first seat.
+ * For planning alone: the provider decides each seat, so a machine said to have room may still
+ * refuse one, and one said to have none is merely passed over for another or a new one.
+ */
+export const noRoomSaid = (
+  row: Pick<ProvidedWorkerMachine, "usage" | "workers"> | undefined,
+  refusedAt: number | undefined,
+  now: number,
+  occupied: boolean,
+): boolean =>
+  (occupied || (row?.workers.length ?? 0) > 0) &&
+  (row?.usage?.room === false || (refusedAt !== undefined && now - refusedAt < NO_ROOM_FOR_MS));
+
 /** What an orchestrator is told of its other machines with room, as one it named has none. */
 export const roomWords = (
   rooms: ReadonlyArray<{ readonly name: string; readonly free: number }>,
