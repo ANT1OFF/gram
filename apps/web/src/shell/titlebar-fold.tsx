@@ -434,7 +434,7 @@ function ViewSubmenu({ threadId }: { threadId: ThreadId | undefined }) {
       </Menu.Item>
       {!mountedElsewhere && (
         <Menu.Item
-          data-testid="companion-enter"
+          data-testid="menu-companion"
           className={MENU_ITEM}
           onClick={() => useCompanion.getState().setSetupOpen(true)}
         >
