@@ -6,6 +6,7 @@ import * as Schedule from "effect/Schedule";
 import { parseMachineStatus } from "./signed-in-calls.ts";
 import { fenceRefusalOf, runOf } from "./signed-in-fences.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
+import type { MachineTurns } from "./machine-turns.ts";
 import type { ProvidedMachine } from "./worker-machines.ts";
 
 /** How often each running hosted worker machine is asked whether its provider wants it moved. */
@@ -27,8 +28,10 @@ export const MOVE_TRIES = 3;
 /** How many machines are readied and moved at once: a slow keep holds up no other machine. */
 export const MOVES_AT_ONCE = 4;
 
-/** What a forced stop says it kept, as much as moving reads of it. */
+/** What a stop's readying says, as much as moving reads of it. */
 export interface MovePrepared {
+  /** False when, not forced, the machine wasn't idle: nothing was readied. */
+  readonly idle?: boolean;
   readonly kept: ReadonlyArray<{ readonly pushed: boolean; readonly note?: string | undefined }>;
 }
 
@@ -37,10 +40,19 @@ export interface MoveDeps {
   readonly port: Pick<WorkerMachinePortShape, "call">;
   readonly machines: () => ReadonlyArray<ProvidedMachine>;
   /**
-   * Readies the machine to stop, forced (`prepareStop`): each thread's work there is kept, its idle
-   * sessions put to rest, and the turns still running wait for the machine as a move once it goes.
+   * Readies the machine to stop (`prepareStop`): each thread's work there is kept and its idle
+   * sessions put to rest. Forced, the turns still running wait for the machine as a move once it
+   * goes; not forced, a machine that isn't idle is left as it was.
    */
-  readonly prepare: (id: HostId) => Effect.Effect<MovePrepared, unknown>;
+  readonly prepare: (
+    id: HostId,
+    options: { readonly force: boolean },
+  ) => Effect.Effect<MovePrepared, unknown>;
+  /**
+   * The machine's turns now, told to its provider with each `…/status` (`MachineTurns`), so it can
+   * put off a planned move while one runs. Absent: nothing is told.
+   */
+  readonly turns?: (id: HostId) => Effect.Effect<MachineTurns>;
   /** Whether it is readied to stop and still there (`StopMarks.holding`): the move may go. */
   readonly readied: (id: HostId) => boolean;
   /** Takes the stop back (`cancelStop`): the machine takes work again where it is. */
@@ -56,7 +68,8 @@ export type MoveOutcome =
   | "busy"
   | "unanswered"
   | "given-up"
-  | "already-done";
+  | "already-done"
+  | "waits-for-idle";
 
 /**
  * What a pass keeps between looks: the runs settled, the tries of those that aren't, and what was
@@ -95,9 +108,12 @@ const sayOnceChanged = (
 const PASS_KEY = "\0pass";
 
 /**
- * One look at the running hosted worker machines: for each its machine provider asks to move
- * (`moveRequested` in `…/status`), this Gram readies it as for any stop, forced, so its threads'
- * work is kept, then asks the provider to move it (`…/move`, fenced to the run the status named).
+ * One look at the running hosted worker machines: each `…/status` says whether a turn runs on the
+ * machine (`turns`), and for each its machine provider asks to move (`moveRequested`), this Gram
+ * readies it as for any stop, forced, so its threads' work is kept, then asks the provider to move
+ * it (`…/move`, fenced to the run the status named). A planned move (`moveWhenIdle`) waits while a
+ * turn runs there, and is readied unforced, so the machine itself says it is idle and takes no new
+ * work: it is asked again at the next look, and never counts as a try.
  * The provider stops that run and starts the next on the same disk elsewhere; the turns the stop
  * cuts off wait for it, saying the machine is moving, and carry on once it is back.
  *
@@ -167,7 +183,14 @@ const moveOne = (
   Effect.gen(function* () {
     const via = machine.via!;
     const account = machine.viaAccount;
-    const asked = yield* deps.port.call(via, "status", { name: machine.name }, { account });
+    const id = HostId.make(machine.id);
+    const turns = deps.turns === undefined ? undefined : yield* deps.turns(id);
+    const asked = yield* deps.port.call(
+      via,
+      "status",
+      { name: machine.name, ...(turns === undefined ? {} : { turns }) },
+      { account },
+    );
     const skip = (level: "info" | "warn", message: string, why: Record<string, unknown> = {}) =>
       sayOnceChanged(memory, machine.name, level, message, { machine: machine.name, ...why }).pipe(
         Effect.as<MoveOutcome>("not-asked"),
@@ -185,8 +208,19 @@ const moveOne = (
         status: asked.status,
         ...codeOf(asked.body),
       });
-    if (parseMachineStatus(asked.body).moveRequested === undefined)
+    const status = parseMachineStatus(asked.body);
+    if (status.moveRequested === undefined)
       return yield* skip("info", "a worker machine's provider doesn't ask to move it");
+    const whenIdle = status.moveWhenIdle === true;
+    const waits = (why: string) =>
+      sayOnceChanged(
+        memory,
+        machine.name,
+        "info",
+        "a worker machine its provider asks to move waits for it to be idle",
+        { machine: machine.name, why },
+      ).pipe(Effect.as<MoveOutcome>("waits-for-idle"));
+    if (whenIdle && turns?.running === true) return yield* waits("a turn runs there");
     const run = runOf(asked.body);
     if (run === undefined)
       return yield* skip(
@@ -195,7 +229,6 @@ const moveOne = (
       );
     const key = JSON.stringify([via, machine.name, run.sandboxId, run.generation]);
     if (memory.done.has(key)) return "already-done";
-    const id = HostId.make(machine.id);
     const settle = (outcome: MoveOutcome) =>
       Effect.sync(() => {
         memory.done.add(key);
@@ -210,18 +243,20 @@ const moveOne = (
       );
       return yield* settle("given-up");
     }
+    const prepared = yield* deps.prepare(id, { force: !whenIdle }).pipe(Effect.option);
+    if (whenIdle && prepared._tag === "Some" && prepared.value.idle === false)
+      return yield* waits("the machine isn't idle");
     memory.tries.set(key, tried);
     memory.said.delete(machine.name);
-    yield* Effect.logInfo("the machine provider asks to move a worker machine; readying it").pipe(
-      Effect.annotateLogs({ machine: machine.name, try: tried }),
-    );
-    const prepared = yield* deps.prepare(id).pipe(Effect.option);
     if (prepared._tag === "None" || !deps.readied(id)) {
       yield* Effect.logWarning("a worker machine to move wasn't readied to stop; not moved").pipe(
-        Effect.annotateLogs({ machine: machine.name }),
+        Effect.annotateLogs({ machine: machine.name, try: tried }),
       );
       return "not-readied";
     }
+    yield* Effect.logInfo("the machine provider asks to move a worker machine; readied it").pipe(
+      Effect.annotateLogs({ machine: machine.name, try: tried, whenIdle }),
+    );
     const missed = prepared.value.kept.filter((work) => !work.pushed);
     if (missed.length > 0)
       yield* Effect.logWarning(

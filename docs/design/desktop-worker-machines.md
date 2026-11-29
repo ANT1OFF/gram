@@ -72,17 +72,17 @@ signed in before the server offered it is told to sign in again; nothing is aske
 
 The calls, each `POST` with a DPoP-bound `machines:workers` token, the person taken from it:
 
-| Call         | Body                                      | Answer                                                                                                  |
-| ------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `…/choices`  | `{}`                                      | The provider's choices, as `/hosts/choices` answers them (size, architecture, isolation, environment).  |
-| `…/start`    | `{name, title, orchestrator, choices}`    | 202 `{name}`; 409 over the person's total (the body `/hosts/start` gives); 403/404 off.                 |
-| `…/status`   | `{name}`                                  | `{phase, message?, publicKey?, platform?, moveRequested?}`: the host's public key once it has made one. |
-| `…/release`  | `{name, released, reason}`                | As `/hosts/release`.                                                                                    |
-| `…/stop`     | `{name}`                                  | The machine is stopped and reclaimed; used when it never joins.                                         |
-| `…/move`     | `{name, sandboxId, generation, notAfter}` | `{moved: true}`, or `{moved: false, code}`: `superseded`, `expired` or `not_movable`.                   |
-| `…/resize`   | `{name, size, holdMinutes?, reason?}`     | As `/hosts/resize` (`docs/EMBEDDING.md`): hold a larger size for a while, or `size: null` to go back.   |
-| `…/workers`  | `{name, orchestrator?, attach?, detach?}` | As `/hosts/workers`: who is on a machine several workers share. Only of a server that says `sharing`.   |
-| `…/machines` | `{}`                                      | As `/hosts/machines`: the person's worker machines there, with who is on each.                          |
+| Call         | Body                                      | Answer                                                                                                                 |
+| ------------ | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `…/choices`  | `{}`                                      | The provider's choices, as `/hosts/choices` answers them (size, architecture, isolation, environment).                 |
+| `…/start`    | `{name, title, orchestrator, choices}`    | 202 `{name}`; 409 over the person's total (the body `/hosts/start` gives); 403/404 off.                                |
+| `…/status`   | `{name, turns?}`                          | `{phase, message?, publicKey?, platform?, moveRequested?, moveWhenIdle?}`: the host's public key once it has made one. |
+| `…/release`  | `{name, released, reason}`                | As `/hosts/release`.                                                                                                   |
+| `…/stop`     | `{name}`                                  | The machine is stopped and reclaimed; used when it never joins.                                                        |
+| `…/move`     | `{name, sandboxId, generation, notAfter}` | `{moved: true}`, or `{moved: false, code}`: `superseded`, `expired` or `not_movable`.                                  |
+| `…/resize`   | `{name, size, holdMinutes?, reason?}`     | As `/hosts/resize` (`docs/EMBEDDING.md`): hold a larger size for a while, or `size: null` to go back.                  |
+| `…/workers`  | `{name, orchestrator?, attach?, detach?}` | As `/hosts/workers`: who is on a machine several workers share. Only of a server that says `sharing`.                  |
+| `…/machines` | `{}`                                      | As `/hosts/machines`: the person's worker machines there, with who is on each.                                         |
 
 Which of the person's workspaces there the machine is started under, and so whose limits and
 choices apply, is the server's to decide from the sign-in; `…/choices` says which (`workspace:
@@ -438,7 +438,16 @@ subscription token reaches a machine, with its own consent.
   `superseded`, `expired`, a provider's `not_found`, or another 4xx) takes the stop back, so the
   machine works on where it is, and that run is settled. A move the provider can't do now (a 503,
   a 429, a 404 that isn't its own answer) takes the stop back too and is asked again at the next
-  look. One with no answer keeps the stop, since it may have gone through; the app reports other
+  look. A planned move (`moveWhenIdle: true` beside `moveRequested`) waits for the machine to be
+  idle: while a turn runs there it is not readied, and then it is readied unforced, so the machine
+  itself says it is idle and takes no new work, or nothing changes and it is asked again at the
+  next look; a wait is never counted as a try. Each status tells the provider the machine's turns
+  (`turns: {running, idleSince?}`, `idleSince` in epoch ms): `running` while any thread on it is in
+  a turn (waiting on a question too), compacting, with subagents or background tasks running, or
+  with a message queued, and otherwise since when none has been (`machine-turns.ts`), never before
+  this Gram began to watch. A provider that doesn't know the field ignores it, and one that says no
+  `moveWhenIdle` is moved now, as before. One with no answer keeps the stop, since it may have gone
+  through; the app reports other
   5xx answers and a 401 as no answer, so they do the same. Neither is tried past three looks a run
   (counted in memory, so a restart of the app starts the count again): the stop is then taken back
   for good, so a request that can't be met never holds the machine's threads off work for long.
