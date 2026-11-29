@@ -15,7 +15,7 @@ import {
   type SpeechPerformance,
   type ThreadId,
 } from "@gram/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { useServerSettings } from "@/settings-sync/store";
@@ -204,10 +204,10 @@ export function useDictation(
     { readonly run: () => void; readonly holdsStart: boolean } | undefined
   >(undefined);
   const lastFetch = useRef<SpeechFetch | undefined>(undefined);
-  const showFetch = (next: SpeechFetch | undefined) => {
+  const showFetch = useCallback((next: SpeechFetch | undefined) => {
     lastFetch.current = next;
     setFetch(next);
-  };
+  }, []);
   useEffect(() => {
     if (bridge === undefined) return;
     target.current = rememberedTarget(api);
@@ -317,7 +317,7 @@ export function useDictation(
       fetching.current = undefined;
       showFetch(undefined);
     };
-  }, [api, bridge]);
+  }, [api, bridge, showFetch]);
 
   const active =
     state.phase === "starting" || state.phase === "listening" || state.phase === "stopping";
