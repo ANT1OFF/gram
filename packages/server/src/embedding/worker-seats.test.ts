@@ -167,6 +167,22 @@ describe("a provider's answer about a machine's seats", () => {
         sharing: { workers: { large: 4, xlarge: 8, huge: 9000, "Bad Size": 2 }, size: "large" },
       })?.sharing,
     ).toEqual({ workers: { large: 4, xlarge: 8 }, size: "large" });
+    const packing = (said: unknown) =>
+      parseChoices({ choices, sharing: { workers: { large: 4 }, packing: said } })?.sharing
+        ?.packing;
+    expect(
+      packing({
+        modes: ["dedicated", "follow-use", "pooled"],
+        default: "follow-use",
+        workersPerMachine: 3,
+      }),
+    ).toEqual({ modes: ["dedicated", "follow-use"], default: "follow-use", workersPerMachine: 3 });
+    // An empty list is a policy that allows neither; one of only unknown modes says nothing.
+    expect(packing({ modes: [] })).toEqual({ modes: [] });
+    expect(packing({ modes: ["pooled"] })).toBeUndefined();
+    expect(packing({ modes: ["dedicated"], default: "follow-use", workersPerMachine: 0 })).toEqual({
+      modes: ["dedicated"],
+    });
     expect(parseChoices({ choices })?.sharing).toBeUndefined();
     expect(parseChoices({ choices, sharing: "yes" })?.sharing).toBeUndefined();
   });

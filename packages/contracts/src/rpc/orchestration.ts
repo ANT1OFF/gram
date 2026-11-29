@@ -9,6 +9,7 @@ import { OrchestratorLedger } from "../orchestration.ts";
 import { RoutineId, RoutineStatus } from "../routines.ts";
 import { FinishedWorker, FinishedWorkerDetail, FinishedWorkersPage } from "../reaching-workers.ts";
 import { TaskModelSelection } from "../task-preflight.ts";
+import { WorkerPackingAllowance } from "../worker-packing.ts";
 import {
   AnswerWorkerQuestionInput,
   DismissWorkerQuestionInput,
@@ -75,6 +76,11 @@ export const OrchestrationRpcs = RpcGroup.make(
     payload: { workspaceId: WorkspaceId, charter: OrchestratorCharter },
     success: WorkspaceState,
     error: errors(NotFound, InvalidState),
+  }),
+  Rpc.make("orchestrator.workerPacking", {
+    payload: { workspaceId: WorkspaceId },
+    success: Schema.Struct({ allowance: Schema.optionalKey(WorkerPackingAllowance) }),
+    error: errors(NotFound),
   }),
   Rpc.make("orchestrator.setPaused", {
     payload: { workspaceId: WorkspaceId, paused: Schema.Boolean },

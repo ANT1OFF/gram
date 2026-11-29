@@ -16,6 +16,7 @@ import type {
   TaskModelSelection,
   Thread,
   ThreadId,
+  WorkerPackingAllowance,
   WorkspaceId,
   WorkspaceState,
 } from "@gram/contracts";
@@ -54,6 +55,13 @@ export interface OrchestrationApi {
     workspaceId: WorkspaceId,
     charter: OrchestratorCharter,
   ): Promise<WorkspaceState>;
+  /**
+   * What the workspace's orchestrator's provider of worker machines allows for packing its
+   * workers; no `allowance` where it says nothing.
+   */
+  workerPackingAllowance(
+    workspaceId: WorkspaceId,
+  ): Promise<{ readonly allowance?: WorkerPackingAllowance }>;
   /** Pauses the orchestrator as the user, or resumes it whatever paused it. */
   setOrchestratorPaused(workspaceId: WorkspaceId, paused: boolean): Promise<WorkspaceState>;
   /** The workspace's workers by feature with the budget meters, built when asked for. */

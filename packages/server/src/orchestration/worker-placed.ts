@@ -4,6 +4,7 @@ import {
   hostOf,
   type Thread,
   type ThreadId,
+  type WorkerPackingAllowance,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -127,3 +128,20 @@ export const workerMachineSourceFor = (
           : undefined;
     return found;
   });
+
+/**
+ * What the provider of `orchestratorId`'s workers' machines allows for packing them
+ * (`choices.sharing.packing`). Undefined: it says nothing, none is offered, or it can't be read.
+ */
+export const packingAllowanceOf = (
+  deps: Parameters<typeof workerMachineSourceFor>[0],
+  orchestratorId: ThreadId,
+): Effect.Effect<WorkerPackingAllowance | undefined> =>
+  workerMachineSourceFor(deps, orchestratorId, "settings").pipe(
+    Effect.flatMap((found) =>
+      found === undefined || "refused" in found
+        ? Effect.succeed(undefined)
+        : Effect.map(found.sharing, (offer) => offer?.packing),
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );

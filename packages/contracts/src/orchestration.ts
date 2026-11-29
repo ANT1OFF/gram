@@ -22,7 +22,7 @@ import {
 import type { WaitKind } from "./waits.ts";
 import { StoredWakeCondition, WakeCondition, wakeConditionWhen } from "./wake-conditions.ts";
 import { WorkerQuestion } from "./worker-questions.ts";
-import { WorkerPacking } from "./worker-packing.ts";
+import { LedgerPacking, WorkerPacking } from "./worker-packing.ts";
 import {
   DIGEST_REPORTS_MAX,
   moreReportsLines,
@@ -573,7 +573,7 @@ export const WorkerLedgerEntry = Schema.Struct({
    */
   machine: Schema.optionalKey(Schema.Struct({ name: Schema.String, online: Schema.Boolean })),
   /** How it was packed onto that machine, when its orchestrator chose (`WorkerPlacement.packing`). */
-  packing: Schema.optionalKey(WorkerPacking),
+  packing: Schema.optionalKey(LedgerPacking),
   /**
    * The other workers of this orchestrator on the same machine and not yet finished, as
    * `list_workers` says it: who it shares the machine's files, processes and ports with.

@@ -58,6 +58,8 @@ export const setup = (
     readonly ledger?: () => ReadonlyArray<{ readonly workers: ReadonlyArray<unknown> }>;
     /** What else the provider's list says of a machine, by its name (its `usage`). */
     readonly rows?: Readonly<Record<string, object>>;
+    /** What the provider's policy says of packing (`choices.sharing.packing`). */
+    readonly packing?: object;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -99,7 +101,13 @@ export const setup = (
                   },
                 ],
                 ...(keeps
-                  ? { sharing: { workers: { large: cap, xlarge: cap * 2 }, size: "large" } }
+                  ? {
+                      sharing: {
+                        workers: { large: cap, xlarge: cap * 2 },
+                        size: "large",
+                        ...(options.packing === undefined ? {} : { packing: options.packing }),
+                      },
+                    }
                   : {}),
               },
             };

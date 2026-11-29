@@ -883,7 +883,8 @@ export type RefusalCode =
   | "ambiguous_machine"
   | "over_total"
   | "stale_revision"
-  | "kept_from_workers";
+  | "kept_from_workers"
+  | "packing_not_allowed";
 
 /**
  * An `AppToolError` message with its machine-readable prefix, `code: message`, so an agent (and a

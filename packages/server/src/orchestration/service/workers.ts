@@ -4,7 +4,8 @@ import {
   isPinned,
   type Thread,
   type ThreadId,
-  type WorkerPacking,
+  type LedgerPacking,
+  ledgerPackingOf,
   type WorkerReport,
   type WorkspaceState,
   type WorkspaceId,
@@ -77,7 +78,7 @@ export interface MachineSharers {
   /** The unfinished workers on a machine, by its id. */
   readonly on: (hostId: string) => ReadonlyArray<ThreadId>;
   /** How a worker was packed onto its machine, where its orchestrator chose. */
-  readonly packingOf: (threadId: ThreadId) => WorkerPacking | undefined;
+  readonly packingOf: (threadId: ThreadId) => LedgerPacking | undefined;
 }
 
 /**
@@ -97,7 +98,7 @@ export const machineSharers = (
     threads.flatMap((thread) =>
       thread.spawnedBy?.placement?.packing === undefined
         ? []
-        : [[thread.id, thread.spawnedBy.placement.packing] as const],
+        : [[thread.id, ledgerPackingOf(thread.spawnedBy.placement.packing)] as const],
     ),
   );
   return { on: (hostId) => byHost.get(hostId) ?? [], packingOf: (id) => packing.get(id) };
@@ -141,7 +142,7 @@ export const withMachines = <
 ): ReadonlyArray<
   W & {
     readonly machine?: { readonly name: string; readonly online: boolean };
-    readonly packing?: WorkerPacking;
+    readonly packing?: LedgerPacking;
     readonly sharesWith?: ReadonlyArray<ThreadId>;
   }
 > =>
