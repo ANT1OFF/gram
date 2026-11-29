@@ -465,8 +465,14 @@ export interface ThreadRuntimesShape {
   readonly snapshot: Effect.Effect<ReadonlyArray<ThreadSummary>>;
   /** One thread's entry in `snapshot`, without building the others'; `undefined` when not found. */
   summaryOf(threadId: ThreadId): Effect.Effect<ThreadSummary | undefined>;
-  /** The turns this server closed at boot because the previous run was cut off in them. */
+  /**
+   * The turns this server closed at boot because the previous run was cut off in them, with those
+   * an earlier boot closed but stopped before telling of (`CutAtBootRecord`) while each is still
+   * its thread's last turn.
+   */
   readonly cutAtBoot: ReadonlyArray<TurnRecord>;
+  /** Forgets the earlier boots' cut turns, once this boot has told of `cutAtBoot`. */
+  readonly settleCutAtBoot?: Effect.Effect<void>;
   /**
    * Sends what the previous run left queued in each thread that isn't archived, opening its
    * session. Run once at boot, after the session policy is set; an archived thread's queue waits

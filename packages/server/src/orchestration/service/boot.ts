@@ -139,6 +139,7 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
         yield* armRecovery(state.workspace.id);
       }
     }
+    if (runtimes.settleCutAtBoot !== undefined) yield* runtimes.settleCutAtBoot;
     yield* runtimes.sendQueuedAtBoot;
   });
 
