@@ -182,6 +182,7 @@ These synthetic runs qualify browser UI paths only.
 | Command                        | Scope                                                                                                |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `bun run check:scaffold`       | Known private identifiers/credential signatures, scaffold/release boundaries; required by AGENTS.md  |
+| `bun run check:pr-text`        | A PR's title, body (`--body-file`) and the branch's commits, held to the scaffold's text rules       |
 | `bun run check:docs`           | Tracked authored Markdown local links/anchors, known text boundaries and documented Bun script names |
 | `bun run fmt:check`            | Repository formatting                                                                                |
 | `bun run lint`                 | Exact dependency pins, the design-token drift check and warning-free, type-aware lint (tsrs)         |
@@ -638,7 +639,10 @@ Gram's local check still runs the whole `check:ci` in one place.
 A final `qualification` job passes only when every selected lane's jobs passed and every other
 job was skipped.
 [scaffold.yml](../.github/workflows/scaffold.yml) runs the scaffold and dependency
-pin checks on every change. [.gram/merge-ci.json](../.gram/merge-ci.json) declares these jobs to
+pin checks on every change. [pr-text.yml](../.github/workflows/pr-text.yml) runs `check:pr-text`
+on the pull request's title, body and commits, read from the event payload and never passed
+through a shell, and again when the title or body is edited. Its token is read-only, so a fork's
+pull request runs it too. [.gram/merge-ci.json](../.gram/merge-ci.json) declares these jobs to
 Gram's merge gate; its `laneJobs` map each lane to its jobs, so the gate, which reproduces the
 lanes from the diff itself, needs none of a lane it finds unaffected, and its `alwaysJobs` (the e2e
 shards) must pass, or be skipped in a successful run, even when a local check stands in for the

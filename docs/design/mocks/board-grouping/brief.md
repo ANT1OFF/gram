@@ -30,13 +30,13 @@ and sometimes moves a stage.
 
 ## Must show
 
-- The real live lines: Release Gram 1.44.0 + RunHeim pin (gram-1-44, Review, PRs #1051 merged
-  and RunHeim#2911 open); Save work on spot loss (arch-fixes, waiting on train 7, #830); Idle
+- The real live lines: Release Gram 1.44.0 + Embedder pin (gram-1-44, Review, PRs #1051 merged
+  and Embedder#2911 open); Save work on spot loss (arch-fixes, waiting on train 7, #830); Idle
   release: phase 1 measurement (hosted-machines, waiting until 30 Nov 06:27, on cachyos, #995
   and #2476); Fix: worker move requests ignored (gram-1-43, #1031); Board grouping rework (no
   group, working); Remove helper-suggested follow-up tasks (no group, blocked).
 - The real plans: gram-1-44 "Published" 3 of 4; arch-fixes "Live in prod" 4 of 4 (set 19 Nov);
-  gram-1-43 "RunHeim pin live in prod" 5 of 5; hosted-machines "Idle measure" (no plan).
+  gram-1-43 "Embedder pin live in prod" 5 of 5; hosted-machines "Idle measure" (no plan).
 - The four groups with no live line and stale stages.
 - The Done band, drawn the same way in every direction, so the directions differ only in how
   live work is grouped.
