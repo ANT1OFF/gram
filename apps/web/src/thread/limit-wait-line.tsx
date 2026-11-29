@@ -33,6 +33,19 @@ export const limitClearedLabel = (
 ): string => `Limit cleared · resumed ${formatStamp(cleared.at, now, intl)}`;
 
 /**
+ * "Held since 10:00 · a resume at 12:00 was refused again": a wait whose early resume (the user's,
+ * an orchestrator's, or Gram's on new evidence) the agent refused, so it holds to its reset.
+ */
+export const limitRefusedLabel = (
+  wait: Pick<LimitWait, "since" | "refused">,
+  now = Date.now(),
+  intl: { readonly timeZone?: string } = {},
+): string | undefined =>
+  wait.refused === undefined
+    ? undefined
+    : `Held since ${formatStamp(wait.since, now, intl)} · a resume at ${formatStamp(wait.refused, now, intl)} was refused again`;
+
+/**
  * The one quiet line a thread waiting out a provider limit shows instead of an error: when it
  * resumes on its own, and the user's way to resume now or stop waiting. Once a wait ended early, as
  * the limit no longer applied, the line says so until the user writes or another wait begins.
@@ -100,6 +113,11 @@ export function LimitWaitLine({
           </Button>
         )}
       </div>
+      {wait.refused !== undefined && (
+        <p data-testid="limit-wait-refused" className="truncate pl-6">
+          {limitRefusedLabel(wait, now)}
+        </p>
+      )}
       {wait.detail !== undefined && (
         <p data-testid="limit-wait-detail" className="line-clamp-2 pl-6">
           {wait.detail}

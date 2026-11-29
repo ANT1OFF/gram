@@ -2,8 +2,10 @@ import {
   isBoundBadge,
   type PrFacts,
   type PrStatus,
+  type LimitWait,
   type Project,
   type Thread,
+  type WorkerLedgerEntry,
 } from "@gram/contracts";
 import { repoFromPrUrl } from "@gram/git";
 
@@ -48,3 +50,12 @@ export const localGateOf = (project: Project | undefined) =>
       : {
           localGate: `no local check configured for ${project.name}; local gate OFF — CI and GitHub rules apply`,
         };
+
+/** `Thread.limitWait` as the ledger says it: when it resumes, since when, and a refused try. */
+export const workerLimitWait = (wait: LimitWait): NonNullable<WorkerLedgerEntry["limitWait"]> => ({
+  kind: wait.kind,
+  resumeAt: wait.resumeAt,
+  since: wait.since,
+  ...(wait.cleared === undefined ? {} : { cleared: wait.cleared }),
+  ...(wait.refused === undefined ? {} : { refused: wait.refused }),
+});

@@ -1,4 +1,6 @@
 import { makeStopMarks } from "./stop-marks.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -502,7 +504,16 @@ describe("the machines routes for the token", () => {
         }),
       });
       const fake = fakeProcess();
-      const capture = yield* claudeTokenCaptureFor(hosts, () => fake.process);
+      const rechecked: Array<string> = [];
+      const capture = yield* claudeTokenCaptureFor(hosts, () => fake.process).pipe(
+        Effect.provideService(
+          ThreadRuntimes,
+          ThreadRuntimes.of({
+            credentialsChanged: (host, agent) =>
+              Effect.sync(() => void rechecked.push(`${host}:${agent}`)),
+          } as Partial<ThreadRuntimesShape> as ThreadRuntimesShape),
+        ),
+      );
       const replies: Array<string> = [];
       const started = yield* post(
         hosts,
@@ -536,6 +547,8 @@ describe("the machines routes for the token", () => {
       });
       expect(kept).toEqual([FAKE_TOKEN]);
       expect(hosts.machines.get(MACHINE)?.claudeTokenSetAt).toBeTypeOf("number");
+      // The machine's held threads and open sessions are rechecked on the login it now has.
+      expect(rechecked).toEqual([`${MACHINE}:claude`]);
       replies.push((yield* post(hosts, MACHINES_TOKEN_CANCEL_PATH, { captureId }, capture)).text);
 
       // Forget token: the machine deletes it and the record goes.
@@ -543,6 +556,7 @@ describe("the machines routes for the token", () => {
       expect(forgot.status).toBe(200);
       expect(forgotten).toBe(1);
       expect(hosts.machines.get(MACHINE)?.claudeTokenSetAt).toBeUndefined();
+      expect(rechecked).toEqual([`${MACHINE}:claude`, `${MACHINE}:claude`]);
 
       // Remove: a machine that may hold a token deletes it before it is forgotten.
       hosts.machines.tokenSent(MACHINE, true);

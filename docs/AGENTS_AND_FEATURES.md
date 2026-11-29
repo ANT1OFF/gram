@@ -95,7 +95,11 @@ configured pass.
   [accounts, models and speed](#accounts-models-and-speed)). Tokens by day, model, workspace and
   thread stay on the Usage page. A workspace can pause new workers
   near a limit, hold low-priority briefs until it resets and, if you turn it on,
-  [offer another model](#offering-another-worker-model-at-a-limit).
+  [offer another model](#offering-another-worker-model-at-a-limit). A thread held at a limit
+  tries once before its reset, in a fresh session, when its machine's login is replaced or a
+  turn goes through on a login Gram can't tell apart from its own; Resume (or an orchestrator's
+  `restart_session` on its own worker) does the same. Refused again, it holds to the new reset
+  and says the try was refused.
 - **History.** Finished workers, done and archived threads and past CLI sessions in one
   searchable list (<kbd>⌘⇧H</kbd>). It is old work's one home: the sidebar's Done shows the three
   latest and hands the rest to History's Done chip, and a palette search that matches finished

@@ -56,7 +56,10 @@ export type AgentFailure = typeof AgentFailure.Type;
 export class LimitWait extends Schema.Opaque<LimitWait>()(
   Schema.Struct({
     kind: Schema.Literals(["limit", "backoff"]),
-    /** The login the limit belongs to: `agent/profileId`, shared by every thread on it. */
+    /**
+     * The login the limit belongs to: `agent/profileId` and the machine and opaque login it ran on
+     * (`accountOf`), shared by every thread on it.
+     */
     account: Schema.String,
     /**
      * Epoch ms the provider said the limit resets. A `backoff` keeps the reset already waited out,
@@ -81,6 +84,12 @@ export class LimitWait extends Schema.Opaque<LimitWait>()(
      * account that went through): the wait ends early, at `resumeAt`, rather than at its reset.
      */
     cleared: Schema.optionalKey(Schema.Number),
+    /**
+     * Epoch ms a resume before the reset (the user's, an orchestrator's, or Gram's on new
+     * evidence) was last tried and the agent refused it again: the wait holds until its reset, and
+     * only fresh evidence or a person's or orchestrator's resume tries it sooner.
+     */
+    refused: Schema.optionalKey(Schema.Number),
     /**
      * What the provider said of it, in its own words without the API's status prefix
      * (`limitDetail`): "You have reached the usage limit of your Claude login."
