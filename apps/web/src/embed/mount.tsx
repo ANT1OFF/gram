@@ -137,6 +137,7 @@ export const mountGram: MountGram = async (options) => {
       repositories: shell.repositories,
       environments: shell.environments,
       settings: shell.settings ?? {},
+      chrome: options.chrome === "pane" ? "pane" : "window",
       roleAgents: (shell.roleAgents ?? []).filter(
         (agent) => agent === "grok" || agent === "antigravity",
       ),

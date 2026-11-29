@@ -1022,6 +1022,14 @@ export interface MountOptions {
    * people share. The server's saved look is then neither read nor changed.
    */
   readonly appearance?: "server" | "device";
+  /**
+   * How much of the app's own frame it draws. `window`, the default, is the whole app: its
+   * navigation (the sidebar, the compact strip, a dock or a phone's drawer) and the title bar over
+   * the page. `pane` draws neither, only the page and the right panel, for a page shown inside
+   * another app's window, whose own sidebar and title bar sit around it. The keys still work: ⌘K
+   * opens the palette, ⌘⌥B shows and hides the right panel.
+   */
+  readonly chrome?: "window" | "pane";
 }
 
 export interface GramHandle {

@@ -256,6 +256,8 @@ describe("checkHostedDiscovery", () => {
       checkHostedDiscovery(origin, {
         ...document,
         thread_import_endpoint: `${origin}/v1/operations/threads.import`,
+        workspace_pages: `${origin}/w/`,
+        workspace_pane_pages: `${origin}/pane/w/`,
       }),
     ).toMatchObject({ ok: true });
   });
@@ -303,6 +305,10 @@ describe("checkHostedDiscovery", () => {
       { worker_machines_endpoint: "https://machines.example.net/worker-machines" },
       { worker_machine_connect: "wss://machines.example.net/worker-machines/connect" },
       { worker_machine_connect: "https://gram.example.com/worker-machines/connect" },
+      // The server's own pages, in a window or the main window's pane, are on its origin alone.
+      { workspace_pages: "https://pages.example.net/w/" },
+      { workspace_pane_pages: "https://pages.example.net/pane/w/" },
+      { workspace_pane_pages: "http://gram.example.com/pane/w/" },
       { version: 2 },
       { client_id: undefined },
     ])

@@ -472,6 +472,14 @@ export const HostedDiscovery = Schema.Struct({
    */
   workspace_pages: Schema.optionalKey(Address),
   /**
+   * Where the server's own site shows a workspace in a pane of the app's main window: this address
+   * with the workspace's id after it, a page that mounts Gram's web app with `chrome: "pane"`, so
+   * it draws no sidebar or title bar of its own. The pane is signed in as the window is, through
+   * `site_session_endpoint`, and shares the window's partition. Absent: a workspace opens in a
+   * window of its own, at `workspace_pages`.
+   */
+  workspace_pane_pages: Schema.optionalKey(Address),
+  /**
    * Where the app asks for a one-time sign-in to the server's own site for a workspace's window,
    * so the window opens signed in as the app is: `POST {workspaceId}` with the person's sign-in
    * (`site:session`), answered `{url, token, token_type: "DPoP"}`. The window loads `url`, on this
@@ -543,6 +551,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.worker_machines_endpoint,
       discovery.asks_endpoint,
       discovery.workspace_pages,
+      discovery.workspace_pane_pages,
       discovery.site_session_endpoint,
     ].filter((address) => address !== undefined),
   ];
