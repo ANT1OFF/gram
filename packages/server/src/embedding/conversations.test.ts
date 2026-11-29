@@ -186,4 +186,74 @@ describe("conversations", () => {
       }).pipe(Effect.provide(serverLayer(sink.url)));
     }),
   );
+
+  it.live("move to the thread a host claims one for, and the old owner can't reply there", () =>
+    Effect.gen(function* () {
+      const sink = yield* receiver;
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* store.updateSettings(
+          (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
+          [["experimental", "embedding"]],
+        );
+        const runtimes = yield* ThreadRuntimes;
+        const conversations = yield* Conversations;
+        const fake = yield* FakeAgentControl;
+        const make = () =>
+          runtimes.create({
+            projectRoot: "/work/home",
+            checkout: { kind: "main", path: "/work/home" },
+          });
+        const before = yield* make();
+        const after = yield* make();
+        expect(yield* conversations.arrive(before.id, C)).toBe(before.id);
+        yield* runtimes.send(before.id, { text: "Who is on call?", conversation: C });
+        const old = yield* fake.latest(before.id);
+        yield* eventually(
+          "the first message",
+          Effect.sync(() => old.sent.length === 1),
+        );
+
+        // The host claims it for the thread that answers now: that thread owns it, and is told to.
+        expect(yield* conversations.claim(after.id, C)).toBe(after.id);
+        expect((yield* store.getThread(after.id)).conversations).toEqual([C]);
+        expect((yield* store.getThread(before.id)).conversations).toBeUndefined();
+        yield* runtimes.send(after.id, { text: "Still there?", conversation: C });
+        const now = yield* fake.latest(after.id);
+        yield* eventually(
+          "the claimed message",
+          Effect.sync(() => now.sent.length === 1),
+        );
+        expect(now.sent[0]!.text).toContain("Answer there with the `reply` tool");
+
+        // The old owner's reply, even from a turn under way, is refused: one answer goes out.
+        const reply = { conversation: C.id, text: "Ana is.", key: "k1" };
+        expect(String(yield* old.callTool("reply", reply).pipe(Effect.flip))).toContain(
+          "doesn't own the conversation",
+        );
+        expect(((yield* now.callTool("reply", reply)) as { sent: boolean }).sent).toBe(true);
+        const replies = yield* eventually(
+          "the reply at the host",
+          Effect.sync(() => {
+            const found = ofType(sink.held, "conversation.reply");
+            return found.length === 1 && found;
+          }),
+        );
+        expect(replies[0]).toMatchObject({ threadId: after.id });
+        const owners = yield* eventually(
+          "the owner changes",
+          Effect.sync(() => {
+            const found = ofType(sink.held, "conversation.owner");
+            return found.length === 2 && found;
+          }),
+        );
+        expect(owners.map((event) => event.data["owner"])).toEqual([before.id, after.id]);
+
+        // Claimed again by its owner, it stays; arriving at another thread still moves nothing.
+        expect(yield* conversations.claim(after.id, C)).toBe(after.id);
+        expect(yield* conversations.arrive(before.id, C)).toBe(after.id);
+        expect((yield* store.getThread(before.id)).conversations).toBeUndefined();
+      }).pipe(Effect.provide(serverLayer(sink.url)));
+    }),
+  );
 });
