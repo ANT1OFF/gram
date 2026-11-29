@@ -1,14 +1,22 @@
 import {
   embeddingOn,
+  type HeavySteps,
+  heavyStepsOf,
+  heavyStepsSetOf,
   type OrchestratorCharter,
   type WorkerPackingDefault,
   workerPackingOf,
 } from "@gram/contracts";
 
+import { formatClockTime } from "@/lib/time";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { OptionGroup, SettingRow } from "./fields";
-import { withWorkerPacking, withWorkersPerMachine } from "./workspace-settings-model";
+import {
+  withHeavySteps,
+  withWorkerPacking,
+  withWorkersPerMachine,
+} from "./workspace-settings-model";
 
 const PACKING_CHOICES: ReadonlyArray<{ value: WorkerPackingDefault; label: string }> = [
   { value: "orchestrator", label: "Its machine" },
@@ -20,6 +28,16 @@ const PACKING_SAVED: Readonly<Record<WorkerPackingDefault, string>> = {
   orchestrator: "Workers run on the orchestrator's machine",
   shared: "Workers share hosted machines",
   own: "Each worker gets a hosted machine",
+};
+
+const HEAVY_CHOICES: ReadonlyArray<{ value: HeavySteps; label: string }> = [
+  { value: "takeTurns", label: "Take turns" },
+  { value: "grow", label: "Grow" },
+];
+
+const HEAVY_SAVED: Readonly<Record<HeavySteps, string>> = {
+  takeTurns: "Heavy steps on a shared machine take turns",
+  grow: "A shared machine grows for heavy steps at once",
 };
 
 const CAP_CHOICES = [
@@ -52,6 +70,8 @@ export function WorkerPackingField({
   const packing = workerPackingOf(charter);
   const cap = charter.workersPerMachine;
   const capValue: CapChoice = cap === undefined ? "provider" : `${cap}`;
+  const heavy = heavyStepsOf(charter);
+  const heavySet = heavyStepsSetOf(charter);
   const capOptions = CAP_CHOICES.some((choice) => choice.value === capValue)
     ? CAP_CHOICES
     : [...CAP_CHOICES, { value: capValue, label: String(cap) }];
@@ -93,6 +113,26 @@ export function WorkerPackingField({
                   : `At most ${choice} worker${choice === "1" ? "" : "s"} on one machine`,
               )
             }
+          />
+        </SettingRow>
+      </div>
+      <div data-testid="heavy-steps" data-value={heavy}>
+        <SettingRow
+          label="Heavy steps"
+          description="When more workers on one shared machine start a full check, a build or a test run than it runs at once: the rest wait their turn, or the machine grows to the next size while they run, which costs more."
+          keywords={["hosted", "machine", "shared", "memory", "build", "check", "test", "xlarge"]}
+          {...(heavySet?.by === "orchestrator"
+            ? {
+                hint: `Set by the orchestrator at ${formatClockTime(heavySet.at)}${heavySet.reason === undefined ? "" : `: ${heavySet.reason}`}`,
+              }
+            : {})}
+        >
+          <OptionGroup
+            label="Heavy steps"
+            options={HEAVY_CHOICES}
+            value={heavy}
+            disabled={disabled}
+            onChange={(choice) => onChange(withHeavySteps(charter, choice), HEAVY_SAVED[choice])}
           />
         </SettingRow>
       </div>

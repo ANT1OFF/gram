@@ -390,6 +390,22 @@ Any other answer is a refusal, with the provider's `message`: over the person's 
 the organisation allows, asked too often, or `404` and `501` where hosts aren't resized. Which sizes
 there are, and what each holds, are the provider's.
 
+**Heavy steps take turns on a machine.** A machine holds the largest size any of its workers
+asked for, not the sum, so two heavy steps can fill what one asked for, and the kernel then ends
+the hungriest process there, whoever's it is. So the server runs at most two heavy steps at once
+on a machine (`orchestration/heavy-turns.ts`): an ask for a size past that answers `queued`,
+with who holds the room and until when, and asks the provider nothing. When a hold is given back
+or runs out, the next in line gets its resize asked for it and a note steered into its thread
+saying its room is held. While a machine holds `xlarge` it runs four at once. After the
+machine's host reports a memory kill (`orchestration/memory-kills.ts`) it runs one at a time (two
+at `xlarge`) for an hour, and a worker whose step was killed twice in that hour while it held the
+room alone gets `xlarge` asked for it for 30 minutes, within the provider's own limits, and is
+told either way. A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would
+wait, and waits only if the provider can't grow it. The user sets it under Settings → workspace
+(Heavy steps) or on a `settings_propose` card; the orchestrator sets it itself with
+`heavy_steps`, which records that it did, when and why (`heavyStepsSet`), shown beside the
+setting until it changes. The line is kept in memory: after a restart of the server nobody waits.
+
 While a worker host is online with work, the server also measures, observe only, whether it could
 have been paused (`embedding/idle-measure.ts`): every minute, whether each thread on it is at rest
 with no queued send, open question, background task or busy terminal, no wake that reads the machine

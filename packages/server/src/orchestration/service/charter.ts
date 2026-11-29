@@ -10,6 +10,8 @@ import {
   type Thread,
   type WorkspaceState,
   applyCharterWrites,
+  heavyStepsOf,
+  heavyStepsSetOf,
   withRoutineGenerations,
   withRoutineIds,
   settingsHold,
@@ -117,6 +119,7 @@ const charterChangeNotes = (
     | "routines"
     | "workerPacking"
     | "workersPerMachine"
+    | "heavySteps"
   >,
   after: OrchestratorCharter,
 ): ReadonlyArray<string> => {
@@ -139,6 +142,14 @@ const charterChangeNotes = (
   if (packingLine(before) !== packingLine(after)) {
     notes.push(
       `The user changed your charter's line on where workers run: ${packingLine(after) ?? "a spawn with no `sandbox` runs on your machine, and a machine's own cap applies"}. Workers already running stay where they are.`,
+    );
+  }
+  const setByOrchestrator = heavyStepsSetOf(after)?.by === "orchestrator";
+  if (heavyStepsOf(before) !== heavyStepsOf(after) && !setByOrchestrator) {
+    notes.push(
+      heavyStepsOf(after) === "grow"
+        ? "The user set heavy steps on shared machines to grow: when more workers ask for room than a machine runs, it is asked for the next size up."
+        : "The user set heavy steps on shared machines to take turns: when more workers ask for room than a machine runs, the rest wait and are told when it is their turn.",
     );
   }
   if ((before.otherWorkerModels === true) !== (after.otherWorkerModels === true)) {

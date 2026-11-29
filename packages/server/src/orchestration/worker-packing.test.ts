@@ -910,7 +910,10 @@ describe("packing machines tightly", () => {
       seated.set(shown, ["sa", "sq", "sp", "s-unknown"]);
       const tools = yield* makeWorkerMachineTools({
         sandbox: { ...deps, claims },
-        runtimes: { status: () => Effect.succeed("idle" as const) },
+        runtimes: {
+          status: () => Effect.succeed("idle" as const),
+          sendNotice: () => Effect.die("no notice is sent here"),
+        },
       });
       const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
       const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {

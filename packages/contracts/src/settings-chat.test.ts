@@ -13,7 +13,12 @@ import {
   type SettingsChange,
   type SettingsWorld,
 } from "./settings-chat.ts";
-import { DEFAULT_CHARTER, type PinnedWorkerModel, type WorkspaceState } from "./workspaces.ts";
+import {
+  DEFAULT_CHARTER,
+  heavyStepsSetOf,
+  type PinnedWorkerModel,
+  type WorkspaceState,
+} from "./workspaces.ts";
 
 const workspace: WorkspaceState = {
   workspace: {
@@ -917,6 +922,30 @@ describe("settings by chat: where workers run by default", () => {
       expect(errorsOf([{ op: "set", key: "workspace.workersPerMachine", value }])).toContain(
         "from 1 to 8",
       );
+  });
+
+  it("lets the user take back what the orchestrator set for heavy steps", () => {
+    const byOrchestrator = {
+      ...world,
+      workspace: {
+        ...workspace,
+        charter: {
+          ...workspace.charter,
+          heavySteps: "grow" as const,
+          heavyStepsSet: { value: "grow" as const, by: "orchestrator" as const, at: 1 },
+        },
+      },
+    };
+    const back = charterAfter(
+      plan([{ op: "set", key: "workspace.heavySteps", value: "takeTurns" }], byOrchestrator),
+      byOrchestrator,
+    );
+    // Taking turns is what no setting means, and the orchestrator's record no longer speaks for it.
+    expect(back).not.toHaveProperty("heavySteps");
+    expect(heavyStepsSetOf(back)).toBeUndefined();
+    expect(errorsOf([{ op: "set", key: "workspace.heavySteps", value: "xlarge" }])).toContain(
+      "expected takeTurns or grow",
+    );
   });
 
   it("still clears and checks the keys that share their decoder", () => {

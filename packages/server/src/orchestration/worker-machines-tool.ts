@@ -1,16 +1,21 @@
 import {
   AppToolError,
   effectiveCheckout,
+  HeavySteps,
+  heavyStepsOf,
   hostOf,
   type ThreadId,
   type ThreadStatus,
   workerPackingOf,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { makeHeavyTurns } from "./heavy-turns-coordinator.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import {
   countedOnMachine,
@@ -33,7 +38,7 @@ const AT_REST: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error"]);
 
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
-  readonly runtimes: Pick<ThreadRuntimesShape, "status">;
+  readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice">;
 }
 
 /**
@@ -44,8 +49,12 @@ export interface WorkerMachineToolsDeps {
 export const makeWorkerMachineTools = ({
   sandbox,
   runtimes,
-}: WorkerMachineToolsDeps): Effect.Effect<ReadonlyArray<ReturnType<typeof defineAppTool>>> =>
-  Effect.sync(() => {
+}: WorkerMachineToolsDeps): Effect.Effect<
+  ReadonlyArray<ReturnType<typeof defineAppTool>>,
+  never,
+  Scope.Scope
+> =>
+  Effect.gen(function* () {
     const { store, joined } = sandbox;
     const read = (tool: string, id: ThreadId) =>
       store
@@ -161,6 +170,7 @@ export const makeWorkerMachineTools = ({
                 ...(charter?.workersPerMachine === undefined
                   ? {}
                   : { workersPerMachine: charter.workersPerMachine }),
+                heavySteps: heavyStepsOf(charter),
               }),
         };
       });
@@ -182,8 +192,64 @@ export const makeWorkerMachineTools = ({
         ),
     });
 
-    const requestResources = makeRequestResources((caller, input) =>
-      requestWorkerResize(sandbox, caller, input),
-    );
-    return [requestResources, workerMachines];
+    const heavyTurns = yield* makeHeavyTurns({
+      machineOf: (caller) =>
+        store.getThread(caller).pipe(
+          Effect.map((thread) => {
+            const host = hostOf(effectiveCheckout(thread));
+            return joined().find((each) => each.id === host && each.onDemand === "worker")?.name;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      charterOf: (caller) =>
+        charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
+      resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
+      runtimes,
+      titleOf: (thread) =>
+        store.getThread(thread).pipe(
+          Effect.map((each) => each.title),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
+    const requestResources = makeRequestResources(heavyTurns.ask);
+
+    const heavySteps = defineAppTool({
+      descriptor: {
+        name: "heavy_steps",
+        class: "self",
+        description:
+          "More workers on a shared machine asking room than it runs at once: `takeTurns` (default: the rest wait, then are woken) or `grow` (ask the next size up, costs more). The user sees your `reason`.",
+      },
+      audience: ["orchestrator"],
+      input: Schema.Struct({
+        value: HeavySteps,
+        reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+      }),
+      handle: (caller, { value, reason }) =>
+        Effect.gen(function* () {
+          const tool = "heavy_steps";
+          const authority = yield* sandbox.orchestration.authorityOf(caller);
+          if (authority === undefined)
+            return yield* failWith(tool)("Only a workspace's orchestrator sets this.");
+          const at = yield* Clock.currentTimeMillis;
+          yield* sandbox.orchestration
+            .editCharter(authority.state.workspace.id, (standing) => {
+              const { heavySteps: _was, heavyStepsSet: _set, ...rest } = standing;
+              return {
+                ...rest,
+                ...(value === "takeTurns" ? {} : { heavySteps: value }),
+                heavyStepsSet: { value, by: "orchestrator", at, reason },
+              };
+            })
+            .pipe(Effect.mapError((error) => failWith(tool)(error.message)));
+          return {
+            heavySteps: value,
+            said:
+              value === "grow"
+                ? "Heavy steps on your shared machines now grow the machine when more ask for room than it runs, within what the organisation allows; the user sees that you set it and why."
+                : "Heavy steps on your shared machines now take turns; the user sees that you set it and why.",
+          };
+        }),
+    });
+    return [requestResources, workerMachines, heavySteps];
   });
