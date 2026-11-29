@@ -1058,6 +1058,11 @@ export class Pr extends Context.Service<
         readonly localCheckHead?: string | undefined;
         /** Only the base's declared CI counts (`withLaunchCi`), whatever else passed. */
         readonly declaredCi?: boolean | undefined;
+        /**
+         * A clone of the PR's repo on this machine, where the launch diffs its base and head for
+         * the lanes the declared CI needs, when `cwd` isn't one (a checkout on another machine).
+         */
+        readonly laneDir?: string | undefined;
       },
     ) => Effect.Effect<PrStatus | undefined, PrLookupError>;
     /** `number` in `repo`, or in `cwd`'s origin repo when `repo` is absent. */

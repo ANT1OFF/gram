@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import { ghApi, git } from "./exec.ts";
 import { CI_LANES, ciDiffArgs, ciLanes, DOCUMENTATION_POLICY } from "./ci-policy.ts";
+import { remoteGit } from "./remote-git.ts";
 
 const Names = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100));
 const Policy = Schema.Struct({
@@ -168,23 +169,42 @@ const runJobs = (cwd: string, repo: string, run: Record<string, unknown>) =>
 
 type DeclaredPolicy = typeof Policy.Type;
 
+const laneDiff = (dir: string, base: string, head: string) =>
+  Effect.gen(function* () {
+    const diff = git(dir, ciDiffArgs(base, head)).pipe(
+      Effect.map((out) => (out.status === 0 && !out.truncated ? ciLanes(out.stdout) : undefined)),
+      Effect.catchDefect(() => Effect.succeed(undefined)),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const first = yield* diff;
+    if (first !== undefined) return first;
+    yield* remoteGit(dir, [
+      "fetch",
+      "--no-tags",
+      "--quiet",
+      "--end-of-options",
+      "origin",
+      base,
+      head,
+    ]).pipe(
+      Effect.catchDefect(() => Effect.void),
+      Effect.ignore,
+    );
+    return (yield* diff) ?? new Set(CI_LANES);
+  });
+
 const verifyAgainst = (
   cwd: string,
   repo: string,
   badge: ExactBadge,
   policy: DeclaredPolicy | undefined,
+  laneDir: string = cwd,
 ) =>
   Effect.gen(function* () {
     if (policy === undefined && badge.requiredChecks !== undefined) return "passing" as const;
     const lanes =
       policy?.documentationPolicy === DOCUMENTATION_POLICY
-        ? yield* git(cwd, ciDiffArgs(badge.baseRefOid, badge.headRefOid)).pipe(
-            Effect.map((out) =>
-              out.status === 0 && !out.truncated ? ciLanes(out.stdout) : new Set(CI_LANES),
-            ),
-            Effect.catchDefect(() => Effect.succeed(new Set(CI_LANES))),
-            Effect.orElseSucceed(() => new Set(CI_LANES)),
-          )
+        ? yield* laneDiff(laneDir, badge.baseRefOid, badge.headRefOid)
         : new Set(CI_LANES);
     const docs = lanes === "docs";
     const latest = yield* latestRuns(cwd, repo, badge);
@@ -313,11 +333,11 @@ const verifyAgainst = (
     return result;
   });
 
-export const verifyMergeCi = (cwd: string, repo: string, badge: PrStatus) =>
+export const verifyMergeCi = (cwd: string, repo: string, badge: PrStatus, laneDir?: string) =>
   Effect.gen(function* () {
     if (!exact(badge)) throw new Error("Merge CI needs the exact base, head and branch");
     const policy = yield* readPolicy(cwd, repo, currentBaseOf(badge) ?? badge.baseRefOid);
-    return yield* verifyAgainst(cwd, repo, badge, policy);
+    return yield* verifyAgainst(cwd, repo, badge, policy, laneDir);
   }).pipe(Effect.catchDefect((error) => Effect.fail(new Error(String(error)))));
 
 const confirmUnmoved = (cwd: string, repo: string, badge: ExactBadge) =>
@@ -351,12 +371,17 @@ const confirmUnmoved = (cwd: string, repo: string, badge: ExactBadge) =>
  * declares none, which never qualifies a merge that needs a declaration. A pass is confirmed
  * against a last read of the PR and its base's tip: a retarget, a push or a moved base refuses it.
  */
-export const verifyDeclaredMergeCi = (cwd: string, repo: string, badge: PrStatus) =>
+export const verifyDeclaredMergeCi = (
+  cwd: string,
+  repo: string,
+  badge: PrStatus,
+  laneDir?: string,
+) =>
   Effect.gen(function* () {
     if (!exact(badge)) throw new Error("Merge CI needs the exact base, head and branch");
     const policy = yield* readPolicy(cwd, repo, currentBaseOf(badge) ?? badge.baseRefOid);
     if (policy === undefined) return { declared: false } as const;
-    const checks = yield* verifyAgainst(cwd, repo, badge, policy);
+    const checks = yield* verifyAgainst(cwd, repo, badge, policy, laneDir);
     if (checks === "passing") yield* confirmUnmoved(cwd, repo, badge);
     return { declared: true, checks } as const;
   }).pipe(Effect.catchDefect((error) => Effect.fail(new Error(String(error)))));
@@ -409,10 +434,11 @@ export const mergeCiForLaunch = (
   repo: string,
   badge: PrStatus,
   localCheckHead: string | undefined,
+  laneDir?: string,
 ) =>
   localCheckHead !== undefined && localCheckHead === badge.headRefOid
     ? verifyAlwaysJobs(cwd, repo, badge)
-    : verifyMergeCi(cwd, repo, badge);
+    : verifyMergeCi(cwd, repo, badge, laneDir);
 
 /**
  * `badge` with the CI evidence its merge launch needs. With `declaredCi`, the base's declared CI
@@ -426,17 +452,25 @@ export const withLaunchCi = (
   options: {
     readonly localCheckHead?: string | undefined;
     readonly declaredCi?: boolean | undefined;
+    /** A clone of `repo` on this machine for the lane diff, where `cwd` isn't one; `cwd` if absent. */
+    readonly laneDir?: string | undefined;
   },
 ) =>
   Effect.gen(function* () {
     if (options.declaredCi === true) {
-      const declared = yield* verifyDeclaredMergeCi(cwd, repo, badge);
+      const declared = yield* verifyDeclaredMergeCi(cwd, repo, badge, options.laneDir);
       return {
         ...badge,
         mergeChecks: declared.declared ? declared.checks : "pending",
         mergeCiDeclared: declared.declared,
       } satisfies PrStatus;
     }
-    const mergeChecks = yield* mergeCiForLaunch(cwd, repo, badge, options.localCheckHead);
+    const mergeChecks = yield* mergeCiForLaunch(
+      cwd,
+      repo,
+      badge,
+      options.localCheckHead,
+      options.laneDir,
+    );
     return mergeChecks === undefined ? badge : { ...badge, mergeChecks };
   });

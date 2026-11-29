@@ -258,43 +258,58 @@ const github = (
   changed?: string,
   runConclusion?: string,
   latest: { readonly head?: string; readonly baseRef?: string; readonly tip?: string } = {},
-) =>
-  Layer.succeed(Proc, {
+) => {
+  const answer = githubAnswer(declared, jobs, runStatus, runConclusion, latest);
+  return Layer.succeed(Proc, {
     run: (bin, args) => {
       calls.push([...args]);
       if (bin === "git" && changed !== undefined)
         return Effect.succeed({ status: 0, stdout: diff(changed), stderr: "", truncated: false });
-      let body: unknown;
-      if (args.some((arg) => arg.startsWith("ref="))) {
-        expect(args).toContain(`ref=${base}:.gram/merge-ci.json`);
-        body = { data: { repository: { object: { text: JSON.stringify(declared) } } } };
-      } else if (args[1]?.includes("actions/runs?"))
-        body = {
-          total_count: 1,
-          workflow_runs: [
-            {
-              ...run(10, 1, runStatus),
-              ...(runConclusion === undefined ? {} : { conclusion: runConclusion }),
-            },
-          ],
-        };
-      else if (args[1]?.endsWith("/pulls/1"))
-        body = {
-          number: 1,
-          state: "open",
-          head: { sha: latest.head ?? head, ref: "prose" },
-          base: { ref: latest.baseRef ?? "main", sha: base },
-        };
-      else if (args[1]?.includes("/commits/heads%2F")) body = { sha: latest.tip ?? base };
-      else body = { total_count: jobs.length, jobs };
-      return Effect.succeed({
-        status: 0,
-        stdout: JSON.stringify(body),
-        stderr: "",
-        truncated: false,
-      });
+      return answer(args);
     },
   });
+};
+
+/** GitHub's answer to `args`, as `github` gives it. */
+const githubAnswer =
+  (
+    declared: object,
+    jobs: ReadonlyArray<ReturnType<typeof job>>,
+    runStatus = "completed",
+    runConclusion?: string,
+    latest: { readonly head?: string; readonly baseRef?: string; readonly tip?: string } = {},
+  ) =>
+  (args: ReadonlyArray<string>) => {
+    let body: unknown;
+    if (args.some((arg) => arg.startsWith("ref="))) {
+      expect(args).toContain(`ref=${base}:.gram/merge-ci.json`);
+      body = { data: { repository: { object: { text: JSON.stringify(declared) } } } };
+    } else if (args[1]?.includes("actions/runs?"))
+      body = {
+        total_count: 1,
+        workflow_runs: [
+          {
+            ...run(10, 1, runStatus),
+            ...(runConclusion === undefined ? {} : { conclusion: runConclusion }),
+          },
+        ],
+      };
+    else if (args[1]?.endsWith("/pulls/1"))
+      body = {
+        number: 1,
+        state: "open",
+        head: { sha: latest.head ?? head, ref: "prose" },
+        base: { ref: latest.baseRef ?? "main", sha: base },
+      };
+    else if (args[1]?.includes("/commits/heads%2F")) body = { sha: latest.tip ?? base };
+    else body = { total_count: jobs.length, jobs };
+    return Effect.succeed({
+      status: 0,
+      stdout: JSON.stringify(body),
+      stderr: "",
+      truncated: false,
+    });
+  };
 const running = (name: string) => job(name, null as never, { status: "in_progress" });
 
 describe("a local check of the head at the merge launch", () => {
@@ -490,6 +505,47 @@ describe("lanes at the independent merge gate", () => {
         overlapping,
       );
       expect(result).toMatchObject({ _tag: "Failure" });
+    }),
+  );
+
+  it.effect("diffs a PR from another machine in this machine's clone, fetching what it lacks", () =>
+    Effect.gen(function* () {
+      // `gh` runs outside any repository (a checkout on another machine), and this machine's clone
+      // lacks the head that machine pushed until it fetches it.
+      const clone = "/clone";
+      const test = "packages/server/src/a.test.ts";
+      const asked: Array<string> = [];
+      const layer = (fetched: { done: boolean }) => {
+        const answer = githubAnswer(laned, [...ran, ...skipped]);
+        return Layer.succeed(Proc, {
+          run: (bin, args, options) => {
+            if (bin !== "git") return answer(args);
+            asked.push(`${options?.cwd} ${args.join(" ")}`);
+            if (args.includes("fetch")) {
+              fetched.done = options?.cwd === clone;
+              return Effect.succeed({ status: 0, stdout: "", stderr: "", truncated: false });
+            }
+            return Effect.succeed(
+              options?.cwd === clone && fetched.done
+                ? { status: 0, stdout: diff(test), stderr: "", truncated: false }
+                : { status: 128, stdout: "", stderr: "fatal: bad object", truncated: false },
+            );
+          },
+        });
+      };
+      const launched = { ...badge, baseRef: "main" };
+      const read = (laneDir?: string) =>
+        withLaunchCi("/tmp", "example/project", launched, {
+          declaredCi: true,
+          ...(laneDir === undefined ? {} : { laneDir }),
+        }).pipe(Effect.provide(layer({ done: false })));
+      // Its e2e and package jobs were skipped, as the lanes a test change selects ask.
+      expect(yield* read(clone)).toMatchObject({ mergeChecks: "passing", mergeCiDeclared: true });
+      expect(asked).toContain(
+        `${clone} fetch --no-tags --quiet --end-of-options origin ${base} ${head}`,
+      );
+      // With no diff to be had, every lane counts, and its skipped jobs hold the merge.
+      expect(yield* read()).toMatchObject({ mergeChecks: "failing", mergeCiDeclared: true });
     }),
   );
 
