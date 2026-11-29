@@ -1328,21 +1328,31 @@ threads, which have no workspace, and memory updates get no shared folder.
   edit beats a delete. Every write and delete names the version it replaces, so a file that changed
   again since it was listed waits for the next round instead of being overwritten. What the two
   sides last agreed on is kept in `<data>/shared-sync/`, so deletes still carry after a restart.
+  A machine removed for good takes its record with it, and at start Gram drops the records of
+  machines no longer paired; one that joins again begins with a first copy.
 - **What a delete can't do.** Each copy of the folder names itself in a `.gram-mirror` file made
   with it. A copy that comes back with another name, or none (a machine back under its old id on
   a new or wiped disk, a folder made again), is a first copy: files go both ways and nothing is
   deleted. One round deletes at most 20 files on a side, or more only when they are under a tenth
   of the folder and don't empty a top-level folder of more than 20, judged on the round's whole
-  plan before its budget cuts it: past that, Gram takes the
-  files as lost there, copies them back and logs a warning. Delete a large folder a little at a
+  plan before its budget cuts it: past that, Gram takes the files as lost there, copies them back
+  and tells the workspace's orchestrator and you. Delete a large folder a little at a
   time. A file a sync deletes goes to `.gram-trash/` in that copy, kept 7 days, or until a file
   coming in needs the room.
 - **What it carries.** Plain files of up to 64 MB, and up to 5,000 files in a workspace. A larger
   file stays on the machine where it was written, and Gram never deletes it on either side. Each
   machine's copy takes in up to 2 GB from the sync; a file that would take it past that waits
   there until a delete makes room, so one machine can't fill another's disk. Links,
-  and names Gram keeps for itself (`.gram-*`), are never carried or followed. Writes arrive under
+  and names Gram keeps for itself (`.gram-*`), are never carried or followed. A name that may hold
+  a secret (`.env*`, keys, `credentials.json`, anything under a credential folder, as a mock brought
+  from another machine is checked) or that has a part starting with a dot stays where it was written: never
+  carried, and never deleted on either side. Writes arrive under
   `.gram-incoming` and are moved into place whole, so an agent never reads half a file.
+- **When it hits a limit.** The workspace's orchestrator is told in its digest, and you by a
+  notification on the orchestrator's thread, when a copy passes 80% of the file or byte limit,
+  reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses
+  a round's deletes. Each is said once when it starts, not every round, and a limit again only
+  after that copy has fallen back under 75% of it.
 - **Limits.** A host older than this release (one that doesn't name `shared-folders`) runs its
   threads without a shared folder. Claude Code and Codex are given the folder as a directory they
   may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
