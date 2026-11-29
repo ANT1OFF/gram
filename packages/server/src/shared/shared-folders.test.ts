@@ -31,7 +31,11 @@ const folders = (
   connected: boolean,
   options: {
     slowWrites?: (path: string) => boolean;
+    slowReads?: (path: string) => boolean;
+    slowMs?: number;
     firstCopy?: Duration.Input;
+    flushSends?: Duration.Input;
+    flushGivesUp?: Duration.Input;
     hostRoot?: string;
     every?: Duration.Input;
     steps?: number;
@@ -42,8 +46,12 @@ const folders = (
     ...plain,
     write: (workspaceId: WorkspaceId, write: Parameters<typeof plain.write>[1]) =>
       options.slowWrites?.(write.path)
-        ? Effect.sleep("300 millis").pipe(Effect.andThen(plain.write(workspaceId, write)))
+        ? Effect.sleep(options.slowMs ?? 300).pipe(Effect.andThen(plain.write(workspaceId, write)))
         : plain.write(workspaceId, write),
+    read: (workspaceId: WorkspaceId, path: string, offset: number, length: number) =>
+      options.slowReads?.(path)
+        ? Effect.sleep(300).pipe(Effect.andThen(plain.read(workspaceId, path, offset, length)))
+        : plain.read(workspaceId, path, offset, length),
   };
   const get = (id: HostId) =>
     connected && id === REMOTE
@@ -53,7 +61,12 @@ const folders = (
     join(dir, "data"),
     { get },
     options.every ?? "20 millis",
-    { round: "10 seconds", firstCopy: options.firstCopy ?? "10 seconds" },
+    {
+      round: "10 seconds",
+      firstCopy: options.firstCopy ?? "10 seconds",
+      ...(options.flushSends === undefined ? {} : { flushSends: options.flushSends }),
+      ...(options.flushGivesUp === undefined ? {} : { flushGivesUp: options.flushGivesUp }),
+    },
     { steps: options.steps ?? 200, within: "20 seconds" },
   );
 };
@@ -247,6 +260,92 @@ describe("shared folders", () => {
           );
           expect(yield* Effect.promise(() => has(path!, "brief-2.md"))).toBe(false);
           expect(yield* Effect.promise(() => has(path!, "gone.md"))).toBe(true);
+        }),
+      ),
+    );
+  });
+
+  it("ends the round under way at its next step when a stop's flush asks, and sends the machine's files", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Twenty files that take 300 ms each to reach the machine: one six-second round.
+          const f = yield* folders(true, { slowWrites: () => true, firstCopy: "100 millis" });
+          const own = yield* f.folderOf(WS);
+          yield* Effect.promise(async () => {
+            await mkdir(join(own!, "evidence"));
+            for (let n = 0; n < 20; n += 1)
+              await writeFile(join(own!, "evidence", `shot-${n}.png`), `shot ${n}`);
+          });
+          const path = yield* f.forSession(threadOn(REMOTE));
+          yield* Effect.sleep("200 millis");
+          yield* Effect.promise(() => writeFile(join(path!, "report.md"), "from there"));
+          const started = Date.now();
+          expect(yield* f.flush(REMOTE)).toBe(0);
+          expect(Date.now() - started).toBeLessThan(2000);
+          expect(yield* Effect.promise(() => readFile(join(own!, "report.md"), "utf8"))).toBe(
+            "from there",
+          );
+        }),
+      ),
+    );
+  });
+
+  it("counts a stop's flush time from when it is asked, waiting for the round under way included", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // A file that takes 1.5 s to reach the machine holds the lock for most of the 2 s the
+          // flush has; each of the machine's files then takes 300 ms to read.
+          const f = yield* folders(true, {
+            slowWrites: (path) => path.startsWith("evidence/"),
+            slowReads: (path) => path.startsWith("up/"),
+            slowMs: 1500,
+            firstCopy: "10 millis",
+            flushSends: "2 seconds",
+          });
+          const own = yield* f.folderOf(WS);
+          yield* Effect.promise(async () => {
+            await mkdir(join(own!, "evidence"));
+            for (let n = 0; n < 3; n += 1)
+              await writeFile(join(own!, "evidence", `shot-${n}.png`), `shot ${n}`);
+          });
+          const path = yield* f.forSession(threadOn(REMOTE));
+          yield* Effect.sleep("150 millis");
+          yield* Effect.promise(async () => {
+            await mkdir(join(path!, "up"));
+            for (let n = 0; n < 10; n += 1)
+              await writeFile(join(path!, "up", `r-${n}.md`), `r${n}`);
+          });
+          const started = Date.now();
+          const unsent = yield* f.flush(REMOTE);
+          // Counted from when it was asked: it stops near 2 s, not 2 s after it got the lock.
+          expect(Date.now() - started).toBeLessThan(2700);
+          expect(unsent).toBeGreaterThan(0);
+          expect(unsent).toBeLessThan(10);
+        }),
+      ),
+    );
+  });
+
+  it("gives up on a stop's flush in time to say so, a file still under way", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders(true, {
+            every: "1 hour",
+            slowReads: () => true,
+            flushSends: "100 millis",
+            flushGivesUp: "500 millis",
+          });
+          const path = yield* f.forSession(threadOn(REMOTE));
+          const started = Date.now();
+          // Each 4 MiB part of the file takes 300 ms to read: 1.2 s for all four.
+          yield* Effect.promise(() =>
+            writeFile(join(path!, "big.bin"), Buffer.alloc(16 * 1024 * 1024)),
+          );
+          expect(yield* f.flush(REMOTE)).toBeUndefined();
+          expect(Date.now() - started).toBeLessThan(1500);
         }),
       ),
     );

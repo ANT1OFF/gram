@@ -229,15 +229,21 @@ export interface SharedRound {
   readonly left: number;
   /** Whether the budget ran out with steps left that the round would have taken. */
   readonly cut: boolean;
-  /** The machine's files the control plane still lacks: copies up deferred or never tried. */
-  readonly unsent: number;
+  /**
+   * The machine's files the control plane still lacks: copies up deferred or never tried, or
+   * `undefined` when the machine's listing was cut off and there may be more past it.
+   */
+  readonly unsent: number | undefined;
   readonly refused: ReadonlyArray<SharedRefusal>;
 }
 
 /** How much one round may do before it stops, so the next lists both sides again. */
 export interface SharedBudget {
   readonly steps: number;
+  /** Time for steps, counted once both sides are listed; the first step is always tried. */
   readonly within: Duration.Input;
+  /** A time, in epoch milliseconds, past which no step starts, listings included. */
+  readonly until?: number;
   /** Ends the round at the next step when true: a stop's flush is waiting for it, say. */
   readonly enough?: () => boolean;
 }
@@ -285,12 +291,12 @@ export const syncRound = (
   options: { readonly upOnly?: boolean } = {},
 ): Effect.Effect<SharedRound, unknown> =>
   Effect.gen(function* () {
-    const started = yield* Clock.currentTimeMillis;
     const within = Duration.toMillis(budget.within);
     const [onServer, onHost] = yield* Effect.all([server.list, host.list], {
       concurrency: 2,
     });
     const plan = planRound(onServer, onHost, base);
+    const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
     let copied = 0;
     let copiedUp = 0;
@@ -307,8 +313,12 @@ export const syncRound = (
     for (const step of inRoundOrder(plan.steps)) {
       const wanted = options.upOnly !== true || up(step);
       if (wanted && !cut) {
-        const spent = (yield* Clock.currentTimeMillis) - started;
-        cut = tried >= budget.steps || spent >= within || budget.enough?.() === true;
+        const now = yield* Clock.currentTimeMillis;
+        cut =
+          tried >= budget.steps ||
+          (tried > 0 && now - planned >= within) ||
+          (budget.until !== undefined && now >= budget.until) ||
+          budget.enough?.() === true;
       }
       if (!wanted || cut) {
         keepBase(pathOf(step));
@@ -351,7 +361,7 @@ export const syncRound = (
       deferred,
       left,
       cut,
-      unsent,
+      unsent: onHost.complete ? unsent : undefined,
       refused: plan.refused,
     };
   });

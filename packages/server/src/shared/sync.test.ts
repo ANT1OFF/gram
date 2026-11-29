@@ -18,6 +18,7 @@ import {
   NO_BASE,
   planRound,
   SHARED_DELETE_FREE,
+  SHARED_ROUND_BUDGET,
   type SharedBase,
   type SharedRound,
   type SharedSide,
@@ -344,6 +345,44 @@ describe("a round cut by its budget", () => {
     expect(rounds.reduce((sum, r) => sum + r.deleted, 0)).toBe(0);
     expect(await serverFiles()).toBe(31);
     expect(await text(host.root, "frames/f-29.txt")).toBe("f29");
+  });
+
+  it("tries a step even when listing took all of its time, so slow listings still make progress", async () => {
+    await put(server.root, "a.md", "a");
+    await put(server.root, "b.md", "b");
+    const done = await run(
+      syncRound(side(server), side(host), NO_BASE, { steps: 200, within: "0 millis" }),
+    );
+    expect(done).toMatchObject({ copied: 1, left: 1, cut: true });
+  });
+
+  it("starts no step past its deadline, and counts the machine's files it didn't send", async () => {
+    await put(host.root, "a.md", "a");
+    await put(server.root, "b.md", "b");
+    const done = await run(
+      syncRound(
+        side(server),
+        side(host),
+        NO_BASE,
+        { steps: 200, within: "1 minute", until: 0 },
+        { upOnly: true },
+      ),
+    );
+    expect(done).toMatchObject({ copied: 0, left: 2, unsent: 1 });
+    expect(await exists(server.root, "a.md")).toBe(false);
+  });
+
+  it("can't say how much the machine left unsent when its listing was cut off", async () => {
+    await put(host.root, "a.md", "a");
+    const cutOff: SharedSide = {
+      ...side(host),
+      list: Effect.map(host.list, (listing) => ({ ...listing, complete: false })),
+    };
+    const done = await run(
+      syncRound(side(server), cutOff, NO_BASE, SHARED_ROUND_BUDGET, { upOnly: true }),
+    );
+    expect(done.copied).toBe(1);
+    expect(done.unsent).toBeUndefined();
   });
 
   it("goes deletes first, then the machine's files up, then what the machine is owed", async () => {

@@ -45,10 +45,15 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
 /**
- * How long a stop's flush spends sending the machine's files up, across its workspaces: inside the
- * stop's 15 seconds (`SHARED_FLUSH_MS`), with room for the round it ends and a file under way.
+ * How long a stop's flush spends sending the machine's files up, across its workspaces, counted
+ * from when it is asked: waiting for a round under way, listing and copying all come out of it.
  */
 export const SHARED_FLUSH_SENDS = Duration.seconds(10);
+/**
+ * When a stop's flush gives up, a file still under way or not: inside the stop's 15 seconds
+ * (`SHARED_FLUSH_MS`), so it says what it left before the stop stops waiting for it.
+ */
+export const SHARED_FLUSH_GIVES_UP = Duration.seconds(13);
 const LOG_ROUNDS_SLOWER_THAN = Duration.seconds(5);
 /**
  * How long `placesOf` waits for a machine to say where its mirror is before it goes on without
@@ -109,7 +114,12 @@ export const makeSharedFolders = (
   dataDir: string,
   hosts: Pick<WorkerHostsShape, "get">,
   every: Duration.Input = SHARED_SYNC_EVERY,
-  waits: { readonly round: Duration.Input; readonly firstCopy: Duration.Input } = {
+  waits: {
+    readonly round: Duration.Input;
+    readonly firstCopy: Duration.Input;
+    readonly flushSends?: Duration.Input;
+    readonly flushGivesUp?: Duration.Input;
+  } = {
     round: SHARED_ROUND_WAIT,
     firstCopy: SHARED_FIRST_COPY_WAIT,
   },
@@ -176,7 +186,7 @@ export const makeSharedFolders = (
     const round = (
       hostId: HostId,
       workspaceId: WorkspaceId,
-      kind: { readonly flush: Duration.Input } | undefined = undefined,
+      kind: { readonly flushUntil: number } | undefined = undefined,
     ) =>
       rounds.withLock(
         keyOf(hostId, workspaceId),
@@ -197,7 +207,11 @@ export const makeSharedFolders = (
                 own,
                 sideOf(host.value.shared, workspaceId),
                 base,
-                { steps: Number.POSITIVE_INFINITY, within: kind.flush },
+                {
+                  steps: Number.POSITIVE_INFINITY,
+                  within: Duration.infinity,
+                  until: kind.flushUntil,
+                },
                 { upOnly: true },
               );
           if (JSON.stringify(done.base) !== JSON.stringify(base))
@@ -326,18 +340,34 @@ export const makeSharedFolders = (
         const keys = workspaces.map((workspaceId) => keyOf(hostId, workspaceId));
         for (const key of keys) flushing.set(key, (flushing.get(key) ?? 0) + 1);
         return Effect.gen(function* () {
-          const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SHARED_FLUSH_SENDS);
-          let unsent: number | undefined = 0;
-          for (const workspaceId of workspaces) {
-            const within = Math.max(0, until - (yield* Clock.currentTimeMillis));
-            const done = yield* round(hostId, workspaceId, { flush: within });
-            unsent =
-              unsent === undefined || done?.unsent === undefined ? undefined : unsent + done.unsent;
-          }
+          const until =
+            (yield* Clock.currentTimeMillis) +
+            Duration.toMillis(waits.flushSends ?? SHARED_FLUSH_SENDS);
+          const sent = yield* Effect.gen(function* () {
+            let unsent: number | undefined = 0;
+            for (const workspaceId of workspaces) {
+              const done = yield* round(hostId, workspaceId, { flushUntil: until });
+              unsent =
+                unsent === undefined || done?.unsent === undefined
+                  ? undefined
+                  : unsent + done.unsent;
+            }
+            return unsent;
+          }).pipe(Effect.timeoutOption(waits.flushGivesUp ?? SHARED_FLUSH_GIVES_UP));
+          const unsent = sent._tag === "Some" ? sent.value : undefined;
           if (unsent !== 0)
             yield* Effect.logWarning(
               "shared folder: a stop's flush left files on the machine",
-            ).pipe(Effect.annotateLogs({ hostId, unsent: unsent ?? "unknown: a round failed" }));
+            ).pipe(
+              Effect.annotateLogs({
+                hostId,
+                unsent:
+                  unsent ??
+                  (sent._tag === "None"
+                    ? "unknown: out of time"
+                    : "unknown: a round failed, or its listing was cut off"),
+              }),
+            );
           return unsent;
         }).pipe(
           Effect.ensuring(

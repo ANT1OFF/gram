@@ -1315,13 +1315,15 @@ threads, which have no workspace, and memory updates get no shared folder.
   the machine is connected, Gram brings the mirror and its own folder in step every five seconds,
   in both directions. A session's open waits up to 30 seconds for the mirror to be in step. On a
   machine that has never held the folder, the open waits 3 seconds at most and the first copy
-  carries on in the background. A round does at most 200 steps or about 20 seconds, then the next
+  carries on in the background. A round does at most 200 steps, or about 20 seconds of them after it has listed both sides (always at least one), then the next
   starts at once and lists both sides again, so a first copy is many short rounds: in each, deletes
   go first, then every file the machine wrote, then what it is owed, newest first among files up to
   64 KB, then up to 1 MB, then larger. A file a thread writes during a first copy leaves its
   machine within a round, and notes and recent files arrive before old and large ones. When the
-  machine is readied to stop, one last round only sends the machine's files up, for at most 10
-  seconds, and logs a warning with how many it couldn't send. A file changed on one side goes
+  machine is readied to stop, the round under way ends at its next step and one last round only
+  sends the machine's files up, starting none 10 seconds after it was asked and giving up at 13,
+  inside the stop's 15; it logs a warning with how many files it couldn't send, or that it can't
+  tell. A file changed on one side goes
   to the other, and a file deleted on one side is deleted on the other. When a file changed on both sides, the later write wins, and an
   edit beats a delete. Every write and delete names the version it replaces, so a file that changed
   again since it was listed waits for the next round instead of being overwritten. What the two
