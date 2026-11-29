@@ -2,11 +2,13 @@ import {
   type CarriedFile,
   type CarriedSessionRef,
   type Checkout,
+  EARLIER_HELD_MAX,
   type HostId,
   hostOf,
   InvalidState,
   isLocalHost,
   type MovedSession,
+  SESSION_CARRY_MAX_BYTES,
   SESSION_CARRY_PART_BYTES,
   type Thread,
   type ThreadId,
@@ -19,14 +21,15 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
+import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { DETACHED_GRACE_MS } from "./dial.ts";
 import type { HostConnection } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork } from "./stop-resume.ts";
 import { FOLDER_THERE } from "./stop.ts";
-import { carriedRefOf, makeMoveOwed } from "./worker-move-owed.ts";
+import { carriedRefOf, heldOf, makeMoveOwed } from "./worker-move-owed.ts";
+import { makeMoveSource } from "./worker-move-source.ts";
 
 const refuse = (message: string, threadId?: ThreadId) =>
   new InvalidState({ message, ...(threadId === undefined ? {} : { threadId }) });
@@ -40,7 +43,6 @@ const CLONE_WITHIN = "10 minutes";
 const RESTORE_WITHIN = "10 minutes";
 const CARRY_WITHIN = "5 minutes";
 const TIDY_WITHIN = "2 minutes";
-
 /** The place a move takes on the machine it goes to, by whoever decides placements. */
 export interface MovePlace {
   /** The placement the thread is recorded with there; none on a machine that isn't workers'. */
@@ -104,17 +106,25 @@ export interface WorkerMoved {
 }
 
 export interface WorkerMoveDeps {
-  readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list">;
-  readonly store: Pick<ThreadStore["Service"], "getThread">;
+  readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list" | "states">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
     "relocate" | "startSession" | "status" | "updateThread"
   >;
   /**
    * How long a machine must have been without a connection before `source: "gone"` is taken
-   * (`DETACHED_GRACE_MS`, the time its host keeps its sessions without one). Tests shorten it.
+   * (`GONE_AFTER_MS`, past the time its host keeps its sessions without one). Tests shorten it.
    */
   readonly goneAfterMs?: number;
+  /**
+   * When this Gram started, epoch ms: a machine is counted without a connection from then at the
+   * earliest, as nothing says it didn't dial in while this Gram was down. This process's start
+   * unless given.
+   */
+  readonly startedAt?: number;
+  /** How long a live move waits for a stopped machine it leaves to be started (`WAKE_WAIT_MS`). */
+  readonly wakeWithinMs?: number;
 }
 
 const cut = (text: string, max = 400) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -291,6 +301,8 @@ const carry = (
     const { files } = yield* reader.list(from);
     if (files.length === 0)
       return { note: "its conversation's file wasn't on the machine it left" };
+    if (files.reduce((sum, file) => sum + file.size, 0) > SESSION_CARRY_MAX_BYTES)
+      return { note: `its conversation is over ${SESSION_CARRY_MAX_BYTES / 2 ** 20} MB` };
     for (const file of files) yield* copyFile(reader, writer, threadId, from, to, file);
     const placed = yield* writer.place({ ...to, threadId, files });
     return placed.placed
@@ -306,12 +318,8 @@ const carry = (
   );
 };
 
-const seenAway = new Map<HostId, number>();
-const firstSeenAway = (id: HostId, now: number): number => {
-  const seen = seenAway.get(id) ?? now;
-  seenAway.set(id, seen);
-  return seen;
-};
+const owesHandOver = (thread: Thread) =>
+  thread.relocated?.handOver !== undefined && thread.relocated.handOver.failed === undefined;
 
 /**
  * Moving a thread's work from one machine to another (docs/design/move-a-worker.md): its folders,
@@ -326,25 +334,46 @@ const firstSeenAway = (id: HostId, now: number): number => {
  * to its digest; then the checkout is written, once, if nothing started meanwhile. Until that
  * write the machine it leaves is as it was and everything made on the other is removed again, so
  * a move can be abandoned at any step. After it, what the thread left behind is removed.
+ *
+ * What the thread's last move still owes is settled first: a hand-over its provider hasn't
+ * confirmed refuses another move, as its branches may still be on the machine before that; the
+ * folders the machines it left still hold are released where they can be, and carried on the
+ * record (`ThreadRelocated.earlierHeld`) where they can't yet.
  */
 export const makeWorkerMove = (deps: WorkerMoveDeps) => {
   const owed = makeMoveOwed(deps);
+  const { asleep, notGone, wake } = makeMoveSource(deps);
   const connectionTo = (id: HostId, what: string) =>
     deps.hosts
       .connection(id)
       .pipe(Effect.mapError((error) => refuse(`${what}: ${cut(error.message)}`)));
 
-  const notGone = (from: HostId, name: string, connected: boolean) =>
+  const settledBefore = (first: Thread, input: WorkerMoveInput) =>
     Effect.gen(function* () {
-      if (connected) seenAway.delete(from);
-      if (connected)
-        return `${name} is connected, so it isn't lost: move the worker without lost, and its work is kept as it is now.`;
-      const now = yield* Clock.currentTimeMillis;
-      const left = deps.hosts.stops.lastThere(from) ?? firstSeenAway(from, now);
-      const grace = deps.goneAfterMs ?? DETACHED_GRACE_MS;
-      return now - left >= grace
-        ? undefined
-        : `${name} lost its connection less than ${Math.ceil(grace / 60_000)} minutes ago, and its host keeps a session that long without one. Move it as lost in ${Math.ceil((grace - (now - left)) / 1000)} seconds, if it isn't back by then.`;
+      const again = deps.store
+        .getThread(first.id)
+        .pipe(Effect.mapError(() => refuse("There is no such thread.", first.id)));
+      let thread = first;
+      if (owesHandOver(thread) && input.settle !== undefined) {
+        yield* input.settle(thread);
+        thread = yield* again;
+      }
+      if (owesHandOver(thread))
+        return yield* refuse(
+          `Its last move isn't settled yet: its machines' provider hasn't confirmed that its branches went with it to ${thread.relocated!.to}. That is asked again every few minutes; move it once it is.`,
+          thread.id,
+        );
+      if (heldOf(thread).length > 0) {
+        yield* owed.release(thread.id);
+        thread = yield* again;
+      }
+      const held = heldOf(thread);
+      if (held.length > EARLIER_HELD_MAX)
+        return yield* refuse(
+          `It has moved ${held.length} times without a session opening where it went, and the machines it left still hold its folders. Let a session of it open where it is before moving it again.`,
+          thread.id,
+        );
+      return { thread, held };
     });
 
   const keepNow = (thread: Thread, from: HostId) =>
@@ -413,14 +442,14 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
     Effect.gen(function* () {
       const { threadId, to } = input;
       const gone = input.source === "gone";
-      const thread = yield* deps.store
+      const asked = yield* deps.store
         .getThread(threadId)
         .pipe(Effect.mapError(() => refuse("There is no such thread.", threadId)));
       const toName = nameOf(deps, to);
-      const before = thread.relocated;
-      if (input.key !== undefined && before?.key === input.key && hostOf(thread.checkout) === to)
+      const before = asked.relocated;
+      if (input.key !== undefined && before?.key === input.key && hostOf(asked.checkout) === to)
         return {
-          thread,
+          thread: asked,
           moved: false,
           from: before.from,
           to: before.to,
@@ -429,6 +458,10 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(before.sessionNote === undefined ? {} : { sessionNote: before.sessionNote }),
           omitted: before.omitted ?? [],
         };
+      const first = moveRefusal(asked, to);
+      if (first !== undefined) return yield* refuse(first, threadId);
+      const { thread, held: earlierHeld } = yield* settledBefore(asked, input);
+      let stillHeld = earlierHeld;
       const refusal = moveRefusal(thread, to);
       if (refusal !== undefined) return yield* refuse(refusal, threadId);
       const from = hostOf(thread.checkout);
@@ -446,7 +479,11 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       }
       const source = gone
         ? undefined
-        : yield* connectionTo(from, `${fromName}, the machine it runs on, can't be reached`);
+        : there._tag === "Some"
+          ? there.value
+          : asleep(from)
+            ? yield* wake(from, fromName)
+            : yield* connectionTo(from, `${fromName}, the machine it runs on, can't be reached`);
       if (source !== undefined && source.stop.keep === undefined)
         return yield* refuse(
           `${fromName} runs an older Gram that can't keep a thread's work for a move. Update it, then move it again.`,
@@ -476,6 +513,12 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         if (had?.packing === "exclusive" && place?.placement?.packing !== "exclusive")
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept = source === undefined ? lastKept(thread, from) : yield* keepNow(thread, from);
+        if (earlierHeld.some((held) => held.fromHost === to)) {
+          yield* owed.reclaim(threadId, to);
+          stillHeld = heldOf(
+            yield* deps.store.getThread(threadId).pipe(Effect.orElseSucceed(() => thread)),
+          );
+        }
         const built: Array<{
           readonly kept: KeptFolder;
           readonly checkout: Checkout;
@@ -547,6 +590,14 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(gone && savedAt !== undefined ? { workSavedAt: savedAt } : {}),
           omitted: left.map((line) => cut(line)).slice(0, 16),
           ...(input.key === undefined ? {} : { key: input.key }),
+          ...(stillHeld.length === 0
+            ? {}
+            : {
+                earlierHeld: stillHeld.map((each) => ({
+                  ...each,
+                  folders: each.folders.slice(0, 16),
+                })),
+              }),
           ...(gone
             ? {}
             : {
@@ -638,7 +689,12 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
                     "It is in the middle of a turn. Move it once the turn has ended.",
                     threadId,
                   )
-                : error
+                : error.message === BACKGROUND_WORK
+                  ? refuse(
+                      "Its agent has work running in the background (a shell or a subagent), which ends where it runs. Move it once that has ended.",
+                      threadId,
+                    )
+                  : error
               : refuse("The thread is gone.", threadId),
           ),
           Effect.onExit((exit) => (exit._tag === "Success" ? Effect.void : abandon)),

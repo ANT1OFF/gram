@@ -69,6 +69,7 @@ export const setup = (
   Effect.gen(function* () {
     const calls: Call[] = [];
     const refuse: { code: string | undefined } = { code: undefined };
+    const handed: { branches: number | undefined } = { branches: undefined };
     const online = new Map<string, { id: string; name: string }>();
     const seated = new Map<string, string[]>();
     const keeps = options.seats !== false;
@@ -139,7 +140,7 @@ export const setup = (
           if (call === "workers") {
             if (!keeps) return { ok: true as const, status: 404, body: { code: "not_found" } };
             const here = seated.get(name) ?? [];
-            const attach = body["attach"] as { worker: string } | undefined;
+            const attach = body["attach"] as { worker: string; movedFrom?: unknown } | undefined;
             const detach = (body["detach"] as string[] | undefined) ?? [];
             const refused = options.refuseSeat ?? refuse.code;
             if (attach !== undefined && refused !== undefined)
@@ -184,7 +185,18 @@ export const setup = (
               ...(attach === undefined || kept.includes(attach.worker) ? [] : [attach.worker]),
             ];
             seated.set(name, after);
-            return { ok: true as const, status: 200, body: { workers: after, cap, size: "large" } };
+            return {
+              ok: true as const,
+              status: 200,
+              body: {
+                workers: after,
+                cap,
+                size: "large",
+                ...(attach?.movedFrom === undefined || handed.branches === undefined
+                  ? {}
+                  : { moved: { branches: handed.branches } }),
+              },
+            };
           }
           return { ok: true as const, status: 200, body: {} };
         }),
@@ -248,7 +260,19 @@ export const setup = (
     const startsOf = () => calls.filter((each) => each.call === "start");
     const attachesOf = () =>
       calls.filter((each) => each.call === "workers" && each.body["attach"] !== undefined);
-    return { spawn, plan, calls, startsOf, attachesOf, online, seated, claims, deps, refuse };
+    return {
+      spawn,
+      plan,
+      calls,
+      startsOf,
+      attachesOf,
+      online,
+      seated,
+      claims,
+      deps,
+      refuse,
+      handed,
+    };
   });
 
 export const prepare = (planned: {

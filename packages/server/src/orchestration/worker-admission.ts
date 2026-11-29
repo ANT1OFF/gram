@@ -55,13 +55,20 @@ export interface MovingPlace {
   readonly giveUp: Effect.Effect<void>;
   /** The machine it came from and its seat there, where the provider is told of moves. */
   readonly movedFrom?: { readonly machine: string; readonly seat?: string | undefined };
+  /**
+   * It came from one of the provider's workers' machines, and the provider isn't told of moves:
+   * its branches stay that machine's.
+   */
+  readonly untold?: true;
 }
 
 /**
  * How telling a provider of a move came out (`handOver`): it took it, or keeps nothing to take;
- * it refused, in its words, which is final; or it didn't answer, and is asked again.
+ * it took it and moved none of the branches named (`none`: never pushed from the machine left, or
+ * already moved by an ask whose answer was lost); it refused, in its words, which is final; or it
+ * didn't answer, and is asked again.
  */
-export type HandOverOutcome = "done" | "unknown" | { readonly refused: string };
+export type HandOverOutcome = "done" | "none" | "unknown" | { readonly refused: string };
 
 export const makeWorkerAdmission = ({
   deps,
@@ -260,12 +267,12 @@ export const makeWorkerAdmission = ({
         if (seats !== undefined && offer !== undefined)
           yield* seats.seats({ name: machine.name, detach: [seat] });
       }).pipe(Effect.ignore);
+      const theirs = was !== undefined && left !== undefined && seats?.theirs(left) === true;
       return {
         placement: placed,
         giveUp,
-        ...(told && was !== undefined && seats.theirs(left)
-          ? { movedFrom: { machine: was.machine, seat: was.seat } }
-          : {}),
+        ...(told && theirs ? { movedFrom: { machine: was.machine, seat: was.seat } } : {}),
+        ...(!told && theirs ? { untold: true as const } : {}),
       };
     });
 
@@ -291,7 +298,10 @@ export const makeWorkerAdmission = ({
         },
       });
       if (answered.kind === "refused") return { refused: answered.message };
-      return answered.kind === "unknown" ? "unknown" : "done";
+      if (answered.kind === "unknown") return "unknown";
+      return answered.kind === "seats" && answered.moved?.branches === 0 && owed.branches.length > 0
+        ? "none"
+        : "done";
     }).pipe(Effect.catchCause(() => Effect.succeed<HandOverOutcome>("unknown")));
 
   return { confirm, adopting, reviving, opening, moving, handOver };

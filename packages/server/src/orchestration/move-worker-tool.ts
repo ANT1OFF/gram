@@ -110,7 +110,9 @@ export interface MoveWorkerDeps {
    */
   readonly now?: () => number;
   /** The joined machines' connections; left out, the server's own (`RemoteHosts`). */
-  readonly hosts?: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list"> | undefined;
+  readonly hosts?:
+    | Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list" | "states">
+    | undefined;
 }
 
 /** What the orchestrator reads of a move that went through. */
@@ -131,6 +133,9 @@ export const movedResult = (moved: WorkerMoved) => ({
   ...(moved.sourceKept === undefined ? {} : { sourceKept: moved.sourceKept }),
 });
 
+const UNTOLD =
+  "Its machines' provider isn't told of moves, so its branches stay with the machine it left: a push to them from the new machine may be refused. If it is, have it push a branch of its own and open a pull request from that.";
+
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
   giveUp: place.giveUp,
@@ -139,6 +144,8 @@ const placeFrom = (place: MovingPlace): MovePlace => ({
 
 const pushNote = (thread: Thread): string | undefined => {
   const owed = thread.relocated?.handOver;
+  if (thread.relocated?.handedNone === true)
+    return "Its machines' provider moved none of its branches to the new machine: a branch it pushed from the old one may be refused from here. If it is, have it push a branch of its own and open a pull request from that.";
   if (owed === undefined) return undefined;
   return owed.failed === undefined
     ? "Its machines' provider hasn't confirmed that its branches went with it. It is asked again every few minutes; until then a push from the new machine may be refused."
@@ -259,7 +266,9 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           relocated:
             outcome === "done"
               ? rest
-              : { ...rest, handOver: { ...handOver, failed: outcome.refused.slice(0, 400) } },
+              : outcome === "none"
+                ? { ...rest, handedNone: true as const }
+                : { ...rest, handOver: { ...handOver, failed: outcome.refused.slice(0, 400) } },
         };
       });
     }).pipe(Effect.catchCause(() => Effect.void));
@@ -334,23 +343,27 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         );
       const refused = moveRefusal(worker, to);
       if (refused !== undefined) return yield* fail(refused);
+      let untold = false;
       const moved = yield* mover
         .move({
           threadId: worker.id,
           to,
           key: target.key,
           ...(target.lost === true ? { source: "gone" as const } : {}),
-          place: planner.admission
-            .moving(caller.id, worker, to, target.placement)
-            .pipe(Effect.map(placeFrom), Effect.mapError(asInvalid)),
+          place: planner.admission.moving(caller.id, worker, to, target.placement).pipe(
+            Effect.tap((place) => Effect.sync(() => void (untold = place.untold === true))),
+            Effect.map(placeFrom),
+            Effect.mapError(asInvalid),
+          ),
           settle,
         })
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);
       lookNow();
-      const push = pushNote(
-        yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)),
-      );
+      const push =
+        moved.moved && untold
+          ? UNTOLD
+          : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
       return { ...moved, ...(push === undefined ? {} : { push }) };
     });
 
