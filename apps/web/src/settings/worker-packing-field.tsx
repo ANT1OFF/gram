@@ -4,13 +4,18 @@ import {
   heavyStepsOf,
   heavyStepsSetOf,
   type OrchestratorCharter,
-  packingAllowed,
-  packingCap,
   type WorkerPackingDefault,
   workerPackingOf,
   type WorkspaceId,
 } from "@gram/contracts";
+import {
+  packingAllowed,
+  packingCap,
+  WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
 import { useQuery } from "@tanstack/react-query";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { formatClockTime } from "@/lib/time";
 import { useApi } from "@/api/context";
@@ -49,6 +54,8 @@ const HEAVY_SAVED: Readonly<Record<HeavySteps, string>> = {
 
 const NOT_ALLOWED = "Your organisation doesn't allow it";
 
+const decodeAllowance = Schema.decodeUnknownOption(WorkerPackingAllowance);
+
 const CAP_CHOICES = [
   { value: "provider", label: "Its own" },
   { value: "1", label: "1" },
@@ -85,7 +92,7 @@ export function WorkerPackingField({
     retry: false,
   });
   if (!hosted) return null;
-  const allowance = data?.allowance;
+  const allowance = Option.getOrUndefined(decodeAllowance(data));
   const packing = workerPackingOf(charter);
   const packingOptions = PACKING_CHOICES.map((choice) =>
     packingAllowed(allowance, choice.value) ? choice : { ...choice, disabledReason: NOT_ALLOWED },

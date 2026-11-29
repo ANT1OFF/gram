@@ -739,7 +739,7 @@ export type LimitUse = typeof LimitUse.Type;
  * held instead of spawned, and starts on its own when the limit resets or a turn on the agent goes
  * through. Absent is normal.
  */
-export const BriefPriority = Schema.Literals(["low", "normal"]);
+export const BriefPriority = /* @__PURE__ */ Schema.Literals(["low", "normal"]);
 export type BriefPriority = typeof BriefPriority.Type;
 
 /**
@@ -1488,13 +1488,17 @@ export const WORKER_ANSWER_MAX = 2000;
  * An orchestrator answered a worker's question in the user's place, which only a workspace at
  * `full` autonomy allows. Shown in both transcripts, so the user can see what was said for them.
  */
-export const WorkerAnswer = Schema.Struct({
+export const WorkerAnswer = /* @__PURE__ */ Schema.Struct({
   /** The worker that asked. */
   threadId: ThreadId,
   requestId: RequestId,
   /** The questions as the worker put them, one per line. */
-  question: Schema.String.check(Schema.isMaxLength(WORKER_ANSWER_MAX)),
-  answer: Schema.String.check(Schema.isMaxLength(WORKER_ANSWER_MAX)),
+  question: /* @__PURE__ */ Schema.String.check(
+    /* @__PURE__ */ Schema.isMaxLength(WORKER_ANSWER_MAX),
+  ),
+  answer: /* @__PURE__ */ Schema.String.check(
+    /* @__PURE__ */ Schema.isMaxLength(WORKER_ANSWER_MAX),
+  ),
   /** Epoch ms. */
   at: Schema.Number,
 });
@@ -1504,43 +1508,47 @@ export type WorkerAnswer = typeof WorkerAnswer.Type;
  * A thread's agent session was replaced by a fresh one: an orchestrator's carrying a checkpoint,
  * or (`switch`) any thread moved to the other agent.
  */
-export const Handoff = Schema.Struct({
-  previousAgentSessionId: Schema.optionalKey(Schema.String),
-  reason: Schema.Literals(["context", "compactions", "user", "switch"]),
+export const Handoff = /* @__PURE__ */ Schema.Struct({
+  previousAgentSessionId: /* @__PURE__ */ Schema.optionalKey(Schema.String),
+  reason: /* @__PURE__ */ Schema.Literals(["context", "compactions", "user", "switch"]),
   /**
    * The old session wrote nothing to memory first: the user skipped the checkpoint, or the session
    * was in error and couldn't take one.
    */
-  unsaved: Schema.optionalKey(Schema.Boolean),
+  unsaved: /* @__PURE__ */ Schema.optionalKey(Schema.Boolean),
   /**
    * Why nothing was saved, with `unsaved`: `failed` when the old session was in error, though a
    * save was asked for. Absent: the user skipped it.
    */
-  unsavedBecause: Schema.optionalKey(Schema.Literal("failed")),
+  unsavedBecause: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Literal("failed")),
   /** A switch's: the agent the thread left. */
-  previousAgent: Schema.optionalKey(AgentKind),
+  previousAgent: /* @__PURE__ */ Schema.optionalKey(AgentKind),
   /**
    * A fresh session onto another model's: the agent it opened on. With `previousAgent`,
    * `previousModel` and `model`, which a switch also sets.
    */
-  agent: Schema.optionalKey(AgentKind),
+  agent: /* @__PURE__ */ Schema.optionalKey(AgentKind),
   /** A switch's: the model id the thread left, and the one it continued on. */
-  previousModel: Schema.optionalKey(Schema.String),
-  model: Schema.optionalKey(Schema.String),
+  previousModel: /* @__PURE__ */ Schema.optionalKey(Schema.String),
+  model: /* @__PURE__ */ Schema.optionalKey(Schema.String),
   /** A switch's: the attempt (`SessionSwitch.id`) that wrote it, so a restart writes it once. */
-  switchId: Schema.optionalKey(Schema.String),
+  switchId: /* @__PURE__ */ Schema.optionalKey(Schema.String),
   /**
    * A switch's: how its note was to be written. `outgoing`, by the old session in one last turn;
    * `limit`, by the new agent in a work-free first turn, as the old one was out of usage or errored;
    * `none`, the user left it out.
    */
-  noteMode: Schema.optionalKey(SwitchNoteMode),
+  noteMode: /* @__PURE__ */ Schema.optionalKey(SwitchNoteMode),
   /** Limit mode's: why the old agent wrote no note, out of usage or its last turn failed. */
-  limit: Schema.optionalKey(Schema.Literals(["usage", "failed"])),
+  limit: /* @__PURE__ */ Schema.optionalKey(/* @__PURE__ */ Schema.Literals(["usage", "failed"])),
   /** A switch's handoff note, once written, and who wrote it. */
-  note: Schema.optionalKey(HandoffNote),
+  note: /* @__PURE__ */ Schema.optionalKey(HandoffNote),
   /** A switch's facts from Gram's own state, exactly as the new session was given them. */
-  facts: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(HANDOFF_FACTS_MAX_CHARS))),
+  facts: /* @__PURE__ */ Schema.optionalKey(
+    /* @__PURE__ */ Schema.String.check(
+      /* @__PURE__ */ Schema.isMaxLength(HANDOFF_FACTS_MAX_CHARS),
+    ),
+  ),
   /** Epoch ms. */
   at: Schema.Number,
 });

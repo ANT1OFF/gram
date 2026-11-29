@@ -5,14 +5,16 @@ import {
   type Thread,
   type ThreadId,
   type WorkerLedgerEntry,
-  type PackingPick,
-  packingCap,
   WORKERS_PER_MACHINE_MAX,
   type WorkerPacking,
-  type WorkerPackingAllowance,
   workerPackingOf,
   workersPerMachineOf,
 } from "@gram/contracts";
+import {
+  type PackingPick,
+  packingCap,
+  type WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
 import { WORKER_MACHINE_PICKS, type WorkerMachinePick } from "../embedding/worker-machines.ts";
 import type { ProvidedWorkerMachine, SeatRefusal } from "../embedding/worker-seats.ts";
 import { compactWorkerRow } from "./ledger.ts";

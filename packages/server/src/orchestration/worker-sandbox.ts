@@ -4,10 +4,10 @@ import {
   hostOf,
   ThreadId,
   type WorkerPacking,
-  packingAllowed,
   type WorkerPlacement,
   workerPackingOf,
 } from "@gram/contracts";
+import { packingAllowed } from "@gram/contracts/worker-packing-allowance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

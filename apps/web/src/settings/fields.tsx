@@ -321,17 +321,17 @@ export function OptionGroup<T extends string>({
   const slab = useId();
   const cards = options.some((option) => option.description !== undefined);
   const radios = useRovingRadios(
-    options.filter((option) => option.disabledReason === undefined),
+    options.filter((option) => !option.disabledReason),
     value,
     onChange,
   );
   const why = (option: OptionGroupOption<T>, control: ReactElement) =>
-    option.disabledReason === undefined ? (
-      control
-    ) : (
+    option.disabledReason ? (
       <WhyDisabled key={option.value} reason={option.disabledReason}>
         {control}
       </WhyDisabled>
+    ) : (
+      control
     );
   if (cards)
     return (
@@ -360,7 +360,7 @@ export function OptionGroup<T extends string>({
                   ? {}
                   : { "aria-description": option.description })}
                 data-testid={option.testId}
-                disabled={disabled || option.disabledReason !== undefined}
+                disabled={disabled || !!option.disabledReason}
                 className={CHOICE_CARD}
               >
                 {checked && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
@@ -396,7 +396,7 @@ export function OptionGroup<T extends string>({
             variant="ghost"
             className={cn(SEGMENT, SEGMENT_ROOMY)}
             data-testid={option.testId}
-            disabled={disabled || option.disabledReason !== undefined}
+            disabled={disabled || !!option.disabledReason}
           >
             {option.value === value && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
             {option.label}

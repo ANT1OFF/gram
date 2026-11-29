@@ -154,7 +154,7 @@ export const orchestrationHandlers = Effect.gen(function* () {
         const holder = state.workspace.orchestratorThreadId;
         const allowance =
           holder === undefined ? undefined : yield* packingAllowanceOf(machines, holder);
-        return allowance === undefined ? {} : { allowance };
+        return allowance ?? null;
       }),
     "orchestrator.setPaused": ({ workspaceId, paused }) =>
       orchestration.setPaused(workspaceId, paused),

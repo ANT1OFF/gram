@@ -1,4 +1,8 @@
-import { fieldsOf, ProviderPackingMode, type WorkerPackingAllowance } from "@gram/contracts";
+import { fieldsOf } from "@gram/contracts";
+import {
+  ProviderPackingMode,
+  type WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";

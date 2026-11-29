@@ -4,8 +4,8 @@ import {
   hostOf,
   type Thread,
   type ThreadId,
-  type WorkerPackingAllowance,
 } from "@gram/contracts";
+import type { WorkerPackingAllowance } from "@gram/contracts/worker-packing-allowance";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { OnDemand } from "../embedding/on-demand.ts";

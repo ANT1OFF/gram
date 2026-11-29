@@ -1,4 +1,5 @@
-import type { AgentKind, WorkerPackingAllowance } from "@gram/contracts";
+import type { AgentKind } from "@gram/contracts";
+import type { WorkerPackingAllowance } from "@gram/contracts/worker-packing-allowance";
 
 /** `"1"`: the session is rejected, as after the server's launch token changed. */
 export const MOCK_SESSION_EXPIRED_KEY = "gram.mock.sessionExpired";

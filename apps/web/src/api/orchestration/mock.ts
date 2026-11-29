@@ -92,10 +92,7 @@ export function createOrchestrationMock(
     },
     setOrchestratorCharter: (workspaceId, charter) =>
       orchestration.setCharter(workspaceId, charter),
-    workerPackingAllowance: async () => {
-      const allowance = mockWorkerPacking();
-      return allowance === undefined ? {} : { allowance };
-    },
+    workerPackingAllowance: async () => mockWorkerPacking() ?? null,
     setOrchestratorPaused: (workspaceId, paused) => orchestration.setPaused(workspaceId, paused),
     orchestratorLedger: (workspaceId) => orchestration.ledger(workspaceId),
     answerWorkerQuestion: (input) => orchestration.answerWorkerQuestion(input),
