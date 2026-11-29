@@ -1,5 +1,6 @@
 import {
   InvalidState,
+  isSharedHeldName,
   isSharedPath,
   SHARED_ABSENT,
   SHARED_FILE_MAX_BYTES,
@@ -40,6 +41,8 @@ const TRASH_BY_DELETE_TIME = `${SHARED_RESERVED_PREFIX}trash`;
 export const SHARED_TRASH_KEEP_MS = 7 * DAY_MS;
 const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
 const MAX_DEPTH = 32;
+/** What a write refused for want of room starts with, as a host of any release words it. */
+export const SHARED_FOLDER_FULL = "The shared folder is full";
 const MAX_HELD = 1_000;
 
 export interface SharedWrite {
@@ -253,12 +256,12 @@ export const sharedTree = (
         const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
         const absolute = join(folder, entry.name);
         if (entry.isDirectory()) {
-          if (depth >= MAX_DEPTH || !isSharedPath(path)) hold(path);
+          if (depth >= MAX_DEPTH || !isSharedPath(path) || isSharedHeldName(path)) hold(path);
           else await walk(absolute, path, depth + 1);
           continue;
         }
         if (!entry.isFile()) continue;
-        if (!isSharedPath(path)) {
+        if (!isSharedPath(path) || isSharedHeldName(path)) {
           hold(path);
           continue;
         }
@@ -331,13 +334,15 @@ export const sharedTree = (
 
   const full = (path: string) =>
     invalid(
-      `The shared folder is full (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
+      `${SHARED_FOLDER_FULL} (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
     );
 
   const write = (request: SharedWrite) =>
     attempt(`Couldn't write ${request.path}`, async () => {
       const { path, offset, size, sha256, ifMatch, mtimeMs } = request;
       if (size > SHARED_FILE_MAX_BYTES) throw invalid(`${path} is too large to share`);
+      if (isSharedHeldName(path))
+        throw invalid(`${path} may hold a secret, so it isn't carried between machines`);
       if (!/^[0-9a-f]{64}$/.test(sha256)) throw invalid(`Not a file hash: ${sha256}`);
       const absolute = await resolveIn(path);
       const bytes = Buffer.from(request.data, "base64");
@@ -394,6 +399,7 @@ export const sharedTree = (
 
   const remove = (path: string, ifMatch: string) =>
     attempt(`Couldn't delete ${path}`, async () => {
+      if (isSharedHeldName(path)) return { removed: false };
       const absolute = await resolveIn(path);
       const there = await hashOf(absolute, path);
       if (there === SHARED_ABSENT) return { removed: true };

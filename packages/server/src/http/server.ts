@@ -90,6 +90,7 @@ import { LocalCheckRunner, LocalChecksLive } from "../git/local-checks.ts";
 import { MergeWhenReadyLive } from "../git/merge-when-ready.ts";
 import { RunMonitorLive } from "../git/run-monitor.ts";
 import { MainWatchLive } from "../wakes/main-watch.ts";
+import { SharedNoticesLive } from "../wakes/shared-notices.ts";
 import { IssueReporter } from "../issues/reporter.ts";
 import { IssueAppToolsLive } from "../issues/tools.ts";
 import { LaunchChecksCache } from "../launch-checks/handler.ts";
@@ -903,6 +904,7 @@ export const ServerCore = Layer.unwrap(
             WorkerMachineReleaseLive,
             IdleMeasureLive,
             MainWatchLive.pipe(Layer.provide(BranchHeadsLive)),
+            SharedNoticesLive,
           ),
         ),
         Layer.provideMerge(Layer.mergeAll(DreamFiles.layer, ThreadArchive.layer)),

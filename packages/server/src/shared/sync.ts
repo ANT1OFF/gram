@@ -1,4 +1,5 @@
 import {
+  isSharedHeldName,
   SHARED_ABSENT,
   SHARED_PART_BYTES,
   type SharedEntry,
@@ -148,7 +149,7 @@ const planFiles = (
   const settled: Record<string, string> = {};
   for (const path of [...paths].toSorted()) {
     const was = base[path];
-    if (held.has(path)) {
+    if (held.has(path) || isSharedHeldName(path)) {
       if (was !== undefined) settled[path] = was;
       continue;
     }
