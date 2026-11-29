@@ -47,14 +47,26 @@ A host that names `session-carry` reads and places those files:
 - `host.sessionCarry.drop` removes a session's files, where a thread left or a move was abandoned.
 
 Both ends hold every name to `isCarriedFileOf`: a session's own transcript and what is under its
-own folder, or its own rollout. No name reaches another session, a settings file or a sign-in,
-links are not followed out of the sessions folder, and the roots are the host's own, never a
-caller's. The bytes are relayed by this Gram, which keeps no copy. They are never parsed: both
-formats are their CLI's own. A session over 64 MB isn't carried.
+own folder, or its own rollout. No name reaches another session, a settings file or a sign-in. The
+roots are the host's own, never a caller's, and a file is the session's only where no link stands
+anywhere between the configured sessions folder and it, and it has one name: a project folder, a
+session's folder or a file that is a link, or a second hard link to a file, is never read or
+written through. The bytes are relayed by this Gram, which keeps no copy. They are never parsed:
+both formats are their CLI's own. A session over 64 MB isn't carried.
+
+A move that is abandoned takes back the files it placed and nothing else (`drop` with `only`): a
+session of that id that was on the machine before, in that folder or another, stays.
+
+**What the boundary is, and isn't.** It keeps credential stores and other sessions out of a move.
+It says nothing of what a conversation holds: a transcript carries whatever its agent read or
+printed in a turn, a secret among it, and so do the files in a folder that git doesn't ignore.
+Both land on the machine the thread moves to, readable by the workers there.
 
 What a carried conversation still loses: the model's earlier reasoning, when the new machine runs
 on another account (the provider drops it without an error); the prompt cache, once; and paths in
-its history, which name the old machine when the folder's path changed.
+its history, which name the old machine when the folder's path changed. A conversation the new
+machine's agent doesn't find, though its files were placed, is recorded as not carried: the
+thread goes on in a new session given the recent turns, and its files stay where they were.
 
 ## The sequence
 
@@ -71,35 +83,54 @@ its history, which name the old machine when the folder's path changed.
 5. **Build and verify.** The other machine makes each folder from that ref, held to the commit
    kept, and places the session's files, each held to its digest.
 6. **Switch.** One write, under the thread's lock, only if nothing started and the thread is still
-   where the move found it: its folders, its place and where it came from (`Thread.relocated`).
+   where the move found it: its folders, its place, where it came from (`Thread.relocated`), and
+   what the move still owes (below).
 7. **Resume.** A session opens on the new machine. The agent's next input starts with Gram's note
    of the move, and the transcript marks it.
-8. **Release.** Only then are the folders and the conversation's files removed from the machine
-   it left.
+8. **Settle what is owed.** Two debts are written with the switch and paid after it, each again
+   until it is paid, by the move itself or by a look every two minutes:
+   - `relocated.sourceHeld`: the machine it left keeps its folders and its conversation's files
+     until a session of the thread is **seen open** where it is now. A session that fails to
+     start there, for want of a sign-in or a model, leaves everything where it was.
+   - `relocated.handOver`: a provider that is told of moves hears where the worker came from and
+     which branches go with it. A refusal is final and is said in the move's result.
 
 Until the switch the machine it leaves is untouched but for a hidden ref, and everything made on
 the other is removed again, so a move abandoned at any step leaves the worker working where it
-was. A thread has one checkout and a session opens only where it points, so nothing of it runs in
-two places.
+was. Whether a move was switched is read from the thread's record, never from a flag in memory. A
+thread has one checkout and a session opens only where it points, so nothing of it runs in two
+places.
 
-**A machine that is gone** (`source: "gone"`, `move_worker`'s `lost`): nothing is asked of it. Each
-folder comes back as its last keep left it at the remote, a turn it was in ends, and the agent
-starts a new session given the recent turns, told when its work was last saved. The same key asked
-again does nothing twice, and the move returns once the switch is written: carrying a cut turn on
-is the caller's own step.
+A server that stops between the build and the switch leaves a folder, staged files and a seat on
+the machine the thread didn't move to: nothing of the thread's rights or record moved, and the
+move can be asked again. Nothing sweeps those leftovers yet.
+
+**A machine that is gone** (`source: "gone"`, `move_worker`'s `lost`) is Gram's to establish, never
+the caller's: it is taken only when the machine has no connection now and has had none for three
+minutes, the time its host keeps a session without one, after which nothing of the thread runs
+there. Against a connected machine, or one that just dropped, it is refused and changes nothing.
+Then nothing is asked of the machine. Each folder comes back as its last keep left it at the
+remote, a turn it was in ends, and the agent starts a new session given the recent turns, told
+when its work was last saved. What its disk still holds is never removed by the move. The same key
+asked again does nothing twice, and the move returns once the switch is written: carrying a cut
+turn on is the caller's own step.
 
 ## Who may move a worker
 
 - An orchestrator, its own workers (`move_worker`). A worker has no such tool.
 - Its place on the new machine is decided as a spawn's is (`worker-placement.ts`), so a move
   never puts a worker where a spawn of it would have been refused.
-- A worker placed on an exclusive machine moves only to another exclusive machine of its own.
-- Between two machines a provider started, an orchestrator's move needs no card. One that leaves
-  or reaches a machine a person joined asks the user, with where it goes and that the workers on a
-  machine can read each other's files.
+- A worker placed on an exclusive machine moves only to another exclusive machine of its own; the
+  move itself refuses anything else, whoever calls it.
+- Between two machines a provider started that are kept apart from other machines the same way
+  (`isolation`), an orchestrator's move needs no card. Any other move asks the user, with where it
+  goes and that the workers on a machine can read each other's files: to or from a machine a
+  person joined, to a machine of another isolation, and to a machine that isn't there yet.
+- The branches a provider is told go with a worker are the ones Gram gave its folders when it made
+  them, not what a folder has checked out when it moves.
 - A provider that keeps something per machine for a worker, such as the right to push its
-  branches, says `sharing.moves` and is told where the worker came from as its seat is taken
-  ([what the provider keeps](../EMBEDDING.md#several-workers-on-one-machine)).
+  branches, says `sharing.moves` and is told where the worker came from once the thread is
+  switched ([what the provider keeps](../EMBEDDING.md#several-workers-on-one-machine)).
 
 ## Build order
 

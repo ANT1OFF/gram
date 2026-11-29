@@ -594,18 +594,27 @@ whole sequence and what is built so far.
   that are only on its machine, and where a spawn there would be refused. A worker placed on an
   exclusive machine moves only to another exclusive machine of its own. A refused move changes
   nothing.
-- **When it asks.** A move between two machines a provider started needs no card. One that leaves
-  or reaches a machine you joined shows a card first, naming both machines: the workers on a
+- **When it asks.** A move between two machines a provider started that are kept apart the same
+  way needs no card. Any other shows a card first, naming both machines: to or from a machine you
+  joined, to a machine of another isolation, or to one that isn't there yet. The workers on a
   machine can read each other's files.
 - **If it fails part way.** Until the thread is switched, the machine it runs on is as it was,
   and what was made on the other is removed again: the worker carries on where it was.
 - **After it.** The transcript marks the move, `Moved from build-box to worker-1 · the same
   conversation · 14:32`, and the agent's next turn starts with Gram's note of where it runs now,
-  what came and what didn't. The folders and the conversation's files are removed from the
-  machine it left once a session has opened on the new one.
-- **A machine that is gone** (`lost: true`). Nothing is asked of it: the worker's folders come
-  back as [last kept](#stop-a-machine-and-keep-its-disk), at most a few minutes old, and its agent
-  starts a new session given the recent turns.
+  what came and what didn't. The machine it left keeps its folders and the conversation's files
+  until a session of the thread is seen open on the new one; one that can't start there (no
+  sign-in, no such model) leaves them where they were, and the move's result says so. A
+  conversation the new machine's agent doesn't find stays on the old one.
+- **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for
+  a machine with no connection for three minutes, the time its host keeps a session without one,
+  and refuses it for one that is connected or just dropped. Then nothing is asked of it: the
+  worker's folders come back as [last kept](#stop-a-machine-and-keep-its-disk), at most a few
+  minutes old, its agent starts a new session given the recent turns, and what its disk still
+  holds is left alone.
+- **What a conversation holds.** No sign-in or settings file moves, and no link is followed out
+  of an agent's sessions folder. The conversation itself moves as it is, with whatever the agent
+  read or printed in it.
 
 Both machines need a `gram-host` of this release or newer for the conversation to come with it;
 with an older one only the folders do.
