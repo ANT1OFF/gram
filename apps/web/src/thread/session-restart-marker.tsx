@@ -37,9 +37,7 @@ export const sessionRestartLabel = (
 
 const restartTitle = (restart: SessionRestartData): string =>
   restart.relocated !== undefined
-    ? restart.relocated.session === "carried"
-      ? `This thread was moved from ${restart.relocated.from} to ${restart.relocated.to} with its work, and its agent resumed the same conversation there.`
-      : `This thread was moved from ${restart.relocated.from} to ${restart.relocated.to} with its work. Its agent's own conversation didn't come with it, so a new session was given the recent turns.`
+    ? `This thread was moved to ${restart.relocated.to} with its work. ${restart.relocated.session === "carried" ? "Its agent resumed the same conversation there." : "Its agent's own conversation didn't come, so a new session was given the recent turns."}`
     : restart.machineRestart?.moved === true
       ? `${restart.machineRestart.machine} was replaced while this agent ran there. It came back with the same disk, so Gram resumed the same conversation on it and carried on.`
       : restart.machineRestart !== undefined
