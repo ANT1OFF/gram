@@ -552,7 +552,13 @@ follows, and this Gram's own cap is all that bounds a machine.
   { workers, cap?, size?, mode? }`. `409 { code, message, cap?, workers? }` refuses the seat:
   `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch` or `released`. The
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
-  or `501`: it keeps none.
+  or `501`: it keeps none. A `machine_full` for a machine under its cap carries `reason`:
+  `headroom` (too little memory left for one more heavy step) or `unmeasured` (no fresh reading
+  of it). A `{shared: true}` spawn, or one the workspace packs by default, then goes on a new
+  shared machine with the same picks, asked for once: should that refuse it too, the spawn is
+  refused. A spawn that named the machine is refused, and so is a `machine_full` with no
+  `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
+  it does one whose `usage.room` is `false` while it holds a seat.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
