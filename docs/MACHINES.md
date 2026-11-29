@@ -618,8 +618,10 @@ whole sequence and what is built so far.
   made in the project's own clone, as a plain folder under its `.worktrees` (a repository with no
   project here isn't moved to it), on the branch Gram gave it: a move is refused when the other
   machine's folder is on another branch, or when a folder here has that branch checked out, so
-  the project's own checkout is never moved. It opens as untrusted: its own agent settings and
-  hooks aren't loaded. Moved up, its folder here is removed once its session is open on the
+  the project's own checkout is never moved. It arrives untrusted until you trust it (**Trust this
+  folder**, above the thread's composer): its sessions open without the folder's own hooks, allow
+  rules and MCP servers, and once trusted its next session loads them. A fork's pull request
+  folder stays untrusted. Moved up, its folder here is removed once its session is open on the
   other machine, with the files git ignores in it, but only while it is still exactly as its
   work was kept and holds no other repository; otherwise it is left and the move says so. Its
   conversation file here stays. Work is kept and fetched with this computer's own git sign-in.

@@ -8,7 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { LOCAL_HOST_ID } from "@gram/contracts";
+import { arrivedUntrusted, LOCAL_HOST_ID, withArrivedTrusted } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { hasGit, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -112,9 +112,14 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
       expect(readFileSync(sessionFileOn(here, landed, sessionId), "utf8")).toContain(
         "build the feature",
       );
-      // The session opens here, on the same conversation, and the machine it left lets go.
+      // The session opens here, on the same conversation, without the folder's own settings, and
+      // the machine it left lets go.
       const second = yield* sessionsOf(thread.id, 2);
-      expect(second.options).toMatchObject({ resumeId: sessionId, cwd: landed });
+      expect(second.options).toMatchObject({
+        resumeId: sessionId,
+        cwd: landed,
+        untrustedTree: true,
+      });
       yield* statusIs(thread.id, "idle");
       expect(yield* mover.release(thread.id)).toBeUndefined();
       expect(existsSync(cwd)).toBe(false);
@@ -126,6 +131,19 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
         Effect.sync(() => second.sent.find((input) => input.text.endsWith("carry on"))),
       );
       expect(sent.text).toContain("was moved from old-box to this computer");
+      yield* second.completeTurn("here now");
+      yield* statusIs(thread.id, "idle");
+
+      // Untrusted until the person trusts it: then its next session loads the folder's settings.
+      const store = yield* ThreadStore;
+      expect(arrivedUntrusted(yield* store.getThread(thread.id))).toBe(true);
+      yield* runtimes.updateThread(thread.id, withArrivedTrusted);
+      expect(yield* runtimes.restSession(thread.id)).toBe("rested");
+      expect(arrivedUntrusted(yield* store.getThread(thread.id))).toBe(false);
+      yield* runtimes.send(thread.id, { text: "with its settings" });
+      const third = yield* sessionsOf(thread.id, 3);
+      expect(third.options.cwd).toBe(landed);
+      expect(third.options.untrustedTree).toBeUndefined();
       expect(
         (yield* (yield* ThreadStore).getThread(thread.id)).relocated?.sourceHeld,
       ).toBeUndefined();

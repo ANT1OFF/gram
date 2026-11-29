@@ -1,6 +1,8 @@
 import {
   ThreadRpcs,
+  arrivedUntrusted,
   effectiveCheckout,
+  withArrivedTrusted,
   GitError,
   hideDoc,
   InvalidState,
@@ -444,6 +446,17 @@ export const threadHandlers = Effect.gen(function* () {
       runtimes.updateThread(threadId, (t) => ({ ...t, pinned })).pipe(Effect.asVoid),
     "thread.hideDoc": ({ threadId, docId }) =>
       runtimes.updateThread(threadId, (t) => hideDoc(t, docId)).pipe(Effect.asVoid),
+    "thread.trustFolder": ({ threadId }) =>
+      Effect.gen(function* () {
+        if (!arrivedUntrusted(yield* store.getThread(threadId)))
+          return yield* new InvalidState({
+            message:
+              "Only a folder a move brought to this computer is trusted here; a fork's pull request stays untrusted.",
+            threadId,
+          });
+        yield* runtimes.updateThread(threadId, withArrivedTrusted);
+        yield* runtimes.restSession(threadId);
+      }),
     "thread.park": ({ threadId, parked }) =>
       runtimes
         .updateThread(threadId, (t) => ({ ...t, parked }))

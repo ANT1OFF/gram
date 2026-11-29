@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { CodexHome } from "./codex-home.ts";
+import { isLocalHost } from "./hosts.ts";
 import { HostId } from "./ids.ts";
 
 /**
@@ -183,3 +184,44 @@ export const ThreadRelocated = Schema.Struct({
   ),
 });
 export type ThreadRelocated = typeof ThreadRelocated.Type;
+
+interface TrustedFolder {
+  readonly hostId?: HostId | undefined;
+  readonly untrusted?: boolean | undefined;
+}
+
+/**
+ * Whether the thread's folder on this computer came here by a move and is untrusted until the
+ * user trusts it (`thread.trustFolder`): its session opens without the folder's own hooks, allow
+ * rules and MCP servers. A folder untrusted for another reason, a fork's pull request head, isn't.
+ */
+export const arrivedUntrusted = (thread: {
+  readonly relocated?: ThreadRelocated | undefined;
+  readonly checkout: TrustedFolder;
+}): boolean =>
+  thread.relocated !== undefined &&
+  isLocalHost(thread.checkout) &&
+  thread.checkout.untrusted === true;
+
+const trusted = <C extends TrustedFolder>(folder: C): C =>
+  isLocalHost(folder) && folder.untrusted === true ? { ...folder, untrusted: false } : folder;
+
+/** `thread` with the folders a move brought to this computer trusted (`arrivedUntrusted`). */
+export const withArrivedTrusted = <
+  T extends {
+    readonly relocated?: ThreadRelocated | undefined;
+    readonly checkout: TrustedFolder;
+    readonly extraCheckouts?: ReadonlyArray<TrustedFolder> | undefined;
+  },
+>(
+  thread: T,
+): T => {
+  if (!arrivedUntrusted(thread)) return thread;
+  return {
+    ...thread,
+    checkout: trusted(thread.checkout),
+    ...(thread.extraCheckouts === undefined
+      ? {}
+      : { extraCheckouts: thread.extraCheckouts.map(trusted) }),
+  };
+};

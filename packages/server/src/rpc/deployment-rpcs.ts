@@ -41,6 +41,7 @@ export const DEPLOYMENT_RPCS: ReadonlySet<string> = new Set([
   "profiles.upsert",
   "profiles.vaultInfo",
   "projects.setFolderTrust",
+  "thread.trustFolder",
   "sessions.delete",
   "sessions.list",
   "sessions.preview",

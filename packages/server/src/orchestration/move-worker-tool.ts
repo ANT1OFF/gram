@@ -150,7 +150,7 @@ const READS = "The workers on a machine can read each other's files.";
 const leavingHere = (path: string, to: string) =>
   `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. Its folder here, ${path}, is removed once its session is open on ${to}, and the files git ignores in it (.env, installs, build output) go with it. Its conversation file here stays.`;
 const LANDING_HERE =
-  "Its folder here is made in its project's own clone, under .worktrees, works with your own git sign-in, and opens as untrusted: the folder's own agent settings and hooks aren't loaded.";
+  "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
 
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,

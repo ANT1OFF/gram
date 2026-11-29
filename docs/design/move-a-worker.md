@@ -159,7 +159,8 @@ turn on is the caller's own step.
    here is of that repository (`Project.originIdentity`, the thread's own project first), never a
    clone made for the move, as a plain folder directly under its `.worktrees`, on the branch Gram
    recorded (one the other machine says differs refuses the move), never taking a branch checked
-   out in a folder here; it opens untrusted. A folder here is removed only while it is exactly
+   out in a folder here. It arrives untrusted until the user trusts it (`thread.trustFolder`, a
+   the computer's own user's call, never a member's, a window's or an agent's; `arrivedUntrusted`). A folder here is removed only while it is exactly
    as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`) and holds no other repository;
    the conversation's files in the person's own CLI home stay. A folder here records no
    repository, so its project's origin says which it is.

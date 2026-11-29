@@ -176,7 +176,7 @@ describe("move_worker", () => {
                 machine: "this machine",
                 key: "k",
               }),
-            ).toContain("project's own clone");
+            ).toContain("It arrives untrusted until you trust it");
             // To a machine a person joined: asks. A machine nobody knows: asks, never guesses.
             expect(yield* asks(JOINED.name)).toBe(true);
             expect(yield* asks("no such machine")).toBe(true);
