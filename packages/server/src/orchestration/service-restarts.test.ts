@@ -632,6 +632,46 @@ describe.skipIf(!hasGit)("orchestration service", () => {
     }),
   );
 
+  it.effect("counts the boot's own continuation, so a worker cut again is left at the budget", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const first = yield* leaveTurnOpen(world, true);
+      // Two continuations in the last hour already: the boot's resume is the third and last.
+      const now = yield* Clock.currentTimeMillis;
+      const budget = continuationBudgetAt(nodePath.join(world.dir, "continuations.json"));
+      for (let i = 1; i < MACHINE_RESTART_CONTINUATIONS; i++)
+        expect(budget.spend(first.cut, MACHINE_RESTART_CONTINUATIONS, now)).toBe(true);
+
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* settle;
+          const cut = yield* waitSent(first.cut, 1);
+          expect(cut.sent[0]?.text).toContain("Gram restarted while your turn was running");
+          // Gram stops again while that continued turn runs.
+          yield* (yield* ThreadRuntimes).shutdown;
+        }),
+      );
+
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          expect((yield* ThreadRuntimes).cutAtBoot.map((turn) => turn.threadId)).toContain(
+            first.cut,
+          );
+          yield* settle;
+          yield* TestClock.adjust("60 seconds");
+          const session = yield* waitSent(first.threadId, 1);
+          expect(session.sent[0]?.text).toContain(
+            `“Mail trigger” [thread ${first.cut}] is idle until messaged`,
+          );
+          expect(yield* sessionsOf(first.cut)).toEqual([]);
+          yield* completeTurn(session);
+        }),
+      );
+    }),
+  );
+
   it.effect(
     "rolls a worker's other repos into its ledger row, its PR state and the overlap check",
     () =>

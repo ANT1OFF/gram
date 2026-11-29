@@ -25,28 +25,38 @@ export interface ContinuationBudgetShape {
   readonly keep: (threadId: ThreadId, recent: ReadonlyArray<number>) => void;
   /** Spends one at `now` when fewer than `maximum` are within the window; answers whether it did. */
   readonly spend: (threadId: ThreadId, maximum: number, now: number) => boolean;
+  /**
+   * As `spend`, but says `unsaved` when the spend was counted for this run only because it could not
+   * be written: a caller whose continuation would outlive the run (Gram's boot) refuses then.
+   */
+  readonly spendDurably: (
+    threadId: ThreadId,
+    maximum: number,
+    now: number,
+  ) => "spent" | "full" | "unsaved";
 }
 
 const budgetOver = (
   times: Map<string, ReadonlyArray<number>>,
-  save: () => void,
+  save: () => boolean,
 ): ContinuationBudgetShape => {
   const keep = (threadId: ThreadId, recent: ReadonlyArray<number>) => {
     if (recent.length === 0) times.delete(threadId);
     else times.set(threadId, recent);
-    save();
+    return save();
   };
   const recent = (threadId: ThreadId, now: number) =>
     recentContinuations(times.get(threadId) ?? [], now);
+  const spendDurably = (threadId: ThreadId, maximum: number, now: number) => {
+    const within = recent(threadId, now);
+    if (within.length >= maximum) return "full" as const;
+    return keep(threadId, [...within, now]) ? ("spent" as const) : ("unsaved" as const);
+  };
   return {
     recent,
-    keep,
-    spend: (threadId, maximum, now) => {
-      const within = recent(threadId, now);
-      if (within.length >= maximum) return false;
-      keep(threadId, [...within, now]);
-      return true;
-    },
+    keep: (threadId, kept) => void keep(threadId, kept),
+    spend: (threadId, maximum, now) => spendDurably(threadId, maximum, now) !== "full",
+    spendDurably,
   };
 };
 
@@ -74,7 +84,10 @@ export const continuationBudgetAt = (file: string): ContinuationBudgetShape => {
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       writeFileSync(`${file}.tmp`, JSON.stringify(Object.fromEntries(times)), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
-    } catch (_unwritableTheBudgetHoldsForThisRunOnly) {}
+      return true;
+    } catch {
+      return false;
+    }
   });
 };
 
@@ -84,7 +97,7 @@ export class ContinuationBudget extends Context.Service<
 >()("@gram/server/ContinuationBudget") {
   /** A budget for this run only: a Gram with no data folder. */
   static inMemory(): ContinuationBudgetShape {
-    return budgetOver(new Map(), () => {});
+    return budgetOver(new Map(), () => true);
   }
 
   /** The budget in Gram's data folder. */
@@ -98,7 +111,8 @@ export class ContinuationBudget extends Context.Service<
 /**
  * Whether Gram's boot may carry on the turn it cut in `threadId` by itself, under the holds a
  * machine restart keeps (`continuationHold`): not when the turn waited on the user's card, nor past
- * the budget. Spends from the budget when it may.
+ * the budget, nor when its spend can't be saved, since a resume that crashes Gram would otherwise
+ * be granted again at every boot. Spends from the budget when it may.
  */
 export const takeBootContinuation = (
   runtimes: Pick<ThreadRuntimesShape, "cutAtBoot" | "continuationBudget">,
@@ -110,7 +124,12 @@ export const takeBootContinuation = (
       (turn) => turn.threadId === threadId && turn.waitedOnUser === true,
     );
     const recent = budget?.recent(threadId, now) ?? [];
-    if (continuationHold({ waitingOnUser, recent, now }) !== undefined) return false;
-    budget?.spend(threadId, MACHINE_RESTART_CONTINUATIONS, now);
-    return true;
-  });
+    if (continuationHold({ waitingOnUser, recent, now }) !== undefined)
+      return Effect.succeed(false);
+    const spent = budget?.spendDurably(threadId, MACHINE_RESTART_CONTINUATIONS, now) ?? "spent";
+    if (spent === "unsaved")
+      return Effect.logWarning(
+        "a cut turn waits for the user: its continuation budget couldn't be saved",
+      ).pipe(Effect.annotateLogs({ threadId }), Effect.as(false));
+    return Effect.succeed(spent === "spent");
+  }).pipe(Effect.flatten);
