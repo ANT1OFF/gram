@@ -21,7 +21,7 @@ import { useApi } from "@/api/context";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { microphone } from "./capture";
-import { fetchForFirstUse, firstUseModels, stopFetch, type SpeechFetch } from "./first-use";
+import type { SpeechFetch } from "./fetch-state";
 import { lifecycleMark, lifecyclePending, lifecycleUnchanged } from "./lifecycle";
 import { postprocess, type PostprocessOptions } from "./postprocess";
 import { playTone } from "./sounds";
@@ -216,8 +216,15 @@ export function useDictation(
         setFetch(next);
       };
       const model = SPEECH_MODEL_FOR_STOP[wanted.performance ?? "balanced"];
-      void firstUseModels(api, model, wanted.mode ?? DEFAULT_SPEECH_MODE)
-        .then((plan) => fetchForFirstUse(api, plan, abort.signal, report))
+      void import("./model-fetch")
+        .then(async ({ fetchForFirstUse, firstUseModels }) =>
+          fetchForFirstUse(
+            api,
+            await firstUseModels(api, model, wanted.mode ?? DEFAULT_SPEECH_MODE),
+            abort.signal,
+            report,
+          ),
+        )
         .catch((error: unknown) => {
           console.warn("dictation: fetching the speech model", error);
           report({
@@ -276,7 +283,8 @@ export function useDictation(
             t.live = false;
             t.started = false;
           }
-          setState(missing ? { phase: "idle" } : next);
+          const awaitingConfirm = missing && fetchAwaitingConfirm.current !== undefined;
+          setState(awaitingConfirm ? { phase: "starting" } : missing ? { phase: "idle" } : next);
         },
         onPartial: setPartial,
         onCommit: (text) => {
@@ -311,6 +319,11 @@ export function useDictation(
     };
     void dictation.current?.start(wanted);
   };
+  const stop = () => {
+    if (fetchAwaitingConfirm.current === undefined) return dictation.current?.stop();
+    fetchAwaitingConfirm.current = undefined;
+    setState({ phase: "idle" });
+  };
   return {
     available: bridge !== undefined,
     state,
@@ -321,14 +334,14 @@ export function useDictation(
       under.abort.abort();
       fetching.current = undefined;
       setFetch(undefined);
-      stopFetch(api, under.models).catch((error: unknown) =>
-        console.warn("dictation: stopping the fetch", error),
-      );
+      import("./model-fetch")
+        .then(({ stopFetch }) => stopFetch(api, under.models))
+        .catch((error: unknown) => console.warn("dictation: stopping the fetch", error));
     },
     partial,
     active,
     toggle: () => {
-      if (active) return dictation.current?.stop();
+      if (active) return stop();
       begin(true);
     },
     startProvisionally: () => {
@@ -337,7 +350,10 @@ export function useDictation(
     confirm: () => {
       const fetchNow = fetchAwaitingConfirm.current;
       fetchAwaitingConfirm.current = undefined;
-      fetchNow?.();
+      if (fetchNow !== undefined) {
+        fetchNow();
+        setState({ phase: "idle" });
+      }
       tones.current.confirmed = true;
       startTone(tones.current, volume.current);
     },
@@ -364,7 +380,10 @@ export function useDictation(
           .catch((error: unknown) => console.warn("dictation", error));
     },
     level: () => dictation.current?.level() ?? 0,
-    stop: () => dictation.current?.stop(),
-    cancel: () => dictation.current?.cancel(),
+    stop,
+    cancel: () => {
+      fetchAwaitingConfirm.current = undefined;
+      dictation.current?.cancel();
+    },
   };
 }

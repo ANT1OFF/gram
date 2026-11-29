@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { fieldsOf } from "./untyped-fields.ts";
+import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
 import { ChimeSound } from "./chime.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
@@ -577,21 +578,6 @@ export type InboxSettings = typeof InboxSettings.Type;
 /** The most snoozes, and the most cleared failures, the Inbox keeps. */
 export const INBOX_SET_ASIDE_LIMIT = 200;
 
-/**
- * Hosted features: running Gram as the control plane of a hosted or self-hosted install, behind
- * another service, and signing this desktop in to such a server. A security boundary, so opt-in:
- * with it off the server behaves as the desktop app's own, whatever its environment says.
- */
-export const HostingSettings = Schema.Struct({
-  /**
-   * Every hosted feature is off unless this is on. Read through `embeddingOn`. A server with no
-   * window to turn it on in takes it from `GRAM_EMBEDDING`. It was `experimental.embedding` until
-   * November 2026; migration `0019_graduated_settings` moved a stored choice here.
-   */
-  enabled: Schema.optionalKey(Schema.Boolean),
-});
-export type HostingSettings = typeof HostingSettings.Type;
-
 const SweepDays = Schema.Int.check(Schema.isGreaterThan(0));
 
 const OrchestratorConnector = Schema.String.check(
@@ -776,6 +762,8 @@ export const Settings = Schema.Struct({
   attention: Schema.optionalKey(AttentionSettings),
   /** Absent until hosted features are turned on or off. */
   hosting: Schema.optionalKey(HostingSettings),
+  /** Only as the server answers; see `HostingMirror`. */
+  experimental: Schema.optionalKey(HostingMirror),
   /** Absent until one of its switches is turned off or on. */
   workspaces: Schema.optionalKey(WorkspaceSettings),
   /** Absent until a helper setting is changed. */
@@ -958,14 +946,6 @@ export const orchestrationMode = (settings: Settings): PermissionMode =>
  */
 export const voiceInputOn = (settings: Pick<Settings, "voice">): boolean =>
   settings.voice?.enabled !== false;
-
-/**
- * Whether the hosted features are on (`hosting.enabled`): off unless turned on. Each feature for
- * running Gram behind another service checks this before anything of its own.
- */
-export const embeddingOn = (settings: {
-  readonly hosting?: HostingSettings | undefined;
-}): boolean => settings.hosting?.enabled === true;
 
 /** The performance slider's stop: Balanced unless the user moved it. */
 export const speechPerformanceOf = (settings: Settings): SpeechPerformanceStop =>

@@ -7,6 +7,7 @@ import {
   InvalidState,
   type SettingsPatch,
   ThreadId,
+  withHostingMirror,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,20 +42,24 @@ const storedRow = Effect.gen(function* () {
 }).pipe(Effect.orDie);
 
 describe("settings.get", () => {
-  it.effect("returns the stored settings as they are, and writes nothing", () =>
-    Effect.gen(function* () {
-      const handlers = yield* settingsHandlers;
-      const store = yield* ThreadStore;
-      yield* store.updateSettings(
-        (settings) => applySettingsPatch(settings, { layout: { focusMode: true } }),
-        [["layout", "focusMode"]],
-      );
-      const before = yield* storedRow;
+  it.effect(
+    "returns the stored settings as they are, with the hosted mirror, and writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const handlers = yield* settingsHandlers;
+        const store = yield* ThreadStore;
+        yield* store.updateSettings(
+          (settings) => applySettingsPatch(settings, { layout: { focusMode: true } }),
+          [["layout", "focusMode"]],
+        );
+        const before = yield* storedRow;
 
-      expect(yield* handlers["settings.get"]()).toEqual(yield* store.getSettings);
-      expect((yield* handlers["settings.get"]()).layout).toEqual({ focusMode: true });
-      expect(yield* storedRow).toBe(before);
-    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+        expect(yield* handlers["settings.get"]()).toEqual(
+          withHostingMirror(yield* store.getSettings),
+        );
+        expect((yield* handlers["settings.get"]()).layout).toEqual({ focusMode: true });
+        expect(yield* storedRow).toBe(before);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });
 
@@ -209,6 +214,12 @@ describe("hosted features", () => {
       );
       expect(embeddingOn(on)).toBe(true);
       expect(yield* embeddingEnabled).toBe(true);
+      // Answered under the old name too, for a web app from before the rename; never stored so.
+      expect(on.experimental).toEqual({ embedding: true });
+      expect((yield* handlers["settings.get"]()).experimental).toEqual({ embedding: true });
+      expect(
+        yield* ThreadStore.pipe(Effect.flatMap((store) => store.getSettings)),
+      ).not.toHaveProperty("experimental");
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { createSpeechMock } from "@/api/speech/mock";
 
-import { fetchForFirstUse, firstUseModels, stopFetch, type SpeechFetch } from "./first-use";
+import type { SpeechFetch } from "./fetch-state";
+import { fetchForFirstUse, firstUseModels, stopFetch } from "./model-fetch";
 
 const fastMock = () => {
   const api = createSpeechMock();

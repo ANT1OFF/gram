@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { LevelBars, Spinner, Swap } from "@/motion";
 import { Hint } from "@/components/hint";
 
-import { fetchRunning, type SpeechFetch } from "./first-use";
+import { fetchRunning, type SpeechFetch } from "./fetch-state";
 import type { DictationState } from "./session";
 
 const IDLE = "text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";

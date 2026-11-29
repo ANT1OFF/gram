@@ -89,6 +89,7 @@ import * as Schema from "effect/Schema";
 import { createHash, randomUUID } from "node:crypto";
 import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
+import { moveGraduatedSettings } from "./graduated-settings.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
 import { pruneHistory } from "./history-prune.ts";
 import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
@@ -1869,7 +1870,14 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
       const storedSettings = sql<{
         value: string;
-      }>`SELECT value FROM settings WHERE key = 'app'`.pipe(Effect.map((rows) => rows[0]?.value));
+      }>`SELECT value FROM settings WHERE key = 'app'`.pipe(
+        Effect.map((rows) => {
+          const stored = rows[0]?.value;
+          return stored === undefined
+            ? undefined
+            : (moveGraduatedSettings(stored, "app") ?? stored);
+        }),
+      );
       const SUPPLIED_KEY = "supplied";
       let supplied: { readonly patch: SettingsPatch | undefined } | undefined;
       const readSupplied = Effect.gen(function* () {
@@ -1882,7 +1890,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           patch =
             rows[0] === undefined
               ? undefined
-              : Schema.decodeUnknownSync(SettingsPatch)(JSON.parse(rows[0].value));
+              : Schema.decodeUnknownSync(SettingsPatch)(
+                  JSON.parse(moveGraduatedSettings(rows[0].value, "supplied") ?? rows[0].value),
+                );
         } catch {
           yield* Effect.logWarning("supplied settings unreadable; ignored");
           patch = undefined;
@@ -1891,11 +1901,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         return supplied.patch;
       });
       const withSupplied = (settings: Settings) =>
-        Effect.map(readSupplied, (patch) =>
-          patch === undefined || !embeddingOn(settings)
-            ? settings
-            : applySettingsPatch(settings, patch),
-        );
+        Effect.map(readSupplied, (patch) => {
+          if (patch === undefined || !embeddingOn(settings)) return settings;
+          const { hosting: _neverSupplied, ...applied } = patch;
+          return applySettingsPatch(settings, applied);
+        });
       const readSettings = Effect.gen(function* () {
         return yield* withSupplied(yield* readStoredSettings);
       });
