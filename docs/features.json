@@ -392,7 +392,11 @@
         "packages/server/src/transfer/**",
         "packages/server/src/attachments/**"
       ],
-      "tests": ["packages/server/src/fs/**/*.test.ts", "apps/web/e2e/{files,folder}*.spec.ts"],
+      "tests": [
+        "packages/server/src/fs/**/*.test.ts",
+        "packages/server/src/rpc/handlers/fs.test.ts",
+        "apps/web/e2e/{files,folder,multi-repo}*.spec.ts"
+      ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#workspace-shared-folder"],
       "ui": {
         "where": "The right panel's Files tab",
@@ -488,7 +492,8 @@
         "apps/web/src/reviews/*.test.ts",
         "packages/server/src/github/*.test.ts",
         "packages/server/src/babysit/*.test.ts",
-        "apps/web/e2e/pr*.spec.ts"
+        "apps/web/e2e/pr*.spec.ts",
+        "apps/web/e2e/multi-repo.spec.ts"
       ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#watching-the-default-branch-after-merges"],
       "ui": {
@@ -762,6 +767,35 @@
       }
     },
     {
+      "name": "Hosted servers",
+      "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the server's own window), and lending this computer to them.",
+      "code": [
+        "apps/web/src/settings/hosted-*",
+        "apps/web/src/routes/settings.hosted-servers.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.tsx",
+        "apps/web/src/desktop/use-hosted-device.ts",
+        "packages/shell/src/modules/device/**"
+      ],
+      "tests": [
+        "apps/web/src/settings/hosted-*.test.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.test.tsx",
+        "packages/shell/src/modules/device/**/*.test.ts"
+      ],
+      "docs": [
+        "docs/MACHINES.md#a-hosted-servers-workspaces-in-the-sidebar",
+        "docs/design/personal-device.md",
+        "docs/design/hosted-orchestrators-in-sidebar.md"
+      ],
+      "ui": {
+        "where": "Settings → Machines → Hosted servers",
+        "route": "/settings/hosted-servers",
+        "landmark": {
+          "role": "region",
+          "name": "Hosted servers"
+        }
+      }
+    },
+    {
       "name": "Phones and remote access",
       "purpose": "Opening Gram from a phone or another browser, with sign-in and access a person manages.",
       "code": [
@@ -859,24 +893,30 @@
     },
     {
       "name": "Worktrees",
-      "purpose": "Worktrees and branches Gram makes for each thread, their storage and cleanup.",
+      "purpose": "Worktrees and branches Gram makes for each thread, their storage and cleanup, and the rules of a thread's other repos.",
       "code": [
         "apps/web/src/worktrees/**",
         "apps/web/src/thread/worktree-hook-notice.tsx",
         "packages/server/src/host/clone-*",
         "packages/server/src/host/worktree-hook*.ts",
         "packages/server/src/runtime/worktree-activations.ts",
-        "packages/server/src/runtime/worktree-hook-consent.ts"
+        "packages/server/src/runtime/worktree-hook-consent.ts",
+        "packages/server/src/runtime/attached-rules.ts",
+        "packages/agents/src/claude/attached-deny.ts"
       ],
       "tests": [
         "apps/web/e2e/worktree-hooks.spec.ts",
         "packages/server/src/host/clone-worktrees.test.ts",
         "packages/server/src/host/worktree-hooks.test.ts",
         "packages/server/src/runtime/worktree-activations.test.ts",
-        "packages/server/src/runtime/worktree-hook-consent.test.ts"
+        "packages/server/src/runtime/worktree-hook-consent.test.ts",
+        "packages/server/src/runtime/attached-rules.test.ts",
+        "packages/server/src/orchestration/worker-attached-rules.test.ts",
+        "packages/agents/src/claude/attached-deny.test.ts"
       ],
       "docs": [
         "docs/AGENTS_AND_FEATURES.md#worktree-storage-and-cleanup",
+        "docs/THREAD_PROFILES.md#a-workplace-of-repositories",
         "docs/AGENTS_AND_FEATURES.md#worktree-setup-and-resume-hooks"
       ]
     },

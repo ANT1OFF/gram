@@ -25,7 +25,7 @@ export const typedInput = (input: UserInput): UserInput => {
 /**
  * A client's input with none of what only the server sets: who wrote it (`author`), the thread
  * that sent it (`origin`), a notice card (`notice`), the note on Waiting on you (`waitNote`) and
- * the embedding host's conversation (`conversation`). Every RPC that takes a `UserInput` from a
+ * the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
  * client passes it through here first, so a person can't pass their words off as Gram's, another
  * thread's or an outside conversation's.
  */
@@ -36,6 +36,7 @@ export const clientInput = (input: UserInput): UserInput => {
     notice: _notice,
     waitNote: _waitNote,
     conversation: _conversation,
+    writtenBy: _writtenBy,
     ...typed
   } = input;
   return typed;
@@ -48,6 +49,7 @@ export const serverSetOf = (stored: UserInput): Partial<UserInput> => ({
   ...(stored.notice === undefined ? {} : { notice: stored.notice }),
   ...(stored.waitNote === undefined ? {} : { waitNote: stored.waitNote }),
   ...(stored.conversation === undefined ? {} : { conversation: stored.conversation }),
+  ...(stored.writtenBy === undefined ? {} : { writtenBy: stored.writtenBy }),
 });
 
 /** A queued item put back after a send that didn't go: its turn was closed, and isn't reused. */
@@ -168,12 +170,29 @@ export const conversationHeader = (conversation: ConversationRef, owned: boolean
     : `[From ${where}, which another thread answers. Don't reply there; pass on what matters with \`send_message\`.]`;
 };
 
+/**
+ * The line the agent reads above a message an embedding host wrote for a named person: their name
+ * on one line, with nothing in it that could close the line or open another. None for a name with
+ * nothing left.
+ */
+export const writerLine = (name: string): string | undefined => {
+  const shown = name
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}[\]]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  return shown === "" ? undefined : `[Written by ${shown}.]`;
+};
+
 export const inputForAgent = (
   store: Pick<ThreadStoreShape, "getThread">,
   threadId: ThreadId,
   stored: UserInput,
 ): Effect.Effect<UserInput> => {
-  const { author: _, conversation, ...rest } = stored;
+  const { author: _, writtenBy, ...named } = stored;
+  const line = writtenBy === undefined ? undefined : writerLine(writtenBy);
+  const { conversation, ...rest } =
+    line === undefined ? named : { ...named, text: `${line}\n${named.text}` };
   if (conversation !== undefined) {
     return store.getThread(threadId).pipe(
       Effect.option,

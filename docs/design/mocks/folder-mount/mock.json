@@ -1,0 +1,33 @@
+{
+  "title": "Copy a folder from this Mac to a hosted workspace",
+  "slug": "folder-mount",
+  "status": "draft",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-11-28"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Beside lending",
+      "board": "a-beside-lending",
+      "shots": {
+        "dark": "shots/a-beside-lending-dark.png",
+        "light": "shots/a-beside-lending-light.png"
+      }
+    },
+    {
+      "name": "B Copies of their own",
+      "board": "b-copies-of-their-own",
+      "shots": {
+        "dark": "shots/b-copies-of-their-own-dark.png",
+        "light": "shots/b-copies-of-their-own-light.png"
+      }
+    }
+  ]
+}

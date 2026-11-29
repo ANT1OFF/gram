@@ -81,8 +81,14 @@ export function createFilesMock(world: MockWorld): FilesApi & FilesMockControls 
   const previewUrls: FilesMockControls["previewUrls"] = {};
   const checkoutFiles: FilesMockControls["checkoutFiles"] = {};
   const thread = (threadId: ThreadId) => world.summary(threadId).thread;
-  const threadPath = (path: string, threadId: ThreadId | undefined) =>
-    threadId ? resolveInCheckout(path, thread(threadId).checkout.path) : path;
+  const threadPath = (path: string, threadId: ThreadId | undefined) => {
+    if (threadId === undefined) return path;
+    const own = thread(threadId).checkout.path;
+    const holding = checkoutRoots(thread(threadId)).find(
+      (root) => path === root || path.startsWith(`${root}/`),
+    );
+    return resolveInCheckout(path, holding ?? own);
+  };
   const mentioned = (threadId: ThreadId, path: string) => {
     const forms = [path, expandMockHome(path), path.replace(/^\/Users\/dev(?=\/)/, "~")];
     return (

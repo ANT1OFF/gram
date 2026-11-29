@@ -32,12 +32,16 @@ export type SharedEntry = typeof SharedEntry.Type;
 /**
  * A shared folder's files. `held` names files that are there but not carried (too large), which a
  * sync leaves alone on both sides. `complete` is false when the listing stopped early (too many
- * files): a file it doesn't name may still be there, so nothing is taken as deleted from it.
+ * files), or the folder was swapped while it was read: a file it doesn't name may still be there,
+ * so nothing is taken as deleted from it. `mirror` names this copy of the folder: made with it, so
+ * a folder made again (a new disk under an old machine id, a wiped one) has another, and what a
+ * sync agreed with the old one says nothing about it. A host of 1.45 or earlier sends none.
  */
 export const SharedListing = Schema.Struct({
   entries: Schema.Array(SharedEntry),
   held: Schema.Array(Schema.String),
   complete: Schema.Boolean,
+  mirror: Schema.optionalKey(Schema.String),
 });
 export type SharedListing = typeof SharedListing.Type;
 

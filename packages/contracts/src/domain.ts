@@ -1262,6 +1262,12 @@ export const UserInput = Schema.Struct({
    */
   conversation: Schema.optionalKey(ConversationRef),
   /**
+   * The name of the person an embedding host wrote it for (`/embed/v1/thread-messages`'
+   * `person.name`), which the agent reads above it. Several people may write as one subject there,
+   * so the name is how the agent tells them apart. Never set by a client.
+   */
+  writtenBy: Schema.optionalKey(Schema.String),
+  /**
    * Who wrote it, as the server establishes: `user` for what the user typed into a Gram surface,
    * `server` for a notice Gram wrote. Absent for another thread's message (`origin`) and for a
    * notice queued by its key alone, which is Gram's. Only `user` is ever taken as the user's own words.

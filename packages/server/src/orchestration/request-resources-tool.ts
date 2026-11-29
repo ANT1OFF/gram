@@ -30,6 +30,28 @@ export const resizeWords = (
   }
 };
 
+/**
+ * What the caller is told of its ask: `resizeWords`, except for a give-back (size `default`) the
+ * machine answered with a size it still holds. On a shared machine a give-back drops only the
+ * caller's own hold, and the machine keeps the largest that still stands: another worker's, or what
+ * its provider keeps for a machine several workers share. That is `kept`: the caller's hold is gone,
+ * and there is nothing more for it to give back.
+ */
+export const resizeAnswer = (
+  answered: WorkerMachineResize & { readonly machine: string },
+  gaveBack: boolean,
+): { readonly state: string; readonly said: string } => {
+  if (answered.kind === "refused") return { state: "refused", said: answered.message };
+  if (!gaveBack || (answered.state !== "grown" && answered.state !== "waiting"))
+    return { state: answered.state, said: resizeWords(answered) };
+  const size = answered.size ?? "a larger size";
+  const until = answered.until === undefined ? "" : ` until ${time(answered.until)} UTC`;
+  return {
+    state: "kept",
+    said: `Your hold on ${answered.machine} is given back. The machine still holds ${size}${until} because another worker's hold on it, or the size kept for a machine several workers share, still stands. There is nothing more for you to give back.`,
+  };
+};
+
 /** The `request_resources` tool, over the sandbox planner's `resize` (`worker-sandbox.ts`). */
 export const makeRequestResources = (
   resize: (
@@ -45,7 +67,7 @@ export const makeRequestResources = (
     descriptor: {
       name: "request_resources",
       class: "self",
-      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (30 unless given) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
+      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
     },
     audience: ["worker"],
     input: Schema.Struct({
@@ -64,12 +86,11 @@ export const makeRequestResources = (
               )
             : Effect.succeed({
                 machine: answered.machine,
-                state: answered.state,
+                ...resizeAnswer(answered, input.size.trim() === "default"),
                 ...(answered.size === undefined ? {} : { size: answered.size }),
                 ...(answered.until === undefined
                   ? {}
                   : { until: new Date(answered.until).toISOString() }),
-                said: resizeWords(answered),
               }),
         ),
       ),

@@ -31,7 +31,7 @@ export const evidenceSaver = (
         return yield* new AppToolError({
           tool,
           message:
-            "This thread runs on another machine, and evidence is saved only for threads on the machine Gram itself runs on.",
+            "This thread runs on another machine, and evidence is saved only for threads on the machine Gram itself runs on. browser_screenshot still shows you the page.",
         });
       return effectiveCheckout(thread).path;
     });

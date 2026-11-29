@@ -1,6 +1,5 @@
 import {
   agentOwnsPrEvents,
-  DEFAULT_BABYSIT_ROUNDS,
   effectiveCheckout,
   initialBabysitState,
   isLocalHost,
@@ -637,7 +636,7 @@ export const BabysitLive = Layer.effect(
         );
         const sent = yield* runtimes
           .sendNotice(threadId, humanReviewKey(bound), {
-            text: serializeHumanReviewNotice(notice),
+            text: serializeHumanReviewNotice(notice, agentOwnsPrEvents(found.thread)),
             notice,
           })
           .pipe(
@@ -841,7 +840,7 @@ export const BabysitLive = Layer.effect(
         const delivered = yield* runtimes
           .sendNotice(threadId, reviewNoticeKey(bound), {
             text:
-              serializeReviewNotice(notice, hasBot) +
+              serializeReviewNotice(notice, hasBot, agentOwnsPrEvents(thread)) +
               (failedWithoutDetails
                 ? "\nRequired CI checks failed. Check details are unavailable."
                 : ""),
@@ -914,7 +913,7 @@ export const BabysitLive = Layer.effect(
         yield* refreshes.request(found.cwd, true);
         yield* runtimes
           .sendNotice(threadId, kickoffKey(watched), {
-            text: kickoffText(watched.number, babysit.budget.rounds ?? DEFAULT_BABYSIT_ROUNDS),
+            text: kickoffText(watched.number, updated, babysit.budget),
           })
           .pipe(Effect.ignore);
         seen.delete(threadId);

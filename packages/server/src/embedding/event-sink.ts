@@ -54,6 +54,7 @@ import {
   orchestratorQuestionAskId,
   orchestratorQuestionHow,
 } from "./orchestrator-question-asks.ts";
+import { cacheExpiresAtOf } from "../orchestration/idle-compact.ts";
 import { OrchestrationMemory } from "../orchestration/memory.ts";
 import type { OpenAsk } from "./open-asks.ts";
 import { makeWaitAsks, type SinkWaits, type WaitAskRecord } from "./wait-ask-tracker.ts";
@@ -684,7 +685,8 @@ export const makeEventSink = (
           ];
         }
         case "thread.usage": {
-          const { tokens, costUsd } = event.usage;
+          const { tokens, costUsd, contextTokens, contextWindow } = event.usage;
+          const cacheExpiresAt = cacheExpiresAtOf(event.usage);
           const model = models.get(event.threadId);
           return [
             {
@@ -702,6 +704,9 @@ export const makeEventSink = (
                   ? {}
                   : { cacheWriteTokens: tokens.cacheWriteTokens }),
                 ...(costUsd === undefined ? {} : { costUsd }),
+                ...(contextTokens === undefined ? {} : { contextTokens }),
+                ...(contextWindow === undefined ? {} : { contextWindow }),
+                ...(cacheExpiresAt === undefined ? {} : { cacheExpiresAt }),
               },
             },
           ];

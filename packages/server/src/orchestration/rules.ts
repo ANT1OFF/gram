@@ -87,6 +87,7 @@ import {
   type WorkerReportState,
   type WorkerState,
   type WorkspaceId,
+  isSpendCap,
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
@@ -1772,6 +1773,8 @@ export const wakeWorthy = (event: WakeEvent): string | undefined => {
     }
     case "workerError": {
       if (event.error === undefined) return `${label(event.worker)} is in error`;
+      if (isSpendCap(event.error))
+        return `${label(event.worker)} is paused at its spend cap: "${flatten(event.error.text)}"; only a person raising the cap moves it`;
       const status =
         event.error.httpStatus === undefined ? "" : ` (HTTP ${event.error.httpStatus})`;
       return `${label(event.worker)} is in error, ${event.error.kind}${status}: "${flatten(event.error.text)}"`;
@@ -2043,12 +2046,10 @@ export const restartNote = (costs: ReadonlyArray<RestartCost>): string | undefin
   if (cut.length === 0 && stopped.length === 0) return undefined;
   const parts: Array<string> = [];
   if (cut.length > 0) {
-    const listed = cut.map(
-      (cost) =>
-        `${who(cost)} (${cost.continued ? "asked to continue where it left off" : "idle until messaged"})`,
-    );
+    const resumed = cut.filter((cost) => cost.continued).map(who);
+    const idle = cut.filter((cost) => !cost.continued).map(who);
     parts.push(
-      `A restart cut ${cut.length === 1 ? "this worker" : `these ${cut.length} workers`} off mid-turn, so ${cut.length === 1 ? "it isn't" : "none is"} working now whatever the ledger says: ${listed.join(", ")}. Before you set one going again, have it check its worktree, git history and GitHub so no push, pull request or comment goes out twice.`,
+      `A restart cut ${cut.length === 1 ? "this worker" : `these ${cut.length} workers`} off mid-turn.${resumed.length === 0 ? "" : ` Gram asked ${resumed.join(", ")} to continue where ${resumed.length === 1 ? "it" : "they"} left off: leave ${resumed.length === 1 ? "it" : "them"}.`}${idle.length === 0 ? "" : ` ${idle.join(", ")} ${idle.length === 1 ? "is" : "are"} idle until messaged, whatever the ledger says: before you set one going again, have it check its worktree, git history and GitHub so no push, pull request or comment goes out twice.`}`,
     );
   }
   if (stopped.length > 0) {

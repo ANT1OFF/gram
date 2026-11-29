@@ -69,6 +69,7 @@ import { useBeforeSetup } from "@/welcome/welcome-state";
 import { threadNeed } from "./needs-you-items";
 import { useAnsweredWorkers, useDerivedAsks } from "./needs-you-store";
 import { askKeysByThread } from "./ask-model";
+import { HostedWorkspaceRows, useHostedRows } from "./hosted-workspace-rows";
 import { NewEntryMenu } from "./new-entry-menu";
 import { OverviewEmptyHint } from "./overview-empty-hint";
 import { useWorkspaceAsks } from "./ask-stack";
@@ -561,10 +562,12 @@ function Orchestrators() {
   const ledgers = useOrchestratorLedgers(workspaceIds);
   const hidden = useLayoutStore((s) => s.overviewHidden);
   const anyThread = useThreadsStore((s) => Object.keys(s.byId).length > 0);
+  const hosted = useHostedRows();
+  const count = workspaces.length + hosted.length;
   return (
     <>
-      {workspaces.length > 0 && (
-        <Section id="orchestrators" title="Orchestrators" count={workspaces.length}>
+      {count > 0 && (
+        <Section id="orchestrators" title="Orchestrators" count={count}>
           {workspaces.map((state) => {
             const id = state.workspace.id;
             return (
@@ -579,6 +582,7 @@ function Orchestrators() {
               />
             );
           })}
+          <HostedWorkspaceRows rows={hosted} />
         </Section>
       )}
       <OverviewEmptyHint />

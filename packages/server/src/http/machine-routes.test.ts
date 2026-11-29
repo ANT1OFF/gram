@@ -254,6 +254,46 @@ describe("Settings → Machines", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("leaves out a worker's machine offline more than a day, and keeps its record", () =>
+    Effect.gen(function* () {
+      const HOUR = 60 * 60_000;
+      let clock = 1_000_000_000_000;
+      const hosts = yield* RemoteHosts.make(memoryMachineStore(), () => clock);
+      const worker = (name: string) => {
+        const provisioned = hosts.machines.provision({
+          name,
+          publicKey: generateHostKey().publicKey,
+          platform: "linux",
+          onDemand: "worker",
+          via: "https://hosted.example.test",
+          viaAccount: "account-ada-0123456789",
+        });
+        if (provisioned.kind !== "provisioned") throw new Error(provisioned.message);
+        return provisioned.machine.id;
+      };
+      joined(hosts);
+      worker("worker-aaaaaaaaaa");
+      clock += 24 * HOUR;
+      const recent = worker("worker-bbbbbbbbbb");
+      clock += HOUR;
+      // 25 hours offline: left out; an hour: listed; a machine a person joined: always listed.
+      expect(names((yield* post(hosts, MACHINES_LIST_PATH, {})).body).toSorted()).toEqual(
+        ["cachyos", "worker-bbbbbbbbbb"].toSorted(),
+      );
+      // Its record stays, so it can dial in and be listed again.
+      expect(hosts.list().map((machine) => machine.name)).toContain("worker-aaaaaaaaaa");
+      expect(hosts.list().find((machine) => machine.name === "worker-aaaaaaaaaa")).toMatchObject({
+        offlineFor: 25 * HOUR,
+      });
+      // Its provider saying it stopped since an hour ago counts too.
+      clock += 24 * HOUR;
+      hosts.providerSaid?.(recent, { phase: "stopped", since: clock - HOUR, at: clock });
+      expect(names((yield* post(hosts, MACHINES_LIST_PATH, {})).body).toSorted()).toEqual(
+        ["cachyos", "worker-bbbbbbbbbb"].toSorted(),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("updates a machine over SSH only where Gram added it, and only that machine", () =>
     Effect.gen(function* () {
       const dir = tempDir();

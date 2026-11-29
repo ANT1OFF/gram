@@ -46,6 +46,7 @@ import {
   type RightPanelTab,
 } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
+import { usePrTally } from "@/panels/use-pr-tally";
 import { usePages } from "@/pages/page-queries";
 import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { useCommandViewStore } from "@/thread/command-view-store";
@@ -237,6 +238,7 @@ export function RightPanel() {
   const busyTerminals = useThreadsStore((s) =>
     threadId === undefined ? "" : terminalsBusyText(s.byId[threadId]?.terminalProcesses),
   );
+  const prTally = usePrTally(threadId);
   const faces = shownTabs.map((t): TabFaceProps => {
     const count =
       t.value === "notifications"
@@ -245,13 +247,17 @@ export function RightPanel() {
           ? reviewCount
           : 0;
     const busy = t.value === "terminal" && busyTerminals !== "";
+    const tally = t.value === "pr" && prTally > 0 ? prTally : undefined;
+    const face = tally === undefined ? t : { ...t, label: "PRs" };
     const name =
       count > 0
         ? `${t.label}, ${count} ${t.value === "notifications" ? "unread" : "waiting"}`
         : busy
           ? `${t.label}: ${busyTerminals}`
-          : t.label;
-    return { tab: t, count, busy, name };
+          : tally !== undefined
+            ? `PRs, ${tally} pull requests`
+            : t.label;
+    return { tab: face, count, busy, name, tally };
   });
   const flags = faces.map((f) => ({
     primary: f.tab.primary === true,
@@ -442,11 +448,13 @@ interface TabFaceProps {
   count: number;
   busy: boolean;
   name: string;
+  tally?: number | undefined;
 }
 
 function TabFace({
   tab,
   count,
+  tally,
   busy,
   named,
   plain = false,
@@ -470,6 +478,14 @@ function TabFace({
       <span aria-hidden data-tab-label className={cn("overflow-hidden", !named && "max-w-0")}>
         <span className={cn("block whitespace-nowrap", !plain && "pl-1.5")}>{tab.label}</span>
       </span>
+      {tally !== undefined && (
+        <span
+          data-testid={testIds ? "pr-tab-count" : undefined}
+          className="ml-1 font-normal text-muted-foreground tabular-nums"
+        >
+          {tally}
+        </span>
+      )}
       {count > 0 && (
         <span
           data-testid={

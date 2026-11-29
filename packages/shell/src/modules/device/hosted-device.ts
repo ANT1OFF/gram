@@ -1,27 +1,23 @@
 import { createHmac, type KeyObject, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import {
-  type DeviceId,
   errnoCode,
   type HostedDiscovery,
   type HostedMachine,
   type HostedRepositoryReach,
-  type HostedWorkspace,
-  runsSentWork,
   type SignedTurnGrant,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { rename } from "node:fs/promises";
-import type { AskAnswer, AskRequest, GateFolder } from "./gate.ts";
+import type { AskAnswer, AskRequest } from "./gate.ts";
 import { type GrantLedger, makeGrantLedger } from "./grants.ts";
 import type {
   DeviceActivity,
   Done,
   HostedDeviceState,
   LendChoice,
-  LendingState,
   LendingUnavailable,
   ResumeShown,
   ThreadFetched,
@@ -38,7 +34,6 @@ import {
   discoverHosted,
   type Fetch,
   exportHostedThread,
-  givesThreads,
   importHostedThread,
   settleHostedThread,
   listHostedWorkspaces,
@@ -53,7 +48,19 @@ import {
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
 import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
-import { capabilitiesOf, folderId, hostOf, markTaker } from "./hosted-device-parts.ts";
+import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
+import {
+  type KeptFolder,
+  type Lent,
+  listedOf,
+  type Retained,
+  type SavedServer,
+  savedOf,
+  savedWithSidebar,
+  type Server,
+  signedInAfresh,
+  viewOf,
+} from "./hosted-device-records.ts";
 import { signInKeeper } from "./sign-in-keeper.ts";
 import { machineMarkFor, parseSignIn, type StoredSignIn } from "./stored-sign-in.ts";
 import {
@@ -61,21 +68,15 @@ import {
   hostedWorkerMachines,
   NOT_SIGNED_IN,
 } from "./hosted-worker-machines.ts";
-import {
-  type AsksChoice,
-  type AsksDecisions,
-  asksDecisions,
-  type HostedAsks,
-  hostedAsks,
-} from "./hosted-asks.ts";
+import { type AsksDecisions, asksDecisions, type HostedAsks, hostedAsks } from "./hosted-asks.ts";
 import {
   deviceIdOf,
   devicePrivateKeyFrom,
   devicePublicKeyText,
   generateDeviceKey,
 } from "./keys.ts";
-import { type Connect, makeServerLending, type ServerLending } from "./lending.ts";
-import { type AskLimits, makeAskLimits } from "./limits.ts";
+import { type Connect, makeServerLending } from "./lending.ts";
+import { makeAskLimits } from "./limits.ts";
 import { type DeviceLog, type DeviceLogEntry, openDeviceLog, readDeviceLog } from "./log.ts";
 import {
   type DeviceSettings,
@@ -162,6 +163,8 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
   readonly signOut: (origin: string) => Promise<Done>;
   /** Lists a server's workspaces again. */
   readonly refresh: (origin: string) => Promise<Done>;
+  /** Shows a server's workspaces in the sidebar or stops, and keeps the choice. */
+  readonly showInSidebar: (origin: string, shown: boolean) => Promise<void>;
   /**
    * Sends a thread this machine exported to one of the server's workspaces, with the person's
    * sign-in, named as coming from this machine. Changes nothing here.
@@ -293,64 +296,29 @@ const memorySecrets = (): Store => {
   };
 };
 
-type KeptFolder = GateFolder & { readonly born: string | undefined };
-
-interface Lent {
-  state: LendingState | "saving";
-  readonly folders: Map<string, KeptFolder>;
-  readOnly: boolean;
-}
-
-type SavedServer = DeviceSettings["servers"][number];
-
-interface Server {
-  readonly origin: string;
-  readonly discovery: HostedDiscovery;
-  readonly key: KeyObject;
-  readonly deviceId: DeviceId;
-  readonly deviceRegistered: boolean;
-  readonly keeper: TokenKeeper;
-  machineMark: string | undefined;
-  formerMarks: ReadonlyArray<string>;
-  readonly limits: AskLimits;
-  readonly grants: GrantLedger;
-  workspaces: ReadonlyArray<HostedWorkspace>;
-  asks: AsksChoice | undefined;
-  readonly lent: Map<string, Lent>;
-  readonly connected: Set<string>;
-  lending?: ServerLending | undefined;
-  starting?: Promise<void> | undefined;
-  scope?: Scope.Closeable | undefined;
-  problem?: string | undefined;
-}
-
-interface Retained {
-  readonly saved: SavedServer;
-  readonly problem: string;
-}
-
-const signedInAfresh = ({ asks: _allowedBefore, ...kept }: SavedServer): SavedServer => kept;
-
-const savedOf = (server: Server): SavedServer => ({
-  origin: server.origin,
-  paused: server.limits.paused(),
-  ...(server.asks === undefined ? {} : { asks: server.asks }),
-  workspaces: [...server.lent.entries()].map(([id, lent]) => ({
-    id,
-    readOnly: lent.readOnly,
-    folders: [...lent.folders.entries()].map(([fid, folder]) => ({
-      id: fid,
-      label: folder.label,
-      path: folder.path,
-      device: folder.device,
-      inode: folder.inode,
-      ...(folder.born === undefined ? {} : { born: folder.born }),
-      fullEnvironment: false,
-    })),
-  })),
-});
-
 const CLOSING: Done = { ok: false, why: "Gram is closing." };
+
+const stopLending = async (server: Server) => {
+  await server.starting?.catch(() => undefined);
+  const { lending, scope } = server;
+  server.lending = undefined;
+  server.scope = undefined;
+  if (lending !== undefined) await lending.stop("away");
+  if (scope !== undefined) await Effect.runPromise(Scope.close(scope, Exit.void));
+  server.connected.clear();
+};
+
+const refusedForThreads = (server: Server | undefined, workspace: string) => {
+  if (server === undefined || server.keeper.signedOut()) return NOT_SIGNED_IN;
+  if (server.limits.paused())
+    return {
+      ok: false as const,
+      why: "You paused this computer for that server. Lift the pause under Settings → Hosted first.",
+    };
+  if (!server.workspaces.some((each) => each.id === workspace))
+    return { ok: false as const, why: "That workspace isn't one of yours there." };
+  return undefined;
+};
 
 /** Loads what was saved and keeps it: lending is never on at start, only offered to resume. */
 export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<HostedDevice> => {
@@ -513,16 +481,6 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     );
   };
 
-  const stopLending = async (server: Server) => {
-    await server.starting?.catch(() => undefined);
-    const { lending, scope } = server;
-    server.lending = undefined;
-    server.scope = undefined;
-    if (lending !== undefined) await lending.stop("away");
-    if (scope !== undefined) await Effect.runPromise(Scope.close(scope, Exit.void));
-    server.connected.clear();
-  };
-
   const sync = (server: Server) => {
     server.lending?.sync();
     changed();
@@ -585,6 +543,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       }),
       grants: makeGrantLedger(key, options.now, options.elapsed),
       workspaces: [],
+      listed: saved?.listed ?? [],
+      sidebar: saved?.sidebar !== "hidden",
       asks: saved?.asks?.mark === signIn.machineMark ? saved?.asks : undefined,
       lent: new Map(),
       connected: new Set(),
@@ -627,16 +587,18 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       ? listed.workspaces
       : listed.workspaces.map((workspace) => ({ ...workspace, devices: "off" }));
     server.problem = undefined;
-    let dropped = false;
+    const before = JSON.stringify(server.listed);
+    server.listed = listedOf(server.workspaces);
+    let resave = JSON.stringify(server.listed) !== before;
     for (const id of server.lent.keys()) {
       const listedNow = server.workspaces.find((workspace) => workspace.id === id);
       if (listedNow !== undefined && listedNow.devices !== "off") continue;
       server.lent.delete(id);
       server.grants.withdraw({ origin: server.origin, workspace: id });
-      dropped = true;
+      resave = true;
     }
     sync(server);
-    if (dropped) await save().catch(() => undefined);
+    if (resave) await save().catch(() => undefined);
     return { ok: true };
   };
 
@@ -684,18 +646,6 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
   for (const saved of settings.servers) await restore(saved);
 
   const known = (origin: string) => servers.get(origin);
-
-  const refusedForThreads = (server: Server | undefined, workspace: string) => {
-    if (server === undefined || server.keeper.signedOut()) return NOT_SIGNED_IN;
-    if (server.limits.paused())
-      return {
-        ok: false as const,
-        why: "You paused this computer for that server. Lift the pause under Settings → Hosted first.",
-      };
-    if (!server.workspaces.some((each) => each.id === workspace))
-      return { ok: false as const, why: "That workspace isn't one of yours there." };
-    return undefined;
-  };
 
   const callsOf = (server: Server) => ({
     discovery: server.discovery,
@@ -837,49 +787,18 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
   };
 
   return {
-    state: () => ({
-      ...(unavailable === undefined ? {} : { unavailable }),
-      servers: [
-        ...[...servers.values()].map((server) => ({
-          origin: server.origin,
-          name: server.discovery.name,
-          signedIn: !server.keeper.signedOut(),
-          paused: server.limits.paused(),
-          takesThreads: server.discovery.thread_import_endpoint !== undefined,
-          givesThreads: givesThreads(server.discovery),
-          runsWork: runsSentWork(server.discovery),
-          takesAsks: server.discovery.asks_endpoint !== undefined,
-          ...(server.asks === undefined ? {} : { asks: server.asks }),
-          ...(server.problem === undefined ? {} : { problem: server.problem }),
-          workspaces: server.workspaces.map((workspace) => {
-            const lent = server.lent.get(workspace.id);
-            return {
-              id: workspace.id,
-              name: workspace.name,
-              organisation: workspace.organisation,
-              policy: workspace.devices,
-              lending: lent === undefined || lent.state === "saving" ? "off" : lent.state,
-              readOnly: lent?.readOnly ?? false,
-              folders: [...(lent?.folders ?? new Map<string, KeptFolder>()).entries()].map(
-                ([id, folder]) => ({ id, label: folder.label, path: folder.path }),
-              ),
-              connected: server.connected.has(workspace.id),
-            };
-          }),
-        })),
-        ...[...retained.values()].map((kept) => ({
-          origin: kept.saved.origin,
-          name: hostOf(kept.saved.origin),
-          signedIn: false,
-          paused: kept.saved.paused,
-          takesThreads: false,
-          givesThreads: false,
-          runsWork: false,
-          problem: kept.problem,
-          workspaces: [],
-        })),
-      ],
-    }),
+    state: () => viewOf(servers.values(), retained.values(), unavailable),
+
+    showInSidebar: async (origin, shown) => {
+      const server = known(origin);
+      const kept = retained.get(origin);
+      if (server !== undefined) server.sidebar = shown;
+      else if (kept !== undefined)
+        retained.set(origin, { ...kept, saved: savedWithSidebar(kept.saved, shown) });
+      else return;
+      await save().catch(() => undefined);
+      changed();
+    },
 
     signIn,
 

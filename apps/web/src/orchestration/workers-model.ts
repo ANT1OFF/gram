@@ -5,6 +5,8 @@ import {
   reportGist,
   reportLine,
   requestGist,
+  SPEND_CAP_LINE,
+  isSpendCap,
   type FeatureLedgerEntry,
   type FinishedWorker,
   type OrchestratorLedger,
@@ -440,7 +442,11 @@ export const workerRow = (
   const lost = summary?.thread.lastError;
   if (live.state === "error" && lost?.machineLost !== undefined)
     return { ...row(undefined, ""), now: machineLostLine(lost, summary?.thread.savedWork, now) };
-  if (live.state === "error") return row(undefined, "stopped on an error");
+  if (live.state === "error")
+    return row(
+      undefined,
+      lost !== undefined && isSpendCap(lost) ? SPEND_CAP_LINE : "stopped on an error",
+    );
   if (done) {
     const when = at === undefined ? "" : ` ${finishedWhen(at, now)}`;
     if (

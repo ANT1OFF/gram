@@ -67,7 +67,7 @@ export const interruptNote = (by: CutOffBy, cliSays?: string): string =>
 
 /** Added to the first message after a turn was stopped, whatever the cut-off calls' results say. */
 export const stopNote = (by: CutOffBy): string =>
-  `(${capitalised(nameOf(by))} stopped your last turn; a call it cut off was not refused. Rerun it if still needed.)`;
+  `(${capitalised(nameOf(by))} stopped your last turn; a call it cut off was not refused. Rerun it only if what comes next needs it.)`;
 
 /** The answer to an approval request Gram withdrew because its turn was cut off. */
 export const WITHDRAWN_REQUEST_TEXT =

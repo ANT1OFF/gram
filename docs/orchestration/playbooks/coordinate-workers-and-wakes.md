@@ -1,7 +1,7 @@
 # Coordinate workers and wakes
 
-How an orchestrator cuts work into workers and follows them, and how any Gram thread waits without
-polling. Agents read this with `read_playbook` (`coordinate-workers-and-wakes`). Each tool's
+How an orchestrator cuts work into workers and follows them, and how a worker or an orchestrator waits
+without polling. Agents read this with `read_playbook` (`coordinate-workers-and-wakes`). Each tool's
 description and the role instructions still hold the rules, effects and approvals, and those win
 wherever this page is shorter.
 
@@ -44,8 +44,11 @@ wherever this page is shorter.
 - **`scope`** lists the paths it will touch, so an overlap with a live worker comes back as a warning.
   **`clientRequestId`** makes a retried call return the worker it already made.
 - **A reviewer** gets `base` set to the author's branch, its own `branch`, and `readAlso` with the
-  author. Brief it to read and review only, and to `send_message` its findings with a score to the
-  author. A council is up to three reviewers on different harnesses or tiers, never two on one model.
+  author. Brief it to read and review only (no edits, commits, pushes or subagents), and to
+  `send_message` its findings and a score out of 10 to the author, then report. Give it the threat
+  model: each finding says how likely and how bad, and only likely, material ones block. A council is
+  up to three reviewers on different harnesses or tiers, never two on one model. A re-review after
+  fixes is a new round: at most three, then ask the user.
 
 ## Place it
 
@@ -59,30 +62,34 @@ Where `sandbox` is offered (`worker_machines` shows each machine, its room and w
 | A reviewer that reads its author's worktree                                                       | `{shareWith: "<author's threadId>"}`                                          |
 | Nothing heavy                                                                                     | `{own: false}`, your machine                                                  |
 
-Give `reason` in one sentence: the user reads it on the worker's row. Workers on one machine can read
-each other's files and share its memory and ports. Over your total, the `over_total` refusal says what
-is in use and what you can do.
+Give `reason` in one sentence: the user reads it on the worker's row. A machine takes only so many
+workers, and those on one can read each other's files and share its memory and ports. Left out,
+`sandbox` is the workspace's default: your machine unless the user set another. Over your total, the
+`over_total` refusal says what is in use and what you can do.
 
 ## When a spawn doesn't start
 
-- **`held: true`**: a subscription limit, the user's pause threshold, or a recent auth, model or network
-  failure holds the brief. It is listed under `list_workers`' `held`. Cancel or retarget it with
+- **`held: true`**: a `priority: "low"` brief is held when its agent refuses turns at a subscription
+  limit or the limit is at the user's pause threshold (a share alone, even 100%, holds nothing), and
+  any brief is held after a recent auth, model or network failure on its model before any output. It is listed under `list_workers`' `held`. Cancel or retarget it with
   `manage_held_spawn`.
 - **`routeOffer: true`**: the model you named is at a limit and others are clear. Pick one of
   `alternatives` whose note fits the brief and call again with that `model`, or with `atLimit: "stay"`
   to keep yours. Tell the user which model the worker runs on and why.
 - **A model marked unavailable** starts on the default instead, and the result says so. Tell the user.
+- **At the user's pause threshold**: the user is asked once whether to pause new workers until the limit
+  resets. While they pause, the call is refused and running workers carry on.
 - **Orchestration is paused**: the call is refused. Don't retry in a loop. Running workers carry on.
 
 ## Read reports and the ledger
 
-- **A report is its worker's word** until you have looked. `done` carries a pull request and the
+- **A report is its worker's word** until you have looked. `done` may carry a pull request and the
   worker's evidence (`headSha`, its gate, `nextStep`): check the pull request and its checks before
   you tell the user. `blocked` says what stops it: resolve what is within your authority, else take it
   to the user. `learned` goes into memory only if it holds for later work and is new.
 - **`list_workers` is the ledger.** Call it before you tell the user where things stand. Rows are
   compact; `detail: true` adds the whole last report with its interface, the activity line, context
-  use and the messages you sent. Narrow it with `live: true` (those that count against the cap),
+  use and how many messages you sent. Narrow it with `live: true` (those that count against the cap),
   `state`, `since` or `includeArchived`.
 - **A row** gives the worker's state and status, project, machine (`online`, its `packing`,
   `sharesWith`), branch and pull requests, the start of its last report, pending requests (each
@@ -131,7 +138,8 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
   gone. If the branch is gone everywhere, `fromPr: true` recreates it from its pull request's head. The
   thread is cold afterwards: message it to carry on.
 - **Its setup changed** (settings, MCP servers, CLAUDE.md or AGENTS.md, skills): `restart_session`.
-- **The wrong model**: `set_thread_model` (no card on your own worker).
+- **The wrong model**: `set_thread_model` (no card on your own worker; another model of the same
+  agent).
 - **Handing work on**: the old worker commits and pushes its branch and reports where it stopped
   (`nextStep`). Spawn the new one with `base` set to that branch and its own `branch`, briefed with
   what the report says is left.

@@ -36,11 +36,12 @@ export interface SeatOwed {
 
 /**
  * The seats on a machine this Gram stands behind, and whether any worker placed there has one at
- * all. While any worker there is at work, every open worker's seat is live, a finished one's too:
- * it can be messaged back to work at any time, and must never find its place given away. Once all
- * of them are finished none is, so the seats are given up and the machine can be released; when
- * one of them works again, each seat is taken again (`owed`, by `claim`'s orchestrator, the one
- * the machine was asked for). A parked worker's seat is never live.
+ * all. While any worker there is at work, every open worker's seat is live but a resting one's
+ * (`resting`: done with nothing pending), which holds no place against the cap
+ * (`countedOnMachine`). Once all of them are finished none is, so the seats are given up and the
+ * machine can be released; when one of them works again, its seat is taken again (`owed`, by
+ * `claim`'s orchestrator, the one the machine was asked for), where the machine has room. A parked
+ * worker's seat is never live.
  */
 export const seatsHere = (
   machine: Pick<SeatedMachine, "id">,
@@ -49,6 +50,7 @@ export const seatsHere = (
   claim?:
     | { readonly orchestrator: string; readonly picks: Readonly<Record<string, string>> }
     | undefined,
+  resting: ReadonlySet<ThreadId> = new Set(),
 ): {
   readonly live: ReadonlySet<string>;
   readonly any: boolean;
@@ -64,6 +66,7 @@ export const seatsHere = (
     const seat = thread.spawnedBy.placement?.seat;
     if (seat === undefined) continue;
     any = true;
+    if (resting.has(thread.id)) continue;
     open.set(seat, {
       orchestrator: claim?.orchestrator ?? thread.spawnedBy.threadId,
       environment:
@@ -105,9 +108,10 @@ export const seatsKept = (
   threads: ReadonlyArray<Placed>,
   finished: ReadonlySet<ThreadId>,
   reserved: ReadonlyArray<string>,
+  resting: ReadonlySet<ThreadId> = new Set(),
 ): ReturnType<typeof seatsHere> =>
   claim?.seats === true
-    ? withReserved(seatsHere(machine, threads, finished, claim), reserved)
+    ? withReserved(seatsHere(machine, threads, finished, claim, resting), reserved)
     : { live: new Set<string>(), any: false };
 
 /**

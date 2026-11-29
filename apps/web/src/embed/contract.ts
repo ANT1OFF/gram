@@ -661,6 +661,78 @@ export interface ShellSettings {
   readonly pages?: readonly ShellSettingsPage[];
 }
 
+/**
+ * A message a person sends or steers into a thread (with its prompt box, or a card's button), as
+ * Gram offers it to the embedding app before its own server (`ShellMessages`).
+ */
+export interface ShellMessage {
+  readonly threadId: string;
+  readonly text: string;
+  /** `queue` for a send, `steer` into the running turn, `interrupt` to stop it and answer this. */
+  readonly mode: "queue" | "steer" | "interrupt";
+  /** How many files the person attached. An app that carries none refuses a message with any. */
+  readonly files: number;
+}
+
+/**
+ * Messages the embedding app carries to a thread itself, for a thread its server takes only from
+ * the app: one whose machine was started for a subject no person signs in as, which the app sends
+ * as after its own checks.
+ */
+export interface ShellMessages {
+  /**
+   * Offered each message a person writes, before Gram's server. Answer `{ queued }` once the app
+   * has taken it to the thread (`queued` when it waits behind a running turn), or `undefined` to
+   * leave it to Gram's server, as without the option. A rejection's message is shown where Gram's
+   * own refusal would be, and the person's draft is given back. The message is shown once the
+   * thread's feed has it. A notice, or a message another thread sent, is never offered.
+   */
+  readonly send: (message: ShellMessage) => Promise<{ readonly queued: boolean } | undefined>;
+  /**
+   * Offered each Stop a person clicks on a thread's turn, before Gram's server. Answer `true` once
+   * the app has stopped it, or `undefined` to leave it to Gram's server. A rejection's message is
+   * shown where Gram's own refusal would be.
+   */
+  readonly stop?: (call: ShellThreadCall) => Promise<true | undefined>;
+  /**
+   * Offered each fresh session a person starts: an orchestrator's (with or without saving to memory
+   * first, perhaps on another model), or a plain thread's or a worker's on another model. Answered
+   * as `stop` is.
+   */
+  readonly fresh?: (call: ShellFreshSession) => Promise<true | undefined>;
+  /**
+   * Offered each resume of a thread whose last turn a lost machine cut off. Answered as `stop` is.
+   */
+  readonly resume?: (call: ShellThreadCall) => Promise<true | undefined>;
+}
+
+/** A call a person makes on a thread, as Gram offers it to the embedding app (`ShellMessages`). */
+export interface ShellThreadCall {
+  readonly threadId: string;
+}
+
+/** A fresh session a person starts on a thread, as Gram offers it (`ShellMessages.fresh`). */
+export interface ShellFreshSession {
+  readonly threadId: string;
+  /**
+   * An orchestrator's: `true` saves to memory first, `false` is a hard cut. Absent for a plain
+   * thread or a worker, which starts fresh only on another model.
+   */
+  readonly checkpoint?: boolean;
+  /**
+   * What the fresh session opens on, where the person picked it: the agent and model, and the
+   * gateway profile, reasoning variant and speed they chose with it. An app that can't open on one
+   * of those refuses the call rather than open on another.
+   */
+  readonly model?: {
+    readonly agent: string;
+    readonly model: string;
+    readonly profileId?: string;
+    readonly variant?: string;
+    readonly speed?: string;
+  };
+}
+
 /** What the embedding app adds to Gram's shell. Everything is optional. */
 export interface ShellContributions {
   /** Pages beside Gram's own. Read once, when the app mounts. */
@@ -709,6 +781,11 @@ export interface ShellContributions {
   readonly environments?: ShellEnvironments;
   /** Which of Gram's Settings pages stay, and the app's own. Read once, when the app mounts. */
   readonly settings?: ShellSettings;
+  /**
+   * Messages, and the stops, fresh sessions and resumes, the app carries to threads itself. Read
+   * once, when the app mounts.
+   */
+  readonly messages?: ShellMessages;
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
    * where the server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken.

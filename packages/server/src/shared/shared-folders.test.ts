@@ -1,6 +1,7 @@
 import { HostId, HostUnavailable, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,9 +29,13 @@ afterEach(() => rm(dir, { recursive: true, force: true }));
 
 const folders = (
   connected: boolean,
-  options: { slowWrites?: (path: string) => boolean; firstCopy?: Duration.Input } = {},
+  options: {
+    slowWrites?: (path: string) => boolean;
+    firstCopy?: Duration.Input;
+    hostRoot?: string;
+  } = {},
 ) => {
-  const plain = sharedOnHost(join(dir, "host"));
+  const plain = sharedOnHost(options.hostRoot ?? join(dir, "host"));
   const shared = {
     ...plain,
     write: (workspaceId: WorkspaceId, write: Parameters<typeof plain.write>[1]) =>
@@ -131,5 +136,69 @@ describe("shared folders", () => {
       Effect.scoped(Effect.flatMap(folders(false), (f) => f.forSession(threadOn(REMOTE)))),
     );
     expect(path).toBeUndefined();
+  });
+
+  it("never empties the folder here when a machine comes back under its id with an empty mirror", async () => {
+    const own = join(dir, "data", "shared", WS);
+    await mkdir(join(own, "work"), { recursive: true });
+    for (let n = 0; n < 40; n += 1) await writeFile(join(own, "work", `w-${n}.md`), `w${n}`);
+    await Effect.runPromise(
+      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))),
+    );
+    expect(await readFile(join(dir, "host", WS, "work", "w-39.md"), "utf8")).toBe("w39");
+    // The same machine id resumes on a new disk: its mirror is somewhere new and empty.
+    const path = await Effect.runPromise(
+      Effect.scoped(
+        Effect.flatMap(folders(true, { hostRoot: join(dir, "new-disk") }), (f) =>
+          f.forSession(threadOn(REMOTE)),
+        ),
+      ),
+    );
+    for (let n = 0; n < 40; n += 1)
+      expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);
+    expect(await readFile(join(path!, "work", "w-39.md"), "utf8")).toBe("w39");
+  });
+
+  it("fills a mirror again when it is replaced by an empty one while the machine runs", async () => {
+    const own = join(dir, "data", "shared", WS);
+    await mkdir(join(own, "work"), { recursive: true });
+    for (let n = 0; n < 40; n += 1) await writeFile(join(own, "work", `w-${n}.md`), `w${n}`);
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders(true);
+          const path = yield* f.forSession(threadOn(REMOTE));
+          yield* Effect.promise(async () => {
+            await rm(path!, { recursive: true, force: true });
+            await mkdir(path!);
+          });
+          yield* Effect.sleep("500 millis");
+          expect(yield* Effect.promise(() => readFile(join(path!, "work", "w-7.md"), "utf8"))).toBe(
+            "w7",
+          );
+        }),
+      ),
+    );
+    for (let n = 0; n < 40; n += 1)
+      expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);
+  });
+
+  it("takes a base written before it named the mirrors as none, so an empty mirror deletes nothing", async () => {
+    const own = join(dir, "data", "shared", WS);
+    await mkdir(join(own, "work"), { recursive: true });
+    const files: Record<string, string> = {};
+    for (let n = 0; n < 40; n += 1) {
+      await writeFile(join(own, "work", `w-${n}.md`), `w${n}`);
+      files[`work/w-${n}.md`] = createHash("sha256").update(`w${n}`).digest("hex");
+    }
+    const bases = join(dir, "data", "shared-sync", Buffer.from(REMOTE).toString("hex"));
+    await mkdir(bases, { recursive: true });
+    await writeFile(join(bases, `${WS}.json`), JSON.stringify(files));
+    const path = await Effect.runPromise(
+      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))),
+    );
+    for (let n = 0; n < 40; n += 1)
+      expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);
+    expect(await readFile(join(path!, "work", "w-39.md"), "utf8")).toBe("w39");
   });
 });

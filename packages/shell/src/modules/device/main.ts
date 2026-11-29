@@ -642,6 +642,17 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
       return { ok: true };
     }),
   );
+  serve(
+    Channels.hostedDeviceShowInSidebar,
+    withDevice((device, arg) => {
+      const { origin } = target(arg);
+      const shown =
+        typeof arg === "object" && arg !== null && "shown" in arg ? arg.shown : undefined;
+      return origin === undefined || typeof shown !== "boolean"
+        ? undefined
+        : device.showInSidebar(origin, shown);
+    }),
+  );
   serve(Channels.hostedDeviceActivity, async (): Promise<HostedDeviceActivity | null> => {
     const device = options.device();
     if (device === undefined) return null;

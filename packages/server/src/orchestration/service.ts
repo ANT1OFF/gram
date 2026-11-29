@@ -645,6 +645,7 @@ export const OrchestrationLive = Layer.effect(
       resumeHandoff,
       wake,
       armRecovery,
+      resumeIdleCompact: idleCompactor.resume,
     });
 
     yield* runtimes.observe({

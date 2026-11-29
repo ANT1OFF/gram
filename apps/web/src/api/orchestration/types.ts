@@ -119,7 +119,7 @@ export interface OrchestrationApi {
   orchestratorHandoff(
     workspaceId: WorkspaceId,
     options?: { readonly checkpoint?: boolean; readonly model?: ModelRef },
-  ): Promise<Thread>;
+  ): Promise<void>;
   /**
    * Continues the orchestrator in `model`: its checkpoint saves memory and, unless `note` is false,
    * writes the handoff note its boot digest carries with the last exchanges with the user.

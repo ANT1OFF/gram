@@ -1134,7 +1134,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
           "message_orchestrator",
           refusal(
             "no_authority",
-            `This worker has no current bound orchestrator: ${callerId}. The parent or worker membership may be missing, detached, archived or stale. Use list_threads/list_workers to inspect ownership, or ask the user to restore it.`,
+            `This worker has no current bound orchestrator: ${callerId}. The parent or worker membership may be missing, detached, archived or stale. Use list_threads to inspect ownership, or ask the user to restore it.`,
           ),
         );
       if (!route.verdict.ok)

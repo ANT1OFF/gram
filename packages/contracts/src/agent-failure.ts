@@ -5,7 +5,8 @@ import { TurnId } from "./ids.ts";
  * What kind of failure ended a turn, as far as the agent's own error report tells. `gatewayRefused`
  * is a gateway answering that it won't route this request at all (LiteLLM's "No deployments
  * available"), which looks like a rate limit on the wire but never clears by waiting; `costGuard`
- * is a gateway key disabled or restricted by its spending limit.
+ * is a gateway key disabled or restricted by its spending limit, or (`isSpendCap`, HTTP 402) the
+ * model API's host refusing the call over a spend cap it keeps.
  */
 export const AgentFailureKind = Schema.Literals([
   "rateLimit",
@@ -17,6 +18,16 @@ export const AgentFailureKind = Schema.Literals([
   "unknown",
 ]);
 export type AgentFailureKind = typeof AgentFailureKind.Type;
+
+/**
+ * A spend cap the model API's host keeps refused the call: `costGuard` answered 402 Payment
+ * Required, such as a run's cap. The host's own words say which cap and how far it got, and only a
+ * person raising it moves it. Told by its status, so joined machines of any release carry it.
+ */
+export const isSpendCap = (failure: {
+  readonly kind: AgentFailureKind;
+  readonly httpStatus?: number | undefined;
+}): boolean => failure.kind === "costGuard" && failure.httpStatus === 402;
 
 /**
  * A gateway's refusal of a model it grants the caller no use of ("This agent is not allowed to use
@@ -121,9 +132,23 @@ export const KEPT_WORK_GONE_CODE = "kept-work-gone";
  * Gram's own sentence for the failure, with at most a redacted, clipped excerpt of the
  * agent's message, fit to show anywhere the thread is.
  */
+/** The longest label of a `ThreadError.action`. */
+export const THREAD_ERROR_ACTION_LABEL_MAX = 40;
+
+/**
+ * Where the deployment says a failure is put right, as it supplied it (`GRAM_SPEND_CAP_URL` for a
+ * spend cap, `isSpendCap`): a link a person follows, never something Gram does itself.
+ */
+export const ThreadErrorAction = Schema.Struct({
+  label: Schema.String.check(Schema.isMaxLength(THREAD_ERROR_ACTION_LABEL_MAX)),
+  url: Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/), Schema.isMaxLength(2000)),
+});
+export type ThreadErrorAction = typeof ThreadErrorAction.Type;
+
 export const ThreadError = Schema.Struct({
   ...AgentFailure.fields,
   text: Schema.String.check(Schema.isMaxLength(THREAD_ERROR_TEXT_MAX)),
+  action: Schema.optionalKey(ThreadErrorAction),
   /** Absent when the agent failed before any turn, e.g. it couldn't start. */
   turnId: Schema.optionalKey(TurnId),
   /** Epoch ms. */

@@ -1321,6 +1321,14 @@ threads, which have no workspace, and memory updates get no shared folder.
   edit beats a delete. Every write and delete names the version it replaces, so a file that changed
   again since it was listed waits for the next round instead of being overwritten. What the two
   sides last agreed on is kept in `<data>/shared-sync/`, so deletes still carry after a restart.
+- **What a delete can't do.** Each copy of the folder names itself in a `.gram-mirror` file made
+  with it. A copy that comes back with another name, or none (a machine back under its old id on
+  a new or wiped disk, a folder made again), is a first copy: files go both ways and nothing is
+  deleted. One round deletes at most 20 files on a side, or more only when they are under a tenth
+  of the folder and don't empty a top-level folder of more than 20: past that, Gram takes the
+  files as lost there, copies them back and logs a warning. Delete a large folder a little at a
+  time. A file a sync deletes goes to `.gram-trash/` in that copy, kept 7 days, or until a file
+  coming in needs the room.
 - **What it carries.** Plain files of up to 64 MB, and up to 5,000 files in a workspace. A larger
   file stays on the machine where it was written, and Gram never deletes it on either side. Each
   machine's copy takes in up to 2 GB from the sync; a file that would take it past that waits
@@ -1335,6 +1343,8 @@ threads, which have no workspace, and memory updates get no shared folder.
 
 Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
+What is weak in it and what is proposed instead, none of it built:
+[the shared folder rethink](design/shared-folder-rethink.md).
 
 ## Pausing a workspace
 
@@ -1395,6 +1405,12 @@ and settings by chat can change both with the usual approval card.
   or an open worker question. A held compaction looks again every 30 seconds until its deadline.
 - **Before a stop.** A deployment that stops the server when it is idle asks it first
   ([before an idle stop](EMBEDDING.md#before-an-idle-stop)), and what waits for its time goes then.
+- **A stopped server.** With an [outside scheduler](EMBEDDING.md#an-outside-scheduler), a waiting
+  compaction is registered with it, so a server stopped without asking (a new version, a lost
+  machine) is started for it; one held when the server was asked to stop isn't, since what clears
+  the hold starts the server anyway. A server that starts plans again what its threads' last
+  turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
+  compaction plans none. [Design note](design/wake-to-compact.md).
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.
@@ -1744,10 +1760,10 @@ default-branch ref for a run that needed no card, and Gram's log names each run 
 
 A worker whose repository has a recipe is told about it in its role prompt; one without a recipe
 hears nothing of drivers. When such a worker reports `done`, Gram looks up the required drivers
-that cover its change on its head and adds what it recorded to the report: which passed and which
-have no pass yet. The orchestrator sees that with the report, marked as Gram's record rather than
-the worker's, and the worker is told which are missing. A worker can't set it, and nothing is
-refused for a missing pass.
+that cover its change. The report counts Gram's local passes and matching passing PR jobs on that
+head. It also accepts a matching Actions job skipped in a clean run. It names any required drivers
+for which Gram found no pass when the worker reported. Workers can't set this record, and a missing
+pass doesn't block the report.
 
 A worker in a repository with a recipe has a **Proof** tool in its pane, beside PR. It shows what
 Gram recorded of each driver on the worker's committed head, never what the worker wrote: passed,

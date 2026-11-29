@@ -1,4 +1,4 @@
-import type { AgentFailureKind } from "@gram/contracts";
+import { type AgentFailureKind, isSpendCap } from "@gram/contracts";
 
 const KIND_LABEL: Record<AgentFailureKind, string> = {
   rateLimit: "Rate limited",
@@ -15,10 +15,19 @@ const KIND_LABEL: Record<AgentFailureKind, string> = {
  * limit that won't clear by retrying is the subscription's usage limit, spent, and says so: "Rate
  * limited" is kept for the provider throttling requests (HTTP 429), which a retry may get past.
  */
-export const failureLabel = (kind: AgentFailureKind, retryable?: boolean): string =>
+export const failureLabel = (
+  kind: AgentFailureKind,
+  retryable?: boolean,
+  httpStatus?: number,
+): string =>
   kind === "rateLimit" && retryable === false
     ? USAGE_LIMIT
-    : ((KIND_LABEL as Partial<Record<string, string>>)[kind] ?? "Turn failed");
+    : isSpendCap({ kind, httpStatus })
+      ? SPEND_CAP
+      : ((KIND_LABEL as Partial<Record<string, string>>)[kind] ?? "Turn failed");
+
+/** A spend cap's title (`isSpendCap`): the host's words follow it. */
+export const SPEND_CAP = "Spend cap reached";
 
 /** A spent usage limit's title. */
 export const USAGE_LIMIT = "Usage limit reached";

@@ -1,6 +1,6 @@
 import { CiCheckDetail } from "./ci-check-detail";
 import type { PrDetail, PrDetailResult, ThreadId, WorkspaceId } from "@gram/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
   CloudOff,
@@ -40,6 +40,8 @@ import { checkDuration, checkState, isCancelled, type CheckRun } from "./pr-chec
 import { PrActions, UpdateBranch } from "./pr-actions";
 import { mergeBlockersOf, type BlockerAction } from "./pr-blockers";
 import { PrManage } from "./pr-manage";
+import { PrRepos } from "./pr-repos";
+import { showsRepoSections } from "./pr-repos-model";
 import { keepSamePr, prDetailQuery, prDetailStamp } from "./pr-detail-query";
 import { ifTarget, identityOf, prTargetOf } from "./pr-identity";
 import { RefreshButton } from "./refresh-button";
@@ -50,7 +52,7 @@ import { PushButton } from "@/components/push-button";
 import { PrBinding } from "./review/pr-binding";
 import { PrWatch } from "./review/pr-watch";
 import { ReviewTab } from "./review/review-tab";
-import { Notice, useReviewAction } from "./review/review-thread-card";
+import { RerunFailedChecks } from "./pr-rerun-failed";
 
 const reviewWord = (decision: string): string | undefined =>
   reviewMarkOf({ reviewDecision: decision })?.word;
@@ -109,7 +111,12 @@ const isNoPr = (result: PrDetailResult | undefined) =>
 export function PrPanel({ threadId }: { threadId: ThreadId }) {
   const role = useThreadsStore((s) => s.byId[threadId]?.thread.role);
   const workspaceId = useThreadsStore((s) => s.byId[threadId]?.thread.workspaceId);
+  const sections = useThreadsStore((s) => {
+    const thread = s.byId[threadId]?.thread;
+    return thread !== undefined && showsRepoSections(thread, s.byId[threadId]?.git);
+  });
   if (role === "orchestrator") return <OrchestratorPrs workspaceId={workspaceId} />;
+  if (sections) return <PrRepos threadId={threadId} full={<ThreadPrPanel threadId={threadId} />} />;
   return <ThreadPrPanel threadId={threadId} />;
 }
 
@@ -790,40 +797,5 @@ function CheckIcon({ check }: { check: ReturnType<typeof checkState> }) {
         <check.icon aria-hidden className={cn("size-icon-row", check.tone)} />
       </m.span>
     </AnimatePresence>
-  );
-}
-
-function RerunFailedChecks({ threadId, available }: { threadId: ThreadId; available: boolean }) {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const action = useReviewAction();
-  if (!available && !action.notice) return null;
-  return (
-    <div className="flex flex-col gap-1 px-3 pb-1">
-      {available && (
-        <Button
-          size="xs"
-          variant="outline"
-          className="w-fit"
-          disabled={action.pending}
-          onClick={() =>
-            void action.run(async () => {
-              try {
-                const { runIds, skipped } = await api.prRerunChecks(threadId);
-                const runs = runIds.length === 1 ? "1 run" : `${runIds.length} runs`;
-                const others =
-                  skipped.length === 0 ? "" : ` Rerun ${skipped.join(", ")} on its provider.`;
-                return `Rerunning the failed jobs of ${runs}.${others}`;
-              } finally {
-                await queryClient.invalidateQueries({ queryKey: ["git.prDetail", threadId] });
-              }
-            })
-          }
-        >
-          Rerun failed
-        </Button>
-      )}
-      <Notice notice={action.notice} />
-    </div>
   );
 }

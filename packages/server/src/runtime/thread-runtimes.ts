@@ -978,6 +978,7 @@ const make = Effect.gen(function* () {
     },
     sharedFolder: (thread) =>
       sharedFolders === undefined ? Effect.succeed(undefined) : sharedFolders.forSession(thread),
+    workerHosts,
     currentAppTools: () => appTools,
   });
   const { claimClose, settleClose, guardHolds, restsNow, create } = makeThreadLifecycle({

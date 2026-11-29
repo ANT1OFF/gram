@@ -26,6 +26,22 @@ while it runs, takes only the workers placed on it, and is released when their w
 reaches this Gram through the hosted server, which the app dials, so nothing here listens for it.
 See [the design](design/desktop-worker-machines.md).
 
+## A hosted server's workspaces in the sidebar
+
+Signed in to a hosted server (Settings → Machines → Hosted servers), its workspaces are listed
+under Orchestrators beside this computer's, and as tiles on the compact sidebar. Each row is the
+workspace's name with the server's mark, its first letter, at its edge. Opening one opens it in
+the server's own window, as **Open** on the Settings page does. A row says "signed out" when the
+sign-in on this computer has ended, and shows the struck server glyph and "unreachable" when the
+server doesn't answer. It keeps the names the server gave last, and opening it goes to Settings
+to sign in again. Its menu also opens the server in Settings, or hides it from the sidebar.
+
+Each server's **Show in the sidebar** switch, on its card in Settings, is on unless the person
+turns it off. The choice is kept by the app's main process with the server's other settings.
+The rows show what the server's workspace list already says: their names, not whether anything
+runs or asks there. See [the design](design/hosted-orchestrators-in-sidebar.md) for what comes
+next.
+
 ## Start a thread on a machine
 
 Once a machine is confirmed, **Machine** shows first under Where it runs on New → Chat. It reads

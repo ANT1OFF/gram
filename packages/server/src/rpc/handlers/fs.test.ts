@@ -111,6 +111,41 @@ describe.skipIf(!hasGit)("fs RPCs", () => {
   });
 
   layer(TestServer, { excludeTestServices: true })("over a real socket", (it) => {
+    it.effect(
+      "lists the worktrees a thread holds in its other repositories, and nothing beside",
+      () =>
+        Effect.gen(function* () {
+          const api = makeRepo(tempDir());
+          const web = makeRepo(tempDir());
+          dirs.push(api, web);
+          const client = yield* makeClient;
+          const thread = yield* client["thread.create"]({
+            projectRoot: api,
+            checkout: { kind: "newWorktree", branch: "feat/both" },
+            alsoIn: [web],
+          });
+          yield* Effect.addFinalizer(() =>
+            client["thread.close"]({ threadId: thread.id }).pipe(Effect.ignore),
+          );
+          const extra = thread.extraCheckouts?.[0]?.path;
+          expect(extra).toBeDefined();
+          mkdirSync(join(extra!, "src"));
+          writeFileSync(join(extra!, "src", "cookie.ts"), "export const c = 1;\n");
+
+          const listing = yield* client["fs.list"]({ path: extra!, threadId: thread.id });
+          expect(listing.entries.map((e) => e.name)).toContain("src");
+          const nested = yield* client["fs.list"]({
+            path: join(extra!, "src"),
+            threadId: thread.id,
+          });
+          expect(nested.entries.map((e) => e.name)).toEqual(["cookie.ts"]);
+
+          expect(
+            yield* client["fs.list"]({ path: web, threadId: thread.id }).pipe(Effect.flip),
+          ).toMatchObject({ _tag: "InvalidState" });
+        }),
+    );
+
     it.effect("list and preview files scoped to a thread's checkout", () =>
       Effect.gen(function* () {
         const dir = tempDir();

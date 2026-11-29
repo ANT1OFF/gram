@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { AgentFailureKind } from "./agent-failure.ts";
+import { AgentFailureKind, isSpendCap, ThreadErrorAction } from "./agent-failure.ts";
 import { AgentKind } from "./agent-kind.ts";
 import { HANDOFF_FACTS_MAX_CHARS, HandoffNote, SwitchNoteMode } from "./handoff-note.ts";
 export * from "./handoff-note.ts";
@@ -480,6 +480,8 @@ export const WorkerError = Schema.Struct({
   text: Schema.String,
   /** The joined machine it ran on was lost (`ThreadError.machineLost`): Resume, not Retry. */
   lostMachine: Schema.optionalKey(Schema.Literal(true)),
+  /** Where the deployment says it is put right (`ThreadError.action`), such as raising a cap. */
+  action: Schema.optionalKey(ThreadErrorAction),
 });
 export type WorkerError = typeof WorkerError.Type;
 
@@ -1047,7 +1049,9 @@ const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): strin
   `${wait.kind === "limit" ? "usage limit" : "rate limited"}, resumes on its own ${new Date(wait.resumeAt).toISOString().slice(0, 16)}Z`;
 
 const errorText = (error: WorkerError): string =>
-  `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
+  isSpendCap(error)
+    ? `paused at spend cap: "${inline(error.text, REASON_MAX)}"${error.action === undefined ? "" : ` · ${inline(error.action.label)}: ${error.action.url}`}`
+    : `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
 
 /** A pending wake as the ledger line shows it: when, in UTC to the minute, and the thread's note. */
 export const wakeText = (wake: PendingWake): string => {
