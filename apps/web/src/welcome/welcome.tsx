@@ -19,7 +19,7 @@ import {
   Search,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { AgentIcon } from "@/agents/agent-display";
 import { useApi } from "@/api/context";
@@ -41,14 +41,12 @@ import { tildify } from "@/new-thread/path";
 import { useHome } from "@/new-thread/use-folder";
 import { ResumeSessions } from "@/resume/resume-sessions";
 import { useSaveSettings } from "@/settings/use-save-settings";
-import { useAvailableModels } from "@/settings/model-slots";
-import { recommendedSummary } from "@/settings/recommended-setup-model";
 import { useServerSettings } from "@/settings-sync/store";
-import { Switch } from "@/components/ui/switch";
 
 import { matchRepos, RECENT_LIMIT } from "./repo-search";
 import { runsWith, toolRows, type ToolRow, type ToolState } from "./tools";
 import { useFirstRunRepos } from "./first-run-repos";
+import { KeepRunningWelcome, RecommendedSetupWelcome, useKeepRunningAsk } from "./welcome-choices";
 import { useFirstRun, useWelcome } from "./welcome-state";
 
 /**
@@ -61,40 +59,6 @@ import { useFirstRun, useWelcome } from "./welcome-state";
 export function Welcome() {
   const shown = useFirstRun();
   return shown ? <FirstRun /> : null;
-}
-
-function RecommendedSetupWelcome({
-  on,
-  onChange,
-}: {
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  const available = useAvailableModels(on);
-  const summary = recommendedSummary(available);
-  const titleId = useId();
-  return (
-    <div
-      data-testid="welcome-recommended"
-      className="flex items-center gap-4 rounded-lg border border-edge px-4 py-3"
-    >
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span id={titleId} className="font-medium">
-          Recommended setup
-        </span>
-        <span className="text-meta text-muted-foreground">
-          {on && summary !== undefined ? summary : "Gram picks a model for each kind of work."}{" "}
-          Change it any time in Settings.
-        </span>
-      </span>
-      <Switch
-        data-testid="welcome-recommended-switch"
-        aria-labelledby={titleId}
-        checked={on}
-        onCheckedChange={onChange}
-      />
-    </div>
-  );
 }
 
 const STEPS: readonly { icon: LucideIcon; short: string; line: ReactNode }[] = [
@@ -147,15 +111,21 @@ function FirstRun() {
         console.error("welcome: recommended setup", e),
       );
   };
-  const keepRecommended = () =>
-    mode !== undefined
+  const keepRunning = useKeepRunningAsk();
+  const keepRecommended = () => {
+    const agents = {
+      ...(mode === undefined
+        ? { recommendedSetup: { enabled: recommended, seen: RECOMMENDED.version } }
+        : {}),
+      ...keepRunning.patch,
+    };
+    return Object.keys(agents).length === 0
       ? Promise.resolve()
-      : save({
-          agents: { recommendedSetup: { enabled: recommended, seen: RECOMMENDED.version } },
-        }).then(
+      : save({ agents }).then(
           () => undefined,
           (e: unknown) => console.error("welcome: recommended setup", e),
         );
+  };
 
   const start = async (project: Project) => {
     await keepRecommended();
@@ -205,7 +175,7 @@ function FirstRun() {
     void keepRecommended().then(record);
   };
 
-  if (!listed) return null;
+  if (!listed || !keepRunning.settled) return null;
 
   return (
     <section
@@ -264,6 +234,9 @@ function FirstRun() {
         </Expand>
       </div>
       <RecommendedSetupWelcome on={recommendedOn} onChange={changeRecommended} />
+      {keepRunning.asked && (
+        <KeepRunningWelcome answer={keepRunning.answer} onAnswer={keepRunning.setAnswer} />
+      )}
       <div className="flex flex-col gap-3">
         <div data-testid="welcome-actions" className="flex flex-wrap items-center gap-2">
           {picked !== undefined ? (

@@ -6,7 +6,7 @@ import type { BrowserWindow } from "electron";
 
 /**
  * This machine as a personal device of a hosted control plane, in the main process: made while
- * the hosted features setting (`experimental.embedding`) is on, which the server tells main as
+ * the hosted features setting (`hosting.enabled`) is on, which the server tells main as
  * `{ type: "embedding", on }`, and closed when it goes off or the app quits. Nothing is made, read
  * or kept while it is off. The design is `docs/design/personal-device.md`.
  */

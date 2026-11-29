@@ -7,6 +7,7 @@ import {
   InvalidState,
   type SettingsPatch,
   ThreadId,
+  withHostingMirror,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -41,20 +42,24 @@ const storedRow = Effect.gen(function* () {
 }).pipe(Effect.orDie);
 
 describe("settings.get", () => {
-  it.effect("returns the stored settings as they are, and writes nothing", () =>
-    Effect.gen(function* () {
-      const handlers = yield* settingsHandlers;
-      const store = yield* ThreadStore;
-      yield* store.updateSettings(
-        (settings) => applySettingsPatch(settings, { layout: { focusMode: true } }),
-        [["layout", "focusMode"]],
-      );
-      const before = yield* storedRow;
+  it.effect(
+    "returns the stored settings as they are, with the hosted mirror, and writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const handlers = yield* settingsHandlers;
+        const store = yield* ThreadStore;
+        yield* store.updateSettings(
+          (settings) => applySettingsPatch(settings, { layout: { focusMode: true } }),
+          [["layout", "focusMode"]],
+        );
+        const before = yield* storedRow;
 
-      expect(yield* handlers["settings.get"]()).toEqual(yield* store.getSettings);
-      expect((yield* handlers["settings.get"]()).layout).toEqual({ focusMode: true });
-      expect(yield* storedRow).toBe(before);
-    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+        expect(yield* handlers["settings.get"]()).toEqual(
+          withHostingMirror(yield* store.getSettings),
+        );
+        expect((yield* handlers["settings.get"]()).layout).toEqual({ focusMode: true });
+        expect(yield* storedRow).toBe(before);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });
 
@@ -104,7 +109,7 @@ describe("a person's own settings", () => {
       const store = yield* ThreadStore;
       yield* handlers["settings.set"]({ patch: { layout: { grid: grid("t-mine") } } });
       yield* handlers["settings.set"](
-        { patch: { experimental: { embedding: true } } },
+        { patch: { hosting: { enabled: true } } },
         { headers: localAppHeadersForTests() },
       );
       yield* store.putSuppliedSettings({ layout: { grid: grid("t-supplied") } });
@@ -197,18 +202,24 @@ describe("hosted features", () => {
       expect(yield* embeddingEnabled).toBe(false);
       // A paired phone's call carries no local-app mark: refused, and nothing is stored.
       const refused = yield* handlers["settings.set"]({
-        patch: { experimental: { embedding: true } },
+        patch: { hosting: { enabled: true } },
       }).pipe(Effect.flip);
       expect(refused).toEqual(new InvalidState({ message: EMBEDDING_LOCAL_ONLY }));
       expect(yield* embeddingEnabled).toBe(false);
       // Its other settings writes still go through.
-      yield* handlers["settings.set"]({ patch: { experimental: { voiceInput: false } } });
+      yield* handlers["settings.set"]({ patch: { voice: { enabled: false } } });
       const on = yield* handlers["settings.set"](
-        { patch: { experimental: { embedding: true } } },
+        { patch: { hosting: { enabled: true } } },
         { headers: localAppHeadersForTests() },
       );
       expect(embeddingOn(on)).toBe(true);
       expect(yield* embeddingEnabled).toBe(true);
+      // Answered under the old name too, for a web app from before the rename; never stored so.
+      expect(on.experimental).toEqual({ embedding: true });
+      expect((yield* handlers["settings.get"]()).experimental).toEqual({ embedding: true });
+      expect(
+        yield* ThreadStore.pipe(Effect.flatMap((store) => store.getSettings)),
+      ).not.toHaveProperty("experimental");
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

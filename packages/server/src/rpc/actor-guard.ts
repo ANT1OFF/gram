@@ -65,7 +65,7 @@ import { ActingInWindow, WINDOW_REFUSAL, windowRefuses } from "./window-reach.ts
 
 /**
  * Whether people sign in through a fronting proxy (`http/fronted-identity.ts`): configured by the
- * environment and used only while the hosted features setting (`experimental.embedding`) is on.
+ * environment and used only while the hosted features setting (`hosting.enabled`) is on.
  * `active` is asked per request; off, the server is exactly the one that takes the launch token.
  */
 export class FrontedSignIn extends Context.Service<

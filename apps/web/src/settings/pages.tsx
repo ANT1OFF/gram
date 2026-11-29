@@ -190,6 +190,9 @@ const VoiceInputSearch = lazy(async () => ({
 const DiagnosticsSearch = lazy(async () => ({
   default: (await import("./diagnostics-section")).DiagnosticsSection,
 }));
+const HostedFeaturesSearch = lazy(async () => ({
+  default: (await import("./hosted-servers-page")).HostedFeaturesGroup,
+}));
 const HelpSearch = lazy(async () => ({
   default: (await import("./help-section")).HelpSection,
 }));
@@ -441,8 +444,13 @@ export const ALL_SETTINGS_PAGES: readonly SettingsPage[] = [
       "lend",
       "workspace",
       "cloud",
+      "hosted features",
+      "hosting",
+      "embedding",
+      "self-hosted",
+      "headless",
     ],
-    search: null,
+    search: HostedFeaturesSearch,
   },
   {
     id: "appearance",
@@ -531,17 +539,7 @@ export const ALL_SETTINGS_PAGES: readonly SettingsPage[] = [
     path: "/settings/diagnostics",
     group: "about",
     description: "Where Gram keeps its data, the tools it found, and the logs.",
-    keywords: [
-      "logs",
-      "troubleshooting",
-      "debug",
-      "trace",
-      "support",
-      "bug report",
-      "advanced",
-      "hosted",
-      "hosting",
-    ],
+    keywords: ["logs", "troubleshooting", "debug", "trace", "support", "bug report", "advanced"],
     search: DiagnosticsSearch,
     defaults: Object.values(DIAGNOSTICS_DEFAULTS),
   },

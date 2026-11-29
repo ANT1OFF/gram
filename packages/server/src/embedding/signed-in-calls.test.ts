@@ -335,7 +335,7 @@ describe("a worker machine that work here wants", () => {
       const forSession = awaitedMachines(
         (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
         hosts,
-        { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+        { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         60_000,
       );
       const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));
@@ -380,7 +380,7 @@ describe("a worker machine that work here wants", () => {
       const forSession = awaitedMachines(
         (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
         hosts,
-        { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+        { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         60_000,
       );
       const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));
@@ -418,7 +418,7 @@ describe("a worker machine that work here wants", () => {
       const forSession = awaitedMachines(
         (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
         hosts,
-        { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+        { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         60_000,
       );
       const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));
@@ -458,7 +458,7 @@ describe("a worker machine that work here wants", () => {
       const forSession = awaitedMachines(
         (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
         hosts,
-        { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+        { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         60_000,
       );
       const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));
@@ -499,7 +499,7 @@ describe("a worker machine that work here wants", () => {
         const forSession = awaitedMachines(
           (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
           hosts,
-          { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+          { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
           60_000,
         );
         const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));

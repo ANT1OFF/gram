@@ -98,8 +98,8 @@ export const SuppliedSettingsLive = Layer.effectDiscard(
         }
         const patch = yield* decodePatch(given).pipe(Effect.catch(() => Effect.succeed(undefined)));
         if (patch === undefined) return refusal(400, "`settings` isn't a settings patch");
-        if (patch.experimental?.embedding !== undefined) {
-          return refusal(400, "experimental.embedding can't be supplied");
+        if (patch.hosting?.enabled !== undefined) {
+          return refusal(400, "hosting.enabled can't be supplied");
         }
         const paths = settingsPatchPaths(patch);
         yield* store.putSuppliedSettings(paths.length === 0 ? undefined : patch);

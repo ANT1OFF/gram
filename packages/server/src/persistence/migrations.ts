@@ -1,6 +1,7 @@
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
+import { moveGraduatedSettings } from "./graduated-settings.ts";
 import { searchSchema } from "../search/schema.ts";
 import { usageSchema } from "../usage/schema.ts";
 
@@ -503,6 +504,17 @@ const dreamCursors = Effect.gen(function* () {
     ) FROM workspaces w`;
 });
 
+const graduatedSettings = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings
+    WHERE key IN ('app', 'supplied')`;
+  for (const row of rows) {
+    const moved = moveGraduatedSettings(row.value, row.key === "supplied" ? "supplied" : "app");
+    if (moved !== undefined)
+      yield* sql`UPDATE settings SET value = ${moved} WHERE key = ${row.key}`;
+  }
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -522,6 +534,7 @@ export const migrations = {
   "0016_workspace_holders": workspaceHolders,
   "0017_project_origins": projectOrigins,
   "0018_dream_cursors": dreamCursors,
+  "0019_graduated_settings": graduatedSettings,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

@@ -1,13 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { afterAll, describe, expect, it as test, layer, vi } from "@effect/vitest";
-import {
-  applySettingsPatch,
-  DEFAULT_SETTINGS,
-  GramRpcs,
-  HostId,
-  type ThreadId,
-} from "@gram/contracts";
+import { applySettingsPatch, GramRpcs, HostId, type ThreadId } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -57,6 +51,7 @@ import { tokenCookieName } from "./auth.ts";
 import { bootLine, rpcRoutes, serverPort, ServerLayer } from "./server.ts";
 import { guardFileBody, GuardedHttpPlatform } from "./app-shell.ts";
 import {
+  ANSWERED_DEFAULTS,
   bootCookie,
   keyed,
   openSocket,
@@ -463,8 +458,8 @@ layer(TestServer, { excludeTestServices: true })("server over a real socket", (i
         const cookie = yield* bootCookie;
         const client = yield* makeClient(GramRpcs, port, cookie);
 
-        // A fresh store reads as the defaults.
-        expect(yield* client["settings.get"]()).toEqual(DEFAULT_SETTINGS);
+        // A fresh store reads as the defaults, with the hosted mirror, over the wire.
+        expect(yield* client["settings.get"]()).toEqual(ANSWERED_DEFAULTS);
 
         const thread = yield* client["thread.create"]({
           // thread.create checks the folder exists; the temp web root is a real one.
@@ -1237,8 +1232,8 @@ layer(testServer("https://device.tail123.ts.net:9443"), { excludeTestServices: t
             raw(port, { path, method: "POST", headers, body: JSON.stringify(body) });
           const hosted = (on: boolean) =>
             store.updateSettings(
-              (settings) => applySettingsPatch(settings, { experimental: { embedding: on } }),
-              [["experimental", "embedding"]],
+              (settings) => applySettingsPatch(settings, { hosting: { enabled: on } }),
+              [["hosting", "enabled"]],
             );
 
           // Off: the paths aren't there for the local app.

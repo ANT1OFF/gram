@@ -65,7 +65,7 @@ const install = (...answers: HostedThreadMoved[]) => {
     },
   };
   useServerSettings.setState({
-    settings: applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: true } }),
+    settings: applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } }),
   });
   (window as { gram?: Partial<DesktopBridge> }).gram = { platform: "darwin", hostedDevice: bridge };
   // The local server's own calls, in order.

@@ -928,7 +928,7 @@ GET /embed/v1/settings
 - The answer lists what was taken. A setting this build doesn't know is left out of it rather than refused, so a deployment can tell which of its settings are in force.
 - What is supplied is kept in the server's database and holds through a restart. It is applied only while the hosted features are on.
 - A setting that is no longer supplied keeps the value it last had, and can be changed inside again.
-- `experimental.embedding` can't be supplied: it is what turns this on (`GRAM_EMBEDDING`).
+- `hosting.enabled` (until November 2026 `experimental.embedding`) can't be supplied: it is what turns this on (`GRAM_EMBEDDING`).
 - Every other setting can be supplied, the default permission mode, the terminal's shell and the editor command among them. Whoever holds `GRAM_EMBED_TOKEN` configures this server as its owner would, and the person using it can't undo that: give the token only to the service that is meant to.
 
 The Settings page doesn't yet mark a supplied setting: a change to one fails with the message above.

@@ -137,8 +137,8 @@ const openDesk = (work: string) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
     yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
+      [["hosting", "enabled"]],
     );
     const runtimes = yield* ThreadRuntimes;
     const conversations = yield* Conversations;

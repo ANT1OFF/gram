@@ -3526,7 +3526,7 @@ export const SHOTS: readonly Shot[] = [
     name: "settings-voice-input",
     title: "Settings → Voice, with voice input on",
     open: async (page) => {
-      await seedMockSettings(page, { experimental: { voiceInput: true } });
+      await seedMockSettings(page, { voice: { enabled: true } });
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto("/settings/voice-input");
       await expect(page.getByTestId("voice-input-settings")).toContainText("Microphone");
@@ -3537,6 +3537,7 @@ export const SHOTS: readonly Shot[] = [
     title: "Settings → Voice, off: listed as a page of its own, with only the switch",
     modes: ["dark"],
     open: async (page) => {
+      await seedMockSettings(page, { voice: { enabled: false } });
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto("/settings/voice-input");
       await page.locator("[data-settings-results] h2").first().waitFor();
@@ -3548,7 +3549,7 @@ export const SHOTS: readonly Shot[] = [
     title: "The dictation key's recorder, Right ⌘ held alone just recorded",
     modes: ["dark"],
     open: async (page) => {
-      await seedMockSettings(page, { experimental: { voiceInput: true } });
+      await seedMockSettings(page, { voice: { enabled: true } });
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto("/settings/keyboard");
       await page.getByRole("button", { name: "Change Dictate: hold to talk" }).click();
@@ -3562,8 +3563,8 @@ export const SHOTS: readonly Shot[] = [
     title: "Settings → Voice input with a word list, the whole page",
     open: async (page) => {
       await seedMockSettings(page, {
-        experimental: { voiceInput: true },
         voice: {
+          enabled: true,
           vocabulary: [
             { term: "Parakeet", soundsLike: ["para keet", "parakit"] },
             { term: "Nemotron" },
