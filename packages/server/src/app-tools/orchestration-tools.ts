@@ -42,7 +42,8 @@ import { defineAppTool } from "./definition.ts";
 import { inputAliases } from "./input.ts";
 import { checkSend } from "./loop-guard.ts";
 import { AppToolRegistry } from "./registry.ts";
-import { archiveHold, waitsLeftBy } from "./archive-leaves.ts";
+import { archiveHold, archivedAnswer, wakeHold, waitsLeftBy } from "./archive-leaves.ts";
+import { ThreadWakes } from "../wakes/thread-wakes.ts";
 
 const CARD_TEXT_CAP = 400;
 
@@ -143,6 +144,14 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
     const releaseWatchers = publisher === undefined ? Effect.void : publisher.sync;
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     const sentWork = Option.getOrUndefined(yield* Effect.serviceOption(SentWorkPort));
+    const threadWakes = Option.getOrUndefined(yield* Effect.serviceOption(ThreadWakes));
+    const ownAndOutboxWakes = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const own = threadWakes === undefined ? 0 : yield* threadWakes.pendingOf(threadId);
+        const kept =
+          orchestration === undefined ? 0 : yield* orchestration.pendingWakesOf(threadId);
+        return own + kept;
+      });
     const sends = new Map<ThreadId, ReadonlyArray<number>>();
 
     const isDelegated = (caller: ThreadId, threadId: string) =>
@@ -863,7 +872,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "archive_thread",
         class: "crossThread",
         description:
-          "Archive another thread: it's parked off the active list; nothing is deleted. One with an open or monitored pull request, which would no longer wake it, is refused unless `force`. Asks the user unless it's your own worker.",
+          "Archive another thread: parked off the active list; nothing is deleted. One with an open or monitored PR or a pending wake, which then can't wake it, is refused unless `force`. Asks the user unless it's your own worker.",
       },
       input: Schema.Struct({
         threadId: Schema.NonEmptyString,
@@ -876,12 +885,13 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         Effect.gen(function* () {
           const target = yield* otherThread("archive_thread", caller, threadId, "archive");
           if (target.thread.parked) return { threadId: target.thread.id, archived: true };
+          const wakes = wakeHold(yield* ownAndOutboxWakes(target.thread.id));
           if (force !== true) {
             const badge =
               publisher === undefined ? undefined : yield* publisher.badgeFor(target.thread);
             const extras =
               publisher === undefined ? [] : yield* publisher.extraBadgesFor(target.thread);
-            const hold = archiveHold(target.thread, badge, extras);
+            const hold = archiveHold(target.thread, badge, extras) ?? wakes;
             if (hold !== undefined) {
               return yield* new AppToolError({
                 tool: "archive_thread",
@@ -891,11 +901,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           }
           yield* runtimes.updateThread(target.thread.id, (t) => ({ ...t, parked: true }));
           yield* releaseWatchers;
-          return {
-            threadId: target.thread.id,
-            archived: true,
-            ...(yield* waitsLeftBy(store, target.thread.id)),
-          };
+          return archivedAnswer(
+            { threadId: target.thread.id, archived: true },
+            yield* waitsLeftBy(store, target.thread.id),
+            wakes,
+          );
         }).pipe(Effect.mapError(toolError("archive_thread"))),
     });
 
