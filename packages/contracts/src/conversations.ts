@@ -42,6 +42,13 @@ export const ConversationRef = Schema.Struct({
 });
 export type ConversationRef = typeof ConversationRef.Type;
 
+/** A conversation the thread owns, with the time in milliseconds when it last saw activity. */
+export const OwnedConversation = Schema.Struct({
+  ...ConversationRef.fields,
+  lastActiveAt: Schema.optionalKey(Schema.Int),
+});
+export type OwnedConversation = typeof OwnedConversation.Type;
+
 /** Why `value` isn't a conversation reference a host may give, or `undefined` when it is one. */
 export const conversationRefProblem = (value: unknown): string | undefined => {
   if (!Predicate.isObject(value)) return "`conversation` is `{ id, label? }`";
