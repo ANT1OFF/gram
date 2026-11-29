@@ -10,7 +10,7 @@ import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { makeStopMarks } from "../host/stop-marks.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { makeMoveWorker } from "./move-worker-tool.ts";
+import { makeMoveWorker, RESCAN_OWED_MS } from "./move-worker-tool.ts";
 import { Orchestration } from "./service.ts";
 import { CALLER, prepare, setup, worker as placedWorker } from "./worker-packing-harness.ts";
 import {
@@ -282,5 +282,57 @@ describe("a provider that is told of moves", () => {
         refusing.refuse.code = "other_orchestrator";
         expect(yield* refusing.admission.handOver(moved)).toEqual({ refused: "Refused there." });
       }),
+  );
+});
+
+describe("what moved workers still owe", () => {
+  it.effect("is found again by a full read of the threads, however the debt was written", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      let threads: ReadonlyArray<Thread> = [];
+      const owing = {
+        id: "t-owes",
+        spawnedBy: { threadId: CALLER, feature: "f" },
+        relocated: { at: 1, handOver: { machine: "worker-00000000aa", branches: [] } },
+      } as unknown as Thread;
+      let now = 1_000;
+      const mover = makeMoveWorker({
+        now: () => now,
+        orchestration: {} as never,
+        store: {
+          listThreads: Effect.sync(() => threads),
+          getThread: (id: ThreadId) =>
+            Effect.sync(() => threads.find((each) => each.id === id) ?? (undefined as never)),
+        },
+        runtimes: { updateThread: () => Effect.void } as never,
+        joined: () => [],
+        ownerOf: () => undefined,
+        headless: false,
+        hosts: {} as never,
+        planner: Object.assign(() => Effect.succeed(undefined), {
+          byName: () => undefined,
+          picksOf: () => undefined,
+          admission: {
+            moving: () => Effect.succeed({ placement: undefined, giveUp: Effect.void }),
+            handOver: (thread: Thread) =>
+              Effect.sync(() => {
+                asked.push(thread.id);
+                return "unknown" as const;
+              }),
+          },
+        }),
+      });
+      // Nothing owes at the first look.
+      yield* mover.settleOwed;
+      // A debt this server's own moves didn't write: another server's, or a record put back.
+      threads = [owing];
+      yield* mover.settleOwed;
+      expect(asked).toEqual([]);
+      // The next full read finds it, and it is asked from then on, each look.
+      now += RESCAN_OWED_MS;
+      yield* mover.settleOwed;
+      yield* mover.settleOwed;
+      expect(asked).toEqual(["t-owes", "t-owes"]);
+    }),
   );
 });

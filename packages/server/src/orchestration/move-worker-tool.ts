@@ -102,6 +102,12 @@ export interface MoveWorkerDeps {
   readonly ownerOf: OwnerOf;
   readonly headless: boolean;
   readonly planner: MovePlanner;
+  /**
+   * The wall clock the full rescan of what is owed goes by (`RESCAN_OWED_MS`); `Date.now` unless
+   * given. Not the runtime's clock: a test that moves that one on by days would have every
+   * thread read hundreds of times in one step.
+   */
+  readonly now?: () => number;
   /** The joined machines' connections; left out, the server's own (`RemoteHosts`). */
   readonly hosts?: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list"> | undefined;
 }
@@ -143,6 +149,13 @@ const pushNote = (thread: Thread): string | undefined => {
  * be placed on, by the same placement decision as a spawn (`worker-admission.ts`), moved with its
  * work by `host/worker-move.ts`.
  */
+/**
+ * How often every thread is read again for what it owes (`settleOwed`). Between two such reads
+ * only the threads this server's own moves made owe are looked at; the full read is what finds a
+ * debt written any other way (another server on the same store, a record put back).
+ */
+export const RESCAN_OWED_MS = 30 * 60_000;
+
 export const makeMoveWorker = (deps: MoveWorkerDeps) => {
   const { orchestration, store, joined, planner } = deps;
   const confirmed = () => joined().filter((each) => each.confirmed !== false);
@@ -256,10 +269,11 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
   });
 
   const owing = new Set<ThreadId>();
-  let looked = false;
+  let scanned: number | undefined;
   const settleOwed: Effect.Effect<void> = Effect.gen(function* () {
-    if (!looked) {
-      looked = true;
+    const now = (deps.now ?? Date.now)();
+    if (scanned === undefined || now - scanned >= RESCAN_OWED_MS) {
+      scanned = now;
       for (const thread of yield* store.listThreads)
         if (thread.relocated?.handOver !== undefined || thread.relocated?.sourceHeld !== undefined)
           owing.add(thread.id);
