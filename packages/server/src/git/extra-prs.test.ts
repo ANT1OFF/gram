@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   addExtraPr,
   applyPrEdit,
+  armedElsewhereRefusal,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -251,6 +252,39 @@ describe("extra PRs", () => {
   it("refuses to edit a main PR the thread doesn't have", async () => {
     const edit = editMainPr((bound) => ({ ...bound, monitor: true }))(base);
     expect(edit.refused).toContain("no pull request is bound");
+  });
+});
+
+describe("binding a PR another thread has armed", () => {
+  it("is refused as a main PR while that thread, not archived, has it set to merge", () => {
+    const pr = { repo: "example/web", number: 7 };
+    const intent = { requestedAt: 1, allowedBy: "autonomy" } as never;
+    const armedExtra = {
+      ...base,
+      id: "t2",
+      title: "Web worker",
+      boundPr: primary,
+      extraPrs: [{ ...pr, monitor: false, mergeWhenReady: intent }],
+    } as unknown as Thread;
+    const following = {
+      ...armedExtra,
+      id: "t3",
+      extraPrs: [{ ...pr, monitor: false }],
+    } as unknown as Thread;
+    expect(armedElsewhereRefusal([armedExtra], "t1" as never, pr)).toContain(
+      "set to merge from “Web worker” [thread t2]",
+    );
+    expect(armedElsewhereRefusal([armedExtra], "t2" as never, pr)).toBeUndefined();
+    expect(
+      armedElsewhereRefusal([{ ...armedExtra, parked: true }], "t1" as never, pr),
+    ).toBeUndefined();
+    expect(armedElsewhereRefusal([following], "t1" as never, pr)).toBeUndefined();
+    const armedMain = {
+      ...armedExtra,
+      boundPr: { ...pr, monitor: false, mergeWhenReady: intent },
+      extraPrs: [],
+    } as unknown as Thread;
+    expect(armedElsewhereRefusal([armedMain], "t1" as never, pr)).toBeUndefined();
   });
 });
 

@@ -68,7 +68,13 @@ describe("the review monitor on a followed PR", () => {
         notices(id).pipe(Effect.map((n) => n.length > 0 && n)),
       );
       expect(delivered).toMatchObject([
-        { number: 5, headRefOid: HEAD_B, round: 1, blockers: [{ reviewThreadId: "PRRT_9" }] },
+        {
+          number: 5,
+          repo: "acme/lib",
+          headRefOid: HEAD_B,
+          round: 1,
+          blockers: [{ reviewThreadId: "PRRT_9" }],
+        },
       ]);
       expect((yield* store.getThread(id)).boundPr).toMatchObject({ ...main, reviewMonitor: true });
 
@@ -79,7 +85,10 @@ describe("the review monitor on a followed PR", () => {
         "the main PR's notice",
         notices(id).pipe(Effect.map((n) => n.length > 1 && n)),
       );
-      expect(both.map((notice) => notice.number)).toEqual([5, 12]);
+      expect(both.map((notice) => [notice.repo, notice.number])).toEqual([
+        ["acme/lib", 5],
+        [undefined, 12],
+      ]);
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

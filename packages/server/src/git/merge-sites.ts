@@ -55,17 +55,22 @@ export const checkoutForRepo = (
   });
 
 /**
- * Where Gram checks `pr` for `thread`: its own checkout and project for its main PR, as before it
- * followed others, and for another PR the checkout `checkoutForRepo` finds in that PR's repo.
+ * Where Gram checks `pr` for `thread`: the checkout `checkoutForRepo` finds in that PR's repo, main
+ * or not, so a main PR in an attached repo checks there; a main PR in none falls back to the
+ * thread's own checkout and project, as before it followed others.
  */
 export const checkoutForPr = (
   store: Pick<ThreadStoreShape, "listProjects">,
   thread: Thread,
   pr: PrRef,
 ): Effect.Effect<RepoCheckout | undefined> =>
-  isMainPr(thread, pr)
-    ? Effect.succeed({ checkout: thread.checkout, projectId: thread.projectId })
-    : checkoutForRepo(store, thread, pr.repo);
+  checkoutForRepo(store, thread, pr.repo).pipe(
+    Effect.map((found) =>
+      found === undefined && isMainPr(thread, pr)
+        ? { checkout: thread.checkout, projectId: thread.projectId }
+        : found,
+    ),
+  );
 
 /** The refusal for a PR with no checkout of its thread in its repo. */
 export const noCheckoutIn = (repo: string) =>

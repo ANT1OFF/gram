@@ -20,6 +20,7 @@ import {
   type World,
 } from "../orchestration/test-harness.ts";
 import { inServer } from "../orchestration/service-kit.ts";
+import { checkoutForPr } from "../git/merge-sites.ts";
 import { AppToolRegistry } from "./registry.ts";
 import { armedWorkerBadge, badge, ready } from "./pr-tools-kit.ts";
 
@@ -113,6 +114,42 @@ describe.skipIf(!hasGit)("the PR tools on a followed PR", () => {
             w.current().pipe(Effect.map((t) => t.boundPr?.mergeWhenReady === undefined)),
           );
           expect(w.merges()).toEqual([mergeOf("5", "acme/warehouse"), mergeOf("12", "acme/app")]);
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "check a main PR in an attached repo there, and keep another thread from binding an armed PR",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const w = yield* acrossWorker(world);
+          yield* w.publish(armedWorkerBadge(false), extraBadge({ checks: "pending" }));
+          yield* w.tool("merge_when_ready").run({ pr: "acme/warehouse#5" });
+
+          // Another thread can follow the armed PR, but not take it as its own main PR.
+          const other = yield* spawn(w.session, { feature: "stock" });
+          yield* completeTurn(other.session);
+          const registry = yield* AppToolRegistry;
+          const otherTool = (name: string) =>
+            registry
+              .forTransport(other.thread.id, "worker")
+              .find((t) => t.descriptor.name === name)!;
+          const refused = yield* otherTool("pr_bind").run(EXTRA).pipe(Effect.flip);
+          expect(refused.message).toContain(`set to merge from “${w.worker.thread.title}”`);
+          expect((yield* store.getThread(other.thread.id)).boundPr).toBeUndefined();
+
+          // Moved to the main slot, the warehouse PR is still checked in the warehouse worktree.
+          yield* w.tool("merge_when_ready").run({ pr: "acme/warehouse#5", enabled: false });
+          yield* w.tool("pr_bind").run(EXTRA);
+          const moved = yield* w.current();
+          expect(moved.boundPr).toMatchObject(EXTRA);
+          expect(yield* checkoutForPr(store, moved, EXTRA)).toMatchObject({
+            checkout: { path: w.extraCheckout.path },
+            projectId: w.other.id,
+          });
         }),
       ),
     GIT_HEAVY,

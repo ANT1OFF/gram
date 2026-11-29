@@ -46,6 +46,7 @@ import {
   editBinding,
   editPr,
   isBadgeOf,
+  isMainPr,
   unmarked,
   type PrRef,
 } from "../git/extra-prs.ts";
@@ -566,6 +567,7 @@ export const BabysitLive = Layer.effect(
         const notice: HumanReviewNotice = {
           kind: "humanReview",
           number: bound.number,
+          ...(isMainPr(found.thread, bound) ? {} : { repo: bound.repo }),
           ...(found.badge.headRefOid === undefined ? {} : { headRefOid: found.badge.headRefOid }),
           reviews: standing,
           newReviewIds,
@@ -748,6 +750,7 @@ export const BabysitLive = Layer.effect(
         const notice: ReviewNotice = {
           kind: "review",
           number: bound.number,
+          ...(isMainPr(thread, bound) ? {} : { repo: bound.repo }),
           ...(badge.headRefOid === undefined ? {} : { headRefOid: badge.headRefOid }),
           ...(verdict === undefined ? {} : { verdict }),
           ...(badge.mergeState === undefined ? {} : { mergeState: badge.mergeState }),

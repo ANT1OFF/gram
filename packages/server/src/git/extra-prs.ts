@@ -335,3 +335,25 @@ export const editMainPr =
     thread.boundPr === undefined
       ? { refused: "no pull request is bound to this thread" }
       : { thread: { ...thread, boundPr: change(thread.boundPr) } };
+
+/**
+ * Why `threadId` can't bind `pr` as its main PR: another thread, not archived, follows it beside its
+ * own main PR with a merge set, which a main binding here would claim from it before any launch
+ * reservation exists. Another thread's armed main PR is the reservation's to guard, as before.
+ */
+export const armedElsewhereRefusal = (
+  threads: ReadonlyArray<Thread>,
+  threadId: ThreadId,
+  pr: PrRef,
+): string | undefined => {
+  const armed = threads.find(
+    (other) =>
+      other.id !== threadId &&
+      !other.parked &&
+      !isMainPr(other, pr) &&
+      bindingOf(other, pr)?.mergeWhenReady !== undefined,
+  );
+  return armed === undefined
+    ? undefined
+    : `${pr.repo}#${pr.number} is set to merge from “${armed.title}” [thread ${armed.id}], so this thread can't bind it as its own; follow it with add: true.`;
+};

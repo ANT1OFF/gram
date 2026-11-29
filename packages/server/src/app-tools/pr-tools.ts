@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import {
   addExtraPr,
   applyPrEdit,
+  armedElsewhereRefusal,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -65,6 +66,12 @@ import { GitStatePublisher } from "../git/publisher.ts";
 import { makeMergeFreezeTool } from "./merge-freeze-tool.ts";
 import { makeRunMonitorTool } from "./run-monitor-tool.ts";
 import { makeLocalCheckTool } from "./local-check-tool.ts";
+import {
+  approvalScopeText,
+  heldMessage,
+  reservedRefusal,
+  watchingMergeRefusal,
+} from "./pr-tool-texts.ts";
 import { refuseOutOfReach, repoOfIdentity, repoOutOfReach } from "../git/repo-reach.ts";
 import {
   endedPrText,
@@ -127,22 +134,6 @@ const refuseOverHold = (
     : Effect.void;
 };
 
-const approvalScopeText = (scope: NonNullable<MergeIntent["approved"]>) =>
-  scope.fork
-    ? `from a fork${scope.headRepo === undefined ? "" : ` (${scope.headRepo})`}, its head ${scope.head.slice(0, 7)} exactly, into ${scope.baseRef}; a new push to the fork asks again`
-    : `from a branch in the repository itself, at ${scope.head.slice(0, 7)} now, into ${scope.baseRef}`;
-
-const heldMessage = (intent: MergeIntent) =>
-  `Your orchestrator holds this pull request's merge (${[
-    ...(intent.after ?? []).map((pr) => `after ${pr.repo}#${pr.number}`),
-    ...(intent.hold === undefined ? [] : [intent.hold]),
-  ].join("; ")}); only it can lift the hold.`;
-
-const watchingMergeRefusal = (thread: Thread): string => {
-  const pr = thread.boundPr === undefined ? "this pull request" : prName(thread.boundPr);
-  return `Watch PR is on for ${pr}: while it watches the review, the user merges. Turn Watch PR off to let Gram merge it, or ask the user to merge it.`;
-};
-
 const refuseInBabysit = (thread: Thread) =>
   thread.babysit === undefined
     ? Effect.void
@@ -152,9 +143,6 @@ const refuseInBabysit = (thread: Thread) =>
           message: "Auto-merge isn't allowed in babysit mode; the user merges.",
         }),
       );
-
-const reservedRefusal = (pr: { readonly repo: string; readonly number: number }) =>
-  `${pr.repo}#${pr.number} is being merged by another thread right now, so it can't become this thread's pull request, and this thread's bindings were left as they were. Check it with pr_status once that merge settles, and bind it again if it is still open.`;
 
 export const PrAppToolsLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -294,6 +282,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
           yield* refreshes.request(added.thread.checkout.path, true);
           return { repo, number, monitor: input.monitor ?? false } satisfies BoundPr;
         }
+        const { threads: claimants } = yield* store.listThreadsForClaims;
+        const armedElsewhere = armedElsewhereRefusal(claimants, threadId, { repo, number });
+        if (armedElsewhere !== undefined)
+          return yield* new AppToolError({ tool, message: armedElsewhere });
         let held: string | undefined;
         const updated = yield* runtimes.updateThread(threadId, (t) => {
           const same = t.boundPr !== undefined && samePr(t.boundPr, { repo, number });
