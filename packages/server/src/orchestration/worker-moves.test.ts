@@ -383,6 +383,10 @@ describe("a provider that takes a worker's move up from this computer", () => {
           },
         });
 
+        // A worker that moves from one of its machines to another is never said to move up.
+        expect(
+          (yield* up.admission.moving(CALLER, up.leaving, `m-${up.to}`, undefined)).movedUp,
+        ).toBeUndefined();
         // A provider that says only `moves` is told nothing of a move up.
         const moves = yield* twoMachines({ moves: true });
         expect(
