@@ -8,6 +8,7 @@ import {
   type GramUIMessage,
   listedRow,
   type MessageOrigin,
+  type PendingRequest,
   ProfileId,
   ReasoningVariant,
   ThreadId,
@@ -61,6 +62,15 @@ const toolError =
               ? e.message
               : `${tool} failed`,
         });
+
+const CARD_WORDS: Record<PendingRequest["kind"], string> = {
+  approval: "an approval",
+  question: "a question",
+  plan: "a plan",
+};
+
+const cardQueuedNote = (kind: PendingRequest["kind"]): string =>
+  `Its turn is held on ${CARD_WORDS[kind]} card that waits on the user, so this message reaches it only once they answer. If it can't wait, tell the user what the card holds back.`;
 
 const missingTarget = (threadId: string) =>
   new AppToolError({
@@ -429,6 +439,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             );
           }
         }
+        let card: PendingRequest["kind"] | undefined;
         if (delivered === "queued") {
           const wait = (yield* store.getThread(target.thread.id).pipe(Effect.option)).pipe(
             Option.flatMap((thread) => Option.fromUndefinedOr(thread.limitWait)),
@@ -436,6 +447,8 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           if (Option.isSome(wait)) {
             notes.push(limitQueuedNote(wait.value, yield* Clock.currentTimeMillis));
           }
+          card = (yield* store.listRequests(target.thread.id))[0]?.kind;
+          if (card !== undefined) notes.push(cardQueuedNote(card));
         }
         if (counted !== undefined) sends.set(caller, counted);
         if (delegated) yield* orchestration.noteMessage(caller, target.thread.id);
@@ -444,6 +457,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           title: target.thread.title,
           delivered,
           ...(waitedSeconds === undefined ? {} : { joinedWaitingSeconds: waitedSeconds }),
+          ...(card === undefined ? {} : { heldOnUsersCard: card }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
         };
       });
