@@ -1,4 +1,5 @@
 import {
+  WAIT_RESOLVE_UNDO_MS,
   waitViewOf,
   type ThreadId,
   type WaitData,
@@ -72,8 +73,6 @@ const KIND: Record<WaitViewKind, { icon: LucideIcon; label: string }> = {
   approval: { icon: ShieldQuestion, label: "An approval" },
   plan: { icon: ListChecks, label: "A plan to review" },
 };
-
-const UNDO_MS = 10_000;
 
 type Undoable = WaitItem & { readonly ended: "done" | "dismissed" };
 
@@ -392,8 +391,8 @@ function ResolvedLine({
  * Under the pane header, above the plan strip: what this thread waits
  * on the user for, on one line with a light attention tint, folded until clicked. Opened, each item
  * has its kind, title, preview and age, with Copy, Open or Answer by kind, Jump to and Done; a row's
- * text expands it in place. Done offers Undo for a while, and the agent hears of it with the next
- * message; the last day's resolved items can be reopened from the Resolved line. What the helper
+ * text expands it in place. Done offers Undo for a while, and once that has passed the agent hears
+ * of it; the last day's resolved items can be reopened from the Resolved line. What the helper
  * resolved has an Undo of its own for ten minutes. Absent while nothing waits.
  */
 export function WaitingTray({ threadId }: { threadId: ThreadId }) {
@@ -419,7 +418,7 @@ export function WaitingTray({ threadId }: { threadId: ThreadId }) {
 
   useEffect(() => {
     if (undoable.length === 0) return;
-    const timer = setTimeout(() => setUndoable([]), UNDO_MS);
+    const timer = setTimeout(() => setUndoable([]), WAIT_RESOLVE_UNDO_MS);
     return () => clearTimeout(timer);
   }, [undoable]);
 

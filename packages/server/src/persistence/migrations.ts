@@ -515,6 +515,12 @@ const graduatedSettings = Effect.gen(function* () {
   }
 });
 
+const waitWakes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE wait_items ADD COLUMN wake_at INTEGER`;
+  yield* sql`CREATE INDEX wait_items_wakes ON wait_items (thread_id) WHERE wake_at IS NOT NULL`;
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -535,6 +541,7 @@ export const migrations = {
   "0017_project_origins": projectOrigins,
   "0018_dream_cursors": dreamCursors,
   "0019_graduated_settings": graduatedSettings,
+  "0020_wait_wakes": waitWakes,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

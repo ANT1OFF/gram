@@ -80,6 +80,7 @@ describe("migration ordering gate", () => {
         [17, "project_origins"],
         [18, "dream_cursors"],
         [19, "graduated_settings"],
+        [20, "wait_wakes"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -180,6 +181,7 @@ describe("the baseline", () => {
         "index usage_credit_history_bucket",
         "index usage_limit_history_bucket",
         "index wait_items_open",
+        "index wait_items_wakes",
         "index worker_reports_interface",
         "index worker_reports_thread",
         "index worker_reports_workspace",
