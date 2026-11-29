@@ -51,7 +51,8 @@ import {
 import { WorkerHosts } from "../host/worker-host.ts";
 import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
 import { dreamFileTools } from "./dream-tools.ts";
-import { sendFileTool } from "./file-tools.ts";
+import { SharedFolders } from "../shared/shared-folders.ts";
+import { sendFileTool, sharedFolderTools } from "./file-tools.ts";
 import { sentFromMachinesHere } from "./sent-from-machines.ts";
 import { threadPlacesHere } from "../preview/places.ts";
 import { setPlanTool } from "./plan-tool.ts";
@@ -522,6 +523,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
       const checkouts = yield* CheckoutService;
       const sentFromMachines = yield* sentFromMachinesHere;
       const placesOf = yield* threadPlacesHere;
+      const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
       const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
       const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
       const lineage = (threadId: ThreadId) =>
@@ -748,6 +750,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         notifyUser,
         showPanelTool(hub),
         sendFileTool(runtimes, store, sentFromMachines),
+        ...sharedFolderTools(store, sharedFolders),
         showMockTool(runtimes, store, placesOf),
         ...sessionAppTools(runtimes, store),
         moveToWorktreeTool(runtimes, store, checkouts),

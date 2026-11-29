@@ -110,7 +110,7 @@ import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
 import { makeThreadLifecycle, makeCloseMethods } from "./thread-lifecycle.ts";
 import { makeAgentEvents } from "./agent-events.ts";
-import { SharedFolders } from "../shared/shared-folders.ts";
+import { sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
 import { EventSink } from "../embedding/event-sink.ts";
 import { makeHookedRequests } from "../embedding/hooked-requests.ts";
@@ -976,8 +976,7 @@ const make = Effect.gen(function* () {
     markShutdownFailed: () => {
       shutdownFailed = true;
     },
-    sharedFolder: (thread) =>
-      sharedFolders === undefined ? Effect.succeed(undefined) : sharedFolders.forSession(thread),
+    sharedFolder: (thread) => sessionFolder(sharedFolders, thread),
     workerHosts,
     currentAppTools: () => appTools,
   });

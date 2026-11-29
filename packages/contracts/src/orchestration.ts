@@ -30,11 +30,13 @@ import {
   reportBlock,
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
 } from "./digest-report-text.ts";
 export {
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   DIGEST_DECISION_SUMMARY_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
@@ -177,6 +179,11 @@ export const WorkerReport = Schema.Struct({
    * marks drivers required, which of those that cover the change passed on the reported head.
    */
   verify: Schema.optionalKey(WorkerReportVerify),
+  /**
+   * Gram's own record, not the worker's: for a worker on another machine, which files it wrote to
+   * the shared folder there had still not reached the control plane when it reported.
+   */
+  shared: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(WORKER_REPORT_SHARED_MAX))),
   /** Epoch ms. */
   at: Schema.Number,
 });

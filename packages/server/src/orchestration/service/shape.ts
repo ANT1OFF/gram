@@ -950,6 +950,8 @@ export interface OrchestrationShape {
       readonly learned?: string | undefined;
       /** Gram's record of the required verify drivers, never the worker's input. */
       readonly verify?: WorkerReport["verify"] | undefined;
+      /** Gram's line on the worker's shared files that hadn't arrived, never the worker's input. */
+      readonly shared?: string | undefined;
     },
   ): Effect.Effect<WorkerReport | undefined>;
   /** The orchestrator → worker loop guard, in place of `checkSend` for a delegated send. */

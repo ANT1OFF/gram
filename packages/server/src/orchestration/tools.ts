@@ -22,6 +22,7 @@ import {
   WORKER_ANSWER_MAX,
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   DEFAULT_PR_WAKE_EVENTS,
   prRefText,
@@ -64,6 +65,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { questionPlacing, threadPlacesHere } from "../preview/places.ts";
 import { savedQuestionNames } from "../preview/saved-questions.ts";
 import { ThreadPlans } from "../plans/service.ts";
+import { SharedFolders, unarrivedFiles } from "../shared/shared-folders.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
 import { ThreadWakes, type WakeInput } from "../wakes/thread-wakes.ts";
@@ -111,6 +113,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     const store = yield* ThreadStore;
     const proc = yield* Proc;
     const verifyStatus = Option.getOrUndefined(yield* Effect.serviceOption(VerifyStatus));
+    const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
     const onDemand = Option.getOrUndefined(yield* Effect.serviceOption(OnDemand));
     const signedIn = Option.getOrUndefined(yield* Effect.serviceOption(SignedInWorkers));
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
@@ -380,9 +383,17 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             input.state === "done" && verifyStatus !== undefined
               ? yield* verifyStatus.requiredOnHead(worker)
               : undefined;
+          const shared =
+            sharedFolders === undefined
+              ? undefined
+              : yield* store.getThread(worker).pipe(
+                  Effect.flatMap((thread) => unarrivedFiles(sharedFolders, thread)),
+                  Effect.orElseSucceed(() => undefined),
+                );
           const stored = yield* orchestration.recordReport(worker, {
             ...input,
             ...(verify === undefined ? {} : { verify }),
+            ...(shared === undefined ? {} : { shared: shared.slice(0, WORKER_REPORT_SHARED_MAX) }),
           });
           if (stored === undefined) {
             return { reported: false, note: "No orchestrator is listening; carry on." };
@@ -390,11 +401,13 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           yield* runtimes
             .emitChunk(worker, { type: "data-worker-report", id: randomUUID(), data: stored })
             .pipe(Effect.ignore);
-          const note = verifyMissingNote(verify);
+          const note = [verifyMissingNote(verify), stored.shared]
+            .filter((part) => part !== undefined)
+            .join(" ");
           return {
             reported: true,
             state: stored.state,
-            ...(note === undefined ? {} : { note }),
+            ...(note === "" ? {} : { note }),
           };
         }),
     });

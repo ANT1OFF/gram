@@ -1049,6 +1049,9 @@ folders is looked up on this machine, even where the same path happens to exist 
 - **Not yet:** an HTML preview (its page loads the files beside it from this machine) and opening a
   file in your editor or file manager, which start on this machine. Gram says so, naming the
   machine, rather than opening a file here.
+- **`shared_status` and `shared_wait`.** A thread there asks how its copy of the workspace's
+  shared folder stands, or waits for one file to arrive in it; see
+  [the shared folder](AGENTS_AND_FEATURES.md#workspace-shared-folder).
 - **`send_file`.** A file an agent there sends is read on its machine (a regular file of at most
   20 MB, never one that may hold credentials) and copied into the thread's attachments on this
   machine, which the card shows and deletes with the thread.

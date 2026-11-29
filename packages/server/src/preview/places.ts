@@ -13,16 +13,15 @@ import {
   isSharedWorkspaceId,
   WorkspaceId,
 } from "@gram/contracts";
-import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import { readdir, rm, stat } from "node:fs/promises";
-import { isAbsolute, join, relative } from "node:path";
-import { expandHome } from "../fs/folders.ts";
+import { join } from "node:path";
 import { machineNames } from "../host/machine-name.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { SharedFolders, type SharedPlaces } from "../shared/shared-folders.ts";
+import { type SharedPlaces, sharedHere } from "../shared/copy-status.ts";
+import { SharedFolders } from "../shared/shared-folders.ts";
 import { ServerConfig } from "../config.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { REMOTE_PART_DEADLINE } from "../embedding/reply-files.ts";
@@ -39,6 +38,7 @@ import {
 } from "./copy-batch.ts";
 import { confinedPath, confineQuestionVisuals, MockRefused } from "./mocks.ts";
 
+export { sharedHere } from "../shared/copy-status.ts";
 export {
   BROUGHT_BYTES_MAX,
   BROUGHT_FILES_MAX,
@@ -67,19 +67,6 @@ export interface ThreadPlaces {
 }
 
 type Want = "file" | "dir";
-
-/** `path`, when it names the thread's shared folder on its own machine, as this machine has it. */
-export const sharedHere = (path: string, shared: SharedPlaces | undefined): string | undefined => {
-  if (shared === undefined) return undefined;
-  const expanded = expandHome(path.trim());
-  if (!isAbsolute(expanded)) return undefined;
-  if (expanded === shared.here || isStrictlyInside(shared.here, expanded)) return expanded;
-  if (shared.there === undefined) return undefined;
-  if (expanded === shared.there) return shared.here;
-  return isStrictlyInside(shared.there, expanded)
-    ? join(shared.here, relative(shared.there, expanded))
-    : undefined;
-};
 
 /** The folders this machine reads a thread's files from: on another machine, only the shared one. */
 export const localRoots = (places: ThreadPlaces): ReadonlyArray<string> => [

@@ -121,11 +121,16 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * `coordinate-workers-and-wakes` playbook; `spawn_worker`, `merge_when_ready`, `local_check`,
  * `list_workers` and the question tools lost the same repeats. Measured before at 62,413, 40,674 and
  * 22,181, and after at 56,528, 39,005 and 21,915; each limit sits about 1% over.
+ * All three raised by 530 on 2026-11-29, on purpose, for `shared_status` and `shared_wait`, which
+ * every role gets (a session can tell "not written yet" from "not arrived yet" in the shared
+ * folder, and wait for a file by name): 526 characters for both, their descriptions cut to one
+ * sentence each first. Measured before at 56,617, 39,094 and 21,936, and after at 57,143, 39,620
+ * and 22,462.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 57_000,
-  worker: 39_200,
-  plain: 22_050,
+  orchestrator: 57_530,
+  worker: 39_730,
+  plain: 22_580,
 };
 
 const AUTONOMIES: ReadonlyArray<Autonomy> = ["supervised", "publish", "full"];

@@ -1179,6 +1179,7 @@ const reportEvidenceKey = (report: Omit<WorkerReport, "threadId" | "at">): strin
         report.evidence,
         ...(report.learned === undefined ? [] : [report.learned]),
         ...(report.verify === undefined ? [] : [report.verify]),
+        ...(report.shared === undefined ? [] : [report.shared]),
       ]),
     )
     .digest("hex");
