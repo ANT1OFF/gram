@@ -485,17 +485,22 @@
         "apps/web/src/panels/{pr,ci}-*",
         "apps/web/src/reviews/**",
         "packages/server/src/github/**",
-        "packages/server/src/babysit/**"
+        "packages/server/src/babysit/**",
+        "packages/server/src/app-tools/ci-rerun-tool.ts"
       ],
       "tests": [
         "apps/web/src/panels/pr-*.test.{ts,tsx}",
+        "packages/server/src/app-tools/ci-rerun-tool.test.ts",
         "apps/web/src/reviews/*.test.ts",
         "packages/server/src/github/*.test.ts",
         "packages/server/src/babysit/*.test.ts",
         "apps/web/e2e/pr*.spec.ts",
         "apps/web/e2e/multi-repo.spec.ts"
       ],
-      "docs": ["docs/AGENTS_AND_FEATURES.md#watching-the-default-branch-after-merges"],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#watching-the-default-branch-after-merges",
+        "docs/AGENTS_AND_FEATURES.md#events-instead-of-polling"
+      ],
       "ui": {
         "where": "The right panel's PR tab",
         "route": "/",

@@ -17,6 +17,7 @@ const GRAM_TOOLS: Readonly<Record<string, Verbs>> = {
   set_auto_merge: ["Setting auto-merge", "Set auto-merge"],
   local_check: ["Running the local check", "Ran the local check"],
   run_monitor: ["Watching a workflow run", "Watching a workflow run"],
+  rerun_failed_jobs: ["Rerunning failed CI jobs", "Reran failed CI jobs"],
   depends_on: ["Recording a dependency", "Recorded a dependency"],
   merge_freeze: ["Changing the merge freeze", "Changed the merge freeze"],
   send_message: ["Sending a message", "Sent a message"],
