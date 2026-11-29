@@ -272,6 +272,36 @@ describe.skipIf(process.platform === "win32")(
 
     for (const agent of ["claude", "codex"] as const) {
       it.live(
+        `${agent}: reports a real CLI SIGKILL with the turn still open`,
+        () =>
+          withHost(agent, (host, f) =>
+            Effect.gen(function* () {
+              const session = yield* host.open({ threadId, cwd: f.cwd });
+              const children = f.log().filter((entry) => "launch" in entry.msg);
+              expect(children).toHaveLength(1);
+              const pid = children[0]!.pid;
+              expect(pid).toBeGreaterThan(0);
+              yield* session.send({ text: "wait" });
+              let killed = false;
+              const events = yield* session.events.pipe(
+                Stream.tap((event) =>
+                  Effect.sync(() => {
+                    if (killed || event.type !== "status" || event.status !== "running") return;
+                    process.kill(pid, "SIGKILL");
+                    killed = true;
+                  }),
+                ),
+                Stream.takeUntil((event) => event.type === "ended"),
+                Stream.runCollect,
+              );
+              expect(events.at(-1)).toMatchObject({ type: "ended", killed: true });
+              expect(events.some((event) => event.type === "turnEnd")).toBe(false);
+            }),
+          ),
+        10_000,
+      );
+
+      it.live(
         `${agent}: switch stop observes actual isolated child exit before a fresh session`,
         () =>
           withHost(agent, (host, f) =>

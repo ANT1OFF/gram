@@ -349,6 +349,17 @@ export interface HostedDeviceView {
       readonly workspaceId: string;
       readonly local: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     };
+    /**
+     * Whether its workspaces show in the sidebar beside this computer's (Settings → Hosted
+     * servers → Show in the sidebar). On unless the person turned it off. Absent from shells
+     * older than it, which show none there.
+     */
+    readonly sidebar?: boolean;
+    /**
+     * Its workspaces' names as last listed, kept while the server can't be listed now (signed
+     * out, or not answering), so the sidebar still names them. Absent from shells older than it.
+     */
+    readonly listed?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
     readonly workspaces: ReadonlyArray<{
       readonly id: string;
       readonly name: string;
@@ -633,7 +644,8 @@ export interface DesktopBridge extends DesktopWindows {
   readonly hostedDevice?: {
     state(): Promise<HostedDeviceView | null>;
     signIn(server: string): Promise<HostedDeviceDone>;
-    signOut(origin: string): Promise<void>;
+    /** Not ok when the server didn't confirm it ended this sign-in there; signed out here all the same. */
+    signOut(origin: string): Promise<HostedDeviceDone | void>;
     refresh(origin: string): Promise<HostedDeviceDone>;
     lend(origin: string, workspace: string): Promise<HostedDeviceDone>;
     resume(origin: string, workspace: string): Promise<HostedDeviceDone>;
@@ -721,6 +733,11 @@ export interface DesktopBridge extends DesktopWindows {
      * machine signs (`HostedSiteBridge`). Absent from shells older than it.
      */
     openSite?(origin: string, workspace: string): Promise<HostedDeviceDone>;
+    /**
+     * Shows a server's workspaces in the sidebar, or stops showing them, and keeps the choice.
+     * Absent from shells older than it.
+     */
+    showInSidebar?(origin: string, shown: boolean): Promise<void>;
     onChange(callback: () => void): () => void;
   };
   /**

@@ -100,6 +100,11 @@ export const fakeServer = () => {
     startsMachines: true,
     /** Names where its own site shows a workspace. */
     namesPages: true,
+    /** Names where the app asks for its site's one-time sign-in, and grants `site:session`. */
+    siteSessions: false,
+    /** How the end of the windows' sessions is answered, and how often it was asked. */
+    siteEndStatus: 200,
+    siteEnds: 0,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
     machineStarts: [] as Array<Record<string, unknown>>,
@@ -124,6 +129,7 @@ export const fakeServer = () => {
         devices_endpoint: `${origin}/api/devices`,
         device_connect: `${origin.replace("http:", "ws:")}/device/connect`,
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
+        ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
         ...(state.takesThreads ? { thread_import_endpoint: `${origin}/api/threads/import` } : {}),
         ...(state.givesThreads
           ? {
@@ -173,7 +179,7 @@ export const fakeServer = () => {
         return json(400, { error: "use_dpop_nonce" }, { "dpop-nonce": state.nonce });
       }
       const form = new URLSearchParams(await readBody(request));
-      let scope = `workspaces${state.lendsDevices ? " device:register device:connect" : ""}${state.importScope ? " workspaces:import" : ""}${state.givesThreads ? " workspaces:export" : ""}${state.runsWork ? " threads:start" : ""}${state.workerMachinesScope ? " machines:workers" : ""}`;
+      let scope = `workspaces${state.lendsDevices ? " device:register device:connect" : ""}${state.importScope ? " workspaces:import" : ""}${state.givesThreads ? " workspaces:export" : ""}${state.runsWork ? " threads:start" : ""}${state.workerMachinesScope ? " machines:workers" : ""}${state.siteSessions ? " site:session" : ""}`;
       if (form.get("grant_type") === "authorization_code") {
         const code = state.codes.get(form.get("code") ?? "");
         state.codes.delete(form.get("code") ?? "");
@@ -230,6 +236,10 @@ export const fakeServer = () => {
           "www-authenticate": 'DPoP error="use_dpop_nonce"',
         },
       );
+    if (url.pathname === "/api/site-session/end" && held.scope === "site:session") {
+      state.siteEnds += 1;
+      return json(state.siteEndStatus, { ended: 1 });
+    }
     if (url.pathname === "/api/workspaces" && state.workspacesStatus !== 200)
       return json(state.workspacesStatus, { error: "down" });
     if (url.pathname === "/api/workspaces" && held.scope === "workspaces")

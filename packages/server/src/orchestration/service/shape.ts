@@ -722,11 +722,16 @@ export interface OrchestrationShape {
    * A worker for the orchestrator's brief; a low-priority one at a subscription limit is held
    * instead (`HeldSpawn`), and spawned when the limit resets or a turn on its agent goes through.
    */
-  /** `carded`, as the approval gate told the tool's handler: false marks the input `uncarded`, true `carded`. */
+  /**
+   * `carded`, as the approval gate told the tool's handler: false marks the input `uncarded`, true
+   * `carded`. `seatedInsteadOfPlanned`: the machine its sandbox seated it on instead of
+   * `input.machine`, which had no room; `input` stays the one its card was made for.
+   */
   spawnWorker(
     callerId: ThreadId,
     input: SpawnWorkerInput,
     carded?: boolean,
+    seatedInsteadOfPlanned?: { readonly name: string; readonly placement: WorkerPlacement },
   ): Effect.Effect<SpawnedWorker | HeldSpawn | RouteOffer, AppToolError>;
   /**
    * The caller's workspace's worker brief footer (`briefFooterOf`), for `spawn_worker` to append
@@ -950,6 +955,8 @@ export interface OrchestrationShape {
       readonly learned?: string | undefined;
       /** Gram's record of the required verify drivers, never the worker's input. */
       readonly verify?: WorkerReport["verify"] | undefined;
+      /** Gram's line on the worker's shared files that hadn't arrived, never the worker's input. */
+      readonly shared?: string | undefined;
     },
   ): Effect.Effect<WorkerReport | undefined>;
   /** The orchestrator → worker loop guard, in place of `checkSend` for a delegated send. */

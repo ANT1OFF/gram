@@ -46,7 +46,7 @@ import {
   type WorkspaceState,
 } from "@gram/contracts";
 import { repoFromPrUrl } from "@gram/git";
-import { localGateOf, withSettledMerge } from "./ledger-facts.ts";
+import { localGateOf, withSettledMerge, workerLimitWait } from "./ledger-facts.ts";
 import { branchPrOf } from "../git/completion.ts";
 import { redactText } from "../logging/redact.ts";
 import type { ThreadPlanRecord } from "../persistence/thread-store.ts";
@@ -384,9 +384,10 @@ const sameRepo = (a: string | undefined, b: string | undefined): boolean =>
 
 const extraRow = (facts: WorkerFacts, bound: BoundPr): WorkerPr => {
   const badge = extraBadge(facts.extraBadges, bound);
+  const monitored = bound.monitor || bound.reviewMonitor === true;
   return badge === undefined
     ? { repo: bound.repo, number: bound.number }
-    : prRow(bound.repo, badge, bound.mergeWhenReady, bound.monitor || bound.reviewMonitor === true);
+    : prRow(bound.repo, badge, bound.mergeWhenReady, monitored, bound.mergeWaiting);
 };
 
 const alsoInOf = (facts: WorkerFacts, workspacePrs: WorkspacePrs): ReadonlyArray<WorkerRepo> =>
@@ -557,7 +558,7 @@ const entryOf = (
     ...(lastError === undefined ? {} : { lastError }),
     ...(thread.limitWait === undefined || thread.limitWait.cancelled === true
       ? {}
-      : { limitWait: { kind: thread.limitWait.kind, resumeAt: thread.limitWait.resumeAt } }),
+      : { limitWait: workerLimitWait(thread.limitWait) }),
     ...(report === undefined ? {} : { lastReport: report }),
     ...(stands ? { reportStands: true as const } : {}),
     pendingRequests: facts.pendingRequests,
@@ -851,6 +852,7 @@ export type CompactWorkerRow = Pick<WorkerLedgerEntry, "threadId" | "title" | "s
       | "moving"
       | "waitingOnAutomation"
       | "machine"
+      | "limitWait"
     >
   > & {
     readonly lastReport?: Pick<WorkerReport, "state" | "at" | "summary" | "evidence"> & {
@@ -876,6 +878,7 @@ export const compactWorkerRow = (worker: WorkerLedgerEntry): CompactWorkerRow =>
     ...(worker.moving === true ? { moving: true as const } : {}),
     ...(worker.quiet === undefined ? {} : { quiet: worker.quiet }),
     ...(worker.waitingOnAutomation === true ? { waitingOnAutomation: true as const } : {}),
+    ...(worker.limitWait === undefined ? {} : { limitWait: worker.limitWait }),
     project: worker.project,
     ...(worker.machine === undefined ? {} : { machine: worker.machine }),
     ...(worker.branch === undefined ? {} : { branch: worker.branch }),

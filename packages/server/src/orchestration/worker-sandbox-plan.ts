@@ -1,0 +1,169 @@
+import {
+  type AppToolError,
+  effectiveCheckout,
+  hostOf,
+  type Thread,
+  type ThreadId,
+  type WorkerPlacement,
+} from "@gram/contracts";
+import type * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
+import type * as Scope from "effect/Scope";
+import type { WorkerSandbox } from "./tool-inputs.ts";
+
+/** What the sandbox planner is told when a machine it was to place a worker on was reclaimed. */
+export const reclaimedWords = (name: string) =>
+  `The server says it no longer holds the machine ${name}: most likely it was reclaimed once its work was over, so the worker wasn't placed on it. Spawn again with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`;
+
+/** One machine's bring-up under way, and the spawns that wait on it. */
+export interface Flight {
+  readonly name: string;
+  readonly identity: string;
+  readonly fiber: Fiber.Fiber<{ readonly startedHere: boolean }, AppToolError>;
+  holders: number;
+  closing?: Deferred.Deferred<void> | undefined;
+}
+
+/** What a bring-up is known by: the sign-in it runs under and the machine's name. */
+export const flightKey = (identity: string, name: string) => JSON.stringify([identity, name]);
+
+/**
+ * What a placement's `prepare` leaves: how to give its machine back should the spawn fail, and,
+ * where its provider had no room for it there and a new machine was started for it instead
+ * (`instead`), that machine and the placement on it.
+ */
+export interface SeatedInstead {
+  /** The machine planned, whose provider had no room for the worker. */
+  readonly refused: string;
+  readonly name: string;
+  readonly placement: WorkerPlacement;
+}
+
+export interface SandboxPrepared {
+  readonly abandon?: Effect.Effect<void> | undefined;
+  readonly instead?: SeatedInstead | undefined;
+}
+
+/** Where a spawn goes, as the planner decided it: the machine, and how to make it ready. */
+export interface SeatedPlan {
+  readonly name: string;
+  readonly givesBack: boolean;
+  readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
+  readonly arrives: boolean;
+  readonly placement: WorkerPlacement;
+}
+
+type Placed = Pick<
+  Thread,
+  "id" | "title" | "checkout" | "currentCheckout" | "spawnedBy" | "parked"
+>;
+
+/**
+ * The workers of `caller` on each machine, by its name, as a refusal over the person's total
+ * lists them: `title [thread id]`.
+ */
+export const workersNamedOn =
+  (
+    threads: ReadonlyArray<Placed>,
+    joined: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+    caller: ThreadId,
+  ) =>
+  (machineName: string): ReadonlyArray<string> => {
+    const machine = joined.find((each) => each.name === machineName);
+    return machine === undefined
+      ? []
+      : threads
+          .filter(
+            (thread) =>
+              thread.spawnedBy?.threadId === caller &&
+              !thread.parked &&
+              hostOf(effectiveCheckout(thread)) === machine.id,
+          )
+          .map((thread) => `${thread.title} [thread ${thread.id}]`);
+  };
+
+/**
+ * The worker an earlier try of the same request made, where it is still on a machine of
+ * `caller`'s: by the machine it was given as its own (`own`, that machine), or for a shared spawn
+ * by its seat, the same for each try of one `clientRequestId` (`requestSeat`).
+ */
+export const threadOfRequest = <T extends Placed>(
+  threads: ReadonlyArray<T>,
+  request: {
+    readonly caller: ThreadId;
+    readonly seat: string;
+    readonly own: { readonly id: string; readonly name: string } | undefined;
+    readonly shared: boolean;
+    readonly theirs: (machineId: string) => boolean;
+  },
+): T | undefined => {
+  const { caller, own } = request;
+  const mine = threads.filter((thread) => thread.spawnedBy?.threadId === caller);
+  const owned =
+    own === undefined
+      ? undefined
+      : mine.find(
+          (thread) =>
+            thread.spawnedBy?.placement?.machine === own.name &&
+            thread.spawnedBy.placement.packing !== "named" &&
+            hostOf(effectiveCheckout(thread)) === own.id,
+        );
+  if (owned !== undefined || !request.shared) return owned;
+  return mine.find(
+    (thread) =>
+      thread.spawnedBy?.placement?.seat === request.seat &&
+      request.theirs(hostOf(effectiveCheckout(thread))),
+  );
+};
+
+/** How many places a spawn's `sandbox` names: more than one is refused (`sandboxMisasked`). */
+export const placesNamed = (asked: WorkerSandbox | undefined): number =>
+  (asked?.own === true ? 1 : 0) +
+  (asked?.shared === true ? 1 : 0) +
+  (asked?.shareWith === undefined ? 0 : 1);
+
+/** Why a spawn's `sandbox` can't be read as one place, or undefined where it can. */
+export const sandboxMisasked = (
+  asked: WorkerSandbox | undefined,
+  named: number,
+): string | undefined =>
+  named > 1 || (asked?.own === false && named > 0)
+    ? 'sandbox names one place: "own": true for a machine of its own, "shared": true for one of your shared machines, "shareWith" for a machine you name, or "own": false for yours.'
+    : asked?.exclusive === true && asked.own !== true
+      ? 'exclusive is for a machine of its own: give "own": true with it.'
+      : undefined;
+
+/** Whether a spawn's `sandbox` names a pick a machine of its own is started with. */
+export const picksNamed = (asked: WorkerSandbox | undefined): boolean =>
+  asked?.size !== undefined ||
+  asked?.architecture !== undefined ||
+  asked?.isolation !== undefined ||
+  asked?.environment !== undefined;
+
+/** What a spawn running on its orchestrator's machine is told of picks it named. */
+export const PICKS_ARE_FOR_OWN =
+  'size, architecture, isolation and environment are for a machine of its own: add "own": true.';
+
+/**
+ * What an orchestrator is told when the machine planned had no room for its worker (`refused`,
+ * in its provider's words) and the new shared machine asked for it in its place failed too.
+ */
+export const movedAndFailedWords = (planned: string, refused: string, failed: string): string =>
+  `${planned} had no memory room for this worker (${refused}), so a new shared machine was asked for it, and that failed too: ${failed}`;
+
+/**
+ * The plan of a spawn whose request already made its worker, on `name`: nothing to bring up or
+ * take, so its retry returns that worker with no machine asked for.
+ */
+export const madeAlready = (
+  name: string,
+  givesBack: boolean,
+  placement: WorkerPlacement,
+): SeatedPlan => ({
+  name,
+  givesBack,
+  prepare: Effect.succeed({}),
+  arrives: false,
+  placement,
+});

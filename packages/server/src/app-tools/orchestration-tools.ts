@@ -36,6 +36,7 @@ import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { selectableModels } from "../runtime/model-efforts.ts";
 import { limitQueuedNote } from "../runtime/limit-wait.ts";
+import { resumeHeld } from "./resume-held.ts";
 import { ThreadRuntimes, type JoinQueued, type JoinResult } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
 import { inputAliases } from "./input.ts";
@@ -64,7 +65,7 @@ const toolError =
 const missingTarget = (threadId: string) =>
   new AppToolError({
     tool: "send_message",
-    message: `This thread does not exist: ${threadId}. Use list_threads or list_workers to obtain the full threadId; shortened IDs are not routed.`,
+    message: `This thread does not exist: ${threadId}. Use list_threads (an orchestrator: list_workers too) to obtain the full threadId; shortened IDs are not routed.`,
   });
 
 /** Where a user message came from, when another thread sent it. */
@@ -175,7 +176,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             new AppToolError({
               tool: "message_orchestrator",
               message:
-                "This worker has no current bound orchestrator. Use list_threads/list_workers to inspect ownership.",
+                "This worker has no current bound orchestrator. Use list_threads to inspect ownership.",
             }),
           )
         : orchestration.resolveWorkerParent(caller);
@@ -470,7 +471,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "send_message",
         class: "crossThread",
         description:
-          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads or list_workers; shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
+          'Use `message` for message text (`text` and `content` are aliases). Send it to another Gram thread by the exact full threadId from list_threads (an orchestrator\'s list_workers too); shortened IDs are refused. For your parent, use message_orchestrator without an ID. `mode`: "queue" (after the turn; only what wouldn\'t change this turn), "steer" (mid-turn after the tool calls under way; cancels nothing) or "interrupt" (stops the turn now, cutting off tool calls; urgent only). Default steer: leave `mode` out for what would. Your own workers need no approval. A current worker may also message its bound workspace orchestrator or a current sibling worker without approval; these keep the back-to-back, chain and rate limits. Paused workspaces refuse these. Other targets ask approval per call, even in Bypass. `clientRequestId` retries an own-worker or worker send without sending it twice. An orchestrator\'s `userMessages` (1–5) appends the user\'s latest messages word for word, and `userAnswers` (question ids) their answers to those worker questions.',
       },
       input: inputAliases(
         Schema.Struct({
@@ -690,7 +691,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
         name: "restart_session",
         class: "crossThread",
         description:
-          "Restart an agent session so it rereads its setup (settings, MCP servers and connectors, CLAUDE.md or AGENTS.md, skills, the agent CLI) after a change; the conversation carries on. Without threadId it is your own, restarting once this turn ends, so end your turn. Another thread's restarts at once when at rest, stopping its background tasks; mid-turn it restarts when the turn ends, unless interrupt: true cuts the turn off. On your own worker this needs no approval; on any other thread the user approves it.",
+          "Restart an agent session so it rereads its setup (settings, MCP servers, connectors, CLAUDE.md/AGENTS.md, skills, the CLI) after a change; the conversation carries on. Without threadId it is your own, once this turn ends: end your turn. Another's restarts at once if at rest, stopping its background tasks; mid-turn, when it ends, unless interrupt: true cuts it off. One held at a usage limit retries its turn once now, held again if refused. Your own worker's needs no approval; any other's the user approves.",
       },
       input: Schema.Struct({
         threadId: Schema.optionalKey(Schema.NonEmptyString),
@@ -705,20 +706,30 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
       describe: (caller, { threadId, interrupt }) =>
         threadId === undefined || threadId === caller
           ? Effect.succeed("Restart this thread's session once this turn ends")
-          : titleOf(threadId).pipe(
-              Effect.map(
-                (t) =>
-                  `Restart the session of ${t}${interrupt === true ? ", interrupting a running turn" : ""}`,
-              ),
-            ),
+          : Effect.gen(function* () {
+              const t = yield* titleOf(threadId);
+              const held = yield* store.getThread(ThreadId.make(threadId)).pipe(
+                Effect.map(
+                  (thread) => thread.limitWait !== undefined && thread.limitWait.cancelled !== true,
+                ),
+                Effect.orElseSucceed(() => false),
+              );
+              return held
+                ? `Resume ${t}, held at a usage limit, to try its turn once now in a fresh session`
+                : `Restart the session of ${t}${interrupt === true ? ", interrupting a running turn" : ""}`;
+            }),
       handle: (caller, { threadId, interrupt }) =>
         Effect.gen(function* () {
           const tool = "restart_session";
-          const target =
+          const summary =
             threadId === undefined || threadId === caller
-              ? caller
-              : (yield* summaryOf(tool, threadId)).thread.id;
+              ? undefined
+              : yield* summaryOf(tool, threadId);
+          const target = summary?.thread.id ?? caller;
           const own = target === caller;
+          const held =
+            own || summary === undefined ? undefined : yield* resumeHeld(runtimes, summary.thread);
+          if (held !== undefined) return held;
           const asker = yield* store.getThread(caller).pipe(Effect.option);
           const outcome = yield* runtimes.restartSession(
             target,

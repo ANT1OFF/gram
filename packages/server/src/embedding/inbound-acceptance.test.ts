@@ -266,6 +266,9 @@ layer(
   );
 });
 
+/** What the agent reads of a message the platform wrote for Ada: her name above her words. */
+const adaWrote = (text: string) => `[Written by Ada.]\n${text}`;
+
 layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
   excludeTestServices: true,
 })("an embedded server", (it) => {
@@ -398,6 +401,10 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           { ...message, mode: "shout" },
           { ...message, conversation: { id: "has a space" } },
           { ...message, conversation: { id: "slack:C1", channel: "C1" } },
+          // A claim is the host's own flag on its message, never part of a conversation reference.
+          { ...message, conversation: { id: "slack:C1", claim: true } },
+          { ...message, conversation: { id: "slack:C1" }, claimConversation: "yes" },
+          { ...message, claimConversation: true },
           { ...message, attachments: {} },
           { ...message, attachments: [{ name: "a.png", mediaType: "image/png", data: "%%%" }] },
           { ...message, attachments: [{ name: "a.png", mediaType: "png", data: "AAAA" }] },
@@ -428,7 +435,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         yield* eventually(
           "the message sent to the agent",
           control.latest(thread.id).pipe(
-            Effect.map((session) => session.sent.some((input) => input.text === message.text)),
+            Effect.map((session) =>
+              session.sent.some((input) => input.text === adaWrote(message.text)),
+            ),
             Effect.orElseSucceed(() => false),
           ),
         );
@@ -436,7 +445,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         // Sent again under its key, as a caller that never heard the answer would: one message.
         const again = yield* call(at, "/embed/v1/thread-messages", { token: TOKEN, body: message });
         expect(JSON.parse(again.body)).toEqual({ queued: false });
-        expect(session.sent.filter((input) => input.text === message.text)).toHaveLength(1);
+        expect(session.sent.filter((input) => input.text === adaWrote(message.text))).toHaveLength(
+          1,
+        );
         const recorded = yield* store.listActorEvents();
         expect(recorded).toContainEqual(
           expect.objectContaining({
@@ -457,16 +468,48 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           body: { ...message, key: "m-3", text: "Skip the lint step.", mode: "steer" },
         });
         expect(steered.status).toBe(200);
-        expect(session.steered.map((input) => input.text)).toContain("Skip the lint step.");
+        expect(session.steered.map((input) => input.text)).toContain(
+          adaWrote("Skip the lint step."),
+        );
 
         // From one of the platform's conversations: the thread owns it as the message goes in.
         const conversation = { id: "slack:T1/C2/1700000000.000100", label: "Slack · #runbooks" };
+        const owned = [{ ...conversation, lastActiveAt: expect.any(Number) }];
         const fromChat = yield* call(at, "/embed/v1/thread-messages", {
           token: TOKEN,
           body: { ...message, key: "m-c", text: "From the channel.", conversation },
         });
         expect(fromChat.status).toBe(200);
-        expect((yield* store.getThread(thread.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(thread.id)).conversations).toEqual(owned);
+
+        // Another thread the host sends one from it to doesn't take it, unless the host claims it
+        // for that thread: then it moves there, and the first thread owns it no longer.
+        const second = yield* runtimes.create({
+          projectRoot: repo,
+          checkout: { kind: "main", path: repo },
+        });
+        const toSecond = { ...message, threadId: second.id, text: "From the channel again." };
+        expect(
+          (yield* call(at, "/embed/v1/thread-messages", {
+            token: TOKEN,
+            body: { ...toSecond, key: "m-c2", conversation },
+          })).status,
+        ).toBe(200);
+        expect((yield* store.getThread(thread.id)).conversations).toEqual(owned);
+        expect((yield* store.getThread(second.id)).conversations).toBeUndefined();
+        expect(
+          (yield* call(at, "/embed/v1/thread-messages", {
+            token: TOKEN,
+            body: { ...toSecond, key: "m-c3", conversation, claimConversation: true },
+          })).status,
+        ).toBe(200);
+        expect((yield* store.getThread(second.id)).conversations).toEqual(owned);
+        expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
+        // A message that reaches a thread any other way, as an agent's, a tool's or a client's
+        // does, carries no claim and moves nothing.
+        yield* runtimes.send(thread.id, { text: "Mine again?", conversation });
+        expect((yield* store.getThread(second.id)).conversations).toEqual(owned);
+        expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
 
         // With files: kept in the thread's attachments folder and given to the agent as its own
         // attachments are; sent again under its key, the same files at the same paths.
@@ -496,7 +539,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           Effect.sync(() => {
             const found = control.sessions
               .flatMap((each) => each.sent)
-              .filter((input) => input.text === withFiles.text);
+              .filter((input) => input.text === adaWrote(withFiles.text));
             return found.length > 0 && found;
           }),
         );

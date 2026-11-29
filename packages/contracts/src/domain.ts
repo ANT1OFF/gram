@@ -16,7 +16,7 @@ import {
 import { BabysitState, HumanReviewNotice, ReviewNotice } from "./babysit.ts";
 import { CodexHome } from "./codex-home.ts";
 import { DocId } from "./docs.ts";
-import { ConversationRef } from "./conversations.ts";
+import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { SavedWork } from "./saved-work.ts";
 import { hidesText, revealHidden, valueHidesText } from "./reveal.ts";
 import { ChecksRollup, PrState } from "./git.ts";
@@ -1020,10 +1020,10 @@ export const Thread = Schema.Struct({
   settledMerge: Schema.optionalKey(MergeSettle),
   boundPr: Schema.optionalKey(BoundPr),
   /**
-   * Further PRs the thread follows beside `boundPr`, in the order they were bound. They get a badge
-   * and CI watching only: the PR panel, merge actions, babysit mode and the review monitor stay with
-   * `boundPr`, and merging one never completes the thread. Capped in the schema too, so a stored
-   * or imported thread can't widen every GitHub sweep past `MAX_EXTRA_PRS`.
+   * Further PRs the thread follows beside `boundPr`, in the order they were bound. Each has its own
+   * CI and review monitors and merge intent (the PR tools' `pr`); the PR panel, babysit mode and
+   * `depends_on` stay with `boundPr`, and merging one never completes the thread. Capped in the
+   * schema too, so a stored or imported thread can't widen every GitHub sweep past `MAX_EXTRA_PRS`.
    */
   extraPrs: Schema.optionalKey(Schema.Array(BoundPr).check(Schema.isMaxLength(MAX_EXTRA_PRS))),
   /** Workflow runs the thread waits on, oldest first; each goes once its run completes. */
@@ -1124,7 +1124,7 @@ export const Thread = Schema.Struct({
    * orchestrator hands it over (`spawn_worker`'s `conversations`); a worker's go back to its
    * orchestrator when it closes. Absent: none.
    */
-  conversations: Schema.optionalKey(Schema.Array(ConversationRef)),
+  conversations: Schema.optionalKey(Schema.Array(OwnedConversation)),
   /**
    * The workspace the thread belongs to: the one an orchestrator runs, or the one a worker was
    * spawned in or joined (`thread.joinWorkspace`, `adopt_thread`). A worker keeps it when its
@@ -1194,6 +1194,34 @@ export const ORCHESTRATOR_HAS_NO_PR =
   "An orchestrator follows no pull request of its own: each of its workers carries its own. Read one with pr_status and the worker's threadId.";
 
 /**
+ * Whether `thread` claims `pr` as its own to merge: its main PR, or one it follows beside it with a
+ * merge armed (`mergeWhenReady`).
+ */
+export const claimsPr = (
+  thread: Pick<Thread, "boundPr" | "extraPrs">,
+  pr: Pick<BoundPr, "repo" | "number">,
+): boolean =>
+  (thread.boundPr !== undefined && samePr(thread.boundPr, pr)) ||
+  (thread.extraPrs ?? []).some((extra) => extra.mergeWhenReady !== undefined && samePr(extra, pr));
+
+/**
+ * The thread besides `threadId`, not archived, that follows `pr` beside its own main PR with a
+ * merge armed: a main binding of `pr` elsewhere would claim it from that thread.
+ */
+export const armedFollowerOf = (
+  threads: ReadonlyArray<Thread>,
+  threadId: string,
+  pr: Pick<BoundPr, "repo" | "number">,
+): Thread | undefined =>
+  threads.find(
+    (other) =>
+      other.id !== threadId &&
+      !other.parked &&
+      !(other.boundPr !== undefined && samePr(other.boundPr, pr)) &&
+      claimsPr(other, pr),
+  );
+
+/**
  * `thread` with each PR it follows listed once: an extra that is also `boundPr` goes, and so does a
  * repeated extra. Every write of a thread passes through this, so no writer of `boundPr` (bind,
  * promote, babysit, the review monitor, PR create and checkout) can leave one PR with two rows, and
@@ -1261,6 +1289,12 @@ export const UserInput = Schema.Struct({
    * transcript says where it came from, and the agent is told so it can answer there.
    */
   conversation: Schema.optionalKey(ConversationRef),
+  /**
+   * The name of the person an embedding host wrote it for (`/embed/v1/thread-messages`'
+   * `person.name`), which the agent reads above it. Several people may write as one subject there,
+   * so the name is how the agent tells them apart. Never set by a client.
+   */
+  writtenBy: Schema.optionalKey(Schema.String),
   /**
    * Who wrote it, as the server establishes: `user` for what the user typed into a Gram surface,
    * `server` for a notice Gram wrote. Absent for another thread's message (`origin`) and for a

@@ -35,6 +35,7 @@ import { askingOf, OverviewSidebar, switchOverview } from "./overview-sidebar";
 import { needsYouSpoken } from "./needs-you-entry";
 import { useNeedsYouCounts, useNeedsYouPill } from "./use-needs-you";
 import { ledgerSlotsText } from "./overview-extras-model";
+import { hostedRowHover, useHostedRows, useOpenHostedRow } from "./hosted-workspace-rows";
 import { monograms } from "./rail-monogram";
 import { useWorkerTally, useWorkspaceStatuses } from "./use-workspace-statuses";
 import { useWorkspaces } from "./use-orchestration";
@@ -361,12 +362,17 @@ function WorkspaceTiles() {
   );
   const { statuses, ledgers } = useWorkspaceStatuses(own);
   const { byWorkspace } = useNeedsYouCounts();
+  const hosted = useHostedRows();
+  const openHosted = useOpenHostedRow();
   const asking = useMemo(
     () => new Map(asks.map((each) => [each.workspaceId as string, askingOf(each.asks)] as const)),
     [asks],
   );
-  if (workspaces.length === 0) return null;
-  const marks = monograms(workspaces.map((state) => state.workspace.name));
+  if (workspaces.length + hosted.length === 0) return null;
+  const marks = monograms([
+    ...workspaces.map((state) => state.workspace.name),
+    ...hosted.map((row) => row.name),
+  ]);
   return (
     <div className="flex shrink-0 flex-col items-center gap-px">
       {workspaces.map((state, index) => {
@@ -384,6 +390,22 @@ function WorkspaceTiles() {
           />
         );
       })}
+      {hosted.map((row, index) => (
+        <Tile
+          key={`${row.origin} ${row.id}`}
+          label={hostedRowHover(row).replaceAll("\n", ", ")}
+          testId="overview-hosted-tile"
+          data-origin={row.origin}
+          data-workspace-id={row.id}
+          data-state={row.state}
+          className={cn(row.state !== undefined && "opacity-60")}
+          onClick={() => openHosted(row)}
+        >
+          <span aria-hidden className="text-body-strong leading-none tracking-normal">
+            {marks[workspaces.length + index] ?? ""}
+          </span>
+        </Tile>
+      ))}
     </div>
   );
 }

@@ -51,6 +51,11 @@ export interface PrChip {
   readonly marks: PrMarks;
   /** The chip's accessible name: the PR's state, its checks and what the bot and people say. */
   readonly label: string;
+  /**
+   * The repository's short name the chip shows in place of its number, once a row's PRs span more
+   * than one repository (`repoLabels`); absent while they are all in one.
+   */
+  readonly repo?: string | undefined;
 }
 
 export type BotKind = Exclude<ReviewGlyphKind, "reviewerThreads">;
@@ -121,6 +126,31 @@ export interface ChipLedger {
 const samePr = (pr: WorkerPr, entry: PrGlyphEntry) =>
   pr.number === entry.number && pr.repo.toLowerCase() === (entry.repo ?? "").toLowerCase();
 
+const shortRepo = (repo: string) => repo.split("/").at(-1) ?? repo;
+
+/**
+ * What each chip says in place of its number, by its entry's key: its repository's short name once
+ * the PRs span more than one repository, with the number kept where a repository has two of them.
+ * Empty while they are all in one, where the number alone tells them apart.
+ */
+export function repoLabels(entries: readonly PrGlyphEntry[]): ReadonlyMap<string, string> {
+  const counts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.repo === undefined) continue;
+    const repo = entry.repo.toLowerCase();
+    counts.set(repo, (counts.get(repo) ?? 0) + 1);
+  }
+  if (counts.size < 2) return new Map();
+  return new Map(
+    entries.flatMap((entry) => {
+      if (entry.repo === undefined) return [];
+      const name = shortRepo(entry.repo);
+      const shared = (counts.get(entry.repo.toLowerCase()) ?? 0) > 1;
+      return [[entry.key, shared ? `${name} #${entry.number}` : name] as const];
+    }),
+  );
+}
+
 /**
  * A worker's chips in its card's order, its own PR first: from the thread's PRs, else its card's.
  * A closed PR is left out; a merged one stays, as the work it shipped, its checks and review done.
@@ -131,38 +161,42 @@ export function prChipsOf(
   cardPrs: readonly FeatureCardPr[],
   ledger?: ChipLedger,
 ): readonly PrChip[] {
-  const from = entries.length > 0 ? entries : cardEntries(cardPrs);
-  return from
-    .filter((entry) => entry.glyph.kind !== "closed")
-    .map((entry) => {
-      const settled = entry.glyph.kind === "merged";
-      const kind = entry.review?.kind;
-      const bot = settled || kind === undefined || kind === "reviewerThreads" ? undefined : kind;
-      const people = settled ? 0 : entry.peopleThreads;
-      const checks = settled ? undefined : entry.checks;
-      const row = ledger?.prs.find((pr) => samePr(pr, entry));
-      const more = row === undefined ? undefined : ledgerPrFacts(row, ledger?.worker);
-      const marks = prMarksOf({
-        ...entry.facts,
-        ...(more === undefined
-          ? {}
-          : {
-              ciFixing: more.ciFixing,
-              intent: entry.facts.intent ?? more.intent,
-              dependsOn: more.dependsOn ?? entry.facts.dependsOn,
-              mergeState: entry.facts.mergeState ?? more.mergeState,
-            }),
-      });
-      const fixing = marks.checks?.kind === "fixing";
-      return {
-        entry,
-        kind: entry.glyph.kind,
-        checks,
-        bot,
-        people,
-        tone: prChipTone(entry.glyph.kind, bot, people, fixing),
-        marks,
-        label: chipLabel(entry, settled, marks),
-      };
+  const from = (entries.length > 0 ? entries : cardEntries(cardPrs)).filter(
+    (entry) => entry.glyph.kind !== "closed",
+  );
+  const labels = repoLabels(from);
+  return from.map((entry) => {
+    const settled = entry.glyph.kind === "merged";
+    const kind = entry.review?.kind;
+    const bot = settled || kind === undefined || kind === "reviewerThreads" ? undefined : kind;
+    const people = settled ? 0 : entry.peopleThreads;
+    const checks = settled ? undefined : entry.checks;
+    const row = ledger?.prs.find((pr) => samePr(pr, entry));
+    const more = row === undefined ? undefined : ledgerPrFacts(row, ledger?.worker);
+    const marks = prMarksOf({
+      ...entry.facts,
+      ...(more === undefined
+        ? {}
+        : {
+            ciFixing: more.ciFixing,
+            intent: entry.facts.intent ?? more.intent,
+            dependsOn: more.dependsOn ?? entry.facts.dependsOn,
+            mergeState: entry.facts.mergeState ?? more.mergeState,
+          }),
     });
+    const fixing = marks.checks?.kind === "fixing";
+    const repo = labels.get(entry.key);
+    const label = chipLabel(entry, settled, marks);
+    return {
+      entry,
+      kind: entry.glyph.kind,
+      checks,
+      bot,
+      people,
+      tone: prChipTone(entry.glyph.kind, bot, people, fixing),
+      marks,
+      label: repo === undefined ? label : `${shortRepo(entry.repo ?? repo)}: ${label}`,
+      repo,
+    };
+  });
 }

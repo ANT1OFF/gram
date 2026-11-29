@@ -1,10 +1,13 @@
 import {
+  isSharedHeldName,
   SHARED_ABSENT,
   SHARED_PART_BYTES,
   type SharedEntry,
   type SharedListing,
   type SharedPart,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { SharedWrite } from "./tree.ts";
 
@@ -23,8 +26,30 @@ export interface SharedSide {
   ) => Effect.Effect<{ readonly removed: boolean }, unknown>;
 }
 
-/** What the two sides last agreed on: each file's hash. */
-export type SharedBase = Readonly<Record<string, string>>;
+/**
+ * What the two sides last agreed on: each file's hash, and the copies of the folder they agreed it
+ * with, by each listing's `mirror`. Agreed with another copy, it says nothing about this one.
+ */
+export interface SharedBase {
+  readonly files: Readonly<Record<string, string>>;
+  readonly server?: string | undefined;
+  readonly host?: string | undefined;
+}
+
+/** Two sides that have never agreed on anything: a first copy, which deletes nothing. */
+export const NO_BASE: SharedBase = { files: {} };
+
+/** A round may always delete this many files on a side. */
+export const SHARED_DELETE_FREE = 20;
+/** Past `SHARED_DELETE_FREE`, the most of what was agreed a round deletes on a side at once. */
+export const SHARED_DELETE_SHARE = 0.1;
+
+/** Deletes a round wouldn't make, and why: the files were copied back instead. */
+export interface SharedRefusal {
+  readonly on: "server" | "host";
+  readonly paths: ReadonlyArray<string>;
+  readonly why: string;
+}
 
 export type SharedStep =
   | {
@@ -44,16 +69,80 @@ export interface SharedPlan {
   readonly steps: ReadonlyArray<SharedStep>;
   /** The base for paths the round leaves as they are: the same on both sides, or held. */
   readonly settled: Record<string, string>;
+  readonly refused: ReadonlyArray<SharedRefusal>;
+  /** The base the steps were planned from: none for other copies, less what was refused. */
+  readonly agreed: Readonly<Record<string, string>>;
 }
 
 const byPath = (listing: SharedListing) => new Map(listing.entries.map((e) => [e.path, e]));
 
-/** What a round should do, from both listings and the base. */
+const topOf = (path: string) => {
+  const slash = path.indexOf("/");
+  return slash === -1 ? undefined : path.slice(0, slash);
+};
+
+/**
+ * Why deleting `paths` on a side is too much for one round, or `undefined` when it isn't: more
+ * than `SHARED_DELETE_FREE` files and more than `SHARED_DELETE_SHARE` of what was agreed, or every
+ * file of a top-level folder that held more than `SHARED_DELETE_FREE`. A copy of the folder that
+ * lost its files reads as deletes like these, whatever made it lose them.
+ */
+export const tooManyDeletes = (
+  paths: ReadonlyArray<string>,
+  agreed: Readonly<Record<string, string>>,
+): string | undefined => {
+  if (paths.length <= SHARED_DELETE_FREE) return undefined;
+  const total = Object.keys(agreed).length;
+  if (paths.length > total * SHARED_DELETE_SHARE)
+    return `${paths.length} of the ${total} files agreed at once`;
+  const held = new Map<string, number>();
+  for (const path of Object.keys(agreed)) {
+    const top = topOf(path);
+    if (top !== undefined) held.set(top, (held.get(top) ?? 0) + 1);
+  }
+  const gone = new Map<string, number>();
+  for (const path of paths) {
+    const top = topOf(path);
+    if (top !== undefined) gone.set(top, (gone.get(top) ?? 0) + 1);
+  }
+  for (const [top, count] of gone)
+    if (count > SHARED_DELETE_FREE && count === held.get(top))
+      return `every one of the ${count} files in ${top}/ at once`;
+  return undefined;
+};
+
+/**
+ * What a round should do, from both listings and the base. A base agreed with other copies of the
+ * folder than these is no base: the round is a first copy, which carries files both ways and
+ * deletes nothing. Deletes on a side that `tooManyDeletes` refuses become copies back to it.
+ */
 export const planRound = (
   server: SharedListing,
   host: SharedListing,
   base: SharedBase,
 ): SharedPlan => {
+  const sameCopies = base.server === server.mirror && base.host === host.mirror;
+  const agreed = sameCopies ? base.files : {};
+  const first = planFiles(server, host, agreed);
+  const refused: SharedRefusal[] = [];
+  for (const on of ["server", "host"] as const) {
+    const paths = first.steps.flatMap((step) =>
+      step.kind === "delete" && step.on === on ? [step.path] : [],
+    );
+    const why = tooManyDeletes(paths, agreed);
+    if (why !== undefined) refused.push({ on, paths, why });
+  }
+  if (refused.length === 0) return { ...first, refused, agreed };
+  const unagreed = new Set(refused.flatMap((r) => r.paths));
+  const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
+  return { ...planFiles(server, host, kept), refused, agreed: kept };
+};
+
+const planFiles = (
+  server: SharedListing,
+  host: SharedListing,
+  base: Readonly<Record<string, string>>,
+): Pick<SharedPlan, "steps" | "settled"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
   const held = new Set([...server.held, ...host.held]);
@@ -62,7 +151,7 @@ export const planRound = (
   const settled: Record<string, string> = {};
   for (const path of [...paths].toSorted()) {
     const was = base[path];
-    if (held.has(path)) {
+    if (held.has(path) || isSharedHeldName(path)) {
       if (was !== undefined) settled[path] = was;
       continue;
     }
@@ -130,67 +219,203 @@ const copy = (
   });
 
 export interface SharedRound {
-  readonly base: Record<string, string>;
+  readonly base: SharedBase;
   readonly copied: number;
+  /** Of `copied`, the files that went from the machine to the control plane. */
+  readonly copiedUp: number;
   readonly deleted: number;
   /** Steps refused because a side changed meanwhile, or that failed; the next round tries again. */
   readonly deferred: number;
+  /** Steps the round never tried: past its budget, or not its kind (`upOnly`). */
+  readonly left: number;
+  /** Whether the budget ran out with steps left that the round would have taken. */
+  readonly cut: boolean;
+  /**
+   * The machine's files the control plane still lacks: copies up deferred or never tried, or
+   * `undefined` when the machine's listing was cut off and there may be more past it.
+   */
+  readonly unsent: number | undefined;
+  /** The paths `unsent` counts, at most `SHARED_UNSENT_NAMED` of them. */
+  readonly unsentPaths: ReadonlyArray<string>;
+  /** Copies to the machine the round left, deferred or never tried: what it is still owed. */
+  readonly owedDown: number;
+  readonly refused: ReadonlyArray<SharedRefusal>;
 }
 
-const removalsThenSmallestCopies = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
-  steps.toSorted((a, b) =>
-    a.kind === "copy" && b.kind === "copy"
-      ? a.entry.size - b.entry.size
-      : (a.kind === "copy" ? 1 : 0) - (b.kind === "copy" ? 1 : 0),
-  );
+/** How many of the machine's unsent files a round names. */
+export const SHARED_UNSENT_NAMED = 50;
+
+/** How much one round may do before it stops, so the next lists both sides again. */
+export interface SharedBudget {
+  readonly steps: number;
+  /** Time for steps, counted once both sides are listed; the first step is always tried. */
+  readonly within: Duration.Input;
+  /** A time, in epoch milliseconds, past which no step starts, listings included. */
+  readonly until?: number;
+  /** Ends the round at the next step when true: a stop's flush is waiting for it, say. */
+  readonly enough?: () => boolean;
+}
 
 /**
- * One round between the control plane's copy and a machine's mirror. It removes first, then
- * copies the smallest files first, so a round cut short (a session's open waits only so long) has
- * placed as many files as it could.
+ * A round's budget: short enough that a machine's own new files leave it, and newer files reach
+ * it, within seconds of a first copy starting, rather than after the whole folder.
+ */
+export const SHARED_ROUND_BUDGET: SharedBudget = { steps: 200, within: Duration.seconds(20) };
+
+/**
+ * How many files over 64 KiB a round copies at once, within one stage and size class: a file's own
+ * parts still go one after another. Deletes go one at a time, and so do files of 64 KiB or less:
+ * the notes and handoffs agents leave each other, which arrive strictly newest first.
+ */
+export const SHARED_COPIES_AT_ONCE = 3;
+
+const pathOf = (step: SharedStep) => (step.kind === "copy" ? step.entry.path : step.path);
+const up = (step: SharedStep) => step.kind === "copy" && step.from === "host";
+
+const KIB = 1024;
+const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 1 : 2);
+const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
+const stageOf = (step: SharedStep) => (step.kind === "delete" ? 0 : step.from === "host" ? 1 : 2);
+
+/**
+ * Deletes, then every copy from the machine, then copies to it; each copy by size class (up to
+ * 64 KiB, up to 1 MiB, larger), newest first within one, and of the same time the smaller first.
+ */
+export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
+  steps.toSorted((a, b) => {
+    const stage = stageOf(a) - stageOf(b);
+    if (stage !== 0 || a.kind !== "copy" || b.kind !== "copy") return stage;
+    return (
+      sizeClass(a.entry.size) - sizeClass(b.entry.size) ||
+      b.entry.mtimeMs - a.entry.mtimeMs ||
+      a.entry.size - b.entry.size
+    );
+  });
+
+/**
+ * One round between the control plane's copy and a machine's mirror. The whole plan is made, and
+ * `tooManyDeletes` decided on it, before any step; then the steps start in `inRoundOrder` until
+ * the budget runs out: the deletes, then the copies up, then the copies down, each stage and size
+ * class within it done before the next starts, and `SHARED_COPIES_AT_ONCE` copies of files over
+ * 64 KiB at a time. A step never tried keeps what was agreed for its path, as a deferred one does,
+ * and a copy under way when the budget ran out still finishes, so a cut round's base implies no
+ * delete. `upOnly` takes only the copies from the machine: a stop's last round, which must finish
+ * in seconds and leaves the rest for when it is back.
  */
 export const syncRound = (
   server: SharedSide,
   host: SharedSide,
   base: SharedBase,
+  budget: SharedBudget = SHARED_ROUND_BUDGET,
+  options: { readonly upOnly?: boolean } = {},
 ): Effect.Effect<SharedRound, unknown> =>
   Effect.gen(function* () {
+    const within = Duration.toMillis(budget.within);
     const [onServer, onHost] = yield* Effect.all([server.list, host.list], {
       concurrency: 2,
     });
     const plan = planRound(onServer, onHost, base);
+    const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
     let copied = 0;
+    let copiedUp = 0;
     let deleted = 0;
     let deferred = 0;
+    let left = 0;
+    let cut = false;
+    let unsent = 0;
+    const unsentPaths: string[] = [];
+    let owedDown = 0;
+    let tried = 0;
+    const owe = (step: SharedStep) => {
+      if (step.kind !== "copy") return;
+      if (step.from === "server") owedDown += 1;
+      else {
+        unsent += 1;
+        if (unsentPaths.length < SHARED_UNSENT_NAMED) unsentPaths.push(step.entry.path);
+      }
+    };
     const keepBase = (path: string) => {
-      const was = base[path];
+      const was = plan.agreed[path];
       if (was !== undefined) next[path] = was;
     };
-    for (const step of removalsThenSmallestCopies(plan.steps)) {
-      if (step.kind === "copy") {
-        const [source, target] = step.from === "server" ? [server, host] : [host, server];
-        const placed = yield* copy(source, target, step.entry, step.ifMatch).pipe(
-          Effect.catch(() => Effect.succeed(false)),
-        );
-        if (placed) {
-          next[step.entry.path] = step.entry.sha256;
-          copied += 1;
+    const budgetLetsStartAt = (now: number) => {
+      if (!cut)
+        cut =
+          tried >= budget.steps ||
+          (tried > 0 && now - planned >= within) ||
+          (budget.until !== undefined && now >= budget.until) ||
+          budget.enough?.() === true;
+      if (cut) return false;
+      tried += 1;
+      return true;
+    };
+    const take = (step: SharedStep) =>
+      Effect.gen(function* () {
+        const wanted = options.upOnly !== true || up(step);
+        const now = yield* Clock.currentTimeMillis;
+        if (!wanted || !budgetLetsStartAt(now)) {
+          keepBase(pathOf(step));
+          left += 1;
+          owe(step);
+          return;
+        }
+        if (step.kind === "copy") {
+          const [source, target] = step.from === "server" ? [server, host] : [host, server];
+          const placed = yield* copy(source, target, step.entry, step.ifMatch).pipe(
+            Effect.catch(() => Effect.succeed(false)),
+          );
+          if (placed) {
+            next[step.entry.path] = step.entry.sha256;
+            copied += 1;
+            if (up(step)) copiedUp += 1;
+          } else {
+            keepBase(step.entry.path);
+            deferred += 1;
+            owe(step);
+          }
         } else {
-          keepBase(step.entry.path);
-          deferred += 1;
+          const side = step.on === "server" ? server : host;
+          const { removed } = yield* side
+            .remove(step.path, step.ifMatch)
+            .pipe(Effect.catch(() => Effect.succeed({ removed: false })));
+          if (removed) deleted += 1;
+          else {
+            keepBase(step.path);
+            deferred += 1;
+          }
         }
-      } else {
-        const side = step.on === "server" ? server : host;
-        const { removed } = yield* side
-          .remove(step.path, step.ifMatch)
-          .pipe(Effect.catch(() => Effect.succeed({ removed: false })));
-        if (removed) deleted += 1;
-        else {
-          keepBase(step.path);
-          deferred += 1;
-        }
-      }
+      });
+    const ordered = inRoundOrder(plan.steps);
+    const groups: SharedStep[][] = [];
+    for (const step of ordered) {
+      const last = groups.at(-1)?.[0];
+      if (last !== undefined && stageOf(last) === stageOf(step) && classOf(last) === classOf(step))
+        groups.at(-1)!.push(step);
+      else groups.push([step]);
     }
-    return { base: next, copied, deleted, deferred };
+    for (const steps of groups) {
+      let at = 0;
+      const runner = Effect.gen(function* () {
+        while (at < steps.length) yield* take(steps[at++]!);
+      });
+      const runners = classOf(steps[0]!) > 0 ? Math.min(SHARED_COPIES_AT_ONCE, steps.length) : 1;
+      yield* Effect.all(
+        Array.from({ length: runners }, () => runner),
+        { concurrency: "unbounded", discard: true },
+      );
+    }
+    return {
+      base: { files: next, server: onServer.mirror, host: onHost.mirror },
+      copied,
+      copiedUp,
+      deleted,
+      deferred,
+      left,
+      cut,
+      unsent: onHost.complete ? unsent : undefined,
+      unsentPaths,
+      owedDown,
+      refused: plan.refused,
+    };
   });

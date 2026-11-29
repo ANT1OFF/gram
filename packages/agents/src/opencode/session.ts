@@ -507,11 +507,17 @@ export const makeOpenCodeHost = (
             ),
           );
 
+        let preamble = resumed === undefined ? options.instructions : undefined;
+        const opening = (text: string): string => {
+          const first = preamble;
+          preamble = undefined;
+          return first === undefined || first === "" ? text : `${first}\n\n---\n\n${text}`;
+        };
         const agentSession: AgentSession = {
           events: Stream.fromQueue(events),
           send: (input) =>
             quietly("OpenCode didn't take the message", () =>
-              client.prompt(session.id, textOf(input)),
+              client.prompt(session.id, opening(textOf(input))),
             ),
           steer: (input, steerOptions) =>
             steerOptions?.interrupt === true
@@ -519,11 +525,11 @@ export const makeOpenCodeHost = (
                   await client.interrupt(session.id);
                   await client.prompt(
                     session.id,
-                    `${textOf(input)}\n\n${interruptNote(senderOf(input))}`,
+                    opening(`${textOf(input)}\n\n${interruptNote(senderOf(input))}`),
                   );
                 })
               : quietly("OpenCode didn't take the message", () =>
-                  client.prompt(session.id, textOf(input), "steer"),
+                  client.prompt(session.id, opening(textOf(input)), "steer"),
                 ),
           interrupt: quietly("OpenCode didn't stop", () => client.interrupt(session.id)),
           respond: (requestId, answer) => {

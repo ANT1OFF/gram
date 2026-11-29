@@ -86,6 +86,15 @@ const KnownSeatRefusal = Schema.Literals([
 const isKnownSeatRefusal = Schema.is(KnownSeatRefusal);
 
 /**
+ * Why a provider says a machine under its cap takes no more workers: too little memory left for
+ * one more heavy step (`headroom`), or no fresh reading of it (`unmeasured`). Either way another
+ * machine may well have room, where a full count says the same of every machine its size.
+ */
+export const MachineFullReason = Schema.Literals(["headroom", "unmeasured"]);
+export type MachineFullReason = typeof MachineFullReason.Type;
+const isMachineFullReason = Schema.is(MachineFullReason);
+
+/**
  * How an ask about a machine's seats came out. `none`: the provider keeps no seats, or knows no
  * such machine, so nothing was taken or given up. `unknown`: no answer, or one that says nothing,
  * so whether a seat was taken isn't known.
@@ -104,6 +113,8 @@ export type WorkerSeats =
       readonly message: string;
       readonly cap?: number;
       readonly workers?: ReadonlyArray<string>;
+      /** Why a machine under its cap is full (`machine_full` only); absent, by its count. */
+      readonly reason?: MachineFullReason;
     }
   | { readonly kind: "none" }
   | { readonly kind: "unknown"; readonly message: string };
@@ -143,12 +154,14 @@ export const parseSeatsAnswer = (status: number, body: unknown): WorkerSeats => 
   if (status === 404 || status === 501) return { kind: "none" };
   if (status === 409) {
     const code = fields["code"];
+    const reason = fields["reason"];
     return {
       kind: "refused",
       code: isKnownSeatRefusal(code) ? code : "other",
       message: text(fields["message"], 300) ?? "The machine takes no more workers.",
       ...(cap === undefined ? {} : { cap }),
       ...(workers === undefined ? {} : { workers }),
+      ...(code === "machine_full" && isMachineFullReason(reason) ? { reason } : {}),
     };
   }
   if (status >= 400 && status < 500)
@@ -244,12 +257,79 @@ export interface ProvidedWorkerMachine {
   readonly orchestrator?: string;
   readonly cap?: number;
   readonly workers: ReadonlyArray<string>;
-  /** What it uses now, where the provider measures it. */
-  readonly usage?: { readonly cpu: number; readonly memoryGb: number };
+  /** What it uses now, where the provider measures it: absent, it was not measured. */
+  readonly usage?: MachineUsage;
 }
+
+/**
+ * A worker machine's use as its provider measured it (docs/EMBEDDING.md, "What the provider
+ * keeps"): each figure only where it was read. Shown as it is said, and only planned with: the
+ * provider alone admits a worker to a machine.
+ */
+export interface MachineUsage {
+  /** CPU in use, in cores. */
+  readonly cpu?: number;
+  readonly memoryGb?: number;
+  readonly cpuRequest?: number;
+  readonly cpuLimit?: number;
+  readonly memoryRequestGb?: number;
+  readonly memoryLimitGb?: number;
+  readonly diskGb?: number;
+  readonly diskSizeGb?: number;
+  /** When the figures were read, as an ISO time. */
+  readonly at?: string;
+  /** Whether the provider would take one more worker there now, by its own rule. */
+  readonly room?: boolean;
+  /**
+   * Since when the machine has been short of CPU (the node can't give it what it uses) or of
+   * memory (near its limit), as ISO times; a kind left out is not short. Absent: not said.
+   */
+  readonly pressure?: { readonly cpu?: string; readonly memory?: string };
+}
+
+const USAGE_AMOUNTS = [
+  "cpu",
+  "memoryGb",
+  "cpuRequest",
+  "cpuLimit",
+  "memoryRequestGb",
+  "memoryLimitGb",
+  "diskGb",
+  "diskSizeGb",
+] as const;
+
+const MAX_AMOUNT = 1_000_000;
 
 const amount = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+const timeIn = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value))
+    ? value
+    : undefined;
+
+/** A provider's `usage` of a machine, read field by field. Undefined: none of it could be read. */
+export const parseMachineUsage = (given: unknown): MachineUsage | undefined => {
+  if (!Predicate.isObject(given)) return undefined;
+  const usage: Record<string, unknown> = {};
+  for (const key of USAGE_AMOUNTS) {
+    const value = amount(given[key]);
+    if (value !== undefined && value <= MAX_AMOUNT) usage[key] = value;
+  }
+  const at = timeIn(given["at"]);
+  if (at !== undefined) usage["at"] = at;
+  if (typeof given["room"] === "boolean") usage["room"] = given["room"];
+  const said = given["pressure"];
+  if (Predicate.isObject(said)) {
+    const cpu = timeIn(said["cpu"]);
+    const memory = timeIn(said["memory"]);
+    usage["pressure"] = {
+      ...(cpu === undefined ? {} : { cpu }),
+      ...(memory === undefined ? {} : { memory }),
+    };
+  }
+  return Object.keys(usage).length === 0 ? undefined : usage;
+};
 
 /** A provider's list of a person's worker machines, read field by field. Undefined: it lists none. */
 export const parseProvidedMachines = (
@@ -277,10 +357,7 @@ export const parseProvidedMachines = (
     const mode = sharingIn(entry["mode"]);
     const orchestrator = text(entry["orchestrator"], 200);
     const cap = capIn(entry["cap"]);
-    const given = entry["usage"];
-    const usage = Predicate.isObject(given) ? given : {};
-    const cpu = amount(usage["cpu"]);
-    const memoryGb = amount(usage["memoryGb"]);
+    const usage = parseMachineUsage(entry["usage"]);
     machines.push({
       name,
       ...(size === undefined ? {} : { size }),
@@ -293,7 +370,7 @@ export const parseProvidedMachines = (
       ...(orchestrator === undefined ? {} : { orchestrator }),
       ...(cap === undefined ? {} : { cap }),
       workers: seatsIn(entry["workers"]) ?? [],
-      ...(cpu === undefined || memoryGb === undefined ? {} : { usage: { cpu, memoryGb } }),
+      ...(usage === undefined ? {} : { usage }),
     });
   }
   return machines;

@@ -22,6 +22,7 @@ import {
   WORKER_ANSWER_MAX,
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   DEFAULT_PR_WAKE_EVENTS,
   prRefText,
@@ -64,6 +65,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { questionPlacing, threadPlacesHere } from "../preview/places.ts";
 import { savedQuestionNames } from "../preview/saved-questions.ts";
 import { ThreadPlans } from "../plans/service.ts";
+import { SharedFolders, unarrivedFiles } from "../shared/shared-folders.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { WakeConditions } from "../wakes/conditions.ts";
 import { ThreadWakes, type WakeInput } from "../wakes/thread-wakes.ts";
@@ -85,7 +87,7 @@ import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
-import { makeWorkerSandbox } from "./worker-sandbox.ts";
+import { makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
 import { listWorkersTool } from "./list-workers-tool.ts";
@@ -111,6 +113,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     const store = yield* ThreadStore;
     const proc = yield* Proc;
     const verifyStatus = Option.getOrUndefined(yield* Effect.serviceOption(VerifyStatus));
+    const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
     const onDemand = Option.getOrUndefined(yield* Effect.serviceOption(OnDemand));
     const signedIn = Option.getOrUndefined(yield* Effect.serviceOption(SignedInWorkers));
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
@@ -136,17 +139,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       yield* threadPlacesHere,
       savedQuestionNames(orchestration),
     );
-    const sandboxPlans = new WeakMap<
-      object,
-      {
-        readonly prepare?: Effect.Effect<
-          { readonly abandon?: Effect.Effect<void> | undefined },
-          AppToolError,
-          Scope.Scope
-        >;
-        readonly givesBack: boolean;
-      }
-    >();
+    interface SandboxPlan {
+      readonly prepare?: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
+      readonly givesBack: boolean;
+    }
+    const sandboxPlans = new WeakMap<object, SandboxPlan>();
     const wakeScheduleLock = yield* Semaphore.make(1);
 
     const spawnWorker = defineAppTool({
@@ -245,11 +242,13 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       }),
       handle: (caller, input, { carded }) =>
         Effect.gen(function* () {
-          const plan = sandboxPlans.get(input) ?? workerSandbox.byName(input.machine);
+          const plan: SandboxPlan | undefined =
+            sandboxPlans.get(input) ?? workerSandbox.byName(input.machine);
           sandboxPlans.delete(input);
           const prepared = plan?.prepare === undefined ? undefined : yield* plan.prepare;
           const giveBack = prepared?.abandon ?? Effect.void;
-          const spawned = yield* orchestration.spawnWorker(caller, input, carded).pipe(
+          const instead = prepared?.instead;
+          const spawned = yield* orchestration.spawnWorker(caller, input, carded, instead).pipe(
             Effect.tapError(() => giveBack),
             Effect.onInterrupt(() => giveBack),
           );
@@ -277,7 +276,13 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               }),
             );
           if ("held" in spawned || "routeOffer" in spawned) yield* giveBack;
-          return spawned;
+          return instead === undefined || "held" in spawned || "routeOffer" in spawned
+            ? spawned
+            : {
+                ...spawned,
+                machine: instead.name,
+                moved: `${instead.refused} had no memory room for this worker, its provider said, so it runs on a new shared machine, ${instead.name}, started for it with the same picks.`,
+              };
         }).pipe(
           Effect.scoped,
           Effect.tap((spawned) =>
@@ -380,9 +385,17 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             input.state === "done" && verifyStatus !== undefined
               ? yield* verifyStatus.requiredOnHead(worker)
               : undefined;
+          const shared =
+            sharedFolders === undefined
+              ? undefined
+              : yield* store.getThread(worker).pipe(
+                  Effect.flatMap((thread) => unarrivedFiles(sharedFolders, thread)),
+                  Effect.orElseSucceed(() => undefined),
+                );
           const stored = yield* orchestration.recordReport(worker, {
             ...input,
             ...(verify === undefined ? {} : { verify }),
+            ...(shared === undefined ? {} : { shared: shared.slice(0, WORKER_REPORT_SHARED_MAX) }),
           });
           if (stored === undefined) {
             return { reported: false, note: "No orchestrator is listening; carry on." };
@@ -390,11 +403,13 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           yield* runtimes
             .emitChunk(worker, { type: "data-worker-report", id: randomUUID(), data: stored })
             .pipe(Effect.ignore);
-          const note = verifyMissingNote(verify);
+          const note = [verifyMissingNote(verify), stored.shared]
+            .filter((part) => part !== undefined)
+            .join(" ");
           return {
             reported: true,
             state: stored.state,
-            ...(note === undefined ? {} : { note }),
+            ...(note === "" ? {} : { note }),
           };
         }),
     });
@@ -551,7 +566,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     });
 
     const dependsOn = yield* makeDependsOn;
-    const machineTools = yield* makeWorkerMachineTools({ sandbox: planning, runtimes });
+    const machineTools = yield* makeWorkerMachineTools({
+      sandbox: planning,
+      runtimes,
+      setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
+    });
 
     const setStage = defineAppTool({
       descriptor: {

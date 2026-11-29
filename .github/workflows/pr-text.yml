@@ -1,0 +1,37 @@
+name: Public text
+
+# This repository is public, and a merge copies a pull request's text into main's history: a
+# squash merge writes the title and body into the commit message, a merge or rebase keeps the
+# branch's commits. This holds that text to the boundaries the files are held to
+# (tools/scaffold-boundaries.mjs), and reruns when the title or body is edited.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Read-only, so a fork's pull request is as safe: no secrets, and the token can only list the
+# pull request's commits.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  text:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      # The title, body and commit messages are read by the script from the event payload
+      # ($GITHUB_EVENT_PATH) and the API, never interpolated here.
+      - run: node tools/public-text/check-pr.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

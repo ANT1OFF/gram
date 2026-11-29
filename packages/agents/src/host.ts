@@ -12,6 +12,7 @@ import type {
   CodexHome,
   ConfiguredServer,
   ConnectorTool,
+  HostId,
   InterruptHung,
   McpScope,
   McpServerConfig,
@@ -108,7 +109,9 @@ export interface OpenSessionOptions {
   readonly audience?: ToolAudience;
   /**
    * Standing instructions from the thread's role, added to the agent's own system prompt at every
-   * open so they outlive a resume and a compaction. A host that can't carry them ignores them.
+   * open so they outlive a resume and a compaction. OpenCode, which has no system prompt to add
+   * to, puts them before a new session's first message instead. A host that can't carry them at
+   * all ignores them.
    */
   readonly instructions?: string;
   /**
@@ -398,6 +401,10 @@ export interface SteerOptions {
   readonly interrupt?: boolean;
 }
 
+export type LateSessionReconnect = Effect.Effect<
+  { readonly hostId: HostId; readonly closeOldSession: Effect.Effect<boolean> } | undefined
+>;
+
 export interface AgentSession {
   /**
    * Workspace-switch only. Requests graceful relinquishment and succeeds only after the actual
@@ -425,6 +432,8 @@ export interface AgentSession {
    * no `identity` comes first, and its events pick up where the last Gram's handling ended.
    */
   readonly reattached?: boolean;
+  /** After a joined-host loss, waits for its original disk and returns its old session close. */
+  readonly lateReconnect?: LateSessionReconnect;
   /** Starts a turn. The runtime owns the queue and only calls this while idle. */
   send(input: UserInput, options?: SendOptions): Effect.Effect<void>;
   /**

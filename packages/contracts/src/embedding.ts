@@ -150,14 +150,19 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   `ending` is how its item ended (`done`, `dismissed`, `withdrawn`), and its `how` is the same
  *   but for `answered`, a person's Done through `asks/answer`.
  * - `featureCard.upsert` `{id: "<workspaceId>/<feature>", title, status, version}`.
- * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?, costUsd?}`.
+ * - `usage` `{turnId?, model?, inputTokens, outputTokens, cacheReadTokens?, cacheWriteTokens?,
+ *   costUsd?, contextTokens?, contextWindow?, cacheExpiresAt?}`. `contextTokens` is the latest
+ *   request's whole prompt and `contextWindow` the model's, where the agent reports them. A
+ *   turn's last reading, sent once it ends, carries `cacheExpiresAt`: epoch ms its prompt cache
+ *   can first expire (its last request plus the lifetime it asked for), where that is known.
+ *   Counts and times only.
  * - `decision` `{id, action, decision, reason?}`: each call to the decision hook and its outcome.
  * - `conversation.reply` `{id, conversation, text}`: a thread answering one of the host's
  *   conversations it owns (`reply`), for the host to post there. `id` is the reply's own, the same
  *   however often it is sent, so a receiver posts it once.
  * - `conversation.owner` `{conversation, owner?}`: the thread that owns a conversation now, by its
- *   id, after a hand-over or a return; absent once no thread does. A host sends the conversation's
- *   next messages to `owner`.
+ *   id; absent after a return or release that leaves it without an owner. A host sends the
+ *   conversation's next messages to `owner` when it is present.
  * - `message` `{id, rev, role, turnId?, at, seq, message, truncated?}`: a thread's stored message,
  *   sent only when the deployment asks for messages. Once when the message settles (a person's
  *   message as it is stored, a reply when it has finished streaming), and again each time the

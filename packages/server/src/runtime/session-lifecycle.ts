@@ -17,16 +17,15 @@ import {
   locked,
   feedLocked,
   replyOf,
-  makeQueueItemId,
 } from "./runtime-state.ts";
 import {
-  type AfterMachineRestart,
-  afterMachineRestart,
   MACHINE_RESTART_KEY,
   machineRestartText,
   machineRestartToolText,
   restartMarkerOf,
 } from "./machine-restart.ts";
+import { makeSessionContinuations } from "./session-continuations.ts";
+import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
 import { commandDuring, machineLostToolText } from "./machine-lost.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
@@ -66,11 +65,14 @@ import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
-import { sharedFolderNote } from "../shared/note.ts";
+import { sharedFolderNote, type SharedNoteStatus } from "../shared/note.ts";
+import type { WorkerHostsShape } from "../host/worker-host.ts";
+import { attachedRulesFor } from "./attached-rules.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
 import { scopedKeepingFailure } from "./session-scope.ts";
 
 const SETTLED: AgentEvent = { type: "status", status: "idle" };
+const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
@@ -116,12 +118,26 @@ export interface SessionLifecycleDeps {
   readonly isShuttingDown: () => boolean;
   readonly markShutdownFailed: () => void;
   readonly currentAppTools: () => AppToolRegistryPort | undefined;
-  /** The workspace's shared folder on the thread's machine, for its session; none without one. */
-  readonly sharedFolder: (thread: Thread) => Effect.Effect<string | undefined>;
+  /**
+   * The workspace's shared folder on the thread's machine, for its session, and the state of that
+   * copy for its note; none without one.
+   */
+  readonly sharedFolder: (
+    thread: Thread,
+  ) => Effect.Effect<
+    { readonly path: string; readonly status: SharedNoteStatus | undefined } | undefined
+  >;
+  /** The machines a thread's attached repos are on, to read their rules for its session. */
+  readonly workerHosts: Pick<WorkerHostsShape, "get">;
 }
 
 /** The sessions `ThreadRuntimes` runs, one per thread, each in `sessions`. */
-export const makeSessionLifecycle = ({
+export const makeSessions = (deps: SessionLifecycleDeps) =>
+  FiberMap.make<ThreadId, void, never>().pipe(
+    Effect.map((lateRecoveries) => sessionLifecycle({ ...deps, lateRecoveries })),
+  );
+
+const sessionLifecycle = ({
   accountScopeFor,
   limitReadings,
   decisions,
@@ -133,6 +149,7 @@ export const makeSessionLifecycle = ({
   worktreeActivations,
   folderStops,
   recoveries,
+  lateRecoveries,
   activityTimers,
   seenConnectors,
   recordSeen,
@@ -164,7 +181,11 @@ export const makeSessionLifecycle = ({
   markShutdownFailed,
   currentAppTools,
   sharedFolder,
-}: SessionLifecycleDeps) => {
+  workerHosts,
+}: SessionLifecycleDeps & {
+  readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
+}) => {
+  const attachedRules = attachedRulesFor(store, workerHosts);
   const lostSessionContext = (rt: Runtime, agent: AgentKind, movedFrom?: string) =>
     recentTurnsOf(store, rt).pipe(
       Effect.map((turns) =>
@@ -182,50 +203,7 @@ export const makeSessionLifecycle = ({
       ),
     );
 
-  const machineContinuations = new Map<ThreadId, ReadonlyArray<number>>();
-
-  const machineRestartPlan = (
-    rt: Runtime,
-    stopping: Runtime["stopping"],
-    exit: Exit.Exit<void, AgentUnavailable>,
-    turnCut: boolean,
-  ): Effect.Effect<AfterMachineRestart | undefined> =>
-    Effect.gen(function* () {
-      const machine = rt.restartedMachine;
-      const moved = rt.machineMoved === true;
-      rt.restartedMachine = undefined;
-      rt.machineMoved = undefined;
-      if (
-        machine === undefined ||
-        stopping !== undefined ||
-        Exit.isFailure(exit) ||
-        isShuttingDown() ||
-        rt.closing
-      )
-        return undefined;
-      const turn = rt.turn;
-      const waitingOnUser =
-        rt.status === "needsApproval" ||
-        rt.status === "needsInput" ||
-        (yield* store.listRequests(rt.threadId)).length > 0;
-      const { next, recent } = afterMachineRestart({
-        machine,
-        moved,
-        turnCut,
-        turnOpen: turn !== undefined,
-        stopAsked:
-          turn !== undefined && (rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id),
-        queued: rt.queue.length > 0 || rt.deliveries.size > 0,
-        waitingOnUser,
-        recent: machineContinuations.get(rt.threadId) ?? [],
-        now: yield* Clock.currentTimeMillis,
-      });
-      machineContinuations.set(rt.threadId, recent);
-      yield* Effect.logInfo("a joined machine restarted under a session").pipe(
-        Effect.annotateLogs({ threadId: rt.threadId, outcome: next.kind, moved }),
-      );
-      return next;
-    });
+  const continuations = makeSessionContinuations(store, isShuttingDown);
 
   const resumeAfterRestart = (
     rt: Runtime,
@@ -303,6 +281,7 @@ export const makeSessionLifecycle = ({
         if (Exit.isSuccess(exit)) rt.endedOnItsOwn = rt.session;
         const stopping = onItsOwn ? undefined : rt.stopping;
         rt.stopping = undefined;
+        const lateReconnect = rt.session?.lateReconnect;
         rt.session = undefined;
         rt.sessionBrowser = false;
         rt.agentRunning = false;
@@ -326,12 +305,9 @@ export const makeSessionLifecycle = ({
           rt.inFlight = undefined;
           yield* syncQueue(rt);
         }
-        const restart = yield* machineRestartPlan(rt, stopping, exit, turnCut);
-        if (restart?.kind === "fail") rt.endedReason = restart.reason;
-        const carriesOn = restart?.kind === "continue" || restart?.kind === "rest";
-        const lostMachine =
-          restart === undefined && stopping === undefined ? rt.lostMachine : undefined;
-        rt.lostMachine = undefined;
+        const { restart, lostMachine, killed, recoveredKill, recoverLate } =
+          yield* continuations.forExit(rt, stopping, exit, turnCut);
+        const carriesOn = restart?.kind === "continue" || restart?.kind === "rest" || recoveredKill;
         const lostDuring =
           lostMachine === undefined
             ? undefined
@@ -356,7 +332,7 @@ export const makeSessionLifecycle = ({
                 });
               }
               const cut =
-                restart === undefined && lostMachine === undefined
+                restart === undefined && lostMachine === undefined && killed === undefined
                   ? []
                   : inFlight.accumulator.unfinishedTools();
               const errorText =
@@ -364,7 +340,9 @@ export const makeSessionLifecycle = ({
                   ? machineRestartToolText(restart.machine, restart.moved)
                   : lostMachine !== undefined
                     ? machineLostToolText(lostMachine)
-                    : "";
+                    : killed === undefined
+                      ? ""
+                      : `Interrupted: ${killed} The outcome of this call is unknown.`;
               for (const toolCallId of cut) {
                 yield* appendChunkLocked(rt, inFlight.messageId, {
                   type: "tool-output-error",
@@ -446,22 +424,21 @@ export const makeSessionLifecycle = ({
               rt.endedReason = undefined;
               return yield* setStatus(rt, "cold");
             }
-            if (restart?.kind === "continue") {
+            if (restart?.kind === "continue" || recoveredKill) {
               rt.endedReason = undefined;
-              if (restart.continued === "turn") {
-                const id = makeQueueItemId();
-                rt.queue.unshift({
-                  id,
-                  input: {
-                    text: machineRestartText(restart.machine, restart.moved),
-                    author: "server",
-                  },
-                });
-                rt.noticeKeys.set(id, MACHINE_RESTART_KEY);
-                rt.actors.set(id, "server");
+              const text = recoveredKill
+                ? `Note: ${killed} Your last turn was interrupted. Check which edits, commands, ` +
+                  "and external changes finished before you continue. Do not repeat the interrupted " +
+                  "operation unchanged. If it was resource-intensive, reduce its scope or concurrency. " +
+                  "If it cannot safely proceed, report what happened and ask for help."
+                : restart?.kind === "continue" && restart.continued === "turn"
+                  ? machineRestartText(restart.machine, restart.moved)
+                  : undefined;
+              if (text !== undefined) {
+                queueContinuation(rt, recoveredKill ? AGENT_KILLED_KEY : MACHINE_RESTART_KEY, text);
                 yield* syncQueue(rt);
               }
-              rt.machineRestart = restartMarkerOf(restart);
+              if (restart?.kind === "continue") rt.machineRestart = restartMarkerOf(restart);
               yield* setStatus(rt, "starting");
               const ended = FiberMap.getUnsafe(sessions, rt.threadId);
               yield* FiberMap.run(recoveries, rt.threadId, resumeAfterRestart(rt, ended));
@@ -471,9 +448,29 @@ export const makeSessionLifecycle = ({
               ? Cause.pretty(exit.cause)
               : `agent session ended: ${rt.endedReason ?? "unknown reason"}`;
             rt.endedReason = undefined;
-            return yield* Option.isSome(unavailable)
-              ? failUnavailable(rt, unavailable.value, detail)
-              : setStatus(rt, "error", detail);
+            if (Option.isSome(unavailable))
+              return yield* failUnavailable(rt, unavailable.value, detail);
+            yield* setStatus(rt, "error", detail);
+            if (recoverLate && lateReconnect !== undefined && exitError !== undefined) {
+              yield* FiberMap.run(
+                lateRecoveries,
+                rt.threadId,
+                resumeAfterLateReconnect(
+                  rt,
+                  lateReconnect,
+                  exitError,
+                  FiberMap.getUnsafe(sessions, rt.threadId),
+                  {
+                    store,
+                    isShuttingDown,
+                    syncQueue,
+                    reserve: continuations.reserveLate,
+                    start: (runtime) => setStatus(runtime, "starting"),
+                    reopen: (runtime) => resumeAfterRestart(runtime, Option.none()),
+                  },
+                ),
+              );
+            }
           }
         }
       }),
@@ -559,11 +556,16 @@ export const makeSessionLifecycle = ({
         const directories =
           shared === undefined
             ? thread.additionalDirectories
-            : [...(thread.additionalDirectories ?? []), shared];
+            : [...(thread.additionalDirectories ?? []), shared.path];
+        const rules = thread.role === "dream" ? undefined : yield* attachedRules(thread);
         const instructions =
-          shared === undefined
+          shared === undefined && rules === undefined
             ? policy.instructions
-            : [policy.instructions, sharedFolderNote(shared)]
+            : [
+                policy.instructions,
+                rules,
+                shared === undefined ? undefined : sharedFolderNote(shared.path, shared.status),
+              ]
                 .filter((part) => part !== undefined && part !== "")
                 .join("\n\n");
         const open = (options: ResumeOptions) =>

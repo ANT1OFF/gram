@@ -320,8 +320,12 @@ the remote's branch of that name as just fetched, else a tag or a commit; withou
 starts from the remote's default branch. A `ref` the repository doesn't have is refused, never
 replaced by the default.
 
-The first repository is the thread's folder and its project. The others are worktrees beside it
-that the thread may also work in. The profile's files and skills are laid in the first only:
+The first repository is where the session opens: the thread's folder and its project. Every
+repository is otherwise equal. The others are worktrees beside it that the thread works in too,
+and each one's own `AGENTS.md` (else `CLAUDE.md`) goes into the session under "Rules for <repo> at
+<path>", since the agent's harness loads only its working directory's. A Claude session also keeps
+each one's `.claude/settings.json` deny rules; its hooks stay the first repository's. The
+profile's files and skills are laid in the first only:
 
 - A file the repository already has at that path stays as it is. The repository's own wins.
 - Nothing is written through a link, so no file lands outside the worktree.

@@ -87,6 +87,7 @@ import {
   type WorkerReportState,
   type WorkerState,
   type WorkspaceId,
+  isSpendCap,
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
@@ -1178,6 +1179,7 @@ const reportEvidenceKey = (report: Omit<WorkerReport, "threadId" | "at">): strin
         report.evidence,
         ...(report.learned === undefined ? [] : [report.learned]),
         ...(report.verify === undefined ? [] : [report.verify]),
+        ...(report.shared === undefined ? [] : [report.shared]),
       ]),
     )
     .digest("hex");
@@ -1772,6 +1774,8 @@ export const wakeWorthy = (event: WakeEvent): string | undefined => {
     }
     case "workerError": {
       if (event.error === undefined) return `${label(event.worker)} is in error`;
+      if (isSpendCap(event.error))
+        return `${label(event.worker)} is paused at its spend cap: "${flatten(event.error.text)}"; only a person raising the cap moves it`;
       const status =
         event.error.httpStatus === undefined ? "" : ` (HTTP ${event.error.httpStatus})`;
       return `${label(event.worker)} is in error, ${event.error.kind}${status}: "${flatten(event.error.text)}"`;

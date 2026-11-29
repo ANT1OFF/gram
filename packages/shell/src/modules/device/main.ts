@@ -384,8 +384,19 @@ export interface HostedDeviceIpcOptions {
   /** The dialogs, attached to the window that asked. */
   readonly decisions: (sender: WebContents) => DeviceDecisions;
   readonly machine: string;
-  /** Opens a server's site for a workspace in its window (`site-window.ts`). */
-  readonly openSite?: (origin: string, workspace: string, page: string) => void;
+  /**
+   * Opens a server's site for a workspace in its window (`site-window.ts`), for the app's page in
+   * `from`, which signs it in only after the person's own click or Enter there.
+   */
+  readonly openSite?: ((
+    origin: string,
+    workspace: string,
+    page: string,
+    from: WebContents,
+  ) => void) & {
+    /** Closes `origin`'s windows and clears what they kept, once the person signed out there. */
+    readonly forget?: (origin: string) => Promise<void>;
+  };
 }
 
 /**
@@ -425,7 +436,14 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
     Channels.hostedDeviceSignOut,
     withDevice((device, arg) => {
       const { origin } = target(arg);
-      return origin === undefined ? undefined : device.signOut(origin);
+      if (origin === undefined) return undefined;
+      return (async () => {
+        try {
+          return await device.signOut(origin);
+        } finally {
+          await options.openSite?.forget?.(origin).catch(() => undefined);
+        }
+      })();
     }),
   );
   serve(
@@ -610,7 +628,7 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
 
   serve(
     Channels.hostedDeviceOpenSite,
-    withDevice((device, arg) => {
+    withDevice((device, arg, sender) => {
       const { origin, workspace } = target(arg);
       const page =
         origin === undefined || workspace === undefined
@@ -620,8 +638,19 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
         return { ok: false, why: "Gram doesn't know that workspace there." };
       if (options.openSite === undefined)
         return { ok: false, why: "This app can't open the server's site." };
-      options.openSite(origin, workspace, page);
+      options.openSite(origin, workspace, page, sender);
       return { ok: true };
+    }),
+  );
+  serve(
+    Channels.hostedDeviceShowInSidebar,
+    withDevice((device, arg) => {
+      const { origin } = target(arg);
+      const shown =
+        typeof arg === "object" && arg !== null && "shown" in arg ? arg.shown : undefined;
+      return origin === undefined || typeof shown !== "boolean"
+        ? undefined
+        : device.showInSidebar(origin, shown);
     }),
   );
   serve(Channels.hostedDeviceActivity, async (): Promise<HostedDeviceActivity | null> => {

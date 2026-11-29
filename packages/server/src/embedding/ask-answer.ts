@@ -26,6 +26,7 @@ import { actorEventsOf } from "../rpc/actor-guard.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { AnswerNote } from "./event-sink.ts";
 import { ActingPerson } from "./person.ts";
+import { ActingInWindow, keepsARule, WINDOW_REFUSAL } from "../rpc/window-reach.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import {
   isUsersQuestion,
@@ -180,6 +181,7 @@ export const answerAsk = (
     const asActor = <A, E>(effect: Effect.Effect<A, E>) =>
       effect.pipe(
         Effect.provideService(ActingPerson, actor.id),
+        Effect.provideService(ActingInWindow, actor.window === true),
         Effect.provideService(RoutedFor, { person: actor.id }),
       );
     const record = (failed: unknown) =>
@@ -191,6 +193,10 @@ export const answerAsk = (
         )
         .pipe(Effect.catchCause((cause) => Effect.logError("an answer went unrecorded", cause)));
     if (isDesktopAskId(requestId)) return refusal(409, "InvalidState", DESKTOP_ASK_REFUSAL);
+    if (actor.window === true && keepsARule(answer)) {
+      yield* record(WINDOW_REFUSAL);
+      return refusal(403, "Forbidden", WINDOW_REFUSAL);
+    }
     const waited = parseWaitAskId(requestId);
     if (waited !== undefined) {
       const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);

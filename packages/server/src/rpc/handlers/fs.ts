@@ -34,6 +34,7 @@ import {
   readPreview,
   resolveFileRefs,
   resolveScoped,
+  resolveScopedIn,
   writesPath,
 } from "../../fs/files.ts";
 import { browseFolders, expandHome } from "../../fs/folders.ts";
@@ -235,8 +236,8 @@ export const fsHandlers = Effect.gen(function* () {
     machine: NonNullable<Effect.Success<ReturnType<typeof machineOf>>>,
     path: string,
     thread: Thread,
-  ) =>
-    Effect.flatMap(machine.reads, (reads) => reads.scope(path, [effectiveCheckout(thread).path]));
+    roots: ReadonlyArray<string> = [effectiveCheckout(thread).path],
+  ) => Effect.flatMap(machine.reads, (reads) => reads.scope(path, roots));
 
   return {
     "fs.browse": ({ path, limit }) => browseFolders(path, limit === undefined ? {} : { limit }),
@@ -270,9 +271,13 @@ export const fsHandlers = Effect.gen(function* () {
         const thread = threadId === undefined ? undefined : yield* threadOf(threadId);
         const machine = thread === undefined ? undefined : yield* machineOf(thread);
         if (machine !== undefined && thread !== undefined) {
-          return yield* machine.files.list(yield* scopedOn(machine, path, thread), options);
+          const scoped = yield* scopedOn(machine, path, thread, checkoutRoots(thread));
+          return yield* machine.files.list(scoped, options);
         }
-        const target = yield* resolveScoped(path, yield* scopeRoot(threadId));
+        const target =
+          thread === undefined
+            ? yield* resolveScoped(path, undefined)
+            : yield* resolveScopedIn(path, checkoutRoots(thread));
         return yield* hostFiles.list(target, options);
       }),
 

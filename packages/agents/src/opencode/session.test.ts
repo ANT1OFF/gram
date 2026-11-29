@@ -210,6 +210,34 @@ describe("the OpenCode host", () => {
   );
 
   it.live(
+    "puts a new session's instructions before its first message only, and a resumed one's nowhere",
+    () =>
+      Effect.gen(function* () {
+        const stand = standIn();
+        const host = yield* hostWith(stand);
+        const fresh = yield* host.open({
+          threadId: THREAD,
+          cwd: "/w",
+          instructions: "Rules for B.",
+        });
+        yield* fresh.send({ text: "first" });
+        yield* fresh.steer({ text: "second" });
+        const resumed = yield* host.open({
+          threadId: "thr_2" as ThreadId,
+          cwd: "/w",
+          resumeId: "ses_old",
+          instructions: "Rules for B.",
+        });
+        yield* resumed.send({ text: "again" });
+        expect(stand.calls.filter(([name]) => name === "prompt")).toEqual([
+          ["prompt", "ses_1", "Rules for B.\n\n---\n\nfirst"],
+          ["prompt", "ses_1", "second", "steer"],
+          ["prompt", "ses_old", "again"],
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
     "starts one server a profile, with the key only in its env, and stops it on a change",
     () =>
       Effect.gen(function* () {

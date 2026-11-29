@@ -1,0 +1,249 @@
+import {
+  effectiveCheckout,
+  type HostId,
+  hostOf,
+  isLocalHost,
+  isSharedHeldName,
+  isSharedPath,
+  isSharedWorkspaceId,
+  SHARED_FILE_MAX_BYTES,
+  SHARED_FILES_MAX,
+  type SharedListing,
+  type Thread,
+  type WorkspaceId,
+} from "@gram/contracts";
+import { isStrictlyInside } from "@gram/git";
+import * as Effect from "effect/Effect";
+import { isAbsolute, join, relative } from "node:path";
+import { expandHome } from "../fs/folders.ts";
+import type { SharedRound } from "./sync.ts";
+import type { SharedTree } from "./tree.ts";
+
+/** A thread's shared folder on this machine and on the thread's own. */
+export interface SharedPlaces {
+  readonly here: string;
+  readonly there: string | undefined;
+  readonly inStep: Effect.Effect<void>;
+}
+
+/** `path`, when it names the thread's shared folder on its own machine, as this machine has it. */
+export const sharedHere = (path: string, shared: SharedPlaces | undefined): string | undefined => {
+  if (shared === undefined) return undefined;
+  const expanded = expandHome(path.trim());
+  if (!isAbsolute(expanded)) return undefined;
+  if (expanded === shared.here || isStrictlyInside(shared.here, expanded)) return expanded;
+  if (shared.there === undefined) return undefined;
+  if (expanded === shared.there) return shared.here;
+  return isStrictlyInside(shared.there, expanded)
+    ? join(shared.here, relative(shared.there, expanded))
+    : undefined;
+};
+
+/** The state of a thread's copy of its shared folder, as `SharedFoldersShape.statusOf` answers. */
+export interface SharedStatus {
+  /** Files and bytes in the control plane's copy, as last listed. */
+  readonly files: number;
+  readonly bytes: number;
+  /** The machine the thread runs on, when it isn't this one. */
+  readonly hostId?: HostId;
+  /** When the machine's last round ended; absent before one has since this server started. */
+  readonly checkedAt?: number;
+  /** Of `files`, how many the machine holds as the control plane does. */
+  readonly arrived?: number;
+  /** Copies the control plane still owes the machine. */
+  readonly owedDown?: number;
+  /** The machine's files the control plane still lacks; absent when its listing was cut off. */
+  readonly owedUp?: number;
+  /** The first of those, by path. */
+  readonly unsent: ReadonlyArray<string>;
+  /** When the two copies were last fully in step: nothing owed either way, nothing cut off. */
+  readonly inStepAt?: number;
+  /** The limits a copy is at: the files a workspace carries, the bytes a copy takes in. */
+  readonly atLimit: ReadonlyArray<"files" | "bytes">;
+  /** Whether the last round refused deletes and copied the files back instead. */
+  readonly refused: boolean;
+}
+
+/** Where one file stands for a thread, as `SharedFoldersShape.arrival` answers. */
+export interface SharedArrival {
+  /** The file's hash in the control plane's copy; absent while it isn't there. */
+  readonly sha256?: string;
+  /** For a thread on another machine, whether its mirror holds the file at that hash. */
+  readonly there?: boolean;
+  /** Why the sync never carries the file, when it doesn't. */
+  readonly held?: string;
+}
+
+/** What the last round with a machine found, by `keyOf`: its status, and what the two agreed. */
+export type SharedRoundsSeen = Map<
+  string,
+  Omit<SharedStatus, "hostId"> & { readonly agreed: Readonly<Record<string, string>> }
+>;
+
+/** One machine and workspace's key in `SharedRoundsSeen`, and in the service's other maps. */
+export const keyOf = (hostId: HostId, workspaceId: WorkspaceId) => `${hostId}\u0000${workspaceId}`;
+
+/** What each side of a round showed: its listing, and whether a write was refused for room. */
+export interface SharedSideSeen {
+  readonly listing?: SharedListing;
+  readonly full: boolean;
+}
+
+/** Keeps what a round found in `seen`, for `statusOf` and `arrival`. */
+export const rememberRound = (
+  seen: SharedRoundsSeen,
+  key: string,
+  done: SharedRound,
+  server: SharedSideSeen,
+  host: SharedSideSeen,
+  ended: number,
+) => {
+  const listed = server.listing;
+  const complete = listed?.complete === true && host.listing?.complete === true;
+  const atLimit: Array<"files" | "bytes"> = [];
+  if (!complete || (listed?.entries.length ?? 0) >= SHARED_FILES_MAX) atLimit.push("files");
+  if (server.full || host.full) atLimit.push("bytes");
+  const inStepAt =
+    complete && done.left === 0 && done.deferred === 0 ? ended : seen.get(key)?.inStepAt;
+  seen.set(key, {
+    files: listed?.entries.length ?? 0,
+    bytes: listed?.entries.reduce((sum, entry) => sum + entry.size, 0) ?? 0,
+    checkedAt: ended,
+    owedDown: done.owedDown,
+    ...(done.unsent === undefined ? {} : { owedUp: done.unsent }),
+    unsent: done.unsentPaths,
+    ...(inStepAt === undefined ? {} : { inStepAt }),
+    atLimit,
+    refused: done.refused.length > 0,
+    agreed: done.base.files,
+  });
+};
+
+const workspaceOf = (thread: Thread) => {
+  const workspaceId = thread.workspaceId;
+  if (workspaceId === undefined || thread.role === "dream") return undefined;
+  return isSharedWorkspaceId(workspaceId) ? workspaceId : undefined;
+};
+
+const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US");
+
+/** `statusOf` and `arrival` over the control plane's trees and what rounds have seen. */
+export const copyStatus = (
+  treeOf: (workspaceId: WorkspaceId) => Effect.Effect<SharedTree, unknown>,
+  seen: SharedRoundsSeen,
+) => {
+  const listedHere = (workspaceId: WorkspaceId) =>
+    Effect.gen(function* () {
+      const listing = yield* (yield* treeOf(workspaceId)).list;
+      const files = listing.entries.length;
+      return {
+        files,
+        bytes: listing.entries.reduce((sum, entry) => sum + entry.size, 0),
+        atLimit: !listing.complete || files >= SHARED_FILES_MAX ? ["files" as const] : [],
+        unsent: [],
+        refused: false,
+      } satisfies SharedStatus;
+    });
+
+  const statusOf = (thread: Thread): Effect.Effect<SharedStatus | undefined> =>
+    Effect.gen(function* () {
+      const workspaceId = workspaceOf(thread);
+      if (workspaceId === undefined) return undefined;
+      const checkout = effectiveCheckout(thread);
+      if (isLocalHost(checkout)) return yield* listedHere(workspaceId);
+      const hostId = hostOf(checkout);
+      const last = seen.get(keyOf(hostId, workspaceId));
+      if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId };
+      const { agreed: _agreed, ...status } = last;
+      return { ...status, hostId, arrived: Math.max(0, last.files - (last.owedDown ?? 0)) };
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("shared folder: couldn't tell its state").pipe(
+          Effect.annotateLogs({ threadId: thread.id, cause: String(cause) }),
+          Effect.as(undefined),
+        ),
+      ),
+    );
+
+  const arrival = (thread: Thread, path: string): Effect.Effect<SharedArrival | undefined> =>
+    Effect.gen(function* () {
+      const workspaceId = workspaceOf(thread);
+      if (workspaceId === undefined) return undefined;
+      if (!isSharedPath(path))
+        return { held: "Gram never carries this name: a link, .git, HEAD or a .gram- name" };
+      if (isSharedHeldName(path))
+        return {
+          held: "the name may hold a secret or has a part that starts with a dot, so it stays on the machine where it was written",
+        };
+      const tree = yield* treeOf(workspaceId);
+      const part = yield* tree.read(path, 0, 0).pipe(Effect.option);
+      const checkout = effectiveCheckout(thread);
+      const remote = !isLocalHost(checkout);
+      if (part._tag === "None") return remote ? { there: false } : {};
+      const { sha256, size } = part.value;
+      if (size > SHARED_FILE_MAX_BYTES)
+        return {
+          sha256,
+          held: `it is over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so it stays on the machine where it was written`,
+        };
+      if (!remote) return { sha256 };
+      const agreed = seen.get(keyOf(hostOf(checkout), workspaceId))?.agreed[path];
+      return { sha256, there: agreed === sha256 };
+    }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
+  return { statusOf, arrival };
+};
+
+const NAMED_IN_REPORT = 10;
+
+/**
+ * Before a worker on another machine reports: brings that machine's mirror in step (at most
+ * `SHARED_ROUND_WAIT`), then says which files written there still haven't reached the control
+ * plane, in a line for the report; `undefined` when none are waiting, or the thread is on this
+ * machine or has no folder.
+ */
+export const unarrivedFiles = (
+  folders: {
+    readonly placesOf: (thread: Thread) => Effect.Effect<SharedPlaces | undefined>;
+    readonly statusOf: (thread: Thread) => Effect.Effect<SharedStatus | undefined>;
+  },
+  thread: Thread,
+): Effect.Effect<string | undefined> =>
+  Effect.gen(function* () {
+    if (isLocalHost(effectiveCheckout(thread))) return undefined;
+    const places = yield* folders.placesOf(thread);
+    if (places?.there === undefined) return undefined;
+    yield* places.inStep;
+    const status = yield* folders.statusOf(thread);
+    if (status === undefined) return undefined;
+    if (status.checkedAt === undefined)
+      return "the worker's machine hasn't finished a round with the control plane, so files it wrote to the shared folder may not have arrived yet.";
+    if (status.owedUp === undefined)
+      return "the worker's copy is past the shared folder's file limit, so some files it wrote there may never arrive.";
+    if (status.owedUp === 0) return undefined;
+    const named = status.unsent.slice(0, NAMED_IN_REPORT).map((path) => `<shared>/${path}`);
+    const more = status.owedUp - named.length;
+    return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_wait\` waits for one.`;
+  });
+
+/** The folder a thread's session is given, with the state of that copy for its note. */
+export const sessionFolder = (
+  folders:
+    | {
+        readonly forSession: (thread: Thread) => Effect.Effect<string | undefined>;
+        readonly statusOf: (thread: Thread) => Effect.Effect<SharedStatus | undefined>;
+      }
+    | undefined,
+  thread: Thread,
+) =>
+  folders === undefined
+    ? Effect.succeed(undefined)
+    : folders
+        .forSession(thread)
+        .pipe(
+          Effect.flatMap((path) =>
+            path === undefined
+              ? Effect.succeed(undefined)
+              : folders.statusOf(thread).pipe(Effect.map((status) => ({ path, status }))),
+          ),
+        );

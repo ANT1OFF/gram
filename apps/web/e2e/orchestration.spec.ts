@@ -1123,7 +1123,7 @@ test("stages step along a plan, groups tag their features, and a worker spans re
     .getByRole("button", { name: /^Mail trigger endpoint/ })
     .click();
   // Every repository it works in, and the one the checkout-bound panels follow.
-  await expect(page.getByTestId("worker-banner-repos")).toContainText("api, web, docs");
+  await expect(page.getByTestId("worker-banner-repos")).toContainText("api, web and docs");
   // The orchestrator's stream shows the feature as one live card: its group, its stage as it is now,
   // and the worker's PRs in each repo. Digests are cards, event lines and a quiet digest line.
   await upToOrchestrator(page, made.orchestratorThreadId);

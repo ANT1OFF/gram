@@ -95,7 +95,11 @@ configured pass.
   [accounts, models and speed](#accounts-models-and-speed)). Tokens by day, model, workspace and
   thread stay on the Usage page. A workspace can pause new workers
   near a limit, hold low-priority briefs until it resets and, if you turn it on,
-  [offer another model](#offering-another-worker-model-at-a-limit).
+  [offer another model](#offering-another-worker-model-at-a-limit). A thread held at a limit
+  tries once before its reset, in a fresh session, when its machine's login is replaced or a
+  turn goes through on a login Gram can't tell apart from its own; Resume (or an orchestrator's
+  `restart_session` on its own worker) does the same. Refused again, it holds to the new reset
+  and says the try was refused.
 - **History.** Finished workers, done and archived threads and past CLI sessions in one
   searchable list (<kbd>⌘⇧H</kbd>). It is old work's one home: the sidebar's Done shows the three
   latest and hands the rest to History's Done chip, and a palette search that matches finished
@@ -1313,20 +1317,64 @@ threads, which have no workspace, and memory updates get no shared folder.
 - **Threads on other machines.** A thread on a joined or provisioned machine is given a mirror on
   that machine, under the host's own folder (`shared/<workspace>/`, or `GRAM_HOST_SHARED`). While
   the machine is connected, Gram brings the mirror and its own folder in step every five seconds,
-  in both directions. A session's open waits up to 30 seconds for the mirror to be in step, and once
-  more when the machine is readied to stop. On a machine that has never held the folder, the open
-  waits 3 seconds at most: the first copy carries on in the background, smallest files first, so
-  notes are there at once and large files follow while the session runs. A file changed on one side goes to the other, and a file deleted on
-  one side is deleted on the other. When a file changed on both sides, the later write wins, and an
+  in both directions. A session's open waits up to 30 seconds for the mirror to be in step. On a
+  machine that has never held the folder, the open waits 3 seconds at most and the first copy
+  carries on in the background. A round does at most 200 steps, or about 20 seconds of them after it has listed both sides (always at least one), then the next
+  starts at once and lists both sides again, so a first copy is many short rounds: in each, deletes
+  go first, then every file the machine wrote, then what it is owed, newest first among files up to
+  64 KB, then up to 1 MB, then larger. Files over 64 KB go three at a time; deletes and smaller
+  files go one at a time, so notes arrive strictly newest first. A file a thread writes during a first copy leaves its
+  machine within a round, and notes and recent files arrive before old and large ones. When the
+  machine is readied to stop, the round under way ends at its next step and one last round only
+  sends the machine's files up, starting none 10 seconds after it was asked and giving up at 13,
+  inside the stop's 15; it logs a warning with how many files it couldn't send, or that it can't
+  tell. A file changed on one side goes
+  to the other, and a file deleted on one side is deleted on the other. When a file changed on both sides, the later write wins, and an
   edit beats a delete. Every write and delete names the version it replaces, so a file that changed
   again since it was listed waits for the next round instead of being overwritten. What the two
   sides last agreed on is kept in `<data>/shared-sync/`, so deletes still carry after a restart.
+  A machine removed for good takes its record with it, and at start Gram drops the records of
+  machines no longer paired; one that joins again begins with a first copy.
+- **What a delete can't do.** Each copy of the folder names itself in a `.gram-mirror` file made
+  with it. A copy that comes back with another name, or none (a machine back under its old id on
+  a new or wiped disk, a folder made again), is a first copy: files go both ways and nothing is
+  deleted. One round deletes at most 20 files on a side, or more only when they are under a tenth
+  of the folder and don't empty a top-level folder of more than 20, judged on the round's whole
+  plan before its budget cuts it: past that, Gram takes the files as lost there, copies them back
+  and tells the workspace's orchestrator and you. Delete a large folder a little at a
+  time. A file a sync deletes goes to `.gram-trash/` in that copy, kept 7 days, or until a file
+  coming in needs the room.
 - **What it carries.** Plain files of up to 64 MB, and up to 5,000 files in a workspace. A larger
   file stays on the machine where it was written, and Gram never deletes it on either side. Each
-  machine's copy takes in up to 2 GB from the sync; a file that would take it past that waits
+  machine's copy takes in up to 2 GB from the sync, files on their way in counted whole from their
+  first part; a file that would take it past that waits
   there until a delete makes room, so one machine can't fill another's disk. Links,
-  and names Gram keeps for itself (`.gram-*`), are never carried or followed. Writes arrive under
-  `.gram-incoming` and are moved into place whole, so an agent never reads half a file.
+  and names Gram keeps for itself (`.gram-*`), are never carried or followed. A name that may hold
+  a secret (`.env*`, keys, `credentials.json`, anything under a credential folder, as a mock brought
+  from another machine is checked) or that has a part starting with a dot stays where it was written: never
+  carried, and never deleted on either side. Writes arrive under
+  `.gram-incoming` and are moved into place whole, so an agent never reads half a file. Each copy
+  keeps the hashes it has read in `.gram-hashes`, so after a restart only a file whose size or
+  time changed is read again.
+- **When it hits a limit.** The workspace's orchestrator is told in its digest, and you by a
+  notification on the orchestrator's thread, when a copy passes 80% of the file or byte limit,
+  reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses
+  a round's deletes. Each is said once when it starts, not every round, and a limit again only
+  after that copy has fallen back under 75% of it.
+- **What a session knows of its copy.** A session's instructions say how many files the folder
+  holds and how large it is, and how its copy stands: complete as of a time (24-hour, UTC), or
+  still arriving, with how many of the files are there and that old and large files come last.
+  `shared_status` gives the same numbers, how many of the machine's own files haven't left it and
+  the first of their names, and whether a limit is hit or a round's deletes were refused.
+  `shared_wait {path, timeoutSeconds}` (at most 300 seconds) waits until a file, named as
+  `<shared>/…` or by its path on the thread's machine, is on the control plane and, for a thread
+  on another machine, in that machine's copy at the same hash; it answers whether it arrived, or
+  why a held file never will. The numbers are what the last round with that machine found, kept in
+  memory, so after Gram restarts they wait for the next round.
+- **A report waits for its files.** When a worker on another machine reports, Gram first brings
+  that machine's copy in step (for up to 30 seconds). If files written there still haven't reached
+  the control plane, the report carries one line from Gram, not the worker, naming them, and the
+  worker is told the same.
 - **Limits.** A host older than this release (one that doesn't name `shared-folders`) runs its
   threads without a shared folder. Claude Code and Codex are given the folder as a directory they
   may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
@@ -1335,6 +1383,8 @@ threads, which have no workspace, and memory updates get no shared folder.
 
 Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
+What is weak in it and what is proposed instead, none of it built:
+[the shared folder rethink](design/shared-folder-rethink.md).
 
 ## Pausing a workspace
 
@@ -1395,6 +1445,12 @@ and settings by chat can change both with the usual approval card.
   or an open worker question. A held compaction looks again every 30 seconds until its deadline.
 - **Before a stop.** A deployment that stops the server when it is idle asks it first
   ([before an idle stop](EMBEDDING.md#before-an-idle-stop)), and what waits for its time goes then.
+- **A stopped server.** With an [outside scheduler](EMBEDDING.md#an-outside-scheduler), a waiting
+  compaction is registered with it, so a server stopped without asking (a new version, a lost
+  machine) is started for it; one held when the server was asked to stop isn't, since what clears
+  the hold starts the server anyway. A server that starts plans again what its threads' last
+  turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
+  compaction plans none. [Design note](design/wake-to-compact.md).
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.
@@ -1744,10 +1800,10 @@ default-branch ref for a run that needed no card, and Gram's log names each run 
 
 A worker whose repository has a recipe is told about it in its role prompt; one without a recipe
 hears nothing of drivers. When such a worker reports `done`, Gram looks up the required drivers
-that cover its change on its head and adds what it recorded to the report: which passed and which
-have no pass yet. The orchestrator sees that with the report, marked as Gram's record rather than
-the worker's, and the worker is told which are missing. A worker can't set it, and nothing is
-refused for a missing pass.
+that cover its change. The report counts Gram's local passes and matching passing PR jobs on that
+head. It also accepts a matching Actions job skipped in a clean run. It names any required drivers
+for which Gram found no pass when the worker reported. Workers can't set this record, and a missing
+pass doesn't block the report.
 
 A worker in a repository with a recipe has a **Proof** tool in its pane, beside PR. It shows what
 Gram recorded of each driver on the worker's committed head, never what the worker wrote: passed,

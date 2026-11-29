@@ -18,6 +18,9 @@ import {
   releaseBatchAt,
   resumePlan,
   windowsOf,
+  accountOf,
+  loginEvidence,
+  machineAccountScope,
 } from "./limit-wait.ts";
 import { LIMIT_SAME_WINDOW_MS } from "@gram/contracts";
 
@@ -347,5 +350,29 @@ describe("releaseBatchAt", () => {
       LIMIT_RESUME_BATCH_GAP_MS,
       2 * LIMIT_RESUME_BATCH_GAP_MS,
     ]);
+  });
+});
+
+const on = (machine: string, login: string, agent = "claude", profileId?: string) =>
+  accountOf({ agent, profileId, accountScope: machineAccountScope(machine, login) });
+
+describe("loginEvidence", () => {
+  it("speaks for one login seen from another machine, never for another login Gram read", () => {
+    expect(loginEvidence(on("m1", "login-a"), on("m2", "login-a"))).toBe("same");
+    expect(loginEvidence(on("m1", "login-a"), on("m1", "login-b"))).toBeUndefined();
+  });
+  it("may speak for a wait on a login Gram couldn't read, on the same agent's own login", () => {
+    expect(loginEvidence(on("m1", "unknown"), on("m2", "login-a"))).toBe("maybe");
+    expect(loginEvidence(on("local", "thread:t1"), on("local", "thread:t2"))).toBe("maybe");
+    expect(loginEvidence("claude/", on("local", "login-a"))).toBe("maybe");
+    // A wait on a login Gram read is never tried on an unread one's turn.
+    expect(loginEvidence(on("m1", "login-a"), on("m2", "unknown"))).toBeUndefined();
+  });
+  it("never crosses agents or gateway profiles", () => {
+    expect(loginEvidence(on("m1", "unknown", "codex"), on("m1", "unknown"))).toBeUndefined();
+    expect(loginEvidence(on("m1", "gateway", "claude", "p1"), on("m1", "unknown"))).toBeUndefined();
+    expect(
+      loginEvidence(on("m1", "gateway", "claude", "p1"), on("m2", "gateway", "claude", "p1")),
+    ).toBeUndefined();
   });
 });

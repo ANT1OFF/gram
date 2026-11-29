@@ -226,12 +226,21 @@ function PrChipFace({ chip, numbered = true }: { chip: PrChip; numbered?: boolea
   return (
     <>
       <PrMarkIcon group="state" mark={marks.state} data-state-glyph={marks.state.kind} />
-      {numbered && (
-        <span
-          className={cn("font-mono text-meta tabular-nums", chip.kind === "draft" && "opacity-60")}
-        >
-          #{entry.number}
+      {chip.repo !== undefined ? (
+        <span data-pr-repo className={cn("text-meta", chip.kind === "draft" && "opacity-60")}>
+          {chip.repo}
         </span>
+      ) : (
+        numbered && (
+          <span
+            className={cn(
+              "font-mono text-meta tabular-nums",
+              chip.kind === "draft" && "opacity-60",
+            )}
+          >
+            #{entry.number}
+          </span>
+        )
       )}
       {marks.checks !== undefined &&
         marks.checks.kind !== "none" &&

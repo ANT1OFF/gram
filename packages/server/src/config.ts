@@ -159,6 +159,13 @@ export interface ServerConfigShape {
    */
   readonly mergeUnavailable?: string;
   /**
+   * `GRAM_SPEND_CAP_URL=<http(s) URL>`: where this deployment raises the spend cap that refused a
+   * thread's model call (`isSpendCap`), `$threadId` standing for the thread's id. A thread stopped by
+   * it links there as Raise cap and puts one action on its Waiting on you. Absent, or not an
+   * http(s) URL: the cap's own words alone.
+   */
+  readonly spendCapUrl?: string;
+  /**
    * Asked before each outward action (`embedding/decision-hook.ts`): `GRAM_DECISION_HOOK_URL`,
    * with `GRAM_DECISION_HOOK_TOKEN`. Absent, nothing is asked. Given but unusable, everything
    * the hook would be asked about is refused: a mistyped URL must not turn the hook off.
@@ -210,6 +217,12 @@ export const refuseUnavailable = (feature: RuntimeFeatureId): Effect.Effect<void
     : Effect.fail(new InvalidState({ message: featureRefusal(feature) }));
 
 /** Loopback, the only address a server outside a container listens on. */
+/** `GRAM_SPEND_CAP_URL` as `ServerConfigShape.spendCapUrl` takes it: an http(s) URL, or nothing. */
+export const spendCapUrlOf = (value: string | undefined): string | undefined => {
+  const url = value?.trim();
+  return url !== undefined && url.length <= 1000 && /^https?:\/\/\S+$/.test(url) ? url : undefined;
+};
+
 export const LOOPBACK_HOST = "127.0.0.1";
 
 /**
@@ -237,6 +250,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
     const appBuild = env["GRAM_APP_BUILD"];
     const debounceMs = Number(env["GRAM_ORCHESTRATION_DEBOUNCE_MS"]);
     const moveMinutes = Number(env["GRAM_MACHINE_MOVE_MINUTES"]);
+    const spendCapUrl = spendCapUrlOf(env["GRAM_SPEND_CAP_URL"]);
     const listenHost = listenHostFrom(env);
     const embed = embedFromEnv(env);
     if (env === process.env) scrubEmbedSecrets(env);
@@ -287,6 +301,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
         ? { machineMoveWithin: Duration.minutes(moveMinutes) }
         : {}),
       ...(env["GRAM_HEADLESS"] === "1" ? { headless: true } : {}),
+      ...(spendCapUrl === undefined ? {} : { spendCapUrl }),
       ...(env["GRAM_MERGE_UNAVAILABLE"]?.trim()
         ? { mergeUnavailable: env["GRAM_MERGE_UNAVAILABLE"].trim().slice(0, 300) }
         : {}),

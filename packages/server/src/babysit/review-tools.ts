@@ -1,6 +1,7 @@
 import {
   type AppToolDescriptor,
   AppToolError,
+  isLocalHost,
   type PrReview,
   type ReviewBot,
   reviewBotsOf,
@@ -26,6 +27,7 @@ import {
   type ReviewWriteClaims,
 } from "../app-tools/registry.ts";
 import { GitRefresh } from "../git/platform.ts";
+import { parsePrRef } from "../git/pr-ref.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { PrReviews } from "../git/review.ts";
 import { workerOwnPrFollowsMode } from "../orchestration/rules.ts";
@@ -156,7 +158,7 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
           return yield* new AppToolError({
             tool,
             message:
-              "gh is missing or logged out where Gram runs. Retrying won't help: tell the user, who signs it in.",
+              "gh did not answer as installed and signed in where Gram runs (`gh auth status` failed or timed out). Try once more; if it fails again, tell the user, who signs it in.",
           });
         }
         return { ...found, bots, review };
@@ -417,18 +419,36 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
         name: "pr_review_monitor",
         class: "self",
         description:
-          "Watch the review bot and reviewers on this thread's pull request. After each bot round, verdict or merge-state change, Gram sends one review update into this thread with the open findings and failing checks (and again once a failed run finishes and can be rerun), and when a person approves or requests changes, a separate update with their review; on a worker's PR, a comment or comment-only review from someone with write access also wakes the worker, fenced as untrusted: mid-turn while you work where the agent supports it, otherwise once you're idle, a newer one replacing any still waiting. Binds the branch's PR if none is bound.",
+          "Watch the review bot and reviewers on this thread's pull request, or a bound `pr`. After each bot round, verdict or merge-state change, Gram sends one review update with the open findings and failing checks (and again once a failed run finishes and can be rerun), and when a person approves or requests changes, a separate update with their review; on a worker's main PR, a comment or comment-only review from someone with write access also wakes the worker, fenced as untrusted: mid-turn where the agent supports it, else once you're idle, a newer one replacing any still waiting. Without `pr`, binds the branch's PR if none is bound.",
       },
-      input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({
+        enabled: Schema.optionalKey(Schema.Boolean),
+        pr: Schema.optionalKey(Schema.Union([Schema.Int, Schema.String])),
+      }),
       audience: OWN_PR_AUDIENCE,
-      handle: (threadId, { enabled = true }) =>
-        babysit.setReviewMonitor(threadId, enabled).pipe(
-          Effect.map((bound) => ({
-            reviewMonitor: enabled,
-            ...(bound === undefined ? {} : { bound }),
-          })),
-          Effect.mapError(failed("pr_review_monitor")),
-        ),
+      handle: (threadId, { enabled = true, pr }) =>
+        Effect.gen(function* () {
+          const checkout = (yield* store.getThread(threadId)).checkout;
+          const origin =
+            typeof pr === "number" && isLocalHost(checkout)
+              ? yield* originOwnerRepo(checkout.path).pipe(Effect.provideService(Proc, proc))
+              : undefined;
+          const named =
+            pr === undefined
+              ? undefined
+              : typeof pr === "string"
+                ? parsePrRef(pr)
+                : origin === undefined
+                  ? undefined
+                  : { repo: origin, number: pr };
+          if (pr !== undefined && named === undefined)
+            return yield* new AppToolError({
+              tool: "pr_review_monitor",
+              message: `"${pr}" isn't a pull request; write owner/repo#N or its URL.`,
+            });
+          const bound = yield* babysit.setReviewMonitor(threadId, enabled, named);
+          return { reviewMonitor: enabled, ...(bound === undefined ? {} : { bound }) };
+        }).pipe(Effect.mapError(failed("pr_review_monitor"))),
     });
 
     yield* registry.register([

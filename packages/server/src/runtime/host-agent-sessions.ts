@@ -312,6 +312,8 @@ const openOnHost = (
     let acked = received;
     let read = 0;
     let inTurn = attach !== undefined;
+    let wentAway = false;
+    const lateReconnect = host.lateReconnect?.(handle);
     const atRest: Array<{ readonly local: number; readonly host: number }> = [];
     yield* Effect.suspend(() => {
       const upTo = keep === undefined ? received : confirmed;
@@ -333,8 +335,10 @@ const openOnHost = (
           }
           return next.event;
         }),
-        Stream.catch((error) =>
-          Stream.make(
+        Stream.catch((error) => {
+          const moved = host.moved?.(handle);
+          wentAway = machine !== undefined && error._tag !== "NotFound" && moved === undefined;
+          return Stream.make(
             machine === undefined
               ? error._tag === "NotFound"
                 ? HOST_SESSION_GONE_ENDED
@@ -342,12 +346,12 @@ const openOnHost = (
               : error._tag === "NotFound"
                 ? host.replaced?.(handle) === true
                   ? machineReplacedEnded(machine)
-                  : host.moved?.(handle) !== undefined
+                  : moved !== undefined
                     ? machineMovedEnded(machine)
                     : machineRestartedEnded(machine)
-                : awayEnded(machine, host.moved?.(handle)),
-          ),
-        ),
+                : awayEnded(machine, moved),
+          );
+        }),
         Stream.ensuring(Deferred.succeed(over, undefined)),
       ),
     );
@@ -390,6 +394,13 @@ const openOnHost = (
 
     const session: AgentSession = {
       events,
+      ...(lateReconnect === undefined
+        ? {}
+        : {
+            lateReconnect: Effect.suspend(() =>
+              wentAway ? lateReconnect : Effect.succeed(undefined),
+            ),
+          }),
       ...(attach === undefined ? {} : { reattached: true }),
       ...(keep === undefined
         ? {}

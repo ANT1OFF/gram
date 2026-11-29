@@ -26,6 +26,22 @@ while it runs, takes only the workers placed on it, and is released when their w
 reaches this Gram through the hosted server, which the app dials, so nothing here listens for it.
 See [the design](design/desktop-worker-machines.md).
 
+## A hosted server's workspaces in the sidebar
+
+Signed in to a hosted server (Settings → Machines → Hosted servers), its workspaces are listed
+under Orchestrators beside this computer's, and as tiles on the compact sidebar. Each row is the
+workspace's name with the server's mark, its first letter, at its edge. Opening one opens it in
+the server's own window, as **Open** on the Settings page does. A row says "signed out" when the
+sign-in on this computer has ended, and shows the struck server glyph and "unreachable" when the
+server doesn't answer. It keeps the names the server gave last, and opening it goes to Settings
+to sign in again. Its menu also opens the server in Settings, or hides it from the sidebar.
+
+Each server's **Show in the sidebar** switch, on its card in Settings, is on unless the person
+turns it off. The choice is kept by the app's main process with the server's other settings.
+The rows show what the server's workspace list already says: their names, not whether anything
+runs or asks there. See [the design](design/hosted-orchestrators-in-sidebar.md) for what comes
+next.
+
 ## Start a thread on a machine
 
 Once a machine is confirmed, **Machine** shows first under Where it runs on New → Chat. It reads
@@ -605,6 +621,16 @@ the local app, as the other `/machines/*` routes are.
   session end. The conversation shows that turn's card with Resume worker
   (`thread.resumeAfterMachineLost`): the same conversation gets Gram's note of what was cut off,
   which brings the machine back and its folder as last kept.
+- A cut-off turn can also continue when its host dials in late on the same disk while Gram is
+  still running. Gram waits up to 30 minutes from the disconnect, closes the previous session
+  by its handle, then reopens the conversation with a note about the interruption. Turns waiting
+  for the person's decision or stopped by the person stay held. A different disk still follows
+  the ordinary lost-machine and work restore path.
+- When the Claude Code or Codex CLI gets SIGKILL while its host stays up, Gram can continue the
+  interrupted turn once in the same conversation. It names the signal, marks unfinished tool calls
+  as interrupted, and asks the agent to check what worked and change its approach before retrying.
+  A turn stopped by the person or waiting for their answer is held. A CLI kill after an automatic
+  continuation in the last hour is also held. The signal alone does not establish an OOM kill.
 - The loss is kept on the thread apart from its last error (`Thread.machineIncident`: when, which
   machine, `away` or `lost`, and the time of the last save before it), so a later failure doesn't
   hide it: a message that waits on the machine and then fails as "offline" keeps the card, and
@@ -1033,6 +1059,9 @@ folders is looked up on this machine, even where the same path happens to exist 
 - **Not yet:** an HTML preview (its page loads the files beside it from this machine) and opening a
   file in your editor or file manager, which start on this machine. Gram says so, naming the
   machine, rather than opening a file here.
+- **`shared_status` and `shared_wait`.** A thread there asks how its copy of the workspace's
+  shared folder stands, or waits for one file to arrive in it; see
+  [the shared folder](AGENTS_AND_FEATURES.md#workspace-shared-folder).
 - **`send_file`.** A file an agent there sends is read on its machine (a regular file of at most
   20 MB, never one that may hold credentials) and copied into the thread's attachments on this
   machine, which the card shows and deletes with the thread.

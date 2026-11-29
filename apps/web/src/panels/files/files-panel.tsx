@@ -17,6 +17,7 @@ import { isAbsoluteRef, mayBeInRoots } from "@/thread/file-refs";
 
 import { FilePreview } from "./file-preview";
 import { FileTabs } from "./file-tabs";
+import { useFileRoots } from "./file-roots";
 import { FileTree, filesQueryKey } from "./file-tree";
 import { FilesSearchResults } from "./files-search";
 import {
@@ -75,6 +76,7 @@ export function FilesPanel({
   const threadRoot = thread === undefined ? undefined : effectiveCheckout(thread).path;
   const root = rootOverride ?? threadRoot;
   const extraRoots = useThreadsStore((s) => s.byId[threadId]?.thread.extraCheckouts);
+  const treeRoots = useFileRoots(threadId, rootOverride === undefined ? root : undefined);
   const showHidden = useFilesStore((s) => s.showHidden);
   const filter = useFilesStore((s) => s.filter);
   const mode = useFilesStore((s) => s.mode);
@@ -110,9 +112,15 @@ export function FilesPanel({
     if (!request || request.threadId !== threadId || root === undefined) return;
     const relative = checkoutRelative(request.target, root);
     if (relative !== undefined) revealInFiles(threadId, root, `${root}/${relative}`);
-    else if (isAbsoluteRef(request.target)) showFileAt(threadId, [root], request.target);
+    else if (isAbsoluteRef(request.target)) {
+      showFileAt(
+        threadId,
+        [root, ...(extraRoots ?? []).map((extra) => extra.path)],
+        request.target,
+      );
+    }
     consumePanelTarget("files", request.id);
-  }, [request, threadId, root, consumePanelTarget]);
+  }, [request, threadId, root, extraRoots, consumePanelTarget]);
 
   if (root === undefined) return <PanelMessage loading>Loading the thread…</PanelMessage>;
   const previewRoot =
@@ -270,7 +278,7 @@ export function FilesPanel({
                 onExit={() => searchRef.current?.focus()}
               />
             ) : (
-              <FileTree threadId={threadId} root={root} />
+              <FileTree threadId={threadId} root={root} roots={treeRoots} />
             )}
           </div>
         )}

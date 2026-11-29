@@ -9,9 +9,18 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
+import type { MachineUsage, ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
+import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
-import { machineCap, packingOn, workersOnMachine } from "./worker-packing.ts";
+import {
+  countedOnMachine,
+  machineCap,
+  packingOn,
+  reservedSeats,
+  unaccountedSeats,
+  workersOnMachine,
+} from "./worker-packing.ts";
 import { requestWorkerResize } from "./worker-resize.ts";
 import { charterOf, placedThreads } from "./worker-placed.ts";
 import { type WorkerSandboxDeps, workerMachineSourceFor } from "./worker-sandbox.ts";
@@ -23,9 +32,68 @@ const statusReader = (runtimes: Pick<ThreadRuntimesShape, "status">) => (id: Thr
 
 const AT_REST: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error"]);
 
+/**
+ * What a machine is short of, as its provider says it (`MachineUsage.pressure`), with since when
+ * (the earlier of the two). Undefined: the provider said nothing of pressure.
+ */
+export const pressureOf = (
+  usage: MachineUsage | undefined,
+):
+  | { readonly pressure: "none" | "cpu" | "memory" | "both"; readonly pressureSince?: string }
+  | undefined => {
+  const said = usage?.pressure;
+  if (said === undefined) return undefined;
+  const { cpu, memory } = said;
+  if (cpu === undefined)
+    return memory === undefined
+      ? { pressure: "none" }
+      : { pressure: "memory", pressureSince: memory };
+  if (memory === undefined) return { pressure: "cpu", pressureSince: cpu };
+  return {
+    pressure: "both",
+    pressureSince: Date.parse(cpu) <= Date.parse(memory) ? cpu : memory,
+  };
+};
+
+/**
+ * Whether an orchestrator's `worker_machines` lists a machine its workers were on, or one of the
+ * person's with no worker (`candidate`). An offline workers' machine is listed only while a live
+ * worker of the orchestrator is on it (`atWork`: not finished, not archived), a spawn holds a seat
+ * there, or its provider says it is running or holds seats on it; a stopped, empty one, however
+ * recently it stopped, is not. One set aside here is not listed unless a live worker is on it. Any
+ * other machine (the orchestrator's own, or one a person joined) is listed as it always was.
+ */
+export const listedForOrchestrator = (
+  machine: {
+    readonly onDemand?: string | undefined;
+    readonly onlineSince?: number | undefined;
+    readonly offlineFor?: number | undefined;
+  },
+  seen: {
+    readonly candidate: boolean;
+    readonly atWork: boolean;
+    readonly setAside: boolean;
+    readonly held: boolean;
+    readonly row: Pick<ProvidedWorkerMachine, "running" | "workers"> | undefined;
+  },
+): boolean => {
+  if (!seen.candidate) return false;
+  if (seen.atWork) return true;
+  if (seen.setAside) return false;
+  if (machine.onDemand !== "worker") return !offlineTooLong(machine);
+  return (
+    machine.onlineSince !== undefined ||
+    seen.held ||
+    seen.row?.running === true ||
+    (seen.row?.workers.length ?? 0) > 0
+  );
+};
+
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
   readonly runtimes: Pick<ThreadRuntimesShape, "status">;
+  /** Whether a joined machine is set aside here (`PairedMachine.setAside`). Left out: none is. */
+  readonly setAside?: ((id: string) => boolean) | undefined;
 }
 
 /**
@@ -36,6 +104,7 @@ export interface WorkerMachineToolsDeps {
 export const makeWorkerMachineTools = ({
   sandbox,
   runtimes,
+  setAside = () => false,
 }: WorkerMachineToolsDeps): Effect.Effect<ReadonlyArray<ReturnType<typeof defineAppTool>>> =>
   Effect.sync(() => {
     const { store, joined } = sandbox;
@@ -63,17 +132,30 @@ export const makeWorkerMachineTools = ({
         const theirs = threads.filter((thread) => thread.spawnedBy?.threadId === orchestratorId);
         const own = hostOf(effectiveCheckout(orchestrator));
         const hostsOf = new Set(theirs.map((thread) => hostOf(effectiveCheckout(thread))));
+        const atWorkOn = new Set(
+          theirs
+            .filter((thread) => thread.parked !== true && !finished.has(thread.id))
+            .map((thread) => hostOf(effectiveCheckout(thread))),
+        );
         const shown = joined().filter((machine) =>
           asWorker
             ? machine.id === hostOf(effectiveCheckout(me))
-            : hostsOf.has(machine.id) ||
-              machine.id === own ||
-              (source?.theirs(machine) === true &&
-                !threads.some(
-                  (thread) =>
-                    thread.spawnedBy !== undefined &&
-                    hostOf(effectiveCheckout(thread)) === machine.id,
-                )),
+            : machine.id === own
+              ? !offlineTooLong(machine) || atWorkOn.has(machine.id)
+              : listedForOrchestrator(machine, {
+                  candidate:
+                    hostsOf.has(machine.id) ||
+                    (source?.theirs(machine) === true &&
+                      !threads.some(
+                        (thread) =>
+                          thread.spawnedBy !== undefined &&
+                          hostOf(effectiveCheckout(thread)) === machine.id,
+                      )),
+                  atWork: atWorkOn.has(machine.id),
+                  setAside: setAside(machine.id),
+                  held: reservedSeats(machine.name).length > 0,
+                  row: rows?.find((each) => each.name === machine.name),
+                }),
         );
         if (asWorker && shown.length === 0)
           return yield* fail(
@@ -91,7 +173,27 @@ export const makeWorkerMachineTools = ({
           const on = theirs.filter(
             (thread) => hostOf(effectiveCheckout(thread)) === machine.id && thread.parked !== true,
           );
-          const counted = workersOnMachine(threads, machine.id);
+          const resting = new Set(
+            on
+              .filter(
+                (thread) =>
+                  finished.has(thread.id) && AT_REST.has(statuses.get(thread.id) ?? "cold"),
+              )
+              .map((thread) => thread.id),
+          );
+          const counted = countedOnMachine(workersOnMachine(threads, machine.id), resting);
+          const held = reservedSeats(machine.name);
+          const seated = new Set(
+            threads.flatMap((thread) =>
+              hostOf(effectiveCheckout(thread)) === machine.id
+                ? (thread.spawnedBy?.placement?.seat ?? [])
+                : [],
+            ),
+          );
+          const taken =
+            counted.length +
+            held.filter((seat) => !seated.has(seat)).length +
+            unaccountedSeats(row, threads, machine.id, held);
           const hosted = machine.onDemand === "worker";
           const cap = hosted ? machineCap(charter, offer, { row }) : undefined;
           const packing = sandbox.claims?.get(machine.name)?.mode ?? packingOn(threads, machine.id);
@@ -105,14 +207,17 @@ export const makeWorkerMachineTools = ({
             ...(row?.architecture === undefined ? {} : { architecture: row.architecture }),
             ...(row?.isolation === undefined ? {} : { isolation: row.isolation }),
             ...(row?.environment === undefined ? {} : { environment: row.environment }),
-            ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - counted.length) }),
-            ...(row?.usage === undefined ? {} : { usage: row.usage }),
+            ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - taken) }),
+            ...(row === undefined
+              ? {}
+              : { usage: row.usage ?? ("not measured" as const), ...pressureOf(row.usage) }),
             inTurn: on.filter((thread) => !AT_REST.has(statuses.get(thread.id) ?? "cold")).length,
             workers: on.map((thread) => ({
               threadId: thread.id,
               title: thread.title,
               status: statuses.get(thread.id) ?? "cold",
               ...(finished.has(thread.id) ? { finished: true as const } : {}),
+              ...(resting.has(thread.id) ? { resting: true as const } : {}),
               ...(thread.id === caller ? { you: true as const } : {}),
             })),
           };
@@ -135,7 +240,7 @@ export const makeWorkerMachineTools = ({
         name: "worker_machines",
         class: "read",
         description:
-          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room`, `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `machine` names one.",
+          "Your workers' machines (a worker: its own), each with `packing`, size, `cap`, `room` (free slots; resting workers take none), `inTurn`, `workers`, `usage` and `pressure` as measured (put no more workers on one under `pressure`); for an orchestrator, its own machine and the `default` too. `machine` names one.",
       },
       audience: ["orchestrator", "worker"],
       input: Schema.Struct({ machine: Schema.optionalKey(Schema.NonEmptyString) }),

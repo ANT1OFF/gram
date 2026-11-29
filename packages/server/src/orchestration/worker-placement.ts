@@ -13,14 +13,18 @@ import type { MachineClaim, MachineClaims } from "../embedding/worker-machine-cl
 import type { ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
 import type { WorkerSandboxDeps } from "./worker-placed.ts";
 import {
+  countedOnMachine,
+  freedSeats,
   fullWords,
   machineCap,
+  noRoomSaid,
   packingOn,
   picksKey,
   picksMismatch,
   picksOn,
   releaseFence,
   type SeatHolds,
+  unaccountedSeats,
   workersOnMachine,
 } from "./worker-packing.ts";
 
@@ -66,7 +70,8 @@ const ELSEWHERE =
  * asked for, known by its seat: no other is placed there, even once it stands empty. A machine "of its own" is one nobody else is on, so an `own` or `exclusive` spawn
  * that comes to a machine carrying a worker is refused, whatever name led it there. A `shared`
  * spawn joins only a machine asked for as shared, with the same picks; a machine named outright
- * (`named`) is taken as it is unless a pick named with it differs. The cap is counted last.
+ * (`named`) is taken as it is unless a pick named with it differs. The cap is counted last, over
+ * all on it but the resting: a resting worker still makes a machine not one's own.
  */
 export const decidePlacement = (facts: {
   readonly caller: ThreadId;
@@ -82,6 +87,12 @@ export const decidePlacement = (facts: {
   readonly seat?: string | undefined;
   /** Whether the machine's provider keeps seats, written into a claim made now. */
   readonly keepsSeats?: boolean | undefined;
+  /** Of `on`, the resting: on the machine, and not counted against its cap (`countedOnMachine`). */
+  readonly resting?: ReadonlySet<ThreadId> | undefined;
+  /** Seats its provider holds there that are nobody's here (`unaccountedSeats`): counted too. */
+  readonly unaccounted?: number | undefined;
+  /** What is said of the orchestrator's other machines with room, where this one has none. */
+  readonly elsewhere?: string | undefined;
 }): PlacementDecision => {
   const { caller, machine: name, claim, as, picks, on, coming, cap } = facts;
   const notYours = refuse(
@@ -147,7 +158,9 @@ export const decidePlacement = (facts: {
       "picks",
       `${name} isn't what this worker asks for: it names ${differs}. Leave that out to take the machine as it is, or give the worker a machine of its own.`,
     );
-  if (others >= cap) return refuse("full", fullWords(name, cap, on, coming));
+  const counted = countedOnMachine(on, facts.resting);
+  const taken = counted.length + coming + (facts.unaccounted ?? 0);
+  if (taken >= cap) return refuse("full", fullWords(name, cap, counted, coming, facts.elsewhere));
   return { ok: true, fresh: false, claim };
 };
 
@@ -223,6 +236,10 @@ export interface PlacementAsk {
   /** Whether the machine is being brought up now: its claim then stands though it isn't joined. */
   readonly comingUp: boolean;
   readonly tool: string;
+  /** The workers there that are resting: on it, and not counted against its cap. */
+  readonly resting?: ReadonlySet<ThreadId> | undefined;
+  /** What is said of the caller's other machines with room, should this one have none. */
+  readonly elsewhere?: string | undefined;
 }
 
 /**
@@ -245,6 +262,7 @@ export const makeWorkerPlacement = (deps: {
     const now = deps.now ?? Date.now;
     const one = yield* Semaphore.make(1);
     const capsSaid = new Map<string, number>();
+    const roomRefused = new Map<string, number>();
     const openOn = (
       threads: ReadonlyArray<Thread>,
       machine: PlacedOnMachine | undefined,
@@ -367,31 +385,83 @@ export const makeWorkerPlacement = (deps: {
           return { claim: kept, cap, on, coming };
         }),
       ).pipe(Effect.tap(() => Effect.promise(() => releaseFence.settled(ask.name))));
+    const free = (ask: Omit<PlacementAsk, "seat">) =>
+      Effect.gen(function* () {
+        const threads = yield* deps.listThreads.pipe(Effect.orElseSucceed(() => []));
+        const on =
+          claims.get(ask.name) === undefined
+            ? yield* openOn(threads, ask.machine)
+            : (yield* admitted(ask.name, ask.machine, threads)).on;
+        const seated = new Set(on.map((thread) => thread.spawnedBy?.placement?.seat));
+        const held = seatHolds.on(ask.name);
+        const coming = held.filter((seat) => !seated.has(seat)).length;
+        const unaccounted = unaccountedSeats(ask.row, threads, ask.machine?.id, held);
+        const claim =
+          claims.get(ask.name) ??
+          (ask.machine === undefined
+            ? undefined
+            : claimFromWorkers(ask.name, ask.machine.id, threads, now()));
+        const cap = machineCap(ask.charter, ask.sharing, {
+          size: claim?.picks["size"] ?? ask.picks["size"],
+          row: ask.row,
+          said: capsSaid.get(ask.name),
+        });
+        const decided = decidePlacement({
+          ...ask,
+          machine: ask.name,
+          claim,
+          on,
+          coming,
+          cap,
+          now: now(),
+          unaccounted,
+        });
+        if (
+          !decided.ok ||
+          noRoomSaid(
+            ask.row,
+            roomRefused.get(ask.name),
+            now(),
+            on.length + coming + unaccounted > 0,
+          )
+        )
+          return 0;
+        return Math.max(0, cap - countedOnMachine(on, ask.resting).length - coming - unaccounted);
+      });
     return {
       place,
+      /**
+       * How many more workers `place` would find room for there now, with nothing held or
+       * written: none where it would refuse. Seats its provider holds that are nobody's here
+       * (`unaccountedSeats`, from `row`) take room too, so a machine they fill is passed over.
+       */
+      free: (ask: Omit<PlacementAsk, "seat">) => free(ask),
       /** Whether `place` would find room there now, with nothing held or written. */
-      room: (ask: Omit<PlacementAsk, "seat">) =>
+      room: (ask: Omit<PlacementAsk, "seat">) => Effect.map(free(ask), (left) => left > 0),
+      /**
+       * The seats to give up with the provider as a worker takes one on the machine: those of the
+       * workers placed there that hold no place against its cap now (`freedSeats`).
+       */
+      freed: (
+        name: string,
+        machine: PlacedOnMachine | undefined,
+        resting: ReadonlySet<ThreadId> | undefined,
+      ) =>
         Effect.gen(function* () {
+          if (machine === undefined) return [];
           const threads = yield* deps.listThreads.pipe(Effect.orElseSucceed(() => []));
-          const on =
-            claims.get(ask.name) === undefined
-              ? yield* openOn(threads, ask.machine)
-              : (yield* admitted(ask.name, ask.machine, threads)).on;
-          const seated = new Set(on.map((thread) => thread.spawnedBy?.placement?.seat));
-          const coming = seatHolds.on(ask.name).filter((seat) => !seated.has(seat)).length;
-          const claim =
-            claims.get(ask.name) ??
-            (ask.machine === undefined
-              ? undefined
-              : claimFromWorkers(ask.name, ask.machine.id, threads, now()));
-          const cap = machineCap(ask.charter, ask.sharing, {
-            size: claim?.picks["size"] ?? ask.picks["size"],
-            row: ask.row,
-            said: capsSaid.get(ask.name),
-          });
-          return decidePlacement({ ...ask, machine: ask.name, claim, on, coming, cap, now: now() })
-            .ok;
+          const on = yield* openOn(threads, machine);
+          return freedSeats(threads, machine.id, countedOnMachine(on, resting), seatHolds.on(name));
         }),
+      /**
+       * That a machine's provider refused a seat there for headroom just now: it is passed over
+       * as full for `NO_ROOM_FOR_MS` (`noRoomSaid`).
+       */
+      roomRefused: (name: string) => {
+        roomRefused.delete(name);
+        roomRefused.set(name, now());
+        if (roomRefused.size > 256) roomRefused.delete(roomRefused.keys().next().value!);
+      },
       /** The cap a machine's provider last said for it, as it answered a seat there. */
       capSaid: (name: string, cap: number) => {
         capsSaid.set(name, cap);

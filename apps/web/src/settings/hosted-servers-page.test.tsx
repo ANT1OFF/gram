@@ -166,6 +166,17 @@ describe("Settings → Machines → Hosted servers", () => {
     );
   });
 
+  it("shows a server in the sidebar until turned off there, and keeps the choice in the app", async () => {
+    const shown = { ...view("off").servers[0]!, sidebar: true };
+    const showInSidebar = vi.fn(async () => undefined);
+    withHosted(true, { ...bridgeWith({ servers: [shown] }), showInSidebar });
+    render(page());
+    const toggle = await screen.findByRole("switch", { name: "Show Example in the sidebar" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(showInSidebar).toHaveBeenCalledWith(ORIGIN, false));
+  });
+
   it("opens the app's own decision to lend, and says why a sign-in failed", async () => {
     const bridge = bridgeWith(view("off"));
     withHosted(true, bridge);

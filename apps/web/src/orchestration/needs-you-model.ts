@@ -81,7 +81,13 @@ const errorItem = (
     kind: "failure",
     key: id,
     ids: [id],
-    failure: { ...failure, kind: "error", tag: failureLabel(error.kind), error, at },
+    failure: {
+      ...failure,
+      kind: "error",
+      tag: failureLabel(error.kind, undefined, error.httpStatus),
+      error,
+      at,
+    },
   };
 };
 

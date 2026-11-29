@@ -44,11 +44,14 @@ import { GitRefresh } from "../../git/platform.ts";
 import { deleteMergedBranch } from "../../git/branch-cleanup.ts";
 import {
   addExtraPr,
+  armedElsewhereRefusal,
   applyPrEdit,
   bindMainPr,
+  carriedFromExtra,
   editMainPr,
   hidePr,
   isBadgeOf,
+  mainBindRefusal,
   promoteExtraPr,
   rebindBlocker,
   removeExtraPr,
@@ -462,19 +465,29 @@ export const gitHandlers = Effect.gen(function* () {
           return yield* new GitError({ message: `invalid pull request ${repo}#${number}` });
         }
         const boundPr: BoundPr = { repo, number, monitor: monitor ?? false };
-        const { thread, refused } = yield* applyPrEdit(runtimes.updateThread, threadId, (t) => {
+        const armedElsewhere = armedElsewhereRefusal(
+          (yield* store.listThreadsForClaims).threads,
+          threadId,
+          boundPr,
+        );
+        if (armedElsewhere !== undefined)
+          return yield* new InvalidState({ message: armedElsewhere, threadId });
+        const edited = yield* applyPrEdit(runtimes.updateThread, threadId, (t) => {
           const blocked = rebindBlocker(t, boundPr);
           return blocked === undefined
             ? {
                 thread: bindMainPr(t, {
-                  ...(t.boundPr !== undefined && samePr(t.boundPr, boundPr) ? t.boundPr : boundPr),
+                  ...(t.boundPr !== undefined && samePr(t.boundPr, boundPr)
+                    ? t.boundPr
+                    : { ...boundPr, ...carriedFromExtra(t, boundPr) }),
                   monitor: boundPr.monitor,
                 }),
               }
             : { refused: blocked };
         });
+        const refused = mainBindRefusal(edited, boundPr);
         if (refused !== undefined) return yield* new InvalidState({ message: refused, threadId });
-        yield* refreshes.request(effectiveCheckout(thread).path, true);
+        yield* refreshes.request(effectiveCheckout(edited.thread).path, true);
         return boundPr;
       }),
 
@@ -547,6 +560,13 @@ export const gitHandlers = Effect.gen(function* () {
 
     "pr.promote": ({ threadId, repo, number }) =>
       Effect.gen(function* () {
+        const armedElsewhere = armedElsewhereRefusal(
+          (yield* store.listThreadsForClaims).threads,
+          threadId,
+          { repo, number },
+        );
+        if (armedElsewhere !== undefined)
+          return yield* new InvalidState({ message: armedElsewhere, threadId });
         const { thread, refused } = yield* applyPrEdit(runtimes.updateThread, threadId, (t) =>
           promoteExtraPr(t, { repo, number }),
         );

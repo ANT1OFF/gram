@@ -1,4 +1,5 @@
 import {
+  armedFollowerOf,
   MAX_EXTRA_PRS,
   MAX_HIDDEN_PRS,
   narrowHiddenPrs,
@@ -79,6 +80,48 @@ export const removeExtraPr = (thread: Thread, ref: PrRef): Thread =>
     (thread.extraPrs ?? []).filter((extra) => !samePr(extra, ref)),
   );
 
+/** The binding of `ref` on `thread`, main or extra; `undefined` when it binds no such PR. */
+export const bindingOf = (thread: Thread, ref: PrRef): BoundPr | undefined =>
+  thread.boundPr !== undefined && samePr(thread.boundPr, ref)
+    ? thread.boundPr
+    : thread.extraPrs?.find((extra) => samePr(extra, ref));
+
+/** Whether `ref` is `thread`'s main PR. */
+export const isMainPr = (thread: Thread, ref: PrRef): boolean =>
+  thread.boundPr !== undefined && samePr(thread.boundPr, ref);
+
+/** Every PR `thread` binds, main first. */
+export const bindingsOf = (thread: Thread): ReadonlyArray<BoundPr> => [
+  ...(thread.boundPr === undefined ? [] : [thread.boundPr]),
+  ...(thread.extraPrs ?? []),
+];
+
+/**
+ * `thread` with the binding of `ref`, main or extra, changed by `change` in place: never moved,
+ * promoted or added. The same thread when it binds no such PR.
+ */
+export const editBinding = (
+  thread: Thread,
+  ref: PrRef,
+  change: (bound: BoundPr) => BoundPr,
+): Thread => {
+  if (isMainPr(thread, ref)) return { ...thread, boundPr: change(thread.boundPr!) };
+  const extras = thread.extraPrs;
+  if (extras === undefined || !extras.some((extra) => samePr(extra, ref))) return thread;
+  return {
+    ...thread,
+    extraPrs: extras.map((extra) => (samePr(extra, ref) ? change(extra) : extra)),
+  };
+};
+
+/** `editBinding`, refused when the thread binds no such PR. */
+export const editPr =
+  (ref: PrRef, change: (bound: BoundPr) => BoundPr) =>
+  (thread: Thread): PrEdit =>
+    bindingOf(thread, ref) === undefined
+      ? { refused: `${label(ref)} isn't bound to this thread` }
+      : { thread: editBinding(thread, ref, change) };
+
 const MARK_KEYS = [
   "head",
   "ci",
@@ -128,11 +171,11 @@ export const unmarked = (bound: BoundPr): BoundPr => {
   return rest;
 };
 
-const prunedPr = (pr: BoundPr, main: boolean): BoundPr => {
+const prunedPr = (pr: BoundPr): BoundPr => {
   const seen = pr.seen;
   if (seen === undefined) return pr;
   const { ci, ciRunning, head, ...review } = seen;
-  const reviewing = main && pr.reviewMonitor === true;
+  const reviewing = pr.reviewMonitor === true;
   const ciOn = pr.monitor && !reviewing && ci !== undefined;
   const reviewOn = reviewing && Object.keys(review).length > 0;
   if (!ciOn && !reviewOn) return unmarked(pr);
@@ -150,8 +193,8 @@ const prunedPr = (pr: BoundPr, main: boolean): BoundPr => {
  * when there is nothing to take out.
  */
 export const prunedMarks = (thread: Thread): Thread => {
-  const boundPr = thread.boundPr === undefined ? undefined : prunedPr(thread.boundPr, true);
-  const extras = thread.extraPrs?.map((pr) => prunedPr(pr, false));
+  const boundPr = thread.boundPr === undefined ? undefined : prunedPr(thread.boundPr);
+  const extras = thread.extraPrs?.map(prunedPr);
   if (boundPr === thread.boundPr && (extras ?? []).every((pr, i) => pr === thread.extraPrs?.[i]))
     return thread;
   return {
@@ -161,14 +204,23 @@ export const prunedMarks = (thread: Thread): Thread => {
   };
 };
 
-/**
- * `thread` with `boundPr` as its main PR. A PR has one row: if the thread followed it as an extra,
- * that entry goes, since the main binding now covers it. (`normalizeThreadPrs` in the store is the
- * backstop for writers that don't come through here.)
- */
+/** What the extra `ref` carries that its main binding keeps: its merge intent and dependencies. */
+export const carriedFromExtra = (
+  thread: Thread,
+  ref: PrRef,
+): Pick<BoundPr, "mergeWhenReady" | "mergeWaiting" | "dependsOn"> => {
+  const extra = thread.extraPrs?.find((each) => samePr(each, ref));
+  return {
+    ...(extra?.mergeWhenReady === undefined ? {} : { mergeWhenReady: extra.mergeWhenReady }),
+    ...(extra?.mergeWaiting === undefined ? {} : { mergeWaiting: extra.mergeWaiting }),
+    ...(extra?.dependsOn === undefined ? {} : { dependsOn: extra.dependsOn }),
+  };
+};
+
 /**
  * A new main binding for `ref` that keeps the watches the thread had on its last main PR: the CI
- * monitor, and the review monitor unless babysitting, which is tied to the PR it started on.
+ * monitor, and the review monitor unless babysitting, which is tied to the PR it started on. A PR
+ * the thread followed as an extra keeps its merge intent and dependencies (`carriedFromExtra`).
  */
 export const reboundPr = (thread: Thread, ref: PrRef): BoundPr => ({
   repo: ref.repo,
@@ -177,12 +229,54 @@ export const reboundPr = (thread: Thread, ref: PrRef): BoundPr => ({
   ...(thread.boundPr?.reviewMonitor === true && thread.babysit === undefined
     ? { reviewMonitor: true }
     : {}),
+  ...carriedFromExtra(thread, ref),
 });
 
-export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => ({
-  ...removeExtraPr(thread, boundPr),
-  boundPr,
-});
+/**
+ * `thread` with `boundPr` as its main PR. A PR has one row: if the thread followed it as an extra,
+ * that entry goes and its binding comes over whole, as `thread` has it now: its merge intent, what
+ * it waits on and its dependencies are that entry's alone, whatever `boundPr` carries, so a binding
+ * read before the write never puts back an intent since changed; `boundPr` sets only the rest.
+ * (`normalizeThreadPrs` in the store is the backstop for writers that don't come through here.)
+ */
+export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => {
+  const extra = thread.extraPrs?.find((each) => samePr(each, boundPr));
+  const { mergeWhenReady: _, mergeWaiting: __, dependsOn: ___, ...set } = boundPr;
+  return {
+    ...removeExtraPr(thread, boundPr),
+    boundPr: extra === undefined ? boundPr : { ...extra, ...set },
+  };
+};
+
+/**
+ * The binding a writer makes main from `thread` as the write reads it: its main PR, else its
+ * binding of `ref`, else a new one; never one read before the write.
+ */
+export const mainOrFollowed = (thread: Thread, ref: PrRef): BoundPr =>
+  thread.boundPr ??
+  bindingOf(thread, ref) ?? { repo: ref.repo, number: ref.number, monitor: false };
+
+/** The refusal for a main binding the store's write kept from sticking. */
+export const notBoundRefusal = (pr: PrRef) =>
+  `${label(pr)} couldn't become this thread's pull request: another thread is merging it or follows it with a merge set. Follow it with add: true.`;
+
+/** Why a write meant to make `pr` the main PR didn't: its own refusal, or the store's. */
+export const mainBindRefusal = (
+  result: { readonly thread: Thread; readonly refused: string | undefined },
+  pr: PrRef,
+): string | undefined =>
+  result.refused ?? (isMainPr(result.thread, pr) ? undefined : notBoundRefusal(pr));
+
+/**
+ * `bindMainPr` for a writer that makes `boundPr` the main PR, refused while another thread follows
+ * it with a merge armed (`armedElsewhereRefusal`); `threads` is every thread, as read for claims.
+ */
+export const bindAsMain =
+  (threads: ReadonlyArray<Thread>, boundPr: BoundPr) =>
+  (thread: Thread): PrEdit => {
+    const refused = armedElsewhereRefusal(threads, thread.id, boundPr);
+    return refused === undefined ? { thread: bindMainPr(thread, boundPr) } : { refused };
+  };
 
 export const setExtraPrMonitor = (thread: Thread, ref: PrRef, monitor: boolean): PrEdit => {
   const extras = thread.extraPrs ?? [];
@@ -198,8 +292,8 @@ export const setExtraPrMonitor = (thread: Thread, ref: PrRef, monitor: boolean):
 };
 
 /**
- * Swaps an extra PR with `boundPr`. The old primary keeps its CI watch as an extra but not its review
- * monitor, which only `boundPr` has.
+ * Swaps an extra PR with `boundPr`. The old primary stays followed as an extra with its monitors,
+ * merge intent and dependencies; its mark and what its merge waited on go.
  */
 export const promoteExtraPr = (thread: Thread, ref: PrRef): PrEdit => {
   const extras = thread.extraPrs ?? [];
@@ -210,14 +304,18 @@ export const promoteExtraPr = (thread: Thread, ref: PrRef): PrEdit => {
   if (thread.babysit !== undefined) {
     return { refused: "Babysit mode is tied to the current pull request; turn it off first." };
   }
+  const main = thread.boundPr;
   const demoted: ReadonlyArray<BoundPr> =
-    thread.boundPr === undefined
+    main === undefined
       ? []
       : [
           {
-            repo: thread.boundPr.repo,
-            number: thread.boundPr.number,
-            monitor: thread.boundPr.monitor,
+            repo: main.repo,
+            number: main.number,
+            monitor: main.monitor,
+            ...(main.reviewMonitor === true ? { reviewMonitor: true } : {}),
+            ...(main.mergeWhenReady === undefined ? {} : { mergeWhenReady: main.mergeWhenReady }),
+            ...(main.dependsOn === undefined ? {} : { dependsOn: main.dependsOn }),
           },
         ];
   const rest = extras.filter((extra) => !samePr(extra, ref));
@@ -274,3 +372,19 @@ export const editMainPr =
     thread.boundPr === undefined
       ? { refused: "no pull request is bound to this thread" }
       : { thread: { ...thread, boundPr: change(thread.boundPr) } };
+
+/**
+ * Why `threadId` can't bind `pr` as its main PR: another thread, not archived, follows it beside its
+ * own main PR with a merge set, which a main binding here would claim from it before any launch
+ * reservation exists. Another thread's armed main PR is the reservation's to guard, as before.
+ */
+export const armedElsewhereRefusal = (
+  threads: ReadonlyArray<Thread>,
+  threadId: string,
+  pr: PrRef,
+): string | undefined => {
+  const armed = armedFollowerOf(threads, threadId, pr);
+  return armed === undefined
+    ? undefined
+    : `${pr.repo}#${pr.number} is set to merge from “${armed.title}” [thread ${armed.id}], so this thread can't bind it as its own; follow it with add: true.`;
+};

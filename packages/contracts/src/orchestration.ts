@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { AgentFailureKind } from "./agent-failure.ts";
+import { AgentFailureKind, isSpendCap, ThreadErrorAction } from "./agent-failure.ts";
 import { AgentKind } from "./agent-kind.ts";
 import { HANDOFF_FACTS_MAX_CHARS, HandoffNote, SwitchNoteMode } from "./handoff-note.ts";
 export * from "./handoff-note.ts";
@@ -30,11 +30,13 @@ import {
   reportBlock,
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
 } from "./digest-report-text.ts";
 export {
   WORKER_REPORT_INTERFACE_MAX,
   WORKER_REPORT_LEARNED_MAX,
+  WORKER_REPORT_SHARED_MAX,
   WORKER_REPORT_SUMMARY_MAX,
   DIGEST_DECISION_SUMMARY_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
@@ -177,6 +179,11 @@ export const WorkerReport = Schema.Struct({
    * marks drivers required, which of those that cover the change passed on the reported head.
    */
   verify: Schema.optionalKey(WorkerReportVerify),
+  /**
+   * Gram's own record, not the worker's: for a worker on another machine, which files it wrote to
+   * the shared folder there had still not reached the control plane when it reported.
+   */
+  shared: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(WORKER_REPORT_SHARED_MAX))),
   /** Epoch ms. */
   at: Schema.Number,
 });
@@ -480,6 +487,8 @@ export const WorkerError = Schema.Struct({
   text: Schema.String,
   /** The joined machine it ran on was lost (`ThreadError.machineLost`): Resume, not Retry. */
   lostMachine: Schema.optionalKey(Schema.Literal(true)),
+  /** Where the deployment says it is put right (`ThreadError.action`), such as raising a cap. */
+  action: Schema.optionalKey(ThreadErrorAction),
 });
 export type WorkerError = typeof WorkerError.Type;
 
@@ -498,6 +507,12 @@ export class WorkerLimitWait extends Schema.Opaque<WorkerLimitWait>()(
     kind: Schema.Literals(["limit", "backoff"]),
     /** Epoch ms it resumes on its own. */
     resumeAt: Schema.Number,
+    /** Epoch ms it first stopped on this limit. */
+    since: Schema.optionalKey(Schema.Number),
+    /** Epoch ms fresh data showed the limit no longer applies: it resumes early, at `resumeAt`. */
+    cleared: Schema.optionalKey(Schema.Number),
+    /** Epoch ms a resume before the reset was last tried and refused again. */
+    refused: Schema.optionalKey(Schema.Number),
   }),
 ) {}
 
@@ -1043,11 +1058,23 @@ const pendingText = (request: WorkerPendingRequest): string => {
   return `waiting ${request.ageMin}m on ${inline(request.kind)}${id}${asks}`;
 };
 
+const utcText = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;
+
 const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): string =>
-  `${wait.kind === "limit" ? "usage limit" : "rate limited"}, resumes on its own ${new Date(wait.resumeAt).toISOString().slice(0, 16)}Z`;
+  [
+    `${wait.kind === "limit" ? "usage limit" : "rate limited"}${wait.since === undefined ? "" : ` since ${utcText(wait.since)}`}`,
+    wait.cleared === undefined
+      ? `resumes on its own ${utcText(wait.resumeAt)}`
+      : `no longer applies, resumes ${utcText(wait.resumeAt)}`,
+    ...(wait.refused === undefined
+      ? []
+      : [`a resume at ${utcText(wait.refused)} was refused again`]),
+  ].join(", ");
 
 const errorText = (error: WorkerError): string =>
-  `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
+  isSpendCap(error)
+    ? `paused at spend cap: "${inline(error.text, REASON_MAX)}"${error.action === undefined ? "" : ` · ${inline(error.action.label)}: ${error.action.url}`}`
+    : `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
 
 /** A pending wake as the ledger line shows it: when, in UTC to the minute, and the thread's note. */
 export const wakeText = (wake: PendingWake): string => {

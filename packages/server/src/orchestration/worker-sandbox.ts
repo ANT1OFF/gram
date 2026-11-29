@@ -11,6 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Fiber from "effect/Fiber";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import {
   isWorkerMachineName,
@@ -25,29 +26,43 @@ import {
 import { type MachineSharing, newSeat, requestSeat } from "../embedding/worker-seats.ts";
 import { memoryMachineClaims } from "../embedding/worker-machine-claims.ts";
 import { busyThreads } from "../embedding/hosted-machine-set-aside.ts";
-import { charterOf, workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
+import {
+  charterOf,
+  placedThreads,
+  workerMachineSourceFor,
+  type WorkerSandboxDeps,
+} from "./worker-placed.ts";
 export { workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
 import { refusal } from "./rules.ts";
-import { makeSeatHolds, picksKey, releaseFence, seatRefusedWords } from "./worker-packing.ts";
+import {
+  makeSeatHolds,
+  picksKey,
+  releaseFence,
+  roomWords,
+  seatRefusedWords,
+} from "./worker-packing.ts";
 import { makeWorkerPlacement } from "./worker-placement.ts";
 import { makeWorkerAdmission } from "./worker-admission.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
+import {
+  type Flight,
+  flightKey,
+  workersNamedOn,
+  reclaimedWords,
+  type SandboxPrepared,
+  madeAlready,
+  movedAndFailedWords,
+  PICKS_ARE_FOR_OWN,
+  picksNamed,
+  placesNamed,
+  sandboxMisasked,
+  type SeatedPlan,
+  threadOfRequest,
+} from "./worker-sandbox-plan.ts";
+export type { SandboxPrepared } from "./worker-sandbox-plan.ts";
 
 const NONE_WORKING = Effect.succeed<ReadonlyArray<ThreadId>>([]);
-
-const reclaimedWords = (name: string) =>
-  `The server says it no longer holds the machine ${name}: most likely it was reclaimed once its work was over, so the worker wasn't placed on it. Spawn again with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`;
-
-interface Flight {
-  readonly name: string;
-  readonly identity: string;
-  readonly fiber: Fiber.Fiber<{ readonly startedHere: boolean }, AppToolError>;
-  holders: number;
-  closing?: Deferred.Deferred<void> | undefined;
-}
-
-const flightKey = (identity: string, name: string) => JSON.stringify([identity, name]);
 
 /**
  * The sandbox planner, in the scope it is made in: each machine's bring-up runs there, so it
@@ -150,7 +165,23 @@ export const makeWorkerSandbox = ({
       seatHolds,
       busy,
     });
+    const restingFor = (caller: ThreadId) =>
+      placedThreads({ store, orchestration }, caller, "spawn_worker").pipe(
+        Effect.flatMap(({ threads, finished }) => {
+          const done = threads.filter(
+            (thread) => thread.parked !== true && finished.has(thread.id),
+          );
+          if (done.length === 0) return Effect.succeed(new Set<ThreadId>());
+          return Effect.map(
+            busy === undefined ? Effect.succeed(new Set<ThreadId>()) : busy(done),
+            (going) =>
+              new Set(done.filter((thread) => !going.has(thread.id)).map((thread) => thread.id)),
+          );
+        }),
+        Effect.orElseSucceed(() => new Set<ThreadId>()),
+      );
     const coming = new Map<string, string>();
+    const replacing = yield* Semaphore.make(1);
     const attached = new Set<string>();
     const tookSeat = (seat: string) => {
       attached.add(seat);
@@ -177,11 +208,7 @@ export const makeWorkerSandbox = ({
            * Starts it where it isn't there, waits for it to come, and takes the worker's seat on
            * it: run once the spawn goes ahead, in the scope the spawn runs in.
            */
-          readonly prepare: Effect.Effect<
-            { readonly abandon?: Effect.Effect<void> | undefined },
-            AppToolError,
-            Scope.Scope
-          >;
+          readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
           /** Whether it is still to come as `prepare` runs: one already there is admitted first. */
           readonly arrives: boolean;
           readonly placement: WorkerPlacement;
@@ -201,30 +228,15 @@ export const makeWorkerSandbox = ({
         if (input.machine !== undefined && workers === undefined) return undefined;
         const asked: WorkerSandbox | undefined =
           workers === undefined ? given : { ...given, shareWith: workers.name };
-        const named =
-          (asked?.own === true ? 1 : 0) +
-          (asked?.shared === true ? 1 : 0) +
-          (asked?.shareWith === undefined ? 0 : 1);
-        if (named > 1 || (asked?.own === false && named > 0))
-          return yield* fail(
-            'sandbox names one place: "own": true for a machine of its own, "shared": true for one of your shared machines, "shareWith" for a machine you name, or "own": false for yours.',
-          );
-        if (asked?.exclusive === true && asked.own !== true)
-          return yield* fail('exclusive is for a machine of its own: give "own": true with it.');
+        const named = placesNamed(asked);
+        const misasked = sandboxMisasked(asked, named);
+        if (misasked !== undefined) return yield* fail(misasked);
         const defaulted = named === 0 && asked?.own !== false;
         const byDefault = defaulted
           ? workerPackingOf(yield* charterOf(store, caller, tool))
           : "orchestrator";
         if (named === 0 && byDefault === "orchestrator") {
-          if (
-            asked?.size !== undefined ||
-            asked?.architecture !== undefined ||
-            asked?.isolation !== undefined ||
-            asked?.environment !== undefined
-          )
-            return yield* fail(
-              'size, architecture, isolation and environment are for a machine of its own: add "own": true.',
-            );
+          if (picksNamed(asked)) return yield* fail(PICKS_ARE_FOR_OWN);
           return undefined;
         }
         const sandbox: WorkerSandbox =
@@ -277,35 +289,41 @@ export const makeWorkerSandbox = ({
         const identity = source.identity ?? "";
         const mine = (name: string) => joined().find((each) => each.name === name && theirs(each));
         const charter = charterOf(store, caller, tool);
-        const retried = (name: string) =>
-          input.clientRequestId === undefined || sandbox.own !== true || mine(name) === undefined
-            ? Effect.succeed(undefined)
-            : store.listThreads.pipe(
-                Effect.map((threads) =>
-                  threads.find(
-                    (thread) =>
-                      thread.spawnedBy?.threadId === caller &&
-                      thread.spawnedBy.placement?.machine === name &&
-                      thread.spawnedBy.placement.packing !== "named" &&
-                      hostOf(effectiveCheckout(thread)) === mine(name)?.id,
-                  ),
-                ),
-                Effect.orElseSucceed(() => undefined),
-              );
         const ownName = workerMachineName(
           caller,
           input.clientRequestId ?? `${input.project}\n${input.feature}\n${input.title}`,
         );
-        const again = yield* retried(ownName);
+        const again =
+          input.clientRequestId === undefined
+            ? undefined
+            : yield* store.listThreads.pipe(
+                Effect.map((threads) =>
+                  threadOfRequest(threads, {
+                    caller,
+                    seat: requestSeat(caller, input.clientRequestId!),
+                    own: sandbox.own === true ? mine(ownName) : undefined,
+                    shared: sandbox.shared === true,
+                    theirs: (id) => joined().some((each) => each.id === id && theirs(each)),
+                  }),
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
         const seat =
           again?.spawnedBy?.placement?.seat ??
           (input.clientRequestId === undefined
             ? newSeat()
             : requestSeat(caller, input.clientRequestId));
         const attempt = newSeat();
-        const askFor = (name: string, as: WorkerPacking) =>
-          Effect.map(charter, (rules) => ({
+        const askFor = (
+          name: string,
+          as: WorkerPacking,
+          elsewhere?: string,
+          restingNow: Effect.Effect<ReadonlySet<ThreadId>> = restingFor(caller),
+        ) =>
+          Effect.map(Effect.all([charter, restingNow]), ([rules, resting]) => ({
             caller,
+            resting,
+            ...(elsewhere === undefined ? {} : { elsewhere }),
             name,
             machine: mine(name),
             as,
@@ -319,6 +337,22 @@ export const makeWorkerSandbox = ({
             holder: attempt,
             tool,
           }));
+        const roomElsewhere = (name: string) =>
+          Effect.gen(function* () {
+            const placed = yield* store.listThreads.pipe(Effect.orElseSucceed(() => []));
+            const resting = Effect.succeed(yield* restingFor(caller));
+            const rooms: Array<{ name: string; free: number }> = [];
+            for (const each of joined()) {
+              if (each.name === name || !theirs(each)) continue;
+              const claim = placement.claimOf(each.name, each, placed);
+              if (claim?.orchestrator !== caller || claim.mode === "exclusive") continue;
+              const free = yield* placement.free(
+                yield* askFor(each.name, "named", undefined, resting),
+              );
+              if (free > 0) rooms.push({ name: each.name, free });
+            }
+            return roomWords(rooms.toSorted((a, b) => b.free - a.free));
+          });
         const shared = (machine: { readonly name: string }) =>
           !source.givesBack
             ? { name: machine.name, givesBack: false }
@@ -375,20 +409,12 @@ export const makeWorkerSandbox = ({
               }
               if (started.kind === "over-total") {
                 const threads = yield* store.listThreads;
-                const workersOn = (machineName: string) => {
-                  const machine = joined().find((each) => each.name === machineName);
-                  return machine === undefined
-                    ? []
-                    : threads
-                        .filter(
-                          (thread) =>
-                            thread.spawnedBy?.threadId === caller &&
-                            !thread.parked &&
-                            hostOf(effectiveCheckout(thread)) === machine.id,
-                        )
-                        .map((thread) => `${thread.title} [thread ${thread.id}]`);
-                };
-                return yield* fail(refusal("over_total", overTotalWords(started, workersOn)));
+                return yield* fail(
+                  refusal(
+                    "over_total",
+                    overTotalWords(started, workersNamedOn(threads, joined(), caller)),
+                  ),
+                );
               }
               const arrived = yield* source
                 .arrive(name)
@@ -463,20 +489,14 @@ export const makeWorkerSandbox = ({
             return { name, givesBack: true, prepare };
           });
         const seated = (
-          plan: {
-            readonly name: string;
-            readonly givesBack: boolean;
-            readonly prepare?: Effect.Effect<
-              { readonly abandon?: Effect.Effect<void> | undefined },
-              AppToolError,
-              Scope.Scope
-            >;
-          },
+          plan: Pick<SeatedPlan, "name" | "givesBack"> & Partial<Pick<SeatedPlan, "prepare">>,
           packing: WorkerPacking,
-        ) =>
+          elsewhere?: string,
+          onNewMachineWithoutRoom?: (refused: string) => Effect.Effect<SeatedPlan, AppToolError>,
+        ): Effect.Effect<SeatedPlan, AppToolError> =>
           Effect.gen(function* () {
             const name = plan.name;
-            const admitted = yield* placement.place(yield* askFor(name, packing));
+            const admitted = yield* placement.place(yield* askFor(name, packing, elsewhere));
             const environment = picks.environment ?? admitted.claim.picks["environment"];
             let taken = false;
             const letGo = Effect.suspend(() => {
@@ -486,7 +506,7 @@ export const makeWorkerSandbox = ({
               attached.delete(seat);
               return Effect.asVoid(source.seats({ name, detach: [seat] }));
             });
-            const take = { name, orchestrator: caller, attach: { worker: seat, environment } };
+            const attach = { worker: seat, environment };
             const prepare = Effect.gen(function* () {
               yield* Effect.addFinalizer(() =>
                 Effect.gen(function* () {
@@ -505,10 +525,16 @@ export const makeWorkerSandbox = ({
                   seatHolds.release(name, seat, attempt);
                   return Effect.andThen(prepared.abandon ?? Effect.void, fail(message));
                 });
-              yield* placement
-                .place(yield* askFor(name, packing))
-                .pipe(Effect.catch((error) => refused(error.message)));
+              const ask = yield* askFor(name, packing, elsewhere);
+              yield* placement.place(ask).pipe(Effect.catch((error) => refused(error.message)));
               if (offer !== undefined) {
+                const detach = yield* placement.freed(name, mine(name), ask.resting);
+                const take = {
+                  name,
+                  orchestrator: caller,
+                  attach,
+                  ...(detach.length === 0 ? {} : { detach }),
+                };
                 let answered = yield* source.seats(take);
                 if (answered.kind === "unknown") {
                   yield* Effect.sleep("1 second");
@@ -520,10 +546,30 @@ export const makeWorkerSandbox = ({
                   answered.cap !== undefined
                 )
                   placement.capSaid(name, answered.cap);
+                if (answered.kind === "refused" && answered.reason !== undefined) {
+                  placement.roomRefused(name);
+                  if (onNewMachineWithoutRoom !== undefined) {
+                    seatHolds.release(name, seat, attempt);
+                    yield* prepared.abandon ?? Effect.void;
+                    const moved = (error: AppToolError) =>
+                      fail(movedAndFailedWords(name, answered.message, error.message));
+                    const next = yield* onNewMachineWithoutRoom(name).pipe(Effect.mapError(moved));
+                    const there = yield* next.prepare.pipe(Effect.mapError(moved));
+                    return {
+                      ...there,
+                      instead: { refused: name, name: next.name, placement: next.placement },
+                    };
+                  }
+                }
                 if (answered.kind === "refused" || answered.kind === "unknown")
                   return yield* refused(
                     answered.kind === "refused"
-                      ? seatRefusedWords(name, answered.code, answered.message)
+                      ? seatRefusedWords(
+                          name,
+                          answered.code,
+                          answered.message,
+                          answered.code === "machine_full" ? yield* roomElsewhere(name) : "",
+                        )
                       : `Whether ${name} has room for this worker couldn't be confirmed (${answered.message}), so it wasn't placed there. Spawn again in a moment.`,
                   );
                 taken = answered.kind === "seats";
@@ -561,7 +607,13 @@ export const makeWorkerSandbox = ({
                 `${worker.title} runs on your machine, not one of its own: leave out sandbox to put this worker there too.`,
               );
           }
-          return yield* seated(shared(machine), "named");
+          const chosen = machine;
+          const full = (yield* placement.free(yield* askFor(chosen.name, "named"))) === 0;
+          return yield* seated(
+            shared(chosen),
+            "named",
+            full ? yield* roomElsewhere(chosen.name) : undefined,
+          );
         }
         if (sandbox.shared === true) {
           const key = picksKey(picks);
@@ -578,22 +630,53 @@ export const makeWorkerSandbox = ({
                 Number(b.onlineSince !== undefined) - Number(a.onlineSince !== undefined) ||
                 a.name.localeCompare(b.name),
             );
-          for (const each of pool)
-            if (yield* roomOn(each.name)) return yield* seated(shared(each), "shared");
+          const already =
+            again && joined().find((each) => each.id === hostOf(effectiveCheckout(again)));
+          const kept = again?.spawnedBy?.placement;
+          if (already && kept) return madeAlready(already.name, source.givesBack, kept);
           const comingKey = JSON.stringify([caller, identity, key]);
+          const stillComing = (begun: string) =>
+            mine(begun) !== undefined ||
+            seatHolds.on(begun).length > 0 ||
+            machineFlights.has(flightKey(identity, begun));
+          const onNewSharedMachine = (refused: string) =>
+            Semaphore.withPermits(
+              replacing,
+              1,
+            )(
+              Effect.gen(function* () {
+                const begun = coming.get(comingKey);
+                const name =
+                  begun !== undefined &&
+                  begun !== refused &&
+                  stillComing(begun) &&
+                  (yield* roomOn(begun))
+                    ? begun
+                    : workerMachineName(
+                        caller,
+                        `shared\n${key}\n${input.clientRequestId ?? seat}\nafter ${refused}`,
+                      );
+                coming.set(comingKey, name);
+                return yield* seated(yield* bringUpPlan(name, "shared"), "shared");
+              }),
+            );
+          for (const each of pool)
+            if (yield* roomOn(each.name))
+              return yield* seated(shared(each), "shared", undefined, onNewSharedMachine);
           const begun = coming.get(comingKey);
-          const still =
-            begun !== undefined &&
-            (mine(begun) !== undefined ||
-              seatHolds.on(begun).length > 0 ||
-              machineFlights.has(flightKey(identity, begun)));
+          const still = begun !== undefined && stillComing(begun);
           if (begun !== undefined && !still) coming.delete(comingKey);
           const name =
             begun !== undefined && still && (yield* roomOn(begun))
               ? begun
               : workerMachineName(caller, `shared\n${key}\n${input.clientRequestId ?? seat}`);
           coming.set(comingKey, name);
-          return yield* seated(yield* bringUpPlan(name, "shared"), "shared");
+          return yield* seated(
+            yield* bringUpPlan(name, "shared"),
+            "shared",
+            undefined,
+            name === begun ? onNewSharedMachine : undefined,
+          );
         }
         const mode = sandbox.exclusive === true ? "exclusive" : "own";
         return yield* seated(yield* bringUpPlan(ownName, mode), mode);
@@ -622,6 +705,7 @@ export const makeWorkerSandbox = ({
       seatHolds,
       tookSeat,
       hasSeat: (seat) => attached.has(seat),
+      resting: restingFor,
     });
     return Object.assign(workerSandbox, { fence, byName, admission });
   });

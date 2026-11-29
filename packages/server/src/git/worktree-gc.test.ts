@@ -480,6 +480,18 @@ describe("sweepDue", () => {
           status: "idle",
         }),
       ],
+      [
+        "a worker whose followed PR merged while its main PR is open",
+        facts({
+          thread: thread({
+            parked: false,
+            extraPrs: [{ repo: "o/lib", number: 9, monitor: false }],
+          }),
+          badge: badge("OPEN"),
+          extraBadges: [{ ...badge("MERGED"), number: 9, url: "https://github.com/o/lib/pull/9" }],
+          status: "idle",
+        }),
+      ],
     ];
     for (const [what, input] of never) expect(sweepDue(input, SWEEP, NOW), what).toBeUndefined();
     const live: ReadonlyArray<ThreadStatus> = [

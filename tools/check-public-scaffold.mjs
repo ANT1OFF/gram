@@ -4,7 +4,12 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { embeddedCredential, forbiddenReference, formerName } from "./scaffold-boundaries.mjs";
+import {
+  embeddedCredential,
+  forbiddenReference,
+  formerName,
+  privateName,
+} from "./scaffold-boundaries.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
@@ -114,6 +119,13 @@ for (const path of tracked) {
   assert(
     !match,
     `Former project name in ${path}:${match && text.slice(0, match.index).split("\n").length}`,
+  );
+  const named = privateName.indexIn(text);
+  assert(
+    named === -1,
+    `Private product or host name in ${path}:${text.slice(0, named).split("\n").length}. ` +
+      "This repository is public: say what the code does without naming it (the hashed list " +
+      "is in tools/scaffold-boundaries.mjs).",
   );
 }
 

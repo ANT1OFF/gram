@@ -61,6 +61,7 @@ import type { Actor, FrontedIdentityConfig } from "../http/fronted-identity.ts";
 import { ThreadStore, type ActorEventEntry } from "../persistence/thread-store.ts";
 import { embeddingEnabled } from "../settings/embedding.ts";
 import * as Predicate from "effect/Predicate";
+import { ActingInWindow, WINDOW_REFUSAL, windowRefuses } from "./window-reach.ts";
 
 /**
  * Whether people sign in through a fronting proxy (`http/fronted-identity.ts`): configured by the
@@ -781,6 +782,7 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             payload,
             call.pipe(
               Effect.provideService(ActingPerson, actor.id),
+              Effect.provideService(ActingInWindow, actor.window === true),
               Effect.provideService(RoutedFor, { person: actor.id }),
               Effect.provideService(ReadingAs, reader),
             ),
@@ -796,6 +798,8 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
           if (actor.role !== "member") return yield* Effect.die(new Error(VIEWER_REFUSAL));
           if (!memberMay(action, payload, headless))
             return yield* Effect.die(new Error(DEPLOYMENT_REFUSAL));
+          if (actor.window === true && windowRefuses(action, payload))
+            return yield* Effect.die(new Error(WINDOW_REFUSAL));
           if (action === "thread.respond" || action === "thread.respondMany")
             return yield* Effect.die(new Error(ANSWER_OVER_HTTP));
           if (yield* onAnothersMachine(actor.id, payload))

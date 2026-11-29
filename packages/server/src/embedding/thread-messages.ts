@@ -111,6 +111,11 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
         const conversation = Schema.is(ConversationRef)(given) ? given : undefined;
         if (conversation !== undefined && conversations === undefined)
           return refusal(409, "this server keeps no conversations");
+        const claiming = body?.["claimConversation"];
+        if (claiming !== undefined && typeof claiming !== "boolean")
+          return refusal(400, "`claimConversation` is `true` or `false`");
+        if (claiming === true && conversation === undefined)
+          return refusal(400, "`claimConversation` needs a `conversation`");
         const files = attachmentsOf(body?.["attachments"]);
         if (typeof files === "string") return refusal(400, files);
         const id = ThreadId.make(threadId);
@@ -118,8 +123,12 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           return refusal(404, "there is no such thread");
         const planned = planMessageAttachments(attachmentsDir(config.dataDir), id, key, files);
 
+        const writer = body?.["person"];
         const input: UserInput = {
           text,
+          ...(Predicate.isObject(writer) && typeof writer["name"] === "string"
+            ? { writtenBy: writer["name"].trim() }
+            : {}),
           ...(planned.attachments.length === 0 ? {} : { attachments: planned.attachments }),
           ...(conversation === undefined
             ? {}
@@ -149,7 +158,12 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
             planned.write,
             input.conversation === undefined || conversations === undefined
               ? deliver
-              : Effect.andThen(conversations.arrive(id, input.conversation), deliver),
+              : Effect.andThen(
+                  claiming === true
+                    ? conversations.claim(id, input.conversation)
+                    : conversations.arrive(id, input.conversation),
+                  deliver,
+                ),
           ),
         );
         const outcome = yield* asPerson(

@@ -118,8 +118,10 @@ DELETE <GRAM_SCHEDULER_URL>/timers/<key>
 ```
 
 `PUT` replaces whatever the key held, and `DELETE` of a key the scheduler doesn't hold may answer
-`404`. Keys are `wake:<id>`, `workspace-wake:<id>`, `snooze:<thread>` and
-`routine:<workspace>:<routine>`, percent-encoded in the path. Redirects are not followed.
+`404`. Keys are `wake:<id>`, `workspace-wake:<id>`, `snooze:<thread>`,
+`routine:<workspace>:<routine>` and `idle-compact:<thread>` (an
+[idle compaction](AGENTS_AND_FEATURES.md#idle-compaction) due before the thread's prompt cache
+expires), percent-encoded in the path. Redirects are not followed.
 
 When a timer's time comes, the scheduler calls the server:
 
@@ -448,21 +450,31 @@ a minute, and a reviewer placed beside its author can read the author's worktree
   seat is given up only when the last of them lets go.
 - **The shared pool.** A machine is one of an orchestrator's shared machines when it was asked
   for with `shared`. A spawn joins one with the same picks (size, architecture, isolation,
-  environment) that has room. Machines asked for with `own` are reached only by name.
+  environment) that has room, as this Gram counts it and as its provider holds seats there: a
+  machine whose provider holds seats for workers nobody here knows of is passed over, and with
+  none left a new shared machine is started. Machines asked for with `own` are reached only by
+  name. `shareWith` naming a full machine is refused with the orchestrator's other machines that
+  have room, and how many free slots each has.
   Spawns that come while a new shared machine is still coming up join it, so a burst fills one
   machine instead of starting several: each takes a seat as it is resolved, before any approval
   card, and a seat never used lapses after ten minutes.
 - **The cap.** A machine carries at most what its provider says a machine of that size is for,
   lowered by the workspace's `workersPerMachine` (1 to 8), and 4 where the provider says nothing.
   Counted: everyone who holds a place there (the machine's claim keeps them, `occupants`: a
-  worker by its seat, a thread with none by its id), finished or at work, a worker or one that
-  was detached from its workspace, and the seats of spawns under way. Only the placement
-  decision gives a place, and a place is let go once its thread is archived and at rest, closed
-  or moved away. A finished worker is still
-  open and can be messaged back to work, so its place is its own until it is archived: a worker
-  that resumes never finds another in it, and a machine full of finished workers takes no more
-  until one is archived. One archived while something still goes on in its session keeps its
-  place until that ends. The decision is made again as the spawn goes ahead, after any approval
+  worker by its seat, a thread with none by its id), a worker or one that was detached from its
+  workspace, and the seats of spawns under way, but not the resting: workers done with nothing
+  pending (no wake, watch, request or turn under way). Only the placement decision gives a
+  place, and a place is let go once its thread is archived and at rest, closed or moved away.
+  One archived while something still goes on in its session keeps its place until that ends.
+  A resting worker keeps its folder, its session and its place there, so one messaged back to
+  work opens as it did; it may then take the machine over its cap, by one for each resting
+  worker that comes back, until enough of the workers there finish or are archived. Its seat
+  is taken again on the seat upkeep's next look at the machine (within about twelve minutes:
+  a look every ten minutes, on a two-minute pass) where the provider has room; while it is full
+  the worker runs without one, and it is tried again on each look. As a
+  worker takes its seat, the seats of the workers there that hold no place (archived and at rest,
+  or resting) are given up in the same call, so the provider counts the machine as this Gram
+  does. The decision is made again as the spawn goes ahead, after any approval
   card, and once more as the worker's folder is made. Each spawn is counted once: its seat is on
   its placement, so its own reservation and the worker it becomes are one place.
 - **No session without a place.** No session opens on a workers' machine for a thread that
@@ -495,7 +507,9 @@ a minute, and a reviewer placed beside its author can read the author's worktree
 - **The ledger.** `list_workers` gives each worker on a machine its `packing` (`own`,
   `exclusive`, `shared`, `named`) and the other unfinished workers there (`sharesWith`), and each
   machine its `workers`. `worker_machines` gives each machine's cap, room, size and who is on it,
-  to an orchestrator for all of its machines and to a worker for its own.
+  to an orchestrator for all of its machines and to a worker for its own. Its `room` is the
+  free slots a spawn finds: resting workers take none, and seats the provider holds for nobody
+  here take theirs.
 
 **What workers on one machine share.** Everything but their worktrees and temp folders. They
 run as one user in one container: one home folder, one process table, one set of ports, one disk
@@ -538,10 +552,25 @@ follows, and this Gram's own cap is all that bounds a machine.
   { workers, cap?, size?, mode? }`. `409 { code, message, cap?, workers? }` refuses the seat:
   `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch` or `released`. The
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
-  or `501`: it keeps none.
+  or `501`: it keeps none. A `machine_full` for a machine under its cap carries `reason`:
+  `headroom` (too little memory left for one more heavy step) or `unmeasured` (no fresh reading
+  of it). A `{shared: true}` spawn, or one the workspace packs by default, then goes on a new
+  shared machine with the same picks, asked for once: should that refuse it too, the spawn is
+  refused. A spawn that named the machine is refused, and so is a `machine_full` with no
+  `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
+  it does one whose `usage.room` is `false` while it holds a seat.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
-  cap?, workers, usage?: { cpu, memoryGb } }] }`.
+  cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
+  was read: `cpu` (cores in use), `memoryGb`, `cpuRequest`, `cpuLimit`, `memoryRequestGb`,
+  `memoryLimitGb`, `diskGb`, `diskSizeGb`, `at` (when it was read), `room` (whether the provider
+  would take one more worker there now, by its own rule) and `pressure: { cpu, memory }`, each
+  the ISO time since when the machine has been short of it, or `null`. `worker_machines` shows it
+  as it is said (`"not measured"` where it is absent, never zero) with `pressure` (`none`, `cpu`,
+  `memory` or `both`) and `pressureSince`. The provider alone admits a worker: Gram never takes
+  one onto a machine on its figures. An offline machine is listed there only while a live worker
+  of the orchestrator is on it, a spawn holds a seat there, or this list says it is running or
+  holds seats on it.
 - `POST /hosts/resize` carries `worker`, the asking worker's seat: the hold is then that
   worker's, and the provider has the machine hold the largest of its workers' holds.
 - `POST /hosts/release` may answer `{ applied: false, code: "occupied", workers }`: workers still
@@ -704,6 +733,11 @@ POST /embed/v1/idle-stop
 - The compaction is a turn like any other: its status and usage reach the event sink, which a
   deployment that reads activity from them will see.
 - It stops nothing itself. Called on a server that will go on running, it only compacts sooner.
+- A held compaction keeps its time in the server, and with an
+  [outside scheduler](#an-outside-scheduler) its `idle-compact:` timer is taken back: what clears
+  the hold starts the server anyway. A stop that doesn't ask first loses nothing either: the
+  scheduler starts the server at the compaction's time, and a server that starts plans its
+  threads' compactions again from what it stored.
 
 ## A person's message for a thread
 
@@ -721,12 +755,14 @@ POST /embed/v1/thread-interrupt
 ```
 
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
+- With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing.
 - `mode` is `queue` (the default: sent now on a thread at rest, else after the running turn, `queued: true`), `steer` (into the running turn, cancelling nothing) or `interrupt` (the turn stops and the agent answers this). A steer the thread can't take now, with no turn running or an agent that can't, is sent as `queue` would send it.
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
 - A stop is a person's Stop: a thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing resumes the thread on its own after it; the person's next message does.
 - `404` for a thread the server doesn't have, `409` when it can't take the message now (it ended, or its agent couldn't start), `400` for a body that isn't one. `text` is 1 to 20,000 characters.
 - `conversation` (`{ "id", "label"? }`) says the message came from one of the platform's own conversations: see [Conversations](#conversations).
+- `claimConversation` (`true`), with `conversation`, gives that conversation to the addressed thread: see [Conversations](#conversations).
 - `attachments` (`[{ "name", "mediaType", "data" }]`, `data` the file's bytes in base64) are files sent with the message, at most 10 and 32 MB together, each at most 20 MB. They are kept in the thread's attachments folder, as a file a person attaches is, and given to the agent the same way: an image as an image the model sees, any other file as one it can read. The platform chooses which kinds of file it sends; the server checks only the count, the sizes and that each is a media type. Each is written only once the caller may write in the thread, inside the key's one delivery, at a path holding its digest: sent again under its key the message names the same files, and other bytes under a used key are another message, refused with `409`. The route takes a body of up to 44 MB.
 
 ## Conversations
@@ -741,6 +777,9 @@ POST /embed/v1/thread-messages
 
 - **The id** is the platform's, 1 to 200 printable characters with no space, and opaque to Gram. `label` (at most 120 characters) is how a person and the agent read where it is. The transcript shows "From Slack · #runbooks" under the message, and the agent reads a line above it naming the conversation and how to answer it.
 - **Who owns it.** The thread the platform first sends a message from it to owns it (`Thread.conversations`), unless another open thread already does: then the message is still delivered, and the agent is told another thread answers there. A thread owns at most 50.
+- **Claiming it for a thread.** A platform that moves a conversation to another thread of its own, such as when it replaces the thread that answered it with a new one, says so on the message it sends there: `"claimConversation": true` beside `conversation`. The addressed thread then owns the conversation, from whichever thread owned it, and is told to answer it with `reply`; the move is sent as `conversation.owner`. Only the platform's own message can claim: the flag is a field of `/embed/v1/thread-messages`, never of a `conversation` reference, so nothing an agent, a tool, a mirror or a client sends can set it, and it moves a conversation only into the thread the message is addressed to, which the message must already be allowed to reach. At the cap, a claim needs room from an idle conversation. If none qualifies, the conversation stays where it was. Without the flag, ownership is as above. A server that predates the flag ignores it.
+- **What the previous owner sees.** Its transcript keeps the messages it had. The conversation is no longer in its `Thread.conversations`, and its next `reply` there is refused, including one from a turn already under way: a reply is checked against the owner under the same lock a claim takes, so a conversation gets an answer from one thread, never from both. A message the platform still sends it from that conversation reaches it with the line that another thread answers there.
+- **Making room.** When an incoming conversation needs a slot in a full thread, Gram releases one conversation. It chooses the first older entry without an activity timestamp in stored order, or the least recently active entry if it has gone at least 30 days without a message to its owner, a reply or a transfer. Those activities timestamp an older entry too, so it is protected for 30 days. The host receives a `conversation.owner` event with no owner. The transcript stays, and a later host message can acquire the conversation again.
 - **A reply** is the owner's `reply` tool, naming the conversation. It is sent as `conversation.reply` `{id, conversation, text, files?}` on the event sink, for the platform to post; `id` is the reply's own. A thread that doesn't own the conversation is refused, so text one conversation's people wrote can't make an agent post in another. A thread at `supervised`, by its profile or its workspace, asks the user before each reply, unless the decision hook decided that reply: the conversation is the platform's, so the hook's answer (below) says whether a person approves it, and Gram raises no card of its own. Where the hook is absent or off, the reply asks at `supervised` as before. With no event sink configured, the tool is absent; with hosted features off, it refuses.
 - **Asked first.** With a [decision hook](DOCKER.md#decision-hook), every reply is asked about as `conversation.reply` before anything is sent, with `{conversation, text, files?}` as its detail: the platform's rules can let it through, refuse it or have a person approve it.
 - **Files with a reply.** `reply`'s `files` names up to 10 files, 25 MB together, in the thread's folder (its checkout, or on Gram's own machine its attachments too): nothing past it is read, whether named by an absolute path, `..` or a link, and a file that may hold credentials is refused. They are read once, before the hook is asked, so what is decided on is what goes out. A reply's `key` names one reply for good: the same call again is that reply, and other text or files under it are refused. Each is named in the event's `files` as `{name, mediaType, size, sha256}`, and kept for 7 days, outside the thread's folder so a worker that closes as it replies leaves them behind. The platform reads each back in its place in `files`:
@@ -755,6 +794,15 @@ POST /embed/v1/conversation-files
 
 - **Handing one on.** An orchestrator hands conversations it owns to a worker it spawns (`spawn_worker`'s `conversations`) and takes one back from its worker (`take_conversation`). A worker's go back to the orchestrator that spawned it when it closes, or to nobody when that orchestrator is gone. Each change is sent as `conversation.owner` `{conversation, owner?}`: send the conversation's next messages to `owner`.
 - **What it is not.** Ownership says who may reply, not who may read: the platform chooses which thread a message goes to.
+
+## A spend cap the platform keeps
+
+A platform whose model gateway caps what a thread may spend answers a call past the cap with **HTTP 402 Payment Required**, its reason in the error's message. Claude Code and Codex print a 402's message as it is and don't retry it; a 403 they read as a refused sign-in. Gram reads any 402 from the model API as a spend cap (`isSpendCap`: kind `costGuard`, `httpStatus` 402, not retryable):
+
+- **The thread** says "Spend cap reached", then the platform's own words, with the CLI's wrapping (`API Error: 402`, `unexpected status 402 …, url: …`) taken off. Nothing offers a retry or a sign-in.
+- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Board's failures and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
+- **The orchestrator** reads "paused at spend cap" in its ledger and digests, never an error kind and status.
+- On the host protocol it is the `costGuard` kind every release already takes, so joined machines of older releases carry it as a spending limit.
 
 ## A fresh orchestrator session for a person
 
@@ -772,7 +820,7 @@ POST /embed/v1/thread-fresh-session
 
 ## A person's thread started in repositories
 
-The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, one on the same branch in each other, and the person's first message.
+The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, where the session opens, one on the same branch in each other, and the person's first message. Every repository is otherwise equal: each one's own rules go into the session ([a workplace of repositories](THREAD_PROFILES.md#a-workplace-of-repositories)).
 
 ```
 POST /embed/v1/thread-starts
@@ -949,6 +997,32 @@ The choice is kept in the device's signed settings, by main, never by the server
   `asks:mirror` and bound to the device key, the scope asked only of a server that names the
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
+
+### The server's site, signed in, in the app's window
+
+A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land
+signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
+site window, as built"). The app asks for `site:session` at sign-in only of such a server.
+
+- **Ask.** Only for a window the person opened with their own click or Enter, main sends
+  `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,
+  answered `{url, token, token_type: "DPoP", expires_in}`. `url` must be on the server's origin,
+  or the window opens the workspace's page as before.
+- **Load.** The window's first request is `GET url` with `Authorization: DPoP <token>` and a
+  `DPoP` proof of the device key for that address and that token, with the server's last nonce.
+- **End.** As the person signs out of the server here, main sends `POST site_session_endpoint/end`
+  with a `site:session` token, which ends the sign-in there with its windows' sessions, then closes
+  the server's windows and clears their partition, whatever the server answered. A sign-out the
+  server didn't confirm is signed out here all the same and answered not ok, saying so.
+- **What the server owes.** Give a token only for a workspace the token's person holds in the
+  sign-in's organisation; take it once, within a minute, only with a proof of the key the sign-in
+  is bound to, for the same person and organisation as the sign-in is now; refuse a request that
+  carries an `Origin`; sign the window in only on that request, never from anything in an
+  address; end the window's session when the app's sign-in ends or the app calls `/end`, and when the
+  organisation's own rules would end the sign-in; let it set up nothing that would outlast or outgrow it (roles, invitations, sign-ins, keys,
+  delegations, continuing exports and deliveries); ask for the scope at consent as
+  the person's own choice, saying the app's windows are signed in as them; and send the window on
+  only to a page of its own origin.
 
 ### An orchestrator's view of its workspace
 

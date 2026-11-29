@@ -150,4 +150,55 @@ describe("idle compaction in a workspace", () => {
       }),
     ),
   );
+
+  it.effect("a server stopped while it waited compacts when it is started again, once", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { thread, workspaceId } = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const opened = yield* afterLargeTurn(world);
+          // Stopped twenty minutes in, without being asked first (a new version, a lost machine).
+          yield* pass(20 * MIN);
+          expect(opened.sent().filter(isIdleCompact)).toEqual([]);
+          return opened;
+        }),
+      );
+      // Started again (the scheduler's wake) after the compaction fell due.
+      yield* TestClock.adjust(36 * MIN);
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const sent = () =>
+            fake.sessions.filter((s) => s.options.threadId === thread.id).flatMap((s) => s.sent);
+          yield* settle;
+          yield* pass(MIN);
+          expect(sent().filter(isIdleCompact)).toEqual([
+            {
+              text: "/compact",
+              notice: { kind: "idleCompact", contextTokens: 403_004, workspaceId },
+            },
+          ]);
+          const session = fake.sessions.findLast((s) => s.options.threadId === thread.id)!;
+          yield* completeTurn(session);
+          yield* settle;
+        }),
+      );
+      // Started once more before the cache would have expired: its last turn was the compaction.
+      yield* TestClock.adjust(MIN);
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          yield* settle;
+          yield* pass(70 * MIN);
+          const sent = fake.sessions
+            .filter((s) => s.options.threadId === thread.id)
+            .flatMap((s) => s.sent);
+          expect(sent.filter(isIdleCompact)).toEqual([]);
+        }),
+      );
+    }),
+  );
 });

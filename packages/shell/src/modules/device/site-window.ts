@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
-import { app, BrowserWindow, ipcMain, session as sessions, type WebContents } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  session as sessions,
+  type WebContents,
+  webContents as allContents,
+} from "electron";
 import type { SignedTurnGrant } from "@gram/contracts";
 import { markDecisionWindow } from "../../electron/decision-windows.ts";
+import type { SiteSignIn } from "./hosted-site-sign-in.ts";
 import { HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
 import {
   fromSitePage,
@@ -31,6 +39,13 @@ export interface SiteWindowsOptions {
   ) => SignedTurnGrant | undefined;
   /** A link the site opens elsewhere, through the app's link-trust prompt. */
   readonly openLink: (url: string, from: BrowserWindow) => void;
+  /**
+   * A one-time sign-in to `origin`'s site for a new window of `workspace` (`hosted-site-sign-in.ts`),
+   * which the window loads in place of the page, so it opens signed in as the app is. Asked only
+   * when the app's page that opened it had the person's own click or Enter just before, which no
+   * script can make, so a page of the app can't sign a window in by itself.
+   */
+  readonly signIn?: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
 }
 
 interface Site {
@@ -43,12 +58,34 @@ const partitionOf = (origin: string) =>
   `persist:gram-hosted-site-${createHash("sha256").update(origin).digest("hex").slice(0, 32)}`;
 
 const DENY_ALL = () => false;
+const onOrigin = (url: string, origin: string): boolean => {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return false;
+  }
+};
 const ONE_LINK_PROMPT_IN_MS = 3_000;
 
 export const makeSiteWindows = (options: SiteWindowsOptions) => {
   const open = new Map<string, BrowserWindow>();
   const sites = new WeakMap<WebContents, Site>();
   const sealed = new Set<string>();
+  const pressed = new WeakMap<WebContents, SiteGestures>();
+  const watch = (contents: WebContents) => {
+    if (pressed.has(contents)) return;
+    const gestures = makeSiteGestures();
+    pressed.set(contents, gestures);
+    contents.on("before-input-event", (_event, input) => gestures.input(input));
+    contents.on("input-event", (_event, input) => {
+      if (input.type === "mouseDown") gestures.pointer();
+    });
+    contents.on("did-start-navigation", (event) => {
+      if (event.isMainFrame && !event.isSameDocument) gestures.navigated();
+    });
+  };
+  for (const contents of allContents.getAllWebContents()) watch(contents);
+  app.on("web-contents-created", (_event, contents) => watch(contents));
 
   const seal = (partition: string) => {
     if (sealed.has(partition)) return;
@@ -95,8 +132,11 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
   });
 
   return {
-    /** Opens the window for `page`, a page of `origin`'s site for `workspace`, or brings it up. */
-    open: (origin: string, workspace: string, page: string): void => {
+    /**
+     * Opens the window for `page`, a page of `origin`'s site for `workspace`, for the app's page in
+     * `from`, or brings it up.
+     */
+    open: (origin: string, workspace: string, page: string, from: WebContents): void => {
       const key = `${origin} ${workspace}`;
       const there = open.get(key);
       if (there !== undefined && !there.isDestroyed()) {
@@ -144,7 +184,14 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         offer(url);
         return { action: "deny" };
       });
+      let handingOff = false;
       const stay = (event: { preventDefault(): void; url: string }) => {
+        if (handingOff && !onOrigin(event.url, origin)) {
+          handingOff = false;
+          event.preventDefault();
+          void win.loadURL(page).catch(() => undefined);
+          return;
+        }
         if (staysIn(event.url, origin)) return;
         event.preventDefault();
         offer(event.url);
@@ -159,7 +206,10 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         choose("");
       });
       const retitle = (words: string) => win.setTitle(siteTitle(contents.getURL(), origin, words));
-      contents.on("did-navigate", () => retitle(""));
+      contents.on("did-navigate", () => {
+        handingOff = false;
+        retitle("");
+      });
       contents.on("page-title-updated", (event, title) => {
         event.preventDefault();
         retitle(title);
@@ -169,7 +219,31 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         if (open.get(key) === win) open.delete(key);
       });
       open.set(key, win);
-      void win.loadURL(page);
+      void (async () => {
+        const signIn =
+          pressed.get(from)?.take() === true
+            ? await options.signIn?.(origin, workspace).catch(() => undefined)
+            : undefined;
+        if (win.isDestroyed()) return;
+        handingOff = signIn !== undefined && onOrigin(signIn.url, origin);
+        await (handingOff && signIn !== undefined
+          ? win.loadURL(signIn.url, { extraHeaders: signIn.extraHeaders })
+          : win.loadURL(page));
+      })().catch(() => undefined);
+    },
+    /**
+     * As the person signs out of `origin`: closes its windows and clears what their partition
+     * kept (cookies, storage, cache), so nothing signed in to it stays on this machine.
+     */
+    forget: async (origin: string): Promise<void> => {
+      for (const [key, win] of open)
+        if (key.startsWith(`${origin} `)) {
+          open.delete(key);
+          if (!win.isDestroyed()) win.destroy();
+        }
+      const kept = sessions.fromPartition(partitionOf(origin));
+      await kept.clearStorageData();
+      await kept.clearCache();
     },
     /** Closes the windows of a server, or of every server. */
     close: (origin?: string): void => {

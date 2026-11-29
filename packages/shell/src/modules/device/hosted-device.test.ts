@@ -268,6 +268,8 @@ describe("this machine as a personal device", () => {
           givesThreads: true,
           runsWork: true,
           takesAsks: false,
+          sidebar: true,
+          listed: [{ id: "w1", name: "Platform" }],
           workspaces: [
             {
               id: "w1",
@@ -885,6 +887,29 @@ describe("this machine as a personal device", () => {
     expect(second.device.state().servers[0]?.workspaces[0]?.lending).toBe("resume");
     await second.device.signOut(origin);
     expect(second.device.state().servers).toEqual([]);
+  });
+
+  it("keeps a server out of the sidebar across a restart, and its workspaces' names offline", async () => {
+    const first = await setUp();
+    await first.device.signIn(origin);
+    expect(first.device.state().servers[0]).toMatchObject({
+      sidebar: true,
+      listed: [{ id: "w1", name: "Platform" }],
+    });
+    await first.device.showInSidebar(origin, false);
+    await first.device.close();
+    const second = await setUp({ fetch: offlineUnless(() => false, origin) }, first.store);
+    expect(second.device.state().servers[0]).toMatchObject({
+      signedIn: false,
+      sidebar: false,
+      listed: [{ id: "w1", name: "Platform" }],
+    });
+    await second.device.showInSidebar(origin, true);
+    expect(second.device.state().servers[0]?.sidebar).toBe(true);
+    await second.device.close();
+    const third = await setUp({}, first.store);
+    await third.waitFor(() => third.device.state().servers[0]?.workspaces.length === 1);
+    expect(third.device.state().servers[0]).toMatchObject({ signedIn: true, sidebar: true });
   });
 
   it("keeps at most sixteen servers, even signing in to two at once", async () => {

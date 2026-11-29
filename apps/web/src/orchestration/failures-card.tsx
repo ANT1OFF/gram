@@ -45,6 +45,7 @@ const STEP_ICON: Record<FailureStep["kind"], LucideIcon> = {
   checks: ListX,
   limit: ChartNoAxesCombined,
   signIn: KeyRound,
+  raise: ChartNoAxesCombined,
   retry: RotateCw,
   open: ArrowRight,
 };
@@ -53,6 +54,7 @@ const CAUSE_ICON: Record<FailureStep["kind"], LucideIcon> = {
   checks: ListX,
   limit: ChartNoAxesCombined,
   signIn: KeyRound,
+  raise: ChartNoAxesCombined,
   retry: CircleX,
   open: CircleX,
 };
@@ -95,6 +97,9 @@ export function FailureRowView({
       case "limit":
       case "signIn":
         void navigate({ to: row.step.to });
+        return;
+      case "raise":
+        window.open(row.step.url, "_blank", "noopener,noreferrer");
         return;
       case "retry":
       case "open":

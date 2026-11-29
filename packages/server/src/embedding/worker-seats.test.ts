@@ -111,6 +111,52 @@ describe("a provider's answer about a machine's seats", () => {
     expect(parseProvidedMachines(404, { code: "not_found" })).toBeUndefined();
   });
 
+  it("reads a machine's use as its provider says it, dropping what can't be a figure", () => {
+    const [read, nothing, partly] = parseProvidedMachines(200, {
+      machines: [
+        {
+          name: NAME,
+          workers: [],
+          usage: {
+            cpu: 0.42,
+            memoryGb: 1.6,
+            cpuRequest: 0.54,
+            cpuLimit: 4,
+            memoryRequestGb: 4,
+            memoryLimitGb: 8,
+            diskGb: 6.1,
+            diskSizeGb: 20,
+            at: "2026-11-29T09:00:00Z",
+            room: true,
+            pressure: { cpu: "2026-11-29T08:58:00Z", memory: null },
+          },
+        },
+        { name: "worker-00000000ab", workers: [], usage: {} },
+        {
+          name: "worker-00000000ac",
+          workers: [],
+          usage: { cpu: -1, memoryGb: 2, diskGb: 1e12, at: "soon", room: "yes", pressure: "high" },
+        },
+      ],
+    })!;
+    expect(read?.usage).toEqual({
+      cpu: 0.42,
+      memoryGb: 1.6,
+      cpuRequest: 0.54,
+      cpuLimit: 4,
+      memoryRequestGb: 4,
+      memoryLimitGb: 8,
+      diskGb: 6.1,
+      diskSizeGb: 20,
+      at: "2026-11-29T09:00:00Z",
+      room: true,
+      pressure: { cpu: "2026-11-29T08:58:00Z" },
+    });
+    // Nothing read is no usage at all, never figures of zero.
+    expect(nothing).not.toHaveProperty("usage");
+    expect(partly?.usage).toEqual({ memoryGb: 2 });
+  });
+
   it("reads what a provider says of sharing with its choices, within bounds", () => {
     const choices = [
       { id: "size", label: "Size", default: "large", options: [{ id: "large", label: "Large" }] },
@@ -150,7 +196,7 @@ const placed = (id: string, machineId: string, seat: string | undefined, more: o
 describe("the upkeep of a machine's seats", () => {
   const machine = { id: "m-1", name: NAME, via: "https://hosted.example.test" };
 
-  it("stands behind every open worker's seat while any there is at work, a finished one's too", () => {
+  it("stands behind every open worker's seat while any there is at work, but a resting one's", () => {
     const threads = [
       placed("a", "m-1", "sa"),
       placed("done", "m-1", "sd"),
@@ -159,10 +205,14 @@ describe("the upkeep of a machine's seats", () => {
       placed("elsewhere", "m-2", "se"),
     ];
     const done = new Set(["done" as ThreadId]);
-    // `done` can be messaged back to work: its place is not given away while `a` keeps the machine.
+    // `done` has something pending (a wake): its place is not given away while `a` is at work.
     const seats = seatsHere(machine, threads, done);
     expect([...seats.live]).toEqual(["sa", "sd"]);
     expect(seats.any).toBe(true);
+    // Done with nothing pending, it rests: it holds no place against the cap, so no seat.
+    const resting = seatsHere(machine, threads, done, undefined, done);
+    expect([...resting.live]).toEqual(["sa"]);
+    expect([...(resting.owed?.keys() ?? [])]).toEqual(["sa"]);
     // Once every worker there is finished, none is: the seats go and the machine is released.
     const over = seatsHere(machine, threads, new Set(["done", "a", "unseated"] as ThreadId[]));
     expect([...over.live]).toEqual([]);
@@ -227,7 +277,7 @@ describe("the upkeep of a machine's seats", () => {
       }),
   );
 
-  it.effect("takes every open worker's seat again when one of them is back at work", () =>
+  it.effect("takes a worker's seat again when it is back at work, and no resting one's", () =>
     Effect.gen(function* () {
       let now = 0;
       const asks: Array<Omit<WorkerSeatsAsk, "name">> = [];
@@ -252,17 +302,18 @@ describe("the upkeep of a machine's seats", () => {
       now += 120_000;
       yield* upkeep.look(machine, seatsHere(machine, threads, every, claim));
       expect(held).toEqual([]);
-      // A is messaged back to work. On the next pass, not ten minutes on, each open worker's
-      // seat is taken again, for the orchestrator the machine was started for: B's too, which
-      // may follow A at any time and must find its place kept.
+      // A is messaged back to work. On the next pass, not ten minutes on, its seat is taken
+      // again, for the orchestrator the machine was started for. B, done with nothing pending,
+      // rests: its seat stays free for another worker, and is taken again once B works.
       now += 120_000;
-      const back = seatsHere(machine, threads, new Set(["b"] as ThreadId[]), claim);
+      const b = new Set(["b"] as ThreadId[]);
+      const back = seatsHere(machine, threads, b, claim, b);
       expect(yield* upkeep.look(machine, back)).toBe("looked");
-      expect(asks.slice(-2)).toEqual([
-        { orchestrator: "t-started-for", attach: { worker: "sa", environment: "data" } },
-        { orchestrator: "t-started-for", attach: { worker: "sb", environment: "data" } },
-      ]);
-      expect(held).toEqual(["sa", "sb"]);
+      expect(asks.at(-1)).toEqual({
+        orchestrator: "t-started-for",
+        attach: { worker: "sa", environment: "data" },
+      });
+      expect(held).toEqual(["sa"]);
     }),
   );
 

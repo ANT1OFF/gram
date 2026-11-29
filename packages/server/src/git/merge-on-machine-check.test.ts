@@ -159,6 +159,7 @@ const armed = (
   hosts: Layer.Layer<RemoteHosts>,
   now: () => PrStatus = () => badge,
   launch: (read: LaunchRead) => PrStatus = now,
+  extra?: PrStatus,
 ) =>
   Effect.gen(function* () {
     const launches: Array<LaunchRead> = [];
@@ -188,8 +189,14 @@ const armed = (
         }),
     });
     const provider = Layer.succeed(Pr, {
-      status: (_cwd: string, _bound: unknown, _checkout: unknown, read?: LaunchRead) =>
+      status: (
+        _cwd: string,
+        bound: { number?: number } | undefined,
+        _checkout: unknown,
+        read?: LaunchRead,
+      ) =>
         Effect.sync(() => {
+          if (extra !== undefined && bound?.number === extra.number) return extra;
           if (read?.forMerge !== true) return now();
           launches.push(read);
           return launch(read);
@@ -198,7 +205,7 @@ const armed = (
     const publisher = Layer.succeed(GitStatePublisher, {
       badgeFor: () => Effect.sync(now),
       stateFor: () => Effect.succeed(undefined),
-      extraBadgesFor: () => Effect.succeed([]),
+      extraBadgesFor: () => Effect.sync(() => (extra === undefined ? [] : [extra])),
       watchPrs: () => Effect.void,
       watchedBadge: () => Effect.succeed(undefined),
       lookupPr: () => Effect.succeed(Option.none()),
@@ -544,6 +551,48 @@ const refusedOnHead = (threadId: ThreadId) =>
   });
 
 describe("a thread on a provisioned machine", () => {
+  it.live("holds a followed PR with no checkout of the thread in its repo, green or not", () =>
+    Effect.gen(function* () {
+      const host = provisioned();
+      const lib = { repo: "example/lib", number: 9 };
+      const libBadge: PrStatus = {
+        ...green,
+        number: 9,
+        url: "https://github.com/example/lib/pull/9",
+      };
+      const { dir, merged, layer } = yield* armed(host.layer, () => badge, undefined, libBadge);
+      yield* Effect.gen(function* () {
+        const { thread } = yield* placed(dir);
+        const runtimes = yield* ThreadRuntimes;
+        yield* runtimes.updateThread(thread.id, (t) => ({
+          ...t,
+          extraPrs: [
+            {
+              ...lib,
+              monitor: false,
+              mergeWhenReady: {
+                method: "squash",
+                allowedBy: "user",
+                approved: { head: HEAD, baseRef: "main", fork: false },
+                setAt: 2,
+              },
+            },
+          ],
+        }));
+        yield* (yield* MergeWhenReady).check(thread.id);
+        const why = yield* waitReal(
+          "the followed PR's wait",
+          (yield* ThreadStore)
+            .getThread(thread.id)
+            .pipe(Effect.map((t) => t.extraPrs?.[0]?.mergeWaiting?.why)),
+        );
+        expect(why).toContain("no checkout of this thread is in example/lib");
+        yield* Effect.sleep("300 millis");
+        expect(merged).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+
   it.live("runs no check there, and merges once its base's declared CI passes on its head", () =>
     Effect.gen(function* () {
       const host = provisioned();

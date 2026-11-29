@@ -352,7 +352,8 @@ const fakePublisher = (world: World) =>
           ),
         ),
       badgeFor: (thread) => Effect.sync(() => world.states.get(thread.checkout.path)?.pr),
-      extraBadgesFor: () => Effect.succeed([]),
+      extraBadgesFor: (thread) =>
+        Effect.sync(() => world.states.get(thread.checkout.path)?.extraPrs ?? []),
       stateForThread: (thread) => Effect.sync(() => world.states.get(thread.checkout.path)),
       reconcile: () => Effect.void,
       checksRead: () => Effect.void,

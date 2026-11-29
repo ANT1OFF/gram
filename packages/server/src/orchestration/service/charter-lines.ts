@@ -54,7 +54,7 @@ export const charterLines = (
       ]
     : [
         AUTONOMY_LINES[autonomyOf(charter)],
-        `merge review policy: ${charter.mergeReviewPolicy ?? "bot"} (automatic uses approving configured bots, otherwise solo; solo requires passing CI or Gram's own full check of the head merged onto its base, which merge_when_ready runs itself, and GitHub merge rules)`,
+        `merge review policy: ${charter.mergeReviewPolicy ?? "bot"} (automatic uses approving configured bots, otherwise solo; solo requires passing CI or Gram's own full check of the head merged onto its base, which merge_when_ready runs itself, and GitHub merge rules; a PR from a provisioned machine merges only on the CI its base declares in .gram/merge-ci.json)`,
         ...(charter.repoMergeReviewPolicies ?? []).map(
           ({ repo, policy }) => `merge review policy for ${repo}: ${policy}`,
         ),

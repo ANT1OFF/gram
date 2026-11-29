@@ -752,6 +752,8 @@ describe("M1 core app tools", () => {
         ["set_plan", "self"],
         ["set_title", "self"],
         ["set_unread", "self"],
+        ["shared_status", "self"],
+        ["shared_wait", "self"],
         ["show_mock", "self"],
         ["show_panel", "self"],
         ["show_widget", "self"],

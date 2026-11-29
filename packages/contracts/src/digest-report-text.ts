@@ -8,6 +8,8 @@ export const WORKER_REPORT_SUMMARY_MAX = 1000;
 export const WORKER_REPORT_INTERFACE_MAX = 4000;
 /** The most a worker's `learned` may hold: a line or two for memory, not a report. */
 export const WORKER_REPORT_LEARNED_MAX = 500;
+/** The most Gram's own line on a report's unarrived shared files may hold. */
+export const WORKER_REPORT_SHARED_MAX = 600;
 
 export const DIGEST_REPORTS_MAX = 5;
 export const DIGEST_REPORT_SUMMARY_MAX = 400;
@@ -50,6 +52,7 @@ export const reportBlock = (report: DigestReport): ReadonlyArray<string> => [
       ? ["interface: unchanged since you last read it"]
       : ["interface:", quoted(report.interface, DIGEST_REPORT_INTERFACE_MAX)]),
   ...(report.verify === undefined ? [] : [verifyReportLine(report.verify)]),
+  ...(report.shared === undefined ? [] : [`shared folder (Gram's check): ${report.shared}`]),
   ...(report.learned === undefined
     ? []
     : [

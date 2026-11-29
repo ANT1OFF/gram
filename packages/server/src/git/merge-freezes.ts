@@ -5,6 +5,7 @@ import {
   MERGE_FREEZE_REASON_MAX,
   MERGE_FREEZE_TOTAL_MAX_MINUTES,
   BranchName,
+  claimsPr,
   MergeFreeze,
   mergeAfterDependencies,
   mergeFreezeHolds,
@@ -33,6 +34,7 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { SqlClient, type SqlError } from "../platform/unstable.ts";
 import { BranchHeads } from "../wakes/branch-heads.ts";
 import { AutoMerges } from "./auto-merges.ts";
+import { bindingOf } from "./extra-prs.ts";
 import { GitStatePublisher } from "./publisher.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { projectRepo } from "./repo-reach.ts";
@@ -112,12 +114,7 @@ const keyOf = (repo: string, branch: string) => `${repo.toLowerCase()}#${branch}
 const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 const binderOf = (threads: ReadonlyArray<Thread>, repo: string, number: number) =>
-  threads.find(
-    (thread) =>
-      thread.boundPr !== undefined &&
-      sameRepo(thread.boundPr.repo, repo) &&
-      thread.boundPr.number === number,
-  );
+  threads.find((thread) => claimsPr(thread, { repo, number }));
 
 const shortHead = (head: string | undefined) => head?.slice(0, 7) ?? "an unknown commit";
 
@@ -200,7 +197,7 @@ export const MergeFreezesLive = Layer.effect(
       Effect.gen(function* () {
         const owner = binderOf(yield* store.listThreads, repo, number);
         if (owner === undefined || owner.parked || owner.babysit !== undefined) return undefined;
-        const bound = owner.boundPr;
+        const bound = bindingOf(owner, { repo, number });
         const intent = bound?.mergeWhenReady;
         if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) return undefined;
         if (bound !== undefined && mergeAfterDependencies(bound).length > 0) return undefined;
@@ -434,9 +431,7 @@ export const MergeFreezesLive = Layer.effect(
         const repo = set.repo;
         let claimed = false;
         for (const thread of yield* store.listThreads) {
-          const bound = thread.boundPr;
-          if (bound === undefined || !sameRepo(bound.repo, repo) || bound.number !== number)
-            continue;
+          if (!claimsPr(thread, { repo, number })) continue;
           if (!mergeFreezeHolds(set, undefined, thread.workspaceId)) continue;
           const owns = yield* workerOwnsPr(thread, repo, number).pipe(
             Effect.provideService(ThreadStore, store),

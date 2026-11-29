@@ -222,3 +222,35 @@ describe("foldMergedChips", () => {
     expect(folded.chips.map((chip) => chip.entry.number)).toEqual([656]);
   });
 });
+
+const inRepo = (repo: string, number: number): PrGlyphEntry => {
+  const base = entry(number, { state: "OPEN", checks: "passing" });
+  return { ...base, key: `${repo}#${number}`, repo, facts: { ...base.facts, repo } };
+};
+
+describe("a row's chips across repositories", () => {
+  it("keeps the number while every PR is in one repository", () => {
+    const chips = prChipsOf([inRepo("acme/web", 1109), inRepo("acme/web", 1110)], []);
+    expect(chips.map((chip) => chip.repo)).toEqual([undefined, undefined]);
+  });
+
+  it("names each PR's repository in place of its number once they span two", () => {
+    const chips = prChipsOf([inRepo("acme/web", 1109), inRepo("acme/api", 412)], []);
+    expect(chips.map((chip) => chip.repo)).toEqual(["web", "api"]);
+    expect(chips[1]!.label.startsWith("api: ")).toBe(true);
+  });
+
+  it("keeps the number beside a repository that has two of them", () => {
+    const chips = prChipsOf(
+      [inRepo("acme/web", 1109), inRepo("acme/api", 412), inRepo("Acme/API", 413)],
+      [],
+    );
+    expect(chips.map((chip) => chip.repo)).toEqual(["web", "api #412", "API #413"]);
+  });
+
+  it("leaves a closed PR out of the count", () => {
+    const closed = { ...inRepo("acme/api", 9), glyph: prGlyphOf({ state: "CLOSED" }) };
+    const chips = prChipsOf([inRepo("acme/web", 1109), closed], []);
+    expect(chips.map((chip) => chip.repo)).toEqual([undefined]);
+  });
+});

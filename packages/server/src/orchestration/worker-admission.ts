@@ -55,12 +55,18 @@ export const makeWorkerAdmission = ({
   seatHolds,
   tookSeat,
   hasSeat,
+  resting,
 }: {
   readonly deps: Omit<WorkerSandboxDeps, "orchestration" | "claims" | "busy" | "runtimes">;
   readonly placement: WorkerPlacementService;
   readonly seatHolds: SeatHolds;
   readonly tookSeat: (seat: string) => void;
   readonly hasSeat: (seat: string) => boolean;
+  /**
+   * The resting workers of `caller`'s workspace (`countedOnMachine`), for a spawn's placement as
+   * its worker is made. Not asked as a session opens: that runs under the thread's own lock.
+   */
+  readonly resting?: ((caller: ThreadId) => Effect.Effect<ReadonlySet<ThreadId>>) | undefined;
 }) => {
   const { store, joined } = deps;
   const workersMachine = (hostId: string | undefined) => {
@@ -85,6 +91,7 @@ export const makeWorkerAdmission = ({
       const own = given?.machine === machine.name ? given : undefined;
       const seat = own?.seat ?? newSeat();
       const offer = yield* source.sharing;
+      const atRest = resting === undefined ? undefined : yield* resting(caller);
       const admitted = yield* placement.place({
         caller,
         name: machine.name,
@@ -96,8 +103,10 @@ export const makeWorkerAdmission = ({
         sharing: offer,
         comingUp: false,
         tool,
+        resting: atRest,
       });
       if (offer !== undefined && !hasSeat(seat)) {
+        const detach = yield* placement.freed(machine.name, machine, atRest);
         const answered = yield* source.seats({
           name: machine.name,
           orchestrator: caller,
@@ -105,6 +114,7 @@ export const makeWorkerAdmission = ({
             worker: seat,
             environment: own?.picks?.["environment"] ?? admitted.claim.picks["environment"],
           },
+          ...(detach.length === 0 ? {} : { detach }),
         });
         if (answered.kind === "refused" || answered.kind === "unknown") {
           seatHolds.release(machine.name, seat);

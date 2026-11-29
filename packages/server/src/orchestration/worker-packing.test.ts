@@ -3,20 +3,12 @@
 // answers for a hosted server: no network, and no machine is ever started.
 
 import { describe, expect, it } from "@effect/vitest";
-import {
-  HostId,
-  type OrchestratorCharter,
-  type Thread,
-  type ThreadId,
-  type WorkspaceId,
-} from "@gram/contracts";
+import { HostId, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Scope from "effect/Scope";
-import { signedInSource, type WorkerMachinePortShape } from "../embedding/signed-in-workers.ts";
-import { memoryMachineClaims } from "../embedding/worker-machine-claims.ts";
-import { makeWorkerSandbox } from "./worker-sandbox.ts";
+import type { SandboxPrepared } from "./worker-sandbox.ts";
+import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import {
   machineCap,
   makeSeatHolds,
@@ -28,26 +20,19 @@ import {
   workersOnMachine,
 } from "./worker-packing.ts";
 import { withReserved } from "../embedding/worker-seat-upkeep.ts";
+import { requestSeat } from "../embedding/worker-seats.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
-
-const SERVER = { origin: "https://hosted.example.test", server: "Example hosted" };
-const CALLER = "t-orchestrator" as ThreadId;
-const WORKSPACE = "w-shop" as WorkspaceId;
-
-const worker = (
-  id: string,
-  machineId: string,
-  placement: NonNullable<Thread["spawnedBy"]>["placement"],
-  more: Partial<Thread> = {},
-) =>
-  ({
-    id: id as ThreadId,
-    title: `Worker ${id}`,
-    checkout: { kind: "worktree", path: `/repos/shop/.worktrees/${id}`, hostId: machineId },
-    spawnedBy: { threadId: CALLER, feature: "f", ...(placement ? { placement } : {}) },
-    ...more,
-  }) as unknown as Thread;
+import {
+  CALLER,
+  DONE,
+  failure,
+  joinedWorkerMachine,
+  prepare,
+  setup,
+  sharedOn,
+  worker,
+} from "./worker-packing-harness.ts";
 
 describe("which workers count against a machine", () => {
   it("counts every open worker there, finished or at work, and never a parked one", () => {
@@ -122,165 +107,6 @@ describe("which workers count against a machine", () => {
     expect(holds.machines()).toEqual([]);
   });
 });
-
-interface Call {
-  readonly call: string;
-  readonly body: Readonly<Record<string, unknown>>;
-}
-
-/**
- * A planner over a fake hosted server. A machine is online here as soon as it is started. The
- * server keeps seats, with `cap` a machine, unless `seats` is false, when it says nothing of
- * sharing and answers the seat calls 404.
- */
-const setup = (
-  options: {
-    readonly charter?: Partial<OrchestratorCharter>;
-    readonly threads?: () => ReadonlyArray<Thread>;
-    readonly seats?: boolean;
-    readonly cap?: number;
-    readonly refuseSeat?: string;
-    readonly offered?: boolean;
-  } = {},
-) =>
-  Effect.gen(function* () {
-    const calls: Call[] = [];
-    const online = new Map<string, { id: string; name: string }>();
-    const seated = new Map<string, string[]>();
-    const keeps = options.seats !== false;
-    const cap = options.cap ?? 4;
-    const port: WorkerMachinePortShape = {
-      available: options.offered !== false,
-      server: () => Effect.succeed({ ok: true as const, server: SERVER }),
-      call: (_origin, call, body) =>
-        Effect.sync(() => {
-          calls.push({ call, body });
-          const name = String(body["name"] ?? "");
-          if (call === "choices")
-            return {
-              ok: true as const,
-              status: 200,
-              body: {
-                choices: [
-                  {
-                    id: "size",
-                    label: "Size",
-                    default: "large",
-                    options: [
-                      { id: "large", label: "Large" },
-                      { id: "xlarge", label: "Extra large" },
-                    ],
-                  },
-                  {
-                    id: "environment",
-                    label: "Environment",
-                    default: "workspace",
-                    options: [
-                      { id: "workspace", label: "Workspace" },
-                      { id: "data", label: "Data" },
-                    ],
-                  },
-                ],
-                ...(keeps
-                  ? { sharing: { workers: { large: cap, xlarge: cap * 2 }, size: "large" } }
-                  : {}),
-              },
-            };
-          if (call === "start") {
-            online.set(name, { id: `m-${name}`, name });
-            return { ok: true as const, status: 202, body: { name } };
-          }
-          if (call === "machines")
-            return keeps
-              ? { ok: true as const, status: 200, body: { machines: [] } }
-              : { ok: true as const, status: 404, body: { code: "not_found" } };
-          if (call === "workers") {
-            if (!keeps) return { ok: true as const, status: 404, body: { code: "not_found" } };
-            const here = seated.get(name) ?? [];
-            const attach = body["attach"] as { worker: string } | undefined;
-            const detach = (body["detach"] as string[] | undefined) ?? [];
-            if (attach !== undefined && options.refuseSeat !== undefined)
-              return {
-                ok: true as const,
-                status: 409,
-                body: { code: options.refuseSeat, message: "Refused there.", cap, workers: here },
-              };
-            const kept = here.filter((seat) => !detach.includes(seat));
-            const after = [
-              ...kept,
-              ...(attach === undefined || kept.includes(attach.worker) ? [] : [attach.worker]),
-            ];
-            seated.set(name, after);
-            return { ok: true as const, status: 200, body: { workers: after, cap, size: "large" } };
-          }
-          return { ok: true as const, status: 200, body: {} };
-        }),
-      relay: () => undefined,
-      unrelay: () => undefined,
-      relays: () => undefined,
-      onDial: () => undefined,
-      marks: () => Effect.succeed([]),
-      onSignIns: () => undefined,
-    };
-    const hosts = {
-      list: () =>
-        [...online.values()].map((machine) => ({
-          ...machine,
-          onDemand: "worker",
-          via: SERVER.origin,
-          onlineSince: 1,
-        })),
-      remove: () => false,
-      machines: {
-        provision: () => {
-          throw new Error("not registered here");
-        },
-      },
-    };
-    const source = signedInSource(SERVER, { port, hosts });
-    const threads = options.threads ?? (() => []);
-    const claims = memoryMachineClaims();
-    const plan = yield* makeWorkerSandbox({
-      claims,
-      busy: (archived) =>
-        Effect.succeed(
-          new Set(
-            archived.filter((each) => each.title.includes("mid-turn")).map((each) => each.id),
-          ),
-        ),
-      orchestration: {
-        ledger: () => Effect.succeed({ features: [] }),
-      } as never,
-      store: {
-        getThread: () =>
-          Effect.succeed({ checkout: { kind: "main", path: "/repo" }, workspaceId: WORKSPACE }),
-        getWorkspace: () =>
-          Effect.succeed({ charter: { maxConcurrentWorkers: 10, ...options.charter } }),
-        listThreads: Effect.sync(threads),
-      } as never,
-      onDemand: undefined,
-      signedIn:
-        options.offered === false
-          ? undefined
-          : { port, source: Effect.succeed({ source, server: SERVER }) },
-      workerHosts: undefined,
-      joined: () => hosts.list() as never,
-    });
-    let asked = 0;
-    const spawn = (sandbox: WorkerSandbox | undefined, title = `Spawn ${++asked}`) =>
-      plan(CALLER, { title, feature: "f", project: "shop" }, sandbox);
-    const startsOf = () => calls.filter((each) => each.call === "start");
-    const attachesOf = () =>
-      calls.filter((each) => each.call === "workers" && each.body["attach"] !== undefined);
-    return { spawn, plan, calls, startsOf, attachesOf, online, seated, claims };
-  });
-
-const prepare = (planned: { readonly prepare: Effect.Effect<unknown, unknown, Scope.Scope> }) =>
-  Effect.gen(function* () {
-    const scope = yield* Scope.make();
-    const ready = yield* planned.prepare.pipe(Scope.provide(scope), Effect.exit);
-    return { ready, close: Scope.close(scope, Exit.void) };
-  });
 
 describe("a worker packed onto a hosted machine", () => {
   it.effect("fills one shared machine from a burst of spawns, instead of starting several", () =>
@@ -559,9 +385,6 @@ describe("a machine named for a worker, with no way round its checks", () => {
   );
 });
 
-const failure = <A>(exit: Exit.Exit<A, unknown>) =>
-  Exit.isFailure(exit) ? String(exit.cause) : "placed";
-
 /** A planner whose first spawn, under one project, feature and title, has its worker placed. */
 const titled = (sandbox: WorkerSandbox, options: Parameters<typeof setup>[0] = {}) =>
   Effect.gen(function* () {
@@ -735,23 +558,424 @@ describe("one decision for every way onto a workers' machine", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts a finished worker's place as taken, so one that resumes finds it its own", () =>
+  it.effect("packs into a resting worker's place, and never one with something still pending", () =>
     Effect.gen(function* () {
       const placement = { machine: name, packing: "shared" as const };
-      // With a cap of two: A's work is over, B keeps the machine at work. Whatever a ledger says
-      // of A, it is open, and a message puts it back to work: no ledger is asked.
+      // With a cap of two: A's work is over, B keeps the machine at work.
       const threads = [worker("a", id, placement), worker("b", id, placement)];
-      const { plan: made, online } = yield* setup({ cap: 2, threads: () => threads });
+      let a: Record<string, unknown> = { ...DONE, threadId: "a", wakes: [{ kind: "time" }] };
+      const { plan: made, online } = yield* setup({
+        cap: 2,
+        threads: () => threads,
+        ledger: () => [{ workers: [a] }],
+      });
       online.set(name, { id, name });
       const input = { title: "C", feature: "f", project: "shop" };
-      // C is not packed into A's place, by name or by the pool.
+      // A wake is pending for A: it is still at work, so C is not packed into its place.
       expect(failure(yield* Effect.exit(made(CALLER, input, { shareWith: name })))).toMatch(
         /is for 2 workers and has 2/,
       );
       expect((yield* made(CALLER, input, { shared: true }))?.name).not.toBe(name);
-      // Once A is archived its place is free.
-      threads[0] = { ...threads[0]!, parked: true };
-      expect((yield* made(CALLER, input, { shareWith: name }))?.name).toBe(name);
+      // Done with nothing pending, A rests: its place is free, in the pool as by name.
+      a = { ...DONE, threadId: "a" };
+      expect((yield* made(CALLER, input, { shared: true }))?.name).toBe(name);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("packing machines tightly", () => {
+  const name = "worker-00000000ab";
+  const id = `m-${name}`;
+  const placement = (seat: string) => ({ machine: name, packing: "shared" as const, seat });
+
+  it.effect("gives up archived workers' seats as the next worker takes one, in one call", () =>
+    Effect.gen(function* () {
+      // Four seats at the provider, two of them archived workers' it has not let go of yet.
+      const threads = [
+        worker("a", id, placement("sa")),
+        worker("b", id, placement("sb")),
+        worker("c", id, placement("sc"), { parked: true }),
+        worker("d", id, placement("sd"), { parked: true, title: "Worker d mid-turn" }),
+        worker("e", id, placement("se"), { parked: true }),
+      ];
+      const { spawn, online, seated, attachesOf } = yield* setup({ threads: () => threads });
+      online.set(name, { id, name });
+      seated.set(name, ["sa", "sb", "sc", "sd", "se"].slice(0, 4));
+      const planned = yield* spawn({ shareWith: name });
+      expect(Exit.isSuccess((yield* prepare(planned!)).ready)).toBe(true);
+      // C's seat goes in the same call; D, archived mid-turn, keeps its place until that ends.
+      expect(attachesOf().at(-1)?.body["detach"]).toEqual(["sc", "se"]);
+      expect(seated.get(name)).toEqual(["sa", "sb", "sd", planned!.placement.seat]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives up a resting worker's seat, and keeps one with something pending", () =>
+    Effect.gen(function* () {
+      const threads = [worker("a", id, placement("sa")), worker("r", id, placement("sr"))];
+      const { spawn, online, seated } = yield* setup({
+        cap: 2,
+        threads: () => threads,
+        ledger: () => [{ workers: [{ ...DONE, threadId: "r" }] }],
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa", "sr"]);
+      const planned = yield* spawn({ shared: true });
+      expect(planned?.name).toBe(name);
+      expect(Exit.isSuccess((yield* prepare(planned!)).ready)).toBe(true);
+      expect(seated.get(name)).toEqual(["sa", planned!.placement.seat]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("passes over a shared machine its provider says is full, and starts a new one", () =>
+    Effect.gen(function* () {
+      // The provider holds a seat here that is no worker's this Gram knows of.
+      const threads = [worker("a", id, placement("sa"))];
+      const { spawn, online, seated, startsOf } = yield* setup({ cap: 2, threads: () => threads });
+      online.set(name, { id, name });
+      seated.set(name, ["sa", "s-unknown"]);
+      const planned = yield* spawn({ shared: true });
+      expect(planned?.name).not.toBe(name);
+      expect(Exit.isSuccess((yield* prepare(planned!)).ready)).toBe(true);
+      expect(startsOf()).toHaveLength(1);
+      expect(planned?.placement).toMatchObject({ packing: "shared" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("says which machines have room when the one named has none", () =>
+    Effect.gen(function* () {
+      const other = "worker-00000000ac";
+      const otherId = `m-${other}`;
+      const threads = [
+        worker("a", id, placement("sa")),
+        worker("b", id, placement("sb")),
+        worker("c", otherId, { machine: other, packing: "shared", seat: "sc" }),
+      ];
+      const { spawn, online, seated } = yield* setup({ cap: 2, threads: () => threads });
+      online.set(name, { id, name });
+      online.set(other, { id: otherId, name: other });
+      expect(failure(yield* Effect.exit(spawn({ shareWith: name })))).toMatch(
+        /is for 2 workers and has 2 .*Machines with room: worker-00000000ac \(1 free\)/,
+      );
+      // Full at its provider only: the refusal as its seat is asked says the same.
+      threads.splice(1, 1);
+      seated.set(name, ["sa", "s-unknown"]);
+      const planned = yield* spawn({ shareWith: name });
+      const { ready } = yield* prepare(planned!);
+      expect(failure(ready)).toMatch(
+        /it takes no more workers.*Machines with room: worker-00000000ac \(1 free\)/,
+      );
+      // With no room anywhere, it says a shared spawn starts a new machine.
+      seated.set(other, ["sc", "s-unknown"]);
+      const last = yield* prepare((yield* spawn({ shareWith: other }))!);
+      expect(failure(last.ready)).toMatch(
+        /None of your other machines has room: sandbox: \{"shared": true\} starts a new shared one/,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows each machine's free slots as a spawn finds them", () =>
+    Effect.gen(function* () {
+      const shown = "worker-00000000ad";
+      const at = (seat: string) => ({ machine: shown, packing: "shared" as const, seat });
+      const threads = [
+        worker("a", `m-${shown}`, at("sa")),
+        worker("r", `m-${shown}`, at("sr")),
+        worker("q", `m-${shown}`, at("sq")),
+        worker("p", `m-${shown}`, at("sp"), { parked: true }),
+      ];
+      const { online, seated, deps, claims } = yield* setup({
+        cap: 4,
+        threads: () => threads,
+        ledger: () => [
+          {
+            workers: [
+              { ...DONE, threadId: "r" },
+              { ...DONE, threadId: "q" },
+            ],
+          },
+        ],
+      });
+      online.set(shown, { id: `m-${shown}`, name: shown });
+      claims.claim(shown, { orchestrator: CALLER, mode: "shared", picks: {}, seats: true, at: 1 });
+      // The provider still holds the archived worker's seat, and one that is nobody's here.
+      seated.set(shown, ["sa", "sq", "sp", "s-unknown"]);
+      const tools = yield* makeWorkerMachineTools({
+        sandbox: { ...deps, claims },
+        runtimes: { status: () => Effect.succeed("idle" as const) },
+      });
+      const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
+      const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
+        machines: ReadonlyArray<{ name: string; cap?: number; room?: number }>;
+      };
+      // A counts, R and Q rest, P is archived; the unknown seat takes room all the same.
+      expect(seen.machines.find((each) => each.name === shown)).toMatchObject({ cap: 4, room: 2 });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("what worker_machines lists, and what it says of each", () => {
+  const offline = { offlineFor: 60_000 };
+
+  it.effect("drops a stopped, empty machine at once, and keeps one with work on it", () =>
+    Effect.gen(function* () {
+      const [done, live, seated, aside, empty] = [
+        "worker-00000000b1",
+        "worker-00000000b2",
+        "worker-00000000b3",
+        "worker-00000000b4",
+        "worker-00000000b5",
+      ];
+      const threads = [
+        worker("f", `m-${done}`, sharedOn(done, "sf")),
+        worker("l", `m-${live}`, sharedOn(live, "sl")),
+        worker("g", `m-${aside}`, sharedOn(aside, "sg")),
+      ];
+      const { deps, seated: seats } = yield* setup({
+        threads: () => threads,
+        ledger: () => [
+          {
+            workers: [
+              { ...DONE, threadId: "f" },
+              { ...DONE, threadId: "g" },
+            ],
+          },
+        ],
+      });
+      // The provider still holds a seat on one stopped machine nobody here is on.
+      seats.set(seated, ["s-other"]);
+      const tools = yield* makeWorkerMachineTools({
+        sandbox: {
+          ...deps,
+          joined: () =>
+            [
+              joinedWorkerMachine(done, offline),
+              joinedWorkerMachine(live, offline),
+              joinedWorkerMachine(seated, offline),
+              joinedWorkerMachine(aside, { onlineSince: 1 }),
+              joinedWorkerMachine(empty, offline),
+            ] as never,
+        },
+        runtimes: { status: () => Effect.succeed("idle" as const) },
+        setAside: (id) => id === `m-${aside}`,
+      });
+      const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
+      const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
+        machines: ReadonlyArray<{ name: string }>;
+      };
+      // Offline for a minute with only a finished worker on it, or none: not listed. A live
+      // worker, or a seat its provider holds, keeps a stopped machine listed; one set aside goes.
+      expect(seen.machines.map((each) => each.name).toSorted()).toEqual([live, seated]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows a machine's use and pressure as its provider says them", () =>
+    Effect.gen(function* () {
+      const busy = "worker-00000000b6";
+      const quiet = "worker-00000000b7";
+      const unmeasured = "worker-00000000b8";
+      const threads = [
+        worker("a", `m-${busy}`, sharedOn(busy, "sa")),
+        worker("b", `m-${quiet}`, sharedOn(quiet, "sb")),
+        worker("c", `m-${unmeasured}`, sharedOn(unmeasured, "sc")),
+      ];
+      const usage = {
+        cpu: 3.1,
+        memoryGb: 6.5,
+        memoryLimitGb: 8,
+        at: "2026-11-29T09:00:00Z",
+        room: false,
+        pressure: { cpu: "2026-11-29T08:58:00Z", memory: "2026-11-29T08:50:00Z" },
+      };
+      const { deps, online, seated } = yield* setup({
+        threads: () => threads,
+        rows: {
+          [busy]: { usage },
+          [quiet]: { usage: { cpu: 0.1, memoryGb: 1.2, pressure: { cpu: null, memory: null } } },
+        },
+      });
+      for (const [name, seat] of [
+        [busy, "sa"],
+        [quiet, "sb"],
+        [unmeasured, "sc"],
+      ] as const) {
+        online.set(name, { id: `m-${name}`, name });
+        seated.set(name, [seat]);
+      }
+      const tools = yield* makeWorkerMachineTools({
+        sandbox: deps,
+        runtimes: { status: () => Effect.succeed("idle" as const) },
+      });
+      const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
+      const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
+        machines: ReadonlyArray<Record<string, unknown>>;
+      };
+      const of = (name: string) => seen.machines.find((each) => each["name"] === name);
+      expect(of(busy)).toMatchObject({
+        usage,
+        pressure: "both",
+        pressureSince: "2026-11-29T08:50:00Z",
+      });
+      expect(of(quiet)).toMatchObject({ pressure: "none" });
+      expect(of(quiet)).not.toHaveProperty("pressureSince");
+      // Not measured is said so, never shown as nothing in use.
+      expect(of(unmeasured)).toMatchObject({ usage: "not measured" });
+      expect(of(unmeasured)).not.toHaveProperty("pressure");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a shared machine its provider has no room on, though under its cap", () => {
+  const name = "worker-00000000c1";
+  const id = `m-${name}`;
+  const there = [worker("a", id, sharedOn(name, "sa"))];
+
+  it.effect("puts the worker on a new shared machine, asked for once", () =>
+    Effect.gen(function* () {
+      for (const reason of ["headroom", "unmeasured"]) {
+        const { spawn, online, seated, startsOf, attachesOf } = yield* setup({
+          threads: () => there,
+          noHeadroom: { reason },
+        });
+        online.set(name, { id, name });
+        seated.set(name, ["sa"]);
+        const planned = yield* spawn({ shared: true });
+        expect(planned?.name).toBe(name);
+        const { ready } = yield* prepare(planned!);
+        expect(Exit.isSuccess(ready)).toBe(true);
+        const instead = Exit.isSuccess(ready)
+          ? (ready.value as SandboxPrepared).instead
+          : undefined;
+        expect(instead?.name).toMatch(/^worker-/);
+        expect(instead?.name).not.toBe(name);
+        expect(instead?.placement).toMatchObject({
+          machine: instead?.name,
+          packing: "shared",
+          seat: planned!.placement.seat,
+        });
+        expect(startsOf()).toHaveLength(1);
+        expect(startsOf()[0]?.body["sharing"]).toEqual({ mode: "shared" });
+        expect(attachesOf().map((each) => each.body["name"])).toEqual([name, instead?.name]);
+        // Its seat is on the new machine only.
+        expect(seated.get(name)).toEqual(["sa"]);
+        expect(seated.get(instead!.name)).toEqual([planned!.placement.seat]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never asks for a second machine, should the new one refuse it too", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, startsOf, attachesOf, calls } = yield* setup({
+        threads: () => there,
+        noHeadroom: { reason: "headroom", first: true },
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const { ready } = yield* prepare((yield* spawn({ shared: true }))!);
+      // It says the planned machine had no room, and gives the new one back.
+      expect(failure(ready)).toMatch(
+        new RegExp(`${name} had no memory room .*No worker was placed on worker-`),
+      );
+      expect(startsOf()).toHaveLength(1);
+      expect(attachesOf()).toHaveLength(2);
+      const started = startsOf()[0]?.body["name"];
+      expect(calls.filter((each) => each.call === "stop").map((each) => each.body["name"])).toEqual(
+        [started],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses as before when the provider gives no reason, or the machine was named", () =>
+    Effect.gen(function* () {
+      const old = yield* setup({ threads: () => there, noHeadroom: {} });
+      old.online.set(name, { id, name });
+      old.seated.set(name, ["sa"]);
+      const { ready } = yield* prepare((yield* old.spawn({ shared: true }))!);
+      expect(failure(ready)).toMatch(/it takes no more workers at its size/);
+      expect(old.startsOf()).toHaveLength(0);
+      // A machine named outright is the orchestrator's choice: no machine is started for it.
+      const named = yield* setup({ threads: () => there, noHeadroom: { reason: "headroom" } });
+      named.online.set(name, { id, name });
+      named.seated.set(name, ["sa"]);
+      const refused = yield* prepare((yield* named.spawn({ shareWith: name }))!);
+      expect(failure(refused.ready)).toMatch(/takes no more workers/);
+      expect(named.startsOf()).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("puts two spawns refused together on one new machine", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, startsOf } = yield* setup({
+        threads: () => there,
+        noHeadroom: { reason: "headroom", on: name },
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const planned = [yield* spawn({ shared: true }), yield* spawn({ shared: true })];
+      expect(planned.map((each) => each?.name)).toEqual([name, name]);
+      const ready = yield* Effect.all(
+        planned.map((each) => prepare(each!)),
+        { concurrency: "unbounded" },
+      );
+      const instead = ready.map(({ ready: each }) =>
+        Exit.isSuccess(each) ? (each.value as SandboxPrepared).instead?.name : undefined,
+      );
+      expect(instead[0]).toMatch(/^worker-/);
+      expect(instead[1]).toBe(instead[0]);
+      expect(startsOf()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a retry of a request back to its worker, with no machine asked for", () =>
+    Effect.gen(function* () {
+      const other = "worker-00000000c2";
+      const seat = requestSeat(CALLER, "req-1");
+      const threads = [...there, worker("r", `m-${other}`, sharedOn(other, seat))];
+      const { plan, online, seated, startsOf, attachesOf } = yield* setup({
+        threads: () => threads,
+        noHeadroom: { reason: "headroom" },
+      });
+      online.set(name, { id, name });
+      online.set(other, { id: `m-${other}`, name: other });
+      seated.set(name, ["sa"]);
+      seated.set(other, [seat, "s2", "s3", "s4"]);
+      const again = yield* plan(
+        CALLER,
+        { title: "Retried", feature: "f", project: "shop", clientRequestId: "req-1" },
+        { shared: true },
+      );
+      expect(again?.name).toBe(other);
+      expect(Exit.isSuccess((yield* prepare(again!)).ready)).toBe(true);
+      expect(startsOf()).toHaveLength(0);
+      expect(attachesOf()).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("passes over a machine said to have no room, as a spawn plans", () =>
+    Effect.gen(function* () {
+      // Its provider's list says so.
+      const listed = yield* setup({
+        threads: () => there,
+        rows: { [name]: { usage: { memoryGb: 6, room: false } } },
+      });
+      listed.online.set(name, { id, name });
+      listed.seated.set(name, ["sa"]);
+      expect((yield* listed.spawn({ shared: true }))?.name).not.toBe(name);
+      // Unless that word is older than a reading stands.
+      const stale = yield* setup({
+        threads: () => there,
+        rows: { [name]: { usage: { room: false, at: "2020-01-01T00:00:00Z" } } },
+      });
+      stale.online.set(name, { id, name });
+      stale.seated.set(name, ["sa"]);
+      expect((yield* stale.spawn({ shared: true }))?.name).toBe(name);
+      // Or it refused a seat there for headroom a moment ago.
+      const refused = yield* setup({ threads: () => there, noHeadroom: { reason: "headroom" } });
+      refused.online.set(name, { id, name });
+      refused.seated.set(name, ["sa"]);
+      const first = yield* refused.spawn({ shared: true });
+      expect(Exit.isSuccess((yield* prepare(first!)).ready)).toBe(true);
+      const next = yield* refused.spawn({ shared: true });
+      expect(next?.name).not.toBe(name);
     }).pipe(Effect.scoped),
   );
 });

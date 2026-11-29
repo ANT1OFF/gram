@@ -178,6 +178,19 @@ sent. The claims:
   it other than by a thread's folder.
 - `iat` and `exp`, at most five minutes apart. Make a new statement per request.
 
+A person who signed in through a window's sign-in, one another app lent a window of its own and
+which ends with that app's sign-in, is marked in the header: `"window": true`, named in `crit`
+(`"crit": ["window"]`, and nothing else there). A server that doesn't know the mark refuses the
+statement for its `crit`, so such a person is never let in to one that would let them do more.
+Here they work as their role allows apart from what would outlast that sign-in: shared memory and
+what dreams adopt into it, the orchestrator's charter, resuming orchestration or a feature,
+unparking a thread, letting a held brief go, a project's scripts, a change to a workspace that
+exists (its name, projects, home, charter or environment), the orchestrator's model of one
+(`orchestrator.switch`, a handoff or a task that names it), permission rules kept for every later
+session (`permissionRules` on a close or a worktree's removal), removing a workspace, approving a card that sets up what lasts (a routine, a
+workspace's or project's settings) and approving a tool for every later session. Each is refused
+with a message that says to use a browser; pausing, stopping and declining stay theirs.
+
 Each person keeps their own view. The pane grid and which pane has the focus are saved under the
 person's `sub`, beside the settings everyone shares: a person reads the shared settings with their
 own laid over them, a change to their own is written for them alone, and only their own
