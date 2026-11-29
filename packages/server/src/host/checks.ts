@@ -1,4 +1,4 @@
-import { type HostCheckResult, HostFailed } from "@gram/contracts";
+import { type HostCheckResult, HostFailed } from "@gram/contracts/host";
 import { git, Proc, type ProcOutput, type ProcShape, remoteGit } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,8 +1,6 @@
 import { NOT_READABLE, readableByOf, readerMay } from "./readable-by.ts";
 import {
   type AnswerQuestionResult,
-  DESKTOP_ASK_REFUSAL,
-  isDesktopAskId,
   type AnswerWorkerQuestionInput,
   type MemoryQuestion,
   InvalidState,
@@ -14,6 +12,7 @@ import {
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
+import { DESKTOP_ASK_REFUSAL, isDesktopAskId } from "@gram/contracts/host";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -12,6 +12,19 @@ import {
   AgentUnavailable,
   type AgentKind,
   AnswerUndelivered,
+  HOST_PROTOCOL_OLDEST,
+  HOST_PROTOCOL_VERSION,
+  InterruptHung,
+  ModeRefused,
+  type HostId,
+  HostUnavailable,
+  InvalidState,
+  LOCAL_HOST_ID,
+  NotFound,
+  type TerminalEvent,
+  type UserInput,
+} from "@gram/contracts";
+import {
   type HostAgentReload,
   type HostStatus,
   type HostStopKept,
@@ -22,11 +35,7 @@ import {
   HostUpdateRefused,
   type HostSessionOpen,
   type HostSessionOpened,
-  HOST_PROTOCOL_OLDEST,
-  HOST_PROTOCOL_VERSION,
   HOST_REQUIRED_CAPABILITIES,
-  InterruptHung,
-  ModeRefused,
   type HostCapability,
   hostServes,
   type HostCheckResult,
@@ -36,20 +45,12 @@ import {
   type HostAppToolsAnswer,
   type HostAppToolsRequest,
   type HostHello,
-  type HostId,
-  type HostPortScan,
   type LoopbackEvent,
   type LoopbackHost,
   HostRpcs as BaseHostRpcs,
-  HostUnavailable,
-  InvalidState,
-  LOCAL_HOST_ID,
   type MachineComputeIncident,
   HostWorktreeFailed,
-  NotFound,
-  type TerminalEvent,
-  type UserInput,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import {
   type ProcError,
   ProcSpawnError,
@@ -68,6 +69,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { PortScan } from "../ports/scan.ts";
+import { scanFromWire, scanToWire } from "./port-scan-wire.ts";
 import {
   NetAddress,
   RpcClient,
@@ -221,35 +223,6 @@ export const HOST_FENCED_REASON =
   "Gram runs this machine on another disk now. To make this disk the machine: gram-host new-disk";
 
 export { HOST_FEATURES } from "./host-features.ts";
-
-const pairs = (map: ReadonlyMap<number, ReadonlyArray<number>>) =>
-  [...map].map(([pid, values]) => [pid, [...values]] as const);
-
-/** A scan as lists, for the wire. */
-export const scanToWire = (scan: PortScan): HostPortScan => ({
-  listening: pairs(scan.listening),
-  children: pairs(scan.children),
-  ...(scan.processes === undefined
-    ? {}
-    : {
-        processes: [...scan.processes.values()].map((row) => ({
-          pid: row.pid,
-          ppid: row.ppid,
-          ...(row.pgid === undefined ? {} : { pgid: row.pgid }),
-          ...(row.tpgid === undefined ? {} : { tpgid: row.tpgid }),
-          command: row.command,
-        })),
-      }),
-});
-
-/** A scan off the wire, as the port chips read it. */
-export const scanFromWire = (wire: HostPortScan): PortScan => ({
-  listening: new Map(wire.listening),
-  children: new Map(wire.children),
-  ...(wire.processes === undefined
-    ? {}
-    : { processes: new Map(wire.processes.map((row) => [row.pid, row] as const)) }),
-});
 
 const failureText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

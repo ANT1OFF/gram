@@ -2,7 +2,7 @@
 // from it can answer one naming the card (`asks/answer`'s `shown`).
 
 import { describe, expect, it } from "@effect/vitest";
-import type { SinkBatch, SinkEvent } from "@gram/contracts";
+import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import {

@@ -1,4 +1,5 @@
-import { HostFailed, type HostId, type HostUnavailable, type ThreadId } from "@gram/contracts";
+import type { HostId, HostUnavailable, ThreadId } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";

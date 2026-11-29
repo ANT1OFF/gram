@@ -1,7 +1,6 @@
 import {
   checkoutRoots,
   effectiveCheckout,
-  HOST_FILE_PART_BYTES,
   hostOf,
   InvalidState,
   isCredentialPath,
@@ -20,6 +19,7 @@ import {
   type WorkspaceOutput,
   type WorkspaceOutputsPage,
 } from "@gram/contracts";
+import { HOST_FILE_PART_BYTES } from "@gram/contracts/host";
 import { isInside, tryRealPath } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

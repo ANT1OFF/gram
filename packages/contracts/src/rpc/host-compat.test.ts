@@ -4,12 +4,8 @@ import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import { describe, expect, it } from "vitest";
-import {
-  HOST_PROTOCOL_OLDEST,
-  HOST_PROTOCOL_VERSION,
-  HOST_REQUIRED_CAPABILITIES,
-  HostRpcs,
-} from "./host.ts";
+import { HOST_PROTOCOL_OLDEST, HOST_PROTOCOL_VERSION } from "../host-protocol.ts";
+import { HOST_REQUIRED_CAPABILITIES, HostRpcs } from "./host.ts";
 import { describeHostWire, type HostWire, hostWireBreaks, type WireBreak } from "./host-wire.ts";
 
 /**

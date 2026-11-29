@@ -1,11 +1,7 @@
 import { request as httpRequest } from "node:http";
 
-import {
-  type HostAppToolsAnswer,
-  type HostAppToolsRequest,
-  type HostId,
-  sessionHostOf,
-} from "@gram/contracts";
+import { type HostId, sessionHostOf } from "@gram/contracts";
+import type { HostAppToolsAnswer, HostAppToolsRequest } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 
 import { bearerToken, MCP_PATH } from "../http/auth.ts";

@@ -32,6 +32,16 @@ process never imports the web app or agent code, and takes only the server's lig
 entries (`logging`, `updates`, `host/launch-args`), because the server runs as its
 own process. `gram/no-cross-package-path` refuses a relative path from one package's
 sources into another, which would skip all of the above.
+Contracts only the server or a host process uses at runtime sit behind their own
+entries, `@gram/contracts/host` (the host and device protocols, worker machines,
+desktop asks) and `@gram/contracts/server` (what only the server reads, such as
+thread profiles, transfers and the shared folder). The root `@gram/contracts` is
+what the web app loads, all of it in its first paint; the web app takes only
+types from the other two, and `packages/contracts/src/entries.test.ts` holds every
+other entry to bringing in nothing of theirs by value, so adding a host call or a
+server-only schema never changes what the browser loads. A value the browser needs
+goes in a module the root exports; give a host-only or server-only module to one of
+those two entries.
 Contracts carry shared shape; agent adapters own protocol mechanics; server services
 own application state/authorization; shell owns native process/window behavior;
 web consumes those interfaces. Keep native Electron imports out of server helpers,

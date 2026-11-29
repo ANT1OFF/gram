@@ -1,7 +1,8 @@
 // A profile whose workplace is repositories, through the RPC handler, on real git and the fake
 // agent: the remote is a bare repository on this disk, reached through `insteadOf`.
 import { describe, expect, it } from "@effect/vitest";
-import { applySettingsPatch, InvalidState, type ThreadProfile } from "@gram/contracts";
+import { applySettingsPatch, InvalidState } from "@gram/contracts";
+import type { ThreadProfile } from "@gram/contracts/server";
 import { Proc, ProcLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

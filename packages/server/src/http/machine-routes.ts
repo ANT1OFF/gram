@@ -6,13 +6,13 @@ import type * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import {
   HOST_PROTOCOL_VERSION,
-  HostFailed,
   HostId,
   InvalidState,
   LOCAL_HOST_ID,
   NotFound,
   sessionHostOf,
 } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import {
   type ClaudeTokenCapture,
   makeClaudeTokenCapture,

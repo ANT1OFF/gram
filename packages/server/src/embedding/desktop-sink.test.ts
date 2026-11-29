@@ -5,9 +5,6 @@
 
 import { describe, expect, it } from "@effect/vitest";
 import {
-  type AsksTarget,
-  minimalAskBatch,
-  type SinkBatch,
   type Thread,
   type ThreadId,
   type WaitId,
@@ -15,6 +12,8 @@ import {
   type WorkspaceId,
   NotFound,
 } from "@gram/contracts";
+import { type AsksTarget, minimalAskBatch } from "@gram/contracts/host";
+import type { SinkBatch } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

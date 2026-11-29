@@ -5,21 +5,23 @@ import {
   GitError,
   type GitState,
   hostOf,
-  type HostAppToolsAnswer,
-  type HostAppToolsRequest,
   type HostId,
   type HostUnavailable,
   InvalidState,
-  type MachineComputeIncident,
   NotFound,
   type TerminalId,
   type Project,
   type Thread,
-  type HostSessionOpen,
   type ThreadId,
   ThreadNotFound,
   WorktreeDirty,
 } from "@gram/contracts";
+import type {
+  HostAppToolsAnswer,
+  HostAppToolsRequest,
+  MachineComputeIncident,
+  HostSessionOpen,
+} from "@gram/contracts/host";
 import {
   git,
   type GitStateRuntime,
@@ -28,7 +30,6 @@ import {
   type ProcShape,
   type Worktrees,
 } from "@gram/git";
-import { posix, win32 } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -61,40 +62,9 @@ import { olderHost } from "./folders.ts";
 import { recordedCloneIdentity } from "../git/recorded-clone.ts";
 import { cloneFolderOf, cloneIdentityOf } from "./repos.ts";
 import type { WorkerHost } from "./worker-host.ts";
-import { HOST_THREADS_DIR, type HostThreadPlaces } from "./thread-places.ts";
+import type { HostThreadPlaces } from "./thread-places.ts";
+import { CLONE_DEPTH, ownThreadFolder, plausibleFolder } from "./thread-folder.ts";
 import { cutHostText } from "./stop.ts";
-
-const CLONE_DEPTH = 3;
-
-/**
- * Whether a folder a host answers with is one Gram records as a thread's: absolute, written
- * plainly (no `.` or `..`), and at least `depth` folders below the root. A host's answer is that
- * machine's word, and a checkout's path decides where the server routes its calls.
- */
-export const plausibleFolder = (path: string, depth: number): boolean => {
-  if (posix.isAbsolute(path)) {
-    const parts = path.split("/").filter((part) => part !== "");
-    return parts.length >= depth && !parts.some((part) => part === "." || part === "..");
-  }
-  if (win32.isAbsolute(path) && /^[A-Za-z]:[\\/]/.test(path)) {
-    const parts = path
-      .slice(3)
-      .split(/[\\/]/)
-      .filter((part) => part !== "");
-    return parts.length >= depth && !parts.some((part) => part === "." || part === "..");
-  }
-  return false;
-};
-
-/**
- * Whether a host's answer for `threadId`'s own folder is one: plausible, and its clones'
- * `.threads/<thread id>`, never another thread's folder nor one of the machine's broad folders.
- */
-export const ownThreadFolder = (path: string, threadId: string): boolean => {
-  if (!plausibleFolder(path, CLONE_DEPTH + 1)) return false;
-  const parts = path.split(posix.isAbsolute(path) ? "/" : /[\\/]/).filter((part) => part !== "");
-  return parts.at(-1) === threadId && parts.at(-2) === HOST_THREADS_DIR;
-};
 
 const checkedPlaces = (machine: Machine, places: HostThreadPlaces): HostThreadPlaces => ({
   ...places,

@@ -1,8 +1,5 @@
-import {
-  MACHINE_LOST_DURING_MAX,
-  type MachineComputeIncident,
-  type ThreadId,
-} from "@gram/contracts";
+import { MACHINE_LOST_DURING_MAX, type ThreadId } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { EventHub } from "../events/event-hub.ts";

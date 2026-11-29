@@ -9,13 +9,11 @@ import {
   HostId,
   HostUnavailable,
   LOCAL_HOST_ID,
-  profileBindingOf,
-  type ProfileFile,
   type Thread,
   ThreadId,
   ThreadNotFound,
-  type ThreadProfile,
 } from "@gram/contracts";
+import { profileBindingOf, type ProfileFile, type ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

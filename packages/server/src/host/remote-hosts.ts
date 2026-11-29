@@ -1,12 +1,10 @@
 import {
-  type HostHello,
   HostId,
-  type HostStatus,
   HostUnavailable,
-  type MachineComputeIncident,
   type MachineProviderWord,
   type MachineState,
 } from "@gram/contracts";
+import type { HostHello, HostStatus, MachineComputeIncident } from "@gram/contracts/host";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

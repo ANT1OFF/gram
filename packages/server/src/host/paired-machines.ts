@@ -1,7 +1,8 @@
 import type { KeyObject } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { fieldsOf, hostedOrigin, type HostId, type HostStatus } from "@gram/contracts";
+import { fieldsOf, hostedOrigin, type HostId } from "@gram/contracts";
+import type { HostStatus } from "@gram/contracts/host";
 import { makeLaunchToken, tokensEqual } from "../http/auth.ts";
 import { privateJsonFile } from "../http/remote-sessions.ts";
 import { makeDialNonceRecord } from "./dial-nonce-record.ts";

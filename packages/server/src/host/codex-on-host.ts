@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { GatewayKeyProvider, type AgentHost } from "@gram/agents";
 import { type CodexHost, CodexHostLive } from "@gram/agents/codex";
-import type { AgentUnavailable, HostCodexStatus } from "@gram/contracts";
+import type { AgentUnavailable } from "@gram/contracts";
+import type { HostCodexStatus } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { installOutwardRules, removeOutwardRules } from "../gateway/codex-home.ts";

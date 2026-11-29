@@ -1,4 +1,5 @@
-import { InvalidState, THREAD_READERS_MAX, type ThreadId } from "@gram/contracts";
+import { InvalidState, type ThreadId } from "@gram/contracts";
+import { THREAD_READERS_MAX } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";

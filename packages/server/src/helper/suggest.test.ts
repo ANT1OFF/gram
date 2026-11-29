@@ -2,18 +2,16 @@ const REVIEW_BOT_FIXTURE = [
   { loginPattern: "example-code-review[bot]", rereviewCommand: "/agent review", canApprove: true },
 ];
 import { describe, expect, it } from "@effect/vitest";
-import {
-  PR_RULES,
-  prContextOf,
-  type PrContext,
-  type GramUIMessage,
-  type Thread,
-  type ThreadId,
-  type ThreadStatus,
-  type ThreadSuggestions,
-  type TurnEndReason,
-  type TurnId,
+import type {
+  GramUIMessage,
+  Thread,
+  ThreadId,
+  ThreadStatus,
+  ThreadSuggestions,
+  TurnEndReason,
+  TurnId,
 } from "@gram/contracts";
+import { PR_RULES, prContextOf, type PrContext } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 
 import { prPromptBlock } from "./pr-context.ts";

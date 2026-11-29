@@ -3,6 +3,10 @@ import {
   HostId,
   hostOf,
   isLocalHost,
+  type Thread,
+  type WorkspaceId,
+} from "@gram/contracts";
+import {
   isSharedHeldName,
   isSharedPath,
   isSharedWorkspaceId,
@@ -12,9 +16,7 @@ import {
   SHARED_CLEAR_SHARE,
   SHARED_NEAR_SHARE,
   type SharedListing,
-  type Thread,
-  type WorkspaceId,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

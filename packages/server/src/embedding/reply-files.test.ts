@@ -2,7 +2,8 @@
 // that go out; kept by the reply's id for the host to read back; refused when the hook refuses,
 // and never read from a file that may hold credentials.
 import { describe, expect, it } from "@effect/vitest";
-import { applySettingsPatch, type SinkBatch, type SinkEvent } from "@gram/contracts";
+import { applySettingsPatch } from "@gram/contracts";
+import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { createHash } from "node:crypto";

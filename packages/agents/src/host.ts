@@ -14,7 +14,6 @@ import type {
   ConnectorTool,
   HostId,
   InterruptHung,
-  MachineComputeIncident,
   McpScope,
   McpServerConfig,
   ModeRefused,
@@ -30,6 +29,7 @@ import type {
   ThreadId,
   UserInput,
 } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";

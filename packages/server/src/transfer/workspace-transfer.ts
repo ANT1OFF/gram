@@ -1,28 +1,30 @@
 import { notePrivacy } from "../embedding/readable-by.ts";
 import {
   availableWorkspaceName,
-  BUNDLE_EVENTS_MAX,
-  BUNDLE_MESSAGES_MAX,
-  BUNDLE_WORKERS_MAX,
-  bundleReadable,
   effectiveCheckout,
   embeddingOn,
   InvalidState,
-  type BundleProject,
-  type BundleWorker,
-  type ExportWorkspaceInput,
-  type ImportWorkspaceInput,
-  type ImportWorkspaceResult,
   type NotFound,
   type Project,
   type ProjectId,
   type Thread,
   ThreadId,
   type ThreadStatus,
-  type WorkspaceBundle,
   type WorkspaceState,
-  WORKSPACE_BUNDLE_FORMAT,
 } from "@gram/contracts";
+import {
+  BUNDLE_EVENTS_MAX,
+  BUNDLE_MESSAGES_MAX,
+  BUNDLE_WORKERS_MAX,
+  bundleReadable,
+  type BundleProject,
+  type BundleWorker,
+  type ExportWorkspaceInput,
+  type ImportWorkspaceInput,
+  type ImportWorkspaceResult,
+  type WorkspaceBundle,
+  WORKSPACE_BUNDLE_FORMAT,
+} from "@gram/contracts/server";
 import { Proc, projectRootKey } from "@gram/git";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";

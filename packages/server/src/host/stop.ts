@@ -1,3 +1,4 @@
+import { SAVED_DIFF_BYTES, type SavedDiff, type ThreadId } from "@gram/contracts";
 import {
   type HostBusy,
   HostFailed,
@@ -5,10 +6,7 @@ import {
   type HostStopKept,
   type HostStopPrepared,
   type HostStopRestored,
-  SAVED_DIFF_BYTES,
-  type SavedDiff,
-  type ThreadId,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import {
   asideBranchOf,
   type CheckpointError,

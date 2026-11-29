@@ -6,17 +6,19 @@ import {
   type ClaudeSignIn,
   type HostId,
   type AgentModel,
-  type HostCodexStatus,
-  type HostAntigravityStatus,
-  type HostGrokStatus,
-  type HostOpenCodeStatus,
-  type HostModel,
-  type HostStatus,
-  type HostTool,
   InvalidState,
   LOCAL_HOST_ID,
   type TerminalOpened,
 } from "@gram/contracts";
+import type {
+  HostCodexStatus,
+  HostAntigravityStatus,
+  HostGrokStatus,
+  HostOpenCodeStatus,
+  HostModel,
+  HostStatus,
+  HostTool,
+} from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { parseToolVersion } from "../launch-checks/checks.ts";
 import { NOT_YOUR_MACHINE } from "./ownership.ts";

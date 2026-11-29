@@ -3,7 +3,8 @@
 // itself at its budget.
 
 import { describe, expect, it } from "@effect/vitest";
-import { HostFailed, type HostId, HostUnavailable, type ThreadId } from "@gram/contracts";
+import { type HostId, HostUnavailable, type ThreadId } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -1,12 +1,5 @@
-import {
-  HostId,
-  InvalidState,
-  SHARED_FILES_MAX,
-  type SharedListing,
-  type Thread,
-  ThreadId,
-  WorkspaceId,
-} from "@gram/contracts";
+import { HostId, InvalidState, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
+import { SHARED_FILES_MAX, type SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
