@@ -391,8 +391,10 @@ export type IdleCompactKind = typeof IdleCompactKind.Type;
  * - `orchestrator`: on its orchestrator's own machine, as it always did.
  * - `shared`: on one of the orchestrator's shared machines, packed up to the cap.
  * - `own`: on a machine of its own.
+ * - `dedicated`: on a machine of its own that carries one worker at a time, and no other while
+ *   it is there.
  */
-export const WorkerPackingDefault = Schema.Literals(["orchestrator", "shared", "own"]);
+export const WorkerPackingDefault = Schema.Literals(["orchestrator", "shared", "own", "dedicated"]);
 export type WorkerPackingDefault = typeof WorkerPackingDefault.Type;
 
 /**

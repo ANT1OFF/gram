@@ -6,9 +6,19 @@ import {
   type OrchestratorCharter,
   type WorkerPackingDefault,
   workerPackingOf,
+  type WorkspaceId,
 } from "@gram/contracts";
+import {
+  packingAllowed,
+  packingCap,
+  WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
+import { useQuery } from "@tanstack/react-query";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { formatClockTime } from "@/lib/time";
+import { useApi } from "@/api/context";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { OptionGroup, SettingRow } from "./fields";
@@ -22,12 +32,14 @@ const PACKING_CHOICES: ReadonlyArray<{ value: WorkerPackingDefault; label: strin
   { value: "orchestrator", label: "Its machine" },
   { value: "shared", label: "Shared" },
   { value: "own", label: "One each" },
+  { value: "dedicated", label: "Dedicated" },
 ];
 
 const PACKING_SAVED: Readonly<Record<WorkerPackingDefault, string>> = {
   orchestrator: "Workers run on the orchestrator's machine",
   shared: "Workers share hosted machines",
   own: "Each worker gets a hosted machine",
+  dedicated: "Each worker gets a dedicated hosted machine",
 };
 
 const HEAVY_CHOICES: ReadonlyArray<{ value: HeavySteps; label: string }> = [
@@ -39,6 +51,10 @@ const HEAVY_SAVED: Readonly<Record<HeavySteps, string>> = {
   takeTurns: "Heavy steps on a shared machine take turns",
   grow: "A shared machine grows for heavy steps at once",
 };
+
+const NOT_ALLOWED = "Your organisation doesn't allow it";
+
+const decodeAllowance = Schema.decodeUnknownOption(WorkerPackingAllowance);
 
 const CAP_CHOICES = [
   { value: "provider", label: "Its own" },
@@ -57,24 +73,44 @@ type CapChoice = "provider" | `${number}`;
  * orchestrator's machine, and a machine's own cap applies.
  */
 export function WorkerPackingField({
+  workspaceId,
   charter,
   disabled,
   onChange,
 }: {
+  workspaceId: WorkspaceId;
   charter: OrchestratorCharter;
   disabled: boolean;
   onChange: (charter: OrchestratorCharter, title: string) => void;
 }) {
+  const api = useApi();
   const hosted = useServerSettings((s) => s.settings !== undefined && embeddingOn(s.settings));
+  const { data } = useQuery({
+    queryKey: ["workerPacking", workspaceId],
+    queryFn: () => api.workerPackingAllowance(workspaceId),
+    enabled: hosted,
+    retry: false,
+  });
   if (!hosted) return null;
+  const allowance = Option.getOrUndefined(decodeAllowance(data));
   const packing = workerPackingOf(charter);
+  const packingOptions = PACKING_CHOICES.map((choice) =>
+    packingAllowed(allowance, choice.value) ? choice : { ...choice, disabledReason: NOT_ALLOWED },
+  );
+  const most = packingCap(allowance);
   const cap = charter.workersPerMachine;
   const capValue: CapChoice = cap === undefined ? "provider" : `${cap}`;
   const heavy = heavyStepsOf(charter);
   const heavySet = heavyStepsSetOf(charter);
-  const capOptions = CAP_CHOICES.some((choice) => choice.value === capValue)
-    ? CAP_CHOICES
-    : [...CAP_CHOICES, { value: capValue, label: String(cap) }];
+  const capOptions = (
+    CAP_CHOICES.some((choice) => choice.value === capValue)
+      ? CAP_CHOICES
+      : [...CAP_CHOICES, { value: capValue, label: String(cap) }]
+  ).map((choice) =>
+    most === undefined || choice.value === "provider" || Number(choice.value) <= most
+      ? choice
+      : { ...choice, disabledReason: `Your organisation allows at most ${most}` },
+  );
   return (
     <>
       <div data-testid="worker-packing" data-value={packing}>
@@ -85,7 +121,7 @@ export function WorkerPackingField({
         >
           <OptionGroup
             label="Workers run on"
-            options={PACKING_CHOICES}
+            options={packingOptions}
             value={packing}
             disabled={disabled}
             onChange={(choice) =>

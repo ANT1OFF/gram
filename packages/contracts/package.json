@@ -21,6 +21,10 @@
       "types": "./src/agent-support.ts",
       "default": "./src/agent-support.ts"
     },
+    "./worker-packing-allowance": {
+      "types": "./src/worker-packing-allowance.ts",
+      "default": "./src/worker-packing-allowance.ts"
+    },
     "./link-trust": {
       "types": "./src/entries/link-trust.ts",
       "default": "./src/entries/link-trust.ts"

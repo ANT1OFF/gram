@@ -73,7 +73,8 @@ export const decodeWakeCondition = Schema.decodeUnknownEffect(WakeCondition);
 
 /**
  * Where a worker runs: on a machine of its own (`own`, with the size and processor its work needs,
- * as the host provider offers them; `exclusive` with it for one that is never shared), on one its
+ * as the host provider offers them; `exclusive` with it for one that is never shared), on one that
+ * carries it alone while it is there (`dedicated`, with the same picks), on one its
  * orchestrator already has (`shareWith`, by its name or a worker's thread id on it), on any of its
  * orchestrator's shared machines with room (`shared`), or on its orchestrator's own (`own: false`).
  * Left out, or naming none of them: where the workspace puts workers by default
@@ -81,6 +82,7 @@ export const decodeWakeCondition = Schema.decodeUnknownEffect(WakeCondition);
  */
 export const WorkerSandbox = Schema.Struct({
   own: Schema.optionalKey(Schema.Boolean),
+  dedicated: Schema.optionalKey(Schema.Boolean),
   shared: Schema.optionalKey(Schema.Boolean),
   exclusive: Schema.optionalKey(Schema.Boolean),
   size: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(40))),

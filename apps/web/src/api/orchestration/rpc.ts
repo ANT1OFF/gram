@@ -29,6 +29,8 @@ export const orchestrationRpc = ({ client, connection }: RpcContext): Orchestrat
   taskPreflight: (input) => run(client["workspace.taskPreflight"](input)),
   setOrchestratorCharter: (workspaceId, charter) =>
     run(client["orchestrator.setCharter"]({ workspaceId, charter })),
+  workerPackingAllowance: (workspaceId) =>
+    run(client["orchestrator.workerPacking"]({ workspaceId })),
   setOrchestratorPaused: (workspaceId, paused) =>
     run(client["orchestrator.setPaused"]({ workspaceId, paused })),
   orchestratorLedger: (workspaceId) => run(client["orchestrator.ledger"]({ workspaceId })),

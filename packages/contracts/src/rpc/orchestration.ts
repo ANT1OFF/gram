@@ -76,6 +76,11 @@ export const OrchestrationRpcs = RpcGroup.make(
     success: WorkspaceState,
     error: errors(NotFound, InvalidState),
   }),
+  Rpc.make("orchestrator.workerPacking", {
+    payload: { workspaceId: WorkspaceId },
+    success: Schema.Unknown,
+    error: errors(NotFound),
+  }),
   Rpc.make("orchestrator.setPaused", {
     payload: { workspaceId: WorkspaceId, paused: Schema.Boolean },
     success: WorkspaceState,

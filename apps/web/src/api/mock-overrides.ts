@@ -1,4 +1,5 @@
 import type { AgentKind } from "@gram/contracts";
+import type { WorkerPackingAllowance } from "@gram/contracts/worker-packing-allowance";
 
 /** `"1"`: the session is rejected, as after the server's launch token changed. */
 export const MOCK_SESSION_EXPIRED_KEY = "gram.mock.sessionExpired";
@@ -87,3 +88,21 @@ export const mockHandoffFails = (): boolean => flag(MOCK_HANDOFF_FAILS_KEY) === 
 export const MOCK_DREAM_FAILS_KEY = "gram.mock.dreamFails";
 
 export const mockDreamFails = (): boolean => flag(MOCK_DREAM_FAILS_KEY) === "1";
+
+/**
+ * Comma-separated packing modes the mock's provider of worker machines allows (`dedicated`,
+ * `follow-use`), or `"none"` for a policy that allows neither, so Settings' greyed choices can be
+ * seen. Absent: the provider says nothing of packing.
+ */
+export const MOCK_WORKER_PACKING_KEY = "gram.mock.workerPacking";
+
+export const mockWorkerPacking = (): WorkerPackingAllowance | undefined => {
+  const value = flag(MOCK_WORKER_PACKING_KEY);
+  if (value === null) return undefined;
+  const modes = value
+    .split(",")
+    .filter(
+      (mode): mode is "dedicated" | "follow-use" => mode === "dedicated" || mode === "follow-use",
+    );
+  return { modes };
+};

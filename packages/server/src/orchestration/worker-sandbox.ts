@@ -7,6 +7,7 @@ import {
   type WorkerPlacement,
   workerPackingOf,
 } from "@gram/contracts";
+import { packingAllowed } from "@gram/contracts/worker-packing-allowance";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -36,12 +37,15 @@ export { workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.
 import { refusal } from "./rules.ts";
 import {
   makeSeatHolds,
+  notAllowedWords,
+  packingPickOf,
   picksKey,
   releaseFence,
   roomWords,
   seatRefusedWords,
 } from "./worker-packing.ts";
 import { makeWorkerPlacement } from "./worker-placement.ts";
+import { placeShared } from "./worker-sandbox-shared.ts";
 import { makeWorkerAdmission } from "./worker-admission.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
@@ -52,6 +56,8 @@ import {
   reclaimedWords,
   type SandboxPrepared,
   madeAlready,
+  ownModeOf,
+  sandboxOfDefault,
   movedAndFailedWords,
   PICKS_ARE_FOR_OWN,
   picksNamed,
@@ -239,10 +245,7 @@ export const makeWorkerSandbox = ({
           if (picksNamed(asked)) return yield* fail(PICKS_ARE_FOR_OWN);
           return undefined;
         }
-        const sandbox: WorkerSandbox =
-          named > 0
-            ? (asked ?? {})
-            : { ...asked, ...(byDefault === "shared" ? { shared: true } : { own: true }) };
+        const sandbox = named > 0 ? (asked ?? {}) : { ...asked, ...sandboxOfDefault(byDefault) };
         const yours = defaulted
           ? ' Pass sandbox: {"own": false} to run this one on your machine.'
           : " Leave out sandbox, and the worker runs on your machine.";
@@ -285,6 +288,14 @@ export const makeWorkerSandbox = ({
         if ("refused" in resolved) return yield* fail(resolved.refused);
         const picks = resolved.picks;
         const offer = yield* source.sharing;
+        const pick = packingPickOf(sandbox);
+        if (pick !== undefined && !packingAllowed(offer?.packing, pick))
+          return yield* fail(
+            refusal(
+              "packing_not_allowed",
+              notAllowedWords(pick, offer?.packing, defaulted) + yours,
+            ),
+          );
         const rows = offer === undefined ? undefined : yield* source.machines;
         const identity = source.identity ?? "";
         const mine = (name: string) => joined().find((each) => each.name === name && theirs(each));
@@ -301,7 +312,10 @@ export const makeWorkerSandbox = ({
                   threadOfRequest(threads, {
                     caller,
                     seat: requestSeat(caller, input.clientRequestId!),
-                    own: sandbox.own === true ? mine(ownName) : undefined,
+                    own:
+                      sandbox.own === true || sandbox.dedicated === true
+                        ? mine(ownName)
+                        : undefined,
                     shared: sandbox.shared === true,
                     theirs: (id) => joined().some((each) => each.id === id && theirs(each)),
                   }),
@@ -557,7 +571,12 @@ export const makeWorkerSandbox = ({
                     const there = yield* next.prepare.pipe(Effect.mapError(moved));
                     return {
                       ...there,
-                      instead: { refused: name, name: next.name, placement: next.placement },
+                      instead: there.instead ?? {
+                        refused: name,
+                        name: next.name,
+                        placement: next.placement,
+                        ...(next.joined === true ? { joined: true } : {}),
+                      },
                     };
                   }
                 }
@@ -634,51 +653,31 @@ export const makeWorkerSandbox = ({
             again && joined().find((each) => each.id === hostOf(effectiveCheckout(again)));
           const kept = again?.spawnedBy?.placement;
           if (already && kept) return madeAlready(already.name, source.givesBack, kept);
-          const comingKey = JSON.stringify([caller, identity, key]);
-          const stillComing = (begun: string) =>
-            mine(begun) !== undefined ||
-            seatHolds.on(begun).length > 0 ||
-            machineFlights.has(flightKey(identity, begun));
-          const onNewSharedMachine = (refused: string) =>
-            Semaphore.withPermits(
+          return yield* placeShared(
+            {
+              comingKey: JSON.stringify([caller, identity, key]),
+              coming,
               replacing,
-              1,
-            )(
-              Effect.gen(function* () {
-                const begun = coming.get(comingKey);
-                const name =
-                  begun !== undefined &&
-                  begun !== refused &&
-                  stillComing(begun) &&
-                  (yield* roomOn(begun))
-                    ? begun
-                    : workerMachineName(
-                        caller,
-                        `shared\n${key}\n${input.clientRequestId ?? seat}\nafter ${refused}`,
-                      );
-                coming.set(comingKey, name);
-                return yield* seated(yield* bringUpPlan(name, "shared"), "shared");
-              }),
-            );
-          for (const each of pool)
-            if (yield* roomOn(each.name))
-              return yield* seated(shared(each), "shared", undefined, onNewSharedMachine);
-          const begun = coming.get(comingKey);
-          const still = begun !== undefined && stillComing(begun);
-          if (begun !== undefined && !still) coming.delete(comingKey);
-          const name =
-            begun !== undefined && still && (yield* roomOn(begun))
-              ? begun
-              : workerMachineName(caller, `shared\n${key}\n${input.clientRequestId ?? seat}`);
-          coming.set(comingKey, name);
-          return yield* seated(
-            yield* bringUpPlan(name, "shared"),
-            "shared",
-            undefined,
-            name === begun ? onNewSharedMachine : undefined,
+              roomOn,
+              stillComing: (begun) =>
+                mine(begun) !== undefined ||
+                seatHolds.on(begun).length > 0 ||
+                machineFlights.has(flightKey(identity, begun)),
+              nameFor: (after) =>
+                workerMachineName(
+                  caller,
+                  `shared\n${key}\n${input.clientRequestId ?? seat}${after === undefined ? "" : `\nafter ${after}`}`,
+                ),
+              onPool: (machine, fallback) => seated(shared(machine), "shared", undefined, fallback),
+              onNew: (name, fallback) =>
+                Effect.flatMap(bringUpPlan(name, "shared"), (plan) =>
+                  seated(plan, "shared", undefined, fallback),
+                ),
+            },
+            pool,
           );
         }
-        const mode = sandbox.exclusive === true ? "exclusive" : "own";
+        const mode = ownModeOf(sandbox);
         return yield* seated(yield* bringUpPlan(ownName, mode), mode);
       });
     const byName = (machine: string | undefined) => {
