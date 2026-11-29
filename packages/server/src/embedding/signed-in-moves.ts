@@ -227,7 +227,7 @@ const moveOne = (
         "warn",
         "a worker machine's provider asks to move it but names no run of it; not moved",
       );
-    const key = JSON.stringify([via, machine.name, run.sandboxId, run.generation]);
+    const key = JSON.stringify([via, machine.name, run.sandboxId, run.generation, whenIdle]);
     if (memory.done.has(key)) return "already-done";
     const settle = (outcome: MoveOutcome) =>
       Effect.sync(() => {

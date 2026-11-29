@@ -153,6 +153,21 @@ describe("a hosted worker machine its provider asks to move", () => {
     }),
   );
 
+  it.effect("settles a planned ask apart from a later ask to move the same run now", () =>
+    Effect.gen(function* () {
+      const memory = makeMoveMemory();
+      const planned = provider({
+        whenIdle: true,
+        turns: { running: false, idleSince: NOW - 600_000 },
+        moved: { status: 200, body: { moved: false, code: "not_movable" } },
+      });
+      expect(yield* moveAskedMachines(planned.deps, memory, () => NOW)).toEqual(["refused"]);
+      const now = provider({ turns: { running: true } });
+      expect(yield* moveAskedMachines(now.deps, memory, () => NOW)).toEqual(["moved"]);
+      expect(now.forced).toEqual([true]);
+    }),
+  );
+
   it.effect("isn't touched while nobody asks", () =>
     Effect.gen(function* () {
       const { deps, calls, prepared } = provider({ asking: false });
