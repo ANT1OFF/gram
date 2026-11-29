@@ -752,7 +752,8 @@ Each default below was approved with the mock on 11 November 2026.
    own design and review.
 4. **Workers.** Default: only the thread the person writes to. Letting a worker the orchestrator
    spawned in that turn inherit the device is natural for Gram, and stretches "a turn the person
-   started" over hours of unattended work.
+   started" over hours of unattended work. For files, a read-only copy that workers can read is
+   proposed in [a folder from this Mac](mac-folder-mount.md) instead.
 5. **Confinement by the operating system.** Later, and before any rule: run commands under the
    platform's sandbox (Seatbelt on macOS, Landlock or bubblewrap on Linux) so the folder list
    becomes a real boundary, with the network off unless the folder allows it.
