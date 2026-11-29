@@ -115,12 +115,21 @@ describe("orchestration app tools", () => {
         yield* statusIs(worker.id, "needsApproval");
         expect(
           yield* run(c!.id, "send_message", { threadId: worker.id, text: "Waiting?" }),
-        ).toEqual({ threadId: worker.id, title: "Worker", delivered: "queued" });
+        ).toEqual({
+          threadId: worker.id,
+          title: "Worker",
+          delivered: "queued",
+          heldOnUsersCard: "approval",
+          note: expect.stringContaining("approval card"),
+        });
         expect(
           yield* run(d!.id, "send_message", { threadId: worker.id, text: "Now.", mode: "steer" }),
         ).toMatchObject({
           delivered: "queued",
-          note: "That thread can't be steered right now, so the message was queued.",
+          heldOnUsersCard: "approval",
+          note: expect.stringMatching(
+            /^That thread can't be steered right now, so the message was queued\. Its turn is held on an approval card/,
+          ),
         });
         expect(session.steered).toHaveLength(1);
         const [summary] = (yield* runtimes.snapshot).filter((s) => s.thread.id === worker.id);
