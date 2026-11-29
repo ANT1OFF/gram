@@ -24,3 +24,11 @@ export const fetchRunning = (fetch: SpeechFetch | undefined): boolean =>
   (fetch.progress.kind === "downloading" ||
     fetch.progress.kind === "verifying" ||
     fetch.progress.kind === "absent");
+
+/**
+ * Whether the Accurate stage stopped short (it failed, or Settings stopped it), which the
+ * composer's row says the mic takes up again: the next start fetches what is still missing.
+ */
+export const accurateStalled = (fetch: SpeechFetch | undefined): boolean =>
+  fetch?.stage === "accurate" &&
+  (fetch.progress.kind === "failed" || fetch.progress.kind === "paused");

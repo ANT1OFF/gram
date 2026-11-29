@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS } from "@gram/contracts";
+import { DEFAULT_SETTINGS, DEFAULT_SPEECH_MODEL, SPEECH_ACCURATE_MODELS } from "@gram/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -11,12 +11,12 @@ import { useServerSettings } from "@/settings-sync/store";
 
 import { useDictation } from "./use-dictation";
 
-const setup = () => {
+const setup = (voice: { readonly mode: "live" | "accurate" } = { mode: "live" }) => {
   const api = createMockApi({ speed: 0, autoplay: false, persist: false });
   api.speech.stepMs = 1;
   window.gramMock = api;
   useServerSettings.setState({
-    settings: { ...DEFAULT_SETTINGS, voice: { mode: "live" } },
+    settings: { ...DEFAULT_SETTINGS, voice },
   });
   const install = vi.spyOn(api, "installSpeechModel");
   const lookups = vi.spyOn(api, "speechStatus");
@@ -83,6 +83,31 @@ describe("dictation used before its model is here", () => {
     act(() => hook.result.current.toggle());
     await waitFor(() => expect(install).toHaveBeenCalledOnce());
     expect(hook.result.current.state).toEqual({ phase: "idle" });
+    await waitFor(() => expect(hook.result.current.fetch).toEqual({ stage: "ready" }));
+  });
+
+  it("takes up Accurate models that failed at the next press, dictating Live meanwhile", async () => {
+    const { api, install, hook } = setup({ mode: "accurate" });
+    let failed = false;
+    install.mockImplementation(async (id) => {
+      if (!failed && SPEECH_ACCURATE_MODELS.includes(id)) {
+        failed = true;
+        api.speech.failNext = { reason: "network", message: "The connection dropped." };
+      }
+      return api.speech.install(id);
+    });
+    act(() => hook.result.current.toggle());
+    await waitFor(() =>
+      expect(hook.result.current.fetch).toMatchObject({
+        stage: "accurate",
+        progress: { kind: "failed" },
+      }),
+    );
+    const before = install.mock.calls.length;
+    act(() => hook.result.current.cancel());
+    act(() => hook.result.current.toggle());
+    await waitFor(() => expect(install.mock.calls.length).toBeGreaterThan(before));
+    expect(install.mock.calls.slice(before).map(([id]) => id)).not.toContain(DEFAULT_SPEECH_MODEL);
     await waitFor(() => expect(hook.result.current.fetch).toEqual({ stage: "ready" }));
   });
 });

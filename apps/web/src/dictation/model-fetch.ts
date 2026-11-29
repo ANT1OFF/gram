@@ -34,13 +34,26 @@ export const firstUseModels = async (
   return status.installed === undefined ? { model, accurate } : { accurate };
 };
 
-const startInstallsUnlessBusy = (api: FetchApi, models: readonly SpeechModelId[]) =>
-  inOrder(async () => {
+/**
+ * Starts each install in the lifecycle queue, one already under way (`busy`) being as good as
+ * started, and only if the fetch is still wanted when its turn comes: Settings may have turned
+ * voice input off, and deleted the models, while this waited behind it. Answers whether it did.
+ */
+export const startInstallsIfWanted = (
+  api: FetchApi,
+  models: readonly SpeechModelId[],
+  wanted: () => boolean,
+): Promise<boolean> => {
+  let started = false;
+  return inOrder(async () => {
+    if (!wanted()) return;
+    started = true;
     for (const id of models)
       await api.installSpeechModel(id).catch((error: unknown) => {
         if (!(error instanceof SpeechRefused && error.reason === "busy")) throw error;
       });
-  });
+  }).then(() => started);
+};
 
 const followUntilInstalledFailedOrStopped = (
   api: FetchApi,
@@ -49,6 +62,7 @@ const followUntilInstalledFailedOrStopped = (
   onProgress: (progress: ModelProgress) => void,
 ): Promise<ModelProgress> =>
   new Promise((resolve, reject) => {
+    if (signal.aborted) return resolve({ kind: "absent", totalBytes: 0 });
     const watching = new AbortController();
     const settle = (end: () => void) => {
       watching.abort();
@@ -82,16 +96,22 @@ const followUntilInstalledFailedOrStopped = (
 /**
  * A first use's fetch: the streaming model, then the Accurate models, each stage's progress
  * reported as it goes. Resolves with how it ended: `ready` with the streaming model installed,
- * whether or not the Accurate models made it; otherwise where it stopped.
+ * whether or not the Accurate models made it; otherwise where it stopped. Nothing is installed
+ * once `signal` aborts or `wanted` says no (voice input turned off meanwhile).
  */
 export const fetchForFirstUse = async (
   api: FetchApi,
   plan: { readonly model?: SpeechModelId; readonly accurate: readonly SpeechModelId[] },
   signal: AbortSignal,
   onFetch: (fetch: SpeechFetch) => void,
+  wanted: () => boolean = () => true,
 ): Promise<void> => {
-  const stage = async (name: "model" | "accurate", models: readonly SpeechModelId[]) => {
-    await startInstallsUnlessBusy(api, models);
+  const stage = async (
+    name: "model" | "accurate",
+    models: readonly SpeechModelId[],
+  ): Promise<ModelProgress> => {
+    const go = () => !signal.aborted && wanted();
+    if (!(await startInstallsIfWanted(api, models, go))) return { kind: "absent", totalBytes: 0 };
     return followUntilInstalledFailedOrStopped(api, models, signal, (progress) => {
       if (progress.kind !== "ready" && !signal.aborted) onFetch({ stage: name, progress, models });
     });

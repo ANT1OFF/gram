@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS, withHostingMirror } from "@gram/contracts";
 import { randomBytes } from "node:crypto";
 import { type IncomingHttpHeaders, request as httpRequest } from "node:http";
 import * as Effect from "effect/Effect";
@@ -139,3 +140,6 @@ export const bootCookie = Effect.gen(function* () {
   const setCookie = response.headers["set-cookie"]?.[0] ?? "";
   return setCookie.split(";")[0] ?? "";
 });
+
+/** A fresh store's settings as `settings.get` answers them: the defaults and the hosted mirror. */
+export const ANSWERED_DEFAULTS = withHostingMirror(DEFAULT_SETTINGS);

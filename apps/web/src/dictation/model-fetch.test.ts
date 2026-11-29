@@ -1,9 +1,10 @@
 import { DEFAULT_SPEECH_MODEL, SPEECH_ACCURATE_MODELS } from "@gram/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createSpeechMock } from "@/api/speech/mock";
 
 import type { SpeechFetch } from "./fetch-state";
+import { inOrder } from "./lifecycle";
 import { fetchForFirstUse, firstUseModels, stopFetch } from "./model-fetch";
 
 const fastMock = () => {
@@ -94,5 +95,38 @@ describe("a first use's fetch", () => {
       progress: { kind: "failed", reason: "network" },
     });
     expect(await installed(api, DEFAULT_SPEECH_MODEL)).toBe(false);
+  });
+
+  it("installs nothing when voice input is turned off, or the fetch dropped, while it waited its turn", async () => {
+    for (const how of ["turned off", "dropped"] as const) {
+      const api = fastMock();
+      const install = vi.spyOn(api, "installSpeechModel");
+      let release!: () => void;
+      const gate = new Promise<void>((done) => (release = done));
+      let on = true;
+      // Settings' turn-off is under way: it deletes the models, then saves the switch off.
+      const turningOff = inOrder(async () => {
+        await gate;
+        on = false;
+      });
+      const abort = new AbortController();
+      const seen: SpeechFetch[] = [];
+      const fetching = fetchForFirstUse(
+        api,
+        { model: DEFAULT_SPEECH_MODEL, accurate: [] },
+        abort.signal,
+        (fetch) => {
+          seen.push(fetch);
+        },
+        () => how === "dropped" || on,
+      );
+      if (how === "dropped") abort.abort();
+      release();
+      await turningOff;
+      await fetching;
+      expect(install, how).not.toHaveBeenCalled();
+      expect(seen, how).toEqual([]);
+      expect(await installed(api, DEFAULT_SPEECH_MODEL)).toBe(false);
+    }
   });
 });
