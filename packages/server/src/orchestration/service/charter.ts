@@ -353,6 +353,12 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       }
     });
 
+  /**
+   * A charter write, once asked, finishes: what it waits on (the workspace's startup lock, a task
+   * starting there) doesn't let an interruption drop it. A window reloaded or closed just after a
+   * setting changed interrupts the requests its socket had open, and the setting the person saw
+   * turned on would otherwise not be saved, with what reads it next (`send_worker`) refused.
+   */
   const writeCharter = (
     workspaceId: WorkspaceId,
     compute: (standing: OrchestratorCharter) => OrchestratorCharter | undefined,
@@ -409,7 +415,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       yield* orchestrationChanged(workspaceId);
       yield* afterCharter(workspaceId, state, prior);
       return { state, auditSeq };
-    });
+    }).pipe(Effect.uninterruptible);
 
   const setCharter: OrchestrationShape["setCharter"] = (workspaceId, charter) =>
     writeCharter(workspaceId, () => charter).pipe(Effect.map(({ state }) => state));
@@ -420,13 +426,11 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
     audit,
     requires = [],
   ) =>
-    Effect.uninterruptible(
-      writeCharter(
-        workspaceId,
-        (standing) => withoutStaleHeavyStepsSet(applyCharterWrites(standing, writes), writes),
-        audit,
-        requires,
-      ),
+    writeCharter(
+      workspaceId,
+      (standing) => withoutStaleHeavyStepsSet(applyCharterWrites(standing, writes), writes),
+      audit,
+      requires,
     ).pipe(Effect.map(({ state, auditSeq }) => ({ state, auditSeq: auditSeq! })));
 
   const editCharter = (
