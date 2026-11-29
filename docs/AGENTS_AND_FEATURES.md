@@ -1318,7 +1318,8 @@ threads, which have no workspace, and memory updates get no shared folder.
   carries on in the background. A round does at most 200 steps, or about 20 seconds of them after it has listed both sides (always at least one), then the next
   starts at once and lists both sides again, so a first copy is many short rounds: in each, deletes
   go first, then every file the machine wrote, then what it is owed, newest first among files up to
-  64 KB, then up to 1 MB, then larger. A file a thread writes during a first copy leaves its
+  64 KB, then up to 1 MB, then larger. Files over 64 KB go three at a time; deletes and smaller
+  files go one at a time, so notes arrive strictly newest first. A file a thread writes during a first copy leaves its
   machine within a round, and notes and recent files arrive before old and large ones. When the
   machine is readied to stop, the round under way ends at its next step and one last round only
   sends the machine's files up, starting none 10 seconds after it was asked and giving up at 13,
@@ -1341,13 +1342,16 @@ threads, which have no workspace, and memory updates get no shared folder.
   coming in needs the room.
 - **What it carries.** Plain files of up to 64 MB, and up to 5,000 files in a workspace. A larger
   file stays on the machine where it was written, and Gram never deletes it on either side. Each
-  machine's copy takes in up to 2 GB from the sync; a file that would take it past that waits
+  machine's copy takes in up to 2 GB from the sync, files on their way in counted whole from their
+  first part; a file that would take it past that waits
   there until a delete makes room, so one machine can't fill another's disk. Links,
   and names Gram keeps for itself (`.gram-*`), are never carried or followed. A name that may hold
   a secret (`.env*`, keys, `credentials.json`, anything under a credential folder, as a mock brought
   from another machine is checked) or that has a part starting with a dot stays where it was written: never
   carried, and never deleted on either side. Writes arrive under
-  `.gram-incoming` and are moved into place whole, so an agent never reads half a file.
+  `.gram-incoming` and are moved into place whole, so an agent never reads half a file. Each copy
+  keeps the hashes it has read in `.gram-hashes`, so after a restart only a file whose size or
+  time changed is read again.
 - **When it hits a limit.** The workspace's orchestrator is told in its digest, and you by a
   notification on the orchestrator's thread, when a copy passes 80% of the file or byte limit,
   reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses

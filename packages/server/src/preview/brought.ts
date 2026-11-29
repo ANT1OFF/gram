@@ -28,6 +28,7 @@ import { REMOTE_PART_DEADLINE, streamFromMachine } from "../embedding/reply-file
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { HostFiles } from "../host/files.ts";
 import { lockedFolder } from "../shared/folder-lock.ts";
+import { sharedFolderGrew } from "../shared/room.ts";
 import {
   type CopyBatch,
   plainFoldersDown,
@@ -262,6 +263,7 @@ export const copyFromMachine = (
                       if (total > BROUGHT_BYTES_MAX) return yield* refuse(tooLarge);
                       if (overQuota(before, total)) return yield* noRoom;
                       yield* attempt(() => writeAll(handle, bytes));
+                      if (place.quota !== undefined) sharedFolderGrew(place.root, bytes.length);
                     }),
                   { overLimit: tooLarge, visibleOnly: true },
                 ).pipe(
