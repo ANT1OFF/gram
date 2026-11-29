@@ -390,6 +390,37 @@ Any other answer is a refusal, with the provider's `message`: over the person's 
 the organisation allows, asked too often, or `404` and `501` where hosts aren't resized. Which sizes
 there are, and what each holds, are the provider's.
 
+**Heavy steps take turns on a machine.** A machine holds the largest size any of its workers
+asked for, not the sum, so two heavy steps can fill what one asked for, and the kernel then ends
+the hungriest process there, whoever's it is. So the server runs one heavy step at a time on a
+machine (`orchestration/heavy-turns.ts`; on an 8 GiB machine one step added 1.5 to 2.7 GiB to the
+2.2 GiB three resting workers took), two while it holds `xlarge`, and one whatever its size for an
+hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
+
+- An ask past that answers `queued`, with who holds the room, until when, and `askAgainAt`, and
+  asks the provider nothing. The waiting worker gets a wake of its own at `askAgainAt`, which
+  outlives a restart of the server, telling it to ask again; the line itself is kept in memory, so
+  after a restart the first to ask again gets the room.
+- A turn lasts the minutes asked (30 by default), or the provider's hold if that ends first: a
+  provider may keep a shared machine's size far longer than one step. It is held whatever the
+  provider answers, a refusal included, since it guards the machine's memory, not the resize.
+- A holder that asks again while another waits keeps the time it has (`notExtended`), so one
+  worker can't hold the room ahead of the line.
+- When a hold is given back (even if the provider's answer to the give-back fails) or runs out,
+  the next in line gets its resize asked for it and a note steered into its thread saying its room
+  is held, and its wake is dropped. A note that can't reach its worker gives the room back and
+  moves the line on.
+- A worker whose step was killed twice in an hour, more than two minutes apart, while it held the
+  room and no other thread had a command running on the machine, gets `xlarge` asked for it for 30
+  minutes, within the provider's own limits, and is told either way. A kill reported with a time
+  ahead of the server's clock counts as now.
+- A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait, once, while the
+  machine doesn't hold it yet, and waits if the provider can't grow it now, saying why. The user sets it under Settings → workspace (Heavy
+  steps) or on a `settings_propose` card; the orchestrator sets it itself with `heavy_steps`, which
+  records that it did, when and why (`heavyStepsSet`), shown beside the setting until the user
+  changes it. `worker_machines` shows each machine's memory kills in the last hour
+  (`memoryKills`).
+
 While a worker host is online with work, the server also measures, observe only, whether it could
 have been paused (`embedding/idle-measure.ts`): every minute, whether each thread on it is at rest
 with no queued send, open question, background task or busy terminal, no wake that reads the machine
