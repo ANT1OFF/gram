@@ -3,12 +3,14 @@ import type { KeyObject } from "node:crypto";
 import {
   type HostedDiscovery,
   startsWorkerMachines,
-  WORKER_MACHINE_CALLS,
-  WORKER_MACHINE_NAME,
-  type WorkerMachineCall,
   type WorkerMachineMarks,
   type WorkerMachineServer,
 } from "@gram/contracts";
+import {
+  WORKER_MACHINE_CALLS,
+  WORKER_MACHINE_NAME,
+  type WorkerMachineCall,
+} from "@gram/contracts/host";
 import { dpopProof } from "./dpop.ts";
 import { hostedLogos } from "./hosted-logo.ts";
 import { type FencedCall, makeWorkerMachineFence } from "./worker-machine-fence.ts";

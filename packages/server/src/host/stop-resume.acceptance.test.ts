@@ -13,11 +13,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   applySettingsPatch,
   HOST_PROTOCOL_VERSION,
-  type HostBusy,
   HostId,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
+import type { HostBusy } from "@gram/contracts/host";
 import { Proc, ProcLive, wipRef, Worktrees, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

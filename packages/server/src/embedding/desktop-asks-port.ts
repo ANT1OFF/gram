@@ -1,4 +1,4 @@
-import type { AsksOp, AsksRequestMessage, AsksResult, AsksTarget } from "@gram/contracts";
+import type { AsksOp, AsksRequestMessage, AsksResult, AsksTarget } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";

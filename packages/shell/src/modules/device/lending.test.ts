@@ -7,9 +7,9 @@ import {
   DEVICE_SIGNATURE_HEADER,
   DEVICE_TIME_HEADER,
   type DeviceExecEvent,
-  DeviceRpcs,
   type HostedDiscovery,
 } from "@gram/contracts";
+import { DeviceRpcs } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";

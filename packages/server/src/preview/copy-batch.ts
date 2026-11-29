@@ -1,4 +1,4 @@
-import { SHARED_RESERVED_PREFIX } from "@gram/contracts";
+import { SHARED_RESERVED_PREFIX } from "@gram/contracts/server";
 import { realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { randomUUID } from "node:crypto";

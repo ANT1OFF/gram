@@ -10,7 +10,7 @@ import {
   tryRealPathSync,
   WorktreeError,
 } from "@gram/git";
-import type { HostRepoIdentity } from "@gram/contracts";
+import type { HostRepoIdentity } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { redactUrlCredentials } from "./remote-url.ts";
 import { withCloneLock } from "./clone-lock.ts";

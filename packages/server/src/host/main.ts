@@ -6,12 +6,8 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { makeAppToolsTunnel } from "./app-tools-tunnel.ts";
 import { hostOriginGuard } from "./origin-guard.ts";
 import { ClaudeHost, ClaudeHostLive } from "@gram/agents/claude";
-import {
-  AgentUnavailable,
-  HOST_PROTOCOL_VERSION,
-  HostFailed,
-  LOCAL_HOST_ID,
-} from "@gram/contracts";
+import { AgentUnavailable, HOST_PROTOCOL_VERSION, LOCAL_HOST_ID } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import {
   guardOrigins,
   PathProbe,
@@ -82,7 +78,8 @@ import { foregroundOf } from "../ports/pure.ts";
 import { runCli } from "./cli.ts";
 import { HOST_AGENTS_ENV, hostAgentsFrom, limitedAgentHosts } from "./host-agents.ts";
 import { MACHINE_MCP_SERVER_ENV, machineMcpServerFrom } from "./machine-mcp-server.ts";
-import type { HostBusy, HostId } from "@gram/contracts";
+import type { HostId } from "@gram/contracts";
+import type { HostBusy } from "@gram/contracts/host";
 import { selfUpdater } from "./self-update-host.ts";
 import { hostTeardown, prepareHostProcess } from "./launch.ts";
 import { type Admission, makeAdmission } from "./admission.ts";

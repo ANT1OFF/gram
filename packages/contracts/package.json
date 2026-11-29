@@ -4,6 +4,7 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./src/index.ts",
@@ -60,6 +61,14 @@
     "./rpc": {
       "types": "./src/entries/rpc.ts",
       "default": "./src/entries/rpc.ts"
+    },
+    "./host": {
+      "types": "./src/entries/host.ts",
+      "default": "./src/entries/host.ts"
+    },
+    "./server": {
+      "types": "./src/entries/server.ts",
+      "default": "./src/entries/server.ts"
     },
     "./testing": {
       "types": "./src/testing/long-transcript.ts",

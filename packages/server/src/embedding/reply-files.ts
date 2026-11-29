@@ -2,12 +2,12 @@ import {
   CONVERSATION_REPLY_FILES_BYTES_MAX,
   type ConversationReplyFile,
   effectiveCheckout,
-  HOST_FILE_PART_BYTES,
   InvalidState,
   isCredentialPath,
   isLocalHost,
   type Thread,
 } from "@gram/contracts";
+import { HOST_FILE_PART_BYTES } from "@gram/contracts/host";
 import { realPath } from "@gram/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

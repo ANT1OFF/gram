@@ -1,4 +1,5 @@
-import { AppToolError, questionsAskedByEdit } from "@gram/contracts";
+import { AppToolError } from "@gram/contracts";
+import { questionsAskedByEdit } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { refusal } from "./rules.ts";
 

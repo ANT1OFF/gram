@@ -1,5 +1,5 @@
+import { embeddingOn } from "@gram/contracts";
 import {
-  embeddingOn,
   PROFILE_MOVE_PATH,
   PROFILE_START_PATH,
   ProfileMoveRequest,
@@ -13,7 +13,7 @@ import {
   THREAD_READERS_PATH,
   ThreadReadersRequest,
   type ThreadReadersResponse,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

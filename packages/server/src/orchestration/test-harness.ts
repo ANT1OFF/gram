@@ -6,7 +6,6 @@ import {
   type Autonomy,
   type GitState,
   type HostId,
-  type HostRepoIdentity,
   HostUnavailable,
   type OrchestratorCharter,
   type PrStatus,
@@ -18,6 +17,7 @@ import {
   type WorkspaceState,
   type WorkerReportVerify,
 } from "@gram/contracts";
+import type { HostRepoIdentity } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

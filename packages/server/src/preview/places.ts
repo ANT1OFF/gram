@@ -10,9 +10,9 @@ import {
   type QuestionChoice,
   type Thread,
   type ThreadId,
-  isSharedWorkspaceId,
   WorkspaceId,
 } from "@gram/contracts";
+import { isSharedWorkspaceId } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";

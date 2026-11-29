@@ -1,4 +1,5 @@
-import { type DeviceExecEvent, type DeviceHello, DeviceRpcs } from "@gram/contracts";
+import type { DeviceExecEvent, DeviceHello } from "@gram/contracts";
+import { DeviceRpcs } from "@gram/contracts/host";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

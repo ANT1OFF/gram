@@ -1,5 +1,6 @@
 import { isForcePush, outwardActions, type OpenSessionOptions } from "@gram/agents";
-import type { ApprovalRequest, DecisionAction, RequestId, ThreadId } from "@gram/contracts";
+import type { ApprovalRequest, RequestId, ThreadId } from "@gram/contracts";
+import type { DecisionAction } from "@gram/contracts/server";
 import type { DecisionQuestion } from "./decision-hook.ts";
 
 /** One thing a request does that the hook is asked about. */

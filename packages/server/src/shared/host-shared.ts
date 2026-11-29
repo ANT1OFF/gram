@@ -1,10 +1,5 @@
-import {
-  InvalidState,
-  isSharedWorkspaceId,
-  type SharedListing,
-  type SharedPart,
-  type WorkspaceId,
-} from "@gram/contracts";
+import { InvalidState, type WorkspaceId } from "@gram/contracts";
+import { isSharedWorkspaceId, type SharedListing, type SharedPart } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { join, resolve } from "node:path";
 import type { SharedSide } from "./sync.ts";

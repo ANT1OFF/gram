@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type {
-  HostFailed,
   WorktreeHookInspection,
   WorktreeHookOutcome,
   WorktreeHookRequest,
   WorktreeHookRun,
 } from "@gram/contracts";
+import type { HostFailed } from "@gram/contracts/host";
 import { Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { runWorktreeHook } from "./worktree-hook-runner.ts";

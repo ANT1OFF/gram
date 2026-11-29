@@ -17,9 +17,9 @@ import {
   HostId,
   HostUnavailable,
   LOCAL_HOST_ID,
-  type HostCapability,
   ThreadId,
 } from "@gram/contracts";
+import type { HostCapability } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

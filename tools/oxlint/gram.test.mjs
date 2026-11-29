@@ -918,6 +918,8 @@ describe("import boundaries", () => {
     ["apps/web/src", 'import "node:path";'],
     ["apps/web/src", 'import { app } from "electron";'],
     ["apps/web/src", 'import "@gram/server";'],
+    ["apps/web/src", 'import { HostRpcs } from "@gram/contracts/host";'],
+    ["apps/web/src", 'import { ProfileFile } from "@gram/contracts/server";'],
     ["packages/contracts/src", 'import "node:fs";'],
     ["packages/contracts/src", 'import "@gram/git";'],
     ["packages/server/src", 'import { app } from "electron";'],
@@ -936,6 +938,8 @@ describe("import boundaries", () => {
 
   it.each([
     ["apps/web/src", 'import "@gram/contracts";'],
+    ["apps/web/src", 'import type { HostStatus } from "@gram/contracts/host";'],
+    ["packages/server/src", 'import { HostRpcs } from "@gram/contracts/host";'],
     ["packages/server/src", 'import type { App } from "electron";'],
     ["packages/server/src", 'import "@gram/git";'],
     ["packages/shell/src", 'import { app } from "electron";'],

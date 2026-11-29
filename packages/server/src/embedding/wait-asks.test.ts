@@ -3,7 +3,8 @@
 // through `asks/answer`. A restart lists the items still open, so a receiver doesn't withdraw them.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { SinkBatch, SinkEvent, Thread, ThreadId, WaitId, WaitItem } from "@gram/contracts";
+import type { Thread, ThreadId, WaitId, WaitItem } from "@gram/contracts";
+import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";

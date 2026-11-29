@@ -1,9 +1,5 @@
-import {
-  type GramUIMessage,
-  SINK_MESSAGE_EVENT_MAX_BYTES,
-  type SinkTruncated,
-  type ThreadId,
-} from "@gram/contracts";
+import type { GramUIMessage, ThreadId } from "@gram/contracts";
+import { SINK_MESSAGE_EVENT_MAX_BYTES, type SinkTruncated } from "@gram/contracts/server";
 import type { StoredMessage } from "../persistence/thread-store.ts";
 import type { SinkRecord } from "./event-sink.ts";
 

@@ -12,7 +12,7 @@ import type * as Scope from "effect/Scope";
 import { DAY_MS } from "../zone-time.ts";
 import { admitApp, assertPrivate, macFramed, readLocalSecret } from "./local-handshake.ts";
 import { type HostService, serveHost } from "./protocol.ts";
-import type { HostBusy } from "@gram/contracts";
+import type { HostBusy } from "@gram/contracts/host";
 
 /** How long the service waits, with no app connected and nothing running, before it ends. */
 export const LOCAL_SERVICE_IDLE_EXIT_MS = 10 * 60_000;

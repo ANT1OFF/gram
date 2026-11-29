@@ -11,12 +11,11 @@ import {
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
-  type ProfileFile,
   type Thread,
   type ThreadId,
   ThreadNotFound,
-  type ThreadProfile,
 } from "@gram/contracts";
+import type { ProfileFile, ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

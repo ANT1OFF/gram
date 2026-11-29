@@ -3,15 +3,13 @@ import type { AgentConnectors, AgentHost, AgentSession, OpenSessionOptions } fro
 import {
   type AgentEvent,
   type AgentKind,
-  type HostSessionOpened,
   type ThreadId,
   AgentUnavailable,
   AnswerUndelivered,
-  HostFailed,
-  type HostSessionOpen,
   ModeRefused,
   type UserInput,
 } from "@gram/contracts";
+import { type HostSessionOpened, HostFailed, type HostSessionOpen } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

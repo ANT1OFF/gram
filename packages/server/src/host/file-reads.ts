@@ -2,15 +2,17 @@ import {
   type FileImage,
   type FsFile,
   type FsResolveResult,
-  HOST_FILE_PART_BYTES,
-  type HostFetchedFile,
-  type HostFilePart,
   InvalidState,
   isCredentialPath,
   MAX_ATTACHMENT_BYTES,
   type NotFound,
   type ThreadId,
 } from "@gram/contracts";
+import {
+  HOST_FILE_PART_BYTES,
+  type HostFetchedFile,
+  type HostFilePart,
+} from "@gram/contracts/host";
 import { Proc, type ProcShape, realPath } from "@gram/git";
 import type { FileHandle } from "node:fs/promises";
 import * as Cause from "effect/Cause";

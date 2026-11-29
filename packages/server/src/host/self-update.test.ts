@@ -17,12 +17,8 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import {
-  HOST_PROTOCOL_VERSION,
-  type HostBusy,
-  type HostUpdateProgress,
-  LOCAL_HOST_ID,
-} from "@gram/contracts";
+import { HOST_PROTOCOL_VERSION, LOCAL_HOST_ID } from "@gram/contracts";
+import type { HostBusy, HostUpdateProgress } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

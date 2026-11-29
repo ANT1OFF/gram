@@ -1,11 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
+import { HostId } from "@gram/contracts";
 import {
   type HostBusy,
-  HostId,
   type HostUpdateCheck,
   type HostUpdateProgress,
   HostUpdateRefused,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { makeMachineUpdates, RETURN_MS } from "./machine-updates.ts";

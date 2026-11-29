@@ -6,7 +6,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-import { SHARED_ABSENT } from "@gram/contracts";
+import { SHARED_ABSENT } from "@gram/contracts/server";
 import { createHash } from "node:crypto";
 import { REMOTE_PART_DEADLINE } from "../embedding/reply-files.ts";
 import { sharedTree } from "../shared/tree.ts";

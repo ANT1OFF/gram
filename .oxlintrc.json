@@ -157,6 +157,21 @@
               {
                 "name": "electron",
                 "message": "The web app is the renderer and runs in a plain browser too. Reach the desktop through the window.gram bridge, whose shape is in @gram/contracts, never Electron itself."
+              },
+              {
+                "name": "@gram/contracts/host",
+                "allowTypeImports": true,
+                "message": "@gram/contracts/host holds what only the server and host processes run, so the web app imports nothing but types from it (`import type`): a value would load in the browser, and every later addition beside it. Put a value the web app needs in a module the root @gram/contracts exports. A contract only the server or a host process calls stays behind packages/contracts/src/entries/host.ts (the host and device protocols, worker machines) or entries/server.ts; see docs/ARCHITECTURE.md, Package boundaries."
+              },
+              {
+                "name": "@gram/contracts/server",
+                "allowTypeImports": true,
+                "message": "@gram/contracts/server holds what only the server and host processes run, so the web app imports nothing but types from it (`import type`): a value would load in the browser, and every later addition beside it. Put a value the web app needs in a module the root @gram/contracts exports. A contract only the server or a host process calls stays behind packages/contracts/src/entries/host.ts (the host and device protocols, worker machines) or entries/server.ts; see docs/ARCHITECTURE.md, Package boundaries."
+              },
+              {
+                "name": "@gram/contracts/thread-transfer",
+                "allowTypeImports": true,
+                "message": "@gram/contracts/thread-transfer holds what only the server and host processes run, so the web app imports nothing but types from it (`import type`): a value would load in the browser, and every later addition beside it. Put a value the web app needs in a module the root @gram/contracts exports. A contract only the server or a host process calls stays behind packages/contracts/src/entries/host.ts (the host and device protocols, worker machines) or entries/server.ts; see docs/ARCHITECTURE.md, Package boundaries."
               }
             ],
             "patterns": [

@@ -8,10 +8,9 @@ import {
   AWAITED_HOST_ID,
   HostId,
   HostUnavailable,
-  type ProfileFile,
   ThreadId,
-  type ThreadProfile,
 } from "@gram/contracts";
+import type { ProfileFile, ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";

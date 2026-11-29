@@ -15,12 +15,14 @@ import {
   type AgentStatus,
   AgentUnavailable,
   connectorListed,
+  NotFound,
+} from "@gram/contracts";
+import {
   HostFailed,
   type HostAgentReload,
-  NotFound,
   type HostSessionOpen,
   type HostSessionOpened,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import * as Cause from "effect/Cause";
 import * as Queue from "effect/Queue";
 import * as Deferred from "effect/Deferred";

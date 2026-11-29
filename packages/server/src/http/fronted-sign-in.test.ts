@@ -14,14 +14,12 @@ import {
   type DreamId,
   GramRpcs,
   type HostId,
-  PROFILE_MOVE_PATH,
-  PROFILE_START_PATH,
-  PROFILE_WAIT_PATH,
   ProfileId,
   RequestId,
   ThreadId,
   WorkspaceId,
 } from "@gram/contracts";
+import { PROFILE_MOVE_PATH, PROFILE_START_PATH, PROFILE_WAIT_PATH } from "@gram/contracts/server";
 import { syntheticDream } from "../orchestration/dream-fixtures.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

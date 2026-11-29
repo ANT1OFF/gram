@@ -1,10 +1,10 @@
 import type { ConnectorsSeen, SequencedEvent } from "@gram/agents";
+import type { HostUnavailable } from "@gram/contracts";
 import {
   HostFailed,
   type HostSessionOpen,
-  type HostUnavailable,
   type MachineComputeIncident,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

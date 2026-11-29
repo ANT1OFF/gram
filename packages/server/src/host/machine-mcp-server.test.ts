@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { HostSessionOpen, ThreadId } from "@gram/contracts";
+import type { ThreadId } from "@gram/contracts";
+import type { HostSessionOpen } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { machineMcpServerFrom } from "./machine-mcp-server.ts";
 import { sessionsOnHost } from "./sessions.ts";

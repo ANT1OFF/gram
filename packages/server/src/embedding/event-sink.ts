@@ -2,8 +2,6 @@ import type { AnswerProof } from "./answer-proof.ts";
 import { errorDetailData, threadData } from "./thread-data.ts";
 import {
   approvalSubject,
-  type DecisionAssignee,
-  EMBEDDING_WIRE_VERSION,
   embeddingOn,
   type FeatureCard,
   type MemoryQuestion,
@@ -11,15 +9,19 @@ import {
   type PendingRequest,
   type RequestId,
   type ServerEvent,
-  SinkAck,
-  type SinkBatch,
-  type SinkEvent,
-  type SinkEventType,
   type Thread,
   ThreadId,
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
+import {
+  type DecisionAssignee,
+  EMBEDDING_WIRE_VERSION,
+  SinkAck,
+  type SinkBatch,
+  type SinkEvent,
+  type SinkEventType,
+} from "@gram/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

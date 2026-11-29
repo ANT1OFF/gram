@@ -10,14 +10,8 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, describe, expect, layer, test } from "@effect/vitest";
-import {
-  GramRpcs,
-  PROFILE_START_PATH,
-  type ServerEvent,
-  THREAD_READERS_PATH,
-  ThreadId,
-  type ThreadFeedEvent,
-} from "@gram/contracts";
+import { GramRpcs, type ServerEvent, ThreadId, type ThreadFeedEvent } from "@gram/contracts";
+import { PROFILE_START_PATH, THREAD_READERS_PATH } from "@gram/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

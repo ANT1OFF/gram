@@ -1,11 +1,7 @@
 import type { KeyObject } from "node:crypto";
 
-import {
-  type AsksTarget,
-  type HostedDiscovery,
-  type HostedWorkspace,
-  minimalAskBatch,
-} from "@gram/contracts";
+import type { HostedDiscovery, HostedWorkspace } from "@gram/contracts";
+import { type AsksTarget, minimalAskBatch } from "@gram/contracts/host";
 import {
   authorizedCall,
   type Failed,

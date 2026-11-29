@@ -2,8 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import {
   isHostedLogo,
-  WORKER_MACHINE_NAME,
-  type WorkerMachineCall,
   type WorkerMachineMarks,
   type WorkerMachineOp,
   type WorkerMachineRelayMessage,
@@ -12,6 +10,7 @@ import {
   type WorkerMachineResult,
   type WorkerMachineServer,
 } from "@gram/contracts";
+import { WORKER_MACHINE_NAME, type WorkerMachineCall } from "@gram/contracts/host";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,4 @@
-import type { HostFeature } from "@gram/contracts";
+import type { HostFeature } from "@gram/contracts/host";
 
 /** The features this build's host names in its hello, beside its capabilities. */
 export const HOST_FEATURES: ReadonlyArray<HostFeature> = [

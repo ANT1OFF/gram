@@ -9,13 +9,13 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { describe, expect, it } from "@effect/vitest";
 import {
   HOST_PROTOCOL_VERSION,
-  HostFailed,
   HostUnavailable,
   LOCAL_HOST_ID,
   MessageId,
   type RequestId,
   type ThreadId,
 } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

@@ -1,17 +1,19 @@
 import {
-  prContextBadges,
-  renderPrContext,
   repoFromPrUrl,
   reviewBotsOf,
-  threadPrContexts,
   type GitState,
   type MergeReviewCharter,
   type WorkspaceId,
-  type PrContext,
-  type SeenPrChecks,
   type Settings,
   type Thread,
 } from "@gram/contracts";
+import {
+  prContextBadges,
+  renderPrContext,
+  threadPrContexts,
+  type PrContext,
+  type SeenPrChecks,
+} from "@gram/contracts/server";
 import type { SeenChecks } from "@gram/git";
 import * as Effect from "effect/Effect";
 

@@ -2,7 +2,8 @@
 // machine's record (and the one file every machine's is written in) past what can be kept.
 
 import { describe, expect, it } from "@effect/vitest";
-import { HostFailed, type HostId, type Thread, type ThreadId } from "@gram/contracts";
+import type { HostId, Thread, ThreadId } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { BLOCK_REASON_MAX_CHARS, makeStopMarks } from "./stop-marks.ts";
 import { cloneIdentityOf } from "./repos.ts";

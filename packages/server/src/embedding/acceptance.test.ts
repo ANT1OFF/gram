@@ -2,15 +2,13 @@
 // a refusal stops the action and says why, and the sink picks up after a restart with no gap.
 
 import { describe, expect, it } from "@effect/vitest";
+import type { RequestId, Thread, ThreadId } from "@gram/contracts";
 import type {
   DecisionRequest,
   DecisionResponse,
-  RequestId,
   SinkBatch,
   SinkEvent,
-  Thread,
-  ThreadId,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

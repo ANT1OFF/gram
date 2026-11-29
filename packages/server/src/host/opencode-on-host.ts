@@ -1,6 +1,7 @@
 import { GatewayKeyProvider, type AgentHost } from "@gram/agents";
 import { type OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
-import type { AgentUnavailable, HostOpenCodeStatus } from "@gram/contracts";
+import type { AgentUnavailable } from "@gram/contracts";
+import type { HostOpenCodeStatus } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { parseToolVersion } from "../launch-checks/checks.ts";

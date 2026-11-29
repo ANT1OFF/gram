@@ -4,16 +4,14 @@ import type { OpenSessionOptions, RemoteAppTools } from "@gram/agents";
 import {
   type AgentEvent,
   AgentUnavailable,
-  HostFailed,
   HOST_PROTOCOL_VERSION,
-  HostSessionOpen,
   HostUnavailable,
   LOCAL_HOST_ID,
-  type MachineComputeIncident,
   type ProfileId,
   type RequestId,
   type ThreadId,
 } from "@gram/contracts";
+import { HostFailed, HostSessionOpen, type MachineComputeIncident } from "@gram/contracts/host";
 import { Proc, Worktrees } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
