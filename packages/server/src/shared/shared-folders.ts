@@ -560,9 +560,9 @@ export const makeSharedFolders = (
                 },
                 { upOnly: true },
               );
-          yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
+          yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
           const said = done.refused.map((r) => `${r.on}: ${r.why}`).join("; ");
           if (said === "") refusalLastSaid.delete(key);
           else if (refusalLastSaid.get(key) !== said) {
