@@ -46,6 +46,7 @@ import {
   addExtraPr,
   applyPrEdit,
   bindMainPr,
+  carriedFromExtra,
   editMainPr,
   hidePr,
   isBadgeOf,
@@ -467,7 +468,9 @@ export const gitHandlers = Effect.gen(function* () {
           return blocked === undefined
             ? {
                 thread: bindMainPr(t, {
-                  ...(t.boundPr !== undefined && samePr(t.boundPr, boundPr) ? t.boundPr : boundPr),
+                  ...(t.boundPr !== undefined && samePr(t.boundPr, boundPr)
+                    ? t.boundPr
+                    : { ...boundPr, ...carriedFromExtra(t, boundPr) }),
                   monitor: boundPr.monitor,
                 }),
               }

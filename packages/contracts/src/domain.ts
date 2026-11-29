@@ -1020,10 +1020,10 @@ export const Thread = Schema.Struct({
   settledMerge: Schema.optionalKey(MergeSettle),
   boundPr: Schema.optionalKey(BoundPr),
   /**
-   * Further PRs the thread follows beside `boundPr`, in the order they were bound. They get a badge
-   * and CI watching only: the PR panel, merge actions, babysit mode and the review monitor stay with
-   * `boundPr`, and merging one never completes the thread. Capped in the schema too, so a stored
-   * or imported thread can't widen every GitHub sweep past `MAX_EXTRA_PRS`.
+   * Further PRs the thread follows beside `boundPr`, in the order they were bound. Each has its own
+   * CI and review monitors and merge intent (the PR tools' `pr`); the PR panel, babysit mode and
+   * `depends_on` stay with `boundPr`, and merging one never completes the thread. Capped in the
+   * schema too, so a stored or imported thread can't widen every GitHub sweep past `MAX_EXTRA_PRS`.
    */
   extraPrs: Schema.optionalKey(Schema.Array(BoundPr).check(Schema.isMaxLength(MAX_EXTRA_PRS))),
   /** Workflow runs the thread waits on, oldest first; each goes once its run completes. */
@@ -1192,6 +1192,17 @@ export const isSnoozed = (thread: Pick<Thread, "snoozedUntil">): boolean =>
  */
 export const ORCHESTRATOR_HAS_NO_PR =
   "An orchestrator follows no pull request of its own: each of its workers carries its own. Read one with pr_status and the worker's threadId.";
+
+/**
+ * Whether `thread` claims `pr` as its own to merge: its main PR, or one it follows beside it with a
+ * merge armed (`mergeWhenReady`).
+ */
+export const claimsPr = (
+  thread: Pick<Thread, "boundPr" | "extraPrs">,
+  pr: Pick<BoundPr, "repo" | "number">,
+): boolean =>
+  (thread.boundPr !== undefined && samePr(thread.boundPr, pr)) ||
+  (thread.extraPrs ?? []).some((extra) => extra.mergeWhenReady !== undefined && samePr(extra, pr));
 
 /**
  * `thread` with each PR it follows listed once: an extra that is also `boundPr` goes, and so does a

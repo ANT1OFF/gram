@@ -98,6 +98,44 @@ describe("ThreadStore and a reserved PR", () => {
     ),
   );
 
+  it.effect("counts another thread's followed PR with a merge armed as its claim", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const project = yield* store.ensureProject({ root: "/synthetic/repo", name: "fixture" });
+        const intent = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+        const armed = followed.map((each) =>
+          each.number === 12 ? { ...each, mergeWhenReady: intent } : each,
+        );
+        yield* store.insertThread(
+          thread("owner", project.id, { boundPr: { ...pr, monitor: false } }),
+        );
+        // Merely followed, #12 is no claim; armed there, it is, and the reservation is refused.
+        yield* store.insertThread(
+          thread("binder", project.id, { boundPr: main, extraPrs: followed }),
+        );
+        expect(yield* store.reserveMergeFence(fence, pr, "owner" as ThreadId, () => true)).toBe(
+          true,
+        );
+        yield* store.putMergeFence({ key: fence.key, moved: [] });
+        yield* store.updateThread("binder" as ThreadId, (t) => ({ ...t, extraPrs: armed }));
+        expect(yield* store.reserveMergeFence(fence, pr, "owner" as ThreadId, () => true)).toBe(
+          false,
+        );
+        // And while the owner's reservation stands, arming it as a followed PR is undone.
+        yield* store.updateThread("binder" as ThreadId, (t) => ({ ...t, extraPrs: followed }));
+        expect(yield* store.reserveMergeFence(fence, pr, "owner" as ThreadId, () => true)).toBe(
+          true,
+        );
+        const after = yield* store.updateThread("binder" as ThreadId, (t) => ({
+          ...t,
+          extraPrs: armed,
+        }));
+        expect(after.extraPrs).toEqual(followed);
+      }),
+    ),
+  );
+
   it.effect("stores a restored thread that would claim the reserved PR archived", () =>
     withStore(
       Effect.gen(function* () {

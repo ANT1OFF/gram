@@ -26,6 +26,7 @@ import {
   type ReviewWriteClaims,
 } from "../app-tools/registry.ts";
 import { GitRefresh } from "../git/platform.ts";
+import { parsePrRef } from "../git/pr-ref.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { PrReviews } from "../git/review.ts";
 import { workerOwnPrFollowsMode } from "../orchestration/rules.ts";
@@ -417,18 +418,35 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
         name: "pr_review_monitor",
         class: "self",
         description:
-          "Watch the review bot and reviewers on this thread's pull request. After each bot round, verdict or merge-state change, Gram sends one review update into this thread with the open findings and failing checks (and again once a failed run finishes and can be rerun), and when a person approves or requests changes, a separate update with their review; on a worker's PR, a comment or comment-only review from someone with write access also wakes the worker, fenced as untrusted: mid-turn while you work where the agent supports it, otherwise once you're idle, a newer one replacing any still waiting. Binds the branch's PR if none is bound.",
+          "Watch the review bot and reviewers on this thread's pull request, or a bound `pr`. After each bot round, verdict or merge-state change, Gram sends one review update with the open findings and failing checks (and again once a failed run finishes and can be rerun), and when a person approves or requests changes, a separate update with their review; on a worker's main PR, a comment or comment-only review from someone with write access also wakes the worker, fenced as untrusted: mid-turn where the agent supports it, else once you're idle, a newer one replacing any still waiting. Without `pr`, binds the branch's PR if none is bound.",
       },
-      input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({
+        enabled: Schema.optionalKey(Schema.Boolean),
+        pr: Schema.optionalKey(Schema.Union([Schema.Int, Schema.String])),
+      }),
       audience: OWN_PR_AUDIENCE,
-      handle: (threadId, { enabled = true }) =>
-        babysit.setReviewMonitor(threadId, enabled).pipe(
-          Effect.map((bound) => ({
-            reviewMonitor: enabled,
-            ...(bound === undefined ? {} : { bound }),
-          })),
-          Effect.mapError(failed("pr_review_monitor")),
-        ),
+      handle: (threadId, { enabled = true, pr }) =>
+        Effect.gen(function* () {
+          const named =
+            pr === undefined
+              ? undefined
+              : typeof pr === "string"
+                ? parsePrRef(pr)
+                : {
+                    repo:
+                      (yield* originOwnerRepo(
+                        (yield* store.getThread(threadId)).checkout.path,
+                      ).pipe(Effect.provideService(Proc, proc))) ?? "",
+                    number: pr,
+                  };
+          if (pr !== undefined && named === undefined)
+            return yield* new AppToolError({
+              tool: "pr_review_monitor",
+              message: `"${pr}" isn't a pull request; write owner/repo#N or its URL.`,
+            });
+          const bound = yield* babysit.setReviewMonitor(threadId, enabled, named);
+          return { reviewMonitor: enabled, ...(bound === undefined ? {} : { bound }) };
+        }).pipe(Effect.mapError(failed("pr_review_monitor"))),
     });
 
     yield* registry.register([

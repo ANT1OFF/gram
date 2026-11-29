@@ -39,14 +39,20 @@ import * as Schema from "effect/Schema";
 import {
   addExtraPr,
   applyPrEdit,
+  bindingOf,
   bindMainPr,
+  editBinding,
   editMainPr,
+  editPr,
+  isMainPr,
   removeExtraPr,
   dependencyBlocker,
   isBadgeOf,
   rebindBlocker,
   reboundPr,
+  type PrRef,
 } from "../git/extra-prs.ts";
+import { checkoutForPr } from "../git/merge-sites.ts";
 import { ghThreadEnv } from "../embedding/github-relay.ts";
 import { ghFolderOf } from "../fs/folders.ts";
 import { GitRefresh } from "../git/platform.ts";
@@ -58,13 +64,13 @@ import { soloGateCantPass } from "../git/solo-gate.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeMergeFreezeTool } from "./merge-freeze-tool.ts";
 import { makeRunMonitorTool } from "./run-monitor-tool.ts";
+import { makeLocalCheckTool } from "./local-check-tool.ts";
 import { refuseOutOfReach, repoOfIdentity, repoOutOfReach } from "../git/repo-reach.ts";
 import {
   endedPrText,
   ownershipRefusal,
   workerOwnsPr as ownsPr,
   workerPrOwnership,
-  workerPrBlocker,
   workerPrIdentity,
 } from "../git/worker-pr.ts";
 import { MachineBranchPr } from "../git/machine-branch-pr.ts";
@@ -107,8 +113,15 @@ interface MergeTarget {
 
 const CLEAN_STATUS = /is in clean status/i;
 
-const refuseOverHold = (tool: string, caller: ThreadId, thread: Thread) => {
-  const intent = thread.boundPr?.mergeWhenReady;
+const PR_INPUT = Schema.optionalKey(Schema.Union([Schema.Int, Schema.String]));
+
+const refuseOverHold = (
+  tool: string,
+  caller: ThreadId,
+  thread: Thread,
+  pr: PrRef | undefined = thread.boundPr,
+) => {
+  const intent = pr === undefined ? undefined : bindingOf(thread, pr)?.mergeWhenReady;
   return intent?.heldBy === "orchestrator" && caller === thread.id
     ? Effect.fail(new AppToolError({ tool, message: heldMessage(intent) }))
     : Effect.void;
@@ -197,6 +210,23 @@ export const PrAppToolsLive = Layer.effectDiscard(
       isLocalHost(thread.checkout)
         ? originOwnerRepo(thread.checkout.path).pipe(Effect.provideService(Proc, proc))
         : machineBranchPr.origin(thread);
+
+    const boundNamed = (tool: string, thread: Thread, pr: number | string) =>
+      Effect.gen(function* () {
+        const named = typeof pr === "string" ? parsePrRef(pr) : undefined;
+        const repo = typeof pr === "number" ? yield* originOf(thread) : named?.repo;
+        const number = typeof pr === "number" ? pr : named?.number;
+        const bound =
+          repo === undefined || number === undefined
+            ? undefined
+            : bindingOf(thread, { repo, number });
+        if (bound === undefined)
+          return yield* new AppToolError({
+            tool,
+            message: `${typeof pr === "number" ? `#${pr}` : pr} isn't a pull request this thread binds; write owner/repo#N, or pr_bind it (add: true) first.`,
+          });
+        return bound;
+      });
 
     const reviewPolicyFor = (thread: Thread, repo: string) =>
       Effect.gen(function* () {
@@ -293,7 +323,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_bind",
         class: "self",
         description:
-          "Follow a pull request from this thread, so its badge and CI state track it; by default the PR for this branch. A thread has one main PR, which a second pr_bind replaces unless merge_when_ready is armed on it: wait for that merge or disable the intent first. add: true follows another PR beside it instead (badge and CI only, up to 8).",
+          "Follow a pull request from this thread (by default this branch's), so its badge and CI state track it. A thread has one main PR, which a second pr_bind replaces unless merge_when_ready is armed on it: wait for that merge or disable the intent first. add: true follows another PR beside it instead (up to 8; the PR tools' `pr`).",
       },
       input: Schema.Struct({
         repo: Schema.optionalKey(Schema.String),
@@ -335,7 +365,12 @@ export const PrAppToolsLive = Layer.effectDiscard(
           let held: string | undefined;
           let unbound: { readonly repo: string; readonly number: number } | undefined;
           const thread = yield* runtimes.updateThread(threadId, (t) => {
-            if (ref !== undefined && !(t.boundPr !== undefined && samePr(t.boundPr, ref))) {
+            if (ref !== undefined && !isMainPr(t, ref)) {
+              const intent = bindingOf(t, ref)?.mergeWhenReady;
+              if (intent?.heldBy === "orchestrator") {
+                held = heldMessage(intent);
+                return t;
+              }
               unbound = ref;
               return removeExtraPr(t, ref);
             }
@@ -448,13 +483,25 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_monitor",
         class: "self",
         description:
-          'Watch CI on this thread\'s pull request. When running checks settle, Gram sends one message into this thread ("CI passed on #12", or "CI failed on #12" with the failing checks): mid-turn where the agent supports it, otherwise once you\'re idle. Checks already settled send nothing: read pr_status first. Binds the branch\'s PR if none is bound.',
+          'Watch CI on this thread\'s pull request, or a bound `pr`. When running checks settle, Gram sends one message ("CI passed on #12", or "CI failed on #12" with the failing checks): mid-turn where the agent supports it, else once you\'re idle. Checks already settled send nothing: read pr_status first. Without `pr`, binds the branch\'s PR if none is bound.',
       },
-      input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean), pr: PR_INPUT }),
       audience: OWN_PR_AUDIENCE,
-      handle: (threadId, { enabled = true }) =>
+      handle: (threadId, { enabled = true, pr }) =>
         Effect.gen(function* () {
-          yield* refuseOrchestratorPr("pr_monitor", yield* store.getThread(threadId));
+          const current = yield* store.getThread(threadId);
+          yield* refuseOrchestratorPr("pr_monitor", current);
+          if (pr !== undefined) {
+            const ref = yield* boundNamed("pr_monitor", current, pr);
+            const edited = yield* applyPrEdit(
+              runtimes.updateThread,
+              threadId,
+              editPr(ref, (bound) => ({ ...bound, monitor: enabled })),
+            );
+            if (edited.refused !== undefined)
+              return yield* new AppToolError({ tool: "pr_monitor", message: edited.refused });
+            return { monitor: enabled, bound: bindingOf(edited.thread, ref) };
+          }
           const { thread, refused } = yield* applyPrEdit(
             runtimes.updateThread,
             threadId,
@@ -715,10 +762,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
       pr: { readonly repo: string; readonly number: number },
     ) =>
       Effect.gen(function* () {
-        const binders = (yield* store.listThreads).filter(
-          (each) => each.boundPr !== undefined && samePr(each.boundPr, pr),
-        );
-        const armed = binders.find((each) => each.boundPr?.mergeWhenReady !== undefined);
+        const binders = (yield* store.listThreads).flatMap((each) => {
+          const bound = bindingOf(each, pr);
+          return bound === undefined ? [] : [{ ...each, boundPr: bound }];
+        });
+        const armed = binders.find((each) => each.boundPr.mergeWhenReady !== undefined);
         if (armed !== undefined)
           return yield* new AppToolError({
             tool,
@@ -726,7 +774,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           });
         const cwd = yield* ghFolderOf(thread.checkout);
         const waiting = yield* Effect.filter(
-          binders.flatMap((each) => mergeAfterDependencies(each.boundPr!)),
+          binders.flatMap((each) => mergeAfterDependencies(each.boundPr)),
           (dependency) =>
             gh(
               cwd,
@@ -847,7 +895,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: MERGE,
         class: "outward",
         description:
-          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL); arming binds it, and is refused while another PR of this thread is armed. `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks. Examples and recovery: read_playbook deliver-a-pull-request.",
+          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL): a followed one is armed in place, others bound as main (not while main is armed). `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks. Examples and recovery: read_playbook deliver-a-pull-request.",
       },
       input: Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
@@ -921,15 +969,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 "No pull request is bound or open for this branch; open one, or bind it with pr_bind.",
             });
           }
-          if (input.enabled === false) yield* refuseOverHold(MERGE, caller, thread);
+          const binding = bindingOf(thread, { repo, number });
+          if (input.enabled === false) yield* refuseOverHold(MERGE, caller, thread, binding);
           return {
             ...input,
-            method:
-              input.method ??
-              (thread.boundPr !== undefined && samePr(thread.boundPr, { repo, number })
-                ? thread.boundPr.mergeWhenReady?.method
-                : undefined) ??
-              "squash",
+            method: input.method ?? binding?.mergeWhenReady?.method ?? "squash",
             thread,
             pr: { repo, number },
             afterRefs: after.flatMap((entry) => (entry.ref === undefined ? [] : [entry.ref])),
@@ -944,9 +988,9 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 caller,
                 thread,
                 { repo, number },
-                input.method ?? thread.boundPr?.mergeWhenReady?.method ?? "squash",
+                input.method ?? binding?.mergeWhenReady?.method ?? "squash",
               )
-                ? thread.boundPr!.mergeWhenReady
+                ? binding?.mergeWhenReady
                 : undefined,
           };
         }),
@@ -978,7 +1022,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
               (orchestration !== undefined &&
                 (yield* orchestration.coordinationAllows(caller, thread.id)))
             );
-          if (caller === thread.id && thread.boundPr?.mergeWhenReady?.heldBy === "orchestrator")
+          if (
+            caller === thread.id &&
+            bindingOf(thread, pr)?.mergeWhenReady?.heldBy === "orchestrator"
+          )
             return false;
           if (!(yield* mergeDelegated(caller, thread))) return false;
           if (reuseApproval !== undefined) {
@@ -1008,7 +1055,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             policy === "solo"
               ? `fresh CI passes, or Gram's own full check of it merged onto its base passes${scope?.fork === true ? " (which runs the fork's code at that head on this machine)" : ""}, and GitHub allows it`
               : "it is approved on its head, green and clean";
-          return `Merge ${prName(pr)} (${method ?? thread.boundPr?.mergeWhenReady?.method ?? "squash"})${scope === undefined ? "" : ` ${approvalScopeText(scope)},`} once ${condition}${afterRefs.length === 0 ? "" : `, after ${afterRefs.map(prName).join(", ")}`}${clearHold ? ", no hold" : hold === undefined ? "" : `, held: ${hold}`}${thread.id === caller ? "" : `, on “${thread.title}”`}`;
+          return `Merge ${prName(pr)} (${method ?? bindingOf(thread, pr)?.mergeWhenReady?.method ?? "squash"})${scope === undefined ? "" : ` ${approvalScopeText(scope)},`} once ${condition}${afterRefs.length === 0 ? "" : `, after ${afterRefs.map(prName).join(", ")}`}${clearHold ? ", no hold" : hold === undefined ? "" : `, held: ${hold}`}${thread.id === caller ? "" : `, on “${thread.title}”`}`;
         }),
       refuseInsteadOfAsking: (caller, { thread, pr, enabled = true }) =>
         !enabled ? Effect.succeed(undefined) : refusalForAgent(caller, thread, pr, MERGE, true),
@@ -1067,7 +1114,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (latest.babysit?.phase === "watching") {
             return yield* new AppToolError({ tool: MERGE, message: watchingMergeRefusal(latest) });
           }
-          if (!enabled) yield* refuseOverHold(MERGE, caller, latest);
+          if (!enabled) yield* refuseOverHold(MERGE, caller, latest, bindingOf(latest, pr));
           const byOrchestrator = thread.id !== caller;
           const reusing = call.carded === false && reuseApproval !== undefined;
           const allowedBy = call.carded === false && !reusing ? "autonomy" : "user";
@@ -1128,7 +1175,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
           const stillWaived =
             !enabled ||
             allowedBy !== "autonomy" ||
-            ((thread.id !== caller || latest.boundPr?.mergeWhenReady?.heldBy !== "orchestrator") &&
+            ((thread.id !== caller ||
+              bindingOf(latest, pr)?.mergeWhenReady?.heldBy !== "orchestrator") &&
               (yield* mergeDelegated(caller, latest)) &&
               typeof ownership === "object");
           if (!stillWaived) {
@@ -1149,9 +1197,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   !userMergeDelegationIsLive(caller, t, context) ||
                   JSON.stringify(context?.workspace?.workspace.projectIds) !==
                     JSON.stringify(reuseWorkspace?.workspace.projectIds) ||
-                  t.boundPr?.mergeWhenReady?.userAuthorization?.id !==
+                  bindingOf(t, pr)?.mergeWhenReady?.userAuthorization?.id !==
                     reuseApproval.userAuthorization?.id ||
-                  JSON.stringify(t.boundPr?.mergeWhenReady) !== JSON.stringify(reuseApproval) ||
+                  JSON.stringify(bindingOf(t, pr)?.mergeWhenReady) !==
+                    JSON.stringify(reuseApproval) ||
                   JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
                   JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts))
               ) {
@@ -1181,26 +1230,31 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   JSON.stringify(context?.workspace?.workspace.projectIds) !== scopeProjects ||
                   JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
                   JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts) ||
-                  (caller === thread.id && t.boundPr?.mergeWhenReady?.heldBy === "orchestrator"))
+                  (caller === thread.id &&
+                    bindingOf(t, pr)?.mergeWhenReady?.heldBy === "orchestrator"))
               ) {
                 refused =
                   "The workspace's autonomy, the worker's delegation or its scope changed during the call; call it again.";
                 return t;
               }
+              const extra = isMainPr(t, pr) ? undefined : bindingOf(t, pr);
               refused =
-                rebindBlocker(t, pr) ??
-                (!byOrchestrator && t.boundPr !== undefined && !samePr(t.boundPr, pr)
-                  ? dependencyBlocker(t)
-                  : undefined);
+                extra !== undefined
+                  ? undefined
+                  : (rebindBlocker(t, pr) ??
+                    (!byOrchestrator && t.boundPr !== undefined && !samePr(t.boundPr, pr)
+                      ? dependencyBlocker(t)
+                      : undefined));
               if (refused !== undefined) return t;
-              const bound: BoundPr =
-                t.boundPr !== undefined && samePr(t.boundPr, pr) ? t.boundPr : reboundPr(t, pr);
+              const bound: BoundPr = extra ?? (isMainPr(t, pr) ? t.boundPr! : reboundPr(t, pr));
               const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
+              const bindAs = (next: BoundPr) =>
+                extra === undefined ? bindMainPr(t, next) : editBinding(t, pr, () => next);
               if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
                 refused = heldMessage(current);
                 return t;
               }
-              if (!enabled) return current === undefined ? t : bindMainPr(t, rest);
+              if (!enabled) return current === undefined ? t : bindAs(rest);
               const locked = !byOrchestrator && current?.heldBy === "orchestrator";
               if (locked && (release === true || clearHold)) {
                 refused = "Your orchestrator holds this merge; only it can lift the hold.";
@@ -1268,7 +1322,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                     : {}),
                 setAt: now,
               };
-              return bindMainPr(t, { ...rest, mergeWhenReady: intent });
+              return bindAs({ ...rest, mergeWhenReady: intent });
             },
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller
@@ -1282,12 +1336,12 @@ export const PrAppToolsLive = Layer.effectDiscard(
             return yield* new AppToolError({ tool: MERGE, message: refused });
           if (
             enabled &&
-            (updated.boundPr === undefined || !samePr(updated.boundPr, pr)) &&
+            bindingOf(updated, pr) === undefined &&
             (yield* reservedElsewhere(pr, thread.id))
           )
             return yield* new AppToolError({ tool: MERGE, message: reservedRefusal(pr) });
           yield* refreshes.request(updated.checkout.path, true);
-          const intent = updated.boundPr?.mergeWhenReady;
+          const intent = bindingOf(updated, pr)?.mergeWhenReady;
           if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) {
             yield* freezes.forget(pr.repo, pr.number);
             const stuck =
@@ -1301,12 +1355,13 @@ export const PrAppToolsLive = Layer.effectDiscard(
               });
           }
           if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };
+          const site = yield* checkoutForPr(store, updated, pr);
           const configuration =
-            localChecks === undefined
+            localChecks === undefined || site === undefined
               ? undefined
               : yield* localChecks.configuration(
-                  checkSiteOf(updated.checkout, updated.checkout.path),
-                  updated.projectId,
+                  checkSiteOf(site.checkout, site.checkout.path),
+                  site.projectId,
                 );
           const localGate =
             (yield* reviewPolicyFor(updated, pr.repo)) === "solo" &&
@@ -1314,7 +1369,9 @@ export const PrAppToolsLive = Layer.effectDiscard(
             configuration.config === undefined
               ? { status: "off", reason: configuration.reason }
               : undefined;
-          const badge = yield* publisher.badgeFor(updated);
+          const badge = isMainPr(updated, pr)
+            ? yield* publisher.badgeFor(updated)
+            : (yield* publisher.extraBadgesFor(updated)).find((each) => isBadgeOf(each, pr));
           const gateWarning =
             localGate === undefined || badge === undefined || !isBadgeOf(badge, pr)
               ? undefined
@@ -1360,102 +1417,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
         }).pipe(Effect.mapError(failed(MERGE))),
     });
 
-    const LOCAL_CHECK = "local_check";
-    const localCheckTool = defineAppTool({
-      descriptor: {
-        name: LOCAL_CHECK,
-        class: "outward",
-        description:
-          "Under the solo merge review policy, have Gram run its own full check of your bound PR now: GitHub's head merged onto its base's current tip, in a clean worktree on this machine. It runs the PR's code outside your sandbox, so the user approves the call, except on your own PR with its head checked out in your worktree, at `full`. A pass recorded for that exact head, base and check is reused, and merge_when_ready accepts it in place of CI; a failure is run again unless `rerun: false`, which only reports it. You are told how it ends. A push, a moved base or a changed command, setup or timeout needs a new check. With no configured command, or on a provisioned machine, the local gate is OFF; CI and GitHub rules apply. Self-reported checks never count.",
-      },
-      input: Schema.Struct({
-        rerun: Schema.optionalKey(Schema.Boolean),
-        cancel: Schema.optionalKey(Schema.Boolean),
-      }),
-      audience: OWN_PR_AUDIENCE,
-      delegatedAtFullAutonomy: (caller, input) =>
-        Effect.gen(function* () {
-          if (input.cancel === true) return true;
-          const thread = yield* store.getThread(caller);
-          const bound = thread.boundPr;
-          if (bound === undefined || !(yield* mergeDelegated(caller, thread))) return false;
-          const blocker = yield* workerPrBlocker(thread, bound.repo, bound.number).pipe(
-            Effect.provideService(ThreadStore, store),
-            Effect.provideService(Proc, proc),
-          );
-          return blocker === undefined;
-        }).pipe(Effect.catchCause(() => Effect.succeed(false))),
-      refuseInsteadOfAsking: (caller) =>
-        Effect.gen(function* () {
-          const thread = yield* store.getThread(caller);
-          const bound = thread.boundPr;
-          if (bound === undefined) return undefined;
-          return yield* refusalForAgent(caller, thread, bound, LOCAL_CHECK, false, true);
-        }).pipe(Effect.orElseSucceed(() => undefined)),
-      describe: (caller, { cancel }) =>
-        store.getThread(caller).pipe(
-          Effect.map((thread) =>
-            cancel === true
-              ? `Cancel Gram's running local check of ${thread.boundPr === undefined ? "this thread's pull request" : prName(thread.boundPr)}`
-              : thread.boundPr === undefined
-                ? "Run the project's configured local check of this thread's pull request on this machine"
-                : `Run the project's configured local check of ${prName(thread.boundPr)} (its head merged onto its base) on this machine`,
-          ),
-          Effect.orElseSucceed(
-            () => "Run the project's configured local check of a pull request on this machine",
-          ),
-        ),
-      handle: (caller, { rerun = true, cancel = false }) =>
-        Effect.gen(function* () {
-          const thread = yield* store.getThread(caller);
-          yield* refuseOrchestratorPr(LOCAL_CHECK, thread);
-          if (mergeWhenReady === undefined)
-            return yield* new AppToolError({
-              tool: LOCAL_CHECK,
-              message: "Gram's local checks aren't available here.",
-            });
-          const result = yield* mergeWhenReady.runLocalCheck(thread.id, { start: rerun, cancel });
-          if ("refused" in result)
-            return yield* new AppToolError({
-              tool: LOCAL_CHECK,
-              message: `No local check${cancel ? " cancelled" : ""}: ${result.refused}.`,
-            });
-          if ("cancelled" in result)
-            return {
-              status: "cancelled",
-              cancelled: result.cancelled.map((check) => ({ head: check.head, base: check.base })),
-              next:
-                result.cancelled.length === 0
-                  ? "No check of this PR was running here."
-                  : "Its processes are stopped and nothing of it counts; call local_check to run it again.",
-            };
-          if (result.check === undefined)
-            return {
-              status: "none",
-              next: "Gram has no check of this head on this base: call local_check to run one.",
-            };
-          const { check, reused } = result;
-          return {
-            status: check.status,
-            reused,
-            head: check.head,
-            base: check.base,
-            command: check.command,
-            ...(check.setup === undefined ? {} : { setup: check.setup }),
-            ...(check.timeoutMs === undefined ? {} : { timeoutMs: check.timeoutMs }),
-            ...(check.reason === undefined ? {} : { reason: check.reason }),
-            ...(check.failure === undefined ? {} : { failure: check.failure }),
-            ...(check.log === undefined ? {} : { log: check.log }),
-            next:
-              check.status === "running"
-                ? "Gram tells you when it ends; end your turn rather than wait. cancel: true stops it."
-                : check.status === "passed"
-                  ? "merge_when_ready uses this pass while the head and base stay."
-                  : "It failed for this head and base: see reason, then push a fix or call local_check again.",
-          };
-        }).pipe(Effect.mapError(failed(LOCAL_CHECK))),
+    const localCheckTool = yield* makeLocalCheckTool({
+      boundNamed,
+      mergeDelegated,
+      refusalForAgent,
     });
-
     const mergeFreezeTool = yield* makeMergeFreezeTool;
 
     yield* registry.register([

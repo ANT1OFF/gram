@@ -29,6 +29,7 @@ import {
   Label,
   type LabelId,
   normalizeThreadPrs,
+  claimsPr,
   NotFound,
   Palette,
   type PaletteId,
@@ -392,7 +393,7 @@ const samePrRef = (
 ) => a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
 
 const recordClaims = (thread: Thread, pending: PendingMerge) =>
-  (thread.boundPr !== undefined && samePrRef(thread.boundPr, pending.pr)) ||
+  claimsPr(thread, pending.pr) ||
   (pending.branch !== undefined &&
     ([thread.checkout, ...(thread.extraCheckouts ?? [])].some(
       (checkout) => checkout.branch === pending.branch,
@@ -2096,11 +2097,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ({ threads, unknown }) =>
               unknown.some((id) => id !== excludeId) ||
               threads.some(
-                (thread) =>
-                  thread.id !== excludeId &&
-                  !thread.parked &&
-                  thread.boundPr !== undefined &&
-                  samePrRef(thread.boundPr, pr),
+                (thread) => thread.id !== excludeId && !thread.parked && claimsPr(thread, pr),
               ),
           ),
         );
@@ -2143,11 +2140,15 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             }
             return next;
           }
-          const bound = next.boundPr;
+          const claimed = [
+            ...(next.boundPr === undefined ? [] : [next.boundPr]),
+            ...(next.extraPrs ?? []).filter((extra) => extra.mergeWhenReady !== undefined),
+          ];
+          const bound = claimed.find(
+            (pr) => !claimsPr(before, pr) && reserved.some((each) => samePrRef(each.pr, pr)),
+          );
           if (bound === undefined) return next;
-          if (before.boundPr !== undefined && samePrRef(before.boundPr, bound)) return next;
-          const pending = reserved.find((each) => samePrRef(each.pr, bound));
-          if (pending === undefined) return next;
+          const pending = reserved.find((each) => samePrRef(each.pr, bound))!;
           yield* Effect.logWarning("binding of a reserved PR refused").pipe(
             Effect.annotateLogs({
               threadId: next.id,

@@ -2,13 +2,13 @@ import {
   agentOwnsPrEvents,
   effectiveCheckout,
   initialBabysitState,
-  isLocalHost,
   InvalidState,
   MONITOR_MARK_REVIEWS_MAX,
   mergeStateAllowsMerge,
   ORCHESTRATOR_HAS_NO_PR,
   requiredChecksOf,
   reviewBotsOf,
+  samePr,
   serializeHumanReviewNotice,
   serializeReviewNotice,
   type BabysitBudget,
@@ -16,8 +16,6 @@ import {
   type BoundPr,
   type GitState,
   type HumanReviewNotice,
-  type MonitorMark,
-  type PrReview,
   type PrStatus,
   type ReviewNotice,
   type ReviewRound,
@@ -25,7 +23,7 @@ import {
   type ThreadId,
   type ThreadNotFound,
 } from "@gram/contracts";
-import { canWrite, Pr, repoFromPrUrl } from "@gram/git";
+import { canWrite, Pr } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -40,10 +38,21 @@ import { EventHub } from "../events/event-hub.ts";
 import { upsertsChanging } from "../events/upsert-changes.ts";
 import { asBackground } from "../github/budget.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
-import { bindMainPr, isBadgeOf, markOf, unmarked, withMonitorMark } from "../git/extra-prs.ts";
+import {
+  applyPrEdit,
+  bindingOf,
+  bindingsOf,
+  bindMainPr,
+  editBinding,
+  editPr,
+  isBadgeOf,
+  unmarked,
+  type PrRef,
+} from "../git/extra-prs.ts";
 import { GitRefresh, GitServerConfig } from "../git/platform.ts";
-import { MachineBranchPr } from "../git/machine-branch-pr.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
+import { makeTargets, type PrTarget } from "./targets.ts";
+import { makeMarkWriter, snapshotMark as markOfSnapshot } from "./marks.ts";
 import { PrReviews } from "../git/review.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -75,14 +84,15 @@ import {
   type NoticeReason,
 } from "./rules.ts";
 
-/** A thread's pull request: the bound one, else the branch's badge. */
-export interface PrTarget {
-  readonly thread: Thread;
-  readonly bound: BoundPr;
-  readonly cwd: string;
-  /** The published badge, when it is this PR's. */
-  readonly badge: PrStatus | undefined;
+export type { PrTarget };
+
+interface Watched {
+  readonly threadId: ThreadId;
+  readonly extra?: PrRef | undefined;
 }
+
+const keyOf = ({ threadId, extra }: Watched) =>
+  extra === undefined ? threadId : `${threadId}|${extra.repo.toLowerCase()}#${extra.number}`;
 
 export interface BabysitShape {
   /** Turns babysitting on, binding the branch's PR with its review monitor, or off. Never on an orchestrator. */
@@ -91,10 +101,14 @@ export interface BabysitShape {
     enabled: boolean,
     budget?: BabysitBudget,
   ): Effect.Effect<Thread, ThreadNotFound | InvalidState>;
-  /** Turns the review monitor on or off, binding the branch's PR when none is bound; not on for an orchestrator. */
+  /**
+   * Turns the review monitor on or off: on `pr`, a PR the thread binds, or else its main PR, binding
+   * the branch's when none is bound. Not on for an orchestrator.
+   */
   setReviewMonitor(
     threadId: ThreadId,
     enabled: boolean,
+    pr?: PrRef,
   ): Effect.Effect<BoundPr | undefined, ThreadNotFound | InvalidState>;
   /** The PR the thread's review work is on; none for an orchestrator. */
   target(threadId: ThreadId): Effect.Effect<PrTarget | undefined, ThreadNotFound>;
@@ -142,85 +156,29 @@ export const BabysitLive = Layer.effect(
     const pr = yield* Pr;
     const config = yield* GitServerConfig;
     const refreshes = yield* GitRefresh;
-    const machineBranchPr = yield* MachineBranchPr;
     const commentReads = Option.getOrUndefined(yield* Effect.serviceOption(PrCommentReads));
 
-    const seen = new Map<ThreadId, MonitorSnapshot>();
-    const reasons = new Map<ThreadId, Set<NoticeReason>>();
+    const seen = new Map<string, MonitorSnapshot>();
+    const reasons = new Map<string, Set<NoticeReason>>();
     const roundCounts = new Map<string, number>();
-    const announced = new Map<ThreadId, string>();
-    const noticeTimers = yield* FiberMap.make<ThreadId>();
-    const rereviewTimers = yield* FiberMap.make<ThreadId>();
+    const announced = new Map<string, string>();
+    const noticeTimers = yield* FiberMap.make<string>();
+    const rereviewTimers = yield* FiberMap.make<string>();
     const finishers = yield* FiberMap.make<ThreadId>();
-    const rereviewHeads = new Map<ThreadId, string>();
-    const due = yield* Queue.unbounded<ThreadId>();
-    const humanSeen = new Map<ThreadId, ReadonlySet<string>>();
-    const humanPending = new Map<ThreadId, Set<string>>();
-    const humanScheduled = new Set<ThreadId>();
-    const humanQueued = new Map<ThreadId, ReadonlySet<string>>();
-    const humanDue = yield* Queue.unbounded<ThreadId>();
-    const watchedPrs = new Map<ThreadId, string>();
-    const heldForReviews = new Set<ThreadId>();
-    const delivering = new Set<ThreadId>();
-
-    const target: BabysitShape["target"] = (threadId) =>
-      Effect.gen(function* () {
-        const thread = yield* store.getThread(threadId);
-        if (thread.role === "orchestrator") return undefined;
-        const cwd = effectiveCheckout(thread).path;
-        const published = yield* publisher.badgeFor(thread);
-        const repo =
-          thread.boundPr?.repo ??
-          (published === undefined ? undefined : repoFromPrUrl(published.url));
-        const number = thread.boundPr?.number ?? published?.number;
-        if (repo === undefined || number === undefined) return undefined;
-        return {
-          thread,
-          bound: thread.boundPr ?? { repo, number, monitor: false },
-          cwd,
-          badge:
-            published !== undefined && isBadgeOf(published, { repo, number })
-              ? published
-              : undefined,
-        };
-      });
-
-    const onMachine = (threadId: ThreadId) =>
-      Effect.gen(function* () {
-        const thread = yield* store.getThread(threadId);
-        const checkout = effectiveCheckout(thread);
-        if (thread.role === "orchestrator" || isLocalHost(checkout) || thread.boundPr !== undefined)
-          return undefined;
-        const badge = yield* machineBranchPr.pr(thread);
-        const repo = badge === undefined ? undefined : repoFromPrUrl(badge.url);
-        if (badge === undefined || repo === undefined) return undefined;
-        return {
-          thread,
-          bound: { repo, number: badge.number, monitor: false },
-          cwd: checkout.path,
-          badge,
-        } satisfies PrTarget;
-      });
-
-    const readReviews = (found: PrTarget) =>
-      pr
-        .status(found.cwd, { repo: found.bound.repo, number: found.bound.number, reviews: true })
-        .pipe(
-          Effect.map((badge) =>
-            badge !== undefined && isBadgeOf(badge, found.bound) ? badge : found.badge,
-          ),
-          Effect.orElseSucceed(() => found.badge),
-        );
-
-    const fetchReview = (cwd: string, bound: BoundPr) =>
-      Effect.gen(function* () {
-        const bots = reviewBotsOf(yield* store.getSettings);
-        const review = yield* reviews.fetch(cwd, bound.repo, bound.number, bots);
-        return review.available ? review : undefined;
-      }).pipe(
-        Effect.orElseSucceed((): PrReview | undefined => undefined),
-        asBackground,
-      );
+    const rereviewHeads = new Map<string, string>();
+    const due = yield* Queue.unbounded<Watched>();
+    const humanSeen = new Map<string, ReadonlySet<string>>();
+    const humanPending = new Map<string, Set<string>>();
+    const humanScheduled = new Set<string>();
+    const humanQueued = new Map<string, ReadonlySet<string>>();
+    const humanDue = yield* Queue.unbounded<Watched>();
+    const watchedPrs = new Map<string, string>();
+    const heldForReviews = new Set<string>();
+    const delivering = new Set<string>();
+    const { target, extraTarget, onMachine, readReviews, fetchReview } = yield* makeTargets;
+    const writeMark = yield* makeMarkWriter;
+    const targetOf = (w: Watched) =>
+      w.extra === undefined ? target(w.threadId) : extraTarget(w.threadId, w.extra);
 
     const updateWatching = <A>(
       threadId: ThreadId,
@@ -239,7 +197,7 @@ export const BabysitLive = Layer.effect(
         return result;
       });
 
-    const forgetTimers = (threadId: ThreadId) =>
+    const forgetTimers = (threadId: string) =>
       Effect.gen(function* () {
         reasons.delete(threadId);
         announced.delete(threadId);
@@ -403,59 +361,66 @@ export const BabysitLive = Layer.effect(
         yield* armRereview(thread, badge, state);
       });
 
-    const schedule = (threadId: ThreadId, added: ReadonlyArray<NoticeReason>) =>
+    const schedule = (w: Watched, added: ReadonlyArray<NoticeReason>) =>
       Effect.gen(function* () {
-        const pending = reasons.get(threadId) ?? new Set<NoticeReason>();
+        const key = keyOf(w);
+        const pending = reasons.get(key) ?? new Set<NoticeReason>();
         for (const reason of added) pending.add(reason);
-        reasons.set(threadId, pending);
+        reasons.set(key, pending);
         yield* Effect.logDebug("review notice scheduled").pipe(
-          Effect.annotateLogs({ threadId, reasons: [...pending].join(",") }),
+          Effect.annotateLogs({ threadId: w.threadId, reasons: [...pending].join(",") }),
         );
         yield* FiberMap.run(
           noticeTimers,
-          threadId,
-          Effect.sleep(config.monitorSettleDelay).pipe(Effect.andThen(Queue.offer(due, threadId))),
+          key,
+          Effect.sleep(config.monitorSettleDelay).pipe(Effect.andThen(Queue.offer(due, w))),
         );
       });
 
-    const forgetMonitor = (threadId: ThreadId) =>
+    const forgetMonitor = (key: string) =>
       Effect.gen(function* () {
-        seen.delete(threadId);
-        humanSeen.delete(threadId);
-        humanPending.delete(threadId);
-        humanQueued.delete(threadId);
-        humanScheduled.delete(threadId);
-        yield* forgetTimers(threadId);
+        seen.delete(key);
+        humanSeen.delete(key);
+        humanPending.delete(key);
+        humanQueued.delete(key);
+        humanScheduled.delete(key);
+        yield* forgetTimers(key);
       });
 
-    const stopTerminalMonitor = (threadId: ThreadId, bound: BoundPr) =>
+    const stopTerminalMonitor = (w: Watched, bound: BoundPr) =>
       Effect.gen(function* () {
-        watchedPrs.delete(threadId);
-        yield* forgetMonitor(threadId);
+        watchedPrs.delete(keyOf(w));
+        yield* forgetMonitor(keyOf(w));
         yield* runtimes
-          .updateThread(threadId, (thread) =>
-            thread.boundPr?.repo === bound.repo && thread.boundPr.number === bound.number
-              ? { ...thread, boundPr: { ...unmarked(thread.boundPr), reviewMonitor: false } }
-              : thread,
+          .updateThread(w.threadId, (thread) =>
+            editBinding(thread, bound, (current) => ({
+              ...unmarked(current),
+              reviewMonitor: false,
+            })),
           )
           .pipe(Effect.ignore);
-        yield* runtimes.dropNotices(threadId, (key) =>
+        yield* runtimes.dropNotices(w.threadId, (key) =>
           [reviewNoticeKey(bound), humanReviewKey(bound), kickoffKey(bound)].includes(key),
         );
       });
 
-    const onState = (thread: Thread, state: GitState) =>
+    const onPrState = (thread: Thread, extra: BoundPr | undefined, badge: PrStatus | undefined) =>
       Effect.gen(function* () {
-        const bound = thread.boundPr;
-        const badge = state.pr;
+        const w: Watched = { threadId: thread.id, extra };
+        const key = keyOf(w);
+        const bound = extra ?? thread.boundPr;
+        const babysat = (found: PrStatus, on: BoundPr) =>
+          extra === undefined
+            ? watch({ thread, bound: on, cwd: effectiveCheckout(thread).path, badge: found }, found)
+            : Effect.void;
         if (
           bound?.reviewMonitor === true &&
           badge !== undefined &&
           isBadgeOf(badge, bound) &&
           badge.state !== "OPEN"
         ) {
-          yield* watch({ thread, bound, cwd: effectiveCheckout(thread).path, badge }, badge);
-          return yield* stopTerminalMonitor(thread.id, bound);
+          yield* babysat(badge, bound);
+          return yield* stopTerminalMonitor(w, bound);
         }
         if (
           thread.parked ||
@@ -463,15 +428,15 @@ export const BabysitLive = Layer.effect(
           badge === undefined ||
           !isBadgeOf(badge, bound)
         ) {
-          watchedPrs.delete(thread.id);
-          return yield* forgetMonitor(thread.id);
+          watchedPrs.delete(key);
+          return yield* forgetMonitor(key);
         }
         const watchedPr = `${bound.repo.toLowerCase()}#${bound.number}`;
-        const before = watchedPrs.get(thread.id);
-        watchedPrs.set(thread.id, watchedPr);
-        if (before !== undefined && before !== watchedPr) yield* forgetMonitor(thread.id);
-        yield* onHumanReviews(thread.id, badge, bound);
-        const previous = seen.get(thread.id) ?? markedSnapshot(bound.seen, badge.headRefOid);
+        const before = watchedPrs.get(key);
+        watchedPrs.set(key, watchedPr);
+        if (before !== undefined && before !== watchedPr) yield* forgetMonitor(key);
+        yield* onHumanReviews(w, badge, bound);
+        const previous = seen.get(key) ?? markedSnapshot(bound.seen, badge.headRefOid);
         const current: MonitorSnapshot = {
           checks: requiredChecksOf(badge),
           running: badge.failedRunInProgress === true,
@@ -484,123 +449,97 @@ export const BabysitLive = Layer.effect(
           head: badge.headRefOid,
           mergeState: badge.mergeState,
         };
-        seen.set(thread.id, current);
+        seen.set(key, current);
         const remember = Effect.suspend(() =>
-          (reasons.get(thread.id)?.size ?? 0) === 0 && !delivering.has(thread.id)
-            ? writeMark(thread.id, bound, snapshotMark(thread.id, badge, current, false))
+          (reasons.get(key)?.size ?? 0) === 0 && !delivering.has(key)
+            ? writeMark(thread.id, bound, snapshotMark(key, badge, current, false))
             : Effect.void,
         );
-        if (badge.reviewUnread !== true && heldForReviews.delete(thread.id))
-          yield* schedule(thread.id, []);
-        yield* watch({ thread, bound, cwd: effectiveCheckout(thread).path, badge }, badge);
-        const babysitting = thread.babysit?.phase === "watching" ? thread.babysit : undefined;
+        if (badge.reviewUnread !== true && heldForReviews.delete(key)) yield* schedule(w, []);
+        yield* babysat(badge, bound);
+        const babysitting =
+          extra === undefined && thread.babysit?.phase === "watching" ? thread.babysit : undefined;
         if (
           babysitting !== undefined &&
           uncountedReview(babysitting, badge.review) !== undefined &&
-          reasons.get(thread.id)?.has("round") !== true
+          reasons.get(key)?.has("round") !== true
         )
-          yield* schedule(thread.id, ["round"]);
+          yield* schedule(w, ["round"]);
         if (previous === undefined) {
           if (babysitting !== undefined && current.checks === "failing")
-            yield* schedule(thread.id, ["ciCatchUp"]);
+            yield* schedule(w, ["ciCatchUp"]);
           return yield* remember;
         }
         if (current.checks === "pending") {
-          const pending = reasons.get(thread.id);
+          const pending = reasons.get(key);
           for (const reason of pending ?? []) if (isCiReason(reason)) pending?.delete(reason);
           if (pending?.size === 0) {
-            reasons.delete(thread.id);
-            yield* FiberMap.remove(noticeTimers, thread.id);
+            reasons.delete(key);
+            yield* FiberMap.remove(noticeTimers, key);
           }
         }
         const added = noticeReasons(previous, current);
-        if (added.length > 0) yield* schedule(thread.id, added);
+        if (added.length > 0) yield* schedule(w, added);
         yield* remember;
       });
 
-    const writeMark = (
-      threadId: ThreadId,
-      bound: BoundPr,
-      next: (mark: MonitorMark | undefined) => MonitorMark,
-    ) =>
+    const onState = (thread: Thread, state: GitState) =>
       Effect.gen(function* () {
-        const thread = yield* store.getThread(threadId).pipe(Effect.option);
-        if (Option.isNone(thread)) return;
-        if (
-          withMonitorMark(thread.value, bound, next(markOf(thread.value, bound))) === thread.value
-        )
-          return;
-        yield* runtimes
-          .updateThread(threadId, (t) => withMonitorMark(t, bound, next(markOf(t, bound))))
-          .pipe(Effect.ignore);
+        yield* onPrState(thread, undefined, state.pr);
+        const followed = new Set<string>();
+        for (const extra of thread.extraPrs ?? []) {
+          followed.add(keyOf({ threadId: thread.id, extra }));
+          const badge = state.extraPrs?.find((each) => isBadgeOf(each, extra));
+          yield* onPrState(thread, extra, badge);
+        }
+        for (const key of watchedPrs.keys())
+          if (key.startsWith(`${thread.id}|`) && !followed.has(key)) {
+            watchedPrs.delete(key);
+            yield* forgetMonitor(key);
+          }
       });
 
-    const toldPeople = (threadId: ThreadId, kept: ReadonlyArray<string> | undefined) => {
+    const toldPeople = (threadId: string, kept: ReadonlyArray<string> | undefined) => {
       const people = humanSeen.get(threadId);
       if (people === undefined) return kept;
       const pending = humanPending.get(threadId);
       return [...people].filter((id) => pending?.has(id) !== true).slice(-MONITOR_MARK_REVIEWS_MAX);
     };
+    const snapshotMark = (key: string, badge: PrStatus, current: MonitorSnapshot, told: boolean) =>
+      markOfSnapshot(badge, current, told, (kept) => toldPeople(key, kept));
 
-    const snapshotMark =
-      (threadId: ThreadId, badge: PrStatus, current: MonitorSnapshot, told: boolean) =>
-      (mark: MonitorMark | undefined): MonitorMark => {
-        const read = badge.reviewUnread !== true;
-        const reviewId =
-          (told || mark?.reviewsRead !== true) && read && badge.review?.roundInFlight !== true
-            ? badge.review?.latestReviewId
-            : mark?.reviewId;
-        const humanReviews = toldPeople(threadId, mark?.humanReviews);
-        return {
-          ...(mark?.ci === undefined ? {} : { ci: mark.ci }),
-          ...(current.head === undefined ? {} : { head: current.head }),
-          checks: current.checks,
-          ...(current.running === true ? { checksRunning: true as const } : {}),
-          ...(current.verdict === undefined ? {} : { verdict: current.verdict }),
-          ...(current.mergeState === undefined ? {} : { mergeState: current.mergeState }),
-          ...(reviewId === undefined ? {} : { reviewId }),
-          ...(mark?.reviewsRead === true || (read && badge.review?.roundInFlight !== true)
-            ? { reviewsRead: true }
-            : {}),
-          ...(humanReviews === undefined ? {} : { humanReviews }),
-          ...(mark?.comments === undefined ? {} : { comments: mark.comments }),
-          ...(mark?.commentsFloor === undefined ? {} : { commentsFloor: mark.commentsFloor }),
-          ...(mark?.commentWakes === undefined ? {} : { commentWakes: mark.commentWakes }),
-        };
-      };
-
-    const onHumanReviews = (threadId: ThreadId, badge: PrStatus, bound: BoundPr) =>
+    const onHumanReviews = (w: Watched, badge: PrStatus, bound: BoundPr) =>
       Effect.gen(function* () {
         if (badge.reviewUnread === true) return;
+        const key = keyOf(w);
         const people = badge.review?.humanReviews ?? [];
         const kept = bound.seen?.humanReviews;
-        const known = humanSeen.get(threadId) ?? (kept === undefined ? undefined : new Set(kept));
-        humanSeen.set(threadId, new Set([...(known ?? []), ...people.map((review) => review.id)]));
+        const known = humanSeen.get(key) ?? (kept === undefined ? undefined : new Set(kept));
+        humanSeen.set(key, new Set([...(known ?? []), ...people.map((review) => review.id)]));
         if (known === undefined) return;
-        const pending = humanPending.get(threadId) ?? new Set<string>();
+        const pending = humanPending.get(key) ?? new Set<string>();
         for (const review of people) if (!known.has(review.id)) pending.add(review.id);
         if (pending.size === 0) return;
-        humanPending.set(threadId, pending);
-        if (humanScheduled.has(threadId)) return;
-        humanScheduled.add(threadId);
-        yield* Queue.offer(humanDue, threadId);
+        humanPending.set(key, pending);
+        if (humanScheduled.has(key)) return;
+        humanScheduled.add(key);
+        yield* Queue.offer(humanDue, w);
       });
 
-    const deliverHuman = (threadId: ThreadId) =>
+    const deliverHuman = (w: Watched) =>
       Effect.gen(function* () {
-        humanScheduled.delete(threadId);
-        const found = yield* target(threadId).pipe(Effect.orElseSucceed(() => undefined));
-        const bound = found?.thread.boundPr;
+        const { threadId } = w;
+        const key = keyOf(w);
+        humanScheduled.delete(key);
+        const found = yield* targetOf(w).pipe(Effect.orElseSucceed(() => undefined));
+        const bound = found?.bound;
         if (found?.badge === undefined || bound?.reviewMonitor !== true) return;
         if (found.thread.parked) return;
-        if (found.badge.state !== "OPEN") return yield* stopTerminalMonitor(threadId, bound);
+        if (found.badge.state !== "OPEN") return yield* stopTerminalMonitor(w, bound);
         if (found.badge.reviewUnread === true) return;
-        const fresh = new Set([
-          ...(humanPending.get(threadId) ?? []),
-          ...(humanQueued.get(threadId) ?? []),
-        ]);
-        humanPending.delete(threadId);
-        humanQueued.delete(threadId);
+        const fresh = new Set([...(humanPending.get(key) ?? []), ...(humanQueued.get(key) ?? [])]);
+        humanPending.delete(key);
+        humanQueued.delete(key);
         const reviewed = (found.badge.review?.humanReviews ?? []).toReversed();
         const writers = new Set<string>();
         const unverified = new Set<string>();
@@ -616,7 +555,7 @@ export const BabysitLive = Layer.effect(
         }
         const held = reviewed.filter((r) => fresh.has(r.id) && unverified.has(r.author));
         if (held.length > 0) {
-          humanPending.set(threadId, new Set(held.map((r) => r.id)));
+          humanPending.set(key, new Set(held.map((r) => r.id)));
           yield* Effect.logWarning("person review not verified; held for the next look").pipe(
             Effect.annotateLogs({ threadId, pr: bound.number, reviews: held.length }),
           );
@@ -647,10 +586,10 @@ export const BabysitLive = Layer.effect(
               ),
             ),
           );
-        if (sent?.queued === true) humanQueued.set(threadId, new Set(newReviewIds));
+        if (sent?.queued === true) humanQueued.set(key, new Set(newReviewIds));
         if (sent !== undefined) {
           yield* writeMark(threadId, bound, (mark) => {
-            const humanReviews = toldPeople(threadId, mark?.humanReviews);
+            const humanReviews = toldPeople(key, mark?.humanReviews);
             return { ...mark, ...(humanReviews === undefined ? {} : { humanReviews }) };
           });
         }
@@ -660,51 +599,59 @@ export const BabysitLive = Layer.effect(
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (Option.isNone(thread)) return;
-        const bound = thread.value.boundPr;
+        const named = round.repo;
+        const extra =
+          named === undefined
+            ? undefined
+            : thread.value.extraPrs?.find((each) =>
+                samePr(each, { repo: named, number: round.number }),
+              );
+        const bound = named === undefined ? thread.value.boundPr : extra;
         if (bound?.reviewMonitor !== true || bound.number !== round.number) return;
-        announced.set(threadId, round.reviewId);
-        yield* schedule(threadId, ["round"]);
+        const w: Watched = { threadId, extra };
+        announced.set(keyOf(w), round.reviewId);
+        yield* schedule(w, ["round"]);
       });
 
-    const deliver = (threadId: ThreadId) =>
+    const deliver = (w: Watched) =>
       Effect.suspend(() => {
-        delivering.add(threadId);
-        return deliverNow(threadId).pipe(
-          Effect.ensuring(Effect.sync(() => delivering.delete(threadId))),
-        );
+        delivering.add(keyOf(w));
+        return deliverNow(w).pipe(Effect.ensuring(Effect.sync(() => delivering.delete(keyOf(w)))));
       });
 
-    const deliverNow = (threadId: ThreadId) =>
+    const deliverNow = (w: Watched) =>
       Effect.gen(function* () {
-        const taken = reasons.get(threadId);
-        const roundId = announced.get(threadId);
-        reasons.delete(threadId);
-        announced.delete(threadId);
+        const { threadId } = w;
+        const key = keyOf(w);
+        const taken = reasons.get(key);
+        const roundId = announced.get(key);
+        reasons.delete(key);
+        announced.delete(key);
         if (taken === undefined || taken.size === 0) return;
-        const found = yield* target(threadId).pipe(Effect.orElseSucceed(() => undefined));
+        const found = yield* targetOf(w).pipe(Effect.orElseSucceed(() => undefined));
         if (found?.badge === undefined)
           return yield* dropped(threadId, "no badge for the PR", taken);
-        if (found.thread.boundPr?.reviewMonitor !== true)
+        if (found.bound.reviewMonitor !== true)
           return yield* dropped(threadId, "review monitor off", taken);
         if (found.thread.parked) return yield* dropped(threadId, "thread archived", taken);
         const { thread, bound, cwd, badge } = found;
-        if (badge.state !== "OPEN") return yield* stopTerminalMonitor(threadId, bound);
+        if (badge.state !== "OPEN") return yield* stopTerminalMonitor(w, bound);
         const hasBot = reviewBotsOf(yield* store.getSettings).length > 0;
         if (!hasBot) {
           taken.delete("round");
           taken.delete("verdict");
           if (taken.size === 0) return yield* dropped(threadId, "no review bot configured", taken);
         }
-        const told = seen.get(threadId);
-        const phase = thread.babysit?.phase;
+        const told = seen.get(key);
+        const phase = w.extra === undefined ? thread.babysit?.phase : undefined;
         if (phase === "done" || phase === "stopped")
           return yield* dropped(threadId, `babysit ${phase}`, taken);
         if (badge.reviewUnread === true && (taken.has("round") || taken.has("verdict"))) {
-          const pending = reasons.get(threadId) ?? new Set<NoticeReason>();
+          const pending = reasons.get(key) ?? new Set<NoticeReason>();
           for (const reason of taken) pending.add(reason);
-          reasons.set(threadId, pending);
-          if (roundId !== undefined && !announced.has(threadId)) announced.set(threadId, roundId);
-          heldForReviews.add(threadId);
+          reasons.set(key, pending);
+          if (roundId !== undefined && !announced.has(key)) announced.set(key, roundId);
+          heldForReviews.add(key);
           return yield* dropped(threadId, "held for a badge that read the reviews", taken);
         }
         const review = hasBot ? yield* fetchReview(cwd, bound) : undefined;
@@ -732,9 +679,11 @@ export const BabysitLive = Layer.effect(
         if (isCiOnly(taken) && failed && details?.length === 0)
           return yield* dropped(threadId, "no failing required checks", taken);
         if (taken.size === 0) return yield* dropped(threadId, "no actionable change", taken);
-        const key = `${bound.repo}#${bound.number}`;
-        let round = taken.has("round") ? (roundCounts.get(key) ?? 0) + 1 : roundCounts.get(key);
-        if (round !== undefined) roundCounts.set(key, round);
+        const roundKey = `${bound.repo}#${bound.number}`;
+        let round = taken.has("round")
+          ? (roundCounts.get(roundKey) ?? 0) + 1
+          : roundCounts.get(roundKey);
+        if (round !== undefined) roundCounts.set(roundKey, round);
         let ciFailed: ReadonlyArray<string> = failing.map((check) => check.name);
         const head = badge.headRefOid ?? "";
         const decide = (state: BabysitState) => {
@@ -793,7 +742,7 @@ export const BabysitLive = Layer.effect(
         }
         const verdict = hasBot
           ? badge.reviewUnread === true
-            ? seen.get(threadId)?.verdict
+            ? seen.get(key)?.verdict
             : badge.review?.verdictOnHead
           : undefined;
         const notice: ReviewNotice = {
@@ -808,10 +757,10 @@ export const BabysitLive = Layer.effect(
           ciFailed,
           ...ciRunOf(failing, ciFailed, runGoing, watching !== undefined),
         };
-        const latest = yield* target(threadId).pipe(Effect.orElseSucceed(() => undefined));
+        const latest = yield* targetOf(w).pipe(Effect.orElseSucceed(() => undefined));
         if (
           latest?.badge?.state !== "OPEN" ||
-          latest.thread.boundPr?.reviewMonitor !== true ||
+          latest.bound.reviewMonitor !== true ||
           latest.bound.repo !== bound.repo ||
           latest.bound.number !== bound.number
         )
@@ -857,7 +806,7 @@ export const BabysitLive = Layer.effect(
           );
         if (!delivered) return;
         if (told !== undefined) {
-          yield* writeMark(threadId, bound, snapshotMark(threadId, badge, told, true));
+          yield* writeMark(threadId, bound, snapshotMark(key, badge, told, true));
         }
         if (watching !== undefined) yield* rerunFlakes((yield* commit)?.rerun ?? []);
       });
@@ -924,9 +873,22 @@ export const BabysitLive = Layer.effect(
         return updated;
       });
 
-    const setReviewMonitor: BabysitShape["setReviewMonitor"] = (threadId, enabled) =>
+    const setReviewMonitor: BabysitShape["setReviewMonitor"] = (threadId, enabled, named) =>
       Effect.gen(function* () {
         if (enabled) yield* refuseOrchestrator(threadId);
+        if (named !== undefined) {
+          const { thread, refused } = yield* applyPrEdit(
+            runtimes.updateThread,
+            threadId,
+            editPr(named, (bound) => ({
+              ...(bound.reviewMonitor === true && enabled ? bound : unmarked(bound)),
+              reviewMonitor: enabled,
+            })),
+          );
+          if (refused !== undefined) return yield* new InvalidState({ message: refused, threadId });
+          if (enabled) yield* refreshes.request(effectiveCheckout(thread).path, true);
+          return bindingOf(thread, named);
+        }
         const found =
           (yield* target(threadId)) ?? (enabled ? yield* onMachine(threadId) : undefined);
         if (found === undefined) {
@@ -988,14 +950,16 @@ export const BabysitLive = Layer.effect(
       [humanDue, deliverHuman],
     ] as const)
       yield* Queue.take(queue).pipe(
-        Effect.flatMap((threadId) => Effect.exit(run(threadId).pipe(forThread(threadId)))),
+        Effect.flatMap((w) => Effect.exit(run(w).pipe(forThread(w.threadId)))),
         Effect.forever,
         Effect.forkScoped,
       );
     yield* publisher.observe({ onState, onRound }, { replay: true });
     yield* hub.serverEvents(Effect.succeed({ type: "threads.snapshot", threads: [] })).pipe(
       Stream.filter(
-        upsertsChanging((t) => JSON.stringify([t.parked, t.boundPr ?? null, t.babysit ?? null])),
+        upsertsChanging((t) =>
+          JSON.stringify([t.parked, t.boundPr ?? null, t.extraPrs ?? null, t.babysit ?? null]),
+        ),
       ),
       Stream.runForEach((event) =>
         event.type !== "thread.upsert"
@@ -1005,13 +969,17 @@ export const BabysitLive = Layer.effect(
               if (thread.parked) yield* forgetTimers(thread.id);
               const bound = thread.boundPr;
               const wanted = new Set(
-                bound === undefined || thread.parked
+                thread.parked
                   ? []
                   : [
-                      ...(bound.reviewMonitor === true
-                        ? [reviewNoticeKey(bound), humanReviewKey(bound)]
+                      ...bindingsOf(thread).flatMap((each) =>
+                        each.reviewMonitor === true
+                          ? [reviewNoticeKey(each), humanReviewKey(each)]
+                          : [],
+                      ),
+                      ...(bound !== undefined && thread.babysit?.phase === "watching"
+                        ? [kickoffKey(bound)]
                         : []),
-                      ...(thread.babysit?.phase === "watching" ? [kickoffKey(bound)] : []),
                     ],
               );
               yield* runtimes.dropNotices(
