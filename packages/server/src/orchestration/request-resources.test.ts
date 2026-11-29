@@ -13,6 +13,7 @@ import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { ServerWork } from "../host/ownership.ts";
 import { makeStopMarks } from "../host/stop-marks.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { resizeAnswer } from "./request-resources-tool.ts";
 import { atAutonomy, makeWorld, openOrchestrator, serverLayer, spawn } from "./test-harness.ts";
 
 const MACHINE = HostId.make("m-0123456789abcdef01234567");
@@ -146,4 +147,16 @@ describe.skipIf(!hasGit)("request_resources on a machine from an embedder's host
       }).pipe(Effect.scoped),
     { timeout: 90_000 },
   );
+});
+
+const answered = (state: "grown" | "waiting" | "released") =>
+  ({ kind: "resized", state, size: "large", start: "large", machine: NAME }) as const;
+
+describe("a give-back on a machine that still holds a larger size", () => {
+  it("is kept, not grown: the caller's hold is gone and there is nothing more to give back", () => {
+    expect(resizeAnswer(answered("grown"), true).state).toBe("kept");
+    expect(resizeAnswer(answered("waiting"), true).state).toBe("kept");
+    expect(resizeAnswer(answered("released"), true).state).toBe("released");
+    expect(resizeAnswer(answered("grown"), false).state).toBe("grown");
+  });
 });

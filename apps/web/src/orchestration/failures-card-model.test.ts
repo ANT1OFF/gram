@@ -47,6 +47,32 @@ describe("failureRow", () => {
     expect(failureRow(spent, { onGateway: true }).detail).toBe("The spending limit was reached.");
   });
 
+  it("offers the deployment's Raise cap for a spend cap, never a sign-in", () => {
+    const url = "https://portal.example/runs?thread=t";
+    const capped = item({
+      tag: "Spend cap reached",
+      error: {
+        kind: "costGuard",
+        httpStatus: 402,
+        text: "Spend cap reached: Paused at its spend cap ($25.02 of $25.00).",
+        action: { label: "Raise cap", url },
+      },
+    });
+    for (const onGateway of [false, true])
+      expect(failureRow(capped, { onGateway }).step).toEqual({
+        kind: "raise",
+        label: "Raise cap",
+        url,
+      });
+    const unlinked = item({
+      error: { kind: "costGuard", httpStatus: 402, text: "Spend cap reached." },
+    });
+    expect(failureRow(unlinked, { onGateway: false }).step).toEqual({
+      kind: "open",
+      label: "Open worker",
+    });
+  });
+
   it("opens the worker to retry a failure that may clear, and only opens it otherwise", () => {
     const limited = item({
       tag: "Rate limited",

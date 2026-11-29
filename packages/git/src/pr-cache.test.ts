@@ -486,6 +486,37 @@ describe("Pr.status caching", () => {
     }),
   );
 
+  it.effect("refuses checks from a different head even when the PR has a cached pass", () =>
+    Effect.gen(function* () {
+      const node = {
+        __typename: "CheckRun",
+        name: "build",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+      };
+      const commits = {
+        nodes: [{ commit: { oid: "bbb", statusCheckRollup: { contexts: { nodes: [node] } } } }],
+      };
+      const { proc } = repoProc({
+        head: () => "aaa",
+        gh: () => ({
+          status: 0,
+          stdout: JSON.stringify({ data: { repository: { pullRequest: { commits } } } }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const pr = yield* Pr;
+        yield* pr.checks("/repo", 42, "acme/lib");
+        expect(
+          yield* Effect.result(pr.checks("/repo", 42, "acme/lib", { expectedHead: "aaa" })),
+        ).toMatchObject({ _tag: "Failure" });
+        expect(yield* pr.checks("/repo", 42, "acme/lib", { expectedHead: "bbb" })).toMatchObject([
+          { name: "build", status: "passing" },
+        ]);
+      }).pipe(Effect.provide(prLayer(proc)));
+    }),
+  );
+
   it.effect("never answers a stamped or fresh checks lookup from before the PR changed", () =>
     Effect.gen(function* () {
       let conclusion = "SUCCESS";

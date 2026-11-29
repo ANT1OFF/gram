@@ -50,6 +50,7 @@ export const httpFailure = (
       : failure("unknown", true, undefined, code);
   }
   if (httpStatus === 401 || httpStatus === 403) return failure("auth", false, httpStatus, code);
+  if (httpStatus === 402) return failure("costGuard", false, httpStatus, code);
   if (httpStatus === 404) return failure("modelUnavailable", false, httpStatus, code);
   if (httpStatus === 408) return failure("network", true, httpStatus, code);
   if (httpStatus === 429 || httpStatus === 529) return failure("rateLimit", true, httpStatus, code);
@@ -59,7 +60,11 @@ export const httpFailure = (
   return failure("unknown", httpStatus >= 500, httpStatus, code);
 };
 
+const CODEX_STATUS = /\bunexpected status (\d{3})\b/;
+
 const bodyStatus = (text: string): number | undefined => {
+  const said = CODEX_STATUS.exec(text)?.[1];
+  if (said !== undefined) return Number(said);
   try {
     const body: unknown = JSON.parse(text);
     const error = Predicate.isObject(body) ? body["error"] : undefined;
@@ -152,7 +157,7 @@ export const claudeFailure = (
     return failure("auth", false, undefined, error);
   }
   const known = error === undefined ? undefined : CLAUDE_KINDS[error];
-  return known === undefined || gatewayWords(text)
+  return known === undefined || gatewayWords(text) || httpStatus === 402
     ? httpFailure(httpStatus, text, error)
     : failure(known[0], known[1], httpStatus, error);
 };

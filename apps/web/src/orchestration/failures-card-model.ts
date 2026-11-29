@@ -1,3 +1,4 @@
+import { isSpendCap } from "@gram/contracts";
 import { MACHINE_LOST_TAG } from "@/thread/saved-work-words";
 
 import type { FailureItem } from "./needs-you-model";
@@ -14,6 +15,13 @@ export type FailureStep =
       readonly kind: "signIn";
       readonly label: "Sign in";
       readonly to: "/settings/gateways" | "/settings/agents";
+    }
+  | {
+      readonly kind: "raise";
+      /** The deployment's words for it, `ThreadError.action.label`: "Raise cap". */
+      readonly label: string;
+      /** Where the deployment raises the cap (`ThreadError.action.url`). */
+      readonly url: string;
     }
   | { readonly kind: "retry"; readonly label: "Open to retry" }
   | { readonly kind: "open"; readonly label: "Open worker" | "Open to resume" };
@@ -59,6 +67,15 @@ export const failureRow = (
   const cause = failure.tag;
   switch (error?.kind) {
     case "costGuard":
+      if (isSpendCap(error))
+        return {
+          cause,
+          detail,
+          step:
+            error.action === undefined
+              ? { kind: "open", label: "Open worker" }
+              : { kind: "raise", label: error.action.label, url: error.action.url },
+        };
       return {
         cause,
         detail,

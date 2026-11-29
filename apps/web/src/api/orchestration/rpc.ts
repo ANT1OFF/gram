@@ -93,7 +93,7 @@ export const orchestrationRpc = ({ client, connection }: RpcContext): Orchestrat
         ...(options?.checkpoint === undefined ? {} : { checkpoint: options.checkpoint }),
         ...(options?.model === undefined ? {} : { model: options.model }),
       }),
-    ),
+    ).then(() => undefined),
   threadDetach: (threadId) => run(client["thread.detach"]({ threadId })),
   threadJoinWorkspace: (input) => run(client["thread.joinWorkspace"](input)),
   threadJoinTargets: (threadId) => run(client["thread.joinTargets"]({ threadId })),

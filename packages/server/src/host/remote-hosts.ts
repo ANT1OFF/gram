@@ -100,6 +100,21 @@ export interface AdmittedDial {
   readonly generation: number;
 }
 
+/**
+ * A machine as `list` has it: `machineView`, and for one offline, for how long as near as this
+ * Gram knows (`offlineFor`).
+ */
+export type ListedMachine = ReturnType<typeof machineView> & {
+  /**
+   * How long it has been offline as it is listed, in ms, as near as this Gram knows: since the
+   * latest of when it joined, when this Gram last kept it there (`StopMarks.lastThere`), and since
+   * when whoever runs it says it has been stopped or failed. A machine that dropped before drops
+   * were kept is counted from its last dial, so it may read as offline longer than it is. Set only
+   * while it is offline.
+   */
+  readonly offlineFor?: number;
+};
+
 export interface RemoteHostsShape {
   readonly machines: PairedMachines;
   /** The machine's host, when it is joined, confirmed and dialled in now. */
@@ -110,7 +125,7 @@ export interface RemoteHostsShape {
    * The joined machines as the settings page lists them, each offline one with why: `tailscale`
    * says whether access over Tailscale is on, off, or on but down, so none of them can dial.
    */
-  readonly list: (tailscale?: DialAccess) => ReadonlyArray<ReturnType<typeof machineView>>;
+  readonly list: (tailscale?: DialAccess) => ReadonlyArray<ListedMachine>;
   /**
    * The confirmed machines as a thread that runs on one shows it: its name, how it got in and
    * whether it is dialled in, with why not. What every client is sent, so far less than `list`.
@@ -594,11 +609,19 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
         live.checking = checking;
         return checking;
       };
-      const view = (machine: PairedMachine, tailscale: DialAccess | undefined) => {
+      const offlineSince = (machine: PairedMachine): number => {
+        const word = providerWords.get(machine.id);
+        const stopped =
+          word?.since !== undefined && (word.phase === "stopped" || word.phase === "failed")
+            ? word.since
+            : 0;
+        return Math.max(machine.joinedAt, stops.lastThere(machine.id) ?? 0, stopped);
+      };
+      const view = (machine: PairedMachine, tailscale: DialAccess | undefined): ListedMachine => {
         const live = online.get(machine.id);
         if (live !== undefined && (live.status?.at ?? 0) + SIGN_IN_FRESH_MS <= now())
           void checkSignIn(machine.id);
-        return machineView(
+        const seen = machineView(
           machine,
           live === undefined
             ? undefined
@@ -614,6 +637,9 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             ...(tailscale === undefined ? {} : { tailscale }),
           },
         );
+        return live === undefined
+          ? { ...seen, offlineFor: Math.max(0, now() - offlineSince(machine)) }
+          : seen;
       };
       return RemoteHosts.of({
         machines,

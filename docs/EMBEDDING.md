@@ -448,21 +448,31 @@ a minute, and a reviewer placed beside its author can read the author's worktree
   seat is given up only when the last of them lets go.
 - **The shared pool.** A machine is one of an orchestrator's shared machines when it was asked
   for with `shared`. A spawn joins one with the same picks (size, architecture, isolation,
-  environment) that has room. Machines asked for with `own` are reached only by name.
+  environment) that has room, as this Gram counts it and as its provider holds seats there: a
+  machine whose provider holds seats for workers nobody here knows of is passed over, and with
+  none left a new shared machine is started. Machines asked for with `own` are reached only by
+  name. `shareWith` naming a full machine is refused with the orchestrator's other machines that
+  have room, and how many free slots each has.
   Spawns that come while a new shared machine is still coming up join it, so a burst fills one
   machine instead of starting several: each takes a seat as it is resolved, before any approval
   card, and a seat never used lapses after ten minutes.
 - **The cap.** A machine carries at most what its provider says a machine of that size is for,
   lowered by the workspace's `workersPerMachine` (1 to 8), and 4 where the provider says nothing.
   Counted: everyone who holds a place there (the machine's claim keeps them, `occupants`: a
-  worker by its seat, a thread with none by its id), finished or at work, a worker or one that
-  was detached from its workspace, and the seats of spawns under way. Only the placement
-  decision gives a place, and a place is let go once its thread is archived and at rest, closed
-  or moved away. A finished worker is still
-  open and can be messaged back to work, so its place is its own until it is archived: a worker
-  that resumes never finds another in it, and a machine full of finished workers takes no more
-  until one is archived. One archived while something still goes on in its session keeps its
-  place until that ends. The decision is made again as the spawn goes ahead, after any approval
+  worker by its seat, a thread with none by its id), a worker or one that was detached from its
+  workspace, and the seats of spawns under way, but not the resting: workers done with nothing
+  pending (no wake, watch, request or turn under way). Only the placement decision gives a
+  place, and a place is let go once its thread is archived and at rest, closed or moved away.
+  One archived while something still goes on in its session keeps its place until that ends.
+  A resting worker keeps its folder, its session and its place there, so one messaged back to
+  work opens as it did; it may then take the machine over its cap, by one for each resting
+  worker that comes back, until enough of the workers there finish or are archived. Its seat
+  is taken again on the seat upkeep's next look at the machine (within about twelve minutes:
+  a look every ten minutes, on a two-minute pass) where the provider has room; while it is full
+  the worker runs without one, and it is tried again on each look. As a
+  worker takes its seat, the seats of the workers there that hold no place (archived and at rest,
+  or resting) are given up in the same call, so the provider counts the machine as this Gram
+  does. The decision is made again as the spawn goes ahead, after any approval
   card, and once more as the worker's folder is made. Each spawn is counted once: its seat is on
   its placement, so its own reservation and the worker it becomes are one place.
 - **No session without a place.** No session opens on a workers' machine for a thread that
@@ -495,7 +505,9 @@ a minute, and a reviewer placed beside its author can read the author's worktree
 - **The ledger.** `list_workers` gives each worker on a machine its `packing` (`own`,
   `exclusive`, `shared`, `named`) and the other unfinished workers there (`sharesWith`), and each
   machine its `workers`. `worker_machines` gives each machine's cap, room, size and who is on it,
-  to an orchestrator for all of its machines and to a worker for its own.
+  to an orchestrator for all of its machines and to a worker for its own. Its `room` is the
+  free slots a spawn finds: resting workers take none, and seats the provider holds for nobody
+  here take theirs.
 
 **What workers on one machine share.** Everything but their worktrees and temp folders. They
 run as one user in one container: one home folder, one process table, one set of ports, one disk
@@ -721,6 +733,7 @@ POST /embed/v1/thread-interrupt
 ```
 
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
+- With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing.
 - `mode` is `queue` (the default: sent now on a thread at rest, else after the running turn, `queued: true`), `steer` (into the running turn, cancelling nothing) or `interrupt` (the turn stops and the agent answers this). A steer the thread can't take now, with no turn running or an agent that can't, is sent as `queue` would send it.
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
@@ -755,6 +768,15 @@ POST /embed/v1/conversation-files
 
 - **Handing one on.** An orchestrator hands conversations it owns to a worker it spawns (`spawn_worker`'s `conversations`) and takes one back from its worker (`take_conversation`). A worker's go back to the orchestrator that spawned it when it closes, or to nobody when that orchestrator is gone. Each change is sent as `conversation.owner` `{conversation, owner?}`: send the conversation's next messages to `owner`.
 - **What it is not.** Ownership says who may reply, not who may read: the platform chooses which thread a message goes to.
+
+## A spend cap the platform keeps
+
+A platform whose model gateway caps what a thread may spend answers a call past the cap with **HTTP 402 Payment Required**, its reason in the error's message. Claude Code and Codex print a 402's message as it is and don't retry it; a 403 they read as a refused sign-in. Gram reads any 402 from the model API as a spend cap (`isSpendCap`: kind `costGuard`, `httpStatus` 402, not retryable):
+
+- **The thread** says "Spend cap reached", then the platform's own words, with the CLI's wrapping (`API Error: 402`, `unexpected status 402 …, url: …`) taken off. Nothing offers a retry or a sign-in.
+- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Board's failures and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
+- **The orchestrator** reads "paused at spend cap" in its ledger and digests, never an error kind and status.
+- On the host protocol it is the `costGuard` kind every release already takes, so joined machines of older releases carry it as a spending limit.
 
 ## A fresh orchestrator session for a person
 

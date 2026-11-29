@@ -14,6 +14,7 @@ import type {
   WorkerState,
 } from "@gram/contracts";
 
+import { isSpendCap } from "@gram/contracts";
 import { prRefText } from "@/components/pr-marks-model";
 import { formatClockTime, formatStamp } from "@/lib/time";
 
@@ -189,10 +190,15 @@ export const pausedOnErrorText = (
   pause.reason === "deliveryFailed" &&
   orchestrator.status === "error" &&
   orchestrator.thread.lastError !== undefined
-    ? {
-        reason: `The orchestrator stopped on an error: ${orchestrator.thread.lastError.text.trim()}`,
-        next: "Sort that out, then Resume to start it again. Gram also tries again by itself from time to time.",
-      }
+    ? isSpendCap(orchestrator.thread.lastError)
+      ? {
+          reason: `The orchestrator is paused at its spend cap. ${orchestrator.thread.lastError.text.trim()}`,
+          next: "Raise the cap, then Resume. Trying again before then is refused the same way.",
+        }
+      : {
+          reason: `The orchestrator stopped on an error: ${orchestrator.thread.lastError.text.trim()}`,
+          next: "Sort that out, then Resume to start it again. Gram also tries again by itself from time to time.",
+        }
     : undefined;
 
 /**

@@ -1,0 +1,1016 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hosted orchestrators in the sidebar · v2</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <script type="application/json" id="mock-tweaks">
+      {
+        "workers": {
+          "type": "enum",
+          "label": "Hosted workers in the sidebar",
+          "options": ["folded", "listed"],
+          "default": "folded"
+        }
+      }
+    </script>
+    <style>
+      .ho {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        min-height: inherit;
+        background: var(--surface-2);
+        color: var(--fg);
+        font-family: var(--font-ui);
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .sprite {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      .gi {
+        flex: none;
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.25;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      /* Title bar */
+      .tb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 40px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .tb .lights {
+        display: flex;
+        gap: 6px;
+        margin-right: 8px;
+      }
+      .tb .lights i {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: var(--border-strong);
+        opacity: 0.45;
+      }
+      .tb .wsn {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        background: var(--surface-hover);
+      }
+      .seg span {
+        padding: 0 8px;
+        border-radius: 6px;
+        line-height: 22px;
+      }
+      .seg span.on {
+        background: var(--surface-3);
+        color: var(--fg);
+      }
+      .tb .end {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-left: auto;
+      }
+      .tb .icon {
+        width: 18px;
+        height: 18px;
+      }
+
+      /* The server's mark: its logo, else the first letter of its name, in a tile of the text
+         colour. Never a coloured avatar. */
+      .smk {
+        display: inline-grid;
+        flex: none;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        border: 1px solid var(--border-strong);
+        border-radius: 4px;
+        color: var(--fg-muted);
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      .mk {
+        display: inline-flex;
+        flex: 0 1 auto;
+        align-items: center;
+        gap: 4px;
+        min-width: 16px;
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .mk.off {
+        color: var(--fg);
+      }
+      .mk .n {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* State dots, as StatusDot draws them. */
+      .sd {
+        flex: none;
+        justify-self: center;
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+      }
+      .sd.run {
+        background: var(--status-working);
+      }
+      .sd.ask {
+        background: var(--status-needs-mark);
+      }
+      .sd.wait {
+        border: 1.5px solid var(--status-working);
+      }
+      .sd.idle {
+        background: var(--status-idle);
+      }
+      .sd.none {
+        border: 1.5px solid var(--border-strong);
+      }
+
+      /* Sidebar */
+      .body {
+        display: grid;
+        flex: 1;
+        grid-template-columns: 280px minmax(0, 1fr);
+        min-height: 0;
+      }
+      @media (max-width: 760px) {
+        .body,
+        .chatwrap,
+        .st-body {
+          grid-template-columns: minmax(0, 1fr) !important;
+        }
+        .tip,
+        .menu {
+          position: static !important;
+          margin: 4px 0;
+        }
+      }
+      .sb {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+        padding: 8px;
+        border-right: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+      }
+      .sb-pill {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 999px;
+        color: var(--status-needs);
+        font-size: 13px;
+      }
+      .sb-search {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 6px 0 4px;
+        color: var(--fg-muted);
+      }
+      .sb-search kbd {
+        margin-left: auto;
+        font: inherit;
+        font-size: 13px;
+      }
+      .sb-sec {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .sb-head {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        height: 24px;
+        padding: 0 6px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .sb-head .icon {
+        width: 14px;
+        height: 14px;
+        justify-self: center;
+      }
+      .sb-head .c {
+        font-variant-numeric: tabular-nums;
+      }
+      .sb-row {
+        display: grid;
+        grid-template-columns: 16px minmax(40px, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        min-height: 36px;
+        padding: 0 6px;
+        border: 1px solid transparent;
+        border-radius: 12px;
+        color: inherit;
+        text-decoration: none;
+      }
+      .sb-row:hover {
+        background: var(--surface-hover);
+      }
+      .sb-row.ws-here {
+        background: var(--surface-hover);
+      }
+      .t {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ws {
+        font-weight: 500;
+      }
+      .tail {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        min-width: 0;
+        max-width: 132px;
+        color: var(--fg-muted);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .tail .w.asks {
+        color: var(--fg);
+      }
+      .sb-count {
+        flex: none;
+        min-width: 18px;
+        padding: 0 6px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 999px;
+        color: var(--status-needs);
+        font-size: 11px;
+        line-height: 16px;
+        text-align: center;
+      }
+      .sb-workers {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        margin: 0 0 4px 14px;
+        padding-left: 8px;
+        border-left: 1px solid var(--border-subtle);
+      }
+      .sb-row .fold {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      html:not([data-tweak-workers="listed"]) .w-listed,
+      html[data-tweak-workers="listed"] .w-folded {
+        display: none;
+      }
+      .sb-foot {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 40px;
+        margin-top: auto;
+        padding: 0 6px 0 4px;
+        border-top: 1px solid var(--border-subtle);
+        color: var(--fg-muted);
+      }
+
+      /* The row's hover card and its menu */
+      .tip {
+        position: absolute;
+        top: 232px;
+        left: 284px;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        width: 300px;
+        padding: 8px 12px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: var(--surface-3);
+        box-shadow: var(--shadow-overlay);
+        color: var(--fg-muted);
+        font-size: 13px;
+        line-height: 20px;
+      }
+      .tip strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .menu {
+        position: absolute;
+        top: 232px;
+        left: 200px;
+        z-index: 3;
+        min-width: 250px;
+      }
+      .menu .sep {
+        height: 1px;
+        margin: 4px 0;
+        background: var(--border-subtle);
+      }
+
+      /* The main pane: the hosted server's view, mounted in it. */
+      .chatwrap {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 300px;
+        min-width: 0;
+        min-height: 0;
+      }
+      .chat {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      .stream {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 12px;
+        width: 100%;
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 20px 24px;
+      }
+      .bubble {
+        align-self: flex-end;
+        max-width: 78%;
+        padding: 8px 12px;
+        border-radius: 14px;
+        background: var(--surface-3);
+        font-size: 15px;
+        line-height: 22px;
+      }
+      .reply {
+        font-size: 15px;
+        line-height: 22px;
+      }
+      .upd {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .upd .icon {
+        width: 14px;
+        height: 14px;
+        transform: rotate(-90deg);
+      }
+      .ask-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px;
+        border: 1px solid var(--status-needs-mark);
+        border-radius: 14px;
+        background: var(--surface-3);
+      }
+      .ask-card .h {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--status-needs);
+        font-size: 13px;
+      }
+      .composer-area {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+        max-width: 680px;
+        margin: 0 auto;
+        padding: 0 24px 16px;
+      }
+      .composer {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 12px 8px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 22px;
+        background: var(--surface-3);
+      }
+      .composer .ph {
+        color: var(--fg-subtle);
+        font-size: 15px;
+      }
+      .composer .tools {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .composer .send {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        margin-left: auto;
+        border-radius: 999px;
+        background: var(--surface-hover);
+        color: var(--fg-muted);
+      }
+      .composer.off .ph {
+        color: var(--fg-disabled, var(--fg-subtle));
+      }
+      .notice {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 8px 12px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 12px;
+        background: var(--surface-3);
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .notice strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .notice .icon {
+        flex: none;
+        margin-top: 2px;
+        width: 14px;
+        height: 14px;
+      }
+      .status-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .status-line strong {
+        color: var(--fg);
+        font-weight: 500;
+      }
+
+      /* Workers tab */
+      .panel {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+        padding: 12px;
+        border-left: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+      }
+      .tabs {
+        display: flex;
+        gap: 4px;
+        color: var(--fg-muted);
+        font-size: 14px;
+      }
+      .tabs span {
+        padding: 2px 8px;
+        border-radius: 8px;
+      }
+      .tabs span.on {
+        background: var(--surface-hover);
+        color: var(--fg);
+      }
+      .wk-h {
+        display: flex;
+        justify-content: space-between;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wk {
+        display: grid;
+        grid-template-columns: 16px minmax(0, 1fr) auto;
+        gap: 2px 8px;
+        align-items: center;
+        padding: 6px;
+        border-radius: 12px;
+      }
+      .wk .s {
+        grid-column: 2 / 4;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .wk .age {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .panel .where {
+        margin-top: auto;
+        color: var(--fg-subtle);
+        font-size: 13px;
+      }
+      .panel .wait-msg {
+        padding: 24px 8px;
+        color: var(--fg-muted);
+        font-size: 13px;
+        text-align: center;
+      }
+
+      /* An empty or blocked pane */
+      .pane-msg {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        max-width: 440px;
+        margin: 0 auto;
+        padding: 120px 24px 24px;
+        color: var(--fg-muted);
+        text-align: center;
+      }
+      .pane-msg .glyph {
+        width: 24px;
+        height: 24px;
+      }
+      .pane-msg .gi {
+        width: 24px;
+        height: 24px;
+        stroke-width: 1.6;
+      }
+      .pane-msg h3 {
+        color: var(--fg);
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .pane-msg p {
+        font-size: 15px;
+        line-height: 22px;
+      }
+      .pane-msg .sub {
+        color: var(--fg-subtle);
+        font-size: 13px;
+      }
+
+      /* Settings → Machines → Hosted servers */
+      .st-body {
+        display: grid;
+        flex: 1;
+        grid-template-columns: 220px minmax(0, 1fr);
+        min-height: 0;
+      }
+      .st-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 12px 8px;
+        border-right: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+      }
+      .st-page {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+        width: 100%;
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 24px 16px;
+      }
+      .st-page h2 {
+        font-size: 24px;
+        line-height: 32px;
+      }
+      .st-card {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px 16px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 14px;
+        background: var(--surface-3);
+      }
+      .st-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      .st-row .txt {
+        display: flex;
+        flex: 1 1 240px;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .st-row .meta {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .st-row .mono {
+        font-family: var(--font-mono);
+      }
+      .st-row .btn {
+        flex: none;
+        white-space: nowrap;
+      }
+      .st-row + .st-row {
+        padding-top: 12px;
+        border-top: 1px solid var(--border-subtle);
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <svg class="sprite" aria-hidden="true">
+      <symbol id="srv-off" viewBox="0 0 24 24">
+        <path d="M7 2h13a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-5" />
+        <path d="M10 10 2.5 2.5C2 2 2 2.5 2 5v3a2 2 0 0 0 2 2h6z" />
+        <path d="M22 17v-1a2 2 0 0 0-2-2h-1" />
+        <path d="M4 14a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16.5l1-.5.5.5-8-8H4z" />
+        <path d="M6 18h.01" />
+        <path d="m2 2 20 20" />
+      </symbol>
+    </svg>
+    <main class="mock-canvas">
+      <p class="mock-note">
+        A Mixed, picked in review: a hosted server's workspaces sit among your local ones by state,
+        the server's mark at the row's edge, and open in the main pane. Step through A's states,
+        hover and menu included; Settings shows the per-server switch, on by default. Tweaks lists a
+        hosted workspace's workers in the sidebar or folds them to the Workers tab.
+      </p>
+
+      <!-- ══════════════════════════ A Mixed ══════════════════════════ -->
+      <section
+        class="board"
+        data-name="A Mixed"
+        data-size="1240x780"
+        data-states="open,hover,menu,signed-out,unreachable,starting,spend-cap"
+      >
+        <div class="board-frame">
+          <div class="ho">
+            <div class="tb">
+              <span class="lights"><i></i><i></i><i></i></span>
+              <span class="wsn">platform</span>
+              <span class="mk" title="Example Co · gram.example.com"
+                ><span class="smk">E</span><span class="n">Example Co</span></span
+              >
+              <span class="seg"><span class="on">Chat</span><span>Board</span></span>
+              <span class="end"
+                ><i data-icon="bell"></i><i data-icon="more"></i><i data-icon="panel"></i
+              ></span>
+            </div>
+            <div class="body">
+              <aside class="sb">
+                <div class="sb-pill"><span class="sd ask"></span>1 question</div>
+                <div class="sb-search"><i data-icon="search"></i>Search<kbd>⌘K</kbd></div>
+                <div class="sb-sec">
+                  <div class="sb-head">
+                    <i data-icon="down"></i><span class="t">Orchestrators</span
+                    ><span class="c">2</span>
+                  </div>
+                  <a class="sb-row" href="#">
+                    <span class="sd run"></span><span class="t ws">gram</span
+                    ><span class="tail"><span class="w">2 working</span></span>
+                  </a>
+                  <div class="sb-workers">
+                    <a class="sb-row" href="#"
+                      ><span class="sd run"></span><span class="t">Inline comments in the diff</span
+                      ><span class="tail"></span
+                    ></a>
+                    <a class="sb-row" href="#"
+                      ><span class="sd wait"></span><span class="t">Keyboard shortcut sheet</span
+                      ><span class="tail"><span class="w">checks</span></span></a
+                    >
+                  </div>
+
+                  <!-- platform, hosted: the server's mark at its edge, before its words. -->
+                  <a class="sb-row ws-here" href="#">
+                    <span class="sd ask" data-when="open,hover,menu"></span
+                    ><span class="sd none" data-when="signed-out"></span
+                    ><span class="sd idle" data-when="unreachable"></span
+                    ><span class="sd wait" data-when="starting,spend-cap"></span
+                    ><span class="t ws">platform</span
+                    ><span class="tail"
+                      ><span class="mk" data-when="open,hover,menu,starting,spend-cap"
+                        ><span class="smk">E</span></span
+                      ><span class="w" data-when="open,hover,menu">1 working</span
+                      ><span class="sb-count" data-when="open,hover,menu">1</span
+                      ><span class="w" data-when="starting">Starting…</span
+                      ><span class="w" data-when="spend-cap">spend cap</span
+                      ><span class="mk" data-when="signed-out"
+                        ><span class="smk">E</span><span>signed out</span></span
+                      ><span class="mk off" data-when="unreachable"
+                        ><svg class="gi"><use href="#srv-off" /></svg><span>unreachable</span></span
+                      ></span
+                    >
+                  </a>
+                  <div class="sb-workers" data-when="open,hover,menu,spend-cap">
+                    <a class="sb-row w-folded" href="#"
+                      ><span></span><span class="t fold">3 in Workers</span
+                      ><span class="tail"><i data-icon="right"></i></span
+                    ></a>
+                    <a class="sb-row w-listed" href="#"
+                      ><span class="sd ask" data-when="open,hover,menu"></span
+                      ><span class="sd wait" data-when="spend-cap"></span
+                      ><span class="t">Ledger export in CSV</span
+                      ><span class="tail"
+                        ><span class="w asks" data-when="open,hover,menu">asks you</span
+                        ><span class="w" data-when="spend-cap">spend cap</span></span
+                      ></a
+                    >
+                    <a class="sb-row w-listed" href="#"
+                      ><span class="sd run" data-when="open,hover,menu"></span
+                      ><span class="sd wait" data-when="spend-cap"></span
+                      ><span class="t">Rate limits per tenant</span
+                      ><span class="tail"
+                        ><span class="w" data-when="spend-cap">spend cap</span></span
+                      ></a
+                    >
+                    <a class="sb-row w-listed" href="#"
+                      ><span class="sd wait"></span><span class="t">Retry queue metrics</span
+                      ><span class="tail"><span class="w">review</span></span></a
+                    >
+                  </div>
+                </div>
+                <div class="sb-sec">
+                  <div class="sb-head">
+                    <i data-icon="down"></i><span class="t">Solo threads</span
+                    ><span class="c">1</span>
+                  </div>
+                  <a class="sb-row" href="#"
+                    ><span class="sd idle"></span><span class="t">Bump vitest to 5</span
+                    ><span class="tail"><span class="w">1h</span></span></a
+                  >
+                </div>
+                <div class="sb-sec">
+                  <div class="sb-head">
+                    <i data-icon="down"></i><span class="t">At rest</span><span class="c">2</span>
+                  </div>
+                  <a class="sb-row" href="#"
+                    ><span class="sd idle"></span><span class="t ws">dotfiles</span
+                    ><span class="tail"><span class="w">Idle</span></span></a
+                  >
+                  <a class="sb-row" href="#"
+                    ><span class="sd idle"></span><span class="t ws">billing-api</span
+                    ><span class="tail"
+                      ><span class="mk" data-when="open,hover,menu,starting,spend-cap"
+                        ><span class="smk">E</span></span
+                      ><span class="w" data-when="open,hover,menu,starting,spend-cap">asleep</span
+                      ><span class="mk" data-when="signed-out"
+                        ><span class="smk">E</span><span>signed out</span></span
+                      ><span class="mk off" data-when="unreachable"
+                        ><svg class="gi"><use href="#srv-off" /></svg><span>unreachable</span></span
+                      ></span
+                    ></a
+                  >
+                </div>
+                <div class="sb-foot"><i data-icon="clock"></i>History</div>
+
+                <!-- Hover: the whole of the row, as a machine's hover says it. -->
+                <div class="tip" role="tooltip" data-when="hover">
+                  <strong>platform</strong>
+                  <span>On Example Co · gram.example.com</span>
+                  <span>1 working · 1 asks you · 2 more in review</span>
+                  <span>Its work runs on Example Co's machines</span>
+                </div>
+
+                <!-- The row's menu (right click or its "…"). -->
+                <div class="menu" role="menu" data-when="menu">
+                  <button class="menu-item" type="button" role="menuitem">Open</button>
+                  <button class="menu-item" type="button" role="menuitem">
+                    Open in its own window
+                  </button>
+                  <div class="sep"></div>
+                  <button class="menu-item" type="button" role="menuitem">
+                    Example Co in Settings
+                  </button>
+                  <button class="menu-item" type="button" role="menuitem">
+                    Hide Example Co from the sidebar
+                  </button>
+                </div>
+              </aside>
+
+              <!-- Main pane: the server's own view of platform, mounted here. -->
+              <div class="chatwrap" data-when="open,hover,menu,spend-cap,starting">
+                <div class="chat">
+                  <div class="stream">
+                    <div class="upd" data-when="open,hover,menu,spend-cap">
+                      <i data-icon="down"></i>09:52 Update · 1 merged · More
+                    </div>
+                    <div class="bubble" data-when="open,hover,menu,spend-cap">
+                      Split the ledger export so finance can pull a month at a time.
+                    </div>
+                    <div class="reply" data-when="open,hover,menu,spend-cap">
+                      Started a worker on it. It asks one thing first: whether a month runs on the
+                      ledger's own time zone or UTC.
+                    </div>
+                    <div class="ask-card" data-when="open,hover,menu">
+                      <span class="h"><i data-icon="help"></i>Ledger export in CSV · question</span>
+                      <span>Which time zone closes a month: the ledger's own, or UTC?</span>
+                    </div>
+                    <div class="status-line" role="status" data-when="starting">
+                      <span class="spinner" aria-hidden="true"></span
+                      ><span
+                        ><strong>Starting platform's machine</strong> · it was asleep · [the
+                        server's progress words]</span
+                      >
+                    </div>
+                    <div class="bubble" data-when="starting">
+                      What changed in the retry queue since Friday?
+                    </div>
+                    <span class="status-line" data-when="starting" style="align-self: flex-end"
+                      >Sends once its machine is up</span
+                    >
+                  </div>
+                  <div class="composer-area">
+                    <div class="notice" data-when="spend-cap">
+                      <i data-icon="pause"></i
+                      ><span
+                        ><strong>Example Co paused new turns in platform.</strong> [The server's
+                        words: which cap, until when, who can raise it.]</span
+                      >
+                    </div>
+                    <div class="composer" data-when="open,hover,menu,starting">
+                      <span class="ph">Message the orchestrator…</span>
+                      <span class="tools"
+                        ><i data-icon="plus"></i><i data-icon="sliders"></i>Opus 5.5<span
+                          class="send"
+                          ><i data-icon="up"></i></span
+                      ></span>
+                    </div>
+                    <div class="composer off" data-when="spend-cap">
+                      <span class="ph">New turns are paused by Example Co</span>
+                      <span class="tools"
+                        ><i data-icon="plus"></i><i data-icon="sliders"></i>Opus 5.5<span
+                          class="send"
+                          ><i data-icon="up"></i></span
+                      ></span>
+                    </div>
+                  </div>
+                </div>
+                <aside class="panel">
+                  <div class="tabs">
+                    <span class="on">Workers</span><span>Files</span><span>PR</span>
+                  </div>
+                  <div class="wait-msg" data-when="starting">
+                    Its workers show once its machine is up
+                  </div>
+                  <div class="wk-h" data-when="open,hover,menu,spend-cap">
+                    <span>Needs you</span><span>1</span>
+                  </div>
+                  <div class="wk" data-when="open,hover,menu,spend-cap">
+                    <span class="sd ask" data-when="open,hover,menu"></span
+                    ><span class="sd wait" data-when="spend-cap"></span
+                    ><span class="t">Ledger export in CSV</span><span class="age">4m</span
+                    ><span class="s" data-when="open,hover,menu">asks you: time zone</span
+                    ><span class="s" data-when="spend-cap">spend cap</span>
+                  </div>
+                  <div class="wk-h" data-when="open,hover,menu,spend-cap">
+                    <span>Working</span><span>2</span>
+                  </div>
+                  <div class="wk" data-when="open,hover,menu,spend-cap">
+                    <span class="sd run" data-when="open,hover,menu"></span
+                    ><span class="sd wait" data-when="spend-cap"></span
+                    ><span class="t">Rate limits per tenant</span><span class="age">22m</span
+                    ><span class="s" data-when="open,hover,menu">running tests</span
+                    ><span class="s" data-when="spend-cap">spend cap</span>
+                  </div>
+                  <div class="wk" data-when="open,hover,menu,spend-cap">
+                    <span class="sd wait"></span><span class="t">Retry queue metrics</span
+                    ><span class="age">1h</span><span class="s">review on #412</span>
+                  </div>
+                  <span class="where">Workers run on Example Co's machines</span>
+                </aside>
+              </div>
+
+              <div class="chat" data-when="signed-out">
+                <div class="pane-msg">
+                  <i data-icon="lock" class="glyph"></i>
+                  <h3>Signed out of Example Co</h3>
+                  <p>
+                    Your sign-in to gram.example.com on this computer ended. Sign in again to see
+                    platform and billing-api here. Their work keeps running there.
+                  </p>
+                  <button class="btn" type="button">Sign in again</button>
+                  <span class="sub">Opens your browser</span>
+                </div>
+              </div>
+
+              <div class="chat" data-when="unreachable">
+                <div class="pane-msg">
+                  <svg class="gi"><use href="#srv-off" /></svg>
+                  <h3>Can't reach Example Co</h3>
+                  <p>
+                    gram.example.com hasn't answered since 14:02. Work there keeps running; it shows
+                    here again once the server answers.
+                  </p>
+                  <button class="btn" type="button">Retry</button>
+                  <span class="sub">Trying again every minute</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══════════════════════════ Settings ══════════════════════════ -->
+      <section class="board" data-name="Settings" data-size="1240x620" data-states="shown,hidden">
+        <div class="board-frame">
+          <div class="ho">
+            <div class="tb">
+              <span class="lights"><i></i><i></i><i></i></span>
+              <span class="wsn">Settings</span>
+            </div>
+            <div class="st-body">
+              <nav class="st-nav" aria-label="Settings sections">
+                <a class="nav-item" href="#"><i data-icon="sliders"></i>General</a>
+                <a class="nav-item" href="#"><i data-icon="sparkle"></i>Agents &amp; models</a>
+                <a class="nav-item" href="#"><i data-icon="orch"></i>Workspaces &amp; merging</a>
+                <a class="nav-item" href="#" aria-current="page"
+                  ><i data-icon="globe"></i>Machines</a
+                >
+                <a class="nav-item" href="#"><i data-icon="sun"></i>Appearance</a>
+                <a class="nav-item" href="#"><i data-icon="bell"></i>Notifications</a>
+              </nav>
+              <div class="st-page">
+                <h2>Hosted servers</h2>
+                <div class="st-card">
+                  <div class="st-row">
+                    <span class="txt"
+                      ><strong>Example Co</strong
+                      ><span class="meta mono">https://gram.example.com</span
+                      ><span class="meta"
+                        >Runs work sent from here · takes threads moved there</span
+                      ></span
+                    >
+                    <button class="btn sm ghost" type="button">Refresh</button>
+                    <button class="btn sm ghost" type="button">Sign out</button>
+                  </div>
+                  <label class="st-row">
+                    <span class="txt"
+                      ><span>Show in the sidebar</span
+                      ><span class="meta"
+                        >Lists its workspaces beside yours. Gram reads whether they run or ask, so
+                        the server sees when Gram is open.</span
+                      ></span
+                    >
+                    <input class="switch" type="checkbox" checked data-when="shown" />
+                    <input class="switch" type="checkbox" data-when="hidden" />
+                  </label>
+                  <div class="st-row">
+                    <span class="txt"
+                      ><span>platform<span class="meta"> · [Organisation]</span></span
+                      ><span class="meta">Reads only</span></span
+                    >
+                    <button class="btn sm" type="button">Open</button>
+                  </div>
+                  <div class="st-row">
+                    <span class="txt"
+                      ><span>billing-api<span class="meta"> · [Organisation]</span></span
+                      ><span class="meta">Lending not allowed</span></span
+                    >
+                    <button class="btn sm" type="button">Open</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

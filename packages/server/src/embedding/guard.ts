@@ -91,8 +91,18 @@ export const makeActionGuard =
             },
           )
           .pipe(Effect.mapError(() => unavailable));
+        const origin = answer.resolution?.origin;
+        const why =
+          origin === "user"
+            ? "A person declined"
+            : origin === "runtime"
+              ? answer.resolution?.reason.endsWith("-cleanup-failed")
+                ? "Gram couldn’t record the answer"
+                : "Gram withdrew the card unanswered"
+              : "Approval denied without a recorded answerer";
         const notApproved = new ActionRefused({
-          message: `Not approved (${question.action})${answer.message === undefined ? "." : `: ${answer.message}`}`,
+          message: `${why} (${question.action})${answer.message === undefined ? "." : `: ${answer.message}`}`,
+          forAgent: origin === "runtime" ? "Ask again if needed." : "Nothing was done.",
         });
         if (answer.decision !== "allow" && answer.answeredBy === undefined)
           return yield* notApproved;

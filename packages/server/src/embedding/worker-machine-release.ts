@@ -619,6 +619,7 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
               threads,
               machine.via === undefined ? embeddedFinished : finished,
               reservedSeats(machine.name),
+              finished,
             ),
           );
       const ids = new Set(machines.map((machine) => machine.id));
