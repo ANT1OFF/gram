@@ -1077,6 +1077,18 @@ site window, as built"). The app asks for `site:session` at sign-in only of such
   the person's own choice, saying the app's windows are signed in as them; and send the window on
   only to a page of its own origin.
 
+### The server's site in the app's main window
+
+A server that names `workspace_pane_pages` in its discovery has a page for a workspace shown in a
+pane of the desktop app's main window, beside the app's own sidebar and under its title bar: that
+address with the workspace's id after it, on the server's origin like every other address. The
+page mounts Gram's web app with `chrome: "pane"` ([Inside another app's window](EMBEDDED_WEB_APP.md#inside-another-apps-window)),
+so it draws no sidebar or title bar of its own. The pane shares the site window's partition and is
+signed in the same way, through `site_session_endpoint`: once that sign-in lands on the server's
+page, the app loads the pane page. Keep Gram's own navigation under a base path the pane page
+keeps, so a reload stays in the pane presentation. A server without the field opens in the site
+window, as above.
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.
