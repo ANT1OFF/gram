@@ -1,4 +1,4 @@
-import { SHARED_ABSENT } from "@gram/contracts";
+import { isSharedPath, SHARED_ABSENT, type SharedListing } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -72,41 +72,8 @@ describe("names that may hold a secret", () => {
     expect(await exists(host.root, "deploy/server.key")).toBe(true);
   });
 
-  it("are refused by a copy of any release on the other side", async () => {
+  it("are never taken in, nor deleted, by the tree itself, whoever asks", async () => {
     await put(host.root, ".env", "TOKEN=synthetic");
-    await put(host.root, "notes/plan.md", "plan");
-    // A host from before this listed them as files to carry, and deleted what it was asked to.
-    const asked: string[] = [];
-    const older: SharedSide = {
-      ...host,
-      remove: (path, ifMatch) => {
-        asked.push(path);
-        return host.remove(path, ifMatch);
-      },
-      list: host.list.pipe(
-        Effect.map((listing) => ({
-          ...listing,
-          held: [],
-          entries: [
-            ...listing.entries,
-            { path: ".env", size: 15, mtimeMs: Date.now(), sha256: sha("TOKEN=synthetic") },
-          ],
-        })),
-      ),
-    };
-    const done = await run(syncRound(server, older, { files: {} }));
-    expect(await exists(server.root, ".env")).toBe(false);
-    expect(await exists(server.root, "notes/plan.md")).toBe(true);
-    expect(done.copied).toBe(1);
-    // Agreed before, gone here since: it is not asked to delete its copy.
-    await run(
-      syncRound(server, older, {
-        ...done.base,
-        files: { ...done.base.files, ".env": sha("TOKEN=synthetic") },
-      }),
-    );
-    expect(asked).toEqual([]);
-    // Nor does the tree itself take one in, or delete one, whoever asks.
     const refused = await run(
       Effect.flip(
         server.write({
@@ -124,28 +91,108 @@ describe("names that may hold a secret", () => {
     expect((await run(host.remove(".env", sha("TOKEN=synthetic")))).removed).toBe(false);
     expect(await exists(host.root, ".env")).toBe(true);
   });
+});
 
-  it("are each named in a listing, so a control plane of an older release leaves them alone", async () => {
-    // An older planner protects only the exact paths a listing holds, and once carried dotfolders.
-    for (const path of [
-      ".github/workflows/ci.yml",
-      ".env",
-      "keys/server.key",
-      "credentials/report.md",
-      "notes/plan.md",
-    ])
-      await put(host.root, path, path);
-    const listing = await run(host.list);
-    expect(listing.complete).toBe(true);
-    expect(listing.held.toSorted()).toEqual([
-      ".env",
-      ".github/workflows/ci.yml",
-      "keys/server.key",
-    ]);
-    // A folder's name alone holds nothing back: what is held is judged on each file's own path.
-    expect(listing.entries.map((entry) => entry.path).toSorted()).toEqual([
-      "credentials/report.md",
-      "notes/plan.md",
-    ]);
+/** A copy as a release from before held names lists it: every plain file is one to carry. */
+const asOlderRelease = (tree: SharedTree): SharedSide => ({
+  ...tree,
+  list: tree.list.pipe(
+    Effect.flatMap((listing) =>
+      Effect.promise(async () => {
+        const unheld = listing.held.filter(isSharedPath);
+        const entries = await Promise.all(
+          unheld.map(async (path) => {
+            const file = join(tree.root, path);
+            const info = await stat(file);
+            return {
+              path,
+              size: info.size,
+              mtimeMs: info.mtimeMs,
+              sha256: sha(await readFile(file, "utf8")),
+            };
+          }),
+        );
+        return {
+          ...listing,
+          held: listing.held.filter((path) => !isSharedPath(path)),
+          entries: [...listing.entries, ...entries],
+        };
+      }),
+    ),
+  ),
+});
+
+/**
+ * What a planner from before held names deletes: a path agreed in `base`, missing from one complete
+ * listing and unchanged in the other, unless a listing holds that exact path.
+ */
+const olderPlannerDeletes = (here: SharedListing, there: SharedListing, base: SharedBase) => {
+  const held = new Set([...here.held, ...there.held]);
+  const onServer = new Map(here.entries.map((entry) => [entry.path, entry.sha256]));
+  const onHost = new Map(there.entries.map((entry) => [entry.path, entry.sha256]));
+  return Object.entries(base.files).flatMap(([path, was]) => {
+    if (held.has(path)) return [];
+    const s = onServer.get(path);
+    const h = onHost.get(path);
+    if (s === undefined && h === was && here.complete) return [`host:${path}`];
+    if (h === undefined && s === was && there.complete) return [`server:${path}`];
+    return [];
+  });
+};
+
+const AGREED = [
+  ".github/workflows/ci.yml",
+  ".env",
+  "deploy/server.key",
+  "credentials/report.md",
+  "notes/plan.md",
+];
+
+const agreedOnBoth = async () => {
+  for (const path of AGREED) {
+    await put(server.root, path, `body of ${path}`);
+    await put(host.root, path, `body of ${path}`);
+  }
+  const [onServer, onHost] = await Promise.all([run(server.list), run(host.list)]);
+  return {
+    files: Object.fromEntries(AGREED.map((path) => [path, sha(`body of ${path}`)])),
+    server: onServer.mirror,
+    host: onHost.mirror,
+  } satisfies SharedBase;
+};
+
+describe("names agreed before this release, across an upgrade in either order", () => {
+  it("are deleted nowhere when the machine is upgraded before the control plane", async () => {
+    const base = await agreedOnBoth();
+    const olderControlPlane = await run(asOlderRelease(server).list);
+    const upgradedMachine = await run(host.list);
+    expect(olderPlannerDeletes(olderControlPlane, upgradedMachine, base)).toEqual([]);
+    // A folder named like a credential holds nothing back: its files still sync as before.
+    expect(upgradedMachine.entries.map((entry) => entry.path)).toContain("credentials/report.md");
+  });
+
+  it("are deleted nowhere when the control plane is upgraded before the machine", async () => {
+    const base = await agreedOnBoth();
+    const asked: string[] = [];
+    const older = asOlderRelease(host);
+    const olderMachine: SharedSide = {
+      ...older,
+      remove: (path, ifMatch) => {
+        asked.push(path);
+        return host.remove(path, ifMatch);
+      },
+    };
+    // A thread here deletes two held files: the machine's copies stay all the same.
+    await rm(join(server.root, ".env"));
+    await rm(join(server.root, ".github/workflows/ci.yml"));
+    const first = await run(syncRound(server, olderMachine, base));
+    const second = await run(syncRound(server, olderMachine, first.base));
+    expect(first.deleted + second.deleted).toBe(0);
+    expect(asked).toEqual([]);
+    for (const path of AGREED) expect(await exists(host.root, path)).toBe(true);
+    for (const path of ["deploy/server.key", "credentials/report.md", "notes/plan.md"])
+      expect(await exists(server.root, path)).toBe(true);
+    // Nor is a held file the older machine lists carried here.
+    expect(await exists(server.root, ".env")).toBe(false);
   });
 });
