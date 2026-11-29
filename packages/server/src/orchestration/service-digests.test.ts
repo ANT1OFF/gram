@@ -91,6 +91,53 @@ describe.skipIf(!hasGit)("orchestration service", () => {
     ),
   );
 
+  it.effect("tells the orchestrator of a worker idle with open work, at most hourly", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const { session } = yield* openOrchestrator(world);
+        const orchestrator = session.options.threadId;
+        const a = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
+        yield* stopSilently(a.session);
+        yield* TestClock.adjust("60 seconds");
+        yield* waitSent(orchestrator, 2);
+        yield* completeTurn(session);
+        const told = () =>
+          sessionsOf(orchestrator).pipe(
+            Effect.map(
+              (all) =>
+                all
+                  .flatMap((each) => each.sent.map((input) => input.text))
+                  .filter((text) => text.includes("sat idle")).length,
+            ),
+          );
+        // Not yet 20 minutes at rest: nothing.
+        yield* TestClock.adjust("15 minutes");
+        yield* settle;
+        expect(yield* told()).toBe(0);
+        yield* TestClock.adjust("10 minutes");
+        yield* settle;
+        yield* TestClock.adjust("60 seconds");
+        yield* waitReal("the idle line", told().pipe(Effect.map((count) => count === 1)));
+        // The orchestrator's idle session was closed meanwhile; the digest opened a new one.
+        const current = (yield* sessionsOf(orchestrator)).at(-1)!;
+        const line = current.sent.at(-1)!.text;
+        expect(line).toContain(`"Mail trigger" [thread ${a.thread.id}] has sat idle`);
+        expect(line).toContain("it hasn't reported");
+        yield* completeTurn(current);
+        // Within the hour it isn't repeated; after it, it is.
+        yield* TestClock.adjust("40 minutes");
+        yield* settle;
+        expect(yield* told()).toBe(1);
+        yield* TestClock.adjust("25 minutes");
+        yield* settle;
+        yield* TestClock.adjust("60 seconds");
+        yield* waitReal("the repeat", told().pipe(Effect.map((count) => count === 2)));
+        // It only told: the worker was sent nothing since its wrap-up turn.
+        expect(a.session.sent).toHaveLength(2);
+      }),
+    ),
+  );
+
   it.effect("holds a pull request opening for a digest that goes anyway, or a quiet while", () =>
     inServer((world) =>
       Effect.gen(function* () {

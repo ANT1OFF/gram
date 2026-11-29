@@ -25,6 +25,7 @@ import { StoredMemoryQuestions } from "@gram/contracts/server";
 import * as Schema from "effect/Schema";
 import { createHash } from "node:crypto";
 import { decodeStored, type FieldPath } from "../persistence/stored.ts";
+import type { ObservedTurnEnd } from "../runtime/runtime-observer.ts";
 import type { DigestSnapshot } from "./rules.ts";
 
 const SnapshotEntry = Schema.Struct({
@@ -158,8 +159,36 @@ export const WorkerMemo = Schema.Struct({
   scope: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Its background work as last reported; absent when it has none. A restart stops all of it. */
   background: Schema.optionalKey(Schema.Array(BackgroundWork)),
+  /** The last turn the user or its orchestrator asked to stop: a stop, never a cut (`openWork`). */
+  stoppedTurn: Schema.optionalKey(Schema.String),
+  /** Epoch ms its orchestrator was last told it sits idle with open work (`idleWithOpenWork`). */
+  idleToldAt: Schema.optionalKey(Schema.Number),
 });
 export type WorkerMemo = typeof WorkerMemo.Type;
+
+/**
+ * A worker's memo once a turn of its ends: its count of stops, the stop kept as quiet when it
+ * filed no report and isn't waiting on automation it armed (`deliberateWait`), and the turn
+ * remembered as stopped when someone asked it to stop, which is then never taken for a cut.
+ */
+export const memoAtTurnEnd = (
+  memo: WorkerMemo,
+  end: Pick<ObservedTurnEnd, "turnId" | "queueEmpty" | "lastTool" | "stopAsked">,
+  facts: { readonly deliberateWait: boolean; readonly at: number },
+): WorkerMemo => {
+  const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...kept } = memo;
+  const rest = end.stopAsked === true ? { ...kept, stoppedTurn: end.turnId } : kept;
+  const turnEnds = end.queueEmpty ? memo.turnEnds + 1 : memo.turnEnds;
+  if (reportInTurn === true)
+    return { ...rest, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
+  if (!end.queueEmpty || facts.deliberateWait) return { ...rest, turnEnds };
+  const quiet: WorkerQuiet = {
+    kind: "turnEnded",
+    at: facts.at,
+    ...(end.lastTool === undefined ? {} : { lastTool: end.lastTool }),
+  };
+  return { ...rest, turnEnds, quiet };
+};
 
 /**
  * Today's spend across the orchestrator and its workers, accumulated from cumulative counters.

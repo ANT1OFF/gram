@@ -1,11 +1,5 @@
 import { makeSpawnBreaker } from "./spawn-breaker.ts";
-import {
-  idleCompactOf,
-  effectiveCheckout,
-  InvalidState,
-  type ServerEvent,
-  type Thread,
-} from "@gram/contracts";
+import { idleCompactOf, effectiveCheckout, InvalidState, type ServerEvent } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -39,6 +33,7 @@ import { makeAdoption } from "./service/adoption.ts";
 import { makeFeatures } from "./service/features.ts";
 import { makePauses } from "./service/pauses.ts";
 import { makeDigests } from "./service/digests.ts";
+import { runIdleSweep } from "./service/idle-sweep.ts";
 import { makeWakeAlarms, preWakeOrOff } from "./service/wake-alarms.ts";
 import { makeWorkers } from "./service/workers.ts";
 import { makeSessionPolicy } from "./service/session-policy.ts";
@@ -175,20 +170,6 @@ export const OrchestrationLive = Layer.effect(
           return Effect.void;
       }
     };
-
-    const onQuiet = (thread: Thread, active: boolean) =>
-      Effect.gen(function* () {
-        const state = yield* listeningWorkspace(thread);
-        if (state === undefined) return;
-        yield* orchestrationChanged(state.workspace.id);
-        if (active) {
-          yield* wakeFor(
-            state.workspace.id,
-            { type: "turnEnded", worker: thread.title, queueEmpty: true },
-            thread,
-          );
-        }
-      });
 
     const handle = (signal: Signal): Effect.Effect<void> => {
       switch (signal.type) {
@@ -366,6 +347,7 @@ export const OrchestrationLive = Layer.effect(
       pause: (...args) => pause(...args),
       endRecovery: (workspaceId) => endRecovery(workspaceId),
     });
+    yield* runIdleSweep(kit, { survey, wake });
 
     const {
       keepsWakesOf,
@@ -601,6 +583,7 @@ export const OrchestrationLive = Layer.effect(
     });
 
     const {
+      onQuiet,
       onTurnStart,
       rearmContextNote,
       onTurnEnd,

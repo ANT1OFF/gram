@@ -24,6 +24,8 @@ export interface ObservedTurnEnd {
   readonly synthesized: boolean;
   /** Nothing is waiting to start the next turn: no queued user input and no system delivery. */
   readonly queueEmpty: boolean;
+  /** Someone asked it to stop (`interrupt`, a pause's boundary stop): not a cut. */
+  readonly stopAsked?: boolean;
   /** Safe tool metadata for diagnosing a worker that stopped without reporting. */
   readonly lastTool?: string | undefined;
   readonly endedAt?: number | undefined;
