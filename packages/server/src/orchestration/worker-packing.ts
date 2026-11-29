@@ -3,6 +3,7 @@ import {
   hostOf,
   type OrchestratorCharter,
   type Thread,
+  type ThreadId,
   type WorkerLedgerEntry,
   type WorkerPacking,
   workerPackingOf,
@@ -120,13 +121,12 @@ export const releaseFence = {
 };
 
 /**
- * Who counts against a machine's cap: every open thread whose folder is on it, whichever
- * orchestrator's worker it is, and one that is no orchestrator's any more (a worker detached
- * from its workspace still runs there). A finished one counts as much as one at work: it is
- * still open and can be messaged back to work at any time, so its place is its own until it is
- * archived, and a worker that resumes never finds another in it. A parked one has given its
- * place up, and is decided again as it comes back (`worker-admission.ts`, `reviving`); one
- * archived with something still going on in its session (`busy`) keeps its place until that ends.
+ * Who is on a machine: every open thread whose folder is on it, whichever orchestrator's worker
+ * it is, and one that is no orchestrator's any more (a worker detached from its workspace still
+ * runs there). A parked one has given its place up, and is decided again as it comes back
+ * (`worker-admission.ts`, `reviving`); one archived with something still going on in its session
+ * (`busy`) keeps its place until that ends. Of these, the resting don't count against the cap
+ * (`countedOnMachine`).
  */
 export const workersOnMachine = <T extends Placed>(
   threads: ReadonlyArray<T>,
@@ -138,6 +138,69 @@ export const workersOnMachine = <T extends Placed>(
       (thread.parked !== true || busy.has(thread.id)) &&
       hostOf(effectiveCheckout(thread)) === machineId,
   );
+
+/**
+ * Who of those on a machine (`workersOnMachine`) counts against its cap: all but the resting,
+ * workers done with nothing pending (no wake, watch, request, or turn under way). A resting worker
+ * keeps its folder and its session there, and its place (`MachineClaim.occupants`), so one
+ * messaged back to work opens there as it always did; it may then take the machine over its cap
+ * until a worker there finishes or is archived.
+ */
+export const countedOnMachine = <T extends Pick<Thread, "id">>(
+  on: ReadonlyArray<T>,
+  resting: ReadonlySet<ThreadId> | undefined,
+): ReadonlyArray<T> =>
+  resting === undefined || resting.size === 0 ? on : on.filter((thread) => !resting.has(thread.id));
+
+const seatOf = (thread: Placed) => thread.spawnedBy?.placement?.seat;
+
+/**
+ * The seats of workers placed on a machine that hold no place against its cap now (archived and
+ * at rest, or resting): given up with its provider as the next worker takes a seat there, in the
+ * same call. A seat a counted worker or a spawn under way (`held`) holds is never among them.
+ */
+export const freedSeats = (
+  threads: ReadonlyArray<Placed>,
+  machineId: string,
+  counted: ReadonlyArray<Placed>,
+  held: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  const keep = new Set([...counted.flatMap((thread) => seatOf(thread) ?? []), ...held]);
+  const there = threads
+    .filter((thread) => hostOf(effectiveCheckout(thread)) === machineId)
+    .flatMap((thread) => seatOf(thread) ?? []);
+  return [...new Set(there)].filter((seat) => !keep.has(seat));
+};
+
+/**
+ * How many seats a machine's provider holds (`row.workers`) that are no worker's here and no
+ * spawn's under way: they take room there all the same, so a machine they fill is passed over.
+ */
+export const unaccountedSeats = (
+  row: Pick<ProvidedWorkerMachine, "workers"> | undefined,
+  threads: ReadonlyArray<Placed>,
+  machineId: string | undefined,
+  held: ReadonlyArray<string>,
+): number => {
+  if (row === undefined) return 0;
+  const known = new Set([
+    ...threads
+      .filter(
+        (thread) => machineId !== undefined && hostOf(effectiveCheckout(thread)) === machineId,
+      )
+      .flatMap((thread) => seatOf(thread) ?? []),
+    ...held,
+  ]);
+  return row.workers.filter((seat) => !known.has(seat)).length;
+};
+
+/** What an orchestrator is told of its other machines with room, as one it named has none. */
+export const roomWords = (
+  rooms: ReadonlyArray<{ readonly name: string; readonly free: number }>,
+): string =>
+  rooms.length === 0
+    ? ' None of your other machines has room: sandbox: {"shared": true} starts a new shared one.'
+    : ` Machines with room: ${rooms.map((each) => `${each.name} (${each.free} free)`).join(", ")}.`;
 
 const placedOnMachine = <T extends Placed>(threads: ReadonlyArray<T>, machineId: string) =>
   threads.filter(
@@ -233,13 +296,14 @@ export const fullWords = (
   cap: number,
   workers: ReadonlyArray<Pick<Thread, "id" | "title">>,
   coming: number,
+  elsewhere = "",
 ): string =>
   `${name} is for ${cap} worker${cap === 1 ? "" : "s"} and has ${workers.length + coming} (${[
     ...(workers.length === 0 ? [] : [listed(workers)]),
     ...(coming === 0 ? [] : [`${coming} being spawned`]),
   ].join(
     "; ",
-  )}), so no worker was placed on it. Decide: wait for one to finish (schedule_wake with condition threadFinished, then spawn again); let Gram pick a machine with room (sandbox: {"shared": true}); give it a machine of its own (sandbox: {"own": true}); or run it on yours (sandbox: {"own": false}).`;
+  )}), so no worker was placed on it. Decide: wait for one to finish (schedule_wake with condition threadFinished, then spawn again); let Gram pick a machine with room (sandbox: {"shared": true}); give it a machine of its own (sandbox: {"own": true}); or run it on yours (sandbox: {"own": false}).${elsewhere}`;
 
 const SEAT_WORDS: Readonly<Record<SeatRefusal, string>> = {
   machine_full: "it takes no more workers at its size",
@@ -251,8 +315,13 @@ const SEAT_WORDS: Readonly<Record<SeatRefusal, string>> = {
 };
 
 /** What an orchestrator is told when a machine's provider gave a worker no seat on it. */
-export const seatRefusedWords = (name: string, code: SeatRefusal, message: string): string =>
-  `No worker was placed on ${name}: ${SEAT_WORDS[code]} (${message}). Spawn again on another machine: sandbox: {"shared": true} for one with room, {"own": true} for one of its own, or {"own": false} for yours.`;
+export const seatRefusedWords = (
+  name: string,
+  code: SeatRefusal,
+  message: string,
+  elsewhere = "",
+): string =>
+  `No worker was placed on ${name}: ${SEAT_WORDS[code]} (${message}). Spawn again on another machine: sandbox: {"shared": true} for one with room, {"own": true} for one of its own, or {"own": false} for yours.${elsewhere}`;
 
 /**
  * The charter's line on where workers run by default, for the orchestrator's digest and for the

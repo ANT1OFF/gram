@@ -12,7 +12,14 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
-import { machineCap, packingOn, workersOnMachine } from "./worker-packing.ts";
+import {
+  countedOnMachine,
+  machineCap,
+  packingOn,
+  reservedSeats,
+  unaccountedSeats,
+  workersOnMachine,
+} from "./worker-packing.ts";
 import { requestWorkerResize } from "./worker-resize.ts";
 import { charterOf, placedThreads } from "./worker-placed.ts";
 import { type WorkerSandboxDeps, workerMachineSourceFor } from "./worker-sandbox.ts";
@@ -98,7 +105,27 @@ export const makeWorkerMachineTools = ({
           const on = theirs.filter(
             (thread) => hostOf(effectiveCheckout(thread)) === machine.id && thread.parked !== true,
           );
-          const counted = workersOnMachine(threads, machine.id);
+          const resting = new Set(
+            on
+              .filter(
+                (thread) =>
+                  finished.has(thread.id) && AT_REST.has(statuses.get(thread.id) ?? "cold"),
+              )
+              .map((thread) => thread.id),
+          );
+          const counted = countedOnMachine(workersOnMachine(threads, machine.id), resting);
+          const held = reservedSeats(machine.name);
+          const seated = new Set(
+            threads.flatMap((thread) =>
+              hostOf(effectiveCheckout(thread)) === machine.id
+                ? (thread.spawnedBy?.placement?.seat ?? [])
+                : [],
+            ),
+          );
+          const taken =
+            counted.length +
+            held.filter((seat) => !seated.has(seat)).length +
+            unaccountedSeats(row, threads, machine.id, held);
           const hosted = machine.onDemand === "worker";
           const cap = hosted ? machineCap(charter, offer, { row }) : undefined;
           const packing = sandbox.claims?.get(machine.name)?.mode ?? packingOn(threads, machine.id);
@@ -112,7 +139,7 @@ export const makeWorkerMachineTools = ({
             ...(row?.architecture === undefined ? {} : { architecture: row.architecture }),
             ...(row?.isolation === undefined ? {} : { isolation: row.isolation }),
             ...(row?.environment === undefined ? {} : { environment: row.environment }),
-            ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - counted.length) }),
+            ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - taken) }),
             ...(row?.usage === undefined ? {} : { usage: row.usage }),
             inTurn: on.filter((thread) => !AT_REST.has(statuses.get(thread.id) ?? "cold")).length,
             workers: on.map((thread) => ({
@@ -120,6 +147,7 @@ export const makeWorkerMachineTools = ({
               title: thread.title,
               status: statuses.get(thread.id) ?? "cold",
               ...(finished.has(thread.id) ? { finished: true as const } : {}),
+              ...(resting.has(thread.id) ? { resting: true as const } : {}),
               ...(thread.id === caller ? { you: true as const } : {}),
             })),
           };
@@ -142,7 +170,7 @@ export const makeWorkerMachineTools = ({
         name: "worker_machines",
         class: "read",
         description:
-          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room`, `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `machine` names one.",
+          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room` (free slots: resting workers, done with nothing pending, take none), `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `machine` names one.",
       },
       audience: ["orchestrator", "worker"],
       input: Schema.Struct({ machine: Schema.optionalKey(Schema.NonEmptyString) }),

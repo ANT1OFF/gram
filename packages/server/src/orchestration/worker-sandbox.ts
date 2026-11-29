@@ -25,10 +25,21 @@ import {
 import { type MachineSharing, newSeat, requestSeat } from "../embedding/worker-seats.ts";
 import { memoryMachineClaims } from "../embedding/worker-machine-claims.ts";
 import { busyThreads } from "../embedding/hosted-machine-set-aside.ts";
-import { charterOf, workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
+import {
+  charterOf,
+  placedThreads,
+  workerMachineSourceFor,
+  type WorkerSandboxDeps,
+} from "./worker-placed.ts";
 export { workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
 import { refusal } from "./rules.ts";
-import { makeSeatHolds, picksKey, releaseFence, seatRefusedWords } from "./worker-packing.ts";
+import {
+  makeSeatHolds,
+  picksKey,
+  releaseFence,
+  roomWords,
+  seatRefusedWords,
+} from "./worker-packing.ts";
 import { makeWorkerPlacement } from "./worker-placement.ts";
 import { makeWorkerAdmission } from "./worker-admission.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
@@ -150,6 +161,21 @@ export const makeWorkerSandbox = ({
       seatHolds,
       busy,
     });
+    const restingFor = (caller: ThreadId) =>
+      placedThreads({ store, orchestration }, caller, "spawn_worker").pipe(
+        Effect.flatMap(({ threads, finished }) => {
+          const done = threads.filter(
+            (thread) => thread.parked !== true && finished.has(thread.id),
+          );
+          if (done.length === 0) return Effect.succeed(new Set<ThreadId>());
+          return Effect.map(
+            busy === undefined ? Effect.succeed(new Set<ThreadId>()) : busy(done),
+            (going) =>
+              new Set(done.filter((thread) => !going.has(thread.id)).map((thread) => thread.id)),
+          );
+        }),
+        Effect.orElseSucceed(() => new Set<ThreadId>()),
+      );
     const coming = new Map<string, string>();
     const attached = new Set<string>();
     const tookSeat = (seat: string) => {
@@ -303,9 +329,16 @@ export const makeWorkerSandbox = ({
             ? newSeat()
             : requestSeat(caller, input.clientRequestId));
         const attempt = newSeat();
-        const askFor = (name: string, as: WorkerPacking) =>
-          Effect.map(charter, (rules) => ({
+        const askFor = (
+          name: string,
+          as: WorkerPacking,
+          elsewhere?: string,
+          restingNow: Effect.Effect<ReadonlySet<ThreadId>> = restingFor(caller),
+        ) =>
+          Effect.map(Effect.all([charter, restingNow]), ([rules, resting]) => ({
             caller,
+            resting,
+            ...(elsewhere === undefined ? {} : { elsewhere }),
             name,
             machine: mine(name),
             as,
@@ -319,6 +352,22 @@ export const makeWorkerSandbox = ({
             holder: attempt,
             tool,
           }));
+        const roomElsewhere = (name: string) =>
+          Effect.gen(function* () {
+            const placed = yield* store.listThreads.pipe(Effect.orElseSucceed(() => []));
+            const resting = Effect.succeed(yield* restingFor(caller));
+            const rooms: Array<{ name: string; free: number }> = [];
+            for (const each of joined()) {
+              if (each.name === name || !theirs(each)) continue;
+              const claim = placement.claimOf(each.name, each, placed);
+              if (claim?.orchestrator !== caller || claim.mode === "exclusive") continue;
+              const free = yield* placement.free(
+                yield* askFor(each.name, "named", undefined, resting),
+              );
+              if (free > 0) rooms.push({ name: each.name, free });
+            }
+            return roomWords(rooms.toSorted((a, b) => b.free - a.free));
+          });
         const shared = (machine: { readonly name: string }) =>
           !source.givesBack
             ? { name: machine.name, givesBack: false }
@@ -473,10 +522,11 @@ export const makeWorkerSandbox = ({
             >;
           },
           packing: WorkerPacking,
+          elsewhere?: string,
         ) =>
           Effect.gen(function* () {
             const name = plan.name;
-            const admitted = yield* placement.place(yield* askFor(name, packing));
+            const admitted = yield* placement.place(yield* askFor(name, packing, elsewhere));
             const environment = picks.environment ?? admitted.claim.picks["environment"];
             let taken = false;
             const letGo = Effect.suspend(() => {
@@ -486,7 +536,7 @@ export const makeWorkerSandbox = ({
               attached.delete(seat);
               return Effect.asVoid(source.seats({ name, detach: [seat] }));
             });
-            const take = { name, orchestrator: caller, attach: { worker: seat, environment } };
+            const attach = { worker: seat, environment };
             const prepare = Effect.gen(function* () {
               yield* Effect.addFinalizer(() =>
                 Effect.gen(function* () {
@@ -505,10 +555,16 @@ export const makeWorkerSandbox = ({
                   seatHolds.release(name, seat, attempt);
                   return Effect.andThen(prepared.abandon ?? Effect.void, fail(message));
                 });
-              yield* placement
-                .place(yield* askFor(name, packing))
-                .pipe(Effect.catch((error) => refused(error.message)));
+              const ask = yield* askFor(name, packing, elsewhere);
+              yield* placement.place(ask).pipe(Effect.catch((error) => refused(error.message)));
               if (offer !== undefined) {
+                const detach = yield* placement.freed(name, mine(name), ask.resting);
+                const take = {
+                  name,
+                  orchestrator: caller,
+                  attach,
+                  ...(detach.length === 0 ? {} : { detach }),
+                };
                 let answered = yield* source.seats(take);
                 if (answered.kind === "unknown") {
                   yield* Effect.sleep("1 second");
@@ -523,7 +579,12 @@ export const makeWorkerSandbox = ({
                 if (answered.kind === "refused" || answered.kind === "unknown")
                   return yield* refused(
                     answered.kind === "refused"
-                      ? seatRefusedWords(name, answered.code, answered.message)
+                      ? seatRefusedWords(
+                          name,
+                          answered.code,
+                          answered.message,
+                          answered.code === "machine_full" ? yield* roomElsewhere(name) : "",
+                        )
                       : `Whether ${name} has room for this worker couldn't be confirmed (${answered.message}), so it wasn't placed there. Spawn again in a moment.`,
                   );
                 taken = answered.kind === "seats";
@@ -561,7 +622,13 @@ export const makeWorkerSandbox = ({
                 `${worker.title} runs on your machine, not one of its own: leave out sandbox to put this worker there too.`,
               );
           }
-          return yield* seated(shared(machine), "named");
+          const chosen = machine;
+          const full = (yield* placement.free(yield* askFor(chosen.name, "named"))) === 0;
+          return yield* seated(
+            shared(chosen),
+            "named",
+            full ? yield* roomElsewhere(chosen.name) : undefined,
+          );
         }
         if (sandbox.shared === true) {
           const key = picksKey(picks);
@@ -622,6 +689,7 @@ export const makeWorkerSandbox = ({
       seatHolds,
       tookSeat,
       hasSeat: (seat) => attached.has(seat),
+      resting: restingFor,
     });
     return Object.assign(workerSandbox, { fence, byName, admission });
   });
