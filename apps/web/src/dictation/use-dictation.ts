@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SPEECH_MODE,
   dictationCleanupOf,
   dictationSoundVolumeOf,
   isSpeechPerformance,
@@ -10,15 +11,17 @@ import {
   speechPerformanceOf,
   voiceInputOn,
   type DesktopSpeech,
+  type SpeechModelId,
   type SpeechPerformance,
   type ThreadId,
 } from "@gram/contracts";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { microphone } from "./capture";
+import { accurateStalled, type SpeechFetch } from "./fetch-state";
 import { lifecycleMark, lifecyclePending, lifecycleUnchanged } from "./lifecycle";
 import { postprocess, type PostprocessOptions } from "./postprocess";
 import { playTone } from "./sounds";
@@ -51,6 +54,13 @@ export interface DictationControls {
   /** Voice input is turned on and this window can reach a speech process. */
   readonly available: boolean;
   readonly state: DictationState;
+  /**
+   * The speech models being fetched because dictation was used before they were here, or that
+   * they just arrived; `undefined` otherwise. Each start with the model missing begins it.
+   */
+  readonly fetch: SpeechFetch | undefined;
+  /** Stops the fetch, keeping what arrived for the next start to resume from. */
+  stopFetch(): void;
   /** Words heard and not yet in the draft. */
   readonly partial: string;
   /** Listening, or about to, or finishing: the composer shows the partial and Escape cancels. */
@@ -95,7 +105,7 @@ export const installedTarget = async (
   return {
     ok: false,
     code: "model-missing",
-    message: "The speech model isn't downloaded yet (Settings → Voice input).",
+    message: "The speech model isn't here yet: it is fetched when you first dictate.",
   };
 };
 
@@ -186,13 +196,82 @@ export function useDictation(
 
   const target = useRef(rememberedTarget(api));
   const dictation = useRef<Dictation | undefined>(undefined);
+  const [fetch, setFetch] = useState<SpeechFetch>();
+  const fetching = useRef<
+    { readonly abort: AbortController; models: readonly SpeechModelId[] } | undefined
+  >(undefined);
+  const fetchAwaitingConfirm = useRef<
+    { readonly run: () => void; readonly holdsStart: boolean } | undefined
+  >(undefined);
+  const lastFetch = useRef<SpeechFetch | undefined>(undefined);
+  const startGenerationForLatePreflights = useRef(0);
+  const showFetch = useCallback((next: SpeechFetch | undefined) => {
+    lastFetch.current = next;
+    setFetch(next);
+  }, []);
   useEffect(() => {
     if (bridge === undefined) return;
     target.current = rememberedTarget(api);
     let allowed = false;
+    const fetchMissingModels = (wanted: DictationTarget) => {
+      if (fetching.current !== undefined || lifecyclePending()) return;
+      const abort = new AbortController();
+      const mine = { abort, models: [] as readonly SpeechModelId[] };
+      fetching.current = mine;
+      const report = (next: SpeechFetch) => {
+        if (abort.signal.aborted) return;
+        if (next.stage !== "ready") mine.models = next.models;
+        showFetch(next);
+      };
+      const model = SPEECH_MODEL_FOR_STOP[wanted.performance ?? "balanced"];
+      void import("./model-fetch")
+        .then(async ({ fetchForFirstUse, firstUseModels }) =>
+          fetchForFirstUse(
+            api,
+            await firstUseModels(api, model, wanted.mode ?? DEFAULT_SPEECH_MODE),
+            abort.signal,
+            report,
+            () => {
+              const latest = useServerSettings.getState().settings;
+              return latest !== undefined && voiceInputOn(latest);
+            },
+          ),
+        )
+        .catch((error: unknown) => {
+          console.warn("dictation: fetching the speech model", error);
+          report({
+            stage: "model",
+            progress: {
+              kind: "failed",
+              reason: "network",
+              message: "Couldn't start fetching the speech model. Try again.",
+              resumable: false,
+            },
+            models: [],
+          });
+        })
+        .finally(() => {
+          if (fetching.current === mine) fetching.current = undefined;
+          target.current.forget();
+        });
+    };
     const created = createDictation(
       {
-        preflight: (wanted) => target.current.check(wanted.performance ?? "balanced"),
+        preflight: async (wanted) => {
+          const mine = startGenerationForLatePreflights.current;
+          const ready = await target.current.check(wanted.performance ?? "balanced");
+          if (mine !== startGenerationForLatePreflights.current) return ready;
+          const missing = !ready.ok && ready.code === "model-missing";
+          if (missing || (ready.ok && accurateStalled(lastFetch.current))) {
+            if (tones.current.confirmed) fetchMissingModels(wanted);
+            else
+              fetchAwaitingConfirm.current = {
+                run: () => fetchMissingModels(wanted),
+                holdsStart: missing,
+              };
+          }
+          return ready;
+        },
         open: (request) =>
           lifecyclePending()
             ? Promise.resolve(STOPPED)
@@ -209,7 +288,8 @@ export function useDictation(
       },
       {
         onState: (next) => {
-          if (next.phase === "error" && next.code === "model-missing") target.current.forget();
+          const missing = next.phase === "error" && next.code === "model-missing";
+          if (missing) target.current.forget();
           const t = tones.current;
           if (next.phase === "listening") {
             t.live = true;
@@ -222,7 +302,8 @@ export function useDictation(
             t.live = false;
             t.started = false;
           }
-          setState(next);
+          const awaitingConfirm = missing && fetchAwaitingConfirm.current?.holdsStart === true;
+          setState(awaitingConfirm ? { phase: "starting" } : missing ? { phase: "idle" } : next);
         },
         onPartial: setPartial,
         onCommit: (text) => {
@@ -233,18 +314,26 @@ export function useDictation(
     );
     dictation.current = created;
     return () => {
+      startGenerationForLatePreflights.current += 1;
+      fetchAwaitingConfirm.current = undefined;
       created.cancel();
       dictation.current = undefined;
+      fetching.current?.abort.abort();
+      fetching.current = undefined;
+      showFetch(undefined);
     };
-  }, [api, bridge]);
+  }, [api, bridge, showFetch]);
 
   const active =
     state.phase === "starting" || state.phase === "listening" || state.phase === "stopping";
   const begin = (confirmed: boolean) => {
     if (lifecyclePending()) return;
     if (performance === undefined) return;
+    if (fetch?.stage === "ready") showFetch(undefined);
     setVocabularyWanted(true);
+    startGenerationForLatePreflights.current += 1;
     tones.current = { confirmed, live: false, started: false };
+    fetchAwaitingConfirm.current = undefined;
     const wanted: DictationTarget = {
       modelId: SPEECH_MODEL_FOR_STOP[performance],
       performance,
@@ -252,19 +341,41 @@ export function useDictation(
     };
     void dictation.current?.start(wanted);
   };
+  const stop = () => {
+    startGenerationForLatePreflights.current += 1;
+    const holding = fetchAwaitingConfirm.current?.holdsStart === true;
+    fetchAwaitingConfirm.current = undefined;
+    if (!holding) return dictation.current?.stop();
+    setState({ phase: "idle" });
+  };
   return {
     available: bridge !== undefined,
     state,
+    fetch,
+    stopFetch: () => {
+      const under = fetching.current;
+      if (under === undefined) return showFetch(undefined);
+      under.abort.abort();
+      fetching.current = undefined;
+      showFetch(undefined);
+      import("./model-fetch")
+        .then(({ stopFetch }) => stopFetch(api, under.models))
+        .catch((error: unknown) => console.warn("dictation: stopping the fetch", error));
+    },
     partial,
     active,
     toggle: () => {
-      if (active) return dictation.current?.stop();
+      if (active) return stop();
       begin(true);
     },
     startProvisionally: () => {
       if (!active) begin(false);
     },
     confirm: () => {
+      const fetchNow = fetchAwaitingConfirm.current;
+      fetchAwaitingConfirm.current = undefined;
+      fetchNow?.run();
+      if (fetchNow?.holdsStart === true) setState({ phase: "idle" });
       tones.current.confirmed = true;
       startTone(tones.current, volume.current);
     },
@@ -291,7 +402,11 @@ export function useDictation(
           .catch((error: unknown) => console.warn("dictation", error));
     },
     level: () => dictation.current?.level() ?? 0,
-    stop: () => dictation.current?.stop(),
-    cancel: () => dictation.current?.cancel(),
+    stop,
+    cancel: () => {
+      startGenerationForLatePreflights.current += 1;
+      fetchAwaitingConfirm.current = undefined;
+      dictation.current?.cancel();
+    },
   };
 }

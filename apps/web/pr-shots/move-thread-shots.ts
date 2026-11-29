@@ -49,7 +49,7 @@ const seedTwoServers = async (page: Page) => {
   await page.addInitScript(() => {
     const key = "gram.mock.settings";
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, object>;
-    saved["experimental"] = { ...saved["experimental"], embedding: true };
+    saved["hosting"] = { ...saved["hosting"], enabled: true };
     sessionStorage.setItem(key, JSON.stringify(saved));
   });
   await page.addInitScript((servers) => {

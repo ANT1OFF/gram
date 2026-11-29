@@ -331,7 +331,7 @@ describe("an orchestrator's notification that repeats an ask", () => {
   } as unknown as Thread;
   const worker = { id: "worker" as ThreadId, workspaceId: "ws-1" } as unknown as Thread;
   const store = (cards: number) => ({
-    getSettings: Effect.succeed({ experimental: { embedding: true } } as never),
+    getSettings: Effect.succeed({ hosting: { enabled: true } } as never),
     getThread: (id: ThreadId) => Effect.succeed(id === orchestrator.id ? orchestrator : worker),
     listThreads: Effect.succeed([orchestrator, worker]),
     listRequests: (id: ThreadId) =>

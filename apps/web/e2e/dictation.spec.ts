@@ -33,10 +33,10 @@ const withDictateKeys = (page: Page, keys = "mod+shift+space") =>
 const withVoice = async (page: Page, on = true, voice: Record<string, unknown> = {}) => {
   await withDictateKeys(page);
   await page.addInitScript(
-    ([key, voiceInput, settings]) =>
+    ([key, enabled, settings]) =>
       sessionStorage.setItem(
         key as string,
-        JSON.stringify({ experimental: { voiceInput }, voice: settings }),
+        JSON.stringify({ voice: { enabled, ...(settings as object) } }),
       ),
     ["gram.mock.settings", on, voice] as const,
   );
@@ -209,8 +209,7 @@ test("Keep microphone ready holds it from focus, hands a press what it heard, an
       sessionStorage.setItem(
         key as string,
         JSON.stringify({
-          experimental: { voiceInput: true },
-          voice: { keepMicrophoneReady: true },
+          voice: { enabled: true, keepMicrophoneReady: true },
         }),
       ),
     ["gram.mock.settings"] as const,
@@ -425,12 +424,29 @@ test("the /new and /new-task drafts dictate the same way, with no thread yet", a
   await expect(page).toHaveURL(/\/new-task$/);
 });
 
-test("says why it can't start: no model yet, or no microphone permission", async ({ page }) => {
+test("fetches the speech model on first use, in the composer, before it asks for the microphone", async ({
+  page,
+}) => {
   await withVoice(page);
   await openThread(page, false);
+  await page.evaluate(() => {
+    if (window.gramMock) window.gramMock.speechBridge.access = "denied";
+  });
   await page.getByRole("button", { name: "Start dictation" }).click();
+  // A model not here yet isn't a failure: it is fetched, its size shown as it comes.
+  const fetch = page.getByTestId("dictation-fetch");
+  await expect(fetch).toContainText("Fetching the speech model for dictation");
+  await expect(fetch).toContainText("662 MB");
+  await expect(page.getByTestId("dictation-button")).toHaveAttribute("data-state", "fetching");
   const error = page.getByRole("alert").filter({ hasText: "Dictation:" });
-  await expect(error).toContainText("The speech model isn't downloaded yet");
+  await expect(error).toHaveCount(0);
+  // Then the Accurate models, with dictation working Live meanwhile, and the fetch is done.
+  await expect(fetch).toHaveAttribute("data-stage", "accurate");
+  await expect(fetch).toHaveAttribute("data-stage", "ready");
+
+  // Only now is the microphone asked for, and its refusal says where to turn it on.
+  await page.getByRole("button", { name: "Start dictation" }).click();
+  await expect(error).toContainText("Microphone access is off");
   await expect(page.getByTestId("dictation-button")).toHaveAttribute("data-state", "error");
   // That it outlasts the old 2.5 s hint is composer-dictation.test.tsx's, on a fake clock.
   const composer = page.getByRole("combobox", { name: "Message" });
@@ -438,13 +454,28 @@ test("says why it can't start: no model yet, or no microphone permission", async
   await composer.press("Escape");
   await expect(error).toHaveCount(0);
   await expect(composer).toHaveValue("Keep this draft");
+});
 
+test("a first use's fetch stops on Stop, and the mic takes it up where it stopped", async ({
+  page,
+}) => {
+  await withVoice(page, true, { mode: "live" });
+  await openThread(page, false);
   await page.evaluate(() => {
-    window.gramMock?.speech.preinstall();
-    if (window.gramMock) window.gramMock.speechBridge.access = "denied";
+    if (window.gramMock) window.gramMock.speech.stepMs = 2_000;
   });
   await page.getByRole("button", { name: "Start dictation" }).click();
-  await expect(error).toContainText("Microphone access is off");
+  const fetch = page.getByTestId("dictation-fetch");
+  await expect(fetch).toContainText("Fetching the speech model for dictation");
+  await fetch.getByRole("button", { name: "Stop" }).click();
+  await expect(fetch).toHaveCount(0);
+  await expect(page.getByTestId("dictation-button")).toHaveAttribute("data-state", "idle");
+  await page.evaluate(() => {
+    if (window.gramMock) window.gramMock.speech.stepMs = 50;
+  });
+  await page.getByRole("button", { name: "Start dictation" }).click();
+  // Live wants no Accurate models, so the streaming model is the whole fetch.
+  await expect(fetch).toHaveAttribute("data-stage", "ready");
 });
 
 test("with voice input off there is no mic and no shortcut", async ({ page }) => {
@@ -701,10 +732,7 @@ test("Settings: turning voice input off says what it frees, deletes the model an
 
 test("Settings: microphone access that's off says where to turn it on", async ({ page }) => {
   await page.addInitScript(() => {
-    sessionStorage.setItem(
-      "gram.mock.settings",
-      JSON.stringify({ experimental: { voiceInput: true } }),
-    );
+    sessionStorage.setItem("gram.mock.settings", JSON.stringify({ voice: { enabled: true } }));
   });
   await page.goto("/settings/voice-input");
   const section = page.getByTestId("voice-input-settings");

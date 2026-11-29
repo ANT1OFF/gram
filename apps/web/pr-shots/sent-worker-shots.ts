@@ -15,10 +15,7 @@ const ORIGIN = "https://gram.example.com";
 const seedSignedIn = async (page: Page) => {
   await seedDesktopShell(page, {});
   await page.addInitScript((origin) => {
-    sessionStorage.setItem(
-      "gram.mock.settings",
-      JSON.stringify({ experimental: { embedding: true } }),
-    );
+    sessionStorage.setItem("gram.mock.settings", JSON.stringify({ hosting: { enabled: true } }));
     Object.assign((window as unknown as { gram: object }).gram, {
       hostedDevice: {
         state: async () => ({

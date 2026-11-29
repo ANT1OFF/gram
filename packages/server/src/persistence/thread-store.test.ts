@@ -603,9 +603,7 @@ describe("supplied settings", () => {
         expect(off.logLevel).toBe("info");
         expect(yield* store.getSuppliedSettings).toEqual({ logLevel: "debug" });
 
-        yield* store.updateSettings((s) =>
-          applySettingsPatch(s, { experimental: { embedding: true } }),
-        );
+        yield* store.updateSettings((s) => applySettingsPatch(s, { hosting: { enabled: true } }));
         expect((yield* store.getSettings).logLevel).toBe("debug");
         // A write from inside doesn't move it, whatever path it came by.
         const written = yield* store.updateSettings((s) => ({ ...s, logLevel: "warn" }));

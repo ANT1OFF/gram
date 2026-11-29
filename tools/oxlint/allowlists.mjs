@@ -469,7 +469,6 @@ export const MAX_LINES = {
     "apps/web/src/thread/request-cards.tsx": 1663,
     "apps/web/src/thread/thread-view.tsx": 947,
     "apps/web/src/thread/transcript.tsx": 1094,
-    "apps/web/src/welcome/welcome.tsx": 733,
     "packages/agents/src/claude/mapper.test.ts": 2134,
     "packages/agents/src/claude/mapper.ts": 1089,
     "packages/agents/src/claude/session.test.ts": 3359,

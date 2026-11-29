@@ -165,6 +165,14 @@ const fail = async (step: string, error: unknown) => {
     `JOURNEY FAIL at ${step}: ${error instanceof Error ? error.message : String(error)}`,
   );
   await page?.screenshot({ path: join(work, "window.png") }).catch(() => undefined);
+  // What the window shows, all of it made up by this run, so the CI log says where it stood.
+  const windowText = await page
+    ?.locator("main")
+    .first()
+    .innerText({ timeout: 2_000 })
+    .catch(() => undefined);
+  if (windowText !== undefined)
+    console.error(`the window shows, at its end:\n${windowText.slice(-2_000)}`);
   writeFileSync(join(work, "app.log"), log);
   console.error(`the app's log: ${join(work, "app.log")}`);
   child.kill("SIGTERM");
@@ -203,7 +211,10 @@ try {
 
   at("hosted features are turned on from Hosted servers");
   await page.goto(`${base}/settings/hosted-servers`);
-  await page.getByRole("button", { name: "Turn on hosted features" }).click();
+  await page
+    .getByTestId("hosted-features")
+    .getByRole("switch", { name: /Hosted features/ })
+    .click();
 
   at("the sign-in lists the workspace and says it runs sent work");
   await page.getByLabel("Server address").fill(origin);
@@ -265,7 +276,10 @@ try {
   await page.getByText("Claude · example-model").first().waitFor();
 
   at("the approval sends it");
+  // The card's own button: the composer's Send matches the same words.
   await page
+    .getByTestId("approval-card")
+    .filter({ hasText: "Send worker to Example?" })
     .getByRole("button", { name: /^(Allow|Approve|Send)/ })
     .first()
     .click();

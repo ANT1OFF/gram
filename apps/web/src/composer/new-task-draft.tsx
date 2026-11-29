@@ -42,7 +42,7 @@ import {
   DictationMirror,
   DictationStrip,
   dictationStatus,
-  DictationError,
+  DictationNotes,
   useCaretAtEnd,
   useComposerDictation,
   useMirrorFit,
@@ -615,7 +615,7 @@ export function NewTaskDraft({
                   (!caretAtEnd || (partialInline && partialOverflows)) && (
                     <DictationStrip partial={dictation.partial} />
                   )}
-                <DictationError state={dictation.state} />
+                <DictationNotes dictation={dictation} />
                 {(dictation.available || shownOrchestrator !== undefined) && (
                   <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
                     {shownOrchestrator !== undefined && (
@@ -649,6 +649,7 @@ export function NewTaskDraft({
                     {dictation.available && (
                       <DictationButton
                         state={dictation.state}
+                        fetch={dictation.fetch}
                         hint={dictateHint}
                         level={dictation.level}
                         onToggle={dictation.toggle}

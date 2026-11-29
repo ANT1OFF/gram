@@ -73,7 +73,7 @@ const addedRoutes = (routes: readonly ShellRoute[]): AnyRoute[] => {
 };
 
 const withHostedMock = async (api: Api): Promise<void> => {
-  await api.updateSettings({ experimental: { embedding: true } });
+  await api.updateSettings({ hosting: { enabled: true } });
 };
 
 let mounted = false;

@@ -1,6 +1,12 @@
 // Orchestration service: opening workspaces and orchestrators, names and session policy.
 import { describe, expect, it } from "@effect/vitest";
-import { type AgentKind, DEFAULT_CHARTER, type ProfileId, type WorkerModel } from "@gram/contracts";
+import {
+  type AgentKind,
+  DEFAULT_CHARTER,
+  NEW_WORKSPACE_CHOICES,
+  type ProfileId,
+  type WorkerModel,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as nodePath from "node:path";
@@ -137,8 +143,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             ...DEFAULT_CHARTER,
             workerMode: "auto",
             workerModels: [...roster, sol],
-            // A new workspace lets the orchestrator go beyond the roster.
-            otherWorkerModels: true,
+            // A new workspace starts with the built workspace features on.
+            ...NEW_WORKSPACE_CHOICES,
           });
           const refused = yield* orchestration
             .setCharter(state.workspace.id, {

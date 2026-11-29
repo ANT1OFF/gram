@@ -12,10 +12,10 @@ import {
 } from "@/desktop/use-hosted-device";
 import { useServerSettings } from "@/settings-sync/store";
 
-import { SettingRow } from "./fields";
+import { SettingRow, Toggle } from "./fields";
 import { HostedAsksSection } from "./hosted-asks-section";
 import { HostedDeviceActivityList } from "./hosted-device-activity";
-import { GROUP_TITLE, SETTINGS_CARD } from "./settings-group";
+import { GROUP_TITLE, SETTINGS_CARD, SettingsGroup } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
 
 type Bridge = HostedDeviceBridge;
@@ -41,17 +41,58 @@ const POLICY: Record<Workspace["policy"], string> = {
 };
 
 /**
- * Settings → Machines → Hosted servers: signing in to a Gram server that runs work for an
- * organisation, what each sign-in allows, and lending this computer to its workspaces. Signing in
- * is the desktop app's, which keeps the sign-in; it needs hosted features on, and says so with a
- * way to turn them on rather than leaving it to Diagnostics. Lend, Resume and Lift the pause only
- * open a decision the app draws; Stop and Sign out act at once, since they only take authority away.
+ * The hosted features switch (`hosting.enabled`), at the head of Settings → Machines → Hosted
+ * servers. A security boundary, so it stays off until turned on here; only the app on this
+ * machine may change it (`settings.set` refuses anyone else, and says so under the switch).
+ */
+export function HostedFeaturesGroup() {
+  const settings = useServerSettings((s) => s.settings);
+  const save = useSaveSettings();
+  const [error, setError] = useState<string>();
+  return (
+    <SettingsGroup
+      label="Hosted features"
+      description="For hosted servers you sign in to, and a Gram run as a service behind another."
+      keywords={["hosting", "embedding", "self-hosted", "headless", "control plane"]}
+      testId="hosted-features"
+    >
+      <Toggle
+        label="Hosted features"
+        description="Sign in to hosted servers, send them work, lend this computer, or run behind another Gram."
+        keywords={["embedding", "hosted", "self-hosted", "headless", "control plane", "server"]}
+        checked={settings !== undefined && embeddingOn(settings)}
+        disabled={!settings}
+        disabledReason="Loading settings…"
+        error={error}
+        onChange={(enabled) => {
+          setError(undefined);
+          save({ hosting: { enabled } }).catch((e: unknown) => setError(errorMessage(e)));
+        }}
+      />
+    </SettingsGroup>
+  );
+}
+
+/**
+ * Settings → Machines → Hosted servers: the hosted features switch, then signing in to a Gram
+ * server that runs work for an organisation, what each sign-in allows, and lending this computer
+ * to its workspaces. Signing in is the desktop app's, which keeps the sign-in; it needs hosted
+ * features on. Lend, Resume and Lift the pause only open a decision the app draws; Stop and Sign
+ * out act at once, since they only take authority away.
  */
 export function HostedServersPage() {
+  return (
+    <div className="flex flex-col gap-6">
+      <HostedFeaturesGroup />
+      <HostedServers />
+    </div>
+  );
+}
+
+function HostedServers() {
   const bridge = bridgeOf();
   const settings = useServerSettings((s) => s.settings);
   const hosted = settings !== undefined && embeddingOn(settings);
-  const save = useSaveSettings();
   const { state, read } = useHostedDevice(hosted ? bridge : undefined);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,29 +110,9 @@ export function HostedServersPage() {
       <section className={SETTINGS_CARD} data-testid="hosted-servers-off">
         <p>Hosted features are off.</p>
         <p className="text-meta text-muted-foreground">
-          Turn them on to sign in to a server, send it work from New task or your orchestrator, and
-          lend it {machine()} where its admins allow.
+          Turn them on above to sign in to a server, send it work from New task or your
+          orchestrator, and lend it {machine()} where its admins allow.
         </p>
-        <div>
-          <Button
-            size="sm"
-            disabled={settings === undefined || busy}
-            onClick={() => {
-              setBusy(true);
-              setWhy(undefined);
-              save({ experimental: { embedding: true } })
-                .catch((e: unknown) => setWhy(errorMessage(e)))
-                .finally(() => setBusy(false));
-            }}
-          >
-            Turn on hosted features
-          </Button>
-        </div>
-        {why !== undefined && (
-          <p role="alert" className="text-meta text-destructive">
-            {why}
-          </p>
-        )}
       </section>
     );
 

@@ -135,7 +135,7 @@ export interface ServerConfigShape {
    */
   readonly orchestrationDebounce?: Duration.Duration;
   /**
-   * `GRAM_EMBEDDING`: `1` turns the hosted features setting (`experimental.embedding`) on when the
+   * `GRAM_EMBEDDING`: `1` turns the hosted features setting (`hosting.enabled`) on when the
    * server starts and `0` turns it off, for a server with no window to change it in. Absent leaves
    * the stored setting as it is.
    */

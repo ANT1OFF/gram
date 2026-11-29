@@ -26,7 +26,7 @@ const setup = (embedding = true, via?: string) => {
       machines: { get: () => ({ confirmedAt: 1, name: "The worker", via }) } as never,
       stops,
     },
-    { getSettings: Effect.succeed({ experimental: { embedding } } as never) },
+    { getSettings: Effect.succeed({ hosting: { enabled: embedding } } as never) },
     60_000,
   );
   return { stops, forSession, away: () => (online = false), back: () => (online = true) };

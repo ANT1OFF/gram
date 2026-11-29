@@ -89,6 +89,7 @@ import * as Schema from "effect/Schema";
 import { createHash, randomUUID } from "node:crypto";
 import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
+import { graduatedAppRow, graduatedSuppliedJson, suppliedOverlay } from "./graduated-settings.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
 import { pruneHistory } from "./history-prune.ts";
 import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
@@ -1869,7 +1870,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
       const storedSettings = sql<{
         value: string;
-      }>`SELECT value FROM settings WHERE key = 'app'`.pipe(Effect.map((rows) => rows[0]?.value));
+      }>`SELECT value FROM settings WHERE key = 'app'`.pipe(
+        Effect.map((r) => graduatedAppRow(r[0]?.value)),
+      );
       const SUPPLIED_KEY = "supplied";
       let supplied: { readonly patch: SettingsPatch | undefined } | undefined;
       const readSupplied = Effect.gen(function* () {
@@ -1882,7 +1885,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           patch =
             rows[0] === undefined
               ? undefined
-              : Schema.decodeUnknownSync(SettingsPatch)(JSON.parse(rows[0].value));
+              : Schema.decodeUnknownSync(SettingsPatch)(graduatedSuppliedJson(rows[0].value));
         } catch {
           yield* Effect.logWarning("supplied settings unreadable; ignored");
           patch = undefined;
@@ -1894,7 +1897,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.map(readSupplied, (patch) =>
           patch === undefined || !embeddingOn(settings)
             ? settings
-            : applySettingsPatch(settings, patch),
+            : applySettingsPatch(settings, suppliedOverlay(patch)),
         );
       const readSettings = Effect.gen(function* () {
         return yield* withSupplied(yield* readStoredSettings);

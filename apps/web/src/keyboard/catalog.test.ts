@@ -39,11 +39,11 @@ describe("SHORTCUT_CATALOG", () => {
     }
   });
 
-  it("lists dictation's key while voice input is on, as stored before it graduated", () => {
-    expect(listedIds(DEFAULT_SETTINGS)).not.toContain("composer.dictate");
+  it("lists dictation's key while voice input is on, which it is unless turned off", () => {
+    expect(listedIds(DEFAULT_SETTINGS)).toContain("composer.dictate");
     expect(listedIds(undefined)).not.toContain("composer.dictate");
-    const on = applySettingsPatch(DEFAULT_SETTINGS, { experimental: { voiceInput: true } });
-    expect(listedIds(on)).toContain("composer.dictate");
+    const off = applySettingsPatch(DEFAULT_SETTINGS, { voice: { enabled: false } });
+    expect(listedIds(off)).not.toContain("composer.dictate");
     expect(SHORTCUT_CATALOG.find((d) => d.id === "composer.dictate")).not.toHaveProperty(
       "experimental",
     );

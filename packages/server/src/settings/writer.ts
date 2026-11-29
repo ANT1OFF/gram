@@ -48,7 +48,7 @@ export const makeSettingsWriter = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       if (groups.has("agents")) turnActivity?.setEnabled(keepAwakeOn(settings));
-      if (groups.has("experimental")) tellShellEmbedding(embeddingOn(settings));
+      if (groups.has("hosting")) tellShellEmbedding(embeddingOn(settings));
       yield* log.setLevel(settings.logLevel);
       if (groups.has("updates")) yield* mirrorUpdates(settings.updates);
       if (groups.has("agents") && dreams !== undefined) yield* dreams.automaticConfigurationChanged;

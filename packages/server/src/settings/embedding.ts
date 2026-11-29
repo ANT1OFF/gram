@@ -27,8 +27,8 @@ export const seedEmbedding: Effect.Effect<void, never, ServerConfig | ThreadStor
     const store = yield* ThreadStore;
     if (embeddingOn(yield* store.getSettings) === embedding) return;
     yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: embedding } }),
+      [["hosting", "enabled"]],
     );
   },
 );

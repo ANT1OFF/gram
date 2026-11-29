@@ -39,7 +39,7 @@ const setup = (options: { embedding?: boolean; local?: boolean; confirmed?: bool
       store: {
         getThread: () => Effect.succeed(thread as never),
         getSettings: Effect.succeed({
-          experimental: { embedding: options.embedding ?? true },
+          hosting: { enabled: options.embedding ?? true },
         } as never),
       },
     }),

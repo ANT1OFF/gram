@@ -34,7 +34,7 @@ test("an embedded session renews after a rejected reconnect, preserving its page
       if (frame._tag !== "Request") return;
       switch (frame.tag) {
         case "settings.get":
-          success({ ...DEFAULT_SETTINGS, experimental: { embedding: true } });
+          success({ ...DEFAULT_SETTINGS, hosting: { enabled: true } });
           break;
         case "events.subscribe":
           subscriptions++;
