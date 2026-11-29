@@ -34,6 +34,14 @@ export interface ConversationsShape {
    * open thread does. Answers the owner.
    */
   readonly arrive: (threadId: ThreadId, conversation: ConversationRef) => Effect.Effect<ThreadId>;
+  /**
+   * Like `arrive`, but the host says `threadId` answers the conversation now: one another thread
+   * owns moves to it, and that thread's `reply` there is refused from then on. Only the embedding
+   * host's own message asks for this (`claimConversation`); the host routes its conversations and
+   * knows which thread answers each. When `threadId` already owns as many as it may, nothing moves.
+   * Answers the owner.
+   */
+  readonly claim: (threadId: ThreadId, conversation: ConversationRef) => Effect.Effect<ThreadId>;
   /** The open thread that owns conversation `id`, if one does. */
   readonly ownerOf: (id: string) => Effect.Effect<Thread | undefined>;
   /**
@@ -127,6 +135,32 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
           }),
         );
 
+      const claim: ConversationsShape["claim"] = (threadId, conversation) =>
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            const owner = yield* ownerOf(conversation.id);
+            const thread = yield* store.getThread(threadId).pipe(Effect.option);
+            if (Option.isNone(thread)) return owner?.id ?? threadId;
+            const ref = owner?.conversations?.find((each) => each.id === conversation.id);
+            const taken = { ...ref, ...conversation };
+            if (owner?.id === threadId) {
+              yield* update(threadId, (list) =>
+                list.map((each) => (each.id === conversation.id ? taken : each)),
+              ).pipe(Effect.ignore);
+              return threadId;
+            }
+            if ((thread.value.conversations ?? []).length >= CONVERSATIONS_PER_THREAD_MAX)
+              return owner?.id ?? threadId;
+            if (owner !== undefined)
+              yield* update(owner.id, (list) =>
+                list.filter((each) => each.id !== conversation.id),
+              ).pipe(Effect.ignore);
+            yield* update(threadId, (list) => [...list, taken]).pipe(Effect.ignore);
+            yield* told(conversation.id, threadId);
+            return threadId;
+          }),
+        );
+
       const hand: ConversationsShape["hand"] = (from, to, ids) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
@@ -162,44 +196,46 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
         );
 
       const reply: ConversationsShape["reply"] = (threadId, id, text, key, files = []) =>
-        Effect.gen(function* () {
-          if (!(yield* on)) return yield* refuse(NO_HOST);
-          if (text.trim() === "" || text.length > CONVERSATION_REPLY_MAX)
-            return yield* refuse(`A reply is 1 to ${CONVERSATION_REPLY_MAX} characters.`);
-          const thread = yield* store
-            .getThread(threadId)
-            .pipe(Effect.mapError(() => refuse("That thread is gone.")));
-          if (!owns(thread, id))
-            return yield* refuse(
-              `This thread doesn't own the conversation ${id}, so it can't reply there. Reply only in a conversation a message came to you from, or one you were handed.`,
-            );
-          const replyId = createHash("sha256")
-            .update(`${threadId}\0${id}\0${key}`)
-            .digest("hex")
-            .slice(0, 32);
-          const kept = yield* keepReplyFiles(config.dataDir, replyId, text, files);
-          yield* sink.record({
-            type: "conversation.reply",
-            threadId,
-            ...(thread.workspaceId === undefined ? {} : { workspaceId: thread.workspaceId }),
-            data: {
-              id: replyId,
-              conversation: id,
-              text,
-              ...(files.length === 0
-                ? {}
-                : {
-                    files: files.map(({ name, mediaType, size, sha256 }) => ({
-                      name,
-                      mediaType,
-                      size,
-                      sha256,
-                    })),
-                  }),
-            },
-          });
-          return { id: replyId, kept };
-        });
+        lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (!(yield* on)) return yield* refuse(NO_HOST);
+            if (text.trim() === "" || text.length > CONVERSATION_REPLY_MAX)
+              return yield* refuse(`A reply is 1 to ${CONVERSATION_REPLY_MAX} characters.`);
+            const thread = yield* store
+              .getThread(threadId)
+              .pipe(Effect.mapError(() => refuse("That thread is gone.")));
+            if (!owns(thread, id))
+              return yield* refuse(
+                `This thread doesn't own the conversation ${id}, so it can't reply there. Reply only in a conversation a message came to you from, or one you were handed.`,
+              );
+            const replyId = createHash("sha256")
+              .update(`${threadId}\0${id}\0${key}`)
+              .digest("hex")
+              .slice(0, 32);
+            const kept = yield* keepReplyFiles(config.dataDir, replyId, text, files);
+            yield* sink.record({
+              type: "conversation.reply",
+              threadId,
+              ...(thread.workspaceId === undefined ? {} : { workspaceId: thread.workspaceId }),
+              data: {
+                id: replyId,
+                conversation: id,
+                text,
+                ...(files.length === 0
+                  ? {}
+                  : {
+                      files: files.map(({ name, mediaType, size, sha256 }) => ({
+                        name,
+                        mediaType,
+                        size,
+                        sha256,
+                      })),
+                    }),
+              },
+            });
+            return { id: replyId, kept };
+          }),
+        );
 
       yield* hub.internalEvents(isThreadRemoved, "conversations").pipe(
         Stream.runForEach(({ threadId }) =>
@@ -231,7 +267,7 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
         Effect.forkScoped,
       );
 
-      return { on, arrive, ownerOf, hand, reply };
+      return { on, arrive, claim, ownerOf, hand, reply };
     }),
   );
 }
