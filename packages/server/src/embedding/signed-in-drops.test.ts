@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, type MachineProviderWord } from "@gram/contracts";
+import { HostId, type MachineComputeIncident, type MachineProviderWord } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 
 import { parseMachineStatus, providerIncidentOf, providerWordOf } from "./signed-in-calls.ts";
@@ -58,7 +58,7 @@ describe("what a server's status answer says of a machine, for its mark", () => 
 });
 
 describe("a relayed machine that drops", () => {
-  it.live("has its server asked what became of it, once, and the answer kept for its mark", () =>
+  it.live("asks once after a drop, recording the status and forwarding a matching incident", () =>
     Effect.gen(function* () {
       const machine = {
         id: "m-1",
@@ -69,7 +69,10 @@ describe("a relayed machine that drops", () => {
       };
       const watchers = new Set<() => void>();
       const said: Array<[HostId, MachineProviderWord | undefined]> = [];
+      const reported: Array<[HostId, MachineComputeIncident]> = [];
       const asked: Array<string> = [];
+      const run = { sandboxId: "sbx_abcd", generation: 1 };
+      const incident = { kind: "oom-killed", generation: 1, at: AT } as const;
       const hosts = {
         list: () => [machine],
         watch: (listener: () => void) => {
@@ -77,12 +80,19 @@ describe("a relayed machine that drops", () => {
           return () => watchers.delete(listener);
         },
         providerSaid: (id: HostId, word: MachineProviderWord | undefined) => said.push([id, word]),
+        computeIncidentSaid: (id: HostId, cause: MachineComputeIncident) =>
+          reported.push([id, cause]),
       } as never;
       const port = {
+        knownRun: () => run,
         call: (_origin: string, call: string, body: { name: string }) =>
           Effect.sync(() => {
             asked.push(`${call} ${body.name}`);
-            return { ok: true, status: 200, body: { phase: "stopped", cause: "reclaimed" } };
+            return {
+              ok: true,
+              status: 200,
+              body: { ...run, phase: "stopped", cause: "reclaimed", computeIncident: incident },
+            };
           }),
       } as unknown as WorkerMachinePortShape;
       yield* askOnDrop(port, hosts, 0);
@@ -98,6 +108,7 @@ describe("a relayed machine that drops", () => {
       expect(said).toEqual([
         [HostId.make("m-1"), { phase: "stopped", cause: "reclaimed", at: expect.any(Number) }],
       ]);
+      expect(reported).toEqual([[HostId.make("m-1"), incident]]);
     }).pipe(Effect.scoped),
   );
 });

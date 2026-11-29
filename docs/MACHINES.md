@@ -565,10 +565,12 @@ A provider can report a container memory kill or a node eviction through its sig
 status or by posting `{ id, computeIncident: { kind, generation, at, resource? } }` to
 `/machines/compute-incident` on the control plane. `kind` is `oom-killed` or `evicted`.
 `at` is the provider's observation time as epoch milliseconds or an ISO 8601 timestamp.
-`resource` may be `memory`, `ephemeral-storage` or `pid` for an eviction. Gram matches the
-report to the lost connection. When the cause is available at recovery, the continuation says
-what the provider observed. The reconnect deadline, disk checks and continuation budget still
-apply.
+`resource` may be `memory`, `ephemeral-storage` or `pid` for an eviction. With signed-in
+status, Gram checks the provider's run and generation against the run it knew before the loss.
+For the direct route, the provider checks its own generation before sending. Gram ties that
+report to the exact departed connection by machine ID and time. The continuation says what
+the provider observed when the cause is available at recovery. The reconnect deadline, disk
+checks and continuation budget still apply.
 
 ## Stop a machine and keep its disk
 

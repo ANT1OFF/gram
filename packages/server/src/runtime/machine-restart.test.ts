@@ -8,6 +8,7 @@ import {
   HOST_PROTOCOL_VERSION,
   HostId,
   HostUnavailable,
+  type MachineComputeIncident,
   MessageId,
   type ThreadId,
   type ThreadStatus,
@@ -40,6 +41,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { agentHostOnMachine } from "./host-agent-sessions.ts";
+import { computeLossReason, computeRecoveryNote } from "./machine-lost.ts";
 import {
   afterMachineRestart,
   MACHINE_RESTART_CONTINUATIONS,
@@ -56,6 +58,7 @@ const MACHINE = HostId.make("m-cachyos");
 const NAME = "cachyos";
 const REPOS = "/nonexistent/gram-host-repos";
 const REPLY = (id: string) => MessageId.make(id);
+const OOM = { kind: "oom-killed", at: 1, generation: 1 } as const;
 
 /**
  * A joined machine's `gram-host`, which dials this Gram as `dialOnce` does: its service is built
@@ -64,7 +67,7 @@ const REPLY = (id: string) => MessageId.make(id);
  * the sessions it kept), and `start` runs a new one, with none of the old one's sessions.
  * `current` is the machine's connection now, failing while it is offline.
  */
-const fakeMachine = () => {
+const fakeMachine = (computeIncident?: MachineComputeIncident) => {
   let live:
     | {
         readonly connection: HostConnection;
@@ -190,6 +193,7 @@ const fakeMachine = () => {
   });
   return {
     current,
+    computeIncident,
     start,
     stop,
     stopInOrder,
@@ -221,6 +225,9 @@ const onMachine = (
       const sessions = followingSessions(machine.current, {
         reattachMs,
         callMs: 2_000,
+        ...(machine.computeIncident === undefined
+          ? {}
+          : { computeIncident: () => machine.computeIncident }),
         ...(moving === undefined ? {} : { moving }),
         ...(wanting === undefined ? {} : { wanting }),
       });
@@ -340,9 +347,9 @@ const bashOf = (messages: ReadonlyArray<{ readonly parts: ReadonlyArray<unknown>
 
 describe("a joined machine whose host restarts mid-turn", () => {
   it.live(
-    "resumes the same Claude session there and continues the turn",
+    "resumes the same Claude session and tells it the confirmed compute loss",
     () => {
-      const machine = fakeMachine();
+      const machine = fakeMachine(OOM);
       return Effect.gen(function* () {
         const { thread, first } = yield* midTurn(machine);
         const store = yield* ThreadStore;
@@ -363,7 +370,9 @@ describe("a joined machine whose host restarts mid-turn", () => {
           "the continuation",
           Effect.sync(() => second.sent.length === 1),
         );
-        expect(second.sent[0]).toMatchObject({ text: machineRestartText(NAME) });
+        expect(second.sent[0]).toMatchObject({
+          text: machineRestartText(NAME) + computeRecoveryNote(OOM),
+        });
         expect(yield* sessionRestarts(thread.id)).toEqual([
           expect.objectContaining({ machineRestart: { machine: NAME, continued: "turn" } }),
         ]);
@@ -506,15 +515,16 @@ describe("a joined machine whose host restarts mid-turn", () => {
   );
 
   it.live(
-    "fails naming the machine when it doesn't come back in time, and opens nothing here",
+    "keeps the confirmed compute cause when the machine doesn't come back in time",
     () => {
-      const machine = fakeMachine();
+      const machine = fakeMachine(OOM);
       return Effect.gen(function* () {
         const { thread, first } = yield* midTurn(machine);
         yield* machine.stop;
         yield* statusIs(thread.id, "error");
         const kept = yield* (yield* ThreadStore).getThread(thread.id);
         expect(kept.lastError?.text ?? "").toContain(`${NAME} stopped or restarted`);
+        expect(kept.lastError?.text).toContain(computeLossReason(OOM).trim());
         const fake = yield* FakeAgentControl;
         expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([first]);
       }).pipe(

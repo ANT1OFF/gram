@@ -823,6 +823,24 @@ describe("provisioned hosts' connections", () => {
       }).pipe(Effect.scoped, Effect.timeout("15 seconds")),
   );
 
+  it.live.each([false, true])("correlates a loss when its prepared-stop flag is %s", (prepared) =>
+    Effect.gen(function* () {
+      const { hosts, hostId, dial } = yield* servedProvisioned(() => true);
+      const id = HostId.make(hostId);
+      const host = yield* Effect.forkScoped(dialOnce(dial, service(hostId)));
+      const connection = yield* online(hosts, hostId);
+      if (prepared) hosts.stops.stopped(id, []);
+      yield* Fiber.interrupt(host);
+      yield* waitUntil(
+        "the provisioned host's loss",
+        () => hosts.list()[0]?.offline?.kind === "lost",
+      );
+      const incident = { kind: "oom-killed", generation: 1, at: Date.now() } as const;
+      hosts.computeIncidentSaid?.(id, incident);
+      expect(hosts.computeIncidentOf?.(id, connection)).toEqual(prepared ? undefined : incident);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("are not taken when no address is kept for them", () =>
     Effect.gen(function* () {
       const hosts = yield* RemoteHosts.make(memoryMachineStore());

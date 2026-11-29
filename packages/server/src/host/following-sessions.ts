@@ -169,7 +169,10 @@ export const followingSessions = (
       return disk?.opened !== undefined && disk.seen !== undefined && disk.opened !== disk.seen;
     },
     moved: (handle) => moves.get(handle),
-    computeIncident: (handle) => computeIncident(disks.get(handle)?.departed),
+    computeIncidentReader: (handle) => {
+      const record = disks.get(handle);
+      return record === undefined ? undefined : () => computeIncident(record.departed);
+    },
     lateReconnect: (handle) => {
       const original = disks.get(handle);
       if (original?.opened === undefined) return undefined;

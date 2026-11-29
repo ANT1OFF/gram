@@ -314,6 +314,7 @@ const openOnHost = (
     let inTurn = attach !== undefined;
     let wentAway = false;
     const lateReconnect = host.lateReconnect?.(handle);
+    const computeIncident = host.computeIncidentReader?.(handle);
     const atRest: Array<{ readonly local: number; readonly host: number }> = [];
     yield* Effect.suspend(() => {
       const upTo = keep === undefined ? received : confirmed;
@@ -394,9 +395,7 @@ const openOnHost = (
 
     const session: AgentSession = {
       events,
-      ...(host.computeIncident === undefined
-        ? {}
-        : { computeIncident: () => host.computeIncident?.(handle) }),
+      ...(computeIncident === undefined ? {} : { computeIncident }),
       ...(lateReconnect === undefined
         ? {}
         : {
