@@ -6,18 +6,17 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import {
   afterMachineRestart,
   MACHINE_RESTART_CONTINUATIONS,
-  recentContinuations,
   type AfterMachineRestart,
 } from "./machine-restart.ts";
+import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { Runtime } from "./runtime-state.ts";
 
 /** Automatic continuations after a session ends, under one per-thread budget. */
 export const makeSessionContinuations = (
   store: Pick<ThreadStoreShape, "getThread" | "listRequests">,
   isShuttingDown: () => boolean,
+  budget: ContinuationBudgetShape,
 ) => {
-  const sessionContinuations = new Map<ThreadId, ReadonlyArray<number>>();
-
   const waitingOnUser = (rt: Runtime) =>
     Effect.gen(function* () {
       return (
@@ -47,6 +46,7 @@ export const makeSessionContinuations = (
       )
         return undefined;
       const turn = rt.turn;
+      const now = yield* Clock.currentTimeMillis;
       const { next, recent } = afterMachineRestart({
         machine,
         moved,
@@ -56,10 +56,10 @@ export const makeSessionContinuations = (
           turn !== undefined && (rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id),
         queued: rt.queue.length > 0 || rt.deliveries.size > 0,
         waitingOnUser: yield* waitingOnUser(rt),
-        recent: sessionContinuations.get(rt.threadId) ?? [],
-        now: yield* Clock.currentTimeMillis,
+        recent: budget.recent(rt.threadId, now),
+        now,
       });
-      sessionContinuations.set(rt.threadId, recent);
+      budget.keep(rt.threadId, recent);
       yield* Effect.logInfo("a joined machine restarted under a session").pipe(
         Effect.annotateLogs({ threadId: rt.threadId, outcome: next.kind, moved }),
       );
@@ -84,13 +84,7 @@ export const makeSessionContinuations = (
     });
 
   const spend = (threadId: ThreadId, maximum: number) =>
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const recent = recentContinuations(sessionContinuations.get(threadId) ?? [], now);
-      if (recent.length >= maximum) return false;
-      sessionContinuations.set(threadId, [...recent, now]);
-      return true;
-    });
+    Effect.map(Clock.currentTimeMillis, (now) => budget.spend(threadId, maximum, now));
 
   const forExit = (
     rt: Runtime,

@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import { LocalHostProcess } from "../host/local-process.ts";
 import { CutAtBootRecord } from "./cut-at-boot.ts";
+import { ContinuationBudget } from "./continuation-budget.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import type { KeepHooks, KeptSession } from "./host-agent-sessions.ts";
 
@@ -154,19 +155,24 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
    * (`LocalHostProcess.keptRunning`), recorded in Gram's data folder; nothing kept otherwise.
    */
   /**
-   * What one boot leaves for the next in `dataDir`: the kept sessions (`layer`) and the turns a
-   * boot closed (`CutAtBootRecord`); neither without a data folder, as a headless or in-memory
-   * Gram has none.
+   * What one boot leaves for the next in `dataDir`: the kept sessions (`layer`), the turns a boot
+   * closed (`CutAtBootRecord`) and the continuation budget (`ContinuationBudget`); none of them
+   * without a data folder, as a headless or in-memory Gram has none.
    */
   static acrossBoots(
     dataDir: string | undefined,
-  ): Layer.Layer<KeptSessions | CutAtBootRecord, never, LocalHostProcess> {
+  ): Layer.Layer<KeptSessions | CutAtBootRecord | ContinuationBudget, never, LocalHostProcess> {
     return dataDir === undefined
-      ? Layer.merge(
+      ? Layer.mergeAll(
           Layer.succeed(KeptSessions, off),
           Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
+          Layer.sync(ContinuationBudget, ContinuationBudget.inMemory),
         )
-      : Layer.merge(KeptSessions.layer(dataDir), CutAtBootRecord.layer(dataDir));
+      : Layer.mergeAll(
+          KeptSessions.layer(dataDir),
+          CutAtBootRecord.layer(dataDir),
+          ContinuationBudget.layer(dataDir),
+        );
   }
 
   static layer(dataDir: string): Layer.Layer<KeptSessions, never, LocalHostProcess> {
