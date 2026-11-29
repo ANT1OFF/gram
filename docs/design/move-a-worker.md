@@ -162,7 +162,10 @@ turn on is the caller's own step.
    out in a folder here; it opens untrusted. A folder here is removed only while it is exactly
    as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`) and holds no other repository;
    the conversation's files in the person's own CLI home stay. A folder here records no
-   repository, so its project's origin says which it is.
+   repository, so its project's origin says which it is. A provider that says
+   `sharing.movesUp` is told the one branch of a worker moved up, at the commit this computer's
+   remote-tracking branch was at (`relocated.handOver` with `up`), and gives it to the new
+   machine on the signed-in person's word.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

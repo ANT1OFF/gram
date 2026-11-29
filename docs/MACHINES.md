@@ -622,8 +622,9 @@ whole sequence and what is built so far.
   hooks aren't loaded. Moved up, its folder here is removed once its session is open on the
   other machine, with the files git ignores in it, but only while it is still exactly as its
   work was kept and holds no other repository; otherwise it is left and the move says so. Its
-  conversation file here stays. Work is kept and fetched with this computer's own git sign-in.
-  This computer is never lost.
+  conversation file here stays. Where the machines' provider takes it, a worker moved up keeps
+  its one branch: it is given to the new machine at the commit this computer last knew it at.
+  Work is kept and fetched with this computer's own git sign-in. This computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.
 - **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for

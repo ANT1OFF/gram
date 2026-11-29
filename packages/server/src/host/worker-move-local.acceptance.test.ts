@@ -73,6 +73,32 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
+  it.live("from this computer it owes the provider its one branch, at the tip the remote has", () =>
+    Effect.gen(function* () {
+      const { remote, here, hostB, mover } = yield* world();
+      const { thread, cwd } = yield* workedThread(here, remote.bare, undefined);
+      // The computer pushed its branch, with the person's own sign-in, and has commits since.
+      run(cwd, "push", "--quiet", "origin", `${BRANCH}:${BRANCH}`);
+      const tip = run(cwd, "rev-parse", `refs/remotes/origin/${BRANCH}`).trim();
+      write(join(cwd, "later.txt"), "after the push\n");
+      run(cwd, "add", "later.txt");
+      run(cwd, "commit", "--quiet", "-m", "after the push");
+
+      const moved = yield* mover.move({
+        threadId: thread.id,
+        to: hostB.hostId,
+        place: Effect.succeed({ movedUp: true, giveUp: Effect.void }),
+      });
+
+      expect(moved.moved).toBe(true);
+      expect((yield* (yield* ThreadStore).getThread(thread.id)).relocated?.handOver).toEqual({
+        machine: "this computer",
+        up: true,
+        branches: [{ repository: "git.example.test/acme/widgets", branch: BRANCH, head: tip }],
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
   it.live("to this computer it lands in its project's own clone, with its conversation", () =>
     Effect.gen(function* () {
       const { remote, a, here, hostA, mover } = yield* world();

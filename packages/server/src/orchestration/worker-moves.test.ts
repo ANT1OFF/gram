@@ -311,6 +311,49 @@ describe("a provider that is told of moves", () => {
   );
 });
 
+describe("a provider that takes a worker's move up from this computer", () => {
+  it.effect(
+    "is given its one branch at the commit named, and nothing where it doesn't say so",
+    () =>
+      Effect.gen(function* () {
+        const up = yield* twoMachines({ moves: true, movesUp: true });
+        const here = placedWorker("w-here", "local", undefined, {
+          checkout: { kind: "worktree", path: "/repos/shop/.worktrees/w-here" },
+        } as never);
+        const place = yield* up.admission.moving(CALLER, here, `m-${up.to}`, undefined);
+        expect(place.movedUp).toBe(true);
+        expect(place.movedFrom).toBeUndefined();
+        const head = "d".repeat(40);
+        const moved = {
+          ...here,
+          spawnedBy: { ...here.spawnedBy!, placement: place.placement },
+          relocated: {
+            handOver: {
+              machine: "this computer",
+              up: true,
+              branches: [{ repository: "github.com/acme/shop", branch: "feat/cart", head }],
+            },
+          },
+        } as unknown as Thread;
+        up.handed.branches = 1;
+        expect(yield* up.admission.handOver(moved)).toBe("done");
+        expect(up.calls.at(-1)?.body["attach"]).toEqual({
+          worker: place.placement?.seat,
+          environment: "data",
+          movedUp: {
+            branches: [{ repository: "github.com/acme/shop", branch: "feat/cart", head }],
+          },
+        });
+
+        // A provider that says only `moves` is told nothing of a move up.
+        const moves = yield* twoMachines({ moves: true });
+        expect(
+          (yield* moves.admission.moving(CALLER, here, `m-${moves.to}`, undefined)).movedUp,
+        ).toBeUndefined();
+      }),
+  );
+});
+
 describe("what moved workers still owe", () => {
   it.effect("is found again by a full read of the threads, however the debt was written", () =>
     Effect.gen(function* () {

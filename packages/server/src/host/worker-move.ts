@@ -23,7 +23,7 @@ import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { type MoveEnd, moveEndsOf, PLAIN_FOLDER, withOrigins } from "./move-end.ts";
+import { type MoveEnd, moveEndsOf, PLAIN_FOLDER, upHandOverOf, withOrigins } from "./move-end.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork, keptOf } from "./stop-resume.ts";
@@ -53,6 +53,8 @@ export interface MovePlace {
    * worker's folders on, and settled after it (`WorkerMoveInput.settle`).
    */
   readonly movedFrom?: { readonly machine: string; readonly seat?: string | undefined } | undefined;
+  /** It moves up from this computer to a provider that takes its one branch (`upHandOverOf`). */
+  readonly movedUp?: true | undefined;
   /** Takes the place back: the move was abandoned. Run at most once, never after the switch. */
   readonly giveUp: Effect.Effect<void>;
 }
@@ -548,6 +550,10 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept =
           source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
+        const up =
+          place?.movedUp === true && source !== undefined
+            ? yield* upHandOverOf(source, thread.checkout, cut(fromName, 200))
+            : undefined;
         if (earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(
@@ -648,6 +654,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
                       ],
                 ),
               }),
+          ...(up === undefined ? {} : { handOver: up }),
           ...(place?.movedFrom === undefined
             ? {}
             : {

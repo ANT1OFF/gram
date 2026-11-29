@@ -120,6 +120,11 @@ export interface OnDemandChoices {
      * goes with it. Absent: it is told nothing of a move.
      */
     readonly moves?: true;
+    /**
+     * It takes a worker's move up from the person's own computer (`attach.movedUp`): the one
+     * branch the computer pushed is given to the machine it moved to. Absent: it is told nothing.
+     */
+    readonly movesUp?: true;
     /** How the person's policy lets their workers be packed. Absent: it says nothing. */
     readonly packing?: WorkerPackingAllowance;
   };
@@ -325,6 +330,7 @@ const parseSharing = (value: unknown): OnDemandChoices["sharing"] => {
     ...(typeof size === "string" && CHOICE_ID.test(size) ? { size } : {}),
     ...(packing === undefined ? {} : { packing }),
     ...((value as { moves?: unknown }).moves === true ? { moves: true as const } : {}),
+    ...((value as { movesUp?: unknown }).movesUp === true ? { movesUp: true as const } : {}),
   };
 };
 
