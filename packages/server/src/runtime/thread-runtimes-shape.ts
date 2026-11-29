@@ -514,6 +514,11 @@ export interface ThreadRuntimesShape {
    * its parts complete (`PERSIST_SPACING`), so what is stored can be behind. Empty for a thread at rest.
    */
   readonly liveMessages: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<GramUIMessage>>;
+  /** Threads whose commands are running or returned since the caller's observation. */
+  readonly commandThreadsOn: (
+    host: HostId,
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>>;
   /** Validates a rewind to `messageId` and works out where the agent resumes. */
   rewindTarget(
     threadId: ThreadId,

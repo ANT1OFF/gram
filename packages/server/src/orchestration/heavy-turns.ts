@@ -150,7 +150,7 @@ export const dueTurns = (turns: MachineTurns, now: number): ReadonlyArray<HeavyA
 
 /**
  * The kernel ended a process on the machine for memory at `at`: its slots halve for the window.
- * `busy` is every thread with a command running on the machine then. When that is the one thread
+ * `busy` is every thread whose command ran on the machine between samples. When that is the one thread
  * holding room and nobody else, the kill was its step's; a second such kill of the same thread
  * within the window is `escalate`: its step needs a larger size, not its turn. A kill beside
  * another thread's command, or with `busy` unknown, says nothing of whose step it was.

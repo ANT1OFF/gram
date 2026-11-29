@@ -1,4 +1,4 @@
-import type { HostId, HostUnavailable } from "@gram/contracts";
+import type { HostId, HostUnavailable, ThreadId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -30,11 +30,15 @@ export type MachineMemoryKill = {
   readonly count: number;
   readonly at: number;
   readonly fresh: boolean;
+  readonly busy: ReadonlyArray<ThreadId>;
 };
+
+type CommandThreads = (host: HostId, since: number) => Effect.Effect<ReadonlyArray<ThreadId>>;
 
 /** Looks for increases on one confirmed connection and cgroup. Rejoins start from a baseline. */
 export const memoryReports = (
   hosts: MemoryHosts,
+  commandThreadsOn: CommandThreads,
   notice: (kill: MachineMemoryKill) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
@@ -62,11 +66,16 @@ export const memoryReports = (
             const count = sample.oomKills - before.sample.oomKills;
             if (count <= 0) return;
             const fresh = at - before.at <= FRESH_WITHIN_MS;
+            const busy = yield* commandThreadsOn(id, before.at);
             yield* Effect.logWarning("a machine's cgroup reported memory kills").pipe(
               Effect.annotateLogs({ hostId: id, machine: name, count, fresh }),
             );
-            yield* notice({ id, machine: name, count, at, fresh });
-            if (fresh && machine.onDemand === "worker") yield* kills.report(name, at);
+            yield* notice({ id, machine: name, count, at, fresh, busy }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("couldn't notify threads of a machine's memory kills", cause),
+              ),
+            );
+            if (fresh && machine.onDemand === "worker") yield* kills.report(name, at, busy);
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("couldn't report a machine's memory kills", cause),
@@ -79,9 +88,10 @@ export const memoryReports = (
 
 export const startMemoryReports = (
   hosts: MemoryHosts,
+  commandThreadsOn: CommandThreads,
   notice: (kill: MachineMemoryKill) => Effect.Effect<void>,
 ) =>
-  memoryReports(hosts, notice).pipe(
+  memoryReports(hosts, commandThreadsOn, notice).pipe(
     Effect.flatMap((scan) => Effect.forkScoped(Effect.repeat(scan, Schedule.spaced(EVERY)))),
     Effect.asVoid,
   );

@@ -17,7 +17,7 @@ export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
   Parameters<typeof resumeOwedMachines>[0] & {
     readonly hosts: RemoteHostsShape;
     readonly store: Pick<ThreadStoreShape, "getWorkspace">;
-    readonly runtimes: Pick<ThreadRuntimesShape, "liveMessages" | "sendNotice">;
+    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice">;
   };
 
 /**
@@ -36,6 +36,7 @@ export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
     const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
     yield* startMemoryReports(
       deps.hosts,
+      deps.runtimes.commandThreadsOn,
       Option.isNone(hub)
         ? () => Effect.void
         : makeMemoryNotices({ ...deps, hub: hub.value, orchestration }),

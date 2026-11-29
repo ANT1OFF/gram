@@ -1,4 +1,4 @@
-import { fieldsOf, sessionHostOf, type HostId, type ThreadId } from "@gram/contracts";
+import { sessionHostOf, type HostId, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { EventHubShape } from "../events/event-hub.ts";
@@ -19,29 +19,20 @@ export const makeMemoryNotices = ({
 }: {
   readonly hub: Pick<EventHubShape, "publish">;
   readonly store: Pick<ThreadStoreShape, "listThreads" | "getWorkspace">;
-  readonly runtimes: Pick<ThreadRuntimesShape, "liveMessages" | "sendNotice">;
+  readonly runtimes: Pick<ThreadRuntimesShape, "sendNotice">;
   readonly orchestration: Pick<OrchestrationShape, "addNote"> | undefined;
 }) => {
   const firstSeen = new Map<ThreadId, { host: HostId; at: number; told: boolean }>();
-  return ({ id, machine, count, at, fresh }: MachineMemoryKill) =>
+  return ({ id, machine, count, at, fresh, busy }: MachineMemoryKill) =>
     Effect.gen(function* () {
+      if (busy.length === 0) return;
+      const worked = new Set(busy);
       let notified = false;
       for (const [threadId, seen] of firstSeen) {
         if (at - seen.at >= HOUR) firstSeen.delete(threadId);
       }
       for (const thread of yield* store.listThreads) {
-        if (thread.parked || sessionHostOf(thread) !== id) continue;
-        const messages = yield* runtimes.liveMessages(thread.id);
-        const runningCommand = messages.some(({ parts }) =>
-          parts.some(
-            (part) =>
-              "state" in part &&
-              part.state === "input-available" &&
-              "input" in part &&
-              typeof fieldsOf(part.input).get("command") === "string",
-          ),
-        );
-        if (!runningCommand) continue;
+        if (!worked.has(thread.id) || thread.parked || sessionHostOf(thread) !== id) continue;
         const title = `The kernel killed ${count === 1 ? "one process" : `${count} processes`} on ${machine} under memory pressure.`;
         if (!notified) {
           yield* hub.publish({ type: "notify", kind: "info", title, threadId: thread.id });
@@ -83,7 +74,7 @@ export const makeMemoryNotices = ({
           continue;
         yield* orchestration.addNote(
           thread.workspaceId,
-          `Memory pressure killed processes on ${machine} again while ${thread.title} was running a command. The kernel counter cannot identify the victim.`,
+          `Memory pressure killed processes on ${machine} again in a sampling window when ${thread.title} ran a command. The kernel counter cannot identify the victim.`,
           "memory pressure interrupted work on a worker machine",
         );
         seen.told = true;
