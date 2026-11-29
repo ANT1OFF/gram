@@ -25,7 +25,10 @@ const threadOn = (hostId: HostId | undefined, extra: Record<string, unknown> = {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "gram-shared-folders-"));
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+/** A sync round still writing as a test ends makes one pass of a recursive delete fail. */
+const RACING_DELETE = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+
+afterEach(() => rm(dir, RACING_DELETE));
 
 const folders = (
   connected: boolean,
@@ -389,8 +392,9 @@ describe("shared folders", () => {
           const f = yield* folders(true);
           const path = yield* f.forSession(threadOn(REMOTE));
           yield* Effect.promise(async () => {
-            await rm(path!, { recursive: true, force: true });
-            await mkdir(path!);
+            await rm(path!, RACING_DELETE);
+            // The machine's sync may already have made it again: replaced either way.
+            await mkdir(path!, { recursive: true });
           });
           yield* Effect.sleep("500 millis");
           expect(yield* Effect.promise(() => readFile(join(path!, "work", "w-7.md"), "utf8"))).toBe(
