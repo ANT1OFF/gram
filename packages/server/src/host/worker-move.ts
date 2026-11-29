@@ -20,14 +20,20 @@ import * as Effect from "effect/Effect";
 import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { DETACHED_GRACE_MS } from "./dial.ts";
 import type { HostConnection } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
-import { cloneUrlOf } from "./repos.ts";
+import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork } from "./stop-resume.ts";
 import { FOLDER_THERE } from "./stop.ts";
+import { carriedRefOf, makeMoveOwed } from "./worker-move-owed.ts";
 
 const refuse = (message: string, threadId?: ThreadId) =>
   new InvalidState({ message, ...(threadId === undefined ? {} : { threadId }) });
+
+/** Why a worker placed on an exclusive machine moves nowhere but to another exclusive one. */
+export const EXCLUSIVE_STAYS =
+  'It was placed on an exclusive machine, so that nothing else reads its files and it reads nobody\'s. It moves only to another exclusive machine of its own (sandbox: {"own": true, "exclusive": true}). Any other place for it is the user\'s own to choose.';
 
 const KEEP_WITHIN = "3 minutes";
 const CLONE_WITHIN = "10 minutes";
@@ -40,12 +46,11 @@ export interface MovePlace {
   /** The placement the thread is recorded with there; none on a machine that isn't workers'. */
   readonly placement?: WorkerPlacement | undefined;
   /**
-   * Runs last before the switch: whatever must change hands with the worker outside this Gram
-   * (a provider's seat, the right to push its branches). A failure abandons the move.
+   * Where the worker came from, for a provider that is told of moves: recorded on the thread
+   * with the switch as owed (`ThreadRelocated.handOver`), with the branches this Gram made the
+   * worker's folders on, and settled after it (`WorkerMoveInput.settle`).
    */
-  readonly handOver?: (
-    branches: ReadonlyArray<{ readonly identity: string; readonly branch: string }>,
-  ) => Effect.Effect<void, InvalidState>;
+  readonly movedFrom?: { readonly machine: string; readonly seat?: string | undefined } | undefined;
   /** Takes the place back: the move was abandoned. Run at most once, never after the switch. */
   readonly giveUp: Effect.Effect<void>;
 }
@@ -65,6 +70,11 @@ export interface WorkerMoveInput {
    * session has stopped, before anything is made there.
    */
   readonly place?: Effect.Effect<MovePlace, InvalidState>;
+  /**
+   * Settles what the thread owes outside this Gram once it is switched (`relocated.handOver`).
+   * Never fails the move: what it couldn't settle stays owed on the thread, and is asked again.
+   */
+  readonly settle?: (thread: Thread) => Effect.Effect<void>;
 }
 
 /** One folder as it came to the new machine. */
@@ -96,7 +106,15 @@ export interface WorkerMoved {
 export interface WorkerMoveDeps {
   readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list">;
   readonly store: Pick<ThreadStore["Service"], "getThread">;
-  readonly runtimes: Pick<ThreadRuntimesShape, "relocate" | "startSession">;
+  readonly runtimes: Pick<
+    ThreadRuntimesShape,
+    "relocate" | "startSession" | "status" | "updateThread"
+  >;
+  /**
+   * How long a machine must have been without a connection before `source: "gone"` is taken
+   * (`DETACHED_GRACE_MS`, the time its host keeps its sessions without one). Tests shorten it.
+   */
+  readonly goneAfterMs?: number;
 }
 
 const cut = (text: string, max = 400) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -145,24 +163,6 @@ export const moveRefusal = (thread: Thread, to: HostId): string | undefined => {
 
 const nameOf = (deps: WorkerMoveDeps, id: HostId): string =>
   deps.hosts.list().find((machine) => machine.id === id)?.name ?? id;
-
-const carriedRefOf = (thread: Thread): CarriedSessionRef | string => {
-  const agent = thread.model.agent;
-  if (agent !== "claude" && agent !== "codex")
-    return "its agent's conversation isn't one Gram carries between machines";
-  if (thread.agentSessionId === undefined || thread.agentSessionUnused === true)
-    return "it had no conversation yet";
-  if (thread.model.profileId !== undefined)
-    return "a gateway profile's conversations stay on the machine they ran on";
-  if (agent === "codex" && thread.codexHome === "gateway")
-    return "a gateway profile's conversations stay on the machine they ran on";
-  return {
-    agent,
-    sessionId: thread.agentSessionId,
-    cwd: thread.checkout.path,
-    ...(agent === "codex" && thread.codexHome !== undefined ? { home: thread.codexHome } : {}),
-  };
-};
 
 interface KeptFolder {
   readonly folder: Checkout;
@@ -243,7 +243,6 @@ const makeFolder = (connection: HostConnection, threadId: ThreadId, kept: KeptFo
       path: cwd,
       hostId: connection.hello.hostId,
       repoRoot: repoPath,
-      ...(kept.branch === undefined ? {} : { branch: kept.branch }),
     };
     return { checkout, commit: answer.commit, remove };
   });
@@ -268,32 +267,51 @@ const copyFile = (
     } while (offset < file.size);
   });
 
+type Carried = { readonly installed: ReadonlyArray<string> } | { readonly note: string };
+
 const carry = (
   source: HostConnection,
   target: HostConnection,
   threadId: ThreadId,
   from: CarriedSessionRef,
   to: CarriedSessionRef,
-): Effect.Effect<string | undefined> =>
-  Effect.gen(function* () {
-    const reader = source.sessionCarry;
-    const writer = target.sessionCarry;
-    if (reader === undefined)
-      return "the machine it left runs a Gram that doesn't carry conversations";
-    if (writer === undefined)
-      return "the machine it moved to runs a Gram that doesn't carry conversations";
+): Effect.Effect<Carried> => {
+  const reader = source.sessionCarry;
+  const writer = target.sessionCarry;
+  if (reader === undefined)
+    return Effect.succeed({
+      note: "the machine it left runs a Gram that doesn't carry conversations",
+    });
+  if (writer === undefined)
+    return Effect.succeed({
+      note: "the machine it moved to runs a Gram that doesn't carry conversations",
+    });
+  const unstage = writer.drop({ ...to, threadId, only: [] }).pipe(Effect.ignore);
+  return Effect.gen(function* () {
     const { files } = yield* reader.list(from);
-    if (files.length === 0) return "its conversation's file wasn't on the machine it left";
+    if (files.length === 0)
+      return { note: "its conversation's file wasn't on the machine it left" };
     for (const file of files) yield* copyFile(reader, writer, threadId, from, to, file);
     const placed = yield* writer.place({ ...to, threadId, files });
-    return placed.placed ? undefined : (placed.note ?? "the machine it moved to didn't take it");
+    return placed.placed
+      ? { installed: placed.installed ?? files.map((file) => file.name) }
+      : { note: placed.note ?? "the machine it moved to didn't take it" };
   }).pipe(
     Effect.timeoutOrElse({
       duration: CARRY_WITHIN,
-      orElse: () => Effect.succeed<string | undefined>("its conversation took too long to copy"),
+      orElse: () => Effect.succeed<Carried>({ note: "its conversation took too long to copy" }),
     }),
-    Effect.catch((error) => Effect.succeed<string | undefined>(cut(error.message))),
+    Effect.catch((error) => Effect.succeed<Carried>({ note: cut(error.message) })),
+    Effect.tap((carried) => ("note" in carried ? unstage : Effect.void)),
   );
+};
+
+const seenAway = new Map<HostId, number>();
+const firstSeenAway = (id: HostId, now: number): number => {
+  const seen = seenAway.get(id) ?? now;
+  seenAway.set(id, seen);
+  return seen;
+};
 
 /**
  * Moving a thread's work from one machine to another (docs/design/move-a-worker.md): its folders,
@@ -310,10 +328,24 @@ const carry = (
  * a move can be abandoned at any step. After it, what the thread left behind is removed.
  */
 export const makeWorkerMove = (deps: WorkerMoveDeps) => {
+  const owed = makeMoveOwed(deps);
   const connectionTo = (id: HostId, what: string) =>
     deps.hosts
       .connection(id)
       .pipe(Effect.mapError((error) => refuse(`${what}: ${cut(error.message)}`)));
+
+  const notGone = (from: HostId, name: string, connected: boolean) =>
+    Effect.gen(function* () {
+      if (connected) seenAway.delete(from);
+      if (connected)
+        return `${name} is connected, so it isn't lost: move the worker without lost, and its work is kept as it is now.`;
+      const now = yield* Clock.currentTimeMillis;
+      const left = deps.hosts.stops.lastThere(from) ?? firstSeenAway(from, now);
+      const grace = deps.goneAfterMs ?? DETACHED_GRACE_MS;
+      return now - left >= grace
+        ? undefined
+        : `${name} lost its connection less than ${Math.ceil(grace / 60_000)} minutes ago, and its host keeps a session that long without one. Move it as lost in ${Math.ceil((grace - (now - left)) / 1000)} seconds, if it isn't back by then.`;
+    });
 
   const keepNow = (thread: Thread, from: HostId) =>
     Effect.gen(function* () {
@@ -407,6 +439,11 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           `${toName} runs an older Gram that can't take a thread's work from another machine. Update it, then move it again.`,
           threadId,
         );
+      const there = yield* deps.hosts.connection(from).pipe(Effect.option);
+      if (gone) {
+        const refused = yield* notGone(from, fromName, there._tag === "Some");
+        if (refused !== undefined) return yield* refuse(refused, threadId);
+      }
       const source = gone
         ? undefined
         : yield* connectionTo(from, `${fromName}, the machine it runs on, can't be reached`);
@@ -417,13 +454,14 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         );
 
       const made: Array<Effect.Effect<void>> = [];
-      let switched = false;
-      let abandoned = false;
-      const abandon = Effect.suspend(() => {
-        if (switched || abandoned) return Effect.void;
-        abandoned = true;
-        return Effect.forEach(made.toReversed(), (undo) => undo, { discard: true });
-      }).pipe(Effect.uninterruptible);
+      const landed = deps.store.getThread(threadId).pipe(
+        Effect.map((now) => hostOf(now.checkout) === to),
+        Effect.orElseSucceed(() => false),
+      );
+      const abandon = Effect.gen(function* () {
+        if (yield* landed) return;
+        yield* Effect.forEach(made.splice(0).toReversed(), (undo) => undo, { discard: true });
+      });
 
       let folders: ReadonlyArray<MovedFolder> = [];
       let rewrite: ((placed: Thread) => Thread) | undefined;
@@ -434,6 +472,9 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       const prepare = Effect.gen(function* () {
         const place = input.place === undefined ? undefined : yield* input.place;
         if (place !== undefined) made.push(place.giveUp);
+        const had = thread.spawnedBy?.placement;
+        if (had?.packing === "exclusive" && place?.placement?.packing !== "exclusive")
+          return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept = source === undefined ? lastKept(thread, from) : yield* keepNow(thread, from);
         const built: Array<{
           readonly kept: KeptFolder;
@@ -446,16 +487,20 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           built.push({ kept: each, checkout: folder.checkout, commit: folder.commit });
         }
         const main = built[0]!;
-        const ref = carriedRefOf(thread);
+        const ref = carriedRefOf(thread, thread.checkout.path);
         if (typeof ref === "string") sessionNote = ref;
         else if (source === undefined)
           sessionNote = "the machine it ran on was gone, and its conversation's file with it";
         else {
-          const there: CarriedSessionRef = { ...ref, cwd: main.checkout.path };
-          made.push(
-            target.sessionCarry?.drop({ ...there, threadId }).pipe(Effect.ignore) ?? Effect.void,
-          );
-          sessionNote = yield* carry(source, target, threadId, ref, there);
+          const landing: CarriedSessionRef = { ...ref, cwd: main.checkout.path };
+          const carried = yield* carry(source, target, threadId, ref, landing);
+          if ("note" in carried) sessionNote = carried.note;
+          else
+            made.push(
+              target.sessionCarry
+                ?.drop({ ...landing, threadId, only: carried.installed })
+                .pipe(Effect.timeout(TIDY_WITHIN), Effect.ignore) ?? Effect.void,
+            );
         }
         session = sessionNote === undefined ? "carried" : "rebuilt";
         const now = yield* Clock.currentTimeMillis;
@@ -476,7 +521,9 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
               (each) =>
                 `Nothing was kept of ${each.kept.folder.path} but its branch at the remote: what wasn't pushed there is gone.`,
             ),
-          "Files git ignores (installs, build output, local settings) and stashes stayed behind.",
+          gone
+            ? "Files git ignores (installs, build output, local settings) and stashes didn't come."
+            : "Files git ignores (installs, build output, local settings) and stashes didn't come, and go with its old folder.",
           "Anything that ran with it (terminals, background tasks, previews) didn't move.",
         ];
         omitted = left;
@@ -500,6 +547,34 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(gone && savedAt !== undefined ? { workSavedAt: savedAt } : {}),
           omitted: left.map((line) => cut(line)).slice(0, 16),
           ...(input.key === undefined ? {} : { key: input.key }),
+          ...(gone
+            ? {}
+            : {
+                sourceHeld: kept
+                  .slice(0, 16)
+                  .flatMap(({ folder }) =>
+                    folder.repoRoot === undefined
+                      ? []
+                      : [{ cwd: folder.path, repoRoot: folder.repoRoot }],
+                  ),
+              }),
+          ...(place?.movedFrom === undefined
+            ? {}
+            : {
+                handOver: {
+                  machine: place.movedFrom.machine,
+                  ...(place.movedFrom.seat === undefined ? {} : { seat: place.movedFrom.seat }),
+                  branches: kept.slice(0, 16).flatMap(({ folder }) => {
+                    const repository =
+                      folder.cloneIdentity === undefined
+                        ? undefined
+                        : repositoryOfIdentity(folder.cloneIdentity);
+                    return repository === undefined || folder.branch === undefined
+                      ? []
+                      : [{ repository, branch: folder.branch }];
+                  }),
+                },
+              }),
         };
         rewrite = (placed) => {
           const {
@@ -545,14 +620,6 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
             relocated,
           };
         };
-        if (place?.handOver !== undefined)
-          yield* place.handOver(
-            built.flatMap((each) =>
-              each.kept.branch === undefined
-                ? []
-                : [{ identity: each.kept.folder.cloneIdentity!, branch: each.kept.branch }],
-            ),
-          );
         return main.checkout;
       });
 
@@ -564,11 +631,6 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(gone ? { endWork: true } : {}),
         })
         .pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              switched = true;
-            }),
-          ),
           Effect.mapError((error) =>
             error instanceof InvalidState
               ? error.message === "the thread is at work"
@@ -584,10 +646,11 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       yield* Effect.logInfo("a thread was moved to another machine with its work").pipe(
         Effect.annotateLogs({ threadId, from, to, session, folders: folders.length, gone }),
       );
+      if (input.settle !== undefined) yield* input.settle(placed);
       const sourceKept =
         source === undefined
-          ? `${fromName} couldn't be reached, so what it holds of the thread is still there.`
-          : yield* release(placed, source, thread, from);
+          ? `${fromName} wasn't asked for anything, so what its disk holds of the thread is still there.`
+          : yield* owed.releaseAfterOpening(placed.id);
       return {
         thread: placed,
         moved: true,
@@ -601,53 +664,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       };
     });
 
-  const release = (
-    placed: Thread,
-    source: HostConnection,
-    was: Thread,
-    from: HostId,
-  ): Effect.Effect<string | undefined> =>
-    Effect.gen(function* () {
-      const opened = yield* deps.runtimes.startSession(placed.id).pipe(
-        Effect.as(undefined),
-        Effect.catch((error) =>
-          Effect.succeed(
-            error instanceof InvalidState && /waits to be sent|archived/.test(error.message)
-              ? undefined
-              : cut(error.message),
-          ),
-        ),
-      );
-      if (opened !== undefined)
-        return `Its session didn't open on the new machine (${opened}), so ${nameOf(deps, from)} still holds its folders.`;
-      const left: Array<string> = [];
-      for (const folder of foldersOf(was)) {
-        if (folder.repoRoot === undefined) continue;
-        yield* source.worktrees
-          .remove({
-            repoPath: folder.repoRoot,
-            worktreeDir: folder.path,
-            force: true,
-            openCheckouts: [],
-          })
-          .pipe(
-            Effect.timeout(TIDY_WITHIN),
-            Effect.catch(() => Effect.sync(() => void left.push(folder.path))),
-          );
-      }
-      const ref = carriedRefOf(was);
-      if (typeof ref !== "string" && placed.relocated?.session === "carried")
-        yield* (
-          source.sessionCarry
-            ?.drop({ ...ref, threadId: was.id })
-            .pipe(Effect.timeout(TIDY_WITHIN), Effect.ignore) ?? Effect.void
-        );
-      return left.length === 0
-        ? undefined
-        : `${nameOf(deps, from)} still holds ${left.join(", ")}: it couldn't be removed there.`;
-    }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined)));
-
-  return { move };
+  return { move, release: owed.release };
 };
 
 export type WorkerMove = ReturnType<typeof makeWorkerMove>;

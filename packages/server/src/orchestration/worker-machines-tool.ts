@@ -10,6 +10,7 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { defineAppTool } from "../app-tools/definition.ts";
@@ -30,6 +31,8 @@ import {
 import { requestWorkerResize } from "./worker-resize.ts";
 import { charterOf, placedThreads } from "./worker-placed.ts";
 import { type WorkerSandboxDeps, workerMachineSourceFor } from "./worker-sandbox.ts";
+
+const SETTLE_MOVES_EVERY = "2 minutes";
 
 const failWith = (tool: string) => (message: string) => new AppToolError({ tool, message });
 
@@ -98,7 +101,7 @@ export const listedForOrchestrator = (
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
   readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice"> &
-    Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession">>;
+    Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession" | "updateThread">>;
   /** The planner of a spawn's `sandbox`, which places a moved worker too; without it, no `move_worker`. */
   readonly workerSandbox?: MovePlanner | undefined;
   /** A worker's own wake, for one told to wait its turn for a heavy step (`HeavyTurnsDeps`). */
@@ -345,17 +348,25 @@ export const makeWorkerMachineTools = ({
           };
         }),
     });
-    const { relocate, startSession } = runtimes;
-    if (workerSandbox === undefined || relocate === undefined || startSession === undefined)
+    const { relocate, startSession, updateThread } = runtimes;
+    if (
+      workerSandbox === undefined ||
+      relocate === undefined ||
+      startSession === undefined ||
+      updateThread === undefined
+    )
       return [requestResources, workerMachines, heavySteps];
     const moveWorker = makeMoveWorker({
       orchestration: sandbox.orchestration,
       store,
-      runtimes: { relocate, startSession },
+      runtimes: { relocate, startSession, updateThread, status: runtimes.status },
       joined,
       ownerOf: sandbox.workerHosts?.ownerOf ?? (() => undefined),
       headless: sandbox.workerHosts?.headless !== undefined,
       planner: workerSandbox,
     });
+    yield* Effect.forkScoped(
+      moveWorker.settleOwed.pipe(Effect.repeat(Schedule.spaced(SETTLE_MOVES_EVERY))),
+    );
     return [requestResources, workerMachines, heavySteps, moveWorker.tool];
   });

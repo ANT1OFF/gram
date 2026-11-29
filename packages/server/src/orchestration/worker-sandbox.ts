@@ -709,5 +709,6 @@ export const makeWorkerSandbox = ({
       hasSeat: (seat) => attached.has(seat),
       resting: restingFor,
     });
-    return Object.assign(workerSandbox, { fence, byName, admission });
+    const picksOf = (machine: string) => claims.get(machine)?.picks;
+    return Object.assign(workerSandbox, { fence, byName, admission, picksOf });
   });

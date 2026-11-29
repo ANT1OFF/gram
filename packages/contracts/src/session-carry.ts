@@ -116,5 +116,38 @@ export const ThreadRelocated = Schema.Struct({
   key: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(128))),
   /** The agent was told at the start of a turn. Absent until then. */
   told: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Owed to the machine it left, once a session of the thread is open where it is now: its
+   * folders there are removed, and its conversation's files when they were carried. Written with
+   * the switch and dropped once done, so a server that stops in between still does it. Absent
+   * for a machine that was gone: what a lost disk still holds is never removed by a move.
+   */
+  sourceHeld: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        cwd: Schema.String.check(Schema.isMaxLength(4096)),
+        repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+      }),
+    ).check(Schema.isMaxLength(16)),
+  ),
+  /**
+   * Owed to the machines' provider, where it is told of moves: the worker came from `machine`
+   * (its `seat` there), and these branches go with it, by repository as `host/owner/name`.
+   * Written with the switch and dropped once the provider took it, so it is asked again until
+   * then; `failed` is the provider's refusal, after which it is not asked again.
+   */
+  handOver: Schema.optionalKey(
+    Schema.Struct({
+      machine: Schema.String.check(Schema.isMaxLength(200)),
+      seat: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
+      branches: Schema.Array(
+        Schema.Struct({
+          repository: Schema.String.check(Schema.isMaxLength(512)),
+          branch: Schema.String.check(Schema.isMaxLength(255)),
+        }),
+      ).check(Schema.isMaxLength(16)),
+      failed: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
+    }),
+  ),
 });
 export type ThreadRelocated = typeof ThreadRelocated.Type;

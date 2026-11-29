@@ -53,13 +53,28 @@ export const hostSessionCarryRpcs = <E extends Schema.Top>(readErrors: E) =>
       },
       success: Schema.Struct({
         placed: Schema.Boolean,
+        /** The files this call put in place: one that was there already, the same, is not among them. */
+        installed: Schema.optionalKey(
+          Schema.Array(Schema.String).check(Schema.isMaxLength(SESSION_CARRY_MAX_FILES)),
+        ),
         /** Why nothing was placed, in the host's words. */
         note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
       }),
       error: readErrors,
     }),
     Rpc.make("host.sessionCarry.drop", {
-      payload: { ...CarriedSessionRef.fields, threadId: ThreadId },
+      payload: {
+        ...CarriedSessionRef.fields,
+        threadId: ThreadId,
+        /**
+         * Only these files, in the folder a `place` for this `cwd` puts them, and what is staged:
+         * what a move that is abandoned takes back, never a session that was there before it.
+         * Left out: the session's files wherever they are on the host, as where a thread left.
+         */
+        only: Schema.optionalKey(
+          Schema.Array(Schema.String).check(Schema.isMaxLength(SESSION_CARRY_MAX_FILES)),
+        ),
+      },
       success: Schema.Struct({ dropped: Schema.Boolean }),
       error: readErrors,
     }),

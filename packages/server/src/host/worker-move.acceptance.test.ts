@@ -12,12 +12,11 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentUnavailable,
-  applySettingsPatch,
   HOST_PROTOCOL_VERSION,
   type HostBusy,
   type HostFeature,
+  HostFailed,
   HostId,
-  InvalidState,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
@@ -143,7 +142,8 @@ let pids = 7000;
 /**
  * A host on `disk`: real git, the stop calls, the session carry over its own sessions folder, and
  * the fake agent, which here resumes a conversation only when its file is in that folder, as
- * Claude Code does. `failing.clone` makes its clone of the repository fail.
+ * Claude Code does. `failing.clone` makes its clone of the repository fail, and
+ * `failing.restoresAfter` every folder it is asked to make after that many.
  */
 const startHost = (
   disk: Disk,
@@ -163,7 +163,15 @@ const startHost = (
       readonly cwd: string;
       readonly resumeId?: string;
     }> = [];
-    const failing = { clone: false };
+    const failing: {
+      clone: boolean;
+      restoresAfter: number | undefined;
+      /** Its agent can't start a session. */
+      open: boolean;
+      /** Its agent finds no conversation, whatever files were placed. */
+      blind: boolean;
+    } = { clone: false, restoresAfter: undefined, open: false, blind: false };
+    let restores = 0;
     const scope = yield* Scope.make();
     const ensure = () =>
       Effect.suspend(() =>
@@ -191,7 +199,15 @@ const startHost = (
                   cwd: open.cwd,
                   ...(open.resumeId === undefined ? {} : { resumeId: open.resumeId }),
                 });
-                return open.resumeId !== undefined && !hasFile(open.cwd, open.resumeId)
+                if (failing.open)
+                  return Effect.fail(
+                    new AgentUnavailable({
+                      agent: "claude",
+                      message: "Claude Code isn't signed in",
+                    }),
+                  );
+                return open.resumeId !== undefined &&
+                  (failing.blind || !hasFile(open.cwd, open.resumeId))
                   ? Effect.fail(
                       new AgentUnavailable({
                         agent: "claude",
@@ -235,7 +251,13 @@ const startHost = (
         }),
         scan: Effect.succeed({ listening: new Map(), children: new Map() }),
         admission,
-        stop: stopOn({ proc, busy, admission, protocols: "file", ensure }),
+        stop: ((stop) => ({
+          ...stop,
+          restore: (request: Parameters<NonNullable<typeof stop.restore>>[0]) =>
+            failing.restoresAfter !== undefined && restores++ >= failing.restoresAfter
+              ? Effect.fail(new HostFailed({ message: "the disk is full" }))
+              : stop.restore!(request),
+        }))(stopOn({ proc, busy, admission, protocols: "file", ensure })),
       } satisfies HostService;
     }).pipe(Scope.provide(scope));
     const { host: hostEnd, control } = yield* streamPair.pipe(Scope.provide(scope));
@@ -336,7 +358,13 @@ const testLayer = () => {
 };
 
 /** Two machines joined to this Gram, their hosts started, and the remote they both clone. */
-const world = (options: { readonly features?: ReadonlyArray<HostFeature> } = {}) =>
+const world = (
+  options: {
+    readonly features?: ReadonlyArray<HostFeature>;
+    /** How long a machine must have been away before it is taken as gone; the host's grace unless given. */
+    readonly goneAfterMs?: number;
+  } = {},
+) =>
   Effect.gen(function* () {
     const remote = makeRemote();
     const a = makeDisk("old-box");
@@ -347,10 +375,6 @@ const world = (options: { readonly features?: ReadonlyArray<HostFeature> } = {})
       }),
     );
     const store = yield* ThreadStore;
-    yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
-      [["hosting", "enabled"]],
-    );
     yield* joinMachine(a);
     yield* joinMachine(b);
     const hostA = yield* startHost(a, remote.bare);
@@ -359,6 +383,7 @@ const world = (options: { readonly features?: ReadonlyArray<HostFeature> } = {})
       hosts: yield* RemoteHosts,
       store,
       runtimes: yield* ThreadRuntimes,
+      ...(options.goneAfterMs === undefined ? {} : { goneAfterMs: options.goneAfterMs }),
     });
     return { remote, a, b, hostA, hostB, mover };
   });
@@ -466,6 +491,9 @@ describe.skipIf(!hasGit)("moving a worker to another machine", () => {
       expect(existsSync(sessionFileOn(a, cwd, sessionId))).toBe(false);
       expect(first.closed).toBe(true);
       expect(moved.sourceKept).toBeUndefined();
+      expect(
+        (yield* (yield* ThreadStore).getThread(thread.id)).relocated?.sourceHeld,
+      ).toBeUndefined();
 
       // One session, on the new machine, resumed on the same conversation in its new folder.
       const second = yield* sessionsOf(thread.id, 2);
@@ -510,20 +538,30 @@ describe.skipIf(!hasGit)("moving a worker to another machine", () => {
       hostB.failing.clone = false;
       expect(gaveUp).toBe(1);
 
-      // Everything was made there, and what must change hands outside this Gram refuses.
-      const handOver = Effect.succeed<MovePlace>({
-        giveUp: Effect.sync(() => void gaveUp++),
-        handOver: () => Effect.fail(new InvalidState({ message: "the provider didn't take it" })),
-      });
+      // It works in a second folder too. The first is made on the new machine, the second can't
+      // be: the first is taken back, and so is the place it held.
+      const clone = cloneOn(a, remote.bare);
+      const second = join(clone, ".worktrees", "feat-move-b");
+      run(clone, "worktree", "add", "--quiet", "-b", "feat-move-b", second, "main");
+      write(join(second, "other.ts"), "export const other = 1;\n");
+      const store = yield* ThreadStore;
+      const both = yield* store.updateThread(thread.id, (now) => ({
+        ...now,
+        extraCheckouts: [{ ...now.checkout, path: second, branch: "feat-move-b" }],
+        additionalDirectories: [second],
+      }));
+      hostB.failing.restoresAfter = 1;
       const abandoned = yield* mover
-        .move({ threadId: thread.id, to: hostB.hostId, place: handOver })
+        .move({ threadId: thread.id, to: hostB.hostId, place })
         .pipe(Effect.flip);
-      expect(abandoned.message).toBe("the provider didn't take it");
+      expect(abandoned.message).toContain("the disk is full");
+      hostB.failing.restoresAfter = undefined;
       expect(gaveUp).toBe(2);
 
-      // The thread is where it was, with its folder and its conversation as they were.
+      // The thread is where it was, with its folders and its conversation as they were.
       expect(yield* checkoutOf(thread.id)).toEqual(before);
-      expect((yield* (yield* ThreadStore).getThread(thread.id)).relocated).toBeUndefined();
+      expect(yield* store.getThread(thread.id)).toEqual(both);
+      expect(readFileSync(join(second, "other.ts"), "utf8")).toBe("export const other = 1;\n");
       expect(run(cwd, "rev-parse", "HEAD").trim()).toBe(head);
       expect(readFileSync(join(cwd, "feature.ts"), "utf8")).toBe("export const feature = 1;\n");
       expect(readFileSync(join(cwd, "build", "out.js"), "utf8")).toBe("built\n");
@@ -531,15 +569,34 @@ describe.skipIf(!hasGit)("moving a worker to another machine", () => {
       // Nothing of it is left on the machine it didn't move to.
       const there = join(cloneOn(b, remote.bare), ".worktrees", BRANCH);
       expect(existsSync(there)).toBe(false);
-      expect(existsSync(sessionFileOn(b, there, sessionId))).toBe(false);
+      expect(existsSync(join(cloneOn(b, remote.bare), ".worktrees", "feat-move-b"))).toBe(false);
+      expect(existsSync(join(b.claude, "projects"))).toBe(false);
+      expect(existsSync(join(b.home, "session-carry", thread.id))).toBe(false);
       expect(hostB.opened).toEqual([]);
 
       // And it works on, on the old machine, in the same conversation.
       const runtimes = yield* ThreadRuntimes;
       yield* runtimes.send(thread.id, { text: "carry on here" });
-      const second = yield* sessionsOf(thread.id, 2);
-      expect(second.options).toMatchObject({ resumeId: sessionId, cwd });
+      const next = yield* sessionsOf(thread.id, 2);
+      expect(next.options).toMatchObject({ resumeId: sessionId, cwd });
       expect(hostA.opened).toHaveLength(2);
+      yield* next.completeTurn("still here");
+      yield* statusIs(thread.id, "idle");
+
+      // Once the new machine can take both, both folders move, each on the branch Gram gave it.
+      const moved = yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+      expect(moved.folders.map((folder) => folder.to)).toEqual([
+        there,
+        join(cloneOn(b, remote.bare), ".worktrees", "feat-move-b"),
+      ]);
+      const after = yield* store.getThread(thread.id);
+      expect(after.extraCheckouts).toMatchObject([
+        { hostId: hostB.hostId, path: moved.folders[1]!.to, branch: "feat-move-b" },
+      ]);
+      expect(after.additionalDirectories).toEqual([moved.folders[1]!.to]);
+      expect(readFileSync(join(moved.folders[1]!.to, "other.ts"), "utf8")).toBe(
+        "export const other = 1;\n",
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
@@ -599,9 +656,92 @@ describe.skipIf(!hasGit)("moving a worker to another machine", () => {
       }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
-  it.live("from a machine that is gone, it comes back as its work was last kept", () =>
+  it.live("a machine is lost when Gram has seen it gone, never on the caller's word", () =>
     Effect.gen(function* () {
       const { remote, a, b, hostA, hostB, mover } = yield* world();
+      const { thread, first, cwd } = yield* workedThread(a, remote.bare, hostA.hostId);
+      const before = yield* checkoutOf(thread.id);
+      const runtimes = yield* ThreadRuntimes;
+      yield* runtimes.send(thread.id, { text: "a long step" });
+      yield* statusIs(thread.id, "running");
+      write(join(cwd, "feature.ts"), "export const feature = 2; // newer than any keep\n");
+      const lost = () =>
+        mover.move({ threadId: thread.id, to: hostB.hostId, source: "gone" }).pipe(Effect.flip);
+
+      // Its machine is connected: it isn't lost, whoever says so. The turn runs on, untouched.
+      expect((yield* lost()).message).toContain("is connected, so it isn't lost");
+      expect(yield* runtimes.status(thread.id)).toBe("running");
+      expect(first.closed).toBe(false);
+      expect(yield* checkoutOf(thread.id)).toEqual(before);
+      expect(existsSync(join(b.home, "repos"))).toBe(false);
+
+      // Its connection just dropped: its host keeps the session for minutes yet, so not yet.
+      yield* hostA.end;
+      expect((yield* lost()).message).toContain("lost its connection less than 3 minutes ago");
+      expect(yield* checkoutOf(thread.id)).toEqual(before);
+      expect(existsSync(join(b.home, "repos"))).toBe(false);
+      expect(readFileSync(join(cwd, "feature.ts"), "utf8")).toContain("newer than any keep");
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("the machine it left keeps everything until its session is open on the new one", () =>
+    Effect.gen(function* () {
+      const { remote, a, b, hostA, hostB, mover } = yield* world();
+      const { thread, sessionId, cwd } = yield* workedThread(a, remote.bare, hostA.hostId);
+      const store = yield* ThreadStore;
+
+      // The new machine's agent can't start. The thread is there, and says so; nothing is removed.
+      hostB.failing.open = true;
+      const moved = yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+      expect(moved.moved).toBe(true);
+      expect(moved.sourceKept).toContain("isn't open on new-box yet");
+      yield* statusIs(thread.id, "error");
+      expect(readFileSync(join(cwd, "build", "out.js"), "utf8")).toBe("built\n");
+      expect(existsSync(sessionFileOn(a, cwd, sessionId))).toBe(true);
+      expect((yield* store.getThread(thread.id)).relocated?.sourceHeld).toEqual([
+        { cwd, repoRoot: cloneOn(a, remote.bare) },
+      ]);
+      // A later look, with it still not open, removes nothing either.
+      expect(yield* mover.release(thread.id)).toContain("isn't open on new-box yet");
+      expect(existsSync(cwd)).toBe(true);
+
+      // Its agent starts, but finds no conversation there: the thread goes on in a new session
+      // that says so, the folders go, and the conversation's files stay where they were.
+      hostB.failing.open = false;
+      hostB.failing.blind = true;
+      const runtimes = yield* ThreadRuntimes;
+      yield* runtimes.send(thread.id, { text: "carry on" });
+      const opened = yield* eventually(
+        "a session on the new machine",
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          return fake.sessions
+            .slice(1)
+            .find(
+              (each) => each.options.threadId === thread.id && each.options.resumeId === undefined,
+            );
+        }),
+      );
+      const sent = yield* eventually(
+        "the message on the new machine",
+        Effect.sync(() => opened.sent.find((input) => input.text.endsWith("carry on"))),
+      );
+      expect(sent.text).toContain("this is a new session");
+      expect((yield* store.getThread(thread.id)).relocated).toMatchObject({ session: "rebuilt" });
+      yield* opened.completeTurn("on the new machine");
+      yield* statusIs(thread.id, "idle");
+      expect(yield* mover.release(thread.id)).toBeUndefined();
+      expect(existsSync(cwd)).toBe(false);
+      expect(existsSync(sessionFileOn(a, cwd, sessionId))).toBe(true);
+      expect((yield* store.getThread(thread.id)).relocated?.sourceHeld).toBeUndefined();
+      const there = join(cloneOn(b, remote.bare), ".worktrees", BRANCH);
+      expect(readFileSync(join(there, "feature.ts"), "utf8")).toBe("export const feature = 1;\n");
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("from a machine that is gone, it comes back as its work was last kept", () =>
+    Effect.gen(function* () {
+      const { remote, a, b, hostA, hostB, mover } = yield* world({ goneAfterMs: 0 });
       const { thread, cwd, head } = yield* workedThread(a, remote.bare, hostA.hostId);
       const store = yield* ThreadStore;
       // The periodic keep reached the remote; what was written after it did not.

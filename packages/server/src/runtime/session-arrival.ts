@@ -1,4 +1,4 @@
-import type { AgentKind, SessionRestartData, Thread } from "@gram/contracts";
+import type { AgentKind, SessionRestartData, Thread, ThreadRelocated } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { randomUUID } from "node:crypto";
 import type { ThreadStore } from "../persistence/thread-store.ts";
@@ -16,6 +16,9 @@ export interface SessionArrivalDeps {
   ) => Effect.Effect<string | undefined>;
 }
 
+const NOT_FOUND_THERE =
+  "its files were placed on the new machine, and the agent there didn't find the conversation";
+
 /** What a session that opened where its thread arrived reads first, and the transcript's mark. */
 export interface SessionArrival {
   readonly lost: string | undefined;
@@ -27,7 +30,9 @@ export interface SessionArrival {
  * else, said once each: from another Gram (`Thread.transferredFrom`), the recent turns; from
  * another machine (`Thread.relocated`), Gram's note of the move, with the recent turns when the
  * agent's own conversation didn't come with it. `lost` is what the open already found it must
- * read. Each is marked as said on the thread as it is taken.
+ * read because the agent's own conversation wasn't found: a move that carried one is then
+ * recorded as not having, so nothing calls it the same conversation and the machine the thread
+ * left keeps the files. Each is marked as said on the thread as it is taken.
  */
 export const makeSessionArrival =
   ({ store, publishUpsert, seed }: SessionArrivalDeps) =>
@@ -35,9 +40,9 @@ export const makeSessionArrival =
     Effect.gen(function* () {
       const agent = thread.model.agent;
       let reads = lost;
-      const moved = thread.transferredFrom;
-      if (moved !== undefined && moved.seeded !== true && reads === undefined) {
-        reads = yield* seed(rt, agent, moved.name);
+      const cameFrom = thread.transferredFrom;
+      if (cameFrom !== undefined && cameFrom.seeded !== true && reads === undefined) {
+        reads = yield* seed(rt, agent, cameFrom.name);
         yield* publishUpsert(
           yield* store
             .updateThread(rt.threadId, (t) =>
@@ -48,16 +53,30 @@ export const makeSessionArrival =
             .pipe(Effect.orDie),
         );
       }
-      const relocated = thread.relocated;
-      if (relocated === undefined || relocated.told === true) return { lost: reads };
+      const moved = thread.relocated;
+      if (moved === undefined || moved.told === true) return { lost: reads };
+      const notFound = moved.session === "carried" && lost !== undefined;
+      const relocated: ThreadRelocated = notFound
+        ? { ...moved, session: "rebuilt", sessionNote: NOT_FOUND_THERE }
+        : moved;
       const turns =
         relocated.session === "rebuilt" && reads === undefined ? yield* seed(rt, agent) : reads;
       yield* publishUpsert(
         yield* store
           .updateThread(rt.threadId, (t) =>
-            t.relocated === undefined || t.relocated.at !== relocated.at
+            t.relocated === undefined || t.relocated.at !== moved.at
               ? t
-              : { ...t, relocated: { ...t.relocated, told: true } },
+              : {
+                  ...t,
+                  relocated: {
+                    ...t.relocated,
+                    session: relocated.session,
+                    ...(relocated.sessionNote === undefined
+                      ? {}
+                      : { sessionNote: relocated.sessionNote }),
+                    told: true,
+                  },
+                },
           )
           .pipe(Effect.orDie),
       );

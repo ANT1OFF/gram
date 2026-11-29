@@ -2,7 +2,15 @@
 // Real files in temp folders; no agent runs.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { type CarriedSessionRef, isCarriedFileOf, ThreadId } from "@gram/contracts";
@@ -112,7 +120,7 @@ describe("carrying a session's files between two machines", () => {
           const landed = join(to.projects, encodeCwdExact(next));
           expect(existsSync(landed)).toBe(false);
 
-          expect(yield* to.carry.place({ ...there, threadId: THREAD, files })).toEqual({
+          expect(yield* to.carry.place({ ...there, threadId: THREAD, files })).toMatchObject({
             placed: true,
           });
           expect(readFileSync(join(landed, `${SESSION}.jsonl`), "utf8")).toBe("the conversation\n");
@@ -143,7 +151,7 @@ describe("carrying a session's files between two machines", () => {
         const ref: CarriedSessionRef = { agent: "codex", sessionId: SESSION, cwd: "/srv/repo" };
         const files = yield* send(from, to, ref, ref);
         expect(files).toEqual([{ name, size: 12, sha256: sha("the rollout\n") }]);
-        expect(yield* to.carry.place({ ...ref, threadId: THREAD, files })).toEqual({
+        expect(yield* to.carry.place({ ...ref, threadId: THREAD, files })).toMatchObject({
           placed: true,
         });
         expect(readFileSync(join(to.home, ".codex", "sessions", ...name.split("/")), "utf8")).toBe(
@@ -194,6 +202,82 @@ describe("carrying a session's files between two machines", () => {
         expect(existsSync(join(to.home, ".claude"))).toBe(false);
       }),
     ),
+  );
+
+  it.effect("a link anywhere on the way to a session's file is never read or written through", () =>
+    withMachines((from, to) =>
+      Effect.gen(function* () {
+        const cwd = "/srv/repo";
+        const ref: CarriedSessionRef = { agent: "claude", sessionId: SESSION, cwd };
+        // The project's folder is a link to a folder elsewhere that holds a file of that name.
+        const elsewhere = join(from.dir, "elsewhere");
+        put(join(elsewhere, `${SESSION}.jsonl`), "not this session's\n");
+        mkdirSync(from.projects, { recursive: true });
+        symlinkSync(elsewhere, join(from.projects, encodeCwdExact(cwd)));
+        expect((yield* from.carry.list(ref)).files).toEqual([]);
+        const read = yield* from.carry
+          .read({ ...ref, name: `${SESSION}.jsonl`, offset: 0, length: 64 })
+          .pipe(Effect.flip);
+        expect(read._tag).toBe("InvalidState");
+
+        // A second name for a file (a hard link) is not the session's own either.
+        const other = machine();
+        const real = join(other.projects, encodeCwdExact(cwd), `${SESSION}.jsonl`);
+        put(real, "the conversation\n");
+        linkSync(real, join(other.dir, "another-name"));
+        expect((yield* other.carry.list(ref)).files).toEqual([]);
+        removeDir(other.dir);
+
+        // Where it lands, a project folder that is a link takes nothing, and nothing goes through it.
+        const outside = join(to.dir, "outside");
+        mkdirSync(outside);
+        mkdirSync(to.projects, { recursive: true });
+        symlinkSync(outside, join(to.projects, encodeCwdExact(cwd)));
+        const data = Buffer.from("the conversation\n").toString("base64");
+        const file = { name: `${SESSION}.jsonl`, size: 17, sha256: sha("the conversation\n") };
+        yield* to.carry.write({ ...ref, threadId: THREAD, name: file.name, offset: 0, data });
+        const placed = yield* to.carry
+          .place({ ...ref, threadId: THREAD, files: [file] })
+          .pipe(Effect.flip);
+        expect(placed._tag).toBe("InvalidState");
+        expect(readdirSync(outside)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "a move taken back removes what it put there, never a session that was there before",
+    () =>
+      withMachines((from, to) =>
+        Effect.gen(function* () {
+          const old = "/srv/old/repo";
+          const next = "/srv/new/repo";
+          const ref: CarriedSessionRef = { agent: "claude", sessionId: SESSION, cwd: old };
+          const there: CarriedSessionRef = { ...ref, cwd: next };
+          put(join(from.projects, encodeCwdExact(old), `${SESSION}.jsonl`), "the conversation\n");
+          put(join(from.projects, encodeCwdExact(old), SESSION, "tool-results", "a.txt"), "out\n");
+          // The machine it moves to kept a copy of the conversation from an earlier stay, in the
+          // folder of another path, and already has one of the files where this move puts them.
+          const kept = join(to.projects, encodeCwdExact("/srv/earlier/repo"), `${SESSION}.jsonl`);
+          put(kept, "the conversation as it was then\n");
+          const landed = join(to.projects, encodeCwdExact(next));
+          put(join(landed, `${SESSION}.jsonl`), "the conversation\n");
+
+          const files = yield* send(from, to, ref, there);
+          const placed = yield* to.carry.place({ ...there, threadId: THREAD, files });
+          expect(placed).toEqual({ placed: true, installed: [`${SESSION}/tool-results/a.txt`] });
+
+          // Taken back: only what this move installed goes.
+          yield* to.carry.drop({ ...there, threadId: THREAD, only: placed.installed ?? [] });
+          expect(existsSync(join(landed, SESSION, "tool-results", "a.txt"))).toBe(false);
+          expect(readFileSync(join(landed, `${SESSION}.jsonl`), "utf8")).toBe("the conversation\n");
+          expect(readFileSync(kept, "utf8")).toBe("the conversation as it was then\n");
+          // A move that placed nothing takes nothing back, wherever a session of that id is.
+          yield* to.carry.drop({ ...there, threadId: THREAD, only: [] });
+          expect(existsSync(join(landed, `${SESSION}.jsonl`))).toBe(true);
+          expect(existsSync(kept)).toBe(true);
+        }),
+      ),
   );
 
   it.effect(

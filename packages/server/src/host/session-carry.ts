@@ -15,8 +15,8 @@ import {
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, open, readdir, rename, rm, unlink } from "node:fs/promises";
-import { canonicalizeOrOwned, isPhysicallyInside } from "@gram/git";
+import { copyFile, link, lstat, mkdir, open, readdir, rm, unlink } from "node:fs/promises";
+import { canonicalizeOrOwned, tryRealPath } from "@gram/git";
 import { dirname, isAbsolute, join } from "node:path";
 import { encodeCwdExact } from "../orchestration/claude-project-path.ts";
 
@@ -62,10 +62,25 @@ export interface HostSessionCarry<E = InvalidState | HostFailed> {
       readonly threadId: ThreadId;
       readonly files: ReadonlyArray<CarriedFile>;
     },
-  ) => Effect.Effect<{ readonly placed: boolean; readonly note?: string }, E>;
-  /** Removes the session's files here, and anything staged for the thread. */
+  ) => Effect.Effect<
+    {
+      readonly placed: boolean;
+      /** The files this call put in place; one already there, the same, is not among them. */
+      readonly installed?: ReadonlyArray<string>;
+      readonly note?: string;
+    },
+    E
+  >;
+  /**
+   * Removes what is staged for the thread, and the session's files: with `only`, those names in
+   * the folder a `place` for this `cwd` puts them and nothing else (what an abandoned move takes
+   * back); without, the session's files wherever they are here (where a thread left).
+   */
   readonly drop: (
-    request: CarriedSessionRef & { readonly threadId: ThreadId },
+    request: CarriedSessionRef & {
+      readonly threadId: ThreadId;
+      readonly only?: ReadonlyArray<string>;
+    },
   ) => Effect.Effect<{ readonly dropped: boolean }, E>;
 }
 
@@ -182,19 +197,37 @@ const digestOf = async (path: string): Promise<{ size: number; sha256: string }>
   }
 };
 
-const regular = async (path: string): Promise<boolean> =>
-  (await lstat(path).catch(() => undefined))?.isFile() === true;
+const pathOf = (root: string, name: string) => join(root, ...name.split("/"));
 
-const walk = async (root: string, from: string, depth: number): Promise<Array<string>> => {
+interface Place {
+  readonly root: string;
+  readonly bucket: string;
+}
+
+const relOf = (place: Place, name: string) =>
+  place.bucket === "" ? name : `${place.bucket}/${name}`;
+
+const ownPath = async (place: Place, name: string): Promise<string | undefined> => {
+  const root = await tryRealPath(place.root);
+  if (root === undefined) return undefined;
+  const path = pathOf(root, relOf(place, name));
+  return (await tryRealPath(path)) === path ? path : undefined;
+};
+
+const ownFile = async (place: Place, name: string): Promise<string | undefined> => {
+  const path = await ownPath(place, name);
+  const stat = path === undefined ? undefined : await lstat(path).catch(() => undefined);
+  return stat?.isFile() === true && stat.nlink === 1 ? path : undefined;
+};
+
+const walk = async (dir: string, from: string, depth: number): Promise<Array<string>> => {
   if (depth > WALK_DEPTH) return [];
-  const entries = await readdir(join(root, ...from.split("/")), { withFileTypes: true }).catch(
-    () => [],
-  );
+  const entries = await readdir(pathOf(dir, from), { withFileTypes: true }).catch(() => []);
   const found: Array<string> = [];
   for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
     const name = `${from}/${entry.name}`;
     if (entry.isFile()) found.push(name);
-    else if (entry.isDirectory()) found.push(...(await walk(root, name, depth + 1)));
+    else if (entry.isDirectory()) found.push(...(await walk(dir, name, depth + 1)));
   }
   return found;
 };
@@ -209,24 +242,17 @@ const filesIn = async (dir: string): Promise<Array<string>> =>
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name);
 
-const namesIn = async (ref: CarriedSessionRef, root: string): Promise<Array<string>> => {
-  if (ref.agent === "claude") {
-    const own = `${ref.sessionId}.jsonl`;
-    return [
-      ...((await regular(join(root, own))) ? [own] : []),
-      ...(await walk(root, ref.sessionId, 1)),
-    ];
-  }
+const namesIn = async (ref: CarriedSessionRef, dir: string): Promise<Array<string>> => {
+  if (ref.agent === "claude")
+    return [`${ref.sessionId}.jsonl`, ...(await walk(dir, ref.sessionId, 1))];
   const found: Array<string> = [];
-  for (const year of await foldersNamed(root, /^\d{4}$/))
-    for (const month of await foldersNamed(join(root, year), /^\d{2}$/))
-      for (const day of await foldersNamed(join(root, year, month), /^\d{2}$/))
-        for (const file of await filesIn(join(root, year, month, day)))
+  for (const year of await foldersNamed(dir, /^\d{4}$/))
+    for (const month of await foldersNamed(join(dir, year), /^\d{2}$/))
+      for (const day of await foldersNamed(join(dir, year, month), /^\d{2}$/))
+        for (const file of await filesIn(join(dir, year, month, day)))
           found.push(`${year}/${month}/${day}/${file}`);
   return found;
 };
-
-const pathOf = (root: string, name: string) => join(root, ...name.split("/"));
 
 const admitted = (ref: CarriedSessionRef) => {
   if (!isCarriedSessionId(ref.sessionId)) throw refuse("That isn't a session id.");
@@ -238,63 +264,61 @@ const owned = (ref: CarriedSessionRef, name: string) => {
     throw refuse("That isn't a file of this session.");
 };
 
-const sessionFilesIn = async (ref: CarriedSessionRef, root: string): Promise<Array<string>> => {
+const sessionFilesIn = async (ref: CarriedSessionRef, place: Place): Promise<Array<string>> => {
   const found: Array<string> = [];
-  for (const name of await namesIn(ref, root)) {
+  for (const name of await namesIn(ref, pathOf(place.root, place.bucket))) {
     if (!isCarriedFileOf(ref.agent, ref.sessionId, name)) continue;
-    const path = pathOf(root, name);
-    if ((await regular(path)) && (await isPhysicallyInside(root, path))) found.push(name);
+    if ((await ownFile(place, name)) !== undefined) found.push(name);
   }
   return found;
 };
 
 const moveInto = async (from: string, to: string) => {
-  await rename(from, to).catch(async (error: unknown) => {
+  try {
+    await link(from, to);
+  } catch (error) {
     if (errnoCode(error) !== "EXDEV") throw error;
     await copyFile(from, to, constants.COPYFILE_EXCL);
-    await unlink(from);
-  });
+  }
+  await unlink(from);
 };
 
-const claudeFolders = (projects: string, cwd: string): Array<string> =>
+const claudeBuckets = (cwd: string): Array<string> =>
   [...new Set([cwd, canonicalizeOrOwned(cwd)])]
     .map(encodeCwdExact)
-    .filter((name) => name.length <= CLAUDE_PROJECT_NAME_MAX)
-    .map((name) => join(projects, name));
+    .filter((name) => name.length <= CLAUDE_PROJECT_NAME_MAX);
+
+const codexPlace = (roots: SessionCarryRoots, ref: CarriedSessionRef): Place => {
+  const root = roots.codexSessions(ref.home);
+  if (root === undefined) throw refuse("That Codex home's sessions aren't carried.");
+  return { root, bucket: "" };
+};
 
 const located = async (
   roots: SessionCarryRoots,
   ref: CarriedSessionRef,
-): Promise<string | undefined> => {
+): Promise<Place | undefined> => {
   if (ref.agent === "codex") {
-    const root = roots.codexSessions(ref.home);
-    if (root === undefined) throw refuse("That Codex home's sessions aren't carried.");
-    return existsSync(root) ? root : undefined;
+    const place = codexPlace(roots, ref);
+    return existsSync(place.root) ? place : undefined;
   }
-  const projects = roots.claudeProjects;
-  if (projects === undefined) return undefined;
+  const root = roots.claudeProjects;
+  if (root === undefined) return undefined;
   const file = `${ref.sessionId}.jsonl`;
-  for (const dir of claudeFolders(projects, ref.cwd))
-    if (await regular(join(dir, file))) return dir;
+  const holds = async (bucket: string) => (await ownFile({ root, bucket }, file)) !== undefined;
+  for (const bucket of claudeBuckets(ref.cwd)) if (await holds(bucket)) return { root, bucket };
   const others: Array<string> = [];
-  for (const name of await foldersNamed(projects, /./)) {
-    const dir = join(projects, name);
-    if (await regular(join(dir, file))) others.push(dir);
-  }
-  return others.length === 1 ? others[0] : undefined;
+  for (const bucket of await foldersNamed(root, /./)) if (await holds(bucket)) others.push(bucket);
+  return others.length === 1 ? { root, bucket: others[0]! } : undefined;
 };
 
-const target = (roots: SessionCarryRoots, ref: CarriedSessionRef): string => {
-  if (ref.agent === "codex") {
-    const root = roots.codexSessions(ref.home);
-    if (root === undefined) throw refuse("That Codex home's sessions aren't carried.");
-    return root;
-  }
+const target = (roots: SessionCarryRoots, ref: CarriedSessionRef): Place => {
+  if (ref.agent === "codex") return codexPlace(roots, ref);
   if (roots.claudeProjects === undefined) throw refuse("This host runs no Claude Code.");
-  const name = encodeCwdExact(canonicalizeOrOwned(ref.cwd));
-  if (name.length > CLAUDE_PROJECT_NAME_MAX)
+  const bucket = encodeCwdExact(canonicalizeOrOwned(ref.cwd));
+  if (bucket.length > CLAUDE_PROJECT_NAME_MAX)
     throw refuse("The thread's folder path is longer than Claude Code names a sessions folder by.");
-  return join(roots.claudeProjects, name);
+  return { root: roots.claudeProjects, bucket };
 };
 
 const stagingOf = (roots: SessionCarryRoots, threadId: ThreadId, ref: CarriedSessionRef) => {
@@ -306,19 +330,22 @@ export const sessionCarryOn = (roots: SessionCarryRoots): HostSessionCarry => {
   const list: HostSessionCarry["list"] = (ref) =>
     attempt("The session's files couldn't be read", async () => {
       admitted(ref);
-      const root = await located(roots, ref);
-      if (root === undefined) return { files: [] };
-      const files: Array<CarriedFile> = [];
+      const place = await located(roots, ref);
+      if (place === undefined) return { files: [] };
+      const found: Array<{ readonly name: string; readonly path: string }> = [];
       let total = 0;
-      for (const name of await sessionFilesIn(ref, root)) {
-        const { size, sha256 } = await digestOf(pathOf(root, name));
-        total += size;
-        if (files.length >= SESSION_CARRY_MAX_FILES || total > SESSION_CARRY_MAX_BYTES)
+      for (const name of await sessionFilesIn(ref, place)) {
+        const path = await ownFile(place, name);
+        if (path === undefined) continue;
+        total += (await lstat(path)).size;
+        if (found.length >= SESSION_CARRY_MAX_FILES || total > SESSION_CARRY_MAX_BYTES)
           throw refuse(
             `The session is larger than a move carries (${Math.round(SESSION_CARRY_MAX_BYTES / 2 ** 20)} MB, ${SESSION_CARRY_MAX_FILES} files).`,
           );
-        files.push({ name, size, sha256 });
+        found.push({ name, path });
       }
+      const files: Array<CarriedFile> = [];
+      for (const { name, path } of found) files.push({ name, ...(await digestOf(path)) });
       return { files };
     });
 
@@ -326,11 +353,10 @@ export const sessionCarryOn = (roots: SessionCarryRoots): HostSessionCarry => {
     attempt("The session's file couldn't be read", async () => {
       admitted(request);
       owned(request, request.name);
-      const root = await located(roots, request);
-      if (root === undefined) throw refuse("That session isn't on this machine.");
-      const path = pathOf(root, request.name);
-      if (!(await regular(path)) || !(await isPhysicallyInside(root, path)))
-        throw refuse("That isn't a file of this session.");
+      const place = await located(roots, request);
+      if (place === undefined) throw refuse("That session isn't on this machine.");
+      const path = await ownFile(place, request.name);
+      if (path === undefined) throw refuse("That isn't a file of this session.");
       const length = Math.min(request.length, SESSION_CARRY_PART_BYTES);
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
@@ -373,7 +399,7 @@ export const sessionCarryOn = (roots: SessionCarryRoots): HostSessionCarry => {
   const place: HostSessionCarry["place"] = (request) =>
     attempt("The session's files couldn't be placed", async () => {
       admitted(request);
-      const root = target(roots, request);
+      const into = target(roots, request);
       const staging = stagingOf(roots, request.threadId, request);
       const discard = () => rm(staging, { recursive: true, force: true });
       const none = async (note: string) => {
@@ -381,50 +407,66 @@ export const sessionCarryOn = (roots: SessionCarryRoots): HostSessionCarry => {
         return { placed: false, note };
       };
       if (request.files.length === 0) return none("No file of the session was sent.");
-      const moves: Array<{ from: string; to: string }> = [];
+      await mkdir(into.root, { recursive: true, mode: 0o700 });
+      const moves: Array<{ from: string; name: string }> = [];
       for (const file of request.files) {
         owned(request, file.name);
         const from = pathOf(staging, file.name);
-        if (!(await regular(from))) return none(`${file.name} didn't arrive.`);
+        if ((await lstat(from).catch(() => undefined))?.isFile() !== true)
+          return none(`${file.name} didn't arrive.`);
         const arrived = await digestOf(from);
         if (arrived.size !== file.size || arrived.sha256 !== file.sha256)
           return none(`${file.name} arrived changed.`);
-        const to = pathOf(root, file.name);
-        const there = await lstat(to).catch(() => undefined);
-        if (there === undefined) moves.push({ from, to });
-        else if (!there.isFile() || (await digestOf(to)).sha256 !== file.sha256)
-          return none("A different session of that id is on this machine already.");
+        const there = await lstat(pathOf(into.root, relOf(into, file.name))).catch(() => undefined);
+        if (there === undefined) moves.push({ from, name: file.name });
+        else {
+          const same = await ownFile(into, file.name);
+          if (same === undefined || (await digestOf(same)).sha256 !== file.sha256)
+            return none("A different session of that id is on this machine already.");
+        }
       }
-      const placed: Array<string> = [];
-      await mkdir(root, { recursive: true, mode: 0o700 });
+      const installed: Array<{ readonly name: string; readonly path: string }> = [];
       try {
         for (const move of moves) {
-          await mkdir(dirname(move.to), { recursive: true, mode: 0o700 });
-          if (!(await isPhysicallyInside(root, dirname(move.to))))
+          const folder = dirname(relOf(into, move.name));
+          await mkdir(pathOf(into.root, folder), { recursive: true, mode: 0o700 });
+          const dir = await ownPath({ root: into.root, bucket: "" }, folder);
+          if (dir === undefined)
             throw refuse("The session's folder on this machine leads somewhere else.");
-          await moveInto(move.from, move.to);
-          placed.push(move.to);
+          const to = join(dir, move.name.slice(move.name.lastIndexOf("/") + 1));
+          await moveInto(move.from, to);
+          installed.push({ name: move.name, path: to });
         }
       } catch (error) {
-        await Promise.all(placed.map((path) => rm(path, { force: true })));
+        await Promise.all(installed.map(({ path }) => rm(path, { force: true })));
         await discard();
         throw error;
       }
       await discard();
-      return { placed: true };
+      return { placed: true, installed: installed.map(({ name }) => name) };
     });
 
   const drop: HostSessionCarry["drop"] = (request) =>
     attempt("The session's files couldn't be removed", async () => {
       admitted(request);
       await rm(stagingOf(roots, request.threadId, request), { recursive: true, force: true });
-      const root = await located(roots, request);
-      if (root === undefined) return { dropped: false };
-      const names = await sessionFilesIn(request, root);
-      for (const name of names) await rm(pathOf(root, name), { force: true });
-      if (request.agent === "claude")
-        await rm(join(root, request.sessionId), { recursive: true, force: true });
-      return { dropped: names.length > 0 };
+      const held = request.only;
+      const from = held === undefined ? await located(roots, request) : target(roots, request);
+      if (from === undefined) return { dropped: false };
+      const names = held ?? (await sessionFilesIn(request, from));
+      let dropped = false;
+      for (const name of names) {
+        owned(request, name);
+        const path = await ownFile(from, name);
+        if (path === undefined) continue;
+        await rm(path, { force: true });
+        dropped = true;
+      }
+      if (held === undefined && request.agent === "claude") {
+        const folder = await ownPath(from, request.sessionId);
+        if (folder !== undefined) await rm(folder, { recursive: true, force: true });
+      }
+      return { dropped };
     });
 
   return { list, read, write, place, drop };
