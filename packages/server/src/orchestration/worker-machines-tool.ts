@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
+import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import { machineCap, packingOn, workersOnMachine } from "./worker-packing.ts";
@@ -63,17 +64,23 @@ export const makeWorkerMachineTools = ({
         const theirs = threads.filter((thread) => thread.spawnedBy?.threadId === orchestratorId);
         const own = hostOf(effectiveCheckout(orchestrator));
         const hostsOf = new Set(theirs.map((thread) => hostOf(effectiveCheckout(thread))));
+        const atWorkOn = new Set(
+          theirs
+            .filter((thread) => thread.parked !== true && !finished.has(thread.id))
+            .map((thread) => hostOf(effectiveCheckout(thread))),
+        );
         const shown = joined().filter((machine) =>
           asWorker
             ? machine.id === hostOf(effectiveCheckout(me))
-            : hostsOf.has(machine.id) ||
-              machine.id === own ||
-              (source?.theirs(machine) === true &&
-                !threads.some(
-                  (thread) =>
-                    thread.spawnedBy !== undefined &&
-                    hostOf(effectiveCheckout(thread)) === machine.id,
-                )),
+            : (hostsOf.has(machine.id) ||
+                machine.id === own ||
+                (source?.theirs(machine) === true &&
+                  !threads.some(
+                    (thread) =>
+                      thread.spawnedBy !== undefined &&
+                      hostOf(effectiveCheckout(thread)) === machine.id,
+                  ))) &&
+              (!offlineTooLong(machine) || atWorkOn.has(machine.id)),
         );
         if (asWorker && shown.length === 0)
           return yield* fail(

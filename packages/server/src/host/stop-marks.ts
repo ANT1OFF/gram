@@ -87,6 +87,8 @@ export const MachineMarks = Schema.Struct({
   /** Readied to stop then, and whether its connection was lost since. */
   stop: Schema.optionalKey(Schema.Struct({ at: Schema.Number, left: Schema.Boolean })),
   last: Schema.optionalKey(Schema.Number),
+  /** Its connection was last lost then (`away`). */
+  left: Schema.optionalKey(Schema.Number),
   rested: Schema.optionalKey(Schema.Array(ThreadId)),
   /** Told to come back on another disk then (`expect`). */
   expected: Schema.optionalKey(Schema.Number),
@@ -200,8 +202,14 @@ export interface StopMarks {
   readonly holding: (id: HostId) => boolean;
   /** Readied within its hold and `STOPPED_RECENTLY_MS`, a connection lost or made since or not. */
   readonly recently: (id: HostId) => boolean;
-  /** The machine's connection was lost. */
+  /** The machine's connection was lost: kept as when it was last there (`lastThere`). */
   readonly away: (id: HostId) => void;
+  /**
+   * The latest time this Gram kept of the machine being there: its connection lost, a stop
+   * readied, or its host dialling in. Undefined when none was kept. For a machine that dropped
+   * before drops were kept, its last dial: earlier than it left, never later.
+   */
+  readonly lastThere: (id: HostId) => number | undefined;
   /**
    * The machine takes work again: it is no longer stopped. The threads rested for it are kept. One
    * that had left after it was readied, or was told to come back on another disk, is owed a
@@ -544,7 +552,18 @@ export const makeStopMarks = (
     away: (id) => {
       const record = get(id);
       const stop = stopOf(record);
-      if (stop !== undefined && !stop.left) note(id, { ...record, stop: { ...stop, left: true } });
+      note(id, {
+        ...record,
+        left: now(),
+        ...(stop !== undefined && !stop.left ? { stop: { ...stop, left: true } } : {}),
+      });
+    },
+    lastThere: (id) => {
+      const record = get(id);
+      const times = [record.left, record.stop?.at, record.last, record.disk?.at].filter(
+        (at): at is number => at !== undefined,
+      );
+      return times.length === 0 ? undefined : Math.max(...times);
     },
     back: (id) => note(id, backOf(get(id))),
     expect: (id) => commit(id, { ...get(id), expected: now() }),
