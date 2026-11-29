@@ -73,8 +73,7 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
-import { closeAtBoot, CutAtBootRecord } from "./cut-at-boot.ts";
-import { ContinuationBudget } from "./continuation-budget.ts";
+import { bootRecordsHere, closeAtBoot } from "./cut-at-boot.ts";
 import { browserNotReady } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
@@ -336,17 +335,8 @@ const make = Effect.gen(function* () {
       : Effect.succeed(Option.none());
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
-  const continuationBudget =
-    Option.getOrUndefined(yield* Effect.serviceOption(ContinuationBudget)) ??
-    ContinuationBudget.inMemory();
-  const cutRecord =
-    Option.getOrUndefined(yield* Effect.serviceOption(CutAtBootRecord)) ?? CutAtBootRecord.off;
-  const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(
-    store,
-    cutRecord,
-    kept.survivors,
-    yield* Clock.currentTimeMillis,
-  );
+  const { continuationBudget, cutRecord } = yield* bootRecordsHere;
+  const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
     yield* Effect.logInfo("withdrew messages the previous run never sent").pipe(

@@ -1,11 +1,14 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ThreadId, TurnId } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type { ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
+import { ContinuationBudget } from "./continuation-budget.ts";
 
 /**
  * How long a turn a boot closed waits in the record for a boot that gets to tell of it. Past this,
@@ -103,9 +106,9 @@ export const closeAtBoot = (
   store: Pick<ThreadStoreShape, "closeOpenTurns" | "listRequests" | "clearRequests" | "lastTurn">,
   record: CutAtBootRecordShape,
   survivors: ReadonlySet<ThreadId>,
-  now: number,
 ) =>
   Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
     const closed: Array<CutTurn> = [];
     for (const turn of yield* store.closeOpenTurns(now, survivors)) {
       const asked = (yield* store.listRequests(turn.threadId)).length > 0;
@@ -119,3 +122,16 @@ export const closeAtBoot = (
     );
     return { closed, told };
   });
+
+/**
+ * What this boot was given to carry across Gram's restarts: the cut-turn record and the
+ * continuation budget, or none kept and a budget for this run where nothing provides them.
+ */
+export const bootRecordsHere = Effect.gen(function* () {
+  const cutRecord =
+    Option.getOrUndefined(yield* Effect.serviceOption(CutAtBootRecord)) ?? CutAtBootRecord.off;
+  const continuationBudget =
+    Option.getOrUndefined(yield* Effect.serviceOption(ContinuationBudget)) ??
+    ContinuationBudget.inMemory();
+  return { cutRecord, continuationBudget };
+});
