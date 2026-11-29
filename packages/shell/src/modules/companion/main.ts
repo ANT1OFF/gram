@@ -88,9 +88,7 @@ const compositorOrElectronPlacer = (
     dragMover: async () => (await hyprland.dragMover()) ?? fallback.dragMover(),
     bounds: async () => {
       const at = await hyprland.bounds();
-      if (at === undefined || win.isDestroyed()) return fallback.bounds();
-      const [width = at.width, height = at.height] = win.getSize();
-      return { ...at, width, height };
+      return at === undefined || win.isDestroyed() ? fallback.bounds() : at;
     },
     areas: async () => {
       const areas = await hyprland.areas();
