@@ -193,8 +193,10 @@ export const dispatched = (reply: string): boolean => reply.trim() === "ok";
 
 /**
  * What the companion's window must be on Hyprland, whatever window rules the person has: a bare
- * icon with no frame, shadow, blur, dim or animation that never takes focus when it opens, pinned
- * over every workspace. Without these Hyprland draws a square around the round icon.
+ * icon with no frame, shadow, blur, dim or animation, pinned over every workspace, that takes focus
+ * only when clicked. Without these Hyprland draws a square around the round icon, and with
+ * focus-follows-mouse the pointer passing over the icon hands it focus and takes it back, which
+ * ends a press as it starts.
  */
 export const COMPANION_PROPS: readonly (readonly [string, string])[] = [
   ["border_size", "0"],
@@ -205,6 +207,7 @@ export const COMPANION_PROPS: readonly (readonly [string, string])[] = [
   ["no_dim", "1"],
   ["no_anim", "1"],
   ["focus_on_activate", "0"],
+  ["no_follow_mouse", "1"],
 ];
 
 /** The dispatches that give the window at `address` the companion's properties and pin it. */

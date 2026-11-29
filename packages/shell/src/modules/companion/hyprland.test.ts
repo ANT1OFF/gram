@@ -114,6 +114,7 @@ describe("companionDispatches", () => {
       "no_blur",
       "no_dim",
       "focus_on_activate",
+      "no_follow_mouse",
     ])
       expect(commands.some((command) => command.includes(`prop = "${prop}"`))).toBe(true);
     expect(commands.at(-1)).toContain('pin({ action = "enable"');

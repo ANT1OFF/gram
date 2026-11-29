@@ -92,6 +92,12 @@
 .companion-pebble[data-lifted] .companion-face {
   filter: drop-shadow(0 12px 22px color-mix(in oklab, var(--fg) 28%, transparent));
 }
+/* In its own window the face casts no shadow: the window ends 12px past the icon and a shadow
+   that reaches further is cut off straight, a square around the icon on the desktop. */
+:root[data-companion-window] .companion-face,
+:root[data-companion-window] .companion-pebble[data-lifted] .companion-face {
+  filter: none;
+}
 .companion-face-eyes,
 .companion-face {
   transform-box: fill-box;
