@@ -47,7 +47,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { TurnHooks } from "../runtime/hooks.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { AgentHosts } from "../runtime/agent-hosts.ts";
@@ -68,6 +68,7 @@ import { TranscriptSearchAppToolsLive } from "./transcript-search-tool.ts";
 import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
+import { CutAtBootRecord } from "../runtime/cut-at-boot.ts";
 import type { CiState } from "../wakes/ci-stuck.ts";
 import type { DiskSpace } from "../wakes/machine.ts";
 import { wakeConditionsLayer } from "../wakes/condition-sources.ts";
@@ -579,12 +580,41 @@ export const serverLayer = (
           }),
         }),
       ),
-      Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir })),
+      Layer.provideMerge(
+        Layer.merge(
+          ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir }),
+          CutAtBootRecord.layer(world.dir),
+        ),
+      ),
       Layer.orDie,
     )
     .pipe(Layer.provide(Layer.succeed(ServerWork)(true)));
 
 export type Server = Layer.Success<ReturnType<typeof serverLayer>>;
+
+/**
+ * Boots only the thread runtimes over `world`'s database and data folder, with no orchestration
+ * boot, and runs `body` there: the brief relaunch an update whose first stop was refused makes,
+ * which closes the open turns and is stopped before it tells anyone of them.
+ */
+export const withRuntimesOnly = <A, E>(
+  world: World,
+  body: Effect.Effect<A, E, ThreadRuntimes | ThreadStore | Scope.Scope>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        makeRuntimeTestLayer(
+          undefined,
+          undefined,
+          { ...TEST_CONFIG, dataDir: world.dir },
+          FakeAgentAdapter,
+          ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db")),
+        ).pipe(Layer.provideMerge(CutAtBootRecord.layer(world.dir))),
+      );
+      return yield* body.pipe(Effect.provide(context));
+    }),
+  );
 
 /**
  * Runs `body` against a server built for it and torn down after: calling it twice over one world

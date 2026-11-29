@@ -12,6 +12,7 @@ import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { encodeOutbox } from "./outbox.ts";
 import { IN_ERROR_DETAIL, Orchestration } from "./service.ts";
+import { wrapUpText } from "./rules.ts";
 import {
   GIT_HEAVY,
   completeTurn,
@@ -27,9 +28,52 @@ import {
   waitReal,
   waitSent,
   waitStatus,
+  withRuntimesOnly,
   withServer,
+  type World,
 } from "./test-harness.ts";
 import { inServer, sessionsOf, wakeOnEverything } from "./service-kit.ts";
+
+/** Run 1: an orchestrator and a worker whose turn is open as Gram stops. */
+const leaveTurnOpen = (world: World, resume: boolean) =>
+  withServer(
+    world,
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { session, thread } = yield* openOrchestrator(world);
+      const cut = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
+      yield* stopSilently(cut.session);
+      yield* TestClock.adjust("60 seconds");
+      yield* waitSent(thread.id, 2);
+      yield* completeTurn(session);
+      yield* settle;
+      yield* store.startTurn(cut.thread.id, "turn-cut" as TurnId, 1);
+      if (resume)
+        yield* store.updateSettings((settings) => ({
+          ...settings,
+          workspaces: { continueAfterRestart: true },
+        }));
+      return { threadId: thread.id, cut: cut.thread.id };
+    }),
+  );
+
+/** Run 2: the brief relaunch, whose own boot closes and records the open turn. */
+const briefRelaunch = (world: World, cut: ThreadId, after?: "anotherTurn") =>
+  withRuntimesOnly(
+    world,
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      expect(runtimes.cutAtBoot.map((turn) => turn.id)).toEqual(["turn-cut"]);
+      if (after === "anotherTurn") {
+        // The thread runs again before the next real boot.
+        const store = yield* ThreadStore;
+        yield* store.startTurn(cut, "turn-after" as TurnId, 2);
+        yield* store.endTurn("turn-after" as TurnId, { endedAt: 3, reason: "completed" });
+      }
+    }),
+  );
+
+const recordFile = (world: World) => nodePath.join(world.dir, "cut-at-boot.json");
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -430,6 +474,93 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "still says which worker it cut off when an update's brief relaunch closed the turn",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const first = yield* leaveTurnOpen(world, false);
+        yield* briefRelaunch(world, first.cut);
+        expect(fs.existsSync(recordFile(world))).toBe(true);
+
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            expect((yield* ThreadRuntimes).cutAtBoot.map((turn) => turn.id)).toEqual(["turn-cut"]);
+            yield* settle;
+            yield* TestClock.adjust("60 seconds");
+            const session = yield* waitSent(first.threadId, 1);
+            expect(session.sent[0]?.text).toContain(
+              `“Mail trigger” [thread ${first.cut}] is idle until messaged`,
+            );
+            yield* completeTurn(session);
+          }),
+        );
+        // That boot told of it, so the record is gone.
+        expect(fs.existsSync(recordFile(world))).toBe(false);
+      }),
+  );
+
+  it.effect("tells nothing of a recorded turn once its thread has run another", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const first = yield* leaveTurnOpen(world, true);
+      yield* briefRelaunch(world, first.cut, "anotherTurn");
+
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          expect((yield* ThreadRuntimes).cutAtBoot).toEqual([]);
+          yield* settle;
+          yield* TestClock.adjust("60 seconds");
+          yield* settle;
+          // Not continued, and not named as cut off.
+          expect(yield* sessionsOf(first.cut)).toEqual([]);
+          for (const session of yield* sessionsOf(first.threadId))
+            for (const sent of session.sent)
+              expect(sent.text).not.toContain("is idle until messaged");
+        }),
+      );
+    }),
+  );
+
+  it.effect(
+    "continues a worker the brief relaunch cut once, with Resume workers on restart on",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const first = yield* leaveTurnOpen(world, true);
+        yield* briefRelaunch(world, first.cut);
+
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            yield* settle;
+            const cut = yield* waitSent(first.cut, 1);
+            expect(cut.sent.map((sent) => sent.text)).toEqual([
+              expect.stringContaining("Gram restarted while your turn was running"),
+            ]);
+            yield* completeTurn(cut);
+            yield* settle;
+            // Whatever follows (its wrap-up), it is never asked to continue again.
+            expect(cut.sent.slice(1).map((sent) => sent.text)).toEqual([wrapUpText("ended")]);
+          }),
+        );
+
+        // The next boot has nothing left to continue.
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            expect((yield* ThreadRuntimes).cutAtBoot).toEqual([]);
+            yield* settle;
+            yield* TestClock.adjust("60 seconds");
+            yield* settle;
+            expect(yield* sessionsOf(first.cut)).toEqual([]);
+          }),
+        );
+      }),
   );
 
   it.effect(
