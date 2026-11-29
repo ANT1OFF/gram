@@ -64,7 +64,7 @@ const checked = (over: { reach?: string; ahead?: number }) => ({
   reach: {
     repository: "example-co/billing-api",
     reach: over.reach ?? "yes",
-    ...(over.reach === "no" ? { reason: "The Runheim GitHub App doesn't reach it." } : {}),
+    ...(over.reach === "no" ? { reason: "Example's GitHub App doesn't reach it." } : {}),
   },
 });
 
