@@ -47,7 +47,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { TurnHooks } from "../runtime/hooks.ts";
-import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { AgentHosts } from "../runtime/agent-hosts.ts";
@@ -575,6 +575,30 @@ export const serverLayer = (
     .pipe(Layer.provide(Layer.succeed(ServerWork)(true)));
 
 export type Server = Layer.Success<ReturnType<typeof serverLayer>>;
+
+/**
+ * Boots only the thread runtimes over `world`'s database and data folder, with no orchestration
+ * boot, and runs `body` there: the brief relaunch an update whose first stop was refused makes,
+ * which closes the open turns and is stopped before it tells anyone of them.
+ */
+export const withRuntimesOnly = <A, E>(
+  world: World,
+  body: Effect.Effect<A, E, ThreadRuntimes | ThreadStore | Scope.Scope>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(
+        makeRuntimeTestLayer(
+          undefined,
+          undefined,
+          { ...TEST_CONFIG, dataDir: world.dir },
+          FakeAgentAdapter,
+          ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db")),
+        ).pipe(Layer.provideMerge(CutAtBootRecord.layer(world.dir))),
+      );
+      return yield* body.pipe(Effect.provide(context));
+    }),
+  );
 
 /**
  * Runs `body` against a server built for it and torn down after: calling it twice over one world
