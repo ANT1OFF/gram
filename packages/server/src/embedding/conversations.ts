@@ -4,9 +4,11 @@ import {
   CONVERSATION_REPLY_MAX,
   embeddingOn,
   InvalidState,
+  type OwnedConversation,
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +20,7 @@ import { ServerConfig } from "../config.ts";
 import { EventHub, isThreadRemoved } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { DAY_MS } from "../zone-time.ts";
 import { EventSink } from "./event-sink.ts";
 import { keepReplyFiles, type ReplyFile } from "./reply-files.ts";
 
@@ -25,6 +28,7 @@ import { keepReplyFiles, type ReplyFile } from "./reply-files.ts";
 export const NO_HOST = "This server sends no replies: it has no embedding host's event sink.";
 
 const refuse = (message: string) => new InvalidState({ message });
+const CONVERSATION_IDLE_MS = 30 * DAY_MS;
 
 export interface ConversationsShape {
   /** Whether replies can go anywhere: hosted features on and an event sink configured. */
@@ -38,7 +42,7 @@ export interface ConversationsShape {
    * Like `arrive`, but the host says `threadId` answers the conversation now: one another thread
    * owns moves to it, and that thread's `reply` there is refused from then on. Only the embedding
    * host's own message asks for this (`claimConversation`); the host routes its conversations and
-   * knows which thread answers each. When `threadId` already owns as many as it may, nothing moves.
+   * knows which thread answers each. A full thread must have an idle conversation it can release.
    * Answers the owner.
    */
   readonly claim: (threadId: ThreadId, conversation: ConversationRef) => Effect.Effect<ThreadId>;
@@ -69,6 +73,15 @@ export interface ConversationsShape {
 
 const owns = (thread: Pick<Thread, "conversations">, id: string) =>
   (thread.conversations ?? []).some((each) => each.id === id);
+
+const oldestIdle = (list: ReadonlyArray<OwnedConversation>, cutoff: number) => {
+  let oldest: { id: string; lastActiveAt: number } | undefined;
+  for (const { id, lastActiveAt } of list) {
+    if (lastActiveAt === undefined || lastActiveAt > cutoff) continue;
+    if (oldest === undefined || lastActiveAt < oldest.lastActiveAt) oldest = { id, lastActiveAt };
+  }
+  return oldest?.id;
+};
 
 export class Conversations extends Context.Service<Conversations, ConversationsShape>()(
   "@gram/server/Conversations",
@@ -104,7 +117,7 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
 
       const update = (
         threadId: ThreadId,
-        f: (list: ReadonlyArray<ConversationRef>) => ReadonlyArray<ConversationRef>,
+        f: (list: ReadonlyArray<OwnedConversation>) => ReadonlyArray<OwnedConversation>,
       ) =>
         runtimes.updateThread(threadId, (thread) => {
           const next = f(thread.conversations ?? []);
@@ -112,25 +125,59 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
           return next.length === 0 ? rest : { ...rest, conversations: [...next] };
         });
 
+      const touch = (threadId: ThreadId, ref: ConversationRef, lastActiveAt: number) =>
+        update(threadId, (list) =>
+          list.map((each) => (each.id === ref.id ? { ...each, ...ref, lastActiveAt } : each)),
+        ).pipe(Effect.ignore);
+
+      const slotFor = (thread: Thread, now: number) =>
+        Effect.gen(function* () {
+          const list = thread.conversations ?? [];
+          if (list.length < CONVERSATIONS_PER_THREAD_MAX) return { shed: undefined };
+          const shed = oldestIdle(list, now - CONVERSATION_IDLE_MS);
+          if (shed !== undefined) return { shed };
+          if (list.some((each) => each.lastActiveAt === undefined))
+            yield* update(thread.id, (owned) =>
+              owned.map((each) =>
+                each.lastActiveAt === undefined ? { ...each, lastActiveAt: now } : each,
+              ),
+            ).pipe(Effect.ignore);
+          return undefined;
+        });
+
+      const accept = (
+        thread: ThreadId,
+        conversation: ConversationRef,
+        lastActiveAt: number,
+        shed: string | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const saved = yield* update(thread, (list) => [
+            ...list.filter((each) => each.id !== shed),
+            { ...conversation, lastActiveAt },
+          ]).pipe(Effect.option);
+          if (Option.isNone(saved)) return;
+          if (shed !== undefined) yield* told(shed, undefined);
+          yield* told(conversation.id, thread);
+        });
+
       const arrive: ConversationsShape["arrive"] = (threadId, conversation) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
             const owner = yield* ownerOf(conversation.id);
             if (owner !== undefined) {
-              if (owner.id === threadId && conversation.label !== undefined)
-                yield* update(threadId, (list) =>
-                  list.map((each) => (each.id === conversation.id ? conversation : each)),
-                ).pipe(Effect.ignore);
+              yield* touch(
+                owner.id,
+                owner.id === threadId ? conversation : { id: conversation.id },
+                now,
+              );
               return owner.id;
             }
             const thread = yield* store.getThread(threadId).pipe(Effect.option);
-            if (
-              Option.isNone(thread) ||
-              (thread.value.conversations ?? []).length >= CONVERSATIONS_PER_THREAD_MAX
-            )
-              return threadId;
-            yield* update(threadId, (list) => [...list, conversation]).pipe(Effect.ignore);
-            yield* told(conversation.id, threadId);
+            if (Option.isNone(thread)) return threadId;
+            const slot = yield* slotFor(thread.value, now);
+            if (slot !== undefined) yield* accept(threadId, conversation, now, slot.shed);
             return threadId;
           }),
         );
@@ -138,25 +185,22 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
       const claim: ConversationsShape["claim"] = (threadId, conversation) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
             const owner = yield* ownerOf(conversation.id);
             const thread = yield* store.getThread(threadId).pipe(Effect.option);
             if (Option.isNone(thread)) return owner?.id ?? threadId;
-            const ref = owner?.conversations?.find((each) => each.id === conversation.id);
-            const taken = { ...ref, ...conversation };
             if (owner?.id === threadId) {
-              yield* update(threadId, (list) =>
-                list.map((each) => (each.id === conversation.id ? taken : each)),
-              ).pipe(Effect.ignore);
+              yield* touch(threadId, conversation, now);
               return threadId;
             }
-            if ((thread.value.conversations ?? []).length >= CONVERSATIONS_PER_THREAD_MAX)
-              return owner?.id ?? threadId;
+            const slot = yield* slotFor(thread.value, now);
+            if (slot === undefined) return owner?.id ?? threadId;
+            const ref = owner?.conversations?.find((each) => each.id === conversation.id);
             if (owner !== undefined)
               yield* update(owner.id, (list) =>
                 list.filter((each) => each.id !== conversation.id),
               ).pipe(Effect.ignore);
-            yield* update(threadId, (list) => [...list, taken]).pipe(Effect.ignore);
-            yield* told(conversation.id, threadId);
+            yield* accept(threadId, { ...ref, ...conversation }, now, slot.shed);
             return threadId;
           }),
         );
@@ -188,9 +232,11 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
             yield* update(from, (list) => list.filter((each) => !gone.has(each.id))).pipe(
               Effect.mapError((e) => refuse(e.message)),
             );
-            yield* update(to, (list) => [...list, ...refs]).pipe(
-              Effect.mapError((e) => refuse(e.message)),
-            );
+            const lastActiveAt = yield* Clock.currentTimeMillis;
+            yield* update(to, (list) => [
+              ...list,
+              ...refs.map((ref) => ({ ...ref, lastActiveAt })),
+            ]).pipe(Effect.mapError((e) => refuse(e.message)));
             for (const ref of refs) yield* told(ref.id, to);
           }),
         );
@@ -233,6 +279,7 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
                     }),
               },
             });
+            yield* touch(threadId, { id }, yield* Clock.currentTimeMillis);
             return { id: replyId, kept };
           }),
         );
@@ -254,8 +301,13 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
                 const taken = left
                   .filter((each) => !owns(back, each.id))
                   .slice(0, Math.max(0, room));
-                if (taken.length > 0)
-                  yield* update(back.id, (list) => [...list, ...taken]).pipe(Effect.ignore);
+                if (taken.length > 0) {
+                  const lastActiveAt = yield* Clock.currentTimeMillis;
+                  yield* update(back.id, (list) => [
+                    ...list,
+                    ...taken.map((ref) => ({ ...ref, lastActiveAt })),
+                  ]).pipe(Effect.ignore);
+                }
                 for (const each of left)
                   yield* told(each.id, taken.includes(each) ? back.id : undefined);
                 return;
