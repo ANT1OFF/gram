@@ -159,7 +159,11 @@ turn on is the caller's own step.
    here is of that repository (`Project.originIdentity`, the thread's own project first), never a
    clone made for the move, as a plain folder directly under its `.worktrees`, on the branch Gram
    recorded (one the other machine says differs refuses the move), never taking a branch checked
-   out in a folder here. It arrives untrusted until the user trusts it (`thread.trustFolder`, a
+   out in a folder here. It arrives untrusted until the user trusts it; the move records the
+   folders it made here (`relocated.arrived`), and only those are trusted by the user's
+   `thread.trustFolder` (never a fork's pull request head, one already untrusted where it came
+   from or one the thread is put in later; going up again, a folder that came untrusted leaves
+   without that mark) (a
    the computer's own user's call, never a member's, a window's or an agent's; `arrivedUntrusted`). A folder here is removed only while it is exactly
    as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`: same tree, HEAD at or below,
    not locked, no link at its path, no other repository, an ignored folder's included); the

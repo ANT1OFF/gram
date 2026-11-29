@@ -621,7 +621,7 @@ whole sequence and what is built so far.
   the project's own checkout is never moved. It arrives untrusted until you trust it (**Trust this
   folder**, above the thread's composer): its sessions open without the folder's own hooks, allow
   rules and MCP servers, and once trusted its next session loads them. A fork's pull request
-  folder stays untrusted. Moved up, its folder here is removed once its session is open on the
+  folder stays untrusted, and so does any folder a move didn't make here. Moved up, its folder here is removed once its session is open on the
   other machine, with the files git ignores in it, but only while it is still exactly as its
   work was kept, isn't locked or reached through a link, and holds no other repository;
   otherwise it is left and the move says so. Its conversation file here stays; moved back

@@ -302,7 +302,7 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
       const inIgnored = repositoryIn(
         ignored.stdout
           .split("\n")
-          .filter((dir) => dir.endsWith("/"))
+          .filter((dir) => dir.endsWith("/") && !/(?:^|\/)node_modules\/$/.test(dir))
           .map((dir) => nodePath.join(cwd, dir)),
       );
       if (inIgnored === "unread") return "what git ignores in it was too much to check";
@@ -390,8 +390,10 @@ export const trustArrived = (
           "Only a folder a move brought to this computer is trusted here; a fork's pull request stays untrusted.",
         threadId: thread.id,
       });
+    const arrived = thread.relocated?.arrived ?? [];
     for (const folder of [thread.checkout, ...(thread.extraCheckouts ?? [])])
-      if (isLocalHost(folder) && folder.untrusted === true) trustWorktree(folder.path);
+      if (isLocalHost(folder) && folder.untrusted === true && arrived.includes(folder.path))
+        trustWorktree(folder.path);
     yield* runtimes.updateThread(thread.id, withArrivedTrusted);
     yield* runtimes.restSession(thread.id);
   });

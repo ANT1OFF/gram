@@ -16,7 +16,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { arrivedUntrusted, InvalidState, LOCAL_HOST_ID } from "@gram/contracts";
-import { isUntrustedWorktree, trustWorktree } from "@gram/git";
+import { isUntrustedWorktree, markUntrustedWorktree, trustWorktree } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { hasGit, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -553,5 +553,97 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
       expect(moved.sourceKept).toContain("isn't a folder Gram made in its project's .worktrees");
       expect(existsSync(odd)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+  it.live("trust never lifts a fork's head the thread is put in after its move", () =>
+    Effect.gen(function* () {
+      const { remote, a, here, hostA, mover } = yield* world();
+      const project = cloneOn(here, remote.bare);
+      const { thread } = yield* workedThread(a, remote.bare, hostA.hostId, project);
+      yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      yield* trustArrived(runtimes, yield* store.getThread(thread.id));
+      // A fork's pull request head here, marked as its checkout marks it, and the thread moved in.
+      const fork = join(project, ".worktrees", "fork-pr");
+      run(project, "worktree", "add", "--quiet", "-b", "fork-pr", fork, "main");
+      markUntrustedWorktree(fork);
+      yield* runtimes.moveCheckout(thread.id, {
+        kind: "worktree",
+        path: fork,
+        branch: "fork-pr",
+        repoRoot: project,
+        untrusted: true,
+      });
+      const now = yield* store.getThread(thread.id);
+      expect(arrivedUntrusted(now)).toBe(false);
+
+      const refused = yield* trustArrived(runtimes, now).pipe(Effect.flip);
+
+      expect(refused.message).toContain("a fork's pull request stays untrusted");
+      expect(isUntrustedWorktree(fork)).toBe(true);
+      expect((yield* checkoutOf(thread.id)).untrusted).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "a folder untrusted before it went up isn't trusted by the person when it comes back",
+    () =>
+      Effect.gen(function* () {
+        const { remote, here, hostB, mover } = yield* world();
+        const { thread, cwd } = yield* workedThread(here, remote.bare, undefined);
+        // The thread's folder here is a fork's pull request head: untrusted on record and marked.
+        markUntrustedWorktree(cwd);
+        const store = yield* ThreadStore;
+        yield* store.updateThread(thread.id, (t) => ({
+          ...t,
+          checkout: { ...t.checkout, untrusted: true },
+        }));
+        yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+        yield* statusIs(thread.id, "idle");
+        yield* mover.release(thread.id);
+        yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+        const back = yield* store.getThread(thread.id);
+
+        expect(back.checkout.untrusted).toBe(true);
+        expect(arrivedUntrusted(back)).toBe(false);
+        expect(
+          (yield* trustArrived(yield* ThreadRuntimes, back).pipe(Effect.flip)).message,
+        ).toContain("stays untrusted");
+        expect(isUntrustedWorktree(back.checkout.path)).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "down untrusted, up again, and back: the folder that came here is trustable each time",
+    () =>
+      Effect.gen(function* () {
+        const { remote, a, here, hostA, hostB, mover } = yield* world();
+        const project = cloneOn(here, remote.bare);
+        const { thread } = yield* workedThread(a, remote.bare, hostA.hostId, project);
+        yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+        yield* statusIs(thread.id, "idle");
+        yield* mover.release(thread.id);
+        // Up again without the person trusting it: "untrusted until trusted" was this computer's mark.
+        yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+        expect((yield* checkoutOf(thread.id)).untrusted).toBeUndefined();
+        yield* statusIs(thread.id, "idle");
+        yield* mover.release(thread.id);
+        yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+        expect(arrivedUntrusted(yield* (yield* ThreadStore).getThread(thread.id))).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "a folder here with an installed dependency's repository in node_modules still goes",
+    () =>
+      Effect.gen(function* () {
+        const { said, cwd } = yield* heldThenOpened((folder, clone) => {
+          // Installs git ignores at the folder's top, one of them a clone: no one's work.
+          appendFileSync(join(clone, ".git", "info", "exclude"), "node_modules/\n");
+          run(folder, "init", "--quiet", join(folder, "node_modules", "a-git-dependency"));
+        });
+        expect(said).toBe("");
+        expect(existsSync(cwd)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 });

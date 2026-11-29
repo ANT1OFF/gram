@@ -16,19 +16,17 @@ import {
   type WorkerPlacement,
 } from "@gram/contracts";
 import { hostServes } from "@gram/contracts/host";
-import { randomWorktreeName } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
-import { carriedRefOf, heldOf, PLAIN_FOLDER } from "./moved-folders.ts";
+import { type KeptFolder, makeFolder } from "./move-folder.ts";
+import { carriedRefOf, heldOf } from "./moved-folders.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork, keptOf } from "./stop-resume.ts";
-import { FOLDER_THERE } from "./stop.ts";
 import { makeMoveOwed } from "./worker-move-owed.ts";
 import { makeMoveSource } from "./worker-move-source.ts";
 
@@ -40,8 +38,6 @@ export const EXCLUSIVE_STAYS =
   'It was placed on an exclusive machine, so that nothing else reads its files and it reads nobody\'s. It moves only to another exclusive machine of its own (sandbox: {"own": true, "exclusive": true}). Any other place for it is the user\'s own to choose.';
 
 const KEEP_WITHIN = "3 minutes";
-const CLONE_WITHIN = "10 minutes";
-const RESTORE_WITHIN = "10 minutes";
 const CARRY_WITHIN = "5 minutes";
 const TIDY_WITHIN = "2 minutes";
 /** The place a move takes on the machine it goes to, by whoever decides placements. */
@@ -132,9 +128,6 @@ export interface WorkerMoveDeps {
 
 const cut = (text: string, max = 400) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-const joinFor = (path: string) =>
-  path.includes("\\") && !path.includes("/") ? nodePath.win32 : nodePath.posix;
-
 const foldersOf = (thread: Thread): ReadonlyArray<Checkout> => [
   thread.checkout,
   ...(thread.extraCheckouts ?? []),
@@ -176,92 +169,6 @@ const nameOf = (deps: WorkerMoveDeps, id: HostId): string =>
   isLocalHost({ hostId: id })
     ? "this computer"
     : (deps.hosts.list().find((machine) => machine.id === id)?.name ?? id);
-
-interface KeptFolder {
-  readonly folder: Checkout;
-  readonly url: string;
-  readonly commit?: string;
-  readonly ref?: string;
-  readonly caughtUp: boolean;
-  readonly branch?: string;
-  readonly kept: MovedFolder["kept"];
-  readonly savedAt?: number;
-}
-
-const makeFolder = (connection: MoveEnd, threadId: ThreadId, kept: KeptFolder) =>
-  Effect.gen(function* () {
-    const restore = connection.stop.restore!;
-    const { path: repoPath } = yield* connection.repos.ensure(kept.url).pipe(
-      Effect.mapError((error) =>
-        refuse(`That machine couldn't clone the repository: ${cut(error.message)}`),
-      ),
-      Effect.timeoutOrElse({
-        duration: CLONE_WITHIN,
-        orElse: () => Effect.fail(refuse("That machine took too long to clone the repository.")),
-      }),
-    );
-    const paths = joinFor(repoPath);
-    const restoreAt = (cwd: string) =>
-      restore({
-        threadId,
-        cwd,
-        url: kept.url,
-        ...(kept.branch === undefined ? {} : { branch: kept.branch }),
-        ...(kept.commit === undefined ? {} : { commit: kept.commit }),
-        ...(kept.ref !== undefined
-          ? { ref: kept.ref }
-          : kept.commit === undefined
-            ? {}
-            : { caughtUp: true }),
-      }).pipe(
-        Effect.timeoutOrElse({
-          duration: RESTORE_WITHIN,
-          orElse: () => Effect.fail(refuse("That machine took too long to make its folder.")),
-        }),
-        Effect.mapError((error) =>
-          error instanceof InvalidState
-            ? error
-            : refuse(`Its folder couldn't be made on that machine: ${cut(error.message)}`),
-        ),
-      );
-    const named = joinFor(kept.folder.path).basename(kept.folder.path);
-    let cwd = paths.join(
-      repoPath,
-      ".worktrees",
-      PLAIN_FOLDER.test(named) ? named : randomWorktreeName(),
-    );
-    let answer = yield* restoreAt(cwd);
-    if (!answer.restored && (answer.there === true || answer.note === FOLDER_THERE)) {
-      cwd = paths.join(repoPath, ".worktrees", randomWorktreeName());
-      answer = yield* restoreAt(cwd);
-    }
-    const remove = connection.worktrees
-      .remove({ repoPath, worktreeDir: cwd, force: true, openCheckouts: [] })
-      .pipe(Effect.timeout(TIDY_WITHIN), Effect.ignore);
-    if (!answer.restored)
-      return yield* refuse(
-        `Its folder couldn't be made on that machine${answer.note === undefined ? "." : `: ${cut(answer.note)}`}`,
-      );
-    if (
-      answer.commit === undefined ||
-      (kept.commit !== undefined && answer.commit !== kept.commit)
-    ) {
-      yield* remove;
-      return yield* refuse(
-        "Its work at the remote changed while it moved, so the folder made there wasn't what was kept. Move it again.",
-      );
-    }
-    const { worktreeSetup: _setup, hostId: _was, ...rest } = kept.folder;
-    const checkout: Checkout = {
-      ...rest,
-      path: cwd,
-      ...(isLocalHost(connection.hello)
-        ? { untrusted: true as const }
-        : { hostId: connection.hello.hostId }),
-      repoRoot: repoPath,
-    };
-    return { checkout, commit: answer.commit, remove };
-  });
 
 const copyFile = (
   reader: NonNullable<MoveEnd["sessionCarry"]>,
@@ -316,7 +223,11 @@ const carry = (
     return placed.placed
       ? {
           installed: placed.installed ?? files.map((file) => file.name),
-          main: files.find((file) => !file.name.includes("/")),
+          main: files.find(
+            (file) =>
+              file.name === `${from.sessionId}.jsonl` ||
+              /(?:^|\/)rollout-[^/]+\.jsonl$/.test(file.name),
+          ),
         }
       : { note: placed.note ?? "the machine it moved to didn't take it" };
   }).pipe(
@@ -565,7 +476,13 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           readonly commit: string;
         }> = [];
         for (const each of kept) {
-          const folder = yield* makeFolder(target, threadId, each);
+          const folder = yield* makeFolder(
+            target,
+            threadId,
+            each,
+            isLocalHost({ hostId: from }) &&
+              (thread.relocated?.arrived ?? []).includes(each.folder.path),
+          );
           made.push(folder.remove);
           yield* target.markUntrusted?.(folder.checkout.path) ?? Effect.void;
           built.push({ kept: each, checkout: folder.checkout, commit: folder.commit });
@@ -634,6 +551,14 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           omitted: left.map((line) => cut(line)).slice(0, 16),
           ...(input.key === undefined ? {} : { key: input.key }),
           ...(leftHere === undefined ? {} : { leftHere }),
+          ...(isLocalHost({ hostId: to })
+            ? {
+                arrived: built
+                  .filter((each) => each.kept.folder.untrusted !== true)
+                  .map((each) => each.checkout.path)
+                  .slice(0, 16),
+              }
+            : {}),
           ...(stillHeld.length === 0
             ? {}
             : {

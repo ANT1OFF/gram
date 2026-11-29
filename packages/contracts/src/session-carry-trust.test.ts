@@ -11,6 +11,7 @@ const moved = {
   to: "this computer",
   at: 1,
   session: "carried" as const,
+  arrived: ["/repo/.worktrees/feat", "/other/.worktrees/feat"],
 };
 const here = { kind: "worktree", path: "/repo/.worktrees/feat", untrusted: true } as const;
 
@@ -37,6 +38,10 @@ describe("trusting a folder a move brought here", () => {
   });
 
   it("never lifts a fork's pull request head, or a folder on another machine", () => {
+    // A fork's head the thread was put in after its move: untrusted, here, but no move made it.
+    const later = { relocated: moved, checkout: { ...here, path: "/repo/.worktrees/fork-pr" } };
+    expect(arrivedUntrusted(later)).toBe(false);
+    expect(withArrivedTrusted(later)).toBe(later);
     const fork = { checkout: here };
     expect(arrivedUntrusted(fork)).toBe(false);
     expect(withArrivedTrusted(fork)).toBe(fork);
