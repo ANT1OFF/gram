@@ -2,7 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
 
 import { useWindowLights } from "@/desktop/window-lights";
-import { panelOffered, useEmbedShell } from "@/embed/store";
+import { panelOffered, useEmbedShell, usePaneChrome } from "@/embed/store";
 import { usePhone } from "@/lib/use-phone";
 import { useServerSettings } from "@/settings-sync/store";
 import { useRouteThreadId } from "@/shell/route-params";
@@ -16,7 +16,7 @@ import {
   shellPage,
   useLayoutStore,
 } from "@/stores/layout";
-import { useNavigationLayout } from "@/stores/navigation";
+import { DEFAULT_NAVIGATION, useNavigationLayout } from "@/stores/navigation";
 import { useThreadsStore } from "@/stores/threads";
 import { useViewStore } from "@/views/view-store";
 
@@ -71,9 +71,12 @@ export function useShellLayout() {
   });
 
   const settings = page === "/settings";
-  const phone = usePhone();
-  const nav = useNavigationLayout(phone);
+  const pane = usePaneChrome();
+  const phone = usePhone() && !pane;
+  const picked = useNavigationLayout(phone);
+  const nav = pane ? DEFAULT_NAVIGATION : picked;
   const navAway = nav.position !== "side" || nav.autoHide;
+  const noOverview = settings || phone || navAway || pane;
   const input = {
     windowWidth,
     threadInView: hasThread,
@@ -81,8 +84,8 @@ export function useShellLayout() {
     panelBarred,
     focusMode,
     sidebarWidth,
-    sidebarPeek: settings || phone || navAway ? false : sidebarPeek,
-    overviewSidebar: settings || phone || navAway ? "hidden" : overviewSidebar,
+    sidebarPeek: noOverview ? false : sidebarPeek,
+    overviewSidebar: noOverview ? "hidden" : overviewSidebar,
     panelOpen,
     panelWidth,
     panelExpanded,
@@ -132,6 +135,8 @@ export function useShellLayout() {
     fit,
     /** Where the main navigation sits, and whether it hides when not in use. */
     nav,
+    /** In another app's pane: no navigation or title bar of the app's own. */
+    pane,
     /** The auto-hidden sidebar's form, out of view at the window's left until it is wanted. */
     autoHidden:
       settings || nav.position !== "side" || !nav.autoHide

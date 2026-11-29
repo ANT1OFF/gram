@@ -614,6 +614,22 @@ await mountGram({
 - `shell.companionSkins` is read once, when the app mounts, and only where hosted features are on.
   A person's pick in the companion button's setup wins over `defaults.companion`.
 
+### Inside another app's window
+
+`chrome: "pane"` mounts the app as a pane of another app's window, whose own sidebar and title bar
+sit around it:
+
+```ts
+await mountGram({ element, chrome: "pane" });
+```
+
+The app then draws no navigation of its own (no sidebar, compact strip, dock, auto-hiding edge or
+phone's drawer, whatever `defaults.navigation` or a person's pick says) and no title bar: the page
+starts at the pane's top left, with the right panel beside it as usual. Its keys still work: ⌘K
+opens the palette and ⌘⌥B shows and hides the right panel. `chrome: "window"`, the default, is the
+whole app. A desktop app shows a hosted server's workspace in its main window this way, at the
+page its discovery names as `workspace_pane_pages` ([EMBEDDING.md](EMBEDDING.md)).
+
 ### Gram's look, with your default picked by name
 
 `defaults` picks the look a person sees until they choose their own in Settings → Appearance, by

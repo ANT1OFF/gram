@@ -68,6 +68,11 @@ export interface EmbedShellState {
   readonly settings: ShellSettings;
   /** Agents the embedding app adds to the orchestrator and worker roles. Set once, at mount. */
   readonly roleAgents: readonly ShellAgent[];
+  /**
+   * `pane`: the app draws no navigation or title bar of its own, inside another app's window
+   * (`MountOptions.chrome`). Set once, at mount, whether or not the server's hosted features are on.
+   */
+  readonly chrome: "window" | "pane";
 }
 
 export const useEmbedShell = create<EmbedShellState>()(() => ({
@@ -91,6 +96,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   repositories: undefined,
   environments: undefined,
   settings: {},
+  chrome: "window",
 }));
 
 /** What the store holds before anything is added, and again after `unmount`. */
@@ -115,7 +121,11 @@ export const EMPTY_SHELL: EmbedShellState = {
   repositories: undefined,
   environments: undefined,
   settings: {},
+  chrome: "window",
 };
+
+/** Whether the app is in another app's pane, drawing no navigation or title bar of its own. */
+export const usePaneChrome = (): boolean => useEmbedShell((s) => s.chrome === "pane");
 
 /**
  * Whether Gram's own Settings page `id` stays: always on Gram's own, and on an embedding app's

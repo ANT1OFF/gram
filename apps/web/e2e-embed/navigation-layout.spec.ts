@@ -51,6 +51,32 @@ test("without a layout the navigation is the sidebar, as before", async ({ page 
   expect(errors).toEqual([]);
 });
 
+test("in another app's pane it draws no navigation or title bar of its own", async ({ page }) => {
+  // A dock and auto-hide asked for too: the pane still draws neither.
+  const errors = await mounted(page, "/?chrome=pane&nav=dock-bottom&auto-hide");
+  const shell = page.getByTestId("app-shell");
+  await expect(shell).toHaveAttribute("data-chrome", "pane");
+  for (const testId of [
+    "overview-sidebar",
+    "overview-rail",
+    "overview-show",
+    "nav-dock",
+    "nav-auto-hide",
+    "nav-edge",
+    "shell-titlebar",
+  ])
+    await expect(page.getByTestId(testId), testId).toHaveCount(0);
+  // The page starts at the pane's left edge, with nothing over it.
+  const content = await page.locator("#content").boundingBox();
+  expect(content?.x).toBe(0);
+  expect(content?.y).toBe(0);
+  // ⌘B brings no sidebar into the pane.
+  await page.locator("#content").focus();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(page.getByTestId("overview-sidebar")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a dock at the bottom carries the places as icons with short labels", async ({ page }) => {
   const errors = await mounted(page, "/?nav=dock-bottom");
   const dock = page.getByTestId("nav-dock");

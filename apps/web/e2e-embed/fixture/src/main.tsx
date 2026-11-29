@@ -587,6 +587,10 @@ mountGram({
         },
       }
     : {}),
+  // Inside another app's window, which draws the sidebar and title bar around it: `?chrome=pane`.
+  ...(new URLSearchParams(location.search).get("chrome") === "pane"
+    ? { chrome: "pane" as const }
+    : {}),
   // The navigation's default: `?nav=dock-top`, `?nav=dock-bottom` or `?nav=side`, and `&auto-hide`.
   ...(new URLSearchParams(location.search).has("nav") ||
   new URLSearchParams(location.search).has("auto-hide")

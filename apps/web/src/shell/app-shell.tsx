@@ -73,6 +73,7 @@ export function AppShell() {
     right,
     bounds,
     chatWidth,
+    pane,
   } = useShellLayout();
   useWorkspaceKeys();
   const atPlace = useWorkspacePlaces(false)?.some((place) => place.current) === true;
@@ -106,6 +107,7 @@ export function AppShell() {
   const grid = (
     <div
       data-testid="app-shell"
+      data-chrome={pane ? "pane" : undefined}
       data-nav={dock === undefined ? undefined : "dock"}
       data-nav-auto-hide={nav.autoHide && !phone ? "" : undefined}
       inert={quiet}
@@ -115,6 +117,7 @@ export function AppShell() {
       data-review-focus={reviewFocus}
       className={cn(
         "relative grid overflow-hidden",
+        pane && "[--titlebar-height:0px]",
         dock !== undefined && !nav.autoHide ? "min-h-0 flex-1" : "h-dvh",
         level === "full" &&
           !resizing &&
@@ -151,16 +154,18 @@ export function AppShell() {
         )}
         style={chatCovered ? { width: chatWidth } : undefined}
       >
-        <ShellTitlebar
-          sidebarShown={sidebarShown}
-          navAway={navAway}
-          needsYouPill={sidebarShown || settings || navAway !== undefined}
-          settings={settings}
-          compactRail={fit.sidebar === "compact"}
-          panelShown={panelShown}
-          panelOffered={!panelBarred}
-          panelLeft={panelLeft}
-        />
+        {!pane && (
+          <ShellTitlebar
+            sidebarShown={sidebarShown}
+            navAway={navAway}
+            needsYouPill={sidebarShown || settings || navAway !== undefined}
+            settings={settings}
+            compactRail={fit.sidebar === "compact"}
+            panelShown={panelShown}
+            panelOffered={!panelBarred}
+            panelLeft={panelLeft}
+          />
+        )}
         {phone && !panelShown && <PhoneWorkspaceRow />}
         {phone && hasThread && !panelBarred && !panelShown && !board && !atPlace && (
           <PhonePanelRow />
@@ -175,7 +180,10 @@ export function AppShell() {
           <div
             ref={setToastDock}
             data-testid="toast-dock"
-            className="pointer-events-none absolute top-(--titlebar-height) right-3 z-30 w-80 max-w-[calc(100%-1.5rem)]"
+            className={cn(
+              "pointer-events-none absolute right-3 z-30 w-80 max-w-[calc(100%-1.5rem)]",
+              pane ? "top-3" : "top-(--titlebar-height)",
+            )}
           />
         )}
       </main>
