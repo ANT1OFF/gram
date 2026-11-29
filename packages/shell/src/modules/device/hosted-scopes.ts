@@ -11,6 +11,7 @@ export const HOSTED_SCOPES = [
   "models",
   "machines:workers",
   "asks:mirror",
+  "site:session",
 ] as const;
 export type HostedScope = (typeof HOSTED_SCOPES)[number];
 
@@ -27,5 +28,6 @@ export const scopesAskedOf = (discovery: HostedDiscovery): ReadonlyArray<HostedS
       (scope !== "threads:start" || runsSentWork(discovery)) &&
       (scope !== "models" || discovery.models_endpoint !== undefined) &&
       (scope !== "machines:workers" || startsWorkerMachines(discovery)) &&
-      (scope !== "asks:mirror" || discovery.asks_endpoint !== undefined),
+      (scope !== "asks:mirror" || discovery.asks_endpoint !== undefined) &&
+      (scope !== "site:session" || discovery.site_session_endpoint !== undefined),
   );

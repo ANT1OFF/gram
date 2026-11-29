@@ -20,7 +20,12 @@ const SEAL_KEY = randomBytes(32);
 
 const decodeSealed = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.Struct({ id: Schema.String, name: Schema.String, role: Schema.Literals(ActorRoles) }),
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      role: Schema.Literals(ActorRoles),
+      window: Schema.optionalKey(Schema.Literal(true)),
+    }),
   ),
 );
 
@@ -29,7 +34,12 @@ const seal = (body: string): string =>
 
 const stamp = (actor: Actor): string => {
   const body = Buffer.from(
-    JSON.stringify({ id: actor.id, name: actor.name, role: actor.role }),
+    JSON.stringify({
+      id: actor.id,
+      name: actor.name,
+      role: actor.role,
+      ...(actor.window === true ? { window: true } : {}),
+    }),
   ).toString("base64url");
   return `${body}.${seal(body)}`;
 };

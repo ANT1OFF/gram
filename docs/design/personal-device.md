@@ -1097,6 +1097,24 @@ discovery names it, else the server's origin. The window:
 - has a preload of its own (`hosted-site.js`) that gives the page one call,
   `window.gramHostedSite.turnGrant(threadId)`.
 
+A window opens signed in as the app is, where the server names `site_session_endpoint`
+(`hosted-site-sign-in.ts`). The site's own sign-in often can't be done there: Electron serves no
+platform authenticator unless the app sets one up, and then only a device-bound one, so a synced
+passkey (Touch ID with iCloud Keychain, as Google's sign-in offers) never prompts. So as a new
+window opens, after the person's own click or Enter in the app's page that asked for it (at most
+two seconds before, one window per gesture, which no script there can make, so a page of the app
+can't sign a window in by itself; a navigation of that page forgets the gesture), main asks the
+server, with the sign-in's `site:session` token, for a one-time
+sign-in for that workspace, and the window loads the address it answers, which must be on the
+server's origin, with `Authorization: DPoP <token>` and a proof of the device key made for that
+`GET` and that token. Until that load lands, a redirect off the server's origin is refused and
+the window opens the page instead, so the request's headers go nowhere else. The server signs the
+window in and sends it on to a page of its own. A
+token copied from the window is no good without the device key, and the server takes it once and
+for a short while. Where the server names none, the sign-in doesn't carry the scope (it was made
+before the server offered it, or the person unticked it), or the server refuses, the window opens
+the page as before; signing in to the server again in Settings asks for the scope.
+
 The main process answers that call with a turn grant, signed as any other
 ([the turn grant](#the-turn-grant)) for the server, the workspace the window was opened for and
 that thread, only when all of these hold: it came from the window's main frame on the server's
@@ -1115,8 +1133,11 @@ Where this differs from the design above:
   gesture, the server's own binding (only the person's own thread, that turn alone) and the ask
   on this machine, which shows every command exactly. A grant never carries more than the turn
   binding gives.
-- **The window outlives a sign-out.** Signing out, forgetting the server or turning the hosted
-  features off leaves an open window open and its partition kept; it gets no grant then, since
-  each is checked against the device as it is.
+- **Signing out of the server closes its windows.** Main asks the server to end the sign-in there
+  and the sessions its windows hold (`site_session_endpoint/end`), then closes them and clears
+  their partition, whatever the server answered. When the server doesn't confirm it, the sign-out
+  still happens here and says so in Settings, with how to end it there. Forgetting a server not loaded, or turning the hosted features off, leaves
+  an open window open and its partition kept; it gets no grant then, since each is checked against
+  the device as it is.
 - **A window opened for one workspace grants for that one.** A send from another workspace's page
   in it carries a grant naming the first, which binds nothing there.

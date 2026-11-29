@@ -47,6 +47,7 @@ import {
   type TokenKeeper,
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
+import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
 import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
@@ -155,7 +156,11 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
   readonly activity: (most: number) => Promise<DeviceActivity>;
   /** Finds the server, asks the person to accept a new one, and signs in in the browser. */
   readonly signIn: (typed: string, signal?: AbortSignal) => Promise<Done>;
-  readonly signOut: (origin: string) => Promise<void>;
+  /**
+   * Signs out of `origin` here. Not ok when the server didn't confirm it ended the sessions its
+   * site's windows held (`signOutOfSite`): signed out here all the same, and `why` says so.
+   */
+  readonly signOut: (origin: string) => Promise<Done>;
   /** Lists a server's workspaces again. */
   readonly refresh: (origin: string) => Promise<Done>;
   /** Shows a server's workspaces in the sidebar or stops, and keeps the choice. */
@@ -257,6 +262,11 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
   ) => SignedTurnGrant | undefined;
   /** Where the server's own site shows `workspace`, for its window. */
   readonly sitePage: (origin: string, workspace: string) => string | undefined;
+  /**
+   * A one-time sign-in to the server's site for `workspace`'s window (`hosted-site-sign-in.ts`),
+   * or undefined when the server or the sign-in offers none: the window opens the page then.
+   */
+  readonly siteSignIn: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
   /** Ends every connection and closes the log, as a quit does. */
   readonly close: () => Promise<void>;
 }
@@ -794,8 +804,9 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     signOut: async (origin) => {
       const server = known(origin);
+      let site: Done = { ok: true };
       if (server === undefined) {
-        if (!retained.delete(origin)) return;
+        if (!retained.delete(origin)) return site;
       } else {
         servers.delete(origin);
         server.grants.withdraw({ origin });
@@ -808,6 +819,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
             fetch: options.fetch,
             deviceId: server.deviceId,
           });
+        site = await signOutOfSite({ ...callsOf(server), origin });
         await server.keeper.signOut();
       }
       accepted.delete(origin);
@@ -815,6 +827,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       await secrets.remove(keyName(origin)).catch(() => undefined);
       await save().catch(() => undefined);
       changed();
+      return site;
     },
 
     moveThread: async (origin, workspace, bundle) => {
@@ -1113,6 +1126,13 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         return undefined;
       const pages = server.discovery.workspace_pages;
       return pages === undefined ? `${origin}/` : `${pages}${encodeURIComponent(workspace)}`;
+    },
+
+    siteSignIn: async (origin, workspace) => {
+      const server = known(origin);
+      if (server === undefined || !server.workspaces.some((each) => each.id === workspace))
+        return undefined;
+      return hostedSiteSignIn({ ...callsOf(server), origin, workspaceId: workspace });
     },
 
     activity: (most) => {

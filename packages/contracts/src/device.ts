@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import { hostedLogoFromData } from "./hosted-logo.ts";
+import { hostedOrigin } from "./hosted-origin.ts";
 import type { WorkerMachineCall } from "./worker-machine-calls.ts";
 
 /**
@@ -470,30 +471,20 @@ export const HostedDiscovery = Schema.Struct({
    * which the app opens in a window of its own. Absent: the window opens on the server's origin.
    */
   workspace_pages: Schema.optionalKey(Address),
+  /**
+   * Where the app asks for a one-time sign-in to the server's own site for a workspace's window,
+   * so the window opens signed in as the app is: `POST {workspaceId}` with the person's sign-in
+   * (`site:session`), answered `{url, token, token_type: "DPoP"}`. The window loads `url`, on this
+   * origin, with `Authorization: DPoP <token>` and a proof of the device key for that `GET`; the
+   * server signs the window in and sends it on to a page of its own. `POST <it>/end`, with the same
+   * scope, ends the sign-in there and every session its windows hold, as the person signs out. Absent: the
+   * window opens the page as it is.
+   */
+  site_session_endpoint: Schema.optionalKey(Address),
 });
 export type HostedDiscovery = typeof HostedDiscovery.Type;
 
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/**
- * The origin of the address a person typed for a hosted server, or undefined when it isn't one
- * Gram will use: `https:` only, except loopback for tests, with no sign-in, path, query or
- * fragment in it. The host is in its ASCII form, so a look-alike name shows as punycode.
- */
-export const hostedOrigin = (typed: string): string | undefined => {
-  const text = typed.trim();
-  let url: URL;
-  try {
-    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
-  } catch {
-    return undefined;
-  }
-  if (url.username !== "" || url.password !== "") return undefined;
-  if (url.search !== "" || url.hash !== "" || (url.pathname !== "/" && url.pathname !== ""))
-    return undefined;
-  if (url.protocol === "https:") return url.origin;
-  return url.protocol === "http:" && LOOPBACK.has(url.hostname) ? url.origin : undefined;
-};
+export { hostedOrigin } from "./hosted-origin.ts";
 
 export type HostedDiscoveryChecked =
   | { readonly ok: true; readonly discovery: HostedDiscovery }
@@ -552,6 +543,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.worker_machines_endpoint,
       discovery.asks_endpoint,
       discovery.workspace_pages,
+      discovery.site_session_endpoint,
     ].filter((address) => address !== undefined),
   ];
   if (!calls.every((address) => on(address, secure ? "https:" : "http:")))

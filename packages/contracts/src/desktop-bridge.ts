@@ -599,7 +599,8 @@ export interface DesktopBridge extends DesktopWindows {
   readonly hostedDevice?: {
     state(): Promise<HostedDeviceView | null>;
     signIn(server: string): Promise<HostedDeviceDone>;
-    signOut(origin: string): Promise<void>;
+    /** Not ok when the server didn't confirm it ended this sign-in there; signed out here all the same. */
+    signOut(origin: string): Promise<HostedDeviceDone | void>;
     refresh(origin: string): Promise<HostedDeviceDone>;
     lend(origin: string, workspace: string): Promise<HostedDeviceDone>;
     resume(origin: string, workspace: string): Promise<HostedDeviceDone>;

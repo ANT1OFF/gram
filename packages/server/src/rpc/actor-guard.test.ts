@@ -12,6 +12,7 @@ import {
   VIEWER_RPCS,
 } from "./actor-guard.ts";
 import { namesServerDisk, RUNS_IN_FOLDER } from "./server-disk.ts";
+import { WINDOW_REFUSED_RPCS } from "./window-reach.ts";
 
 const ada = { id: "user-ada", name: "Ada", role: "member" as const };
 
@@ -88,6 +89,12 @@ describe("what a member may call", () => {
     expect(memberMay("fs.list", { path: "/" }, true)).toBe(false);
     expect(memberMay("fs.files", {}, true)).toBe(false);
     expect(memberMay("fs.list", { threadId: "t", path: "src" }, true)).toBe(true);
+  });
+});
+
+describe("what a window's sign-in may not call", () => {
+  test("names only a member's RPCs, so none is left open by a name that went", () => {
+    expect([...WINDOW_REFUSED_RPCS].filter((tag) => !MEMBER_RPCS.has(tag))).toEqual([]);
   });
 });
 

@@ -979,6 +979,32 @@ The choice is kept in the device's signed settings, by main, never by the server
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
 
+### The server's site, signed in, in the app's window
+
+A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land
+signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
+site window, as built"). The app asks for `site:session` at sign-in only of such a server.
+
+- **Ask.** Only for a window the person opened with their own click or Enter, main sends
+  `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,
+  answered `{url, token, token_type: "DPoP", expires_in}`. `url` must be on the server's origin,
+  or the window opens the workspace's page as before.
+- **Load.** The window's first request is `GET url` with `Authorization: DPoP <token>` and a
+  `DPoP` proof of the device key for that address and that token, with the server's last nonce.
+- **End.** As the person signs out of the server here, main sends `POST site_session_endpoint/end`
+  with a `site:session` token, which ends the sign-in there with its windows' sessions, then closes
+  the server's windows and clears their partition, whatever the server answered. A sign-out the
+  server didn't confirm is signed out here all the same and answered not ok, saying so.
+- **What the server owes.** Give a token only for a workspace the token's person holds in the
+  sign-in's organisation; take it once, within a minute, only with a proof of the key the sign-in
+  is bound to, for the same person and organisation as the sign-in is now; refuse a request that
+  carries an `Origin`; sign the window in only on that request, never from anything in an
+  address; end the window's session when the app's sign-in ends or the app calls `/end`, and when the
+  organisation's own rules would end the sign-in; let it set up nothing that would outlast or outgrow it (roles, invitations, sign-ins, keys,
+  delegations, continuing exports and deliveries); ask for the scope at consent as
+  the person's own choice, saying the app's windows are signed in as them; and send the window on
+  only to a page of its own origin.
+
 ### An orchestrator's view of its workspace
 
 The orchestrator holding a workspace manages the Waiting on you of every thread in it (`workspaceId`): its workers, live or archived, those an earlier orchestrator spawned, threads that joined it, whoever added the item, the user included. A thread in another workspace, or in none, is refused, as is any thread that isn't that workspace's orchestrator naming another thread.

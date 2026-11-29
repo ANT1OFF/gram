@@ -91,7 +91,10 @@ export const askUser = (
     });
   });
 
-/** `askUser` for a workspace proposal, which anyone who may answer the thread may approve. */
+/**
+ * `askUser` for a workspace proposal, which anyone who may answer the thread may approve, apart
+ * from a window's sign-in: it sets the workspace's charter and projects (`lasting`).
+ */
 export const askWorkspace = (
   runtimes: Pick<ThreadRuntimesShape, "requestApproval">,
   caller: ThreadId,
@@ -99,7 +102,7 @@ export const askWorkspace = (
   ttl: Duration.Duration,
   card: Parameters<typeof askUser>[6],
   logged: Record<string, unknown>,
-) => askUser(runtimes, caller, tool, ttl, "workspace", "anyone", card, logged);
+) => askUser(runtimes, caller, tool, ttl, "workspace", "lasting", card, logged);
 
 /**
  * The models a plan names, checked against what their agent lists, as the pickers do: an unknown
