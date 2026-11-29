@@ -161,8 +161,8 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   conversations it owns (`reply`), for the host to post there. `id` is the reply's own, the same
  *   however often it is sent, so a receiver posts it once.
  * - `conversation.owner` `{conversation, owner?}`: the thread that owns a conversation now, by its
- *   id, after a hand-over or a return; absent once no thread does. A host sends the conversation's
- *   next messages to `owner`.
+ *   id; absent after a return or release that leaves it without an owner. A host sends the
+ *   conversation's next messages to `owner` when it is present.
  * - `message` `{id, rev, role, turnId?, at, seq, message, truncated?}`: a thread's stored message,
  *   sent only when the deployment asks for messages. Once when the message settles (a person's
  *   message as it is stored, a reply when it has finished streaming), and again each time the

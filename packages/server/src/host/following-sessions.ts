@@ -16,6 +16,7 @@ import { GOING_WITHIN_MS } from "./term-hold.ts";
  * `DETACHED_GRACE_MS`, so the host still has it when this side gives up.
  */
 export const REATTACH_WITHIN_MS = 2 * 60_000;
+const LATE_REATTACH_WITHIN_MS = 30 * 60_000;
 /**
  * How long a session waits instead for a machine this Gram readied to stop (`stop-resume.ts`):
  * its turn was cut by a stop that couldn't wait for it, and goes on once a host is started on the
@@ -51,11 +52,10 @@ const GONE_LOOK = "100 millis";
 export const awaitConnection = (
   connection: Effect.Effect<HostConnection, HostUnavailable>,
   ms: number,
+  every: Duration.Input = LOOK_EVERY,
 ): Effect.Effect<HostConnection, HostUnavailable> =>
   connection.pipe(
-    Effect.retry(
-      Schedule.spaced(LOOK_EVERY).pipe(Schedule.upTo({ duration: Duration.millis(ms) })),
-    ),
+    Effect.retry(Schedule.spaced(every).pipe(Schedule.upTo({ duration: Duration.millis(ms) }))),
   );
 
 /**
@@ -158,6 +158,23 @@ export const followingSessions = (
       return disk?.opened !== undefined && disk.seen !== undefined && disk.opened !== disk.seen;
     },
     moved: (handle) => moves.get(handle),
+    lateReconnect: (handle) => {
+      const opened = disks.get(handle)?.opened;
+      if (opened === undefined) return undefined;
+      return Effect.suspend(() =>
+        awaitConnection(current, Math.max(0, LATE_REATTACH_WITHIN_MS - reattachOf()), "2 seconds"),
+      ).pipe(
+        Effect.map((live) => {
+          if (live.hello.diskId !== opened || live.sessions.closeConfirmed === undefined)
+            return undefined;
+          return {
+            hostId: live.hello.hostId,
+            closeOldSession: live.sessions.closeConfirmed(handle),
+          };
+        }),
+        Effect.orElseSucceed(() => undefined),
+      );
+    },
     events: (handle, afterSeq) => {
       let seen = afterSeq;
       let endHeldOnce = false;

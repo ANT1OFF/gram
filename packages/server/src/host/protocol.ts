@@ -3,6 +3,7 @@ import type {
   ConnectorSignInStart,
   ConnectorsSeen,
   ConnectorStatus,
+  LateSessionReconnect,
   McpEndpoint,
   SendOptions,
   SequencedEvent,
@@ -743,6 +744,8 @@ export interface HostSessionsConnection {
     >;
   };
   readonly close: (handle: string) => Effect.Effect<void>;
+  readonly closeConfirmed?: (handle: string) => Effect.Effect<boolean>;
+  readonly lateReconnect?: (handle: string) => LateSessionReconnect | undefined;
   readonly reload: (
     agent: HostSessionOpen["agent"],
     reload: HostAgentReload,
@@ -1525,6 +1528,8 @@ export const connectHost = (
           ),
       },
       close: (handle) => guarded(client["host.sessions.close"]({ handle })).pipe(Effect.ignore),
+      closeConfirmed: (handle) =>
+        guarded(client["host.sessions.close"]({ handle })).pipe(Effect.isSuccess),
       reload: (agent, reload) =>
         !hostKnowsAgent(hello, agent)
           ? Effect.void

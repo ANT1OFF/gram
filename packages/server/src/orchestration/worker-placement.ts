@@ -17,6 +17,7 @@ import {
   freedSeats,
   fullWords,
   machineCap,
+  noRoomSaid,
   packingOn,
   picksKey,
   picksMismatch,
@@ -261,6 +262,7 @@ export const makeWorkerPlacement = (deps: {
     const now = deps.now ?? Date.now;
     const one = yield* Semaphore.make(1);
     const capsSaid = new Map<string, number>();
+    const roomRefused = new Map<string, number>();
     const openOn = (
       threads: ReadonlyArray<Thread>,
       machine: PlacedOnMachine | undefined,
@@ -414,9 +416,17 @@ export const makeWorkerPlacement = (deps: {
           now: now(),
           unaccounted,
         });
-        return decided.ok
-          ? Math.max(0, cap - countedOnMachine(on, ask.resting).length - coming - unaccounted)
-          : 0;
+        if (
+          !decided.ok ||
+          noRoomSaid(
+            ask.row,
+            roomRefused.get(ask.name),
+            now(),
+            on.length + coming + unaccounted > 0,
+          )
+        )
+          return 0;
+        return Math.max(0, cap - countedOnMachine(on, ask.resting).length - coming - unaccounted);
       });
     return {
       place,
@@ -443,6 +453,15 @@ export const makeWorkerPlacement = (deps: {
           const on = yield* openOn(threads, machine);
           return freedSeats(threads, machine.id, countedOnMachine(on, resting), seatHolds.on(name));
         }),
+      /**
+       * That a machine's provider refused a seat there for headroom just now: it is passed over
+       * as full for `NO_ROOM_FOR_MS` (`noRoomSaid`).
+       */
+      roomRefused: (name: string) => {
+        roomRefused.delete(name);
+        roomRefused.set(name, now());
+        if (roomRefused.size > 256) roomRefused.delete(roomRefused.keys().next().value!);
+      },
       /** The cap a machine's provider last said for it, as it answered a seat there. */
       capSaid: (name: string, cap: number) => {
         capsSaid.set(name, cap);
