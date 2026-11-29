@@ -166,7 +166,8 @@ export const makeServerApprovals = ({
       }
       yield* Effect.gen(function* () {
         const pending = yield* store.listRequests(rt.threadId);
-        yield* store.clearRequests(rt.threadId);
+        const nextBootReadsWhichCutTurnsWaitedOnACard = reason === "runtime-shutdown";
+        if (!nextBootReadsWhichCutTurnsWaitedOnACard) yield* store.clearRequests(rt.threadId);
         for (const [id, threadId] of serverApprovalOrigins) {
           if (threadId === rt.threadId) serverApprovalOrigins.delete(id);
         }

@@ -59,6 +59,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import { folderBringsNothing, projectFolderTrusted } from "../settings/folder-trust.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
@@ -85,6 +86,8 @@ export interface SessionLifecycleDeps {
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
+  /** One budget for every continuation Gram makes on its own (`ContinuationBudget`). */
+  readonly continuationBudget: ContinuationBudgetShape;
   readonly hub: EventHubShape;
   readonly checkouts: CheckoutServiceShape;
   readonly hosts: AgentHosts["Service"];
@@ -144,6 +147,7 @@ export const makeSessions = (deps: SessionLifecycleDeps) =>
   );
 
 const sessionLifecycle = ({
+  continuationBudget,
   accountScopeFor,
   limitReadings,
   decisions,
@@ -210,7 +214,7 @@ const sessionLifecycle = ({
     );
 
   const arrived = makeSessionArrival({ store, publishUpsert, seed: lostSessionContext });
-  const continuations = makeSessionContinuations(store, isShuttingDown);
+  const continuations = makeSessionContinuations(store, isShuttingDown, continuationBudget);
 
   const resumeAfterRestart = (
     rt: Runtime,

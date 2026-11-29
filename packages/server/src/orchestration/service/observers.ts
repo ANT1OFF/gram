@@ -1,3 +1,4 @@
+import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
 import {
   type BackgroundTask,
   DEPENDENCY_DRAG_CONFLICT_MIN,
@@ -894,9 +895,8 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           state.paused === undefined &&
           pausedFeatureOf(state, worker) === undefined &&
           memo?.userIntervened !== true &&
-          worker.completedAt === undefined &&
-          !worker.parked &&
-          (yield* store.listQueue(worker.id)).length === 0;
+          (yield* store.listQueue(worker.id)).length === 0 &&
+          (yield* takeBootContinuation(runtimes, worker.id));
         const continued =
           eligible &&
           (yield* runtimes
