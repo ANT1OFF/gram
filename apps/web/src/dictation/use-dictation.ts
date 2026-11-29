@@ -314,6 +314,8 @@ export function useDictation(
     );
     dictation.current = created;
     return () => {
+      startGenerationForLatePreflights.current += 1;
+      fetchAwaitingConfirm.current = undefined;
       created.cancel();
       dictation.current = undefined;
       fetching.current?.abort.abort();

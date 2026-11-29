@@ -134,4 +134,25 @@ describe("dictation used before its model is here", () => {
     expect(hook.result.current.fetch).toBeUndefined();
     expect(hook.result.current.active).toBe(false);
   });
+
+  it("fetches nothing for a mic press whose lookups answer after its composer has gone", async () => {
+    const { api, install, hook } = setup();
+    const lookups = vi.spyOn(api, "speechStatus");
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    const real = api.speech.status.bind(api.speech);
+    lookups.mockImplementation(async (id) => {
+      await gate;
+      return real(id);
+    });
+    act(() => hook.result.current.toggle());
+    await vi.waitFor(() => expect(lookups).toHaveBeenCalled());
+    hook.unmount();
+    release();
+    await vi.waitFor(() => expect(lookups.mock.results.length).toBeGreaterThanOrEqual(3));
+    await act(async () => {
+      await Promise.all(lookups.mock.results.map((result) => result.value));
+    });
+    expect(install).not.toHaveBeenCalled();
+  });
 });
