@@ -3,7 +3,13 @@
 // resume that joins it rather than running again, and a restart of this Gram in the middle of one.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { HostId, HostStopRestored, Thread, ThreadId } from "@gram/contracts";
+import type {
+  HostId,
+  HostStopRestored,
+  MachineComputeIncident,
+  Thread,
+  ThreadId,
+} from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,6 +23,7 @@ import type { StopResumeDeps } from "../host/stop-resume.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import {
   hostStopRoute,
+  MACHINES_COMPUTE_INCIDENT_PATH,
   MACHINES_JOBS_GET_PATH,
   MACHINES_STOP_EXPECT_PATH,
   MACHINES_STOP_MOVING_PATH,
@@ -315,6 +322,41 @@ describe("a machine whoever runs it says is moving", () => {
           (yield* post(moving, jobs, MACHINES_STOP_MOVING_PATH, { id: MACHINE, withinMs })).status,
         ).toBe(400);
       expect(said).toHaveLength(2);
+    }),
+  );
+});
+
+describe("provider observations of a machine's compute loss", () => {
+  it.effect("forwards a structured incident without arming a machine move", () =>
+    Effect.gen(function* () {
+      const { deps } = machine(makeStopMarks());
+      const reports: Array<[HostId, MachineComputeIncident]> = [];
+      const moving: Array<HostId> = [];
+      const withReports = {
+        ...deps,
+        hosts: {
+          ...deps.hosts,
+          computeIncidentSaid: (id: HostId, incident: MachineComputeIncident) =>
+            reports.push([id, incident]),
+          moves: { said: (id: HostId) => moving.push(id) },
+        },
+      } as unknown as StopResumeDeps;
+      const jobs = yield* Scope.provide(yield* Scope.make())(makeMachineJobs());
+      const computeIncident = { kind: "oom-killed", generation: 2, at: 10_000 };
+      expect(
+        (yield* post(withReports, jobs, MACHINES_COMPUTE_INCIDENT_PATH, {
+          id: MACHINE,
+          computeIncident,
+        })).status,
+      ).toBe(200);
+      expect(
+        (yield* post(withReports, jobs, MACHINES_COMPUTE_INCIDENT_PATH, {
+          id: MACHINE,
+          computeIncident: { ...computeIncident, kind: "reclaimed" },
+        })).status,
+      ).toBe(400);
+      expect(reports).toEqual([[MACHINE, computeIncident]]);
+      expect(moving).toEqual([]);
     }),
   );
 });

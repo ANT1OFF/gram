@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { MACHINE_LOST_KEY, machineLostText } from "./machine-lost.ts";
+import { computeRecoveryNote, MACHINE_LOST_KEY, machineLostText } from "./machine-lost.ts";
 import { locked, makeQueueItemId, type Runtime } from "./runtime-state.ts";
 
 /** Prepend a notice to a reopened conversation without resending its original input. */
@@ -62,7 +62,12 @@ export const resumeAfterLateReconnect = (
         )
           return false;
         if (!(yield* returned.closeOldSession) || !(yield* deps.reserve(rt.threadId))) return false;
-        queueContinuation(rt, MACHINE_LOST_KEY, machineLostText(incident.machine, incident.during));
+        queueContinuation(
+          rt,
+          MACHINE_LOST_KEY,
+          machineLostText(incident.machine, incident.during) +
+            computeRecoveryNote(returned.computeIncident),
+        );
         yield* deps.syncQueue(rt);
         yield* deps.start(rt);
         return true;

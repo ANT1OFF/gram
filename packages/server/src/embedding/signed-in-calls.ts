@@ -2,9 +2,10 @@ import {
   type MachineProviderWord,
   MachineStopCause,
   MACHINE_PROVIDER_MESSAGE_MAX,
+  parseComputeIncident,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { fenceRefusalOf, RELEASE_ACTS_WITHIN_MS } from "./signed-in-fences.ts";
+import { fenceRefusalOf, RELEASE_ACTS_WITHIN_MS, runOf } from "./signed-in-fences.ts";
 import type { MachineRun, Refused, WorkerMachinePortShape } from "./signed-in-port.ts";
 import { codeOf, isNotFound, type NameLocks, withName } from "./worker-machine-stops.ts";
 import { ReleaseOccupied, releaseOccupied } from "./worker-seats.ts";
@@ -74,6 +75,25 @@ export const parseMachineStatus = (
 
 const isStopCause = (value: string): value is MachineStopCause =>
   (MachineStopCause.literals as ReadonlyArray<string>).includes(value);
+
+/** A status may retain the incident after the provider starts the replacement generation. */
+export const providerIncidentOf = (body: unknown, expected: MachineRun | null | undefined) => {
+  if (expected === undefined || expected === null || !Predicate.isObject(body)) return undefined;
+  const run = runOf(body);
+  const incident = parseComputeIncident(body["computeIncident"]);
+  const { cause } = parseMachineStatus(body);
+  if (
+    incident === undefined ||
+    run?.sandboxId !== expected.sandboxId ||
+    incident.generation !== expected.generation ||
+    cause === "idle" ||
+    cause === "released" ||
+    cause === "requested"
+  )
+    return undefined;
+  const replaced = incident.kind === "evicted" && run.generation === expected.generation + 1;
+  return run.generation === expected.generation || replaced ? incident : undefined;
+};
 
 const PROVIDER_PHASES = ["starting", "running", "stopped", "failed"] as const;
 
