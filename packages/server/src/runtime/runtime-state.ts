@@ -167,6 +167,12 @@ export interface Runtime {
   /** The wait the thread last resumed from, until a turn completes: a backoff counts on from it. */
   resumedFrom: LimitWait | undefined;
   /**
+   * The reset a resume went ahead of (the user's, an orchestrator's, or one on evidence the limit
+   * no longer applies), until a turn completes: refused again, the thread holds to it, or to the
+   * later one the refusal names, and the wait says the try was refused.
+   */
+  earlyFrom?: number | undefined;
+  /**
    * The user resumed the wait now: the turn that carries the resume starts even while the account
    * is still known to be limited (`waitWithAccount`), once. Dropped as any turn opens.
    */

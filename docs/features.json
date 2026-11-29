@@ -727,9 +727,13 @@
         "apps/web/src/usage/**",
         "packages/server/src/usage/**",
         "apps/web/src/routes/{usage,settings.usage}.tsx",
-        "packages/server/src/runtime/{cost-ledger,limit-wait,rate-limits}.ts"
+        "packages/server/src/runtime/{cost-ledger,limit-wait,limit-resume,limit-release,rate-limits}.ts"
       ],
-      "tests": ["packages/server/src/usage/**/*.test.ts", "apps/web/e2e/usage*.spec.ts"],
+      "tests": [
+        "packages/server/src/usage/**/*.test.ts",
+        "packages/server/src/runtime/limit-*.test.ts",
+        "apps/web/e2e/usage*.spec.ts"
+      ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#when-the-old-agent-is-out-of-usage"],
       "ui": {
         "where": "The usage meter at the right of the title bar, or Settings → Usage",

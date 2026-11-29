@@ -34,6 +34,7 @@ import type {
   RestartSessionResult,
   StartSessionResult,
   HostId,
+  AgentKind,
 } from "@gram/contracts";
 import type { HistoryRewind, ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
 import type * as Effect from "effect/Effect";
@@ -302,6 +303,12 @@ export interface ThreadRuntimesShape {
   stopAtToolBoundary(threadId: ThreadId): Effect.Effect<boolean, ThreadNotFound>;
   /** Resumes a thread waiting out a limit now, as its timer would; nothing without a wait. */
   resumeLimitWait(threadId: ThreadId): Effect.Effect<void, ThreadNotFound>;
+  /**
+   * The login `agent` runs on at `host` was replaced: its sessions there reopen at their next turn
+   * boundary, in fresh processes that read the new login, and its waits held there try once now,
+   * staggered; one refused again holds to the reset the refusal names.
+   */
+  credentialsChanged(host: HostId, agent: AgentKind): Effect.Effect<void>;
   /** Stops a thread's limit wait: no resume comes, and it stands failed until the user sends. */
   cancelLimitWait(threadId: ThreadId): Effect.Effect<void, ThreadNotFound>;
   /** Adds a hold every timed resume asks first, for as long as the scope lasts. */

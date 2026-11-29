@@ -43,7 +43,6 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { PathProbe, Proc, samePath } from "@gram/git";
 import { McpTokens, mcpConnectionFor } from "../app-tools/mcp-tokens.ts";
@@ -578,13 +577,15 @@ const make = Effect.gen(function* () {
     });
 
   const {
-    hitAt,
     limitedUntil,
     dropWaitForSwitch,
     limitWaitOf,
     enterWait,
     waitWithAccount,
     startRelease,
+    credentialsChanged,
+    turnWentThrough,
+    watchReadings,
     scheduleAccount,
     queueHeld,
     queueHoldsFor,
@@ -618,28 +619,10 @@ const make = Effect.gen(function* () {
     drainQueue: (rt) => drainQueue(rt),
     pumpDeliveries: (rt) => pumpDeliveries(rt),
     reopenWhenIdle: (rt) => reopenWhenIdle(rt),
+    reopenNow: (rt) => reopenNow(rt),
   });
 
-  if (Option.isSome(limitReadings)) {
-    yield* limitReadings.value.changes.pipe(
-      Stream.runForEach(() =>
-        Effect.forEach(
-          new Set(
-            [...runtimes.values()].flatMap((each) =>
-              each.limitWait?.kind === "limit" &&
-              each.limitWait.cancelled !== true &&
-              each.limitWait.cleared === undefined
-                ? [each.limitWait.account]
-                : [],
-            ),
-          ),
-          (account) => startRelease(account),
-          { discard: true },
-        ),
-      ),
-      Effect.forkScoped,
-    );
-  }
+  yield* watchReadings;
 
   const giveUpRetrying = (rt: Runtime, turnId: TurnId): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -838,10 +821,8 @@ const make = Effect.gen(function* () {
     checkouts,
     plans,
     hosts,
-    runtimes,
     notifyObservers,
     limitReadings,
-    earlyReleases,
     rateLimitShown,
     restartChecks,
     appendChunk,
@@ -865,8 +846,7 @@ const make = Effect.gen(function* () {
     limitWaitOf,
     queueHeld,
     switchHold,
-    hitAt,
-    startRelease,
+    turnWentThrough,
     enterWait,
     scheduleAccount,
     setRetrying,
@@ -1609,6 +1589,7 @@ const make = Effect.gen(function* () {
     stopAtToolBoundary,
     ...limitMethods,
     cancelLimitWait,
+    credentialsChanged,
     stopInMissingFolder: (threadId) =>
       Effect.suspend(() => {
         const rt = runtimes.get(threadId);

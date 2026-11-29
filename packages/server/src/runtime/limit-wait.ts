@@ -298,9 +298,49 @@ export const accountOf = (model: {
 export const machineAccountScope = (machine: string, login: string): string =>
   JSON.stringify([machine, login]);
 
+const UNIDENTIFIED_LOGIN = /^(?:unknown$|thread:)/;
+
+const known = (login: string | undefined) =>
+  login !== undefined && login !== "gateway" && !UNIDENTIFIED_LOGIN.test(login);
+
+const accountParts = (
+  account: string,
+): { readonly base: string; readonly login: string | undefined } => {
+  const cut = account.indexOf('/"');
+  if (cut === -1) return { base: account, login: undefined };
+  try {
+    const scope: unknown = JSON.parse(account.slice(cut + 1));
+    const pair: unknown = typeof scope === "string" ? JSON.parse(scope) : undefined;
+    const login = Array.isArray(pair) && typeof pair[1] === "string" ? pair[1] : undefined;
+    return { base: account.slice(0, cut), login };
+  } catch (_aKeyGramDidNotWriteNamesNoLogin) {
+    return { base: account.slice(0, cut), login: undefined };
+  }
+};
+
+/**
+ * What a turn that went through on account `other` says of a wait on account `held`, another key:
+ * `same`, the one login seen from another machine (its opaque login matches); `maybe`, a login
+ * neither side could read (a setup token, a CLI that names none) on the same agent and the CLI's
+ * own login, which may be the one the wait is on, or the one it would run on now; otherwise
+ * nothing. A gateway profile's limits are its own; two logins Gram read and found different never
+ * speak for each other. It ends a wait only to try it once: a wait it can't speak for holds again.
+ */
+export const loginEvidence = (held: string, other: string): "same" | "maybe" | undefined => {
+  if (held === other) return "same";
+  const a = accountParts(held);
+  const b = accountParts(other);
+  if (a.base !== b.base || !a.base.endsWith("/")) return undefined;
+  if (known(a.login) && known(b.login)) return a.login === b.login ? "same" : undefined;
+  return a.login === "gateway" || b.login === "gateway" ? undefined : "maybe";
+};
+
 /** What a sender is told of input queued behind a limit: not a failure, and when it goes. */
-export const limitQueuedNote = (wait: Pick<LimitWait, "resumeAt">, now: number): string =>
-  `It waits out a usage limit, so this is queued and goes when it resumes at about ${resumeText(wait.resumeAt, now)} (local time). That isn't a failure; nothing to do.`;
+export const limitQueuedNote = (
+  wait: Pick<LimitWait, "resumeAt" | "refused">,
+  now: number,
+): string =>
+  `It waits out a usage limit, so this is queued and goes when it resumes at about ${resumeText(wait.resumeAt, now)} (local time). That isn't a failure.${wait.refused === undefined ? "" : ` A resume at ${resumeText(wait.refused, now)} was refused again.`} If its login has changed since, restart_session on it tries once now.`;
 
 /** "1 h 12 min", "25 min", "under a minute". */
 export const spanText = (ms: number): string => {
@@ -322,6 +362,13 @@ export const LIMIT_EARLY_GAP_MAX_MS = 2 * 60 * 60_000;
 
 /** What a thread resumed early is sent: the limit didn't reset, it stopped applying. */
 export const LIMIT_CLEARED_TEXT = "The usage limit no longer applies. Continue where you left off.";
+
+/**
+ * What a thread resumed before its reset to try again is sent (a person's or orchestrator's
+ * resume, or a turn on a login Gram can't tell apart): the limit may still apply.
+ */
+export const LIMIT_RETRY_TEXT =
+  "Resumed before the usage limit's reset, to try again. Continue where you left off.";
 
 /** One window's reading, as `UsageLimitReadings.current` has it. */
 export interface AccountReading {

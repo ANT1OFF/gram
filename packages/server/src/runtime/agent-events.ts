@@ -53,7 +53,7 @@ import type { DecisionHookShape } from "../embedding/decision-hook.ts";
 import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { hookedKey, requestActions, type HookedRequests } from "../embedding/hooked-requests.ts";
 import { makeHookedDecisions } from "./hooked-decisions.ts";
-import { accountOf, type EarlyReleases } from "./limit-wait.ts";
+import { accountOf } from "./limit-wait.ts";
 import { withoutSender } from "./session-chunk.ts";
 import type { makeRateLimitGate } from "./rate-limits.ts";
 import type { AgentSession } from "@gram/agents";
@@ -88,10 +88,8 @@ export interface AgentEventsDeps {
   readonly checkouts: CheckoutServiceShape;
   readonly plans: ThreadPlansShape;
   readonly hosts: AgentHosts["Service"];
-  readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
   readonly notifyObservers: NotifyObservers;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
-  readonly earlyReleases: Map<string, EarlyReleases>;
   readonly rateLimitShown: ReturnType<typeof makeRateLimitGate>;
   readonly restartChecks: FiberMap.FiberMap<ThreadId>;
   readonly appendChunk: FeedWriter["appendChunk"];
@@ -115,8 +113,7 @@ export interface AgentEventsDeps {
   readonly limitWaitOf: LimitResume["limitWaitOf"];
   readonly queueHeld: LimitResume["queueHeld"];
   readonly switchHold: MessageQueue["switchHold"];
-  readonly hitAt: LimitResume["hitAt"];
-  readonly startRelease: LimitResume["startRelease"];
+  readonly turnWentThrough: LimitResume["turnWentThrough"];
   readonly enterWait: LimitResume["enterWait"];
   readonly scheduleAccount: LimitResume["scheduleAccount"];
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
@@ -191,10 +188,8 @@ export const makeAgentEvents = ({
   checkouts,
   plans,
   hosts,
-  runtimes,
   notifyObservers,
   limitReadings,
-  earlyReleases,
   rateLimitShown,
   restartChecks,
   appendChunk,
@@ -218,8 +213,7 @@ export const makeAgentEvents = ({
   limitWaitOf,
   queueHeld,
   switchHold,
-  hitAt,
-  startRelease,
+  turnWentThrough,
   enterWait,
   scheduleAccount,
   setRetrying,
@@ -874,31 +868,8 @@ export const makeAgentEvents = ({
           if (event.reason === "completed") {
             yield* keepError(rt, undefined);
             rt.resumedFrom = undefined;
-            const account = rt.quota;
-            if (rt.agent !== undefined && rt.turn !== undefined && Option.isSome(limitReadings)) {
-              yield* limitReadings.value.admitted(
-                {
-                  agent: rt.agent,
-                  ...(rt.accountScope === undefined ? {} : { accountScope: rt.accountScope }),
-                  ...(rt.profileId === undefined ? {} : { profileId: rt.profileId }),
-                },
-                rt.turn.startedAt,
-              );
-            }
-            if (
-              account !== undefined &&
-              rt.turn !== undefined &&
-              rt.turn.startedAt > hitAt(account)
-            ) {
-              const anyWaiting = [...runtimes.values()].some(
-                (each) => each.limitWait?.account === account && each.limitWait.kind === "limit",
-              );
-              if (!anyWaiting) earlyReleases.delete(account);
-              else {
-                const { model } = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
-                yield* startRelease(account, model);
-              }
-            }
+            rt.earlyFrom = undefined;
+            yield* turnWentThrough(rt);
           }
           if (wait !== undefined) yield* enterWait(rt, wait, true);
           yield* finishTurn(rt, event.reason, "adapter", wait !== undefined);

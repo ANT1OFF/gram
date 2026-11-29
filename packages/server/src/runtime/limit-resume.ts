@@ -9,7 +9,6 @@ import {
   earlyReleaseDue,
   limitClearedBy,
   limitTurnedOver,
-  windowsOf,
   accountOf,
   classifyLimit,
   BACKOFF_MAX_ATTEMPTS,
@@ -21,10 +20,12 @@ import {
   releaseSlot,
   LIMIT_CLEARED_TEXT,
   LIMIT_RESUME_TEXT,
+  LIMIT_RETRY_TEXT,
   type EarlyReleases,
   type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, makeQueueItemId, type GetRuntime } from "./runtime-state.ts";
+import { admissionKey, makeLimitRelease } from "./limit-release.ts";
 import type {
   LimitWait,
   LimitCleared,
@@ -44,7 +45,6 @@ import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 
 const LIMIT_RESUME_KEY = "limit-resume";
-const admissionKey = (account: string, model: string) => JSON.stringify([account, model]);
 
 /**
  * What limit waits read and change: the store, each account's limit history this run, the timers
@@ -86,6 +86,7 @@ export interface LimitResumeDeps {
   readonly drainQueue: (rt: Runtime) => Effect.Effect<void>;
   readonly pumpDeliveries: (rt: Runtime) => Effect.Effect<void>;
   readonly reopenWhenIdle: (rt: Runtime) => Effect.Effect<void>;
+  readonly reopenNow: (rt: Runtime) => Effect.Effect<void>;
 }
 
 /** Limit waits and the holds on resuming them, over every thread's runtime. */
@@ -115,8 +116,11 @@ export const makeLimitResume = ({
   drainQueue,
   pumpDeliveries,
   reopenWhenIdle,
+  reopenNow,
 }: LimitResumeDeps) => {
   const admissions = new Map<string, number>();
+  const refusedHits = new Map<string, number>();
+  const retrying = new Set<ThreadId>();
   const hitAt = (account: string): number => {
     const hit = limitHits.get(account);
     if (hit !== undefined) return hit;
@@ -241,6 +245,8 @@ export const makeLimitResume = ({
       const account =
         rt.quota ?? (yield* quotaFor(yield* store.getThread(rt.threadId).pipe(Effect.orDie)));
       const before = rt.resumedFrom;
+      const ahead = rt.earlyFrom !== undefined && rt.earlyFrom > now ? rt.earlyFrom : undefined;
+      const others = waitsUntil(account, now);
       const found = classifyLimit(
         failure,
         detail,
@@ -248,7 +254,7 @@ export const makeLimitResume = ({
         yield* rejectedUntil(account, now),
         undefined,
         before?.resetsAt,
-        waitsUntil(account, now),
+        ahead === undefined ? others : Math.max(others ?? -Infinity, ahead),
       );
       if (found === undefined) return undefined;
       const since = before?.since ?? now;
@@ -285,15 +291,23 @@ export const makeLimitResume = ({
         since,
         attempt: 0,
         ...(interrupted === undefined ? {} : { turnId: interrupted }),
+        ...(rt.earlyFrom === undefined ? {} : { refused: now }),
         ...said,
       } satisfies LimitWait;
     });
 
   const enterWait = (rt: Runtime, wait: LimitWait, hit = false) =>
     Effect.gen(function* () {
-      if (hit) limitHits.set(wait.account, yield* Clock.currentTimeMillis);
+      if (hit) {
+        const now = yield* Clock.currentTimeMillis;
+        limitHits.set(wait.account, now);
+        if (wait.refused !== undefined) refusedHits.set(wait.account, now);
+        else refusedHits.delete(wait.account);
+      }
       const thread = yield* storeWait(rt, wait);
       rt.resumedFrom = undefined;
+      rt.earlyFrom = undefined;
+      retrying.delete(rt.threadId);
       yield* Effect.logInfo("thread waits out a limit").pipe(
         Effect.annotateLogs({
           threadId: rt.threadId,
@@ -340,97 +354,6 @@ export const makeLimitResume = ({
       yield* scheduleAccount(account);
       return true;
     });
-
-  const releaseEarly = (account: string, byTurn: string | undefined): Effect.Effect<void> =>
-    releaseLock
-      .withPermits(1)(
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          if (byTurn !== undefined) admissions.set(admissionKey(account, byTurn), now);
-          let waiting = (yield* store.listThreads).filter(
-            (thread) =>
-              thread.limitWait?.account === account &&
-              thread.limitWait.kind === "limit" &&
-              thread.limitWait.cancelled !== true &&
-              (byTurn === undefined || thread.model.model === byTurn),
-          );
-          if (!waiting.some((thread) => thread.limitWait!.cleared === undefined)) return;
-          const changed = new Set<ThreadId>();
-          if (byTurn === undefined) {
-            for (const thread of waiting) {
-              if (thread.sessionSwitch === undefined && (yield* accountChanged(thread, account)))
-                changed.add(thread.id);
-            }
-            if (!(yield* releasable(account, now)))
-              waiting = waiting.filter((thread) => changed.has(thread.id));
-          }
-          if (waiting.length === 0) return;
-          if (byTurn === undefined && changed.size === 0 && Option.isSome(limitReadings)) {
-            const readings = yield* limitReadings.value.all ?? limitReadings.value.current;
-            const last = earlyReleases.get(account);
-            const count = limitTurnedOver(readings, account, last, now) ? 0 : (last?.count ?? 0);
-            earlyReleases.set(account, {
-              at: now,
-              count: count + 1,
-              windows: windowsOf(readings, account),
-            });
-          }
-          yield* Effect.logInfo("limit no longer applies; waits end early").pipe(
-            Effect.annotateLogs({
-              provider: account.split("/")[0],
-              threads: waiting.length,
-              byTurn: byTurn ?? "",
-            }),
-          );
-          const plan = resumePlan(
-            waiting.map((thread) => ({
-              threadId: thread.id,
-              wait: thread.limitWait!,
-              orchestrator: thread.role === "orchestrator",
-            })),
-            now - LIMIT_RESUME_DELAY_MS,
-          );
-          for (const each of waiting) {
-            const at = plan.get(each.id)!;
-            const rt = yield* getRuntime(each.id);
-            const released = yield* locked(
-              rt,
-              Effect.gen(function* () {
-                const wait = rt.limitWait;
-                if (wait === undefined || wait.kind !== "limit" || wait.cancelled === true) {
-                  return undefined;
-                }
-                const next = { ...wait, cleared: wait.cleared ?? now, resumeAt: at };
-                if (
-                  changed.has(each.id) &&
-                  (yield* store.getThread(each.id).pipe(Effect.orDie)).sessionSwitch === undefined
-                )
-                  rt.reopenOnIdle = rt.session !== undefined;
-                return { thread: yield* storeWait(rt, next), wait: next };
-              }),
-            );
-            if (released === undefined) continue;
-            yield* armResume(each.id, at, now);
-            if (each.role !== "orchestrator") {
-              yield* notifyObservers(each.id, "onLimitWait", (observer) =>
-                observer.onLimitWait?.(released.thread, released.wait),
-              );
-            }
-          }
-        }),
-      )
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("limit early release failed").pipe(
-            Effect.annotateLogs({ provider: account.split("/")[0], cause: Cause.pretty(cause) }),
-          ),
-        ),
-      );
-
-  const startRelease = (account: string, byTurn?: string) =>
-    FiberMap.run(releasing, account, releaseEarly(account, byTurn), {
-      onlyIfMissing: byTurn === undefined,
-    }).pipe(Effect.asVoid);
 
   const armResume = (threadId: ThreadId, at: number, now: number) =>
     FiberMap.run(
@@ -481,6 +404,8 @@ export const makeLimitResume = ({
       }
       const holding = limits.filter((thread) => !released.includes(thread));
       if (holding.length === 0) return;
+      const refusal = refusedHits.get(account);
+      const tried = refusal !== undefined && refusal === hit ? refusal : undefined;
       const named = hitResets.get(account);
       const latest = named !== undefined && named > now ? named : undefined;
       const reset =
@@ -512,6 +437,7 @@ export const makeLimitResume = ({
           yield* storeWait(rt, {
             ...kept,
             ...(resetsAt === undefined ? {} : { resetsAt }),
+            ...(wait.cleared === undefined || tried === undefined ? {} : { refused: tried }),
             resumeAt: at,
           });
         }
@@ -601,6 +527,12 @@ export const makeLimitResume = ({
             return undefined;
           const now = yield* Clock.currentTimeMillis;
           const early = wait.cleared !== undefined && !byUser;
+          const ahead =
+            (early || byUser) && wait.resetsAt !== undefined && wait.resetsAt > now
+              ? wait.resetsAt
+              : undefined;
+          const retry = ahead !== undefined && (byUser || retrying.has(threadId));
+          retrying.delete(threadId);
           const thread = yield* storeWait(
             rt,
             undefined,
@@ -608,10 +540,11 @@ export const makeLimitResume = ({
               ? { at: now, ...(wait.resetsAt === undefined ? {} : { resetsAt: wait.resetsAt }) }
               : undefined,
           );
-          if (early) {
+          if (early || ahead !== undefined) {
             const { resetsAt: _, ...rest } = wait;
             rt.resumedFrom = rest;
           } else rt.resumedFrom = wait;
+          rt.earlyFrom = ahead;
           rt.admitted = true;
           if (byUser && rt.session !== undefined) rt.reopenOnIdle = true;
           yield* Effect.logInfo("thread resumes after a limit").pipe(
@@ -621,7 +554,9 @@ export const makeLimitResume = ({
             const id = makeQueueItemId();
             rt.queue.unshift({
               id,
-              input: { text: early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT },
+              input: {
+                text: retry ? LIMIT_RETRY_TEXT : early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT,
+              },
             });
             rt.noticeKeys.set(id, LIMIT_RESUME_KEY);
             rt.actors.set(id, "server");
@@ -730,6 +665,25 @@ export const makeLimitResume = ({
       );
     });
 
+  const { startRelease, credentialsChanged, turnWentThrough, watchReadings } = makeLimitRelease({
+    store,
+    runtimes,
+    getRuntime,
+    notifyObservers,
+    limitReadings,
+    accountChanged,
+    earlyReleases,
+    admissions,
+    retrying,
+    releasing,
+    releaseLock,
+    hitAt,
+    releasable,
+    storeWait,
+    armResume,
+    reopenNow,
+  });
+
   return {
     hitAt,
     limitedUntil,
@@ -738,6 +692,9 @@ export const makeLimitResume = ({
     enterWait,
     waitWithAccount,
     startRelease,
+    credentialsChanged,
+    turnWentThrough,
+    watchReadings,
     scheduleAccount,
     queueHeld,
     queueHoldsFor,

@@ -507,6 +507,12 @@ export class WorkerLimitWait extends Schema.Opaque<WorkerLimitWait>()(
     kind: Schema.Literals(["limit", "backoff"]),
     /** Epoch ms it resumes on its own. */
     resumeAt: Schema.Number,
+    /** Epoch ms it first stopped on this limit. */
+    since: Schema.optionalKey(Schema.Number),
+    /** Epoch ms fresh data showed the limit no longer applies: it resumes early, at `resumeAt`. */
+    cleared: Schema.optionalKey(Schema.Number),
+    /** Epoch ms a resume before the reset was last tried and refused again. */
+    refused: Schema.optionalKey(Schema.Number),
   }),
 ) {}
 
@@ -1052,8 +1058,19 @@ const pendingText = (request: WorkerPendingRequest): string => {
   return `waiting ${request.ageMin}m on ${inline(request.kind)}${id}${asks}`;
 };
 
-const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): string =>
-  `${wait.kind === "limit" ? "usage limit" : "rate limited"}, resumes on its own ${new Date(wait.resumeAt).toISOString().slice(0, 16)}Z`;
+const utcText = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;
+
+/** A held worker's ledger words: why, since when, when it resumes, and a resume refused. */
+export const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): string =>
+  [
+    `${wait.kind === "limit" ? "usage limit" : "rate limited"}${wait.since === undefined ? "" : ` since ${utcText(wait.since)}`}`,
+    wait.cleared === undefined
+      ? `resumes on its own ${utcText(wait.resumeAt)}`
+      : `no longer applies, resumes ${utcText(wait.resumeAt)}`,
+    ...(wait.refused === undefined
+      ? []
+      : [`a resume at ${utcText(wait.refused)} was refused again`]),
+  ].join(", ");
 
 const errorText = (error: WorkerError): string =>
   isSpendCap(error)

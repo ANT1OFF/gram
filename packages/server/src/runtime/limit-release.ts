@@ -1,0 +1,320 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
+import * as FiberMap from "effect/FiberMap";
+import * as Stream from "effect/Stream";
+import type * as Scope from "effect/Scope";
+import type * as Semaphore from "effect/Semaphore";
+import {
+  limitTurnedOver,
+  loginEvidence,
+  windowsOf,
+  LIMIT_RESUME_DELAY_MS,
+  resumePlan,
+  type EarlyReleases,
+} from "./limit-wait.ts";
+import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
+import {
+  sessionHostOf,
+  type AgentKind,
+  type HostId,
+  type LimitWait,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
+import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { NotifyObservers } from "./runtime-observer.ts";
+import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
+
+/** The key of a model's admissions on an account: a turn on it went through then. */
+export const admissionKey = (account: string, model: string) => JSON.stringify([account, model]);
+
+/**
+ * What ends limit waits early reads and changes: the store, each account's early releases and
+ * admissions, the lock that keeps one release at a time, and the wait store and resume timers of
+ * `makeLimitResume`, which owns the waits themselves.
+ */
+export interface LimitReleaseDeps {
+  readonly store: ThreadStoreShape;
+  readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
+  readonly getRuntime: GetRuntime;
+  readonly notifyObservers: NotifyObservers;
+  readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
+  readonly accountChanged: (thread: Thread, previous: string) => Effect.Effect<boolean>;
+  readonly earlyReleases: Map<string, EarlyReleases>;
+  readonly admissions: Map<string, number>;
+  readonly retrying: Set<ThreadId>;
+  readonly releasing: FiberMap.FiberMap<string>;
+  readonly releaseLock: Semaphore.Semaphore;
+  readonly hitAt: (account: string) => number;
+  readonly releasable: (account: string, now: number) => Effect.Effect<boolean>;
+  readonly storeWait: (rt: Runtime, wait: LimitWait) => Effect.Effect<Thread>;
+  readonly armResume: (threadId: ThreadId, at: number, now: number) => Effect.Effect<unknown>;
+  readonly reopenNow: (rt: Runtime) => Effect.Effect<void>;
+}
+
+const holding = (thread: Thread): boolean =>
+  thread.limitWait?.kind === "limit" &&
+  thread.limitWait.cancelled !== true &&
+  thread.limitWait.cleared === undefined;
+
+/**
+ * Ending limit waits before their reset, each a single staggered try: on fresh readings below the
+ * limit, a turn on the account (or one `loginEvidence` says may be it) that went through, a
+ * change of login the CLI reports, or a joined machine's login replaced.
+ */
+export const makeLimitRelease = ({
+  store,
+  runtimes,
+  getRuntime,
+  notifyObservers,
+  limitReadings,
+  accountChanged,
+  earlyReleases,
+  admissions,
+  retrying,
+  releasing,
+  releaseLock,
+  hitAt,
+  releasable,
+  storeWait,
+  armResume,
+  reopenNow,
+}: LimitReleaseDeps) => {
+  const releaseEarly = (account: string, byTurn: string | undefined): Effect.Effect<void> =>
+    releaseLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          if (byTurn !== undefined) admissions.set(admissionKey(account, byTurn), now);
+          let waiting = (yield* store.listThreads).filter(
+            (thread) =>
+              thread.limitWait?.account === account &&
+              thread.limitWait.kind === "limit" &&
+              thread.limitWait.cancelled !== true &&
+              (byTurn === undefined || thread.model.model === byTurn),
+          );
+          if (!waiting.some((thread) => thread.limitWait!.cleared === undefined)) return;
+          const changed = new Set<ThreadId>();
+          if (byTurn === undefined) {
+            for (const thread of waiting) {
+              if (thread.sessionSwitch === undefined && (yield* accountChanged(thread, account)))
+                changed.add(thread.id);
+            }
+            if (!(yield* releasable(account, now)))
+              waiting = waiting.filter((thread) => changed.has(thread.id));
+          }
+          if (waiting.length === 0) return;
+          if (byTurn === undefined && changed.size === 0 && Option.isSome(limitReadings)) {
+            const readings = yield* limitReadings.value.all ?? limitReadings.value.current;
+            const last = earlyReleases.get(account);
+            const count = limitTurnedOver(readings, account, last, now) ? 0 : (last?.count ?? 0);
+            earlyReleases.set(account, {
+              at: now,
+              count: count + 1,
+              windows: windowsOf(readings, account),
+            });
+          }
+          yield* Effect.logInfo("limit no longer applies; waits end early").pipe(
+            Effect.annotateLogs({
+              provider: account.split("/")[0],
+              threads: waiting.length,
+              byTurn: byTurn ?? "",
+            }),
+          );
+          yield* letGo(waiting, now, (thread) => changed.has(thread.id));
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("limit early release failed").pipe(
+            Effect.annotateLogs({ provider: account.split("/")[0], cause: Cause.pretty(cause) }),
+          ),
+        ),
+      );
+
+  const letGo = (
+    waiting: ReadonlyArray<Thread>,
+    now: number,
+    reopen: (thread: Thread) => boolean,
+  ): Effect.Effect<void, never> =>
+    Effect.gen(function* () {
+      const plan = resumePlan(
+        waiting.map((thread) => ({
+          threadId: thread.id,
+          wait: thread.limitWait!,
+          orchestrator: thread.role === "orchestrator",
+        })),
+        now - LIMIT_RESUME_DELAY_MS,
+      );
+      for (const each of waiting) {
+        const at = plan.get(each.id)!;
+        const rt = yield* getRuntime(each.id).pipe(Effect.orDie);
+        const released = yield* locked(
+          rt,
+          Effect.gen(function* () {
+            const wait = rt.limitWait;
+            if (wait === undefined || wait.kind !== "limit" || wait.cancelled === true) {
+              return undefined;
+            }
+            const next = { ...wait, cleared: wait.cleared ?? now, resumeAt: at };
+            if (
+              reopen(each) &&
+              (yield* store.getThread(each.id).pipe(Effect.orDie)).sessionSwitch === undefined
+            )
+              rt.reopenOnIdle = rt.session !== undefined;
+            return { thread: yield* storeWait(rt, next), wait: next };
+          }),
+        );
+        if (released === undefined) continue;
+        yield* armResume(each.id, at, now);
+        if (each.role !== "orchestrator") {
+          yield* notifyObservers(each.id, "onLimitWait", (observer) =>
+            observer.onLimitWait?.(released.thread, released.wait),
+          );
+        }
+      }
+    });
+
+  const probeOthers = (account: string, model: string, startedAt: number): Effect.Effect<void> =>
+    releaseLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const waiting = (yield* store.listThreads).filter((thread) => {
+            const wait = thread.limitWait;
+            if (wait === undefined || !holding(thread) || thread.model.model !== model)
+              return false;
+            if (wait.account === account) return false;
+            const evidence = loginEvidence(wait.account, account);
+            if (evidence === undefined) return false;
+            if (startedAt <= Math.max(wait.since, wait.refused ?? -Infinity)) return false;
+            return evidence === "same" || wait.refused === undefined;
+          });
+          if (waiting.length === 0) return;
+          for (const thread of waiting) {
+            if (loginEvidence(thread.limitWait!.account, account) === "maybe")
+              retrying.add(thread.id);
+          }
+          yield* Effect.logInfo("a turn on another key went through; held waits try once").pipe(
+            Effect.annotateLogs({ provider: account.split("/")[0], threads: waiting.length }),
+          );
+          yield* letGo(waiting, now, () => true);
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("limit probe failed").pipe(
+            Effect.annotateLogs({ provider: account.split("/")[0], cause: Cause.pretty(cause) }),
+          ),
+        ),
+      );
+
+  const credentialsChanged = (host: HostId, agent: AgentKind): Effect.Effect<void> =>
+    releaseLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const there = (yield* store.listThreads).filter(
+            (thread) =>
+              sessionHostOf(thread) === host &&
+              thread.model.agent === agent &&
+              thread.model.profileId === undefined &&
+              thread.sessionSwitch === undefined,
+          );
+          const waiting = there.filter(holding);
+          for (const thread of there) {
+            const rt = runtimes.get(thread.id);
+            if (rt === undefined || rt.session === undefined || waiting.includes(thread)) continue;
+            yield* locked(
+              rt,
+              Effect.gen(function* () {
+                if (rt.session === undefined || rt.closing || rt.reopening) return;
+                if (rt.turn === undefined && (rt.status === "idle" || rt.status === "error"))
+                  yield* reopenNow(rt);
+                else rt.reopenOnIdle = true;
+              }),
+            );
+          }
+          if (waiting.length === 0 && there.length === 0) return;
+          for (const thread of waiting) retrying.add(thread.id);
+          yield* Effect.logInfo("a machine's login was replaced; its sessions reopen").pipe(
+            Effect.annotateLogs({ host, agent, sessions: there.length, held: waiting.length }),
+          );
+          yield* letGo(waiting, now, () => true);
+        }),
+      )
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("login change recheck failed").pipe(
+            Effect.annotateLogs({ host, agent, cause: Cause.pretty(cause) }),
+          ),
+        ),
+      );
+
+  const startRelease = (account: string, byTurn?: string) =>
+    FiberMap.run(releasing, account, releaseEarly(account, byTurn), {
+      onlyIfMissing: byTurn === undefined,
+    }).pipe(Effect.asVoid);
+
+  const startProbe = (account: string, model: string, startedAt: number) =>
+    FiberMap.run(
+      releasing,
+      JSON.stringify(["probe", account, model]),
+      probeOthers(account, model, startedAt),
+      { onlyIfMissing: true },
+    ).pipe(Effect.asVoid);
+
+  const turnWentThrough = (rt: Runtime): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const account = rt.quota;
+      const turn = rt.turn;
+      if (account === undefined || turn === undefined) return;
+      if (rt.agent !== undefined && Option.isSome(limitReadings)) {
+        yield* limitReadings.value.admitted(
+          {
+            agent: rt.agent,
+            ...(rt.accountScope === undefined ? {} : { accountScope: rt.accountScope }),
+            ...(rt.profileId === undefined ? {} : { profileId: rt.profileId }),
+          },
+          turn.startedAt,
+        );
+      }
+      const waits = [...runtimes.values()].flatMap((each) =>
+        each.limitWait?.kind === "limit" ? [each.limitWait] : [],
+      );
+      const own = turn.startedAt > hitAt(account);
+      const onAccount = own && waits.some((wait) => wait.account === account);
+      if (own && !onAccount) earlyReleases.delete(account);
+      const others = waits.some((wait) => wait.account !== account && wait.since < turn.startedAt);
+      if (!onAccount && !others) return;
+      const { model } = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
+      if (onAccount) yield* startRelease(account, model);
+      if (others) yield* startProbe(account, model, turn.startedAt);
+    });
+
+  const watchReadings: Effect.Effect<void, never, Scope.Scope> = Option.isNone(limitReadings)
+    ? Effect.void
+    : limitReadings.value.changes.pipe(
+        Stream.runForEach(() =>
+          Effect.forEach(
+            new Set(
+              [...runtimes.values()].flatMap((each) =>
+                each.limitWait?.kind === "limit" &&
+                each.limitWait.cancelled !== true &&
+                each.limitWait.cleared === undefined
+                  ? [each.limitWait.account]
+                  : [],
+              ),
+            ),
+            (account) => startRelease(account),
+            { discard: true },
+          ),
+        ),
+        Effect.forkScoped,
+        Effect.asVoid,
+      );
+
+  return { startRelease, credentialsChanged, turnWentThrough, watchReadings };
+};
