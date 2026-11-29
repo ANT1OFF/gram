@@ -17,6 +17,11 @@ export const LARGER_SLOTS = 4;
 export const LARGER_SIZE = "xlarge";
 /** How long a memory kill on the machine halves its slots, and how far back kills are counted. */
 export const KILL_WINDOW_MS = 60 * 60_000;
+/**
+ * Kills this close after a thread's last solo kill are the same failed step (a test run's workers
+ * ended one after another), not a second one.
+ */
+export const SAME_STEP_MS = 2 * 60_000;
 /** How long a hold Gram asks for itself (a turn come, or an escalation) lasts, in minutes. */
 export const GRANTED_MINUTES = 30;
 
@@ -156,7 +161,9 @@ export const memoryKilled = (
   };
   const [alone, ...others] = standing.holds;
   if (alone === undefined || others.length > 0) return { turns: lowered };
-  const again = standing.soloKills.some((kill) => kill.thread === alone.thread);
+  const before = standing.soloKills.find((kill) => kill.thread === alone.thread);
+  if (before !== undefined && at - before.at < SAME_STEP_MS) return { turns: lowered };
+  const again = before !== undefined;
   return {
     turns: {
       ...lowered,

@@ -9,6 +9,7 @@ import {
   live,
   memoryKilled,
   NO_TURNS,
+  SAME_STEP_MS,
   slotsOf,
   type MachineTurns,
 } from "./heavy-turns.ts";
@@ -77,6 +78,13 @@ describe("a step killed for memory while it ran alone", () => {
     expect(first.escalate).toBeUndefined();
     const again = memoryKilled(granted(first.turns, hold(A, 50 * MIN), 10 * MIN), 20 * MIN);
     expect(again.escalate).toBe(A);
+  });
+
+  it("takes kills within two minutes of each other as the same failed step", () => {
+    const first = memoryKilled(holding([A]), 0);
+    const sameStep = memoryKilled(first.turns, SAME_STEP_MS - 1);
+    expect(sameStep.escalate).toBeUndefined();
+    expect(memoryKilled(sameStep.turns, SAME_STEP_MS).escalate).toBe(A);
   });
 
   it("doesn't escalate when two steps ran: that is a matter of turns", () => {

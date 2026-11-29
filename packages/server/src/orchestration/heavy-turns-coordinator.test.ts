@@ -83,7 +83,7 @@ describe("heavy steps on a shared machine", () => {
       yield* turns.ask(A, heavy);
       yield* kills.report(MACHINE, 1_000);
       expect(resized.filter((each) => each.input.size === "xlarge")).toEqual([]);
-      yield* kills.report(MACHINE, 2_000);
+      yield* kills.report(MACHINE, 10 * 60_000);
       expect(resized.at(-1)).toMatchObject({
         thread: A,
         input: { size: "xlarge", minutes: 30 },
