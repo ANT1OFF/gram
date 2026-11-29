@@ -62,6 +62,8 @@ export const setup = (
     readonly packing?: object;
     /** The provider says it takes a worker's move between its machines (`sharing.moves`). */
     readonly moves?: boolean;
+    /** It takes a worker's move up from the person's computer (`sharing.movesUp`). */
+    readonly movesUp?: boolean;
     /** Each read of the threads lets other fibers run first, as a store's read would. */
     readonly slowReads?: boolean;
   } = {},
@@ -113,6 +115,7 @@ export const setup = (
                         size: "large",
                         ...(options.packing === undefined ? {} : { packing: options.packing }),
                         ...(options.moves === true ? { moves: true } : {}),
+                        ...(options.movesUp === true ? { movesUp: true } : {}),
                       },
                     }
                   : {}),

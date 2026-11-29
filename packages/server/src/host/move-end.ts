@@ -17,6 +17,7 @@ import {
   type Thread,
   type ThreadNotFound,
   withArrivedTrusted,
+  type ThreadRelocated,
 } from "@gram/contracts";
 import { HostFailed, type HostHello } from "@gram/contracts/host";
 import {
@@ -39,7 +40,7 @@ import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
-import { cloneIdentityOf } from "./repos.ts";
+import { cloneIdentityOf, repositoryOfIdentity } from "./repos.ts";
 import { sessionCarryOn, sessionCarryRootsFrom, type SessionCarryRoots } from "./session-carry.ts";
 import { stopOn } from "./stop.ts";
 import { carriedRefOf, heldOf, inWorktreesOf } from "./moved-folders.ts";
@@ -70,6 +71,11 @@ export interface MoveEnd {
    * a thread opened in it later is too. This computer's alone; fails when it can't be written.
    */
   readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
+  /**
+   * The commit `branch` was at the remote as the folder `cwd` last knew it (its remote-tracking
+   * branch), or undefined when it never was there. This computer's alone.
+   */
+  readonly remoteTip?: (cwd: string, branch: string) => Effect.Effect<string | undefined>;
 }
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
@@ -318,6 +324,15 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     repos: { ensure },
     worktrees: { remove: deps.worktrees.remove },
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
+    remoteTip: (cwd, branch) =>
+      git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`], {
+        timeoutMs: 10_000,
+      }).pipe(
+        Effect.map((out) => out.stdout.trim()),
+        Effect.map((head) => (/^[0-9a-f]{40}$/.test(head) ? head : undefined)),
+        Effect.provideService(Proc, deps.proc),
+        Effect.orElseSucceed(() => undefined),
+      ),
     sessionCarry: carry,
     keptAsIs,
     markUntrusted: (cwd) =>
@@ -396,4 +411,25 @@ export const trustArrived = (
         trustWorktree(folder.path);
     yield* runtimes.updateThread(thread.id, withArrivedTrusted);
     yield* runtimes.restSession(thread.id);
+  });
+
+/**
+ * What a provider that takes a worker's move up from this computer is owed
+ * (`ThreadRelocated.handOver` with `up`): the one branch Gram gave its main folder, by repository,
+ * at the commit this computer last knew it at the remote. None for a branch never pushed: no
+ * machine owns it, so the new machine makes it as its own.
+ */
+export const upHandOverOf = (
+  source: MoveEnd,
+  folder: Checkout,
+  from: string,
+): Effect.Effect<NonNullable<ThreadRelocated["handOver"]> | undefined> =>
+  Effect.gen(function* () {
+    const repository =
+      folder.cloneIdentity === undefined ? undefined : repositoryOfIdentity(folder.cloneIdentity);
+    if (repository === undefined || folder.branch === undefined || source.remoteTip === undefined)
+      return undefined;
+    const head = yield* source.remoteTip(folder.path, folder.branch);
+    if (head === undefined) return undefined;
+    return { machine: from, up: true, branches: [{ repository, branch: folder.branch, head }] };
   });
