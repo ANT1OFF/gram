@@ -163,7 +163,7 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
           path: join(world.dir, PROFILE_THREADS_DIR, worker.id),
         });
         expect(worker.spawnedBy).toMatchObject({ threadId: ID, feature: "rota" });
-        expect(worker.conversations).toEqual([chat]);
+        expect(worker.conversations).toEqual([{ ...chat, lastActiveAt: expect.any(Number) }]);
         expect((yield* store.getThread(ID)).conversations).toBeUndefined();
         // The profile's files and skills, none of the orchestrator's charter, the same server.
         expect(readFileSync(join(worker.checkout.path, "AGENTS.md"), "utf8")).toBe(

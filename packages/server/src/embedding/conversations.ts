@@ -77,10 +77,18 @@ const owns = (thread: Pick<Thread, "conversations">, id: string) =>
 const oldestIdle = (list: ReadonlyArray<OwnedConversation>, cutoff: number) => {
   let oldest: { id: string; lastActiveAt: number } | undefined;
   for (const { id, lastActiveAt } of list) {
-    if (lastActiveAt === undefined || lastActiveAt > cutoff) continue;
+    if (lastActiveAt === undefined) return id;
+    if (lastActiveAt > cutoff) continue;
     if (oldest === undefined || lastActiveAt < oldest.lastActiveAt) oldest = { id, lastActiveAt };
   }
   return oldest?.id;
+};
+
+const slotFor = (thread: Pick<Thread, "conversations">, now: number) => {
+  const list = thread.conversations ?? [];
+  if (list.length < CONVERSATIONS_PER_THREAD_MAX) return { shed: undefined };
+  const shed = oldestIdle(list, now - CONVERSATION_IDLE_MS);
+  return shed === undefined ? undefined : { shed };
 };
 
 export class Conversations extends Context.Service<Conversations, ConversationsShape>()(
@@ -130,21 +138,6 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
           list.map((each) => (each.id === ref.id ? { ...each, ...ref, lastActiveAt } : each)),
         ).pipe(Effect.ignore);
 
-      const slotFor = (thread: Thread, now: number) =>
-        Effect.gen(function* () {
-          const list = thread.conversations ?? [];
-          if (list.length < CONVERSATIONS_PER_THREAD_MAX) return { shed: undefined };
-          const shed = oldestIdle(list, now - CONVERSATION_IDLE_MS);
-          if (shed !== undefined) return { shed };
-          if (list.some((each) => each.lastActiveAt === undefined))
-            yield* update(thread.id, (owned) =>
-              owned.map((each) =>
-                each.lastActiveAt === undefined ? { ...each, lastActiveAt: now } : each,
-              ),
-            ).pipe(Effect.ignore);
-          return undefined;
-        });
-
       const accept = (
         thread: ThreadId,
         conversation: ConversationRef,
@@ -167,16 +160,12 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
             const now = yield* Clock.currentTimeMillis;
             const owner = yield* ownerOf(conversation.id);
             if (owner !== undefined) {
-              yield* touch(
-                owner.id,
-                owner.id === threadId ? conversation : { id: conversation.id },
-                now,
-              );
+              if (owner.id === threadId) yield* touch(threadId, conversation, now);
               return owner.id;
             }
             const thread = yield* store.getThread(threadId).pipe(Effect.option);
             if (Option.isNone(thread)) return threadId;
-            const slot = yield* slotFor(thread.value, now);
+            const slot = slotFor(thread.value, now);
             if (slot !== undefined) yield* accept(threadId, conversation, now, slot.shed);
             return threadId;
           }),
@@ -193,7 +182,7 @@ export class Conversations extends Context.Service<Conversations, ConversationsS
               yield* touch(threadId, conversation, now);
               return threadId;
             }
-            const slot = yield* slotFor(thread.value, now);
+            const slot = slotFor(thread.value, now);
             if (slot === undefined) return owner?.id ?? threadId;
             const ref = owner?.conversations?.find((each) => each.id === conversation.id);
             if (owner !== undefined)
