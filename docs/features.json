@@ -1126,6 +1126,7 @@
         "apps/web/e2e-embed/companion.spec.ts"
       ],
       "docs": [
+        "docs/SECURITY_MODEL.md#the-companion",
         "docs/design/mocks/companion-mode/brief.md",
         "docs/design/mocks/companion-mode/kit.md",
         "docs/design/mocks/companion-mode/animated-avatars.md",

@@ -191,6 +191,31 @@ const dispatchResize = (address: string, box: Box): string =>
 /** Hyprland answers a dispatch it carried out with `ok`, and anything else with why it didn't. */
 export const dispatched = (reply: string): boolean => reply.trim() === "ok";
 
+/**
+ * What the companion's window must be on Hyprland, whatever window rules the person has: a bare
+ * icon with no frame, shadow, blur, dim or animation that never takes focus when it opens, pinned
+ * over every workspace. Without these Hyprland draws a square around the round icon.
+ */
+export const COMPANION_PROPS: readonly (readonly [string, string])[] = [
+  ["border_size", "0"],
+  ["rounding", "0"],
+  ["decorate", "0"],
+  ["no_shadow", "1"],
+  ["no_blur", "1"],
+  ["no_dim", "1"],
+  ["no_anim", "1"],
+  ["focus_on_activate", "0"],
+];
+
+/** The dispatches that give the window at `address` the companion's properties and pin it. */
+export const companionDispatches = (address: string): readonly string[] => [
+  ...COMPANION_PROPS.map(
+    ([prop, value]) =>
+      `dispatch hl.dsp.window.set_prop({ prop = "${prop}", value = "${value}", window = "address:${address}" })`,
+  ),
+  `dispatch hl.dsp.window.pin({ action = "enable", window = "address:${address}" })`,
+];
+
 /** Where the pointer is, in layout coordinates. */
 export function readCursor(json: string): { readonly x: number; readonly y: number } | undefined {
   const value: unknown = JSON.parse(json);
@@ -239,10 +264,18 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     async areas(): Promise<readonly Box[]> {
       return readWorkAreas(await hyprlandRequest(socket, "j/monitors"));
     },
-    /** Resolves once Hyprland has mapped the window, or after `timeoutMs` without it. */
+    /**
+     * Resolves once Hyprland has mapped the window, or after `timeoutMs` without it, and gives it
+     * the companion's properties then.
+     */
     async mapped(timeoutMs = 4000): Promise<boolean> {
       for (let waited = 0; waited < timeoutMs; waited += 100) {
-        if ((await client()) !== undefined) return true;
+        const found = await client();
+        if (found !== undefined) {
+          for (const command of companionDispatches(found.address))
+            await hyprlandRequest(socket, command);
+          return true;
+        }
         await sleep(100);
       }
       return false;

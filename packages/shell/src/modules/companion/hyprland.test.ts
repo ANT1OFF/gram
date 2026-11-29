@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   areaFor,
+  companionDispatches,
   dispatched,
   hyprlandSocket,
   readClients,
@@ -100,5 +101,22 @@ describe("dispatched", () => {
     expect(dispatched("ok\n")).toBe(true);
     expect(dispatched("Invalid dispatcher")).toBe(false);
     expect(dispatched("")).toBe(false);
+  });
+});
+
+describe("companionDispatches", () => {
+  it("strips Hyprland's frame and focus from the companion's window and pins it, by its address only", () => {
+    const commands = companionDispatches("0xabc");
+    for (const prop of [
+      "border_size",
+      "rounding",
+      "no_shadow",
+      "no_blur",
+      "no_dim",
+      "focus_on_activate",
+    ])
+      expect(commands.some((command) => command.includes(`prop = "${prop}"`))).toBe(true);
+    expect(commands.at(-1)).toContain('pin({ action = "enable"');
+    expect(commands.every((command) => command.includes('window = "address:0xabc"'))).toBe(true);
   });
 });

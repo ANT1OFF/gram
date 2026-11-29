@@ -33,6 +33,19 @@ every ask without reading it. Gram can make each decision legible; it can't make
   takes one ([updates](UPDATES.md)).
 - Phone access is opt-in, over a tailnet origin you name ([remote access](REMOTE_ACCESS.md)).
 
+## The companion
+
+- The companion signs in with your owner session, the same reach as Gram's main window, on every
+  OS. On macOS and Windows its window lives in the app's process and shares the main window's
+  sign-in. On Linux it runs as a process of its own: the app hands it the boot URL over the
+  child's stdin, never argv, the environment or a log, and it signs in exactly as the main window
+  does, into a profile of its own. It quits when the app quits.
+- A companion-scoped sign-in, one that reaches only what the companion shows and answers, is
+  planned as a follow-up. Until then, treat a bug in what the companion renders (imported skins,
+  thread text in its cards) as you would one in the main window.
+- Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
+  the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
+
 ## Approvals and autonomy
 
 - **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each
