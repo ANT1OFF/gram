@@ -98,11 +98,15 @@ const compositorOrElectronPlacer = (
       if (win.isDestroyed()) return;
       win.setResizable(true);
       try {
-        if (await hyprland.resizeTo(box, !pressed())) return;
-        await fallback.set(box);
-        await hyprland.moveTo(box, !pressed());
+        if (!(await hyprland.resizeTo(box, !pressed()))) {
+          await fallback.set(box);
+          await hyprland.moveTo(box, !pressed());
+        }
       } finally {
-        if (!win.isDestroyed()) win.setResizable(false);
+        if (!win.isDestroyed()) {
+          win.setSize(box.width, box.height);
+          win.setResizable(false);
+        }
       }
     },
   };
