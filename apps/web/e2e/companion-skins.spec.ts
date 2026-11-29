@@ -193,7 +193,9 @@ test("a person customizes a look in the lighter maker and it is saved as their o
   await page.reload();
   await expect(figure(page)).toHaveAttribute("data-skin", "hexie");
   await page.keyboard.press("ControlOrMeta+Alt+6");
-  await page.getByTestId("companion-enter").click();
+  await page.getByRole("button", { name: /^More/ }).first().click();
+  await page.getByTestId("menu-view").click();
+  await page.getByTestId("menu-companion").click();
   await page.getByTestId("companion-skin-remove-hexie").click();
   await expect(page.getByTestId("companion-skin-hexie")).toHaveCount(0);
 });

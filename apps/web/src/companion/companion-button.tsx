@@ -4,9 +4,9 @@ import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
 
-import { useCompanion } from "./companion-store";
+import { showCompanion } from "./desktop-companion";
 
-/** The title bar's way into companion mode: its setup, where it is linked and turned on. */
+/** The title bar's way to the companion: it opens beside the app, or its setup before it is linked. */
 export function CompanionButton({ className }: { className?: string }) {
   const keys = useShortcutHint("view.companion");
   const label = keys === undefined ? "Companion mode" : withHint("Companion mode", keys);
@@ -21,7 +21,7 @@ export function CompanionButton({ className }: { className?: string }) {
           className={className}
           aria-label="Companion mode"
           data-testid="companion-enter"
-          onClick={() => useCompanion.getState().setSetupOpen(true)}
+          onClick={showCompanion}
         />
       }
     >

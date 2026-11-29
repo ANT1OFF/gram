@@ -202,7 +202,8 @@ function SetupDialog() {
         </label>
         {issue !== undefined && <FormError message={issue} />}
         <p className="text-meta text-subtle">
-          Back to full Gram: double-click the icon or press Ctrl+Alt+6.
+          The companion opens in its own window beside Gram. Double-click its icon to bring Gram
+          forward; Ctrl+Alt+6 opens or closes it.
         </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={close}>

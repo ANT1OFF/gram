@@ -31,6 +31,10 @@ export interface CompanionDeps {
   readonly storePath: string;
   /** The window's title, which the window manager finds it by. */
   readonly title: string;
+  /** Opens the app's window when the companion asks for it and there is none. */
+  readonly openAppWindow?: () => void;
+  /** Told when the companion window opens or closes, as a tray icon follows it. */
+  readonly onChange?: (open: boolean) => void;
   readonly log?: (message: string, error?: unknown) => void;
 }
 
@@ -73,7 +77,6 @@ const compositorOrElectronPlacer = (
   if (socket === undefined) return electronPlacer(win);
   const hyprland = hyprlandPlacer(socket, process.pid, title);
   const fallback = electronPlacer(win);
-  win.setResizable(true);
   return {
     mapped: () => hyprland.mapped(),
     cursor: async () => (await hyprland.cursor()) ?? fallback.cursor(),
@@ -90,9 +93,14 @@ const compositorOrElectronPlacer = (
     },
     set: async (box) => {
       if (win.isDestroyed()) return;
-      if (await hyprland.resizeTo(box, !pressed())) return;
-      await fallback.set(box);
-      await hyprland.moveTo(box, !pressed());
+      win.setResizable(true);
+      try {
+        if (await hyprland.resizeTo(box, !pressed())) return;
+        await fallback.set(box);
+        await hyprland.moveTo(box, !pressed());
+      } finally {
+        if (!win.isDestroyed()) win.setResizable(false);
+      }
     },
   };
 };
@@ -117,55 +125,40 @@ const readStored = (path: string): Stored => {
   }
 };
 
-const showOverTiledWindows = (windows: readonly BrowserWindow[], companionTitle: string) => {
-  const socket = waylandHyprland();
-  if (socket === undefined) {
-    for (const each of windows) each.show();
-    return;
-  }
-  const resizable = windows.map((each) => each.isResizable());
-  for (const each of windows) {
-    each.setResizable(false);
-    each.show();
-  }
-  void floatAppWindows(socket, process.pid, companionTitle)
-    .catch(() => undefined)
-    .finally(() => {
-      windows.forEach((each, index) => {
-        if (!each.isDestroyed()) each.setResizable(resizable[index] ?? true);
-      });
-    });
-};
-
-const hidden = new Set<BrowserWindow>();
-
-const restore = (companionTitle: string) => {
-  const windows = appWindows();
-  for (const each of windows) {
+const tellClosed = () => {
+  for (const each of appWindows()) {
     if (!each.webContents.isDestroyed()) each.webContents.send(Channels.companionClosed);
   }
-  const back = [...hidden].filter((each) => !each.isDestroyed());
-  hidden.clear();
-  const shown = back.length > 0 ? back : windows.slice(0, 1).filter((each) => !each.isDestroyed());
-  if (shown.length === 0) return;
-  showOverTiledWindows(shown, companionTitle);
-  shown[0]?.focus();
 };
 
-const hideAppWindows = () => {
-  for (const each of appWindows()) {
-    if (!each.isVisible()) continue;
-    hidden.add(each);
-    each.hide();
+const showApp = (companionTitle: string, openWindow: () => void, threadId?: string) => {
+  const target = appWindows().find((each) => !each.isDestroyed());
+  if (target === undefined) {
+    openWindow();
+    return;
   }
+  const socket = waylandHyprland();
+  if (!target.isVisible() && socket !== undefined) {
+    const resizable = target.isResizable();
+    target.setResizable(false);
+    target.show();
+    void floatAppWindows(socket, process.pid, companionTitle)
+      .catch(() => undefined)
+      .finally(() => {
+        if (!target.isDestroyed()) target.setResizable(resizable);
+      });
+  } else target.show();
+  target.focus();
+  if (threadId !== undefined && !target.webContents.isDestroyed())
+    target.webContents.send(Channels.companionOpenThread, threadId);
 };
 
 /**
- * Companion mode as its own window. `open` hides the app's windows and shows a small frameless,
- * transparent window holding the companion; closing it, from the page or the window manager,
- * brings them back and tells their pages, while Gram quitting leaves it to open again at the next
- * launch (`reopen`). Only the companion window's own page may size or move it, and every placement
- * runs after the one before it.
+ * The companion as a window of its own beside the app's. `open` shows a small frameless,
+ * transparent window holding the companion and leaves the app's windows as they are; closing it,
+ * from the page, the tray or the window manager, tells the app's pages, while Gram quitting leaves
+ * it to open again at the next launch (`reopen`). Only the companion window's own page may size or
+ * move it, and every placement runs after the one before it.
  */
 export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let win: BrowserWindow | undefined;
@@ -241,8 +234,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
   const open = () => {
     if (win !== undefined && !win.isDestroyed()) {
-      win.showInactive();
-      hideAppWindows();
+      win.show();
       return;
     }
     const stored = readStored(deps.storePath).box;
@@ -256,7 +248,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       if (created.isDestroyed()) return;
       created.showInactive();
       void place(stored);
-      hideAppWindows();
+      deps.onChange?.(true);
     });
     created.webContents.on("render-process-gone", () => {
       if (!created.isDestroyed()) created.close();
@@ -269,13 +261,14 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       }
       if (quitting) return;
       remember(false);
-      restore(deps.title);
+      tellClosed();
+      deps.onChange?.(false);
     });
   };
 
   const close = async () => {
     if (!live()) {
-      restore(deps.title);
+      tellClosed();
       return;
     }
     await serial(where);
@@ -289,6 +282,14 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   });
 
   ipc.handle(Channels.companionOpen, () => open());
+  ipc.handle(Channels.companionShowApp, (threadId, event) => {
+    if (!own(event.sender)) return;
+    showApp(
+      deps.title,
+      deps.openAppWindow ?? (() => undefined),
+      typeof threadId === "string" ? threadId : undefined,
+    );
+  });
   ipc.handle(Channels.companionClose, () => close());
   ipc.handle(Channels.companionPlacement, async (_input, event) => {
     if (!own(event.sender)) return corner;
@@ -375,6 +376,13 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     open,
     close,
     isOpen: live,
+    /** Hides the companion window when it shows, shows it (opening it if needed) when it doesn't. */
+    toggleShown: () => {
+      if (live() && win?.isVisible() === true) win.hide();
+      else open();
+    },
+    /** Brings the app's window forward. */
+    showApp: () => showApp(deps.title, deps.openAppWindow ?? (() => undefined)),
     /** Opens the companion again when it was open as Gram last quit. */
     reopen: () => {
       if (readStored(deps.storePath).openAtLastQuit) open();

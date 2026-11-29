@@ -503,16 +503,23 @@ export type HostedWorkMessaged =
 export type CompanionCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 /**
- * Companion mode as a window of its own: a small frameless, transparent window over the desktop
- * holding the companion's icon and its dropdown, while the app's windows are hidden.
+ * The companion as a window of its own beside the app's: a small frameless, transparent window over
+ * the desktop holding the companion's icon and its dropdown. The app's windows stay as they are.
  */
 export interface DesktopCompanion {
   /** This window is the companion window. */
   readonly isWindow: boolean;
-  /** Shows the companion window and hides the app's windows. */
+  /** Shows the companion window, or brings it forward. */
   open(): Promise<void>;
-  /** Closes the companion window and brings the app's windows back. */
+  /** Closes the companion window; the app's windows stay as they are. */
   close(): Promise<void>;
+  /**
+   * From the companion window: brings the app's window forward, opening `threadId` there when
+   * given. The companion stays open. Absent from shells that predate it.
+   */
+  showApp?(threadId?: string): Promise<void>;
+  /** In the app's windows: the companion asked to open `threadId`. */
+  onOpenThread?(callback: (threadId: string) => void): () => void;
   /** Sizes the companion window to its content, keeping `corner` where it is on screen. */
   fit(size: {
     readonly width: number;

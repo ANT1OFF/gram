@@ -16,13 +16,18 @@ export const desktopCompanion = (): DesktopCompanion | undefined =>
 export const isCompanionWindow = (): boolean => desktopCompanion()?.isWindow === true;
 
 /**
- * Back to the full app. In the companion window that closes it, and the app's window, shown again,
- * opens `threadId` when one is given; elsewhere it turns the mode off in place.
+ * To the full app. In the companion window it brings the app's window forward, opening `threadId`
+ * there, and the companion stays; a shell older than that closes the companion instead. Elsewhere
+ * it turns the mode off in place.
  */
 export function leaveCompanion(threadId?: string): void {
   const bridge = desktopCompanion();
   if (bridge?.isWindow !== true) {
     useCompanion.getState().set(false);
+    return;
+  }
+  if (bridge.showApp !== undefined) {
+    void bridge.showApp(threadId);
     return;
   }
   try {
@@ -73,6 +78,13 @@ export function useDesktopCompanionSync(): void {
   useSubscription(() => (app === undefined ? undefined : followStoredCompanion()), [app]);
   useSubscription(
     () =>
+      app?.onOpenThread?.((threadId) => {
+        void navigate({ to: "/t/$threadId", params: { threadId } });
+      }),
+    [app, navigate],
+  );
+  useSubscription(
+    () =>
       app?.onClosed(() => {
         void useCompanion.persist.rehydrate().then(() => {
           useCompanion.getState().set(false);
@@ -82,4 +94,18 @@ export function useDesktopCompanionSync(): void {
       }),
     [app, navigate],
   );
+}
+
+/**
+ * The companion from the app's window: its window opens, or comes forward when it is open already.
+ * Before it is linked to an orchestrator, its setup opens instead.
+ */
+export function showCompanion(): void {
+  const companion = useCompanion.getState();
+  if (companion.workspaceId === undefined) {
+    companion.setSetupOpen(true);
+    return;
+  }
+  if (companion.on) void desktopCompanion()?.open();
+  else companion.set(true);
 }

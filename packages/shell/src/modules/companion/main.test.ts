@@ -52,6 +52,9 @@ const companionWindow = () => {
     setResizable: () => undefined,
     getBounds: () => bounds,
     getSize: () => [bounds.width, bounds.height],
+    isVisible: () => !destroyed,
+    show: () => undefined,
+    hide: () => undefined,
     setBounds: vi.fn((next: typeof bounds) => {
       bounds = next;
     }),
@@ -109,15 +112,32 @@ describe("installCompanion", () => {
     expect(companion.setBounds).toHaveBeenCalledTimes(1);
   });
 
-  it("brings back every window it hid when the companion closes", async () => {
+  it("opens beside the app's windows, and only its own page brings the app forward", async () => {
     const main = appWindow();
-    const second = appWindow();
-    windows.push(main, second);
+    windows.push(main);
+    const { handle, companion, companionApi } = setUp();
+    companionApi.open();
+    companion.emit("ready-to-show");
+    expect(main.shown()).toBe(true);
+
+    main.hide();
+    await handle.get(Channels.companionShowApp)?.("t-1", { sender: {} });
+    expect(main.shown()).toBe(false);
+    expect(main.webContents.send).not.toHaveBeenCalledWith(Channels.companionOpenThread, "t-1");
+
+    await handle.get(Channels.companionShowApp)?.("t-1", { sender: companion.webContents });
+    expect(main.shown()).toBe(true);
+    expect(main.webContents.send).toHaveBeenCalledWith(Channels.companionOpenThread, "t-1");
+  });
+
+  it("closing the companion leaves the app's windows and tells their pages", async () => {
+    const main = appWindow();
+    windows.push(main);
     const { companion, companionApi } = setUp();
     companionApi.open();
     companion.emit("ready-to-show");
-    expect([main.shown(), second.shown()]).toEqual([false, false]);
     await companionApi.close();
-    expect([main.shown(), second.shown()]).toEqual([true, true]);
+    expect(main.shown()).toBe(true);
+    expect(main.webContents.send).toHaveBeenCalledWith(Channels.companionClosed);
   });
 });

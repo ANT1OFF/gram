@@ -1,12 +1,24 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { app, BrowserWindow, type Rectangle } from "electron";
+import { APP_ICONS } from "@gram/contracts/desktop-bridge";
+import { app, BrowserWindow, nativeImage, type Rectangle } from "electron";
 
 import type { WindowContext } from "@gram/shell/electron";
 import { installCompanion } from "@gram/shell/modules/companion";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 import { COMPANION_ARG } from "@gram/shell/preload";
+
+import { appIconDir } from "./app-icon.ts";
+import { createCompanionTray } from "./companion-tray.ts";
+
+const trayIcon = () => {
+  const image = nativeImage.createFromPath(join(appIconDir(), `${APP_ICONS[0]}.png`));
+  return image.isEmpty() ? image : image.resize({ width: 32, height: 32 });
+};
+
+/** The launch flag a "Gram companion" launcher entry passes: open the companion window. */
+export const COMPANION_LAUNCH_FLAG = "--companion";
 
 async function urlOnceServerAnswers(appUrl: () => string | undefined): Promise<string> {
   for (;;) {
@@ -29,7 +41,8 @@ export function installCompanionWindow(
   context: WindowContext,
   appUrl: () => string | undefined,
   log: { warn(details: object, message: string): void },
-): void {
+  openAppWindow: () => void,
+) {
   const create = (bounds: Rectangle): BrowserWindow => {
     const win = new BrowserWindow({
       ...bounds,
@@ -74,11 +87,33 @@ export function installCompanionWindow(
     });
     return win;
   };
+  let tray: ReturnType<typeof createCompanionTray> | undefined;
   const companion = installCompanion(ipc, {
     create,
     title: TITLE,
     storePath: join(app.getPath("userData"), "companion.json"),
     log: (message, error) => log.warn({ err: error }, message),
+    openAppWindow,
+    onChange: (open) => (open ? tray?.show() : tray?.hide()),
   });
-  void urlOnceServerAnswers(appUrl).then(() => companion.reopen());
+  tray = createCompanionTray({
+    icon: trayIcon,
+    toggleShown: () => companion.toggleShown(),
+    showApp: () => companion.showApp(),
+    close: () => void companion.close(),
+    quit: () => app.quit(),
+  });
+  const launchedFor = process.argv.includes(COMPANION_LAUNCH_FLAG);
+  void urlOnceServerAnswers(appUrl).then(() => {
+    if (launchedFor) companion.open();
+    else companion.reopen();
+  });
+  return {
+    /** A second launch asked for the companion (`gram --companion`): show it. */
+    openFor: (argv: readonly string[]): boolean => {
+      if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;
+      companion.open();
+      return true;
+    },
+  };
 }

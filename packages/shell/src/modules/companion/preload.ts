@@ -21,5 +21,10 @@ export const companionPreload = (
     dragStart: (grip) => ipc.send(Channels.companionDragStart, grip),
     dragEnd: () => ipc.send(Channels.companionDragEnd),
     onClosed: (callback) => ipc.subscribe<void>(Channels.companionClosed, () => callback()),
+    showApp: (threadId) => ipc.invoke(Channels.companionShowApp, threadId),
+    onOpenThread: (callback) =>
+      ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
+        if (typeof threadId === "string") callback(threadId);
+      }),
   },
 });

@@ -751,7 +751,7 @@ async function runApp() {
   });
   if (pagesOrigin !== undefined) pages.setOrigin(pagesOrigin);
   installTray(ipc, trayMode);
-  installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, log);
+  const companion = installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, log, () => showWindow());
   const openModels = () =>
     openSpeechModelStore({
       dataDir,
@@ -897,7 +897,7 @@ async function runApp() {
   showWindow = () => {
     if (quit.state() === "idle" && !windows.revealHeld()) surfaceWindow(appWindows(), openWindow);
   };
-  app.on("second-instance", () => showWindow());
+  app.on("second-instance", (_event, argv) => companion.openFor(argv) || showWindow());
   trayMode.start();
   app.on("activate", () => {
     if (quit.state() !== "idle") return;

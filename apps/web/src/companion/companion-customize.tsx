@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
+import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
 
 const RECONNECT_WORDS = {
@@ -136,6 +137,28 @@ export function Customize({
           Reset size
         </Button>
       </div>
+      {windowed && (
+        <div className="flex justify-between gap-1 border-t border-edge pt-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            data-testid="companion-open-gram"
+            onClick={() => leaveCompanion()}
+          >
+            Open Gram
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            data-testid="companion-close"
+            onClick={() => void desktopCompanion()?.close()}
+          >
+            Close companion
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
