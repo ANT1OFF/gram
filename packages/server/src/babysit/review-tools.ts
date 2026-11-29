@@ -156,7 +156,7 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
           return yield* new AppToolError({
             tool,
             message:
-              "gh is missing or logged out where Gram runs. Retrying won't help: tell the user, who signs it in.",
+              "gh did not answer as installed and signed in where Gram runs (`gh auth status` failed or timed out). Try once more; if it fails again, tell the user, who signs it in.",
           });
         }
         return { ...found, bots, review };

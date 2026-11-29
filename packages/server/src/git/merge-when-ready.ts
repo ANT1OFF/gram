@@ -1075,7 +1075,7 @@ export const MergeWhenReadyLive = Layer.effect(
             refusedText(
               bound,
               head,
-              `${launched.undeclared} declares no merge CI (.gram/merge-ci.json), and a PR from a provisioned machine merges only on the CI its base declares; a worker on one of the user's own machines can take it over`,
+              `${launched.undeclared} declares no merge CI (.gram/merge-ci.json), and a PR from a provisioned machine merges only on the CI its base declares: declare it on the base, or, where the user has a machine of their own here, a worker on it can take the PR over`,
             ),
           );
         }
