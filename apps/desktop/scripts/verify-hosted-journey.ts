@@ -203,7 +203,10 @@ try {
 
   at("hosted features are turned on from Hosted servers");
   await page.goto(`${base}/settings/hosted-servers`);
-  await page.getByRole("button", { name: "Turn on hosted features" }).click();
+  await page
+    .getByTestId("hosted-features")
+    .getByRole("switch", { name: /Hosted features/ })
+    .click();
 
   at("the sign-in lists the workspace and says it runs sent work");
   await page.getByLabel("Server address").fill(origin);
