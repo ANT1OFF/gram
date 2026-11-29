@@ -6,7 +6,6 @@ import { makeMemoryKills, MemoryKills } from "./memory-kills.ts";
 
 const A = "thread-a" as ThreadId;
 const B = "thread-b" as ThreadId;
-const C = "thread-c" as ThreadId;
 const MACHINE = "build-box";
 
 /** One shared machine: every resize is granted for 30 minutes, and what was asked is kept. */
@@ -46,21 +45,20 @@ const world = (heavySteps?: HeavySteps) => {
 const heavy = { size: "large", reason: "bun run check" };
 
 describe("heavy steps on a shared machine", () => {
-  it.effect("puts a third heavy step in line, and gives it the room when one is given back", () =>
+  it.effect("puts a second heavy step in line, and gives it the room when one is given back", () =>
     Effect.gen(function* () {
       const { turns: make, resized, told } = world();
       const turns = yield* make;
       yield* turns.ask(A, heavy);
-      yield* turns.ask(B, heavy);
-      const third = yield* turns.ask(C, heavy);
-      expect(third).toMatchObject({ kind: "queued", position: 1 });
-      // Nothing was asked of the machine for C while it waited.
-      expect(resized.filter((each) => each.thread === C)).toEqual([]);
+      const second = yield* turns.ask(B, heavy);
+      expect(second).toMatchObject({ kind: "queued", position: 1 });
+      // Nothing was asked of the machine for B while it waited.
+      expect(resized.filter((each) => each.thread === B)).toEqual([]);
 
       yield* turns.ask(A, { size: "default" });
-      expect(resized.at(-1)).toEqual({ thread: C, input: { ...heavy, minutes: undefined } });
+      expect(resized.at(-1)).toEqual({ thread: B, input: { ...heavy, minutes: undefined } });
       expect(told).toHaveLength(1);
-      expect(told[0]).toMatchObject({ thread: C, steer: true });
+      expect(told[0]).toMatchObject({ thread: B, steer: true });
     }).pipe(Effect.scoped),
   );
 
@@ -69,10 +67,9 @@ describe("heavy steps on a shared machine", () => {
       const { turns: make, resized } = world("grow");
       const turns = yield* make;
       yield* turns.ask(A, heavy);
-      yield* turns.ask(B, heavy);
-      const third = yield* turns.ask(C, heavy);
-      expect(third).toMatchObject({ kind: "resized", state: "grown", size: "xlarge" });
-      expect(resized.at(-1)).toMatchObject({ thread: C, input: { size: "xlarge" } });
+      const second = yield* turns.ask(B, heavy);
+      expect(second).toMatchObject({ kind: "resized", state: "grown", size: "xlarge" });
+      expect(resized.at(-1)).toMatchObject({ thread: B, input: { size: "xlarge" } });
     }).pipe(Effect.scoped),
   );
 

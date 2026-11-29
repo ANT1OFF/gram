@@ -27,48 +27,45 @@ const holding = (threads: ReadonlyArray<ThreadId>, until = 30 * MIN): MachineTur
   threads.reduce((turns, thread) => granted(turns, hold(thread, until), 0), NO_TURNS);
 
 describe("turns for heavy steps on a shared machine", () => {
-  it("runs two at once and puts a third in line behind them", () => {
-    const two = holding([A, B]);
-    const { turns, verdict } = askTurn(two, ask(C), 0);
+  it("runs one at a time and puts the next in line behind it", () => {
+    const { turns, verdict } = askTurn(holding([A]), ask(B), 0);
     expect(verdict).toMatchObject({ kind: "queued", position: 1 });
     expect(dueTurns(turns, 0)).toEqual([]);
-    // A gives its room back: C is next, and gets the slot.
-    expect(dueTurns(gaveBack(turns, A, MIN), MIN).map((each) => each.thread)).toEqual([C]);
+    // A gives its room back: B is next, and gets the slot.
+    expect(dueTurns(gaveBack(turns, A, MIN), MIN).map((each) => each.thread)).toEqual([B]);
   });
 
-  it("frees a slot when a hold runs out without being given back", () => {
-    const { turns } = askTurn(holding([A, B], 10 * MIN), ask(C), 0);
+  it("frees the slot when a hold runs out without being given back", () => {
+    const { turns } = askTurn(holding([A], 10 * MIN), ask(B), 0);
     expect(dueTurns(turns, 10 * MIN - 1)).toEqual([]);
-    expect(dueTurns(turns, 10 * MIN).map((each) => each.thread)).toEqual([C]);
+    expect(dueTurns(turns, 10 * MIN).map((each) => each.thread)).toEqual([B]);
   });
 
   it("keeps the line in order: a later ask doesn't jump one that waits", () => {
     const D = "thread-d" as ThreadId;
-    const waiting = askTurn(holding([A, B]), ask(C, 1), 1).turns;
+    const waiting = askTurn(holding([A]), ask(C, 1), 1).turns;
     const freed = gaveBack(waiting, A, 2);
-    // A slot is free, but C asked first: D waits behind it, and asking again keeps C's place.
+    // The slot is free, but C asked first: D waits behind it, and asking again keeps C's place.
     expect(askTurn(freed, ask(D, 3), 3).verdict).toMatchObject({ kind: "queued", position: 2 });
     expect(askTurn(freed, ask(C, 4), 4).verdict).toEqual({ kind: "admit" });
   });
 
   it("admits a worker that already holds room again, to extend it", () => {
-    expect(askTurn(holding([A, B]), ask(A), 0).verdict).toEqual({ kind: "admit" });
+    expect(askTurn(holding([A]), ask(A), 0).verdict).toEqual({ kind: "admit" });
   });
 
-  it("runs four at once while the machine holds the larger size", () => {
-    const larger = granted(holding([A]), hold(B, 30 * MIN, "xlarge"), 0);
-    expect(slotsOf(larger, 0)).toBe(4);
-    expect(askTurn(larger, ask(C), 0).verdict).toEqual({ kind: "admit" });
+  it("runs two at once while the machine holds the larger size", () => {
+    const larger = granted(NO_TURNS, hold(A, 30 * MIN, "xlarge"), 0);
+    expect(slotsOf(larger, 0)).toBe(2);
+    expect(askTurn(larger, ask(B), 0).verdict).toEqual({ kind: "admit" });
   });
 
-  it("runs one at a time for an hour after a memory kill", () => {
-    const { turns } = memoryKilled(holding([A, B]), 0);
+  it("runs one at a time at the larger size too, for an hour after a memory kill", () => {
+    const larger = granted(NO_TURNS, hold(A, 3 * KILL_WINDOW_MS, "xlarge"), 0);
+    const { turns } = memoryKilled(larger, 0);
     expect(slotsOf(turns, 0)).toBe(1);
-    const freed = gaveBack(gaveBack(turns, A, MIN), B, MIN);
-    const first = askTurn(freed, ask(A, MIN), MIN);
-    const running = granted(first.turns, hold(A, 40 * MIN), MIN);
-    expect(askTurn(running, ask(B, MIN), MIN).verdict).toMatchObject({ kind: "queued" });
-    expect(slotsOf(running, KILL_WINDOW_MS)).toBe(2);
+    expect(askTurn(turns, ask(B, MIN), MIN).verdict).toMatchObject({ kind: "queued" });
+    expect(slotsOf(turns, KILL_WINDOW_MS)).toBe(2);
   });
 });
 

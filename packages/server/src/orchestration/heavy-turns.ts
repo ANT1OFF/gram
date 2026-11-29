@@ -9,10 +9,14 @@ import type { ThreadId } from "@gram/contracts";
  * sees lowers the slots again.
  */
 
-/** Heavy steps a machine runs at once, by the size it holds. */
-export const HEAVY_SLOTS = 2;
+/**
+ * Heavy steps a machine runs at once, by the size it holds. On an 8 GiB machine three workers at
+ * rest took 2.2 GiB and one heavy step added 1.5 to 2.7 GiB, so a second at once leaves no room
+ * for a third worker's or for a larger repository's (measured 29 November 2026).
+ */
+export const HEAVY_SLOTS = 1;
 /** At the larger size (`LARGER_SIZE`), which holds twice the memory. */
-export const LARGER_SLOTS = 4;
+export const LARGER_SLOTS = 2;
 /** The size the machine is asked for while more steps run than it holds, or to escalate. */
 export const LARGER_SIZE = "xlarge";
 /** How long a memory kill on the machine halves its slots, and how far back kills are counted. */
