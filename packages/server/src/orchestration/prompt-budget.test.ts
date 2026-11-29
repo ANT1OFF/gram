@@ -129,9 +129,14 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * The orchestrator's raised by 80 on 2026-11-29, on purpose, for `heavy_steps` (the user's ruling
  * that the orchestrator sets whether heavy steps on a shared machine take turns or grow, with no
  * card): one sentence and its two inputs, cut to that first. Measured then at 57,568.
+ * The orchestrator's raised by 1,087 on 2026-11-29, on purpose, for `move_worker` (one of its own
+ * workers moved to another machine with its conversation and its work): 1,087 characters, of
+ * which about 800 are the `sandbox` choices it takes as `spawn_worker` does, its description cut
+ * from 900 characters to 350 first, with what moved and what didn't left to the result. Measured
+ * without it at 57,576 and with it at 58,663.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 57_610,
+  orchestrator: 58_697,
   worker: 39_730,
   plain: 22_580,
 };

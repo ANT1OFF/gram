@@ -24,6 +24,7 @@ import {
   machineRestartToolText,
   restartMarkerOf,
 } from "./machine-restart.ts";
+import { makeSessionArrival, sessionMovedPart } from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
@@ -208,6 +209,7 @@ const sessionLifecycle = ({
       ),
     );
 
+  const arrived = makeSessionArrival({ store, publishUpsert, seed: lostSessionContext });
   const continuations = makeSessionContinuations(store, isShuttingDown);
 
   const resumeAfterRestart = (
@@ -677,24 +679,19 @@ const sessionLifecycle = ({
           }),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
-        const moved = thread.transferredFrom;
-        if (moved !== undefined && moved.seeded !== true && lost === undefined) {
-          lost = yield* lostSessionContext(rt, thread.model.agent, moved.name);
-          const marked = yield* store
-            .updateThread(rt.threadId, (t) =>
-              t.transferredFrom === undefined
-                ? t
-                : { ...t, transferredFrom: { ...t.transferredFrom, seeded: true } },
-            )
-            .pipe(Effect.orDie);
-          yield* publishUpsert(marked);
-        }
+        const arrival = yield* arrived(rt, thread, lost);
+        lost = arrival.lost;
         yield* locked(
           rt,
           Effect.gen(function* () {
             hooks.admitted(session.reattached === true);
             rt.session = session;
             if (lost !== undefined) rt.lostSession = lost;
+            if (arrival.marker !== undefined)
+              yield* appendDataPart(
+                rt,
+                sessionMovedPart(arrival.marker, yield* Clock.currentTimeMillis),
+              );
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
             if (

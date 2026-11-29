@@ -25,6 +25,11 @@ wherever this page is shorter.
   side first, or write the contract into every brief.
 - **A running worker that turns out to need another repo** gets it with `add_worker_repo`, not a second
   worker.
+- **A worker that should run somewhere else** (a machine too full or too small, a shared one to
+  split up, one that is gone) is moved with `move_worker`, not replaced by a second worker: it keeps
+  its conversation, its uncommitted work, its branch and its pull request. Move it between turns,
+  read `worker_machines` for room first, and read the result for what didn't come with it. With
+  `lost: true` its work is as last saved and its agent starts a new session.
 - **A repo outside the workspace** can be named by its project name, or by the absolute path of a git
   repository's top folder (a plain folder can't join; `request_directory` reads one). The call asks
   the user to add it, at every autonomy level. If they decline, carry on without it.

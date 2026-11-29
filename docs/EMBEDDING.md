@@ -600,6 +600,18 @@ follows, and this Gram's own cap is all that bounds a machine.
   one; one refused on a machine it started is refused, so no spawn starts more than one. A spawn that named the machine is refused, and so is a `machine_full` with no
   `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
   it does one whose `usage.room` is `false` while it holds a seat.
+- A provider that keeps something per machine for a worker (which machine may push its branches,
+  say) adds `"moves": true` to `sharing`. When a worker is [moved](MACHINES.md#move-a-worker-to-another-machine)
+  between two of its machines, its seat on the new one is taken first, with a plain `attach`,
+  before anything is made there. Once the thread is switched, the same seat is asked for again
+  with where it came from: `attach: { worker, environment?, movedFrom: { name, seat?, branches:
+  [{ repository, branch }] } }`. `name` and `seat` are the machine it left and its seat there,
+  which the provider gives up in the same call, and `branches` are the branches this Gram gave
+  the worker's folders when it made them, each by its repository as `host/owner/name`: this
+  Gram's own record, never what a folder has checked out. It is asked again, every two minutes,
+  until the provider answers, so a provider must take the same call twice as once. A refusal is
+  final: the worker stays on the new machine, and its orchestrator is told that a push from
+  there may be refused. A provider that doesn't say `moves` is told nothing of a move.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it

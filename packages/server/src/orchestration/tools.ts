@@ -570,6 +570,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     const machineTools = yield* makeWorkerMachineTools({
       sandbox: planning,
       runtimes,
+      workerSandbox,
       setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
       fallbackWake: waitingWorkerWakes({ orchestration, threadWakes, lock: wakeScheduleLock }),
     });

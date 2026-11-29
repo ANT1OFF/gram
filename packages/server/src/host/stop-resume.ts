@@ -158,6 +158,7 @@ const remember = (
       at,
       ...(work.remote === undefined ? {} : { remote: work.remote }),
       ...(work.branch === undefined ? {} : { branch: work.branch }),
+      ...(work.ref === undefined || work.caughtUp === true ? {} : { ref: work.ref }),
       ...(saved === undefined ? {} : { saved }),
     });
   }

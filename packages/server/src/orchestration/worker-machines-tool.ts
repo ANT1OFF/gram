@@ -16,6 +16,7 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import type { MachineUsage, ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { makeMoveWorker, type MovePlanner } from "./move-worker-tool.ts";
 import { type HeavyTurnsDeps, makeHeavyTurns } from "./heavy-turns-coordinator.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import {
@@ -96,7 +97,10 @@ export const listedForOrchestrator = (
 
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
-  readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice">;
+  readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice"> &
+    Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession" | "updateThread">>;
+  /** The planner of a spawn's `sandbox`, which places a moved worker too; without it, no `move_worker`. */
+  readonly workerSandbox?: MovePlanner | undefined;
   /** A worker's own wake, for one told to wait its turn for a heavy step (`HeavyTurnsDeps`). */
   readonly fallbackWake: HeavyTurnsDeps["fallbackWake"];
   /** Whether a joined machine is set aside here (`PairedMachine.setAside`). Left out: none is. */
@@ -105,12 +109,13 @@ export interface WorkerMachineToolsDeps {
 
 /**
  * The tools an orchestrator and its workers look after hosted machines with: `request_resources`
- * (a worker's machine holds more for a heavy step) and `worker_machines` (which machines, who is
- * on each, how much room).
+ * (a worker's machine holds more for a heavy step), `worker_machines` (which machines, who is
+ * on each, how much room) and `move_worker` (one of its workers, to another machine).
  */
 export const makeWorkerMachineTools = ({
   sandbox,
   runtimes,
+  workerSandbox,
   setAside = () => false,
   fallbackWake,
 }: WorkerMachineToolsDeps): Effect.Effect<
@@ -340,5 +345,23 @@ export const makeWorkerMachineTools = ({
           };
         }),
     });
-    return [requestResources, workerMachines, heavySteps];
+    const { relocate, startSession, updateThread } = runtimes;
+    if (
+      workerSandbox === undefined ||
+      relocate === undefined ||
+      startSession === undefined ||
+      updateThread === undefined
+    )
+      return [requestResources, workerMachines, heavySteps];
+    const moveWorker = makeMoveWorker({
+      orchestration: sandbox.orchestration,
+      store,
+      runtimes: { relocate, startSession, updateThread, status: runtimes.status },
+      joined,
+      ownerOf: sandbox.workerHosts?.ownerOf ?? (() => undefined),
+      headless: sandbox.workerHosts?.headless !== undefined,
+      planner: workerSandbox,
+    });
+    yield* Effect.forkScoped(moveWorker.settleLoop);
+    return [requestResources, workerMachines, heavySteps, moveWorker.tool];
   });
