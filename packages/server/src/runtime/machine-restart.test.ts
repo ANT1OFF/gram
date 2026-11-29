@@ -75,6 +75,8 @@ const fakeMachine = () => {
       }
     | undefined;
   let pid = 100;
+  let diskId = "fixture-disk";
+  let redial: Effect.Effect<void, HostUnavailable, Scope.Scope> = Effect.void;
   /** The threads of the sessions its hosts opened, in order. */
   const opened: Array<string> = [];
   /** The fake agent the host runs its sessions on, once the runtime's layer is built. */
@@ -98,6 +100,7 @@ const fakeMachine = () => {
           capabilities: HOST_CAPABILITIES,
           features: HOST_FEATURES,
           platform: "linux",
+          diskId,
           pid: pid++,
         },
         files: filesOn(proc),
@@ -122,32 +125,42 @@ const fakeMachine = () => {
         scan: Effect.succeed({ listening: new Map(), children: new Map() }),
       };
     }).pipe(Scope.provide(serviceScope));
-    const dial = yield* Scope.make();
-    const { host: hostEnd, control } = yield* streamPair.pipe(Scope.provide(dial));
-    yield* Scope.addFinalizer(
-      dial,
-      Effect.sync(() => hostEnd.destroy()),
+    redial = Effect.gen(function* () {
+      const dial = yield* Scope.make();
+      const { host: hostEnd, control } = yield* streamPair.pipe(Scope.provide(dial));
+      yield* Scope.addFinalizer(
+        dial,
+        Effect.sync(() => hostEnd.destroy()),
+      );
+      const serving = yield* Effect.forkIn(
+        Effect.flatMap(NodeSocket.fromDuplex(Effect.succeed(hostEnd)), (socket) =>
+          serveHost(socket, service),
+        ),
+        dial,
+      );
+      // This side, as `RemoteHosts` holds a dial: its stream's end is the machine gone.
+      const ended = yield* Deferred.make<never, HostUnavailable>();
+      const socket = yield* NodeSocket.fromDuplex(Effect.succeed(control));
+      const connection = yield* connectHost(
+        watchedSocket(
+          socket,
+          Deferred.fail(
+            ended,
+            new HostUnavailable({ hostId: MACHINE, message: "The machine's connection closed." }),
+          ).pipe(Effect.asVoid),
+        ),
+        { hostId: MACHINE, gone: Deferred.await(ended) },
+      );
+      live = { connection, service: serviceScope, dial, serving, hostEnd };
+    });
+    yield* redial;
+  });
+  const disconnect = Effect.suspend(() => {
+    const ending = live;
+    if (ending === undefined) return Effect.void;
+    return Fiber.interrupt(ending.serving).pipe(
+      Effect.andThen(Scope.close(ending.dial, Exit.void)),
     );
-    const serving = yield* Effect.forkIn(
-      Effect.flatMap(NodeSocket.fromDuplex(Effect.succeed(hostEnd)), (socket) =>
-        serveHost(socket, service),
-      ),
-      dial,
-    );
-    // This side, as `RemoteHosts` holds a dial: its stream's end is the machine gone.
-    const ended = yield* Deferred.make<never, HostUnavailable>();
-    const socket = yield* NodeSocket.fromDuplex(Effect.succeed(control));
-    const connection = yield* connectHost(
-      watchedSocket(
-        socket,
-        Deferred.fail(
-          ended,
-          new HostUnavailable({ hostId: MACHINE, message: "The machine's connection closed." }),
-        ).pipe(Effect.asVoid),
-      ),
-      { hostId: MACHINE, gone: Deferred.await(ended) },
-    );
-    live = { connection, service: serviceScope, dial, serving, hostEnd };
   });
   /** The host process ends as a restart ends it, taking its sessions with it. */
   const stop = Effect.suspend(() => {
@@ -175,7 +188,19 @@ const fakeMachine = () => {
       yield* Scope.close(ending.service, Exit.void);
     });
   });
-  return { current, start, stop, stopInOrder, opened, agents };
+  return {
+    current,
+    start,
+    stop,
+    stopInOrder,
+    opened,
+    agents,
+    disconnect,
+    redial: Effect.suspend(() => redial),
+    newDisk: Effect.sync(() => {
+      diskId = "replacement-disk";
+    }),
+  };
 };
 
 /**
@@ -490,6 +515,66 @@ describe("a joined machine whose host restarts mid-turn", () => {
         yield* statusIs(thread.id, "error");
         const kept = yield* (yield* ThreadStore).getThread(thread.id);
         expect(kept.lastError?.text ?? "").toContain(`${NAME} stopped or restarted`);
+        const fake = yield* FakeAgentControl;
+        expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([first]);
+      }).pipe(
+        Effect.ensuring(machine.stop),
+        Effect.scoped,
+        Effect.provide(onMachine(machine, 1_000)),
+      );
+    },
+    30_000,
+  );
+
+  it.live.each([false, true])(
+    "continues a failed turn when the host comes back late on the same disk",
+    (stillRunning) => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        const store = yield* ThreadStore;
+        const id = (yield* store.getThread(thread.id)).agentSessionId;
+        yield* stillRunning ? machine.disconnect : machine.stop;
+        yield* statusIs(thread.id, "error");
+        expect((yield* store.getThread(thread.id)).machineIncident?.state).toBe("lost");
+        expect(first.closed).toBe(!stillRunning);
+        yield* stillRunning ? machine.redial : machine.start;
+        const continued = yield* nthSession(thread.id, 2);
+        expect(first.closed).toBe(true);
+        expect(continued.options.resumeId).toBe(id);
+        yield* continued.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the continuation",
+          Effect.sync(() => continued.sent.length === 1),
+        );
+        expect(continued.sent[0]?.text).not.toBe("build the feature");
+      }).pipe(
+        Effect.ensuring(machine.stop),
+        Effect.scoped,
+        Effect.provide(onMachine(machine, 1_000)),
+      );
+    },
+    30_000,
+  );
+
+  it.live.each(["different disk", "user answer"] as const)(
+    "keeps a late reconnect on hold for %s",
+    (reason) => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        if (reason === "user answer") {
+          yield* first.emit({
+            type: "request",
+            request: { kind: "question", id: "q-1" as never, questions: [] },
+          });
+          yield* statusIs(thread.id, "needsInput");
+        }
+        yield* machine.stop;
+        yield* statusIs(thread.id, "error");
+        if (reason === "different disk") yield* machine.newDisk;
+        yield* machine.start;
+        yield* Effect.sleep("2.5 seconds");
         const fake = yield* FakeAgentControl;
         expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([first]);
       }).pipe(

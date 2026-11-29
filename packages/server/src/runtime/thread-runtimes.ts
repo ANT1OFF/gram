@@ -118,7 +118,7 @@ import { makeSessionSwitch, makeSwitchMethods } from "./session-switch.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
 import { checkFreshTarget, checkProfileModel, makeAgentSwitch } from "./agent-switch.ts";
 import { selectableModels } from "./model-efforts.ts";
-import { makeSessionLifecycle } from "./session-lifecycle.ts";
+import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
 const RELOCATABLE: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error", "starting"]);
@@ -934,7 +934,7 @@ const make = Effect.gen(function* () {
     store,
   });
 
-  const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = makeSessionLifecycle({
+  const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = yield* makeSessions({
     accountScopeFor,
     limitReadings,
     store,
