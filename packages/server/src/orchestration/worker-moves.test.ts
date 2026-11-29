@@ -153,13 +153,68 @@ describe("move_worker", () => {
             const asks = (to: string) =>
               mover.needsApproval(caller, { threadId: worker.thread.id, machine: to, key: "k" });
 
-            // On this computer: a move to a hosted machine sends its work there, so it asks.
+            // On this computer: a move to a hosted machine sends its work there, so it asks, and
+            // its card names the folder here that goes once its session is open there.
             expect(yield* asks(HOSTED_B.name)).toBe(true);
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                key: "k",
+              }),
+            ).toContain(`Its folder here, ${worker.thread.checkout.path}, is removed`);
+            // Every folder it has here is named, the ones in other repositories too.
+            const extra = { ...worker.thread.checkout, path: "/repos/other/.worktrees/cart" };
+            yield* (yield* ThreadStore).updateThread(worker.thread.id, (t) => ({
+              ...t,
+              extraCheckouts: [extra],
+            }));
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                key: "k",
+              }),
+            ).toContain(
+              `Its folders here, ${worker.thread.checkout.path}, /repos/other/.worktrees/cart, are removed`,
+            );
             // Between two machines a provider started: no card.
             yield* placeOn(worker.thread.id, HOSTED_A);
             expect(yield* asks(HOSTED_B.name)).toBe(false);
             // To a hosted machine kept apart another way (a VM, not a container): asks.
             expect(yield* asks(HOSTED_VM.name)).toBe(true);
+            // To this computer, the one Gram runs on: asks, and the card says where it lands.
+            expect(yield* asks("this machine")).toBe(true);
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: "this machine",
+                key: "k",
+              }),
+            ).toContain("It arrives untrusted until you trust it");
+            // Coming back while an earlier move still holds a folder here: the card names it.
+            const store = yield* ThreadStore;
+            yield* store.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              relocated: {
+                from: "this computer",
+                fromHost: HostId.make("local"),
+                fromPath: "/repos/shop/.worktrees/held",
+                to: HOSTED_A.name,
+                at: 1,
+                session: "carried",
+                sourceHeld: [{ cwd: "/repos/shop/.worktrees/held", repoRoot: "/repos/shop" }],
+              },
+            }));
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: "this machine",
+                key: "k",
+              }),
+            ).toContain(
+              "Its folder here, /repos/shop/.worktrees/held, is what an earlier move left here",
+            );
             // To a machine a person joined: asks. A machine nobody knows: asks, never guesses.
             expect(yield* asks(JOINED.name)).toBe(true);
             expect(yield* asks("no such machine")).toBe(true);
@@ -310,6 +365,7 @@ describe("what moved workers still owe", () => {
         orchestration: {} as never,
         store: {
           listThreads: Effect.sync(() => threads),
+          listProjects: Effect.succeed([]),
           getThread: (id: ThreadId) =>
             Effect.sync(() => threads.find((each) => each.id === id) ?? (undefined as never)),
         },

@@ -120,6 +120,7 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
     setPlan: (threadId, plan) => run(client["thread.setPlan"]({ threadId, plan })),
     pin: (threadId, pinned) => run(client["thread.pin"]({ threadId, pinned })),
     park: (threadId, parked) => run(client["thread.park"]({ threadId, parked })),
+    trustFolder: (threadId) => run(client["thread.trustFolder"]({ threadId })),
     markCompleted: (threadId, completed) =>
       run(client["thread.markCompleted"]({ threadId, completed })),
     reorderThreads: (threadIds) => run(client["threads.reorder"]({ threadIds })),

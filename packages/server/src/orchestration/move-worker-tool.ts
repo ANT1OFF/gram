@@ -4,17 +4,23 @@ import {
   type HostId,
   hostOf,
   InvalidState,
+  isLocalHost,
+  LOCAL_HOST_ID,
   type Thread,
   ThreadId,
   type WorkerPlacement,
 } from "@gram/contracts";
+import { Proc, Worktrees } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
+import { ServerConfig } from "../config.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
+import { localMoveEnd, type MoveEnd, withOrigins } from "../host/move-end.ts";
+import { heldOf } from "../host/moved-folders.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import {
   EXCLUSIVE_STAYS,
@@ -94,7 +100,9 @@ type MovePrepare = Effect.Effect<
 
 export interface MoveWorkerDeps {
   readonly orchestration: Pick<OrchestrationShape, "authorityOf" | "isDelegated" | "checkSend">;
-  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads" | "listProjects">;
+  /** This computer as a move's end; left out, made from the server's own git and data folder. */
+  readonly local?: MoveEnd | undefined;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
     "relocate" | "startSession" | "status" | "updateThread"
@@ -135,6 +143,25 @@ export const movedResult = (moved: WorkerMoved) => ({
 
 const UNTOLD =
   "Its machines' provider isn't told of moves, so its branches stay with the machine it left: a push to them from the new machine may be refused. If it is, have it push a branch of its own and open a pull request from that.";
+
+const FROM_HERE =
+  "Its branch was pushed from this computer with the user's own git sign-in, so a hosted machine may be refused a push to it. If it is, have it push a branch of its own and open a pull request from that.";
+
+const READS = "The workers on a machine can read each other's files.";
+const heldHere = (thread: Thread) =>
+  heldOf(thread)
+    .filter((held) => isLocalHost({ hostId: held.fromHost }))
+    .flatMap((held) => held.folders.map((folder) => folder.cwd));
+const listed = (paths: ReadonlyArray<string>) =>
+  paths.length === 1
+    ? `Its folder here, ${paths[0]}, is`
+    : `Its folders here, ${paths.join(", ")}, are`;
+const leavingHere = (paths: ReadonlyArray<string>, to: string) =>
+  `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. ${listed(paths)} removed once its session is open on ${to}, if unchanged since they were kept, and the files git ignores in them go with them. Its conversation file here stays.`;
+const heldHereLine = (paths: ReadonlyArray<string>) =>
+  `${listed(paths)} what an earlier move left here: kept until its session is open here, then removed with the files git ignores in them, if unchanged since they were kept.`;
+const LANDING_HERE =
+  "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
 
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
@@ -234,18 +261,32 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       Effect.catchCause(() => Effect.succeed(true)),
     );
 
-  const READS = "The workers on a machine can read each other's files.";
   const describe = (callerId: ThreadId, target: MoveWorkerTarget) =>
     workerOf(callerId, target.threadId).pipe(
       Effect.flatMap(({ caller, worker }) =>
         destination(caller, target.machine).pipe(
-          Effect.map(nameOf),
-          Effect.orElseSucceed(
-            () => `a new machine${target.machine === undefined ? "" : ` (${target.machine})`}`,
-          ),
-          Effect.map(
-            (to) =>
-              `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work. ${READS}`,
+          Effect.map((hostId) => ({ to: nameOf(hostId), down: hostId === undefined })),
+          Effect.orElseSucceed(() => ({
+            to: `a new machine${target.machine === undefined ? "" : ` (${target.machine})`}`,
+            down: false,
+          })),
+          Effect.map(({ to, down }) =>
+            [
+              `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work.`,
+              ...(isLocalHost(worker.checkout)
+                ? [
+                    leavingHere(
+                      [worker.checkout, ...(worker.extraCheckouts ?? [])]
+                        .filter((folder) => isLocalHost(folder))
+                        .map((folder) => folder.path),
+                      to,
+                    ),
+                  ]
+                : []),
+              ...(down ? [LANDING_HERE] : []),
+              ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
+              READS,
+            ].join(" "),
           ),
         ),
       ),
@@ -273,11 +314,25 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       });
     }).pipe(Effect.catchCause(() => Effect.void));
 
+  const localEnd = Effect.gen(function* () {
+    if (deps.local !== undefined || deps.headless) return deps.local;
+    const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
+    const worktrees = Option.getOrUndefined(yield* Effect.serviceOption(Worktrees));
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+    return proc === undefined || worktrees === undefined || config === undefined
+      ? undefined
+      : localMoveEnd({
+          proc,
+          worktrees,
+          dataDir: config.dataDir,
+          projects: store.listProjects.pipe(Effect.orElseSucceed(() => [])),
+        });
+  });
   const moverOf = Effect.gen(function* () {
     const hosts = deps.hosts ?? Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     return hosts === undefined
       ? undefined
-      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes });
+      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes, local: yield* localEnd });
   });
 
   const owing = new Set<ThreadId>();
@@ -337,17 +392,19 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       )
         return yield* fail(EXCLUSIVE_STAYS);
       const mover = yield* moverOf;
-      if (mover === undefined || to === undefined)
-        return yield* fail(
-          "Moving a worker to this computer isn't built yet: name another machine, or give sandbox.",
-        );
-      const refused = moveRefusal(worker, to);
+      if (mover === undefined)
+        return yield* fail("This Gram has no other machines, so there is nowhere to move it.");
+      const there = to ?? LOCAL_HOST_ID;
+      const refused = moveRefusal(
+        withOrigins(worker, yield* store.listProjects.pipe(Effect.orElseSucceed(() => []))),
+        there,
+      );
       if (refused !== undefined) return yield* fail(refused);
       let untold = false;
       const moved = yield* mover
         .move({
           threadId: worker.id,
-          to,
+          to: there,
           key: target.key,
           ...(target.lost === true ? { source: "gone" as const } : {}),
           place: planner.admission.moving(caller.id, worker, to, target.placement).pipe(
@@ -360,10 +417,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);
       lookNow();
+      const fromHere = isLocalHost(worker.checkout) && hosted(there);
       const push =
-        moved.moved && untold
-          ? UNTOLD
-          : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
+        moved.moved && fromHere
+          ? FROM_HERE
+          : moved.moved && untold
+            ? UNTOLD
+            : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
       return { ...moved, ...(push === undefined ? {} : { push }) };
     });
 

@@ -84,6 +84,7 @@ import {
   firstChoiceOf,
   savedWorkOf,
   KEPT_WORK_GONE_CODE,
+  withArrivedTrusted,
 } from "@gram/contracts";
 
 import { createThreadFeed, syncScheduler } from "@/stores/thread-feed";
@@ -2065,6 +2066,15 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
   async park(threadId: ThreadId, parked: boolean) {
     this.#update(this.#runtime(threadId), { parked });
     this.#orchestration.parkChanged(threadId, parked);
+  }
+
+  async trustFolder(threadId: ThreadId) {
+    const runtime = this.#runtime(threadId);
+    const trusted = withArrivedTrusted(runtime.summary.thread);
+    this.#update(runtime, {
+      checkout: trusted.checkout,
+      ...(trusted.extraCheckouts === undefined ? {} : { extraCheckouts: trusted.extraCheckouts }),
+    });
   }
 
   async markCompleted(threadId: ThreadId, completed: boolean) {

@@ -3,8 +3,8 @@
 [Up: other machines](../MACHINES.md#move-a-worker-to-another-machine) ·
 [Several workers on one machine](../EMBEDDING.md#several-workers-on-one-machine)
 
-Status: the first slice is built (a move between two other machines, for a worker that isn't in a
-turn). The rest is in [the order below](#build-order).
+Status: the first two slices are built (a move between any two machines, this computer
+included, for a worker that isn't in a turn). The rest is in [the order below](#build-order).
 
 A move takes one thread that runs on machine A and continues it on machine B: the same thread, the
 same conversation, the same branch and pull request, with what it hadn't committed. It is not
@@ -74,8 +74,7 @@ thread goes on in a new session given the recent turns, and its files stay where
 
 1. **Check.** Refused with the reason, nothing changed: a thread in a turn or with work in the
    background (a shell, a subagent), one whose last move's hand-over the provider hasn't
-   confirmed, on this computer, in a
-   folder Gram didn't make from a clone, working in another worktree than its own, or given
+   confirmed, in a folder Gram didn't make from a clone, working in another worktree than its own, or given
    folders that are only on its machine; a machine too old to take another's work.
 2. **Claim.** No send, turn or session of the thread starts until the move lets go. Its place on
    the new machine is taken, by the same decision as a spawn's.
@@ -154,7 +153,26 @@ turn on is the caller's own step.
 
 1. A move between two other machines for a worker that isn't in a turn, with its conversation,
    and from a machine that is gone. Built.
-2. This computer as the machine it leaves or moves to.
+2. This computer as the machine it leaves or moves to. Built: `host/move-end.ts` makes this
+   computer a move's end in the server, with the same keep, restore and conversation calls a
+   host serves, over its own git and CLI homes. A folder made here goes in the clone a project
+   here is of that repository (`Project.originIdentity`, the thread's own project first), never a
+   clone made for the move, as a plain folder directly under its `.worktrees`, on the branch Gram
+   recorded (one the other machine says differs refuses the move), never taking a branch checked
+   out in a folder here. It arrives untrusted until the user trusts it; the move records the
+   folders it made here (`relocated.arrived`), and only those are trusted by the user's
+   `thread.trustFolder` (never a fork's pull request head, one already untrusted where it came
+   from or one the thread is put in later; going up again, a folder that came untrusted leaves
+   without that mark) (a
+   the computer's own user's call, never a member's, a window's or an agent's; `arrivedUntrusted`). A folder here is removed only while it is exactly
+   as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`: same tree, HEAD at or below,
+   not locked, no link at its path, no other repository, an ignored folder's included); the
+   conversation's files in the person's own CLI home stay, recorded (`relocated.leftHere`) so a
+   move back sets exactly that file aside, renamed, for the newer one. A move back down never
+   removes a folder an earlier move holds here: one still as kept lets go of its branch (its HEAD
+   detached) and stays owed until a session is open here. A folder made here is marked untrusted
+   in itself (`markUntrustedWorktree`), so every opener reads it. A folder here records no
+   repository, so its project's origin says which it is.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

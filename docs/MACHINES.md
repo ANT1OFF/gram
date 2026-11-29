@@ -591,13 +591,13 @@ whole sequence and what is built so far.
   machine's own.
 - **When it is refused.** In the middle of a turn (move it once the turn has ended), while its
   agent has a shell or a subagent running in the background (that work ends where it runs), while
-  its last move's hand-over to the machines' provider isn't confirmed, to or from this computer, for a thread in a folder Gram didn't make from a clone, for one given folders
+  its last move's hand-over to the machines' provider isn't confirmed, for a thread in a folder Gram didn't make from a clone, for one given folders
   that are only on its machine, and where a spawn there would be refused. A worker placed on an
   exclusive machine moves only to another exclusive machine of its own. A refused move changes
   nothing.
 - **When it asks.** A move between two machines a provider started that are kept apart the same
-  way needs no card. Any other shows a card first, naming both machines: to or from a machine you
-  joined, to a machine of another isolation, or to one that isn't there yet. The workers on a
+  way needs no card. Any other shows a card first, naming both machines: to or from this computer
+  or a machine you joined, to a machine of another isolation, or to one that isn't there yet. The workers on a
   machine can read each other's files.
 - **If it fails part way.** Until the thread is switched, the machine it runs on is as it was,
   and what was made on the other is removed again: the worker carries on where it was.
@@ -613,6 +613,22 @@ whole sequence and what is built so far.
 - **Its branches.** Where the machines' provider keeps the right to push a branch per machine, it
   is told of the move and hands the worker's branches to the new machine. When it isn't told of
   moves, or moved none of them, the result says a push from the new machine may be refused.
+- **This computer.** A worker moves to or from the computer Gram runs on as between two other
+  machines, with its conversation, and the card says what happens here. Moved down, its folder is
+  made in the project's own clone, as a plain folder under its `.worktrees` (a repository with no
+  project here isn't moved to it), on the branch Gram gave it: a move is refused when the other
+  machine's folder is on another branch, or when a folder here has that branch checked out, so
+  the project's own checkout is never moved. It arrives untrusted until you trust it (**Trust this
+  folder**, above the thread's composer): its sessions open without the folder's own hooks, allow
+  rules and MCP servers, and once trusted its next session loads them. A fork's pull request
+  folder stays untrusted, and so does any folder a move didn't make here. Moved up, its folder here is removed once its session is open on the
+  other machine, with the files git ignores in it, but only while it is still exactly as its
+  work was kept, isn't locked or reached through a link, and holds no other repository;
+  otherwise it is left and the move says so. Its conversation file here stays; moved back
+  down, the newer conversation takes its place and the one left here is kept beside it,
+  renamed. A folder an earlier move still holds here stays, as it was, until the worker's
+  session is open here again, and the card names it. Work is kept and fetched with this computer's own git sign-in.
+  This computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.
 - **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for

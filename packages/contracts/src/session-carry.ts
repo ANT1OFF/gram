@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { CodexHome } from "./codex-home.ts";
+import { isLocalHost } from "./hosts.ts";
 import { HostId } from "./ids.ts";
 
 /**
@@ -80,6 +81,8 @@ export const CarriedSessionRef = Schema.Struct({
 });
 export type CarriedSessionRef = typeof CarriedSessionRef.Type;
 
+const KEPT_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /** The most earlier moves a thread can still owe the machines they left (`earlierHeld`). */
 export const EARLIER_HELD_MAX = 4;
 
@@ -121,7 +124,8 @@ export const ThreadRelocated = Schema.Struct({
   told: Schema.optionalKey(Schema.Literal(true)),
   /**
    * Owed to the machine it left, once a session of the thread is open where it is now: its
-   * folders there are removed, and its conversation's files when they were carried. Written with
+   * folders there are removed (each with the commit its work was kept at, which a folder on this
+   * computer must still be as before it is), and its conversation's files when they were carried. Written with
    * the switch and dropped once done, so a server that stops in between still does it. Absent
    * for a machine that was gone: what a lost disk still holds is never removed by a move.
    */
@@ -130,6 +134,7 @@ export const ThreadRelocated = Schema.Struct({
       Schema.Struct({
         cwd: Schema.String.check(Schema.isMaxLength(4096)),
         repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+        commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(KEPT_COMMIT))),
       }),
     ).check(Schema.isMaxLength(16)),
   ),
@@ -146,11 +151,31 @@ export const ThreadRelocated = Schema.Struct({
           Schema.Struct({
             cwd: Schema.String.check(Schema.isMaxLength(4096)),
             repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+            commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(KEPT_COMMIT))),
           }),
         ).check(Schema.isMaxLength(16)),
         session: Schema.optionalKey(CarriedSessionRef),
       }),
     ).check(Schema.isMaxLength(EARLIER_HELD_MAX)),
+  ),
+  /**
+   * The folders the move made on this computer, by path, untrusted until the user trusts them
+   * (`arrivedUntrusted`). Never one already untrusted where it came from (a fork's pull request
+   * head), and never a folder the thread is put in later: only these are trusted by the user's
+   * `thread.trustFolder`.
+   */
+  arrived: Schema.optionalKey(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(Schema.isMaxLength(16)),
+  ),
+  /**
+   * The conversation's main file a move up from this computer left in the person's own CLI home
+   * here, as it was then: a move back sets exactly that file aside for the newer one.
+   */
+  leftHere: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String.check(Schema.isMaxLength(1024)),
+      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+    }),
   ),
   /**
    * The provider took the hand-over and moved none of the branches named: a branch the worker
@@ -178,3 +203,53 @@ export const ThreadRelocated = Schema.Struct({
   ),
 });
 export type ThreadRelocated = typeof ThreadRelocated.Type;
+
+interface TrustedFolder {
+  readonly path: string;
+  readonly hostId?: HostId | undefined;
+  readonly untrusted?: boolean | undefined;
+}
+
+const arrivedHere = (relocated: ThreadRelocated | undefined, folder: TrustedFolder): boolean =>
+  isLocalHost(folder) &&
+  folder.untrusted === true &&
+  (relocated?.arrived ?? []).includes(folder.path);
+
+/**
+ * Whether a folder of the thread on this computer is one a move made here (`relocated.arrived`)
+ * and is untrusted until the user trusts it (`thread.trustFolder`): its sessions open without the
+ * folder's own hooks, allow rules and MCP servers. A folder untrusted for another reason, a fork's
+ * pull request head, isn't, whether the thread was put in it later or it was untrusted already
+ * where it came from.
+ */
+export const arrivedUntrusted = (thread: {
+  readonly relocated?: ThreadRelocated | undefined;
+  readonly checkout: TrustedFolder;
+  readonly extraCheckouts?: ReadonlyArray<TrustedFolder> | undefined;
+}): boolean =>
+  [thread.checkout, ...(thread.extraCheckouts ?? [])].some((folder) =>
+    arrivedHere(thread.relocated, folder),
+  );
+
+const trusted = <C extends TrustedFolder>(relocated: ThreadRelocated | undefined, folder: C): C =>
+  arrivedHere(relocated, folder) ? { ...folder, untrusted: false } : folder;
+
+/** `thread` with the folders a move made on this computer trusted (`arrivedUntrusted`), only those. */
+export const withArrivedTrusted = <
+  T extends {
+    readonly relocated?: ThreadRelocated | undefined;
+    readonly checkout: TrustedFolder;
+    readonly extraCheckouts?: ReadonlyArray<TrustedFolder> | undefined;
+  },
+>(
+  thread: T,
+): T => {
+  if (!arrivedUntrusted(thread)) return thread;
+  return {
+    ...thread,
+    checkout: trusted(thread.relocated, thread.checkout),
+    ...(thread.extraCheckouts === undefined
+      ? {}
+      : { extraCheckouts: thread.extraCheckouts.map((each) => trusted(thread.relocated, each)) }),
+  };
+};

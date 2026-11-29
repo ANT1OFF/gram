@@ -28,6 +28,7 @@ import {
   samePath,
   sanitizeBase,
 } from "@gram/git";
+import { trustArrived } from "../../host/move-end.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -444,6 +445,8 @@ export const threadHandlers = Effect.gen(function* () {
       runtimes.updateThread(threadId, (t) => ({ ...t, pinned })).pipe(Effect.asVoid),
     "thread.hideDoc": ({ threadId, docId }) =>
       runtimes.updateThread(threadId, (t) => hideDoc(t, docId)).pipe(Effect.asVoid),
+    "thread.trustFolder": ({ threadId }) =>
+      store.getThread(threadId).pipe(Effect.flatMap((thread) => trustArrived(runtimes, thread))),
     "thread.park": ({ threadId, parked }) =>
       runtimes
         .updateThread(threadId, (t) => ({ ...t, parked }))

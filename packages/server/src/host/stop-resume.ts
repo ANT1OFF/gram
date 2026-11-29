@@ -106,7 +106,8 @@ export interface StopPrepared {
   readonly working: ReadonlyArray<ThreadId>;
 }
 
-const keptOf = (
+/** What a host's keep (`host.stop.keep`) said of each folder asked, as a stop records it. */
+export const keptOf = (
   asked: ReadonlyArray<{ readonly threadId: ThreadId; readonly cwd: string }>,
   said: ReadonlyArray<HostStopKept>,
   remote?: string,
