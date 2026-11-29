@@ -1132,9 +1132,10 @@ Where this differs from the design above:
   gesture, the server's own binding (only the person's own thread, that turn alone) and the ask
   on this machine, which shows every command exactly. A grant never carries more than the turn
   binding gives.
-- **Signing out of the server closes its windows.** Main asks the server to end the sessions its
-  windows hold (`site_session_endpoint/end`), then closes them and clears their partition, whatever
-  the server answered. Forgetting a server not loaded, or turning the hosted features off, leaves
+- **Signing out of the server closes its windows.** Main asks the server to end the sign-in there
+  and the sessions its windows hold (`site_session_endpoint/end`), then closes them and clears
+  their partition, whatever the server answered. When the server doesn't confirm it, the sign-out
+  still happens here and says so in Settings, with how to end it there. Forgetting a server not loaded, or turning the hosted features off, leaves
   an open window open and its partition kept; it gets no grant then, since each is checked against
   the device as it is.
 - **A window opened for one workspace grants for that one.** A send from another workspace's page

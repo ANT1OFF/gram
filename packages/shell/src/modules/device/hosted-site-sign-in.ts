@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { dpopProof } from "./dpop.ts";
-import { authorizedCall, type HostedCalls } from "./hosted.ts";
+import { authorizedCall, type Failed, failed, type HostedCalls } from "./hosted.ts";
 
 /**
  * The server's site, signed in, in its window (`docs/design/personal-device.md`, "The hosted site
@@ -86,13 +86,13 @@ export const hostedSiteSignIn = async (
 /**
  * As the person signs out of `origin` here: ends every session the server's site holds for this
  * sign-in's windows (`POST site_session_endpoint/end`, `site:session`), before the sign-in is
- * dropped. The app then closes those windows and clears their partition whatever the server
- * answered (`SiteWindows.forget`). Answers whether the server said it ended them; false when it
- * couldn't be asked or didn't answer so.
+ * dropped; the server ends the sign-in there with them. The app then closes those windows and
+ * clears their partition whatever the server answered (`SiteWindows.forget`). Not ok, with why,
+ * when it couldn't be asked or didn't answer that it ended them.
  */
 export const signOutOfSite = async (
   calls: HostedCalls & { readonly origin: string },
-): Promise<boolean> => {
+): Promise<{ readonly ok: true } | Failed> => {
   const endpoint = calls.discovery.site_session_endpoint;
   let ended = endpoint === undefined;
   if (endpoint !== undefined && !calls.keeper.signedOut()) {
@@ -110,5 +110,9 @@ export const signOutOfSite = async (
     if (response !== undefined && !("why" in response))
       await response.body?.cancel().catch(() => undefined);
   }
-  return ended;
+  return ended ? { ok: true } : failed(SITE_NOT_ENDED);
 };
+
+/** What the person is told when the server didn't confirm the end of its windows' sessions. */
+export const SITE_NOT_ENDED =
+  "Signed out here, but the server didn't confirm it ended this sign-in there. A copy of its window's sign-in could still work for up to 8 hours: revoke this computer's sign-in in the server's own settings to end it now.";

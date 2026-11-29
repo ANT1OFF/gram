@@ -7,7 +7,7 @@ import type { HostedDiscovery } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import type { HostedScope, TokenKeeper } from "./hosted.ts";
 import { scopesAskedOf } from "./hosted-scopes.ts";
-import { hostedSiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
+import { hostedSiteSignIn, SITE_NOT_ENDED, signOutOfSite } from "./hosted-site-sign-in.ts";
 import { devicePrivateKeyFrom, devicePublicKeyText, generateDeviceKey } from "./keys.ts";
 
 const ORIGIN = "https://hosted.example.test";
@@ -152,12 +152,15 @@ describe("the server's site, signed in, in its window", () => {
 
   it("ends the windows' sessions on the server as the person signs out", async () => {
     const { signOut, scopes, sent } = setup({ body: { ended: 1 } });
-    expect(await signOut()).toBe(true);
+    expect(await signOut()).toEqual({ ok: true });
     expect(scopes).toEqual(["site:session"]);
     expect(sent.map((each) => each.url)).toEqual([`${ORIGIN}/desktop/site-session/end`]);
   });
 
   it("says so when the server can't say it ended them", async () => {
-    expect(await setup({ status: 503, body: {} }).signOut()).toBe(false);
+    expect(await setup({ status: 503, body: {} }).signOut()).toEqual({
+      ok: false,
+      why: SITE_NOT_ENDED,
+    });
   });
 });

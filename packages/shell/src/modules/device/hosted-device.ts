@@ -155,7 +155,11 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
   readonly activity: (most: number) => Promise<DeviceActivity>;
   /** Finds the server, asks the person to accept a new one, and signs in in the browser. */
   readonly signIn: (typed: string, signal?: AbortSignal) => Promise<Done>;
-  readonly signOut: (origin: string) => Promise<void>;
+  /**
+   * Signs out of `origin` here. Not ok when the server didn't confirm it ended the sessions its
+   * site's windows held (`signOutOfSite`): signed out here all the same, and `why` says so.
+   */
+  readonly signOut: (origin: string) => Promise<Done>;
   /** Lists a server's workspaces again. */
   readonly refresh: (origin: string) => Promise<Done>;
   /**
@@ -881,8 +885,9 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     signOut: async (origin) => {
       const server = known(origin);
+      let site: Done = { ok: true };
       if (server === undefined) {
-        if (!retained.delete(origin)) return;
+        if (!retained.delete(origin)) return site;
       } else {
         servers.delete(origin);
         server.grants.withdraw({ origin });
@@ -895,7 +900,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
             fetch: options.fetch,
             deviceId: server.deviceId,
           });
-        await signOutOfSite({ ...callsOf(server), origin });
+        site = await signOutOfSite({ ...callsOf(server), origin });
         await server.keeper.signOut();
       }
       accepted.delete(origin);
@@ -903,6 +908,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       await secrets.remove(keyName(origin)).catch(() => undefined);
       await save().catch(() => undefined);
       changed();
+      return site;
     },
 
     moveThread: async (origin, workspace, bundle) => {

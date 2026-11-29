@@ -477,7 +477,7 @@ export const HostedDiscovery = Schema.Struct({
    * (`site:session`), answered `{url, token, token_type: "DPoP"}`. The window loads `url`, on this
    * origin, with `Authorization: DPoP <token>` and a proof of the device key for that `GET`; the
    * server signs the window in and sends it on to a page of its own. `POST <it>/end`, with the same
-   * scope, ends every session the sign-in's windows hold, as the person signs out. Absent: the
+   * scope, ends the sign-in there and every session its windows hold, as the person signs out. Absent: the
    * window opens the page as it is.
    */
   site_session_endpoint: Schema.optionalKey(Address),

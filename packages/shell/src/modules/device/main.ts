@@ -439,7 +439,7 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
       if (origin === undefined) return undefined;
       return (async () => {
         try {
-          await device.signOut(origin);
+          return await device.signOut(origin);
         } finally {
           await options.openSite?.forget?.(origin).catch(() => undefined);
         }
