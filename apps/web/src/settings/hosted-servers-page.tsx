@@ -12,10 +12,9 @@ import {
 } from "@/desktop/use-hosted-device";
 import { useServerSettings } from "@/settings-sync/store";
 
-import { SettingRow } from "./fields";
+import { SettingRow, Toggle } from "./fields";
 import { HostedAsksSection } from "./hosted-asks-section";
 import { HostedDeviceActivityList } from "./hosted-device-activity";
-import { Toggle } from "./fields";
 import { GROUP_TITLE, SETTINGS_CARD, SettingsGroup } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
 
