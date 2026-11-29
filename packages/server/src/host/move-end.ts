@@ -73,7 +73,8 @@ export interface MoveEnd {
   readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
   /**
    * The commit `branch` was at the remote as the folder `cwd` last knew it (its remote-tracking
-   * branch), or undefined when it never was there. This computer's alone.
+   * branch), or undefined when it never was there or that commit isn't in this computer's own
+   * branch of that name (someone else's push to a branch of the same name). This computer's alone.
    */
   readonly remoteTip?: (cwd: string, branch: string) => Effect.Effect<string | undefined>;
 }
@@ -325,11 +326,21 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     worktrees: { remove: deps.worktrees.remove },
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
     remoteTip: (cwd, branch) =>
-      git(cwd, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`], {
-        timeoutMs: 10_000,
+      Effect.gen(function* () {
+        const tip = yield* git(
+          cwd,
+          ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`],
+          { timeoutMs: 10_000 },
+        );
+        const head = tip.stdout.trim();
+        if (tip.status !== 0 || !/^[0-9a-f]{40}$/.test(head)) return undefined;
+        const ours = yield* git(
+          cwd,
+          ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`],
+          { timeoutMs: 10_000 },
+        );
+        return ours.status === 0 ? head : undefined;
       }).pipe(
-        Effect.map((out) => out.stdout.trim()),
-        Effect.map((head) => (/^[0-9a-f]{40}$/.test(head) ? head : undefined)),
         Effect.provideService(Proc, deps.proc),
         Effect.orElseSucceed(() => undefined),
       ),
@@ -417,8 +428,10 @@ export const trustArrived = (
  * What a provider that takes a worker's move up from this computer is owed
  * (`ThreadRelocated.handOver` with `up`): the one branch Gram made for its main folder, by
  * repository, at the commit this computer last knew it at the remote. Only a worktree branch Gram
- * created from a base (`Checkout.base`), never an untrusted folder's (a fork's pull request head),
- * a main checkout's or a branch that was there before Gram made the folder, which may be anyone's.
+ * itself created (`Checkout.branchMade`), never an untrusted folder's (a fork's pull request
+ * head), a main checkout's or a branch that was there before Gram made the folder, which may be
+ * anyone's; and only while that commit is in this computer's branch (`remoteTip`), so a remote
+ * branch of the same name someone else pushed is never named.
  * None for a branch never pushed: no machine owns it, so the new machine makes it as its own.
  */
 export const upHandOverOf = (
@@ -430,7 +443,7 @@ export const upHandOverOf = (
     const repository =
       folder.cloneIdentity === undefined ? undefined : repositoryOfIdentity(folder.cloneIdentity);
     const made =
-      folder.kind === "worktree" && folder.untrusted !== true && folder.base !== undefined;
+      folder.kind === "worktree" && folder.untrusted !== true && folder.branchMade === true;
     if (
       !made ||
       repository === undefined ||

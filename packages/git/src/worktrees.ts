@@ -384,11 +384,11 @@ export const addWorktree = (
       yield* markUntrustedHead(repoTop, worktreeDir, safeBranch).pipe(
         Effect.tapError(() => Effect.ignore(removeWorktreeDir(repoTop, worktreeDir, true))),
       );
-      return { copiedIncludes: 0, startPoint, untrusted: true };
+      return { copiedIncludes: 0, startPoint, untrusted: true, made: false };
     }
     const copiedIncludes = yield* copyWorktreeIncludes(repoTop, worktreeDir);
     yield* seedWorktreePermissions(repoTop, worktreeDir);
-    return { copiedIncludes, startPoint, untrusted: false };
+    return { copiedIncludes, startPoint, untrusted: false, made: args.includes("-b") };
   });
 
 export interface CreateWorktreeRequest {
@@ -468,7 +468,7 @@ export const createWorktree = (request: CreateWorktreeRequest) =>
       );
     }
     const added = plan.reuse
-      ? { copiedIncludes: 0, startPoint: undefined, untrusted: false }
+      ? { copiedIncludes: 0, startPoint: undefined, untrusted: false, made: false }
       : yield* addWorktree(
           repoTop,
           safeBranch,
@@ -496,6 +496,7 @@ export const createWorktree = (request: CreateWorktreeRequest) =>
       ...(base === undefined || base === branch ? {} : { base }),
       ...(plan.isMainCheckout ? {} : { repoRoot: repoTop }),
       ...(untrusted ? { untrusted: true } : {}),
+      ...(added.made && !untrusted && !plan.isMainCheckout ? { branchMade: true as const } : {}),
     };
     return {
       repoTop,

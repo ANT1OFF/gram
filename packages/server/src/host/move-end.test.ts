@@ -2,10 +2,14 @@
 // for the worker, never one it may not own (a fork's pull request head, a main checkout, a branch
 // that was there before), so the provider never grants a branch on Gram's word that isn't the
 // worker's.
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import type { Checkout } from "@gram/contracts";
+import { createWorktree, Proc, ProcLive } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { type MoveEnd, upHandOverOf } from "./move-end.ts";
+import { hasGit, removeDir, tempDir, write } from "../git/test-repo.ts";
+import { localMoveEnd, type MoveEnd, upHandOverOf } from "./move-end.ts";
 import { cloneIdentityOf } from "./repos.ts";
 
 const TIP = "a".repeat(40);
@@ -15,6 +19,7 @@ const made: Checkout = {
   path: "/repos/shop/.worktrees/feat-cart",
   branch: "feat/cart",
   base: "main",
+  branchMade: true,
   repoRoot: "/repos/shop",
   cloneIdentity: cloneIdentityOf("https://github.com/acme/shop.git")!,
 };
@@ -32,7 +37,7 @@ describe("the branch a move up names", () => {
 
   it.effect("is never an untrusted folder's, a main checkout's or a branch Gram didn't make", () =>
     Effect.gen(function* () {
-      const { base: _none, ...reused } = made;
+      const { branchMade: _none, ...reused } = made;
       for (const folder of [
         { ...made, untrusted: true },
         { ...made, kind: "main" as const },
@@ -43,5 +48,93 @@ describe("the branch a move up names", () => {
       const unpushed = { remoteTip: () => Effect.succeed(undefined) } as unknown as MoveEnd;
       expect(yield* upHandOverOf(unpushed, made, "this computer")).toBeUndefined();
     }),
+  );
+});
+
+const sh = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
+  }).trim();
+
+const identify = (cwd: string) => {
+  sh(cwd, "config", "user.email", "t@t");
+  sh(cwd, "config", "user.name", "t");
+};
+
+describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
+  it.live(
+    "is never a colleague's: one pushed to a name Gram then made, or one checked out as it was",
+    () =>
+      Effect.gen(function* () {
+        const dir = tempDir();
+        const bare = join(dir, "shop.git");
+        sh(dir, "init", "--quiet", "--bare", "--initial-branch=main", bare);
+        const seed = join(dir, "seed");
+        sh(dir, "clone", "--quiet", bare, seed);
+        identify(seed);
+        write(join(seed, "a.txt"), "a\n");
+        sh(seed, "add", "-A");
+        sh(seed, "commit", "--quiet", "-m", "begin");
+        sh(seed, "push", "--quiet", "origin", "HEAD:main");
+        // A colleague's branch on the remote, with commits this computer never made.
+        sh(seed, "checkout", "--quiet", "-b", "grace/pr");
+        write(join(seed, "grace.txt"), "grace\n");
+        sh(seed, "add", "-A");
+        sh(seed, "commit", "--quiet", "-m", "grace's work");
+        sh(seed, "push", "--quiet", "origin", "grace/pr");
+        const clone = join(dir, "clone");
+        sh(dir, "clone", "--quiet", bare, clone);
+        const end = localMoveEnd({
+          proc: yield* Proc,
+          worktrees: { remove: () => Effect.void },
+          projects: Effect.succeed([]),
+          dataDir: dir,
+        });
+        const identity = cloneIdentityOf("https://github.com/acme/shop.git")!;
+        const named = (checkout: Checkout) =>
+          upHandOverOf(end, { ...checkout, cloneIdentity: identity }, "this computer");
+
+        // Gram makes a branch of that name from main: it is Gram's, but the remote's is grace's.
+        const fresh = yield* createWorktree({
+          repoPath: clone,
+          branch: "grace/pr",
+          base: "main",
+          openCheckouts: [],
+        });
+        expect(fresh.checkout.branchMade).toBe(true);
+        expect(yield* named(fresh.checkout)).toBeUndefined();
+        sh(clone, "worktree", "remove", "--force", fresh.checkout.path);
+        sh(clone, "branch", "-D", "grace/pr");
+
+        // The branch is there already, as a pull request's checkout leaves it: checked out as it was.
+        sh(clone, "branch", "grace/pr", "origin/grace/pr");
+        const reused = yield* createWorktree({
+          repoPath: clone,
+          branch: "grace/pr",
+          base: "main",
+          openCheckouts: [],
+        });
+        expect(reused.checkout.branchMade).toBeUndefined();
+        expect(yield* named(reused.checkout)).toBeUndefined();
+
+        // A branch Gram made and this computer pushed: named, at the remote's tip.
+        const own = yield* createWorktree({
+          repoPath: clone,
+          branch: "feat/cart",
+          base: "main",
+          openCheckouts: [],
+        });
+        identify(own.checkout.path);
+        write(join(own.checkout.path, "cart.txt"), "cart\n");
+        sh(own.checkout.path, "add", "-A");
+        sh(own.checkout.path, "commit", "--quiet", "-m", "cart");
+        sh(own.checkout.path, "push", "--quiet", "origin", "feat/cart");
+        expect(yield* named(own.checkout)).toMatchObject({
+          branches: [{ branch: "feat/cart", head: sh(own.checkout.path, "rev-parse", "HEAD") }],
+        });
+        removeDir(dir);
+      }).pipe(Effect.provide(ProcLive)),
   );
 });

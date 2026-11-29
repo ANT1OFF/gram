@@ -435,6 +435,7 @@ export const workedThread = (
         path: cwd,
         branch: BRANCH,
         base: "main",
+        branchMade: true,
         repoRoot: clone,
         ...(hostId === undefined ? {} : { hostId, cloneIdentity: cloneIdentityOf(REMOTE)! }),
       },
