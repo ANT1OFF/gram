@@ -20,6 +20,7 @@ import {
   workersOnMachine,
 } from "./worker-packing.ts";
 import { withReserved } from "../embedding/worker-seat-upkeep.ts";
+import { requestSeat } from "../embedding/worker-seats.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import {
@@ -863,16 +864,23 @@ describe("a shared machine its provider has no room on, though under its cap", (
 
   it.effect("never asks for a second machine, should the new one refuse it too", () =>
     Effect.gen(function* () {
-      const { spawn, online, seated, startsOf, attachesOf } = yield* setup({
+      const { spawn, online, seated, startsOf, attachesOf, calls } = yield* setup({
         threads: () => there,
         noHeadroom: { reason: "headroom", first: true },
       });
       online.set(name, { id, name });
       seated.set(name, ["sa"]);
       const { ready } = yield* prepare((yield* spawn({ shared: true }))!);
-      expect(failure(ready)).toMatch(/No worker was placed on worker-/);
+      // It says the planned machine had no room, and gives the new one back.
+      expect(failure(ready)).toMatch(
+        new RegExp(`${name} had no memory room .*No worker was placed on worker-`),
+      );
       expect(startsOf()).toHaveLength(1);
       expect(attachesOf()).toHaveLength(2);
+      const started = startsOf()[0]?.body["name"];
+      expect(calls.filter((each) => each.call === "stop").map((each) => each.body["name"])).toEqual(
+        [started],
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -894,6 +902,54 @@ describe("a shared machine its provider has no room on, though under its cap", (
     }).pipe(Effect.scoped),
   );
 
+  it.effect("puts two spawns refused together on one new machine", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, startsOf } = yield* setup({
+        threads: () => there,
+        noHeadroom: { reason: "headroom", on: name },
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const planned = [yield* spawn({ shared: true }), yield* spawn({ shared: true })];
+      expect(planned.map((each) => each?.name)).toEqual([name, name]);
+      const ready = yield* Effect.all(
+        planned.map((each) => prepare(each!)),
+        { concurrency: "unbounded" },
+      );
+      const instead = ready.map(({ ready: each }) =>
+        Exit.isSuccess(each) ? (each.value as SandboxPrepared).instead?.name : undefined,
+      );
+      expect(instead[0]).toMatch(/^worker-/);
+      expect(instead[1]).toBe(instead[0]);
+      expect(startsOf()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a retry of a request back to its worker, with no machine asked for", () =>
+    Effect.gen(function* () {
+      const other = "worker-00000000c2";
+      const seat = requestSeat(CALLER, "req-1");
+      const threads = [...there, worker("r", `m-${other}`, sharedOn(other, seat))];
+      const { plan, online, seated, startsOf, attachesOf } = yield* setup({
+        threads: () => threads,
+        noHeadroom: { reason: "headroom" },
+      });
+      online.set(name, { id, name });
+      online.set(other, { id: `m-${other}`, name: other });
+      seated.set(name, ["sa"]);
+      seated.set(other, [seat, "s2", "s3", "s4"]);
+      const again = yield* plan(
+        CALLER,
+        { title: "Retried", feature: "f", project: "shop", clientRequestId: "req-1" },
+        { shared: true },
+      );
+      expect(again?.name).toBe(other);
+      expect(Exit.isSuccess((yield* prepare(again!)).ready)).toBe(true);
+      expect(startsOf()).toHaveLength(0);
+      expect(attachesOf()).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("passes over a machine said to have no room, as a spawn plans", () =>
     Effect.gen(function* () {
       // Its provider's list says so.
@@ -904,6 +960,14 @@ describe("a shared machine its provider has no room on, though under its cap", (
       listed.online.set(name, { id, name });
       listed.seated.set(name, ["sa"]);
       expect((yield* listed.spawn({ shared: true }))?.name).not.toBe(name);
+      // Unless that word is older than a reading stands.
+      const stale = yield* setup({
+        threads: () => there,
+        rows: { [name]: { usage: { room: false, at: "2020-01-01T00:00:00Z" } } },
+      });
+      stale.online.set(name, { id, name });
+      stale.seated.set(name, ["sa"]);
+      expect((yield* stale.spawn({ shared: true }))?.name).toBe(name);
       // Or it refused a seat there for headroom a moment ago.
       const refused = yield* setup({ threads: () => there, noHeadroom: { reason: "headroom" } });
       refused.online.set(name, { id, name });

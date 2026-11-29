@@ -448,7 +448,12 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
       const repos = (
         authority === undefined ? named : yield* repoNames("spawn_worker", named, authority.state)
       ).join(", ");
-      const on = input.machine === undefined ? "" : ` on ${input.machine}`;
+      const on =
+        input.machine === undefined
+          ? ""
+          : input.placement?.packing === "shared"
+            ? ` on ${input.machine} (or, should it have no memory room for one more, on a new shared machine started for it with the same size, isolation and environment)`
+            : ` on ${input.machine}`;
       const plain = `Spawn a worker in ${repos}${on} for ${input.feature}: ${input.title}`;
       if (authority === undefined) return plain;
       const { state } = authority;
@@ -1149,13 +1154,17 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
       })
       .pipe(Effect.ignore);
 
-  const spawnWorker: OrchestrationShape["spawnWorker"] = (callerId, given, carded) => {
+  const spawnWorker: OrchestrationShape["spawnWorker"] = (callerId, given, carded, seatedOn) => {
+    const asked: SpawnWorkerInput =
+      seatedOn === undefined
+        ? given
+        : { ...given, machine: seatedOn.name, placement: seatedOn.placement };
     const named: SpawnWorkerInput =
       carded === false
-        ? { ...given, uncarded: true }
+        ? { ...asked, uncarded: true }
         : carded === true
-          ? { ...given, carded: cardCounts.get(given) ?? -1 }
-          : given;
+          ? { ...asked, carded: cardCounts.get(given) ?? -1 }
+          : asked;
     return (
       named.machine === undefined
         ? Effect.succeed(named)

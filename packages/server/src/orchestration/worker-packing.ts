@@ -202,7 +202,8 @@ export const NO_ROOM_FOR_MS = 120_000;
 
 /**
  * Whether a machine under its cap takes nobody more, as its provider says it: its `usage.room` is
- * false, or it refused a seat for headroom less than `NO_ROOM_FOR_MS` ago (`refusedAt`). Only
+ * false (as read less than `NO_ROOM_FOR_MS` ago, where it says when), or it refused a seat for
+ * headroom less than `NO_ROOM_FOR_MS` ago (`refusedAt`). Only
  * while someone has a seat there (`occupied`): a provider never checks a machine's first seat.
  * For planning alone: the provider decides each seat, so a machine said to have room may still
  * refuse one, and one said to have none is merely passed over for another or a new one.
@@ -214,7 +215,9 @@ export const noRoomSaid = (
   occupied: boolean,
 ): boolean =>
   (occupied || (row?.workers.length ?? 0) > 0) &&
-  (row?.usage?.room === false || (refusedAt !== undefined && now - refusedAt < NO_ROOM_FOR_MS));
+  ((row?.usage?.room === false &&
+    (row.usage.at === undefined || now - Date.parse(row.usage.at) < NO_ROOM_FOR_MS)) ||
+    (refusedAt !== undefined && now - refusedAt < NO_ROOM_FOR_MS));
 
 /** What an orchestrator is told of its other machines with room, as one it named has none. */
 export const roomWords = (

@@ -87,7 +87,7 @@ import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
-import { makeWorkerSandbox, placedWhereSeated, type SandboxPrepared } from "./worker-sandbox.ts";
+import { makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
 import { listWorkersTool } from "./list-workers-tool.ts";
@@ -247,8 +247,8 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           sandboxPlans.delete(input);
           const prepared = plan?.prepare === undefined ? undefined : yield* plan.prepare;
           const giveBack = prepared?.abandon ?? Effect.void;
-          const placed = placedWhereSeated(input, prepared);
-          const spawned = yield* orchestration.spawnWorker(caller, placed, carded).pipe(
+          const instead = prepared?.instead;
+          const spawned = yield* orchestration.spawnWorker(caller, input, carded, instead).pipe(
             Effect.tapError(() => giveBack),
             Effect.onInterrupt(() => giveBack),
           );
@@ -276,7 +276,13 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               }),
             );
           if ("held" in spawned || "routeOffer" in spawned) yield* giveBack;
-          return spawned;
+          return instead === undefined || "held" in spawned || "routeOffer" in spawned
+            ? spawned
+            : {
+                ...spawned,
+                machine: instead.name,
+                moved: `${instead.refused} had no memory room for this worker, its provider said, so it runs on a new shared machine, ${instead.name}, started for it with the same picks.`,
+              };
         }).pipe(
           Effect.scoped,
           Effect.tap((spawned) =>

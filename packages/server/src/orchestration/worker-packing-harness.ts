@@ -47,7 +47,12 @@ export const setup = (
      * Refuses a seat on a machine that has one already, as full though under its cap, with this
      * `reason` (none: as an older provider says it); `first` refuses a machine's first seat too.
      */
-    readonly noHeadroom?: { readonly reason?: string; readonly first?: boolean };
+    readonly noHeadroom?: {
+      readonly reason?: string;
+      readonly first?: boolean;
+      /** The one machine that refuses so; left out, every machine does. */
+      readonly on?: string;
+    };
     readonly offered?: boolean;
     /** The ledger's workers, by feature: who is finished, and with what still pending. */
     readonly ledger?: () => ReadonlyArray<{ readonly workers: ReadonlyArray<unknown> }>;
@@ -131,6 +136,7 @@ export const setup = (
             if (
               attach !== undefined &&
               options.noHeadroom !== undefined &&
+              (options.noHeadroom.on === undefined || options.noHeadroom.on === name) &&
               (here.length > 0 || options.noHeadroom.first === true)
             )
               return {
