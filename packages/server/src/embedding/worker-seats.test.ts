@@ -111,6 +111,52 @@ describe("a provider's answer about a machine's seats", () => {
     expect(parseProvidedMachines(404, { code: "not_found" })).toBeUndefined();
   });
 
+  it("reads a machine's use as its provider says it, dropping what can't be a figure", () => {
+    const [read, nothing, partly] = parseProvidedMachines(200, {
+      machines: [
+        {
+          name: NAME,
+          workers: [],
+          usage: {
+            cpu: 0.42,
+            memoryGb: 1.6,
+            cpuRequest: 0.54,
+            cpuLimit: 4,
+            memoryRequestGb: 4,
+            memoryLimitGb: 8,
+            diskGb: 6.1,
+            diskSizeGb: 20,
+            at: "2026-11-29T09:00:00Z",
+            room: true,
+            pressure: { cpu: "2026-11-29T08:58:00Z", memory: null },
+          },
+        },
+        { name: "worker-00000000ab", workers: [], usage: {} },
+        {
+          name: "worker-00000000ac",
+          workers: [],
+          usage: { cpu: -1, memoryGb: 2, diskGb: 1e12, at: "soon", room: "yes", pressure: "high" },
+        },
+      ],
+    })!;
+    expect(read?.usage).toEqual({
+      cpu: 0.42,
+      memoryGb: 1.6,
+      cpuRequest: 0.54,
+      cpuLimit: 4,
+      memoryRequestGb: 4,
+      memoryLimitGb: 8,
+      diskGb: 6.1,
+      diskSizeGb: 20,
+      at: "2026-11-29T09:00:00Z",
+      room: true,
+      pressure: { cpu: "2026-11-29T08:58:00Z" },
+    });
+    // Nothing read is no usage at all, never figures of zero.
+    expect(nothing).not.toHaveProperty("usage");
+    expect(partly?.usage).toEqual({ memoryGb: 2 });
+  });
+
   it("reads what a provider says of sharing with its choices, within bounds", () => {
     const choices = [
       { id: "size", label: "Size", default: "large", options: [{ id: "large", label: "Large" }] },

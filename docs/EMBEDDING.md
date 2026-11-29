@@ -555,7 +555,16 @@ follows, and this Gram's own cap is all that bounds a machine.
   or `501`: it keeps none.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
-  cap?, workers, usage?: { cpu, memoryGb } }] }`.
+  cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
+  was read: `cpu` (cores in use), `memoryGb`, `cpuRequest`, `cpuLimit`, `memoryRequestGb`,
+  `memoryLimitGb`, `diskGb`, `diskSizeGb`, `at` (when it was read), `room` (whether the provider
+  would take one more worker there now, by its own rule) and `pressure: { cpu, memory }`, each
+  the ISO time since when the machine has been short of it, or `null`. `worker_machines` shows it
+  as it is said (`"not measured"` where it is absent, never zero) with `pressure` (`none`, `cpu`,
+  `memory` or `both`) and `pressureSince`. The provider alone admits a worker: Gram never takes
+  one onto a machine on its figures. An offline machine is listed there only while a live worker
+  of the orchestrator is on it, a spawn holds a seat there, or this list says it is running or
+  holds seats on it.
 - `POST /hosts/resize` carries `worker`, the asking worker's seat: the hold is then that
   worker's, and the provider has the machine hold the largest of its workers' holds.
 - `POST /hosts/release` may answer `{ applied: false, code: "occupied", workers }`: workers still

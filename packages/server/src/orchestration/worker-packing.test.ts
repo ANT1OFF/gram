@@ -144,6 +144,8 @@ const setup = (
     readonly offered?: boolean;
     /** The ledger's workers, by feature: who is finished, and with what still pending. */
     readonly ledger?: () => ReadonlyArray<{ readonly workers: ReadonlyArray<unknown> }>;
+    /** What else the provider's list says of a machine, by its name (its `usage`). */
+    readonly rows?: Readonly<Record<string, object>>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -203,6 +205,7 @@ const setup = (
                       name: each,
                       running: true,
                       workers,
+                      ...options.rows?.[each],
                     })),
                   },
                 }
@@ -918,6 +921,130 @@ describe("packing machines tightly", () => {
       };
       // A counts, R and Q rest, P is archived; the unknown seat takes room all the same.
       expect(seen.machines.find((each) => each.name === shown)).toMatchObject({ cap: 4, room: 2 });
+    }).pipe(Effect.scoped),
+  );
+});
+
+const joinedWorkerMachine = (name: string, more: object = {}) => ({
+  id: `m-${name}`,
+  name,
+  onDemand: "worker",
+  via: SERVER.origin,
+  ...more,
+});
+const sharedOn = (name: string, seat: string) => ({
+  machine: name,
+  packing: "shared" as const,
+  seat,
+});
+
+describe("what worker_machines lists, and what it says of each", () => {
+  const offline = { offlineFor: 60_000 };
+
+  it.effect("drops a stopped, empty machine at once, and keeps one with work on it", () =>
+    Effect.gen(function* () {
+      const [done, live, seated, aside, empty] = [
+        "worker-00000000b1",
+        "worker-00000000b2",
+        "worker-00000000b3",
+        "worker-00000000b4",
+        "worker-00000000b5",
+      ];
+      const threads = [
+        worker("f", `m-${done}`, sharedOn(done, "sf")),
+        worker("l", `m-${live}`, sharedOn(live, "sl")),
+        worker("g", `m-${aside}`, sharedOn(aside, "sg")),
+      ];
+      const { deps, seated: seats } = yield* setup({
+        threads: () => threads,
+        ledger: () => [
+          {
+            workers: [
+              { ...DONE, threadId: "f" },
+              { ...DONE, threadId: "g" },
+            ],
+          },
+        ],
+      });
+      // The provider still holds a seat on one stopped machine nobody here is on.
+      seats.set(seated, ["s-other"]);
+      const tools = yield* makeWorkerMachineTools({
+        sandbox: {
+          ...deps,
+          joined: () =>
+            [
+              joinedWorkerMachine(done, offline),
+              joinedWorkerMachine(live, offline),
+              joinedWorkerMachine(seated, offline),
+              joinedWorkerMachine(aside, { onlineSince: 1 }),
+              joinedWorkerMachine(empty, offline),
+            ] as never,
+        },
+        runtimes: { status: () => Effect.succeed("idle" as const) },
+        setAside: (id) => id === `m-${aside}`,
+      });
+      const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
+      const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
+        machines: ReadonlyArray<{ name: string }>;
+      };
+      // Offline for a minute with only a finished worker on it, or none: not listed. A live
+      // worker, or a seat its provider holds, keeps a stopped machine listed; one set aside goes.
+      expect(seen.machines.map((each) => each.name).toSorted()).toEqual([live, seated]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows a machine's use and pressure as its provider says them", () =>
+    Effect.gen(function* () {
+      const busy = "worker-00000000b6";
+      const quiet = "worker-00000000b7";
+      const unmeasured = "worker-00000000b8";
+      const threads = [
+        worker("a", `m-${busy}`, sharedOn(busy, "sa")),
+        worker("b", `m-${quiet}`, sharedOn(quiet, "sb")),
+        worker("c", `m-${unmeasured}`, sharedOn(unmeasured, "sc")),
+      ];
+      const usage = {
+        cpu: 3.1,
+        memoryGb: 6.5,
+        memoryLimitGb: 8,
+        at: "2026-11-29T09:00:00Z",
+        room: false,
+        pressure: { cpu: "2026-11-29T08:58:00Z", memory: "2026-11-29T08:50:00Z" },
+      };
+      const { deps, online, seated } = yield* setup({
+        threads: () => threads,
+        rows: {
+          [busy]: { usage },
+          [quiet]: { usage: { cpu: 0.1, memoryGb: 1.2, pressure: { cpu: null, memory: null } } },
+        },
+      });
+      for (const [name, seat] of [
+        [busy, "sa"],
+        [quiet, "sb"],
+        [unmeasured, "sc"],
+      ] as const) {
+        online.set(name, { id: `m-${name}`, name });
+        seated.set(name, [seat]);
+      }
+      const tools = yield* makeWorkerMachineTools({
+        sandbox: deps,
+        runtimes: { status: () => Effect.succeed("idle" as const) },
+      });
+      const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
+      const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
+        machines: ReadonlyArray<Record<string, unknown>>;
+      };
+      const of = (name: string) => seen.machines.find((each) => each["name"] === name);
+      expect(of(busy)).toMatchObject({
+        usage,
+        pressure: "both",
+        pressureSince: "2026-11-29T08:50:00Z",
+      });
+      expect(of(quiet)).toMatchObject({ pressure: "none" });
+      expect(of(quiet)).not.toHaveProperty("pressureSince");
+      // Not measured is said so, never shown as nothing in use.
+      expect(of(unmeasured)).toMatchObject({ usage: "not measured" });
+      expect(of(unmeasured)).not.toHaveProperty("pressure");
     }).pipe(Effect.scoped),
   );
 });
