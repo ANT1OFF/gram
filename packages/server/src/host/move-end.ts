@@ -40,7 +40,8 @@ import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
-import { cloneIdentityOf, originIdentityAt, repositoryOfIdentity } from "./repos.ts";
+import { originOnlyIs } from "./origin-reach.ts";
+import { cloneIdentityOf, repositoryOfIdentity } from "./repos.ts";
 import { sessionCarryOn, sessionCarryRootsFrom, type SessionCarryRoots } from "./session-carry.ts";
 import { stopOn } from "./stop.ts";
 import { carriedRefOf, heldOf, inWorktreesOf } from "./moved-folders.ts";
@@ -341,7 +342,7 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
     remoteTip: (cwd, branch, identity) =>
       Effect.gen(function* () {
-        if ((yield* originIdentityAt(cwd)) !== identity) return undefined;
+        if (!(yield* originOnlyIs(cwd, identity))) return undefined;
         const tip = yield* git(
           cwd,
           ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`],

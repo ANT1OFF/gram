@@ -18,7 +18,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { arrivedUntrusted, InvalidState, LOCAL_HOST_ID } from "@gram/contracts";
 import { isUntrustedWorktree, markUntrustedWorktree, trustWorktree } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { hasGit, removeDir, run, tempDir, write } from "../git/test-repo.ts";
+import { hasGit, machineRewrites, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { trustArrived } from "./move-end.ts";
@@ -106,6 +106,9 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
     Effect.gen(function* () {
       const { remote, here, hostB, mover } = yield* world();
       const { thread, cwd } = yield* workedThread(here, remote.bare, undefined);
+      // The machine sends the repository's URL to the remote on disk, in its own git config.
+      const undo = machineRewrites([[remote.bare, REMOTE]]);
+      yield* Effect.addFinalizer(() => Effect.sync(undo));
       // The computer pushed its branch, with the person's own sign-in, and has commits since.
       run(cwd, "push", "--quiet", "origin", `${BRANCH}:${BRANCH}`);
       const tip = run(cwd, "rev-parse", `refs/remotes/origin/${BRANCH}`).trim();

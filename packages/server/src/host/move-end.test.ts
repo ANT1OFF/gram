@@ -5,11 +5,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 import type { Checkout } from "@gram/contracts";
 import { createWorktree, Proc, ProcLive } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { hasGit, removeDir, tempDir, write } from "../git/test-repo.ts";
+import { hasGit, machineRewrites, removeDir, tempDir, write } from "../git/test-repo.ts";
 import { localMoveEnd, type MoveEnd, upHandOverOf } from "./move-end.ts";
 import { cloneIdentityOf } from "./repos.ts";
 
@@ -64,8 +64,12 @@ const SHOP = "https://github.com/acme/shop.git";
 /** A clone whose origin reads as the GitHub repository it stands for, served from `bare`. */
 const asShop = (clone: string, bare: string) => {
   sh(clone, "remote", "set-url", "origin", SHOP);
-  sh(clone, "config", `url.${bare}.insteadOf`, SHOP);
+  undo.push(machineRewrites([[bare, SHOP]]));
 };
+const undo: Array<() => void> = [];
+afterEach(() => {
+  for (const each of undo.splice(0).toReversed()) each();
+});
 
 const identify = (cwd: string) => {
   sh(cwd, "config", "user.email", "t@t");
