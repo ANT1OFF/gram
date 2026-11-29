@@ -146,6 +146,12 @@ const UNTOLD =
 const FROM_HERE =
   "Its branch was pushed from this computer with the user's own git sign-in, so a hosted machine may be refused a push to it. If it is, have it push a branch of its own and open a pull request from that.";
 
+const READS = "The workers on a machine can read each other's files.";
+const leavingHere = (path: string, to: string) =>
+  `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. Its folder here, ${path}, is removed once its session is open on ${to}, and the files git ignores in it (.env, installs, build output) go with it. Its conversation file here stays.`;
+const LANDING_HERE =
+  "Its folder here is made in its project's own clone, under .worktrees, works with your own git sign-in, and opens as untrusted: the folder's own agent settings and hooks aren't loaded.";
+
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
   giveUp: place.giveUp,
@@ -244,11 +250,6 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       Effect.catchCause(() => Effect.succeed(true)),
     );
 
-  const READS = "The workers on a machine can read each other's files.";
-  const leavingHere = (path: string, to: string) =>
-    `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. Its folder here, ${path}, is removed once its session is open on ${to}, and the files git ignores in it (.env, installs, build output) go with it. Its conversation file here stays.`;
-  const LANDING_HERE =
-    "Its folder here is made in its project's own clone, under .worktrees, works with your own git sign-in, and opens as untrusted: the folder's own agent settings and hooks aren't loaded.";
   const describe = (callerId: ThreadId, target: MoveWorkerTarget) =>
     workerOf(callerId, target.threadId).pipe(
       Effect.flatMap(({ caller, worker }) =>

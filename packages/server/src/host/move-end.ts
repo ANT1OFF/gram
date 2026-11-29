@@ -86,6 +86,9 @@ export const inWorktreesOf = (repoRoot: string, cwd: string): boolean =>
   nodePath.resolve(nodePath.dirname(cwd)) === nodePath.resolve(repoRoot, ".worktrees") &&
   PLAIN_FOLDER.test(nodePath.basename(cwd));
 
+const refused = (message: string) => new HostFailed({ message });
+const rootOf = (project: Project) => project.repoRoot ?? project.root;
+
 const branchHolder = (clone: string, branch: string) =>
   git(clone, ["worktree", "list", "--porcelain"], { timeoutMs: 10_000 }).pipe(
     Effect.map((out) => {
@@ -111,7 +114,6 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
   const ensure = (url: string) =>
     Effect.gen(function* () {
       const identity = cloneIdentityOf(url);
-      const rootOf = (project: Project) => project.repoRoot ?? project.root;
       const clones = (yield* deps.projects).filter(
         (each) =>
           identity !== undefined && each.originIdentity === identity && existsSync(rootOf(each)),
@@ -127,7 +129,6 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     ...(deps.protocols === undefined ? {} : { protocols: deps.protocols }),
     ensure: (url) => ensure(url),
   });
-  const refused = (message: string) => new HostFailed({ message });
   const restore = stop.restore;
   const guarded: HostConnection["stop"]["restore"] =
     restore === undefined
