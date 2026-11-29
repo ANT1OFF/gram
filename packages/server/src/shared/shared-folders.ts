@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -152,7 +153,10 @@ const namedFew = (paths: ReadonlyArray<string>) =>
     : `${paths.slice(0, NAMED_MOST).join(", ")} and ${paths.length - NAMED_MOST} more`;
 
 const sideThatNotes = (side: SharedSide) => {
-  const seen: { listing?: SharedListing; full: boolean } = { full: false };
+  const seen: { listing?: SharedListing; full: boolean; placed: boolean } = {
+    full: false,
+    placed: false,
+  };
   return {
     seen,
     side: {
@@ -166,6 +170,11 @@ const sideThatNotes = (side: SharedSide) => {
       ),
       write: (write) =>
         side.write(write).pipe(
+          Effect.tap(({ placed }) =>
+            Effect.sync(() => {
+              if (placed) seen.placed = true;
+            }),
+          ),
           Effect.tapError((error) =>
             Effect.sync(() => {
               const message =
@@ -179,6 +188,12 @@ const sideThatNotes = (side: SharedSide) => {
     } satisfies SharedSide,
   };
 };
+
+interface SeenSide {
+  readonly listing?: SharedListing;
+  readonly full: boolean;
+  readonly placed: boolean;
+}
 
 const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US");
 
@@ -242,13 +257,16 @@ export const makeSharedFolders = (
         }
       }),
     );
-    const saveTold = Effect.tryPromise(async () => {
-      await mkdir(basesDir, { recursive: true, mode: 0o700 });
-      await writeFile(`${toldFile}.partial`, JSON.stringify(Object.fromEntries(told)), {
-        mode: 0o600,
-      });
-      await rename(`${toldFile}.partial`, toldFile);
-    }).pipe(Effect.ignore);
+    const toldWrites = Semaphore.makeUnsafe(1);
+    const saveTold = toldWrites.withPermits(1)(
+      Effect.tryPromise(async () => {
+        await mkdir(basesDir, { recursive: true, mode: 0o700 });
+        await writeFile(`${toldFile}.partial`, JSON.stringify(Object.fromEntries(told)), {
+          mode: 0o600,
+        });
+        await rename(`${toldFile}.partial`, toldFile);
+      }).pipe(Effect.ignore),
+    );
 
     const baseFile = (hostId: HostId, workspaceId: WorkspaceId) =>
       join(basesDir, Buffer.from(hostId).toString("hex"), `${workspaceId}.json`);
@@ -311,8 +329,8 @@ export const makeSharedFolders = (
     const speak = (
       hostId: HostId,
       workspaceId: WorkspaceId,
-      server: { readonly listing?: SharedListing; readonly full: boolean },
-      host: { readonly listing?: SharedListing; readonly full: boolean },
+      server: SeenSide,
+      host: SeenSide,
       refused: ReadonlyArray<SharedRefusal>,
     ) =>
       Effect.gen(function* () {
@@ -359,10 +377,11 @@ export const makeSharedFolders = (
 
           const bytesKey = about("bytes");
           const bytes = listing.entries.reduce((sum, entry) => sum + entry.size, 0);
+          const stillFull = told.get(bytesKey) === "limit" && !copy.seen.placed;
           const bytesLevel = highestLevelSinceClear(
             bytes,
             SHARED_FOLDER_MAX_BYTES,
-            copy.seen.full,
+            copy.seen.full || stillFull,
             told.get(bytesKey),
           );
           if (rank(bytesLevel) > rank(told.get(bytesKey)) || bytesLevel === "ok")
@@ -455,12 +474,13 @@ export const makeSharedFolders = (
         const hostId = HostId.make(Buffer.from(entry.name, "hex").toString());
         if (paired(hostId)) continue;
         const workspaces = [...(mirrored.get(hostId) ?? [])];
-        const gone = Effect.promise(() =>
-          rm(join(basesDir, entry.name), { recursive: true, force: true }).then(
+        const gone = Effect.promise(async () => {
+          if (paired(hostId)) return false;
+          return rm(join(basesDir, entry.name), { recursive: true, force: true }).then(
             () => true,
             () => false,
-          ),
-        );
+          );
+        });
         const removed = yield* rounds.withLocks(
           workspaces.map((workspaceId) => keyOf(hostId, workspaceId)),
           gone,

@@ -124,4 +124,28 @@ describe("names that may hold a secret", () => {
     expect((await run(host.remove(".env", sha("TOKEN=synthetic")))).removed).toBe(false);
     expect(await exists(host.root, ".env")).toBe(true);
   });
+
+  it("are each named in a listing, so a control plane of an older release leaves them alone", async () => {
+    // An older planner protects only the exact paths a listing holds, and once carried dotfolders.
+    for (const path of [
+      ".github/workflows/ci.yml",
+      ".env",
+      "keys/server.key",
+      "credentials/report.md",
+      "notes/plan.md",
+    ])
+      await put(host.root, path, path);
+    const listing = await run(host.list);
+    expect(listing.complete).toBe(true);
+    expect(listing.held.toSorted()).toEqual([
+      ".env",
+      ".github/workflows/ci.yml",
+      "keys/server.key",
+    ]);
+    // A folder's name alone holds nothing back: what is held is judged on each file's own path.
+    expect(listing.entries.map((entry) => entry.path).toSorted()).toEqual([
+      "credentials/report.md",
+      "notes/plan.md",
+    ]);
+  });
 });

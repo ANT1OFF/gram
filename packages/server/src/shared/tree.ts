@@ -43,7 +43,7 @@ const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
 const MAX_DEPTH = 32;
 /** What a write refused for want of room starts with, as a host of any release words it. */
 export const SHARED_FOLDER_FULL = "The shared folder is full";
-const MAX_HELD = 1_000;
+const MAX_HELD = SHARED_FILES_MAX;
 
 export interface SharedWrite {
   readonly path: string;
@@ -243,6 +243,7 @@ export const sharedTree = (
     let complete = true;
     const hold = (path: string) => {
       if (held.length < MAX_HELD) held.push(path);
+      else complete = false;
     };
     const walk = async (folder: string, prefix: string, depth: number): Promise<void> => {
       const names = await readdir(folder, { withFileTypes: true }).catch((error: unknown) => {
@@ -256,7 +257,7 @@ export const sharedTree = (
         const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
         const absolute = join(folder, entry.name);
         if (entry.isDirectory()) {
-          if (depth >= MAX_DEPTH || !isSharedPath(path) || isSharedHeldName(path)) hold(path);
+          if (depth >= MAX_DEPTH || !isSharedPath(path)) hold(path);
           else await walk(absolute, path, depth + 1);
           continue;
         }
