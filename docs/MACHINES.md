@@ -561,6 +561,15 @@ machine is moving, to see whether the host goes too: a host stopped with its who
 can pass on its agent's end, killed by the same signal, before its own connection closes. When the
 host stays, the end is the agent's own and the turn fails as before.
 
+A provider can report a container memory kill or a node eviction through its signed-in machine
+status or by posting `{ id, computeIncident: { kind, generation, at, resource? } }` to
+`/machines/compute-incident` on the control plane. `kind` is `oom-killed` or `evicted`.
+`at` is the provider's observation time as epoch milliseconds or an ISO 8601 timestamp.
+`resource` may be `memory`, `ephemeral-storage` or `pid` for an eviction. Gram matches the
+report to the lost connection. When the cause is available at recovery, the continuation says
+what the provider observed. The reconnect deadline, disk checks and continuation budget still
+apply.
+
 ## Stop a machine and keep its disk
 
 Part of the hosted features (Settings → About → Diagnostics → Hosted features, off by default).

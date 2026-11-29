@@ -3,6 +3,7 @@ import {
   HostId,
   type HostStatus,
   HostUnavailable,
+  type MachineComputeIncident,
   type MachineProviderWord,
   type MachineState,
 } from "@gram/contracts";
@@ -43,6 +44,7 @@ import * as Duration from "effect/Duration";
 import * as FiberSet from "effect/FiberSet";
 import { watchedSocket } from "./socket-end.ts";
 import { MOVE_WITHIN_MS } from "./following-sessions.ts";
+import { makeComputeIncidents } from "./compute-incidents.ts";
 import {
   type MachineMarksByHost,
   makeStopMarks,
@@ -148,6 +150,12 @@ export interface RemoteHostsShape {
    * in: what the provider says is asked again whenever it matters.
    */
   readonly providerSaid?: (id: HostId, word: MachineProviderWord | undefined) => void;
+  /** A provider's structured incident can describe a recent, unplanned loss of its connection. */
+  readonly computeIncidentSaid?: (id: HostId, incident: MachineComputeIncident) => void;
+  readonly computeIncidentOf?: (
+    id: HostId,
+    connection: HostConnection,
+  ) => MachineComputeIncident | undefined;
   /**
    * Runs `ready` when a machine's host says it is about to be taken away (`host.stop.going`), with
    * how long it waits: the host holds its exit until every `ready` has ended, or that time has
@@ -270,6 +278,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
       const online = new Map<HostId, Online>();
       const logos = new Map<string, string>();
       const providerWords = new Map<HostId, MachineProviderWord>();
+      const computeIncidents = makeComputeIncidents(now);
       let readAccess: (() => DialAccess) | undefined;
       const root = yield* Effect.scope;
       const context = yield* Effect.context<never>();
@@ -432,8 +441,12 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             );
           };
           const lose = (message: string) => {
-            if (!over && entry !== undefined && online.get(machine.id) === entry)
+            if (!over && entry !== undefined && online.get(machine.id) === entry) {
+              if (isProvisioned(machine) && stops.stoppedAt(machine.id) === undefined)
+                computeIncidents.lost(machine.id, entry.connection, entry.since);
+              else computeIncidents.forget(machine.id);
               machines.note(machine.id, { kind: "lost", at: now() });
+            }
             end(message);
           };
           const endPending = () => end("The machine was removed, or access to it moved.");
@@ -701,6 +714,15 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
           else providerWords.set(id, word);
           changed();
         },
+        computeIncidentSaid: (id, incident) => {
+          const live = online.get(id);
+          computeIncidents.said(
+            id,
+            incident,
+            live?.connection.gone() === false ? live.since : undefined,
+          );
+        },
+        computeIncidentOf: computeIncidents.of,
         watch: (listener) => {
           watchers.add(listener);
           return () => {
@@ -741,6 +763,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             const removed = machines.remove(id);
             stops.forget(id);
             providerWords.delete(id);
+            computeIncidents.forget(id);
             return removed;
           } finally {
             close(id);

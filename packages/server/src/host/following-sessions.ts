@@ -1,5 +1,10 @@
 import type { ConnectorsSeen, SequencedEvent } from "@gram/agents";
-import { HostFailed, type HostSessionOpen, type HostUnavailable } from "@gram/contracts";
+import {
+  HostFailed,
+  type HostSessionOpen,
+  type HostUnavailable,
+  type MachineComputeIncident,
+} from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -85,6 +90,7 @@ export const followingSessions = (
      * a `machineMoving` event, and `moved` then answers for it.
      */
     readonly moving?: () => number | undefined;
+    readonly computeIncident?: (departed: HostConnection) => MachineComputeIncident | undefined;
     /**
      * Runs a wait for the machine's move as one that wants the machine, so whoever runs it starts
      * it again if it is stopped (`StopMarks.wanting`).
@@ -134,8 +140,13 @@ export const followingSessions = (
       Effect.exit,
       Effect.asVoid,
     );
-  const disks = new Map<string, { opened?: string | undefined; seen?: string | undefined }>();
+  const disks = new Map<
+    string,
+    { opened?: string | undefined; seen?: string | undefined; departed?: HostConnection }
+  >();
   const moves = new Map<string, number>();
+  const computeIncident = (departed: HostConnection | undefined) =>
+    departed === undefined ? undefined : timing.computeIncident?.(departed);
   return {
     open: (request) =>
       awaitConnection(current, callMs).pipe(
@@ -158,9 +169,11 @@ export const followingSessions = (
       return disk?.opened !== undefined && disk.seen !== undefined && disk.opened !== disk.seen;
     },
     moved: (handle) => moves.get(handle),
+    computeIncident: (handle) => computeIncident(disks.get(handle)?.departed),
     lateReconnect: (handle) => {
-      const opened = disks.get(handle)?.opened;
-      if (opened === undefined) return undefined;
+      const original = disks.get(handle);
+      if (original?.opened === undefined) return undefined;
+      const { opened } = original;
       return Effect.suspend(() =>
         awaitConnection(current, Math.max(0, LATE_REATTACH_WITHIN_MS - reattachOf()), "2 seconds"),
       ).pipe(
@@ -170,6 +183,7 @@ export const followingSessions = (
           return {
             hostId: live.hello.hostId,
             closeOldSession: live.sessions.closeConfirmed(handle),
+            computeIncident: computeIncident(original.departed),
           };
         }),
         Effect.orElseSucceed(() => undefined),
@@ -191,7 +205,11 @@ export const followingSessions = (
               Stream.map((next): Next => ({ lost: false, next })),
               Stream.catchTag("HostUnavailable", () => Stream.make({ lost: true })),
               Stream.flatMap((item) => {
-                if (item.lost) return lost();
+                if (item.lost) {
+                  if (disk !== undefined) disk.departed = live;
+                  return lost();
+                }
+                if (disk?.departed !== undefined && disk.departed !== live) delete disk.departed;
                 const { next } = item;
                 if (next.event.type === "ended" && !endHeldOnce) return holdEnded(live, next);
                 return Stream.sync(() => {
@@ -224,6 +242,8 @@ export const followingSessions = (
             yield* Effect.logInfo(
               "worker host: a session's agent ended as its machine went; it waits for the machine",
             );
+            const disk = disks.get(handle);
+            if (disk !== undefined) disk.departed = live;
             return waitBack(yield* Clock.currentTimeMillis);
           }),
         );

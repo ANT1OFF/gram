@@ -394,6 +394,9 @@ const openOnHost = (
 
     const session: AgentSession = {
       events,
+      ...(host.computeIncident === undefined
+        ? {}
+        : { computeIncident: () => host.computeIncident?.(handle) }),
       ...(lateReconnect === undefined
         ? {}
         : {

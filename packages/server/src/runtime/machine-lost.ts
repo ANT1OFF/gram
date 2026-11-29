@@ -1,4 +1,8 @@
-import { MACHINE_LOST_DURING_MAX, type ThreadId } from "@gram/contracts";
+import {
+  MACHINE_LOST_DURING_MAX,
+  type MachineComputeIncident,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { EventHub } from "../events/event-hub.ts";
@@ -8,6 +12,28 @@ import * as Predicate from "effect/Predicate";
 
 /** The `noticeKeys` key of the note a resume after a lost machine starts with. */
 export const MACHINE_LOST_KEY = "machine-lost";
+
+export const computeLossReason = (incident: MachineComputeIncident | undefined): string => {
+  if (incident === undefined) return "";
+  if (incident.kind === "oom-killed")
+    return " The machine provider reported that the worker container was killed for running out of memory.";
+  switch (incident.resource) {
+    case "memory":
+      return " The machine provider reported that the worker was evicted because the node ran low on memory.";
+    case "ephemeral-storage":
+      return " The machine provider reported that the worker was evicted because the node ran low on temporary disk space.";
+    case "pid":
+      return " The machine provider reported that the worker was evicted because the node ran low on process IDs.";
+    default:
+      return " The machine provider reported that the worker was evicted.";
+  }
+};
+
+export const computeRecoveryNote = (incident: MachineComputeIncident | undefined): string =>
+  computeLossReason(incident) +
+  (incident?.kind === "oom-killed"
+    ? " Reduce the command's scope or concurrency before retrying a memory-intensive step."
+    : "");
 
 /** The note the resumed turn starts with, in Gram's words. */
 export const machineLostText = (machine: string, during?: string): string =>

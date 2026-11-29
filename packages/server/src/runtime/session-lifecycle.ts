@@ -27,7 +27,12 @@ import {
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
-import { commandDuring, machineLostToolText } from "./machine-lost.ts";
+import {
+  commandDuring,
+  computeLossReason,
+  computeRecoveryNote,
+  machineLostToolText,
+} from "./machine-lost.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
 import {
   type AgentEvent,
@@ -282,6 +287,7 @@ const sessionLifecycle = ({
         const stopping = onItsOwn ? undefined : rt.stopping;
         rt.stopping = undefined;
         const lateReconnect = rt.session?.lateReconnect;
+        const computeIncident = rt.session?.computeIncident?.();
         rt.session = undefined;
         rt.sessionBrowser = false;
         rt.agentRunning = false;
@@ -307,6 +313,11 @@ const sessionLifecycle = ({
         }
         const { restart, lostMachine, killed, recoveredKill, recoverLate } =
           yield* continuations.forExit(rt, stopping, exit, turnCut);
+        if (
+          computeIncident !== undefined &&
+          (lostMachine !== undefined || restart?.kind === "fail")
+        )
+          rt.endedReason = (rt.endedReason ?? "") + computeLossReason(computeIncident);
         const carriesOn = restart?.kind === "continue" || restart?.kind === "rest" || recoveredKill;
         const lostDuring =
           lostMachine === undefined
@@ -432,7 +443,8 @@ const sessionLifecycle = ({
                   "operation unchanged. If it was resource-intensive, reduce its scope or concurrency. " +
                   "If it cannot safely proceed, report what happened and ask for help."
                 : restart?.kind === "continue" && restart.continued === "turn"
-                  ? machineRestartText(restart.machine, restart.moved)
+                  ? machineRestartText(restart.machine, restart.moved) +
+                    computeRecoveryNote(computeIncident)
                   : undefined;
               if (text !== undefined) {
                 queueContinuation(rt, recoveredKill ? AGENT_KILLED_KEY : MACHINE_RESTART_KEY, text);

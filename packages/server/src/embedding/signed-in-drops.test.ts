@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { HostId, type MachineProviderWord } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 
-import { parseMachineStatus, providerWordOf } from "./signed-in-calls.ts";
+import { parseMachineStatus, providerIncidentOf, providerWordOf } from "./signed-in-calls.ts";
 import { askOnDrop } from "./signed-in-drops.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 
@@ -36,6 +36,24 @@ describe("what a server's status answer says of a machine, for its mark", () => 
     ).toEqual({ phase: "failed", at: 1 });
     expect(providerWordOf(parseMachineStatus({ phase: "hibernating" }), 1)).toBeUndefined();
     expect(providerWordOf(parseMachineStatus("not json"), 1)).toBeUndefined();
+  });
+
+  it("recognizes only a compute loss on the known run or its immediate eviction replacement", () => {
+    const expected = { sandboxId: "sbx_abcd", generation: 3 };
+    const oom = { kind: "oom-killed", generation: 3, at: AT };
+    const eviction = { kind: "evicted", generation: 3, at: AT, resource: "ephemeral-storage" };
+    const status = { ...expected, phase: "running", computeIncident: oom };
+    expect(providerIncidentOf(status, expected)).toEqual(oom);
+    expect(providerIncidentOf({ ...status, cause: "requested" }, expected)).toBeUndefined();
+    expect(providerIncidentOf({ ...status, sandboxId: "sbx_efgh" }, expected)).toBeUndefined();
+    expect(providerIncidentOf(status, undefined)).toBeUndefined();
+    expect(providerIncidentOf({ ...status, generation: 4 }, expected)).toBeUndefined();
+    expect(
+      providerIncidentOf({ ...status, generation: 4, computeIncident: eviction }, expected),
+    ).toEqual(eviction);
+    expect(
+      providerIncidentOf({ ...status, generation: 5, computeIncident: eviction }, expected),
+    ).toBeUndefined();
   });
 });
 

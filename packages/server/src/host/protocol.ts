@@ -44,6 +44,7 @@ import {
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
+  type MachineComputeIncident,
   HostWorktreeFailed,
   NotFound,
   type TerminalEvent,
@@ -746,6 +747,7 @@ export interface HostSessionsConnection {
   readonly close: (handle: string) => Effect.Effect<void>;
   readonly closeConfirmed?: (handle: string) => Effect.Effect<boolean>;
   readonly lateReconnect?: (handle: string) => LateSessionReconnect | undefined;
+  readonly computeIncident?: (handle: string) => MachineComputeIncident | undefined;
   readonly reload: (
     agent: HostSessionOpen["agent"],
     reload: HostAgentReload,
