@@ -301,11 +301,8 @@ export interface ThreadRuntimesShape {
    * background tasks keep running. `true` when a turn was open.
    */
   stopAtToolBoundary(threadId: ThreadId): Effect.Effect<boolean, ThreadNotFound>;
-  /**
-   * Who stopped the thread's last turn (`interrupt`'s `by`) while nothing sent since has told the
-   * agent so: the thread rests by their choice. `undefined` otherwise, and after a restart.
-   */
-  stoppedBy(threadId: ThreadId): Effect.Effect<CutOffBy | undefined>;
+  /** Whether a queue hold (`holdQueues`) keeps the thread's queued input from starting a turn now. */
+  queueHoldsFor(threadId: ThreadId): Effect.Effect<boolean>;
   /** Resumes a thread waiting out a limit now, as its timer would; nothing without a wait. */
   resumeLimitWait(threadId: ThreadId): Effect.Effect<void, ThreadNotFound>;
   /**

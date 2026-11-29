@@ -233,6 +233,7 @@ describe("the baseline", () => {
         "table usage_limit_history",
         "table usage_limits",
         "table wait_items",
+        "table wait_wake_stops",
         "table worker_reports",
         "table workspace_holders",
         "table workspaces",

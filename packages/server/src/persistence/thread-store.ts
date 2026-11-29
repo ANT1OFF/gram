@@ -866,6 +866,13 @@ export interface ThreadStoreShape {
   >;
   /** Ends what `ids` owe their thread: a message carries their news, or nothing is to wake it. */
   clearWaitWakes(threadId: ThreadId, ids: ReadonlyArray<WaitId>): Effect.Effect<void>;
+  /**
+   * Records that someone stopped the thread's turn `turnId` (`ThreadRuntimes.interrupt`'s `by`):
+   * until a later turn starts, nothing wakes it unprompted. Kept across a restart.
+   */
+  putWakeStop(threadId: ThreadId, turnId: TurnId): Effect.Effect<void>;
+  /** The turn `putWakeStop` last recorded for the thread, if any. */
+  wakeStopOf(threadId: ThreadId): Effect.Effect<TurnId | undefined>;
 
   getSettings: Effect.Effect<Settings>;
   putSettings(settings: Settings): Effect.Effect<void>;

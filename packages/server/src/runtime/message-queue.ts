@@ -264,10 +264,7 @@ export const makeMessageQueue = ({
         if (read !== forAgentInput && rt.lostSession === seed) rt.lostSession = undefined;
         if (read !== forAgentInput && rt.worktreeHookNote === hookNote)
           rt.worktreeHookNote = undefined;
-        if (read !== forAgentInput && rt.stopNote === stopped) {
-          rt.stopNote = undefined;
-          rt.stoppedBy = undefined;
-        }
+        if (read !== forAgentInput && rt.stopNote === stopped) rt.stopNote = undefined;
         return turn.id;
       }
       if (rt.carrying?.turnId === turn.id) return yield* Effect.die(lost);
