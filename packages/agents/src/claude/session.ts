@@ -107,6 +107,7 @@ import { identityFromInitialization, makeMapper } from "./mapper.ts";
 import { TaskOutputRead } from "./task-output.ts";
 import { addTokens } from "./usage.ts";
 import { toAgentModel, userModelSwitch } from "./models.ts";
+import { addedPermissions, attachedDenySettings } from "./attached-deny.ts";
 import { outwardBashKind, resolveRequest, toPendingRequest } from "./permissions.ts";
 import {
   ELICITATION_CANCELLED,
@@ -621,6 +622,9 @@ export const makeClaudeHost = (
         o.mcpServer === undefined || o.confineWrites === true
           ? undefined
           : { [o.mcpServer.name]: { type: "http" as const, url: o.mcpServer.url } };
+      const denied = yield* Effect.promise(() =>
+        attachedDenySettings(o.cwd, o.additionalDirectories ?? []),
+      );
       const disallowedTools = [
         ...new Set([
           ...(o.confineWrites === true ? CONFINED_DISALLOWED : []),
@@ -1016,6 +1020,7 @@ export const makeClaudeHost = (
             ? { allowedMcpServers: [...CONFINED_MCP.allowedMcpServers] }
             : mcpListSettings(lists, widened)),
           ...(speed === undefined ? {} : { fastMode: speed === "fast" }),
+          ...denied,
           ...REFUSE_PEER_MESSAGES,
         },
         systemPrompt: {
@@ -1600,8 +1605,8 @@ export const makeClaudeHost = (
           ...(o.confineWrites === true ? { allowlist: [] } : reportedLists(lists)),
         },
         addDirectories: (paths) =>
-          Effect.tryPromise(() =>
-            q.applyFlagSettings({ permissions: { additionalDirectories: [...paths] } }),
+          Effect.tryPromise(async () =>
+            q.applyFlagSettings({ permissions: await addedPermissions(o.cwd, paths) }),
           ).pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),

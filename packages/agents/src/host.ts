@@ -108,7 +108,9 @@ export interface OpenSessionOptions {
   readonly audience?: ToolAudience;
   /**
    * Standing instructions from the thread's role, added to the agent's own system prompt at every
-   * open so they outlive a resume and a compaction. A host that can't carry them ignores them.
+   * open so they outlive a resume and a compaction. OpenCode, which has no system prompt to add
+   * to, puts them before a new session's first message instead. A host that can't carry them at
+   * all ignores them.
    */
   readonly instructions?: string;
   /**
