@@ -6,11 +6,13 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import { expandHome } from "../fs/folders.ts";
@@ -18,6 +20,9 @@ import { imageMediaType } from "../fs/images.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
+import { sharedHere } from "../shared/copy-status.ts";
+import type { SharedFoldersShape } from "../shared/shared-folders.ts";
+import { SHARED_UNSENT_NAMED } from "../shared/sync.ts";
 import { defineAppTool } from "./definition.ts";
 
 const MAX_FILES = 8;
@@ -149,3 +154,137 @@ export const sendFileTool = (
         return { sent };
       }),
   });
+
+/** The longest `shared_wait` waits. */
+export const SHARED_WAIT_MAX_SECONDS = 300;
+const SHARED_WAIT_DEFAULT_SECONDS = 60;
+const SHARED_POLL = Duration.seconds(1);
+const UNSENT_NAMED_DEFAULT = 20;
+
+const none = (tool: string) =>
+  new AppToolError({ tool, message: "This thread has no shared folder." });
+
+const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
+
+/**
+ * `shared_status` and `shared_wait`: the state of a thread's copy of the workspace's shared folder,
+ * and a wait for one file to be there, on the control plane and in the thread's own copy.
+ */
+export const sharedFolderTools = (
+  store: Pick<ThreadStoreShape, "getThread">,
+  folders: Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf"> | undefined,
+  pollEvery: Duration.Input = SHARED_POLL,
+) => {
+  const threadOf = (tool: string, threadId: ThreadId) =>
+    store
+      .getThread(threadId)
+      .pipe(
+        Effect.mapError(() => new AppToolError({ tool, message: `unknown thread ${threadId}` })),
+      );
+
+  const status = defineAppTool({
+    descriptor: {
+      name: "shared_status",
+      class: "self",
+      description: `This thread's copy of the shared folder: files, size, what has arrived, the first \`names\` (default ${UNSENT_NAMED_DEFAULT}) of this machine's files not yet sent, when it was last complete.`,
+    },
+    input: Schema.Struct({ names: Schema.optionalKey(Schema.Int) }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        const tool = "shared_status";
+        const names = Math.max(
+          0,
+          Math.min(input.names ?? UNSENT_NAMED_DEFAULT, SHARED_UNSENT_NAMED),
+        );
+        const thread = yield* threadOf(tool, threadId);
+        if (folders === undefined) return yield* none(tool);
+        const places = yield* folders.placesOf(thread);
+        const state = yield* folders.statusOf(thread);
+        if (places === undefined || state === undefined) return yield* none(tool);
+        return {
+          folder: places.there ?? places.here,
+          files: state.files,
+          bytes: state.bytes,
+          ...(state.hostId === undefined
+            ? { copy: "the control plane's own: nothing to wait for" }
+            : {
+                ...(state.checkedAt === undefined
+                  ? { compared: "not yet: this machine's first round is still under way" }
+                  : { comparedAt: iso(state.checkedAt) }),
+                ...(state.arrived === undefined ? {} : { arrived: state.arrived }),
+                ...(state.owedDown === undefined ? {} : { stillToArrive: state.owedDown }),
+                ...(state.owedUp === undefined
+                  ? state.checkedAt === undefined
+                    ? {}
+                    : {
+                        notYetSent: "unknown: this machine's listing was cut off at the file limit",
+                      }
+                  : { notYetSent: state.owedUp }),
+                ...(state.unsent.length === 0 || names === 0
+                  ? {}
+                  : { unsentFiles: state.unsent.slice(0, names) }),
+                ...(state.inStepAt === undefined ? {} : { completeAt: iso(state.inStepAt) }),
+              }),
+          ...(state.atLimit.length === 0 ? {} : { atLimit: state.atLimit }),
+          ...(state.refused ? { deletesRefused: true } : {}),
+        };
+      }),
+  });
+
+  const wait = defineAppTool({
+    descriptor: {
+      name: "shared_wait",
+      class: "self",
+      description: `Wait up to \`timeoutSeconds\` (default ${SHARED_WAIT_DEFAULT_SECONDS}, max ${SHARED_WAIT_MAX_SECONDS}) for a shared-folder file (\`<shared>/…\` or a path) to reach the control plane and this thread's copy.`,
+    },
+    input: Schema.Struct({
+      path: Schema.NonEmptyString,
+      timeoutSeconds: Schema.optionalKey(
+        Schema.Number.check(
+          Schema.isGreaterThanOrEqualTo(0),
+          Schema.isLessThanOrEqualTo(SHARED_WAIT_MAX_SECONDS),
+        ),
+      ),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        const tool = "shared_wait";
+        const thread = yield* threadOf(tool, threadId);
+        if (folders === undefined) return yield* none(tool);
+        const places = yield* folders.placesOf(thread);
+        if (places === undefined) return yield* none(tool);
+        const named = input.path.trim();
+        const local = named.startsWith("<shared>/")
+          ? sharedHere(join(places.here, named.slice("<shared>/".length)), places)
+          : sharedHere(named, places);
+        if (local === undefined || local === places.here)
+          return yield* new AppToolError({
+            tool,
+            message: `${named} isn't a file in the shared folder: name it as \`<shared>/…\` or by its path under ${places.there ?? places.here}.`,
+          });
+        const path = relative(places.here, local).split(sep).join("/");
+        const seconds = input.timeoutSeconds ?? SHARED_WAIT_DEFAULT_SECONDS;
+        const until = (yield* Clock.currentTimeMillis) + seconds * 1000;
+        for (;;) {
+          const where = yield* folders.arrival(thread, path);
+          if (where === undefined) return yield* none(tool);
+          if (where.held !== undefined)
+            return { path: `<shared>/${path}`, arrived: false, held: where.held };
+          if (where.sha256 !== undefined && where.there !== false)
+            return { path: `<shared>/${path}`, arrived: true, sha256: where.sha256 };
+          if ((yield* Clock.currentTimeMillis) >= until)
+            return {
+              path: `<shared>/${path}`,
+              arrived: false,
+              waitedSeconds: seconds,
+              ...(where.sha256 === undefined
+                ? { onControlPlane: false }
+                : { onControlPlane: true, inThisCopy: false }),
+            };
+          yield* Effect.sleep(pollEvery);
+        }
+      }),
+  });
+
+  return [status, wait];
+};

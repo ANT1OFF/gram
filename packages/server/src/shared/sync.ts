@@ -235,8 +235,15 @@ export interface SharedRound {
    * `undefined` when the machine's listing was cut off and there may be more past it.
    */
   readonly unsent: number | undefined;
+  /** The paths `unsent` counts, at most `SHARED_UNSENT_NAMED` of them. */
+  readonly unsentPaths: ReadonlyArray<string>;
+  /** Copies to the machine the round left, deferred or never tried: what it is still owed. */
+  readonly owedDown: number;
   readonly refused: ReadonlyArray<SharedRefusal>;
 }
+
+/** How many of the machine's unsent files a round names. */
+export const SHARED_UNSENT_NAMED = 50;
 
 /** How much one round may do before it stops, so the next lists both sides again. */
 export interface SharedBudget {
@@ -317,7 +324,17 @@ export const syncRound = (
     let left = 0;
     let cut = false;
     let unsent = 0;
+    const unsentPaths: string[] = [];
+    let owedDown = 0;
     let tried = 0;
+    const owe = (step: SharedStep) => {
+      if (step.kind !== "copy") return;
+      if (step.from === "server") owedDown += 1;
+      else {
+        unsent += 1;
+        if (unsentPaths.length < SHARED_UNSENT_NAMED) unsentPaths.push(step.entry.path);
+      }
+    };
     const keepBase = (path: string) => {
       const was = plan.agreed[path];
       if (was !== undefined) next[path] = was;
@@ -340,7 +357,7 @@ export const syncRound = (
         if (!wanted || !budgetLetsStartAt(now)) {
           keepBase(pathOf(step));
           left += 1;
-          if (up(step)) unsent += 1;
+          owe(step);
           return;
         }
         if (step.kind === "copy") {
@@ -355,7 +372,7 @@ export const syncRound = (
           } else {
             keepBase(step.entry.path);
             deferred += 1;
-            if (up(step)) unsent += 1;
+            owe(step);
           }
         } else {
           const side = step.on === "server" ? server : host;
@@ -397,6 +414,8 @@ export const syncRound = (
       left,
       cut,
       unsent: onHost.complete ? unsent : undefined,
+      unsentPaths,
+      owedDown,
       refused: plan.refused,
     };
   });

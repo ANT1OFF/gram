@@ -285,6 +285,7 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
         ...(input.interface === undefined ? {} : { interface: redactText(input.interface) }),
         ...(input.learned === undefined ? {} : { learned: redactText(input.learned) }),
         ...(input.verify === undefined ? {} : { verify: input.verify }),
+        ...(input.shared === undefined ? {} : { shared: input.shared }),
         at: yield* Clock.currentTimeMillis,
       };
       yield* store.addWorkerReport(state.workspace.id, report);

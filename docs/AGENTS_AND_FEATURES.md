@@ -1357,6 +1357,20 @@ threads, which have no workspace, and memory updates get no shared folder.
   reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses
   a round's deletes. Each is said once when it starts, not every round, and a limit again only
   after that copy has fallen back under 75% of it.
+- **What a session knows of its copy.** A session's instructions say how many files the folder
+  holds and how large it is, and how its copy stands: complete as of a time (24-hour, UTC), or
+  still arriving, with how many of the files are there and that old and large files come last.
+  `shared_status` gives the same numbers, how many of the machine's own files haven't left it and
+  the first of their names, and whether a limit is hit or a round's deletes were refused.
+  `shared_wait {path, timeoutSeconds}` (at most 300 seconds) waits until a file, named as
+  `<shared>/…` or by its path on the thread's machine, is on the control plane and, for a thread
+  on another machine, in that machine's copy at the same hash; it answers whether it arrived, or
+  why a held file never will. The numbers are what the last round with that machine found, kept in
+  memory, so after Gram restarts they wait for the next round.
+- **A report waits for its files.** When a worker on another machine reports, Gram first brings
+  that machine's copy in step (for up to 30 seconds). If files written there still haven't reached
+  the control plane, the report carries one line from Gram, not the worker, naming them, and the
+  worker is told the same.
 - **Limits.** A host older than this release (one that doesn't name `shared-folders`) runs its
   threads without a shared folder. Claude Code and Codex are given the folder as a directory they
   may write. OpenCode is told where it is but not given it, so it asks as it would for any folder

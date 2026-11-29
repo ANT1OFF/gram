@@ -32,7 +32,18 @@ import { ServerConfig } from "../config.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
+import {
+  copyStatus,
+  keyOf,
+  rememberRound,
+  type SharedArrival,
+  type SharedPlaces,
+  type SharedRoundsSeen,
+  type SharedStatus,
+} from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
+export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
+export { sessionFolder, unarrivedFiles } from "./copy-status.ts";
 export { sharedFolderNote } from "./note.ts";
 import {
   NO_BASE,
@@ -111,6 +122,18 @@ export interface SharedFoldersShape {
    * a machine that comes back is a first copy, which deletes nothing.
    */
   readonly dropGoneMachines: Effect.Effect<number>;
+  /**
+   * The state of a thread's copy of its shared folder, as the last round with its machine found
+   * it, or as the folder here lists now for a thread on this machine; `undefined` for a thread
+   * with none.
+   */
+  readonly statusOf: (thread: Thread) => Effect.Effect<SharedStatus | undefined>;
+  /**
+   * Where `path` (relative to the folder) stands for a thread: its hash in the control plane's
+   * copy, and for a thread on another machine whether the last round agreed that machine holds it
+   * at that hash. `undefined` for a thread with no folder.
+   */
+  readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
 }
 
 /** Something about a workspace's shared folder its orchestrator and the person are told once. */
@@ -124,15 +147,6 @@ export interface SharedNotice {
   readonly title: string;
   readonly text: string;
 }
-
-/** A thread's shared folder on this machine and on the thread's own. */
-export interface SharedPlaces {
-  readonly here: string;
-  readonly there: string | undefined;
-  readonly inStep: Effect.Effect<void>;
-}
-
-const keyOf = (hostId: HostId, workspaceId: WorkspaceId) => `${hostId}\u0000${workspaceId}`;
 
 const LEVELS = ["ok", "near", "limit"] as const;
 type Level = (typeof LEVELS)[number];
@@ -266,6 +280,7 @@ export const makeSharedFolders = (
     const mirrors = yield* FiberMap.make<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
+    const lastRound: SharedRoundsSeen = new Map();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -603,6 +618,7 @@ export const makeSharedFolders = (
               }),
             );
           }
+          rememberRound(lastRound, key, done, own.seen, there.seen, yield* Clock.currentTimeMillis);
           return { cut: done.cut, unsent: done.unsent };
         }).pipe(
           Effect.catchCause((cause) =>
@@ -761,7 +777,11 @@ export const makeSharedFolders = (
         ),
       );
 
+    const { statusOf, arrival } = copyStatus(treeOf, lastRound);
+
     return SharedFolders.of({
+      statusOf,
+      arrival,
       forSession,
       folderOf,
       flush,
