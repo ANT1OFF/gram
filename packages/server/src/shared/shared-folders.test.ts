@@ -1,6 +1,8 @@
 import { HostId, HostUnavailable, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -332,25 +334,35 @@ describe("shared folders", () => {
   });
 
   it("gives up on a stop's flush in time to say so, a file still under way", async () => {
+    let reading!: () => void;
+    const read = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const f = yield* folders(true, {
             every: "1 hour",
-            slowReads: () => true,
+            slowReads: () => {
+              reading();
+              return true;
+            },
             flushSends: "100 millis",
             flushGivesUp: "500 millis",
           });
+          const own = yield* f.folderOf(WS);
           const path = yield* f.forSession(threadOn(REMOTE));
-          const started = Date.now();
           // Each 4 MiB part of the file takes 300 ms to read: 1.2 s for all four.
           yield* Effect.promise(() =>
             writeFile(join(path!, "big.bin"), Buffer.alloc(16 * 1024 * 1024)),
           );
-          expect(yield* f.flush(REMOTE)).toBeUndefined();
-          expect(Date.now() - started).toBeLessThan(1500);
+          const flushing = yield* Effect.forkScoped(f.flush(REMOTE));
+          yield* Effect.promise(() => read);
+          yield* TestClock.adjust("500 millis");
+          expect(yield* Fiber.join(flushing)).toBeUndefined();
+          expect(yield* Effect.promise(() => has(own!, "big.bin"))).toBe(false);
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   });
 
