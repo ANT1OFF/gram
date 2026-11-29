@@ -1,10 +1,9 @@
 import type { HostId, MachineComputeIncident } from "@gram/contracts";
 import type { HostConnection } from "./protocol.ts";
 
-/** Host loss detection and the provider's observation can arrive in either order. */
-const NEAR_LOSS_MS = 90_000;
+const COMPUTE_INCIDENT_CORRELATION_WINDOW_MS = 90_000;
 
-/** One departure per host, tied to the exact connection it cut. */
+/** Matches a provider incident timestamp on either side of the connection loss. */
 export const makeComputeIncidents = (now: () => number) => {
   const departures = new Map<
     HostId,
@@ -24,7 +23,7 @@ export const makeComputeIncidents = (now: () => number) => {
       if (
         loss === undefined ||
         incident.at < loss.since ||
-        Math.abs(incident.at - loss.at) > NEAR_LOSS_MS ||
+        Math.abs(incident.at - loss.at) > COMPUTE_INCIDENT_CORRELATION_WINDOW_MS ||
         incident.at > now() ||
         (onlineSince !== undefined && incident.at >= onlineSince) ||
         (loss.incident !== undefined && incident.at <= loss.incident.at)
