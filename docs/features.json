@@ -767,6 +767,35 @@
       }
     },
     {
+      "name": "Hosted servers",
+      "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the server's own window), and lending this computer to them.",
+      "code": [
+        "apps/web/src/settings/hosted-*",
+        "apps/web/src/routes/settings.hosted-servers.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.tsx",
+        "apps/web/src/desktop/use-hosted-device.ts",
+        "packages/shell/src/modules/device/**"
+      ],
+      "tests": [
+        "apps/web/src/settings/hosted-*.test.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.test.tsx",
+        "packages/shell/src/modules/device/**/*.test.ts"
+      ],
+      "docs": [
+        "docs/MACHINES.md#a-hosted-servers-workspaces-in-the-sidebar",
+        "docs/design/personal-device.md",
+        "docs/design/hosted-orchestrators-in-sidebar.md"
+      ],
+      "ui": {
+        "where": "Settings → Machines → Hosted servers",
+        "route": "/settings/hosted-servers",
+        "landmark": {
+          "role": "region",
+          "name": "Hosted servers"
+        }
+      }
+    },
+    {
       "name": "Phones and remote access",
       "purpose": "Opening Gram from a phone or another browser, with sign-in and access a person manages.",
       "code": [

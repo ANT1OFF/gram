@@ -345,7 +345,6 @@ export const ALLOWLISTS = {
       "apps/web/src/settings/connectors-section.tsx": 2,
       "apps/web/src/settings/general-section.tsx": 2,
       "apps/web/src/settings/hosted-device-activity.tsx": 1,
-      "apps/web/src/settings/hosted-servers-page.tsx": 1,
       "apps/web/src/settings/key-capture-dialog.tsx": 1,
       "apps/web/src/settings/leave-settings.ts": 3,
       "apps/web/src/settings/machine-sign-in.tsx": 1,

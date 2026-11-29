@@ -35,6 +35,10 @@ export interface HostedServerState {
   /** It runs work sent from this machine, and lets it be followed, answered and stopped. */
   readonly runsWork: boolean;
   readonly workspaces: ReadonlyArray<HostedWorkspaceState>;
+  /** Whether its workspaces show in the sidebar: on unless the person turned it off. */
+  readonly sidebar: boolean;
+  /** Its workspaces' names as last listed, which the sidebar keeps while a listing fails. */
+  readonly listed: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** The last call that failed, in words. */
   readonly problem?: string;
 }

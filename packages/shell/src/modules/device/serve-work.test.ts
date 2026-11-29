@@ -11,6 +11,8 @@ const server = (over: Partial<HostedServerState>): HostedServerState => ({
   takesThreads: true,
   givesThreads: true,
   runsWork: true,
+  sidebar: true,
+  listed: [],
   workspaces: [
     {
       id: "w1",
