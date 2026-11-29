@@ -3,8 +3,8 @@
 [Up: other machines](../MACHINES.md#move-a-worker-to-another-machine) ·
 [Several workers on one machine](../EMBEDDING.md#several-workers-on-one-machine)
 
-Status: the first slice is built (a move between two other machines, for a worker that isn't in a
-turn). The rest is in [the order below](#build-order).
+Status: the first two slices are built (a move between any two machines, this computer
+included, for a worker that isn't in a turn). The rest is in [the order below](#build-order).
 
 A move takes one thread that runs on machine A and continues it on machine B: the same thread, the
 same conversation, the same branch and pull request, with what it hadn't committed. It is not
@@ -74,8 +74,7 @@ thread goes on in a new session given the recent turns, and its files stay where
 
 1. **Check.** Refused with the reason, nothing changed: a thread in a turn or with work in the
    background (a shell, a subagent), one whose last move's hand-over the provider hasn't
-   confirmed, on this computer, in a
-   folder Gram didn't make from a clone, working in another worktree than its own, or given
+   confirmed, in a folder Gram didn't make from a clone, working in another worktree than its own, or given
    folders that are only on its machine; a machine too old to take another's work.
 2. **Claim.** No send, turn or session of the thread starts until the move lets go. Its place on
    the new machine is taken, by the same decision as a spawn's.
@@ -154,7 +153,11 @@ turn on is the caller's own step.
 
 1. A move between two other machines for a worker that isn't in a turn, with its conversation,
    and from a machine that is gone. Built.
-2. This computer as the machine it leaves or moves to.
+2. This computer as the machine it leaves or moves to. Built: `host/move-end.ts` makes this
+   computer a move's end in the server, with the same keep, restore and conversation calls a
+   host serves, over its own git and CLI homes. A folder made here goes in the clone a project
+   here is of that repository (`Project.originIdentity`), never a clone made for the move; a
+   folder here records no repository, so its project's origin says which it is.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

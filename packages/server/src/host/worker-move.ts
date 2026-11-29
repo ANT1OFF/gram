@@ -23,10 +23,10 @@ import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import type { HostConnection } from "./protocol.ts";
+import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
-import { keepThreadWork } from "./stop-resume.ts";
+import { keepThreadWork, keptOf } from "./stop-resume.ts";
 import { FOLDER_THERE } from "./stop.ts";
 import { carriedRefOf, heldOf, makeMoveOwed } from "./worker-move-owed.ts";
 import { makeMoveSource } from "./worker-move-source.ts";
@@ -107,7 +107,9 @@ export interface WorkerMoved {
 
 export interface WorkerMoveDeps {
   readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list" | "states">;
-  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads" | "listProjects">;
+  /** This computer as a move's end (`localMoveEnd`); none on a Gram that runs no work here. */
+  readonly local?: MoveEnd | undefined;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
     "relocate" | "startSession" | "status" | "updateThread"
@@ -143,8 +145,6 @@ const foldersOf = (thread: Thread): ReadonlyArray<Checkout> => [
  */
 export const moveRefusal = (thread: Thread, to: HostId): string | undefined => {
   const from = hostOf(thread.checkout);
-  if (isLocalHost({ hostId: from }) || isLocalHost({ hostId: to }))
-    return "Moving a thread to or from this computer isn't built yet: it moves between other machines.";
   if (from === to) return "It runs on that machine already.";
   if (thread.profile !== undefined || thread.awaitingMachine !== undefined)
     return "A thread started from a profile is moved by whoever started it.";
@@ -172,7 +172,9 @@ export const moveRefusal = (thread: Thread, to: HostId): string | undefined => {
 };
 
 const nameOf = (deps: WorkerMoveDeps, id: HostId): string =>
-  deps.hosts.list().find((machine) => machine.id === id)?.name ?? id;
+  isLocalHost({ hostId: id })
+    ? "this computer"
+    : (deps.hosts.list().find((machine) => machine.id === id)?.name ?? id);
 
 interface KeptFolder {
   readonly folder: Checkout;
@@ -185,7 +187,7 @@ interface KeptFolder {
   readonly savedAt?: number;
 }
 
-const makeFolder = (connection: HostConnection, threadId: ThreadId, kept: KeptFolder) =>
+const makeFolder = (connection: MoveEnd, threadId: ThreadId, kept: KeptFolder) =>
   Effect.gen(function* () {
     const restore = connection.stop.restore!;
     const { path: repoPath } = yield* connection.repos.ensure(kept.url).pipe(
@@ -247,19 +249,19 @@ const makeFolder = (connection: HostConnection, threadId: ThreadId, kept: KeptFo
         "Its work at the remote changed while it moved, so the folder made there wasn't what was kept. Move it again.",
       );
     }
-    const { worktreeSetup: _setup, ...rest } = kept.folder;
+    const { worktreeSetup: _setup, hostId: _was, ...rest } = kept.folder;
     const checkout: Checkout = {
       ...rest,
       path: cwd,
-      hostId: connection.hello.hostId,
+      ...(isLocalHost(connection.hello) ? {} : { hostId: connection.hello.hostId }),
       repoRoot: repoPath,
     };
     return { checkout, commit: answer.commit, remove };
   });
 
 const copyFile = (
-  reader: NonNullable<HostConnection["sessionCarry"]>,
-  writer: NonNullable<HostConnection["sessionCarry"]>,
+  reader: NonNullable<MoveEnd["sessionCarry"]>,
+  writer: NonNullable<MoveEnd["sessionCarry"]>,
   threadId: ThreadId,
   from: CarriedSessionRef,
   to: CarriedSessionRef,
@@ -280,8 +282,8 @@ const copyFile = (
 type Carried = { readonly installed: ReadonlyArray<string> } | { readonly note: string };
 
 const carry = (
-  source: HostConnection,
-  target: HostConnection,
+  source: MoveEnd,
+  target: MoveEnd,
   threadId: ThreadId,
   from: CarriedSessionRef,
   to: CarriedSessionRef,
@@ -341,12 +343,21 @@ const owesHandOver = (thread: Thread) =>
  * record (`ThreadRelocated.earlierHeld`) where they can't yet.
  */
 export const makeWorkerMove = (deps: WorkerMoveDeps) => {
-  const owed = makeMoveOwed(deps);
+  const endOf = moveEndsOf(deps.hosts, deps.local);
+  const owed = makeMoveOwed({ ...deps, endOf });
   const { asleep, notGone, wake } = makeMoveSource(deps);
   const connectionTo = (id: HostId, what: string) =>
-    deps.hosts
-      .connection(id)
-      .pipe(Effect.mapError((error) => refuse(`${what}: ${cut(error.message)}`)));
+    endOf(id).pipe(Effect.mapError((error) => refuse(`${what}: ${cut(error.message)}`)));
+  const withOriginsNow = (thread: Thread) =>
+    deps.store.listProjects.pipe(
+      Effect.map((projects) => withOrigins(thread, projects)),
+      Effect.orElseSucceed(() => thread),
+    );
+  const keptWork = (source: MoveEnd, from: HostId, thread: Thread) => {
+    if (!isLocalHost({ hostId: from })) return keepThreadWork(deps, from, thread);
+    const asked = foldersOf(thread).map((folder) => ({ threadId: thread.id, cwd: folder.path }));
+    return source.stop.keep!({ checkouts: asked }).pipe(Effect.map((said) => keptOf(asked, said)));
+  };
 
   const settledBefore = (first: Thread, input: WorkerMoveInput) =>
     Effect.gen(function* () {
@@ -376,9 +387,9 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       return { thread, held };
     });
 
-  const keepNow = (thread: Thread, from: HostId) =>
+  const keepNow = (source: MoveEnd, thread: Thread, from: HostId) =>
     Effect.gen(function* () {
-      const kept = yield* keepThreadWork(deps, from, thread).pipe(
+      const kept = yield* keptWork(source, from, thread).pipe(
         Effect.timeoutOrElse({
           duration: KEEP_WITHIN,
           orElse: () =>
@@ -442,9 +453,10 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
     Effect.gen(function* () {
       const { threadId, to } = input;
       const gone = input.source === "gone";
-      const asked = yield* deps.store
-        .getThread(threadId)
-        .pipe(Effect.mapError(() => refuse("There is no such thread.", threadId)));
+      const asked = yield* deps.store.getThread(threadId).pipe(
+        Effect.mapError(() => refuse("There is no such thread.", threadId)),
+        Effect.flatMap(withOriginsNow),
+      );
       const toName = nameOf(deps, to);
       const before = asked.relocated;
       if (input.key !== undefined && before?.key === input.key && hostOf(asked.checkout) === to)
@@ -460,7 +472,9 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         };
       const first = moveRefusal(asked, to);
       if (first !== undefined) return yield* refuse(first, threadId);
-      const { thread, held: earlierHeld } = yield* settledBefore(asked, input);
+      const settled = yield* settledBefore(asked, input);
+      const thread = yield* withOriginsNow(settled.thread);
+      const earlierHeld = settled.held;
       let stillHeld = earlierHeld;
       const refusal = moveRefusal(thread, to);
       if (refusal !== undefined) return yield* refuse(refusal, threadId);
@@ -472,7 +486,12 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           `${toName} runs an older Gram that can't take a thread's work from another machine. Update it, then move it again.`,
           threadId,
         );
-      const there = yield* deps.hosts.connection(from).pipe(Effect.option);
+      const there = yield* endOf(from).pipe(Effect.option);
+      if (gone && isLocalHost({ hostId: from }))
+        return yield* refuse(
+          "It runs on this computer, the one Gram runs on, so it isn't lost: move it without lost.",
+          threadId,
+        );
       if (gone) {
         const refused = yield* notGone(from, fromName, there._tag === "Some");
         if (refused !== undefined) return yield* refuse(refused, threadId);
@@ -512,7 +531,8 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         const had = thread.spawnedBy?.placement;
         if (had?.packing === "exclusive" && place?.placement?.packing !== "exclusive")
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
-        const kept = source === undefined ? lastKept(thread, from) : yield* keepNow(thread, from);
+        const kept =
+          source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from);
         if (earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(
@@ -660,8 +680,12 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
               ? {}
               : {
                   ownedBranches: rest.ownedBranches.map((owned) =>
-                    owned.hostId === from && pathTo.has(owned.path)
-                      ? { ...owned, path: pathTo.get(owned.path)!, hostId: to }
+                    hostOf(owned) === from && pathTo.has(owned.path)
+                      ? (({ hostId: _was, ...was }) => ({
+                          ...was,
+                          path: pathTo.get(owned.path)!,
+                          ...(isLocalHost({ hostId: to }) ? {} : { hostId: to }),
+                        }))(owned)
                       : owned,
                   ),
                 }),

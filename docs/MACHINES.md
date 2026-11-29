@@ -591,13 +591,13 @@ whole sequence and what is built so far.
   machine's own.
 - **When it is refused.** In the middle of a turn (move it once the turn has ended), while its
   agent has a shell or a subagent running in the background (that work ends where it runs), while
-  its last move's hand-over to the machines' provider isn't confirmed, to or from this computer, for a thread in a folder Gram didn't make from a clone, for one given folders
+  its last move's hand-over to the machines' provider isn't confirmed, for a thread in a folder Gram didn't make from a clone, for one given folders
   that are only on its machine, and where a spawn there would be refused. A worker placed on an
   exclusive machine moves only to another exclusive machine of its own. A refused move changes
   nothing.
 - **When it asks.** A move between two machines a provider started that are kept apart the same
-  way needs no card. Any other shows a card first, naming both machines: to or from a machine you
-  joined, to a machine of another isolation, or to one that isn't there yet. The workers on a
+  way needs no card. Any other shows a card first, naming both machines: to or from this computer
+  or a machine you joined, to a machine of another isolation, or to one that isn't there yet. The workers on a
   machine can read each other's files.
 - **If it fails part way.** Until the thread is switched, the machine it runs on is as it was,
   and what was made on the other is removed again: the worker carries on where it was.
@@ -613,6 +613,11 @@ whole sequence and what is built so far.
 - **Its branches.** Where the machines' provider keeps the right to push a branch per machine, it
   is told of the move and hands the worker's branches to the new machine. When it isn't told of
   moves, or moved none of them, the result says a push from the new machine may be refused.
+- **This computer.** A worker moves to or from the computer Gram runs on as between two other
+  machines, with its conversation. Its folder here is made in the project's own clone of the
+  repository (a repository with no project here isn't moved to it), and its work is kept and
+  fetched with this computer's own git sign-in. Moved up, its folder here is removed once its
+  session is open on the other machine. This computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.
 - **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for

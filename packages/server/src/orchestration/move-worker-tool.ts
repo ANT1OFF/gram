@@ -4,17 +4,22 @@ import {
   type HostId,
   hostOf,
   InvalidState,
+  isLocalHost,
+  LOCAL_HOST_ID,
   type Thread,
   ThreadId,
   type WorkerPlacement,
 } from "@gram/contracts";
+import { Proc, Worktrees } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
+import { ServerConfig } from "../config.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
+import { localMoveEnd, type MoveEnd, withOrigins } from "../host/move-end.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import {
   EXCLUSIVE_STAYS,
@@ -94,7 +99,9 @@ type MovePrepare = Effect.Effect<
 
 export interface MoveWorkerDeps {
   readonly orchestration: Pick<OrchestrationShape, "authorityOf" | "isDelegated" | "checkSend">;
-  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads" | "listProjects">;
+  /** This computer as a move's end; left out, made from the server's own git and data folder. */
+  readonly local?: MoveEnd | undefined;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
     "relocate" | "startSession" | "status" | "updateThread"
@@ -135,6 +142,9 @@ export const movedResult = (moved: WorkerMoved) => ({
 
 const UNTOLD =
   "Its machines' provider isn't told of moves, so its branches stay with the machine it left: a push to them from the new machine may be refused. If it is, have it push a branch of its own and open a pull request from that.";
+
+const FROM_HERE =
+  "Its branch was pushed from this computer with the user's own git sign-in, so a hosted machine may be refused a push to it. If it is, have it push a branch of its own and open a pull request from that.";
 
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
@@ -273,11 +283,25 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       });
     }).pipe(Effect.catchCause(() => Effect.void));
 
+  const localEnd = Effect.gen(function* () {
+    if (deps.local !== undefined || deps.headless) return deps.local;
+    const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
+    const worktrees = Option.getOrUndefined(yield* Effect.serviceOption(Worktrees));
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+    return proc === undefined || worktrees === undefined || config === undefined
+      ? undefined
+      : localMoveEnd({
+          proc,
+          worktrees,
+          dataDir: config.dataDir,
+          projects: store.listProjects.pipe(Effect.orElseSucceed(() => [])),
+        });
+  });
   const moverOf = Effect.gen(function* () {
     const hosts = deps.hosts ?? Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     return hosts === undefined
       ? undefined
-      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes });
+      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes, local: yield* localEnd });
   });
 
   const owing = new Set<ThreadId>();
@@ -337,17 +361,19 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       )
         return yield* fail(EXCLUSIVE_STAYS);
       const mover = yield* moverOf;
-      if (mover === undefined || to === undefined)
-        return yield* fail(
-          "Moving a worker to this computer isn't built yet: name another machine, or give sandbox.",
-        );
-      const refused = moveRefusal(worker, to);
+      if (mover === undefined)
+        return yield* fail("This Gram has no other machines, so there is nowhere to move it.");
+      const there = to ?? LOCAL_HOST_ID;
+      const refused = moveRefusal(
+        withOrigins(worker, yield* store.listProjects.pipe(Effect.orElseSucceed(() => []))),
+        there,
+      );
       if (refused !== undefined) return yield* fail(refused);
       let untold = false;
       const moved = yield* mover
         .move({
           threadId: worker.id,
-          to,
+          to: there,
           key: target.key,
           ...(target.lost === true ? { source: "gone" as const } : {}),
           place: planner.admission.moving(caller.id, worker, to, target.placement).pipe(
@@ -360,10 +386,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);
       lookNow();
+      const fromHere = isLocalHost(worker.checkout) && hosted(there);
       const push =
-        moved.moved && untold
-          ? UNTOLD
-          : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
+        moved.moved && fromHere
+          ? FROM_HERE
+          : moved.moved && untold
+            ? UNTOLD
+            : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
       return { ...moved, ...(push === undefined ? {} : { push }) };
     });
 

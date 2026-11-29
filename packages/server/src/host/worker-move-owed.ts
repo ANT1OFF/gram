@@ -2,6 +2,8 @@ import {
   type CarriedSessionRef,
   type HostId,
   hostOf,
+  type HostUnavailable,
+  isLocalHost,
   type Thread,
   type ThreadId,
   type ThreadRelocated,
@@ -11,10 +13,13 @@ import * as Effect from "effect/Effect";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { usedCheckoutPaths } from "../runtime/create-in-checkout.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import type { MoveEnd } from "./move-end.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 
 export interface MoveOwedDeps {
-  readonly hosts: Pick<RemoteHostsShape, "connection" | "list">;
+  readonly hosts: Pick<RemoteHostsShape, "list">;
+  /** The end of a move on a machine (`moveEndsOf`): its host's connection, or this computer's. */
+  readonly endOf: (id: HostId) => Effect.Effect<MoveEnd, HostUnavailable>;
   readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
   readonly runtimes: Pick<ThreadRuntimesShape, "startSession" | "status" | "updateThread">;
 }
@@ -81,11 +86,14 @@ export const heldOf = (thread: Thread): ReadonlyArray<Held> => {
  * the conversation, which would make the machine refuse the newer one. The debt is on the thread's record, so it is paid by whoever looks next (`release`).
  */
 export const makeMoveOwed = (deps: MoveOwedDeps) => {
-  const nameOf = (id: HostId) => deps.hosts.list().find((each) => each.id === id)?.name ?? id;
+  const nameOf = (id: HostId) =>
+    isLocalHost({ hostId: id })
+      ? "this computer"
+      : (deps.hosts.list().find((each) => each.id === id)?.name ?? id);
 
   const pay = (thread: Thread, held: Held, threads: ReadonlyArray<Thread>) =>
     Effect.gen(function* () {
-      const source = yield* deps.hosts.connection(held.fromHost).pipe(Effect.option);
+      const source = yield* deps.endOf(held.fromHost).pipe(Effect.option);
       if (source._tag === "None") return { held, away: true };
       const used = usedCheckoutPaths(threads, held.fromHost);
       const left: Array<HeldFolder> = [];

@@ -310,6 +310,7 @@ describe("what moved workers still owe", () => {
         orchestration: {} as never,
         store: {
           listThreads: Effect.sync(() => threads),
+          listProjects: Effect.succeed([]),
           getThread: (id: ThreadId) =>
             Effect.sync(() => threads.find((each) => each.id === id) ?? (undefined as never)),
         },
