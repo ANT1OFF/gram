@@ -415,9 +415,11 @@ export const trustArrived = (
 
 /**
  * What a provider that takes a worker's move up from this computer is owed
- * (`ThreadRelocated.handOver` with `up`): the one branch Gram gave its main folder, by repository,
- * at the commit this computer last knew it at the remote. None for a branch never pushed: no
- * machine owns it, so the new machine makes it as its own.
+ * (`ThreadRelocated.handOver` with `up`): the one branch Gram made for its main folder, by
+ * repository, at the commit this computer last knew it at the remote. Only a worktree branch Gram
+ * created from a base (`Checkout.base`), never an untrusted folder's (a fork's pull request head),
+ * a main checkout's or a branch that was there before Gram made the folder, which may be anyone's.
+ * None for a branch never pushed: no machine owns it, so the new machine makes it as its own.
  */
 export const upHandOverOf = (
   source: MoveEnd,
@@ -427,7 +429,14 @@ export const upHandOverOf = (
   Effect.gen(function* () {
     const repository =
       folder.cloneIdentity === undefined ? undefined : repositoryOfIdentity(folder.cloneIdentity);
-    if (repository === undefined || folder.branch === undefined || source.remoteTip === undefined)
+    const made =
+      folder.kind === "worktree" && folder.untrusted !== true && folder.base !== undefined;
+    if (
+      !made ||
+      repository === undefined ||
+      folder.branch === undefined ||
+      source.remoteTip === undefined
+    )
       return undefined;
     const head = yield* source.remoteTip(folder.path, folder.branch);
     if (head === undefined) return undefined;
