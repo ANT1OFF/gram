@@ -9,33 +9,13 @@ import {
 import type { Api } from "@/api/types";
 import { accurateFits, combinedProgress, type ModelProgress } from "@/settings/voice-input-model";
 
+import type { SpeechFetch } from "./fetch-state";
 import { inOrder } from "./lifecycle";
 
 type FetchApi = Pick<
   Api,
   "speechStatus" | "installSpeechModel" | "watchSpeechInstall" | "cancelSpeechInstall"
 >;
-
-/**
- * Where a first use's fetch of the speech models stands, as the composer shows it: the streaming
- * model dictation needs (`model`), then the Accurate models, which only sharpen it (`accurate`).
- */
-export type SpeechFetch =
-  | {
-      readonly stage: "model" | "accurate";
-      readonly progress: Exclude<ModelProgress, { readonly kind: "ready" }>;
-      /** The models this stage fetches, for Stop. */
-      readonly models: readonly SpeechModelId[];
-    }
-  | { readonly stage: "ready" };
-
-/** Whether `fetch` is downloading or checking now, as opposed to stopped, failed or done. */
-export const fetchRunning = (fetch: SpeechFetch | undefined): boolean =>
-  fetch !== undefined &&
-  fetch.stage !== "ready" &&
-  (fetch.progress.kind === "downloading" ||
-    fetch.progress.kind === "verifying" ||
-    fetch.progress.kind === "absent");
 
 /**
  * What a first use fetches: the slider's model, then, where the mode is Accurate and this

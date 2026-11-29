@@ -39,7 +39,6 @@ import {
   keepMicrophoneReadyOf,
   speechModeOf,
   voiceInputOn,
-  embeddingOn,
   restartOnMcpChangeOn,
   reviewRequestHolds,
   reviewRequestsAwaitBot,
@@ -49,6 +48,7 @@ import {
   worktreeSweepOf,
   usageHistoryEnabled,
 } from "./settings.ts";
+import { embeddingOn, withHostingMirror } from "./hosting-settings.ts";
 import { docsArchiveOf } from "./docs-settings.ts";
 import { reviewRequestReady } from "./review-requests.ts";
 import { expectRoundTrip } from "./test-utils.ts";
@@ -382,10 +382,25 @@ describe("hosted features", () => {
     expect(embeddingOn(applySettingsPatch(on, { hosting: { enabled: false } }))).toBe(false);
   });
 
-  it("can't be turned on by the name it had while it was experimental", () => {
-    // Migration 0019 moved a stored choice to `hosting.enabled`; the old name now means nothing.
+  it("can't be turned on by a patch under the name it had while it was experimental", () => {
     const old = Schema.decodeUnknownSync(SettingsPatch)({ experimental: { embedding: true } });
     expect(embeddingOn(applySettingsPatch(DEFAULT_SETTINGS, old))).toBe(false);
+  });
+
+  it("are read from a server on either side of the rename, the new name first", () => {
+    // A server from before the rename answers only the old name; one after answers both.
+    const older = Schema.decodeUnknownSync(Settings)({
+      ...Schema.encodeSync(Settings)(DEFAULT_SETTINGS),
+      experimental: { embedding: true },
+    });
+    expect(embeddingOn(older)).toBe(true);
+    expect(embeddingOn({ hosting: { enabled: false }, experimental: { embedding: true } })).toBe(
+      false,
+    );
+    const on = applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } });
+    expect(withHostingMirror(on).experimental).toEqual({ embedding: true });
+    expect(withHostingMirror(DEFAULT_SETTINGS).experimental).toEqual({ embedding: false });
+    expectRoundTrip(Settings, withHostingMirror(on));
   });
 });
 

@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useApi } from "@/api/context";
+import { ChoiceCheck } from "@/components/choice-check";
 import { Switch } from "@/components/ui/switch";
-import { OptionGroup } from "@/settings/fields";
 import { useAvailableModels } from "@/settings/model-slots";
 import { recommendedSummary } from "@/settings/recommended-setup-model";
 import { useServerSettings } from "@/settings-sync/store";
@@ -59,6 +59,14 @@ export function KeepRunningWelcome({
   answer: Answer;
   onAnswer: (answer: Answer) => void;
 }) {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    const next = OPTIONS.find((option) => option.value !== answer)!;
+    onAnswer(next.value);
+    buttons.current[OPTIONS.indexOf(next)]?.focus();
+  };
   return (
     <div
       data-testid="welcome-keep-running"
@@ -71,12 +79,37 @@ export function KeepRunningWelcome({
           Change it any time in Settings.
         </span>
       </span>
-      <OptionGroup
-        label="When you quit Gram"
-        options={OPTIONS}
-        value={answer}
-        onChange={onAnswer}
-      />
+      <div
+        role="radiogroup"
+        aria-label="When you quit Gram"
+        className="flex flex-col gap-1 sm:flex-row"
+      >
+        {OPTIONS.map((option, index) => {
+          const checked = option.value === answer;
+          return (
+            <button
+              key={option.value}
+              ref={(button) => {
+                buttons.current[index] = button;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={checked}
+              aria-description={option.description}
+              tabIndex={checked ? 0 : -1}
+              onClick={() => onAnswer(option.value)}
+              onKeyDown={move}
+              className="flex flex-1 items-start gap-2 rounded-md px-3 py-2 text-left outline-none hover:row-cursor focus-visible:focus-ring-inset aria-checked:choice-selected"
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-body-strong">{option.label}</span>
+                <span className="text-meta text-muted-foreground">{option.description}</span>
+              </span>
+              <ChoiceCheck checked={checked} />
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

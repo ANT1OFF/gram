@@ -464,7 +464,7 @@ layer(TestServer, { excludeTestServices: true })("server over a real socket", (i
         const client = yield* makeClient(GramRpcs, port, cookie);
 
         // A fresh store reads as the defaults.
-        expect(yield* client["settings.get"]()).toEqual(DEFAULT_SETTINGS);
+        expect(yield* client["settings.get"]()).toMatchObject(DEFAULT_SETTINGS);
 
         const thread = yield* client["thread.create"]({
           // thread.create checks the folder exists; the temp web root is a real one.

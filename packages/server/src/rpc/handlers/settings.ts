@@ -6,6 +6,7 @@ import {
   splitSettingsPatch,
   type Palette,
   type SettingsPatch,
+  withHostingMirror,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -46,7 +47,7 @@ export const settingsHandlers = Effect.gen(function* () {
   return {
     "settings.get": () =>
       Effect.gen(function* () {
-        return yield* store.getSettingsFor(personKey(yield* ActingPerson));
+        return withHostingMirror(yield* store.getSettingsFor(personKey(yield* ActingPerson)));
       }),
     "settings.set": (
       { patch },
@@ -64,7 +65,7 @@ export const settingsHandlers = Effect.gen(function* () {
         const supplied = yield* suppliedPathChangedBy(store, patch);
         if (supplied !== undefined)
           return yield* new InvalidState({ message: suppliedRefusal(supplied) });
-        return yield* setFor(patch);
+        return withHostingMirror(yield* setFor(patch));
       }),
 
     "palettes.list": () => store.listPalettes,

@@ -1,4 +1,12 @@
-import { DEFAULT_SETTINGS, type HostId, Settings, Thread, type ThreadId } from "@gram/contracts";
+import {
+  applySettingsPatch,
+  DEFAULT_SETTINGS,
+  embeddingOn,
+  type HostId,
+  Settings,
+  Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { describe, expect, it } from "@effect/vitest";
@@ -787,6 +795,81 @@ describe("the baseline", () => {
           expect(settings).not.toHaveProperty("experimental");
         }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
       }),
+  );
+  it.effect(
+    "takes an older build's later choice over what this build stored, after a rollback and back",
+    () =>
+      Effect.gen(function* () {
+        const encoded = Schema.encodeSync(Settings)(DEFAULT_SETTINGS);
+        // An older build run on this data keeps `hosting` and `voice.enabled` as keys it doesn't
+        // know, and writes the old names when its switches change.
+        for (const [name, stale, later] of [
+          ["turned-off", true, false],
+          ["turned-on", false, true],
+        ] as const) {
+          const file = join(yield* tempDir, `rollback-${name}.db`);
+          const open = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
+            Layer.provideMerge(SqliteClient.layer({ filename: file })),
+          );
+          const written = JSON.stringify({
+            ...encoded,
+            hosting: { enabled: stale },
+            voice: { enabled: stale, mode: "live" },
+            experimental: { embedding: later, voiceInput: later },
+          });
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${written})`;
+          }).pipe(Effect.provide(open));
+          yield* Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const read = yield* store.getSettings;
+            expect(embeddingOn(read), name).toBe(later);
+            expect(read.voice).toEqual({ enabled: later, mode: "live" });
+            expect(read).not.toHaveProperty("experimental");
+            // This build's next write drops the old names, so they can't reassert themselves.
+            yield* store.updateSettings(
+              (settings) => applySettingsPatch(settings, { logLevel: "debug" }),
+              [["logLevel"]],
+            );
+          }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{
+              value: string;
+            }>`SELECT value FROM settings WHERE key = 'app'`;
+            const row = JSON.parse(rows[0]!.value) as Record<string, unknown>;
+            expect(row).not.toHaveProperty("experimental");
+            expect(row["hosting"]).toEqual({ enabled: later });
+          }).pipe(Effect.provide(open));
+        }
+      }),
+  );
+  it.effect("never takes the hosted features switch from what is supplied, by either name", () =>
+    Effect.gen(function* () {
+      const file = join(yield* tempDir, "supplied-hosting.db");
+      const open = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
+        Layer.provideMerge(SqliteClient.layer({ filename: file })),
+      );
+      const encoded = Schema.encodeSync(Settings)(DEFAULT_SETTINGS);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${JSON.stringify({ ...encoded, hosting: { enabled: true } })})`;
+        // Neither HTTP route lets one be supplied; a row holding one anyway is never applied.
+        yield* sql`INSERT INTO settings (key, value) VALUES ('supplied', ${JSON.stringify({
+          hosting: { enabled: false },
+          experimental: { embedding: false, voiceInput: false },
+          logLevel: "warn",
+        })})`;
+      }).pipe(Effect.provide(open));
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const read = yield* store.getSettings;
+        expect(embeddingOn(read)).toBe(true);
+        expect(read.logLevel).toBe("warn");
+        expect(read.voice?.enabled).toBe(false);
+      }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+    }),
   );
   it.effect("upgrades settings with nothing experimental, or a row it can't read, unchanged", () =>
     Effect.gen(function* () {

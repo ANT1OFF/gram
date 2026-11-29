@@ -1,6 +1,7 @@
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
+import { moveGraduatedSettings } from "./graduated-settings.ts";
 import { searchSchema } from "../search/schema.ts";
 import { usageSchema } from "../usage/schema.ts";
 
@@ -503,45 +504,12 @@ const dreamCursors = Effect.gen(function* () {
     ) FROM workspaces w`;
 });
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/**
- * A stored settings row (or supplied patch) with its graduated `experimental` switches moved to
- * their own names: `experimental.voiceInput` to `voice.enabled`, `experimental.embedding` to
- * `hosting.enabled`. Only a boolean moves, and a value already under the new name wins. Answers
- * `undefined` when there is nothing to move, including a row that isn't JSON: the read that
- * follows sets that aside as it would any unreadable row.
- */
-export const moveGraduatedSettings = (stored: string): string | undefined => {
-  let value: unknown;
-  try {
-    value = JSON.parse(stored);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(value) || !("experimental" in value)) return undefined;
-  const { experimental, ...rest } = value;
-  const next: Record<string, unknown> = { ...rest };
-  const moved = isRecord(experimental) ? experimental : {};
-  for (const [from, section] of [
-    ["voiceInput", "voice"],
-    ["embedding", "hosting"],
-  ] as const) {
-    const choice = moved[from];
-    if (typeof choice !== "boolean") continue;
-    const held = next[section];
-    next[section] = { enabled: choice, ...(isRecord(held) ? held : {}) };
-  }
-  return JSON.stringify(next);
-};
-
 const graduatedSettings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings
     WHERE key IN ('app', 'supplied')`;
   for (const row of rows) {
-    const moved = moveGraduatedSettings(row.value);
+    const moved = moveGraduatedSettings(row.value, row.key === "supplied" ? "supplied" : "app");
     if (moved !== undefined)
       yield* sql`UPDATE settings SET value = ${moved} WHERE key = ${row.key}`;
   }
