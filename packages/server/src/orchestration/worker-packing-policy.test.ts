@@ -3,9 +3,13 @@
 
 import { describe, expect, it } from "@effect/vitest";
 import type { Thread } from "@gram/contracts";
+import type { SandboxPrepared } from "./worker-sandbox.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { failure, prepare, setup, worker } from "./worker-packing-harness.ts";
+
+const instead = (ready: Exit.Exit<unknown, unknown>) =>
+  Exit.isSuccess(ready) ? (ready.value as SandboxPrepared).instead : undefined;
 
 describe("a dedicated machine", () => {
   it.effect("is started as dedicated, and takes no second worker while its first is on it", () =>
@@ -76,6 +80,39 @@ describe("a provider's packing policy", () => {
       expect(failure(yield* Effect.exit(alone.spawn({ shareWith: own!.name })))).toMatch(
         /is for 1 worker and has 1/,
       );
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a shared spawn whose machine has no room for it", () => {
+  const name = "worker-00000000c1";
+  const id = `m-${name}`;
+  const there = [worker("a", id, { machine: name, packing: "shared", seat: "sa" })];
+
+  it.effect("starts no second machine when the one it started itself refuses it", () =>
+    Effect.gen(function* () {
+      const { spawn, startsOf } = yield* setup({ noHeadroom: { reason: "headroom", first: true } });
+      const { ready } = yield* prepare((yield* spawn({ shared: true }))!);
+      expect(failure(ready)).toMatch(/No worker was placed on worker-/);
+      expect(startsOf()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refused again on the machine it joined, gets one of its own", () =>
+    Effect.gen(function* () {
+      const { spawn, online, seated, startsOf } = yield* setup({
+        threads: () => there,
+        noHeadroom: { reason: "unmeasured" },
+      });
+      online.set(name, { id, name });
+      seated.set(name, ["sa"]);
+      const planned = [yield* spawn({ shared: true }), yield* spawn({ shared: true })];
+      const first = yield* prepare(planned[0]!);
+      const second = yield* prepare(planned[1]!);
+      expect(instead(first.ready)?.name).toMatch(/^worker-/);
+      expect(instead(second.ready)?.name).toMatch(/^worker-/);
+      expect(instead(second.ready)?.name).not.toBe(instead(first.ready)?.name);
+      expect(startsOf()).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 });

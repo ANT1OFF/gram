@@ -571,7 +571,12 @@ export const makeWorkerSandbox = ({
                     const there = yield* next.prepare.pipe(Effect.mapError(moved));
                     return {
                       ...there,
-                      instead: { refused: name, name: next.name, placement: next.placement },
+                      instead: there.instead ?? {
+                        refused: name,
+                        name: next.name,
+                        placement: next.placement,
+                        ...(next.joined === true ? { joined: true } : {}),
+                      },
                     };
                   }
                 }

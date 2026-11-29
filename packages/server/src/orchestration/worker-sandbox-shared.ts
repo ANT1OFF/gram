@@ -29,8 +29,10 @@ export interface SharedPlacing<M extends { readonly name: string }> {
  * Where a `{shared: true}` spawn goes: the first machine of the orchestrator's shared `pool` with
  * room, else the one its burst is bringing up while that has room, else a new one. Where it
  * joins a machine it didn't start (one of the pool, or the burst's), a provider's refusal for
- * headroom puts it on a new shared machine instead, asked for once (`SandboxPrepared.instead`):
- * spawns refused together choose that machine one at a time, so they share it.
+ * headroom puts it on another shared machine instead (`SandboxPrepared.instead`): the one a spawn
+ * beside it is bringing up, where that has room, else a new one, which it asks for once. Spawns
+ * refused together choose one at a time, so they share it; one refused again on a machine it
+ * joined gets a new one, so no spawn starts more than one machine.
  */
 export const placeShared = <M extends { readonly name: string }>(
   at: SharedPlacing<M>,
@@ -38,24 +40,26 @@ export const placeShared = <M extends { readonly name: string }>(
 ): Effect.Effect<SeatedPlan, AppToolError> =>
   Effect.gen(function* () {
     const { coming, comingKey } = at;
-    const fallback: Fallback = (refused) =>
+    const replace = (refused: string, joining: boolean): Effect.Effect<SeatedPlan, AppToolError> =>
       Semaphore.withPermits(
         at.replacing,
         1,
       )(
         Effect.gen(function* () {
           const begun = coming.get(comingKey);
-          const name =
+          const joins =
+            joining &&
             begun !== undefined &&
             begun !== refused &&
             at.stillComing(begun) &&
-            (yield* at.roomOn(begun))
-              ? begun
-              : at.nameFor(refused);
+            (yield* at.roomOn(begun));
+          const name = joins ? begun : at.nameFor(refused);
           coming.set(comingKey, name);
-          return yield* at.onNew(name, undefined);
+          const plan = yield* at.onNew(name, joins ? (again) => replace(again, false) : undefined);
+          return joins ? { ...plan, joined: true } : plan;
         }),
       );
+    const fallback: Fallback = (refused) => replace(refused, true);
     for (const each of pool)
       if (yield* at.roomOn(each.name)) return yield* at.onPool(each, fallback);
     const begun = coming.get(comingKey);

@@ -282,7 +282,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             : {
                 ...spawned,
                 machine: instead.name,
-                moved: `${instead.refused} had no memory room for this worker, its provider said, so it runs on a new shared machine, ${instead.name}, started for it with the same picks.`,
+                moved: `${instead.refused} had no memory room for this worker, its provider said, so it runs on ${instead.joined === true ? `${instead.name}, a shared machine another spawn was bringing up with the same picks` : `a new shared machine, ${instead.name}, started for it with the same picks`}.`,
               };
         }).pipe(
           Effect.scoped,

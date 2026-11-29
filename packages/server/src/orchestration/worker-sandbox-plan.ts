@@ -38,6 +38,8 @@ export interface SeatedInstead {
   readonly refused: string;
   readonly name: string;
   readonly placement: WorkerPlacement;
+  /** Whether it joined a machine another spawn was bringing up, rather than starting one. */
+  readonly joined?: true;
 }
 
 export interface SandboxPrepared {
@@ -47,6 +49,8 @@ export interface SandboxPrepared {
 
 /** Where a spawn goes, as the planner decided it: the machine, and how to make it ready. */
 export interface SeatedPlan {
+  /** Whether it joins a machine another spawn is bringing up, in place of one with no room. */
+  readonly joined?: boolean;
   readonly name: string;
   readonly givesBack: boolean;
   readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;

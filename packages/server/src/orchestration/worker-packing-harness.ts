@@ -60,6 +60,8 @@ export const setup = (
     readonly rows?: Readonly<Record<string, object>>;
     /** What the provider's policy says of packing (`choices.sharing.packing`). */
     readonly packing?: object;
+    /** Each read of the threads lets other fibers run first, as a store's read would. */
+    readonly slowReads?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
