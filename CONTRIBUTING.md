@@ -93,6 +93,19 @@ called from `useEffect`. Files that still have raw effects are listed with their
   corrections, `perf:` for performance. These drive [release-please](docs/RELEASING.md#versions).
   Documentation and maintenance use `docs:`, `refactor:` or `chore:`.
   [pr-title.yml](.github/workflows/pr-title.yml) checks the title.
+- The title, the description and the commit messages become public history when the PR merges,
+  so they name no private repository, product, host or organization.
+  [pr-text.yml](.github/workflows/pr-text.yml) holds them to the scaffold's rules, plus any
+  reference to another of the owner's repositories, and reruns when the PR is edited. Fix the
+  description by editing it, a commit by rewording it, and link one way: the private side may
+  name this PR, this side names nothing private. Check before you open one with
+  `bun run check:pr-text --title "<title>" --body-file <file>`, which also reads the branch's
+  commits since `origin/main` (`--commits <range>` for others).
+- The private product and host names are kept in
+  [scaffold-boundaries.mjs](tools/scaffold-boundaries.mjs) as SHA-256 hashes of the lowercased
+  word, so the public list doesn't spell them. To add one, add the output of
+  `printf %s <word> | shasum -a 256` there, never the word itself; `bun run check:scaffold` then
+  applies it to every tracked text file, and the docs check and `pr-text.yml` to theirs.
 - Say in the description what changed and why, the commands you ran with their results, and
   what remains untested.
 - UI changes include before and after screenshots, inspected, not just generated.
