@@ -183,6 +183,10 @@ export interface World {
       readonly name: string;
       status: string;
       conclusion: string | null;
+      readonly head_sha?: string;
+      readonly head_branch?: string | null;
+      readonly event?: string;
+      readonly head_repository?: { readonly full_name: string } | null;
     }>
   >;
   /**

@@ -149,10 +149,12 @@ changes into events that wake the thread that cares:
   `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
   Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as
   for a merge, reads the head from GitHub and the Actions runs on that head itself, and reruns the
-  failed jobs of each workflow's latest run with the user's own `gh` login. Nothing the caller sends
-  reaches `gh` but that thread and repo. Each head gets one rerun, recorded as a `ciRerun` event
-  with the worker, who asked, the head and the runs, so a real failure can't be retried away; a new
-  push gets one of its own. A run still in progress is refused, so the orchestrator sets a wake on
+  failed jobs of each workflow's latest run with the user's own `gh` login. Only runs whose head
+  sha, branch and repository are the pull request's own count. Nothing the caller sends reaches `gh`
+  but that thread and repo. Each head gets one rerun: a `ciRerun` event with the worker, who asked,
+  the head and the runs is written before the first request to GitHub, so a call cut off, timed out
+  or refused still spends the head and a real failure can't be retried away. A new push gets one of
+  its own. A run still in progress is refused, so the orchestrator sets a wake on
   the PR's `checksSettled` and calls again. It is an outward action: at `full` autonomy on its own
   worker it needs no card, below `full` or in a paused workspace the user approves it.
 - **Digests.** Worker reports, finished turns, errors, long-open requests and pull request changes

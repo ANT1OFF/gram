@@ -28,6 +28,10 @@ const Runs = Schema.Struct({
     Schema.Struct({
       id: Schema.Int,
       workflow_id: Schema.Int,
+      head_sha: Schema.String,
+      head_branch: Schema.NullOr(Schema.String),
+      event: Schema.String,
+      head_repository: Schema.NullOr(Schema.Struct({ full_name: Schema.String })),
       name: Schema.optionalKey(Schema.NullOr(Schema.String)),
       status: Schema.NullOr(Schema.String),
       conclusion: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -54,6 +58,7 @@ interface RerunTarget {
   readonly worker: Thread;
   readonly pr: PrRef;
   readonly head: string;
+  readonly branch: string;
   readonly cwd: string;
   readonly runs: ReadonlyArray<FailedRun>;
 }
@@ -62,6 +67,8 @@ const refuse = (message: string) => new AppToolError({ tool: TOOL, message });
 
 const prText = (pr: PrRef) => `${pr.repo}#${pr.number}`;
 
+const NAME_MAX = 100;
+
 const onceText = (pr: PrRef, head: string) =>
   `Failed jobs on ${prText(pr)} were already rerun at head ${head.slice(0, 7)}; a head gets one rerun, so treat what fails now as real. A new push gets one of its own.`;
 
@@ -69,7 +76,8 @@ const onceText = (pr: PrRef, head: string) =>
  * `rerun_failed_jobs`: an orchestrator reruns the failed jobs of the CI on its own worker's PR,
  * with the user's own `gh`, for a worker whose machine may not. Gram finds the PR from the worker's
  * bindings and the runs from the PR's head itself, so nothing the caller sends reaches `gh` but a
- * thread id and a repo it must match; each head gets one rerun, recorded as a `ciRerun` event.
+ * thread id and a repo it must match. Each head gets one rerun: its `ciRerun` event is written
+ * before the first POST, so a call cut off after GitHub took it still spends the head.
  */
 export const makeCiRerunTool = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -155,7 +163,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
       ),
     );
 
-  const failedRuns = (worker: Thread, cwd: string, pr: PrRef, head: string) =>
+  const failedRuns = (worker: Thread, cwd: string, pr: PrRef, head: string, branch: string) =>
     Effect.gen(function* () {
       const out = yield* ghApi(
         cwd,
@@ -176,10 +184,17 @@ export const makeCiRerunTool = Effect.gen(function* () {
       const decoded = out.status === 0 ? decodeRuns(out.stdout) : Option.none();
       if (Option.isNone(decoded))
         return yield* refuse(gitFailMsg(out, `Couldn't read the runs on ${prText(pr)}.`));
-      const latest = new Map<number, (typeof decoded.value.workflow_runs)[number]>();
+      const latest = new Map<string, (typeof decoded.value.workflow_runs)[number]>();
       for (const run of decoded.value.workflow_runs) {
-        const seen = latest.get(run.workflow_id);
-        if (seen === undefined || run.id > seen.id) latest.set(run.workflow_id, run);
+        if (
+          run.head_sha !== head ||
+          run.head_branch !== branch ||
+          run.head_repository?.full_name.toLowerCase() !== pr.repo.toLowerCase()
+        )
+          continue;
+        const key = `${run.workflow_id} ${run.event}`;
+        const seen = latest.get(key);
+        if (seen === undefined || run.id > seen.id) latest.set(key, run);
       }
       const runs = [...latest.values()];
       const running = runs.find((run) => run.status !== "completed");
@@ -191,7 +206,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
         .filter((run) => FAILED.has(run.conclusion ?? ""))
         .map((run) => ({
           id: run.id,
-          name: run.name ?? `run ${run.id}`,
+          name: (run.name ?? `run ${run.id}`).slice(0, NAME_MAX),
           ...(run.html_url == null ? {} : { url: run.html_url }),
         }));
       if (failed.length === 0)
@@ -217,16 +232,46 @@ export const makeCiRerunTool = Effect.gen(function* () {
         );
       const head = yield* headOf(owned.path, pr);
       if (yield* alreadyRerun(worker, pr, head)) return yield* refuse(onceText(pr, head));
-      const runs = yield* failedRuns(worker, owned.path, pr, head);
-      return { worker, pr, head, cwd: owned.path, runs } satisfies RerunTarget;
+      const runs = yield* failedRuns(worker, owned.path, pr, head, owned.branch);
+      return {
+        worker,
+        pr,
+        head,
+        branch: owned.branch,
+        cwd: owned.path,
+        runs,
+      } satisfies RerunTarget;
     });
 
-  const rerunFailed = (caller: ThreadId, target: RerunTarget) =>
+  const delegated = (caller: ThreadId, worker: Thread) =>
+    orchestration === undefined
+      ? Effect.succeed(false)
+      : orchestration.fullAutonomyAllows(caller, worker.id);
+
+  const rerunFailed = (caller: ThreadId, target: RerunTarget, carded: boolean | undefined) =>
     Effect.gen(function* () {
       const { worker, pr, head, cwd } = target;
+      if (carded === false && !(yield* delegated(caller, worker)))
+        return yield* refuse(
+          "Full autonomy no longer covers this rerun (the workspace was paused or its level changed); call again.",
+        );
       if ((yield* headOf(cwd, pr)) !== head)
         return yield* refuse(`${prText(pr)} has a new head since; call again for it.`);
       if (yield* alreadyRerun(worker, pr, head)) return yield* refuse(onceText(pr, head));
+      if (worker.workspaceId === undefined)
+        return yield* refuse(`“${worker.title}” is no longer in a workspace.`);
+      yield* store.appendOrchestrationEvent(worker.workspaceId, {
+        at: yield* Clock.currentTimeMillis,
+        kind: CI_RERUN_EVENT,
+        data: {
+          threadId: worker.id,
+          by: caller,
+          repo: pr.repo,
+          number: pr.number,
+          head,
+          runs: target.runs,
+        },
+      });
       const rerun: Array<FailedRun> = [];
       const refused: Array<string> = [];
       for (const run of target.runs) {
@@ -243,20 +288,10 @@ export const makeCiRerunTool = Effect.gen(function* () {
         if (out.status === 0) rerun.push(run);
         else refused.push(`${run.name}: ${gitFailMsg(out, "GitHub refused the rerun")}`);
       }
-      if (rerun.length > 0 && worker.workspaceId !== undefined)
-        yield* store.appendOrchestrationEvent(worker.workspaceId, {
-          at: yield* Clock.currentTimeMillis,
-          kind: CI_RERUN_EVENT,
-          data: {
-            threadId: worker.id,
-            by: caller,
-            repo: pr.repo,
-            number: pr.number,
-            head,
-            runs: rerun,
-          },
-        });
-      if (rerun.length === 0) return yield* refuse(refused.join("; "));
+      if (rerun.length === 0)
+        return yield* refuse(
+          `${refused.join("; ")}. This head's one rerun is spent all the same, since a rerun may have started.`,
+        );
       return {
         rerun: rerun.map(({ id, name, url }) => ({
           id,
@@ -285,9 +320,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
     resolve: (caller, { threadId, repo }) => targetOf(caller, threadId, repo),
     approvalRequiresResolvedTarget: true,
     delegatedAtFullAutonomy: (caller, _input, target: RerunTarget) =>
-      orchestration === undefined
-        ? Effect.succeed(false)
-        : orchestration.fullAutonomyAllows(caller, target.worker.id),
+      delegated(caller, target.worker),
     title: () => Effect.succeed("Rerun failed CI jobs?"),
     describe: (_caller, target: RerunTarget) =>
       Effect.succeed(
@@ -304,7 +337,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
         threadId: target.worker.id,
       },
     }),
-    handle: (caller, target: RerunTarget) => {
+    handle: (caller, target: RerunTarget, { carded }) => {
       const key = `${prText(target.pr).toLowerCase()}@${target.head}`;
       return Effect.acquireUseRelease(
         Effect.suspend(() => {
@@ -312,7 +345,7 @@ export const makeCiRerunTool = Effect.gen(function* () {
           inFlight.add(key);
           return Effect.void;
         }),
-        () => rerunFailed(caller, target),
+        () => rerunFailed(caller, target, carded),
         () => Effect.sync(() => void inFlight.delete(key)),
       );
     },

@@ -71,7 +71,15 @@ export const fakeGh = (world: World) => {
     const runsOn = /^repos\/[\w.-]+\/[\w.-]+\/actions\/runs$/;
     if (args[0] === "api" && args[1] === "-X" && args[2] === "GET" && runsOn.test(args[3] ?? "")) {
       const sha = args.find((arg) => arg.startsWith("head_sha="))?.slice("head_sha=".length);
-      const runs = world.headRuns.get(sha ?? "") ?? [];
+      const repo = /^repos\/([\w.-]+\/[\w.-]+)\//.exec(args[3] ?? "")?.[1];
+      const branch = [...world.prHeads.values()].find((h) => h.headRefOid === sha)?.headRefName;
+      const runs = (world.headRuns.get(sha ?? "") ?? []).map((run) => ({
+        head_sha: sha,
+        head_branch: branch ?? null,
+        event: "pull_request",
+        head_repository: repo === undefined ? null : { full_name: repo },
+        ...run,
+      }));
       return {
         status: 0,
         stdout: JSON.stringify({ workflow_runs: runs }),

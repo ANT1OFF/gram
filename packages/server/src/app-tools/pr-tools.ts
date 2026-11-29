@@ -296,7 +296,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_bind",
         class: "self",
         description:
-          "Follow a pull request from this thread (by default this branch's), so its badge and CI state track it. A thread has one main PR, which a second pr_bind replaces unless merge_when_ready is armed on it: wait for that merge or disable the intent first. add: true follows another PR beside it instead (up to 8; the PR tools' `pr`).",
+          "Follow a pull request (default: this branch's) so this thread's badge and CI track it. A thread has one main PR; a second pr_bind replaces it unless merge_when_ready is armed on it (wait for that merge or drop the intent). add: true follows another beside it (up to 8; the PR tools' `pr`). First: read_playbook deliver-a-pull-request.",
       },
       input: Schema.Struct({
         repo: Schema.optionalKey(Schema.String),

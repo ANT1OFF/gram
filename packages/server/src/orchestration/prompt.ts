@@ -337,7 +337,7 @@ const CODEX_PLAIN_LINE =
  * nothing. Off this computer, where it runs. Claude loads `wrap_up` up front (`CORE_APP_TOOLS`),
  * so its description is enough. Codex keeps it behind `tool_search` and no role prompt names it,
  * so without this line a plain Codex thread never finds it, nor `read_playbook`, which Claude
- * finds by the pointers in the PR tools' descriptions.
+ * finds by the pointer in `pr_bind`'s description.
  */
 export const plainPrompt = (input: {
   readonly agent?: AgentKind | undefined;
