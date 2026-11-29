@@ -611,7 +611,18 @@ follows, and this Gram's own cap is all that bounds a machine.
   Gram's own record, never what a folder has checked out. It is asked again, every two minutes,
   until the provider answers, so a provider must take the same call twice as once. A refusal is
   final: the worker stays on the new machine, and its orchestrator is told that a push from
-  there may be refused. A provider that doesn't say `moves` is told nothing of a move.
+  there may be refused. A provider that doesn't say `moves` is told nothing of a move. The
+  answer's `moved: { branches }` is how many changed hands; `0` with branches named is said to
+  the orchestrator as a push that may be refused.
+- A provider that also adds `"movesUp": true` is told of a worker moved up from this computer to
+  one of its workers' machines, which keeps its one branch (the computer pushed it with the
+  person's own git sign-in, so no machine of the provider's made it): once the thread is
+  switched, `attach: { worker, environment?, movedUp: { branches: [{ repository, branch, head
+  }] } }`, with the one branch this Gram gave the worker's main folder and `head`, the commit its
+  remote-tracking branch on this computer was at. None is sent for a branch that was never
+  pushed. It is asked again until answered, as `movedFrom` is. Only this computer's Gram says it,
+  on the signed-in person's word; a provider that doesn't say `movesUp` is told nothing, and the
+  orchestrator is told a push from the new machine may be refused.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it

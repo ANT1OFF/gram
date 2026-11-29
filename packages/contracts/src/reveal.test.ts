@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { approvalHidesText, approvalSubject } from "./domain.ts";
+import { approvalHidesText, approvalSubject } from "./approval-words.ts";
 import { hidesText, revealHidden, valueHidesText } from "./reveal.ts";
 
 describe("revealHidden", () => {

@@ -419,7 +419,8 @@ export interface OrchestrationShape {
    * A changed `autonomy` reloads the orchestrator's session and its live workers' once each is
    * idle: a session's outward gate and what its prompt says about asking are fixed when it opens.
    * Lowering it from `full` is refused, with the threads in the way named, while the orchestrator
-   * or a live worker couldn't open under a gate (`gateNeeds`).
+   * or a live worker couldn't open under a gate (`gateNeeds`). Once asked it finishes, as do
+   * `editCharter` and `changeCharter`: a window closed while it waits interrupts it to no effect.
    */
   setCharter(
     workspaceId: WorkspaceId,

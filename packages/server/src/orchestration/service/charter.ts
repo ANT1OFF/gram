@@ -409,7 +409,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       yield* orchestrationChanged(workspaceId);
       yield* afterCharter(workspaceId, state, prior);
       return { state, auditSeq };
-    });
+    }).pipe(Effect.uninterruptible);
 
   const setCharter: OrchestrationShape["setCharter"] = (workspaceId, charter) =>
     writeCharter(workspaceId, () => charter).pipe(Effect.map(({ state }) => state));
@@ -420,13 +420,11 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
     audit,
     requires = [],
   ) =>
-    Effect.uninterruptible(
-      writeCharter(
-        workspaceId,
-        (standing) => withoutStaleHeavyStepsSet(applyCharterWrites(standing, writes), writes),
-        audit,
-        requires,
-      ),
+    writeCharter(
+      workspaceId,
+      (standing) => withoutStaleHeavyStepsSet(applyCharterWrites(standing, writes), writes),
+      audit,
+      requires,
     ).pipe(Effect.map(({ state, auditSeq }) => ({ state, auditSeq: auditSeq! })));
 
   const editCharter = (

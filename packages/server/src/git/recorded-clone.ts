@@ -7,7 +7,8 @@ import { effectiveOriginsReach, sameRepo } from "../host/origin-reach.ts";
 const refused = (message: string): Effect.Effect<void, InvalidState> =>
   githubRelayed() ? Effect.fail(new InvalidState({ message })) : Effect.logWarning(message);
 
-const projectAt = (projects: ReadonlyArray<Project>, repoRoot: string) =>
+/** The project whose folder or repository is `repoRoot`, if any. */
+export const projectAt = (projects: ReadonlyArray<Project>, repoRoot: string) =>
   projects.find(
     (each) =>
       samePath(each.root, repoRoot) ||

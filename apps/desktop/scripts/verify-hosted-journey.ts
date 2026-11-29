@@ -258,6 +258,11 @@ try {
         .click();
       await page!.locator('[data-testid="send-work"][data-value="on"]').waitFor();
     });
+  // The switch shows on while it saves; its Undo says the server has it.
+  await page
+    .getByTestId("undo-toast")
+    .filter({ hasText: "Workers may be sent to a server" })
+    .waitFor();
 
   at("the orchestrator sends a worker, and its card names where and on what");
   await page.goto(thread);

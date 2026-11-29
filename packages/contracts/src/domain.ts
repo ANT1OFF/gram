@@ -19,7 +19,6 @@ import { ThreadRelocated } from "./session-carry.ts";
 import { DocId } from "./docs.ts";
 import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { SavedWork } from "./saved-work.ts";
-import { hidesText, revealHidden, valueHidesText } from "./reveal.ts";
 import { ChecksRollup, PrState } from "./git.ts";
 import {
   HostId,
@@ -341,6 +340,14 @@ export const Checkout = Schema.Struct({
    * aren't loaded, and its tracked rules are never offered back to the main checkout.
    */
   untrusted: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Gram created this branch when it made the worktree (`git worktree add -b`), and no branch of
+   * that name was here, in this clone's copy of `origin`, or at `origin` itself when asked then
+   * (an answer that didn't come counts as there), so it is the thread's own, not a
+   * colleague's or a pull request's. Absent for a branch checked out as it was, or one made after
+   * a branch of that name the remote already had.
+   */
+  branchMade: Schema.optionalKey(Schema.Literal(true)),
   /** A checkout physically created by Gram, with the revision as it was created. */
   worktreeSetup: Schema.optionalKey(
     Schema.Struct({
@@ -1399,28 +1406,6 @@ export const ApprovalRequest = Schema.Struct({
   allowWithheld: Schema.optionalKey(Schema.String),
 });
 export type ApprovalRequest = typeof ApprovalRequest.Type;
-
-/**
- * What an approval is about, as shown: the command for shells, the path for file tools, else the
- * input. A character that hides or reorders text shows as its marker (`revealHidden`), so what
- * reads here is what runs.
- */
-export const approvalSubject = (request: Pick<ApprovalRequest, "input">): string => {
-  const { input } = request;
-  if (typeof input["command"] === "string") return revealHidden(input["command"]);
-  if (typeof input["file_path"] === "string") return revealHidden(input["file_path"]);
-  if (typeof input["url"] === "string") return revealHidden(input["url"]);
-  return revealHidden(JSON.stringify(input));
-};
-
-/** Whether any of an approval's words (its input, description, title or tool) hide or reorder text. */
-export const approvalHidesText = (
-  request: Pick<ApprovalRequest, "input" | "description" | "title" | "displayName">,
-): boolean =>
-  valueHidesText(request.input) ||
-  [request.description, request.title, request.displayName].some(
-    (words) => words !== undefined && hidesText(words),
-  );
 
 export const QuestionOption = Schema.Struct({
   label: Schema.String,

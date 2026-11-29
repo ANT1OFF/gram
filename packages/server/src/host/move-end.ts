@@ -17,6 +17,7 @@ import {
   type Thread,
   type ThreadNotFound,
   withArrivedTrusted,
+  type ThreadRelocated,
 } from "@gram/contracts";
 import { HostFailed, type HostHello } from "@gram/contracts/host";
 import {
@@ -39,7 +40,8 @@ import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
-import { cloneIdentityOf } from "./repos.ts";
+import { originOnlyIs } from "./origin-reach.ts";
+import { cloneIdentityOf, repositoryOfIdentity } from "./repos.ts";
 import { sessionCarryOn, sessionCarryRootsFrom, type SessionCarryRoots } from "./session-carry.ts";
 import { stopOn } from "./stop.ts";
 import { carriedRefOf, heldOf, inWorktreesOf } from "./moved-folders.ts";
@@ -70,6 +72,18 @@ export interface MoveEnd {
    * a thread opened in it later is too. This computer's alone; fails when it can't be written.
    */
   readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
+  /**
+   * The commit `branch` was at the remote as the folder `cwd` last knew it (its remote-tracking
+   * branch), or undefined when `origin` is no longer `identity` (the repository named), when that
+   * ref was ever moved by anything but this computer's own pushes there (a fetch brings someone
+   * else's commits) or its reflog doesn't reach back to its creation, or when that commit isn't
+   * in this computer's own branch of that name. This computer's alone.
+   */
+  readonly remoteTip?: (
+    cwd: string,
+    branch: string,
+    identity: string,
+  ) => Effect.Effect<string | undefined>;
 }
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
@@ -113,6 +127,14 @@ const notCloned = () =>
       "This computer has no project that is a clone of that repository. Add the repository as a project here first.",
     dirty: false,
   });
+
+const readFirstLine = (file: string): string | undefined => {
+  try {
+    return fs.readFileSync(file, "utf8").split("\n")[0];
+  } catch {
+    return undefined;
+  }
+};
 
 const refused = (message: string) => new HostFailed({ message });
 const rootOf = (project: Project) => project.repoRoot ?? project.root;
@@ -318,6 +340,48 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     repos: { ensure },
     worktrees: { remove: deps.worktrees.remove },
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
+    remoteTip: (cwd, branch, identity) =>
+      Effect.gen(function* () {
+        if (!(yield* originOnlyIs(cwd, identity))) return undefined;
+        const tip = yield* git(
+          cwd,
+          ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`],
+          { timeoutMs: 10_000 },
+        );
+        const head = tip.stdout.trim();
+        if (tip.status !== 0 || !/^[0-9a-f]{40}$/.test(head)) return undefined;
+        const log = yield* git(
+          cwd,
+          ["reflog", "--format=%gs%x00%H", `refs/remotes/origin/${branch}`],
+          { timeoutMs: 10_000 },
+        );
+        const entries = log.stdout
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => line.split("\0"));
+        const pushedOnly =
+          log.status === 0 &&
+          entries[0]?.[1] === head &&
+          entries.every(([said]) => said?.startsWith("update by push") === true);
+        if (!pushedOnly) return undefined;
+        const logFile = yield* git(cwd, [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-path",
+          `logs/refs/remotes/origin/${branch}`,
+        ]);
+        const first = readFirstLine(logFile.stdout.trim());
+        if (first === undefined || !/^0{40}\s/.test(first)) return undefined;
+        const ours = yield* git(
+          cwd,
+          ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`],
+          { timeoutMs: 10_000 },
+        );
+        return ours.status === 0 ? head : undefined;
+      }).pipe(
+        Effect.provideService(Proc, deps.proc),
+        Effect.orElseSucceed(() => undefined),
+      ),
     sessionCarry: carry,
     keptAsIs,
     markUntrusted: (cwd) =>
@@ -396,4 +460,38 @@ export const trustArrived = (
         trustWorktree(folder.path);
     yield* runtimes.updateThread(thread.id, withArrivedTrusted);
     yield* runtimes.restSession(thread.id);
+  });
+
+/**
+ * What a provider that takes a worker's move up from this computer is owed
+ * (`ThreadRelocated.handOver` with `up`): the one branch Gram made for its main folder, by
+ * repository, at the commit this computer last knew it at the remote. Only a worktree branch Gram
+ * itself created (`Checkout.branchMade`), never an untrusted folder's (a fork's pull request
+ * head), a main checkout's or a branch that was there before Gram made the folder, which may be
+ * anyone's; and only while every move of its remote-tracking ref was this computer's own push,
+ * the newest to that commit, and the commit is in this computer's branch (`remoteTip`). A branch
+ * a fetch ever touched is never named, so someone else's commits can't reach it by that way.
+ * None for a branch never pushed: no machine owns it, so the new machine makes it as its own.
+ */
+export const upHandOverOf = (
+  source: MoveEnd,
+  folder: Checkout,
+  from: string,
+): Effect.Effect<NonNullable<ThreadRelocated["handOver"]> | undefined> =>
+  Effect.gen(function* () {
+    const repository =
+      folder.cloneIdentity === undefined ? undefined : repositoryOfIdentity(folder.cloneIdentity);
+    const made =
+      folder.kind === "worktree" && folder.untrusted !== true && folder.branchMade === true;
+    if (
+      !made ||
+      folder.cloneIdentity === undefined ||
+      repository === undefined ||
+      folder.branch === undefined ||
+      source.remoteTip === undefined
+    )
+      return undefined;
+    const head = yield* source.remoteTip(folder.path, folder.branch, folder.cloneIdentity);
+    if (head === undefined) return undefined;
+    return { machine: from, up: true, branches: [{ repository, branch: folder.branch, head }] };
   });

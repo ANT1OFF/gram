@@ -38,7 +38,7 @@ import {
   MachineReattachMs,
 } from "./local-checks.ts";
 import { MergeFreezesNone } from "./merge-freezes.ts";
-import { MergeWhenReady, MergeWhenReadyLive } from "./merge-when-ready.ts";
+import { MergeRecheckMs, MergeWhenReady, MergeWhenReadyLive } from "./merge-when-ready.ts";
 import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
 
@@ -147,6 +147,7 @@ const machine = (
 interface LaunchRead {
   readonly forMerge?: boolean | undefined;
   readonly declaredCi?: boolean | undefined;
+  readonly laneDir?: string | undefined;
 }
 
 /**
@@ -631,6 +632,43 @@ describe("a thread on a provisioned machine", () => {
         expect(yield* checks.lookup(site, HEAD, BASE, thread.projectId)).toBeUndefined();
       }).pipe(Effect.scoped, Effect.provide(layer));
     }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "says why its launch held it, and asks again by itself, diffing in this machine's clone",
+    () =>
+      Effect.gen(function* () {
+        const host = provisioned();
+        let declared: NonNullable<PrStatus["mergeChecks"]> = "failing";
+        const { dir, merged, launches, layer } = yield* armed(
+          host.layer,
+          () => green,
+          () => ({ ...green, mergeChecks: declared, mergeCiDeclared: true }),
+        );
+        yield* Effect.gen(function* () {
+          const { thread } = yield* placed(dir);
+          const store = yield* ThreadStore;
+          yield* (yield* MergeWhenReady).check(thread.id);
+          // GitHub's checks are green, the declared CI isn't: the wait is on the binding pr_status
+          // shows, not dropped.
+          const why = yield* waitReal(
+            "the launch's wait",
+            store.getThread(thread.id).pipe(Effect.map((t) => t.boundPr?.mergeWaiting?.why)),
+          );
+          expect(why).toContain("the CI its base declares (.gram/merge-ci.json) reads failing");
+          expect(merged).toEqual([]);
+          // The lane diff ran in this machine's clone of the project, never the other machine's
+          // folder nor a folder outside any repository.
+          expect(launches.every((read) => read.laneDir === dir)).toBe(true);
+          // Nothing new is published, yet once the declared CI reads passing it merges.
+          declared = "passing";
+          yield* waitReal(
+            "the merge",
+            Effect.sync(() => merged.length > 0),
+          );
+          expect(merged).toEqual([MERGE_ARGS]);
+        }).pipe(Effect.scoped, Effect.provide(layer), Effect.provideService(MergeRecheckMs, 100));
+      }).pipe(Effect.scoped),
   );
 
   for (const [shown, label] of [

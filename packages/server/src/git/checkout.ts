@@ -21,9 +21,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { folderExists, resolveFolder } from "../fs/folders.ts";
+import { originOnlyIs } from "../host/origin-reach.ts";
 import { originIdentityAt } from "../host/repos.ts";
 import { markNewWorktree } from "../host/worktree-hook-source.ts";
-import { effectiveOriginsAt, recordedCloneIdentity } from "./recorded-clone.ts";
+import { effectiveOriginsAt, projectAt, recordedCloneIdentity } from "./recorded-clone.ts";
 import { answerCheckoutRepos } from "./checkout-repos.ts";
 import { guardStoreOrigins } from "./origin-guard.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -145,7 +146,21 @@ export const GitCheckoutLive = Layer.effect(
                       : provide(removalError(error, root)),
                 ),
               );
-            const checkout = yield* withOrigin(created.checkout, created.checkout.repoRoot ?? root);
+            const placed = yield* withOrigin(created.checkout, created.checkout.repoRoot ?? root);
+            const recorded = projectAt(
+              yield* store.listProjects.pipe(Effect.orElseSucceed(() => [])),
+              created.checkout.repoRoot ?? root,
+            )?.originIdentity;
+            const proven =
+              placed.branchMade === true &&
+              recorded !== undefined &&
+              (yield* provide(originOnlyIs(placed.path, recorded)));
+            const { branchMade: _unproven, ...unmade } = placed;
+            const checkout: Checkout = proven
+              ? { ...placed, cloneIdentity: recorded }
+              : placed.branchMade === true
+                ? unmade
+                : placed;
             return created.reused || checkout.kind !== "worktree"
               ? checkout
               : { ...checkout, worktreeSetup: yield* provide(markNewWorktree(checkout.path)) };

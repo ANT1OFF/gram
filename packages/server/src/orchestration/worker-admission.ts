@@ -3,6 +3,7 @@ import {
   type Checkout,
   effectiveCheckout,
   hostOf,
+  isLocalHost,
   type Thread,
   type ThreadId,
   type WorkerPlacement,
@@ -60,6 +61,8 @@ export interface MovingPlace {
    * its branches stay that machine's.
    */
   readonly untold?: true;
+  /** It moves up from this computer, and the provider takes its one branch (`sharing.movesUp`). */
+  readonly movedUp?: true;
 }
 
 /**
@@ -268,9 +271,11 @@ export const makeWorkerAdmission = ({
           yield* seats.seats({ name: machine.name, detach: [seat] });
       }).pipe(Effect.ignore);
       const theirs = was !== undefined && left !== undefined && seats?.theirs(left) === true;
+      const up = seats !== undefined && offer?.movesUp === true && isLocalHost(thread.checkout);
       return {
         placement: placed,
         giveUp,
+        ...(up ? { movedUp: true as const } : {}),
         ...(told && theirs ? { movedFrom: { machine: was.machine, seat: was.seat } } : {}),
         ...(!told && theirs ? { untold: true as const } : {}),
       };
@@ -294,7 +299,15 @@ export const makeWorkerAdmission = ({
         attach: {
           worker: at.seat,
           environment: at.picks?.["environment"] ?? claim?.picks["environment"],
-          movedFrom: { name: owed.machine, seat: owed.seat, branches: owed.branches },
+          ...(owed.up === true
+            ? {
+                movedUp: {
+                  branches: owed.branches.flatMap(({ repository, branch, head }) =>
+                    head === undefined ? [] : [{ repository, branch, head }],
+                  ),
+                },
+              }
+            : { movedFrom: { name: owed.machine, seat: owed.seat, branches: owed.branches } }),
         },
       });
       if (answered.kind === "refused") return { refused: answered.message };

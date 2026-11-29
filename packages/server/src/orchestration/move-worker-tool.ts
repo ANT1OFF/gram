@@ -167,6 +167,7 @@ const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
   giveUp: place.giveUp,
   ...(place.movedFrom === undefined ? {} : { movedFrom: place.movedFrom }),
+  ...(place.movedUp === undefined ? {} : { movedUp: place.movedUp }),
 });
 
 const pushNote = (thread: Thread): string | undefined => {
@@ -401,6 +402,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       );
       if (refused !== undefined) return yield* fail(refused);
       let untold = false;
+      let up = false;
       const moved = yield* mover
         .move({
           threadId: worker.id,
@@ -408,7 +410,12 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           key: target.key,
           ...(target.lost === true ? { source: "gone" as const } : {}),
           place: planner.admission.moving(caller.id, worker, to, target.placement).pipe(
-            Effect.tap((place) => Effect.sync(() => void (untold = place.untold === true))),
+            Effect.tap((place) =>
+              Effect.sync(() => {
+                untold = place.untold === true;
+                up = place.movedUp === true;
+              }),
+            ),
             Effect.map(placeFrom),
             Effect.mapError(asInvalid),
           ),
@@ -417,13 +424,10 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);
       lookNow();
-      const fromHere = isLocalHost(worker.checkout) && hosted(there);
+      const now = yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker));
+      const fromHere = isLocalHost(worker.checkout) && hosted(there) && !up;
       const push =
-        moved.moved && fromHere
-          ? FROM_HERE
-          : moved.moved && untold
-            ? UNTOLD
-            : pushNote(yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)));
+        moved.moved && fromHere ? FROM_HERE : moved.moved && untold ? UNTOLD : pushNote(now);
       return { ...moved, ...(push === undefined ? {} : { push }) };
     });
 
