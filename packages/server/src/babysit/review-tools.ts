@@ -1,6 +1,7 @@
 import {
   type AppToolDescriptor,
   AppToolError,
+  isLocalHost,
   type PrReview,
   type ReviewBot,
   reviewBotsOf,
@@ -427,18 +428,19 @@ export const ReviewAppToolsLive = Layer.effectDiscard(
       audience: OWN_PR_AUDIENCE,
       handle: (threadId, { enabled = true, pr }) =>
         Effect.gen(function* () {
+          const checkout = (yield* store.getThread(threadId)).checkout;
+          const origin =
+            typeof pr === "number" && isLocalHost(checkout)
+              ? yield* originOwnerRepo(checkout.path).pipe(Effect.provideService(Proc, proc))
+              : undefined;
           const named =
             pr === undefined
               ? undefined
               : typeof pr === "string"
                 ? parsePrRef(pr)
-                : {
-                    repo:
-                      (yield* originOwnerRepo(
-                        (yield* store.getThread(threadId)).checkout.path,
-                      ).pipe(Effect.provideService(Proc, proc))) ?? "",
-                    number: pr,
-                  };
+                : origin === undefined
+                  ? undefined
+                  : { repo: origin, number: pr };
           if (pr !== undefined && named === undefined)
             return yield* new AppToolError({
               tool: "pr_review_monitor",

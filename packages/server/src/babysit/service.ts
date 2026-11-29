@@ -39,12 +39,9 @@ import { upsertsChanging } from "../events/upsert-changes.ts";
 import { asBackground } from "../github/budget.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
 import {
-  applyPrEdit,
-  bindingOf,
   bindingsOf,
   bindMainPr,
   editBinding,
-  editPr,
   isBadgeOf,
   isMainPr,
   unmarked,
@@ -54,6 +51,7 @@ import { GitRefresh, GitServerConfig } from "../git/platform.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeTargets, type PrTarget } from "./targets.ts";
 import { makeMarkWriter, snapshotMark as markOfSnapshot } from "./marks.ts";
+import { makeSetReviewMonitor, refuseArmedElsewhere } from "./review-monitor-bind.ts";
 import { PrReviews } from "../git/review.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -842,6 +840,7 @@ export const BabysitLive = Layer.effect(
             threadId,
           });
         }
+        yield* refuseArmedElsewhere(found).pipe(Effect.provideService(ThreadStore, store));
         const startedAt = yield* Clock.currentTimeMillis;
         const read =
           found.badge === undefined || found.badge.reviewUnread === true
@@ -876,42 +875,11 @@ export const BabysitLive = Layer.effect(
         return updated;
       });
 
-    const setReviewMonitor: BabysitShape["setReviewMonitor"] = (threadId, enabled, named) =>
-      Effect.gen(function* () {
-        if (enabled) yield* refuseOrchestrator(threadId);
-        if (named !== undefined) {
-          const { thread, refused } = yield* applyPrEdit(
-            runtimes.updateThread,
-            threadId,
-            editPr(named, (bound) => ({
-              ...(bound.reviewMonitor === true && enabled ? bound : unmarked(bound)),
-              reviewMonitor: enabled,
-            })),
-          );
-          if (refused !== undefined) return yield* new InvalidState({ message: refused, threadId });
-          if (enabled) yield* refreshes.request(effectiveCheckout(thread).path, true);
-          return bindingOf(thread, named);
-        }
-        const found =
-          (yield* target(threadId)) ?? (enabled ? yield* onMachine(threadId) : undefined);
-        if (found === undefined) {
-          if (!enabled) return undefined;
-          return yield* new InvalidState({
-            message: "No pull request found for this thread's branch; bind one with pr_bind.",
-            threadId,
-          });
-        }
-        const updated = yield* runtimes.updateThread(threadId, (thread) =>
-          bindMainPr(thread, {
-            ...(thread.boundPr?.reviewMonitor === true && enabled
-              ? thread.boundPr
-              : unmarked(thread.boundPr ?? found.bound)),
-            reviewMonitor: enabled,
-          }),
-        );
-        if (enabled) yield* refreshes.request(found.cwd, true);
-        return updated.boundPr ?? { ...found.bound, reviewMonitor: enabled };
-      });
+    const setReviewMonitor: BabysitShape["setReviewMonitor"] = yield* makeSetReviewMonitor({
+      target,
+      onMachine,
+      refuseOrchestrator,
+    });
 
     const pushedFix: BabysitShape["pushedFix"] = (cwd, body, head) =>
       Effect.gen(function* () {

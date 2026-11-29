@@ -26,7 +26,9 @@ export interface RepoCheckout {
 
 /**
  * The first of `thread`'s checkouts (`checkout`, then `extraCheckouts`) that is in `repo`, by the
- * clone identity Gram recorded for it or else its project's recorded origin, with that project;
+ * clone identity Gram recorded for it or else its project's recorded origin, with that project:
+ * the one at its folder, else, as on a joined machine whose clone is elsewhere, the one project
+ * whose recorded origin is that repo;
  * `undefined` when none is.
  */
 export const checkoutForRepo = (
@@ -48,8 +50,13 @@ export const checkoutForRepo = (
             ? undefined
             : projectRepo(project)
           : repoOfIdentity(checkout.cloneIdentity);
-      if (named?.toLowerCase() === repo.toLowerCase())
-        return { checkout, projectId: index === 0 ? thread.projectId : project?.id };
+      if (named?.toLowerCase() !== repo.toLowerCase()) continue;
+      if (index === 0) return { checkout, projectId: thread.projectId };
+      const ofRepo = projects.filter(
+        (each) => projectRepo(each)?.toLowerCase() === repo.toLowerCase(),
+      );
+      const only = ofRepo.length === 1 ? ofRepo[0] : undefined;
+      return { checkout, projectId: (project ?? only)?.id };
     }
     return undefined;
   });
@@ -74,7 +81,7 @@ export const checkoutForPr = (
 
 /** The refusal for a PR with no checkout of its thread in its repo. */
 export const noCheckoutIn = (repo: string) =>
-  `no checkout of this thread is in ${repo}, so Gram has nowhere to run its own check of it`;
+  `no checkout of this thread is in ${repo}, so Gram has nowhere to run its own check of it, and under solo its merge waits for one`;
 
 /** `checkout`'s folder when it is there, else the repository it was made from. */
 export const repoDirOf = (checkout: Checkout) =>

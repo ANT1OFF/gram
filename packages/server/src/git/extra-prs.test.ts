@@ -5,6 +5,7 @@ import {
   addExtraPr,
   applyPrEdit,
   armedElsewhereRefusal,
+  bindAsMain,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -149,6 +150,31 @@ describe("extra PRs", () => {
     expect(bound.extraPrs).toEqual([{ repo: "example/web", number: 9, monitor: false }]);
   });
 
+  it("binds a followed PR as main with its binding whole, and not one another thread arms", () => {
+    const held = {
+      repo: "example/web",
+      number: 8,
+      monitor: true,
+      dependsOn: [{ repo: "example/lib", number: 3, setBy: "orchestrator" as const, setAt: 1 }],
+      mergeWhenReady: {
+        method: "squash" as const,
+        allowedBy: "user" as const,
+        hold: "after the release",
+        heldBy: "orchestrator" as const,
+        after: [{ repo: "example/lib", number: 3 }],
+        setAt: 1,
+      },
+    };
+    const following = { ...base, extraPrs: [held] };
+    const bare = { repo: "example/web", number: 8, monitor: false, reviewMonitor: true };
+    expect(bindMainPr(following, bare).boundPr).toEqual({ ...held, ...bare });
+    const other = { ...base, id: "t2", title: "other" } as Thread;
+    expect(bindAsMain([following], bare)(other).refused).toContain("is set to merge from");
+    expect(bindAsMain([following], bare)(following).thread?.boundPr?.mergeWhenReady).toEqual(
+      held.mergeWhenReady,
+    );
+  });
+
   it("validates a reference", () => {
     expect(validPrRef({ repo: "example/api", number: 1 })).toBe(true);
     expect(validPrRef({ repo: "not a repo", number: 1 })).toBe(false);
@@ -271,20 +297,18 @@ describe("binding a PR another thread has armed", () => {
       id: "t3",
       extraPrs: [{ ...pr, monitor: false }],
     } as unknown as Thread;
-    expect(armedElsewhereRefusal([armedExtra], "t1" as never, pr)).toContain(
+    expect(armedElsewhereRefusal([armedExtra], "t1", pr)).toContain(
       "set to merge from “Web worker” [thread t2]",
     );
-    expect(armedElsewhereRefusal([armedExtra], "t2" as never, pr)).toBeUndefined();
-    expect(
-      armedElsewhereRefusal([{ ...armedExtra, parked: true }], "t1" as never, pr),
-    ).toBeUndefined();
-    expect(armedElsewhereRefusal([following], "t1" as never, pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([armedExtra], "t2", pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([{ ...armedExtra, parked: true }], "t1", pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([following], "t1", pr)).toBeUndefined();
     const armedMain = {
       ...armedExtra,
       boundPr: { ...pr, monitor: false, mergeWhenReady: intent },
       extraPrs: [],
     } as unknown as Thread;
-    expect(armedElsewhereRefusal([armedMain], "t1" as never, pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([armedMain], "t1", pr)).toBeUndefined();
   });
 });
 

@@ -411,24 +411,21 @@ export const PrAppToolsLive = Layer.effectDiscard(
           yield* refuseOutOfReach("pr_status", store, caller, { repos: [repo, badgeRepo] });
           const reviewPolicy =
             repo === undefined ? undefined : yield* reviewPolicyFor(thread, repo);
+          const { checkout, projectId } =
+            (thread.boundPr === undefined
+              ? undefined
+              : yield* checkoutForPr(store, thread, thread.boundPr)) ?? thread;
+          const site = checkSiteOf(checkout, checkout.path);
           const configuration =
             localChecks === undefined
               ? undefined
-              : yield* localChecks.configuration(
-                  checkSiteOf(thread.checkout, thread.checkout.path),
-                  thread.projectId,
-                );
+              : yield* localChecks.configuration(site, projectId);
           const localCheck =
             reviewPolicy === "solo" &&
             badge?.state === "OPEN" &&
             localChecks !== undefined &&
             configuration?.config?.refusal === undefined
-              ? yield* localChecks.lookup(
-                  checkSiteOf(thread.checkout, thread.checkout.path),
-                  badge.headRefOid,
-                  currentBaseOf(badge),
-                  thread.projectId,
-                )
+              ? yield* localChecks.lookup(site, badge.headRefOid, currentBaseOf(badge), projectId)
               : undefined;
           return {
             ...(reviewPolicy === "solo" && configuration?.config?.refusal !== undefined
@@ -963,6 +960,13 @@ export const PrAppToolsLive = Layer.effectDiscard(
           }
           const binding = bindingOf(thread, { repo, number });
           if (input.enabled === false) yield* refuseOverHold(MERGE, caller, thread, binding);
+          const claimants = (yield* store.listThreadsForClaims).threads;
+          const armedElsewhere =
+            binding === undefined
+              ? armedElsewhereRefusal(claimants, thread.id, { repo, number })
+              : undefined;
+          if (input.enabled !== false && armedElsewhere !== undefined)
+            return yield* new AppToolError({ tool: MERGE, message: armedElsewhere });
           return {
             ...input,
             method: input.method ?? binding?.mergeWhenReady?.method ?? "squash",

@@ -558,6 +558,13 @@ export const gitHandlers = Effect.gen(function* () {
 
     "pr.promote": ({ threadId, repo, number }) =>
       Effect.gen(function* () {
+        const armedElsewhere = armedElsewhereRefusal(
+          (yield* store.listThreadsForClaims).threads,
+          threadId,
+          { repo, number },
+        );
+        if (armedElsewhere !== undefined)
+          return yield* new InvalidState({ message: armedElsewhere, threadId });
         const { thread, refused } = yield* applyPrEdit(runtimes.updateThread, threadId, (t) =>
           promoteExtraPr(t, { repo, number }),
         );

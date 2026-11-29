@@ -258,6 +258,14 @@ describe.skipIf(!hasGit)("the PR tools on a followed PR", () => {
             );
             expect(ran[0]?.command).toBe("warehouse-check");
             expect(ran[0]!.has(head)).toBe("commit");
+
+            // Made the main PR, pr_status reads the gate of warehouse's own check, not shop's.
+            yield* w.tool("pr_unbind").run({});
+            yield* w.tool("pr_bind").run(EXTRA);
+            expect((yield* w.current()).boundPr).toMatchObject(EXTRA);
+            const status = (yield* w.tool("pr_status").run({})) as Record<string, unknown>;
+            expect(status["mergeReviewPolicy"]).toBe("solo");
+            expect(status["localGate"]).toBeUndefined();
           }),
         );
       }).pipe(Effect.scoped),

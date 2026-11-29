@@ -8,6 +8,10 @@ import type { LocalCheck, LocalChecksShape } from "./local-checks.ts";
 const readAfter = (badge: PrStatus, check: LocalCheck) =>
   badge.updatedAt !== undefined && Date.parse(badge.updatedAt) > check.startedAt;
 
+/** The PRs `thread` binds with a merge armed, main first. */
+export const armedOf = (thread: Thread) =>
+  bindingsOf(thread).filter((each) => each.mergeWhenReady !== undefined);
+
 export const makeCheckSettle = (localChecks: LocalChecksShape | undefined) => {
   const armed = new Map<ThreadId, ReadonlyArray<CheckPr>>();
   return (
@@ -17,7 +21,7 @@ export const makeCheckSettle = (localChecks: LocalChecksShape | undefined) => {
   ): Effect.Effect<void> =>
     Effect.gen(function* () {
       if (localChecks === undefined) return;
-      const now = bindingsOf(thread).filter((each) => each.mergeWhenReady !== undefined);
+      const now = armedOf(thread);
       const was = armed.get(thread.id) ?? [];
       if (now.length > 0) armed.set(thread.id, now);
       else armed.delete(thread.id);

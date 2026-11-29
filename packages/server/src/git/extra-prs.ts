@@ -1,4 +1,5 @@
 import {
+  armedFollowerOf,
   MAX_EXTRA_PRS,
   MAX_HIDDEN_PRS,
   narrowHiddenPrs,
@@ -233,13 +234,28 @@ export const reboundPr = (thread: Thread, ref: PrRef): BoundPr => ({
 
 /**
  * `thread` with `boundPr` as its main PR. A PR has one row: if the thread followed it as an extra,
- * that entry goes, since the main binding now covers it. (`normalizeThreadPrs` in the store is the
- * backstop for writers that don't come through here.)
+ * that entry goes and its binding comes over whole (intent, hold, `after`, approval, monitors and
+ * dependencies), with only what `boundPr` sets itself in its place. (`normalizeThreadPrs` in the
+ * store is the backstop for writers that don't come through here.)
  */
-export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => ({
-  ...removeExtraPr(thread, boundPr),
-  boundPr,
-});
+export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => {
+  const extra = thread.extraPrs?.find((each) => samePr(each, boundPr));
+  return {
+    ...removeExtraPr(thread, boundPr),
+    boundPr: extra === undefined ? boundPr : { ...extra, ...boundPr },
+  };
+};
+
+/**
+ * `bindMainPr` for a writer that makes `boundPr` the main PR, refused while another thread follows
+ * it with a merge armed (`armedElsewhereRefusal`); `threads` is every thread, as read for claims.
+ */
+export const bindAsMain =
+  (threads: ReadonlyArray<Thread>, boundPr: BoundPr) =>
+  (thread: Thread): PrEdit => {
+    const refused = armedElsewhereRefusal(threads, thread.id, boundPr);
+    return refused === undefined ? { thread: bindMainPr(thread, boundPr) } : { refused };
+  };
 
 export const setExtraPrMonitor = (thread: Thread, ref: PrRef, monitor: boolean): PrEdit => {
   const extras = thread.extraPrs ?? [];
@@ -343,16 +359,10 @@ export const editMainPr =
  */
 export const armedElsewhereRefusal = (
   threads: ReadonlyArray<Thread>,
-  threadId: ThreadId,
+  threadId: string,
   pr: PrRef,
 ): string | undefined => {
-  const armed = threads.find(
-    (other) =>
-      other.id !== threadId &&
-      !other.parked &&
-      !isMainPr(other, pr) &&
-      bindingOf(other, pr)?.mergeWhenReady !== undefined,
-  );
+  const armed = armedFollowerOf(threads, threadId, pr);
   return armed === undefined
     ? undefined
     : `${pr.repo}#${pr.number} is set to merge from “${armed.title}” [thread ${armed.id}], so this thread can't bind it as its own; follow it with add: true.`;

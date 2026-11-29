@@ -8,6 +8,7 @@ import {
 import { fetchPrHead, originOwnerRepo, prHead, Proc, tryRepoTop, type PrHead } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { resolveFolder } from "../../fs/folders.ts";
+import { applyPrEdit, armedElsewhereRefusal, bindAsMain } from "../../git/extra-prs.ts";
 import { toGitError } from "../../git/mapping.ts";
 import { GitRefresh } from "../../git/platform.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -62,6 +63,11 @@ export const prCheckoutHandlers = Effect.gen(function* () {
           return yield* new GitError({ message: `${root} is not a git repository` });
         }
         const head = yield* provide(prHead(top, number, repo)).pipe(Effect.mapError(toGitError));
+        const boundPr: BoundPr = { repo: head.repo, number: head.number, monitor: false };
+        const claims = (yield* store.listThreadsForClaims).threads;
+        const armedElsewhere = armedElsewhereRefusal(claims, "", boundPr);
+        if (armedElsewhere !== undefined)
+          return yield* new InvalidState({ message: armedElsewhere });
         const origin = yield* provide(originOwnerRepo(top));
         const branch = yield* provide(fetchPrHead(top, head)).pipe(Effect.mapError(toGitError));
         const open = heldCheckoutPaths(yield* store.listThreads, LOCAL_HOST_ID);
@@ -77,8 +83,11 @@ export const prCheckoutHandlers = Effect.gen(function* () {
           checkout,
           title: head.title === "" ? `PR #${head.number}` : `#${head.number} ${head.title}`,
         });
-        const boundPr: BoundPr = { repo: head.repo, number: head.number, monitor: false };
-        const bound = yield* runtimes.updateThread(thread.id, (t) => ({ ...t, boundPr }));
+        const { thread: bound } = yield* applyPrEdit(
+          runtimes.updateThread,
+          thread.id,
+          bindAsMain(claims, boundPr),
+        );
         yield* refreshes.request(checkout.path, true);
         return bound;
       }),

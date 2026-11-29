@@ -47,7 +47,8 @@ export const makeTargets = Effect.gen(function* () {
       if (repo === undefined || number === undefined) return undefined;
       return {
         thread,
-        bound: thread.boundPr ?? { repo, number, monitor: false },
+        bound: thread.boundPr ??
+          bindingOf(thread, { repo, number }) ?? { repo, number, monitor: false },
         cwd,
         badge:
           published !== undefined && isBadgeOf(published, { repo, number }) ? published : undefined,

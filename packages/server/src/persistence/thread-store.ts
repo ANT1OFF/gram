@@ -30,6 +30,7 @@ import {
   type LabelId,
   normalizeThreadPrs,
   claimsPr,
+  armedFollowerOf,
   NotFound,
   Palette,
   type PaletteId,
@@ -1758,7 +1759,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const next = yield* holdForReservations(
               thread,
               keepReader(thread, normalizeThreadPrs(f(thread, context))),
-            );
+            ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
             return yield* writeThread(stampParked(thread, next, Date.now()));
           }),
         );
@@ -2155,6 +2156,24 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               pr: `${bound.repo}#${bound.number}`,
               reservedBy: pending.threadId,
             }),
+          );
+          const { boundPr: _, extraPrs: __, ...rest } = next;
+          return {
+            ...rest,
+            ...(before.boundPr === undefined ? {} : { boundPr: before.boundPr }),
+            ...(before.extraPrs === undefined ? {} : { extraPrs: before.extraPrs }),
+          };
+        });
+
+      const holdForArmedFollowers = (before: Thread, next: Thread) =>
+        Effect.gen(function* () {
+          const main = next.boundPr;
+          if (next.parked || main === undefined) return next;
+          if (before.boundPr !== undefined && samePrRef(before.boundPr, main)) return next;
+          const armed = armedFollowerOf((yield* claimRows).threads, next.id, main);
+          if (armed === undefined) return next;
+          yield* Effect.logWarning("main binding of another thread's armed PR refused").pipe(
+            Effect.annotateLogs({ threadId: next.id, pr: `${main.repo}#${main.number}` }),
           );
           const { boundPr: _, extraPrs: __, ...rest } = next;
           return {

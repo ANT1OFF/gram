@@ -1205,6 +1205,23 @@ export const claimsPr = (
   (thread.extraPrs ?? []).some((extra) => extra.mergeWhenReady !== undefined && samePr(extra, pr));
 
 /**
+ * The thread besides `threadId`, not archived, that follows `pr` beside its own main PR with a
+ * merge armed: a main binding of `pr` elsewhere would claim it from that thread.
+ */
+export const armedFollowerOf = (
+  threads: ReadonlyArray<Thread>,
+  threadId: string,
+  pr: Pick<BoundPr, "repo" | "number">,
+): Thread | undefined =>
+  threads.find(
+    (other) =>
+      other.id !== threadId &&
+      !other.parked &&
+      !(other.boundPr !== undefined && samePr(other.boundPr, pr)) &&
+      claimsPr(other, pr),
+  );
+
+/**
  * `thread` with each PR it follows listed once: an extra that is also `boundPr` goes, and so does a
  * repeated extra. Every write of a thread passes through this, so no writer of `boundPr` (bind,
  * promote, babysit, the review monitor, PR create and checkout) can leave one PR with two rows, and

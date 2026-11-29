@@ -136,6 +136,38 @@ describe("ThreadStore and a reserved PR", () => {
     ),
   );
 
+  it.effect("undoes, in the write, a main binding of a PR another thread follows armed", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const project = yield* store.ensureProject({ root: "/synthetic/repo", name: "fixture" });
+        const intent = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+        yield* store.insertThread(
+          thread("owner", project.id, {
+            boundPr: main,
+            extraPrs: [{ ...pr, monitor: false, mergeWhenReady: intent }],
+          }),
+        );
+        yield* store.insertThread(
+          thread("binder", project.id, { boundPr: { ...main, number: 98 } }),
+        );
+        // Whichever writer tries it, a checkout, a new PR or a promotion, the binding stays put.
+        const after = yield* store.updateThread("binder" as ThreadId, (t) => ({
+          ...t,
+          boundPr: { ...pr, monitor: false },
+        }));
+        expect(after.boundPr).toEqual({ ...main, number: 98 });
+        // Its own followed PR it may still bind as main.
+        const own = yield* store.updateThread("owner" as ThreadId, (t) => ({
+          ...t,
+          boundPr: { ...pr, monitor: false, mergeWhenReady: intent },
+          extraPrs: [],
+        }));
+        expect(own.boundPr?.number).toBe(12);
+      }),
+    ),
+  );
+
   it.effect("stores a restored thread that would claim the reserved PR archived", () =>
     withStore(
       Effect.gen(function* () {

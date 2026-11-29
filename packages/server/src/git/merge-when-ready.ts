@@ -51,7 +51,7 @@ import {
 import { ASK_AGAIN, approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
 import { checkSiteFor, makeMergeChecks, noCheckoutIn, repoDirOf } from "./merge-sites.ts";
 import { LocalChecks, type LocalCheck } from "./local-checks.ts";
-import { makeCheckSettle } from "./merge-check-cancel.ts";
+import { armedOf, makeCheckSettle } from "./merge-check-cancel.ts";
 import { MergeFreezes } from "./merge-freezes.ts";
 import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
@@ -106,16 +106,12 @@ const prKey = (threadId: ThreadId, pr: PrRef) =>
   `${threadId}\u0000${pr.repo.toLowerCase()}#${pr.number}`;
 
 const armedKeys = (thread: Thread) =>
-  new Set(
-    bindingsOf(thread)
-      .filter((bound) => bound.mergeWhenReady !== undefined)
-      .map((bound) => prKey(thread.id, bound)),
-  );
-
-const ghDirOf = (thread: Thread) => ghFolderOf(thread.checkout);
+  new Set(armedOf(thread).map((bound) => prKey(thread.id, bound)));
 
 const fenceRefusal = (message: string) =>
   new AppToolError({ tool: "resolve_merge_fence", message });
+
+const ghDirOf = (thread: Thread) => ghFolderOf(thread.checkout);
 
 export interface MergeWhenReadyShape {
   /** Explicit, approved reconciliation only; Github terminal state is always read by Gram. */
@@ -235,6 +231,8 @@ export const MergeWhenReadyLive = Layer.effect(
             : known !== undefined
               ? known.localCheck
               : yield* localCheckFor(thread, pr, badge);
+        if (policy === "solo" && (yield* siteOf(thread, pr)) === undefined)
+          return noCheckoutIn(pr.repo);
         const declaredCi = policy === "solo" && (yield* declaredCiOnlyFor(thread, pr));
         return mergeBlocker(intent, badge, policy, bots, localCheck, declaredCi);
       });
@@ -1285,8 +1283,7 @@ export const MergeWhenReadyLive = Layer.effect(
         if (provenance !== undefined)
           return `Gram doesn't run its own check of ${head.slice(0, 7)} on this machine, since ${prName(bound)} isn't this thread's own (${explainOwnershipBlocker(provenance).reason}) and the user didn't approve merging this head; CI on the head can still satisfy the merge, or ${ASK_AGAIN}`;
         const site = yield* siteOf(thread, bound);
-        if (site === undefined)
-          return `${noCheckoutIn(bound.repo)}; CI on the head can still satisfy the merge`;
+        if (site === undefined) return noCheckoutIn(bound.repo);
         const dir = yield* checkSiteFor(site.checkout, repoDirOf(site.checkout));
         const claim = yield* claimTurn(key, thread.id, bound, listener);
         if (claim === "running") return undefined;

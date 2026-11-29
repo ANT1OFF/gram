@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { PrStatus, ThreadId } from "@gram/contracts";
+import type { BoundPr, PrStatus, Thread, ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -89,6 +89,65 @@ describe("the review monitor on a followed PR", () => {
         ["acme/lib", 5],
         [undefined, 12],
       ]);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  const held: BoundPr = {
+    repo: "acme/web",
+    number: 12,
+    monitor: true,
+    mergeWhenReady: {
+      method: "squash",
+      allowedBy: "user",
+      approved: { head: "a".repeat(40), baseRef: "main", fork: false },
+      hold: "after the release",
+      heldBy: "orchestrator",
+      after: [{ repo: "acme/lib", number: 5 }],
+      setAt: 1,
+    },
+  };
+
+  it.effect("binds the branch's PR as main with its followed binding whole, hold and all", () =>
+    Effect.gen(function* () {
+      reset();
+      const id = yield* monitoredThread;
+      const store = yield* ThreadStore;
+      const runtimes = yield* ThreadRuntimes;
+      const followOnly = (t: Thread): Thread => {
+        const { boundPr: _, ...rest } = t;
+        return { ...rest, extraPrs: [held] };
+      };
+      // The worker dropped its unrelated main PR; its branch's PR is one its orchestrator holds.
+      yield* runtimes.updateThread(id, followOnly);
+      yield* (yield* Babysit).setReviewMonitor(id, true);
+      const reviewed = yield* store.getThread(id);
+      expect(reviewed.boundPr).toEqual({ ...held, reviewMonitor: true });
+      expect(reviewed.extraPrs).toBeUndefined();
+      // Babysit binds it too, and keeps the orchestrator's hold where it was.
+      yield* runtimes.updateThread(id, followOnly);
+      yield* (yield* Babysit).setEnabled(id, true);
+      expect((yield* store.getThread(id)).boundPr?.mergeWhenReady).toEqual(held.mergeWhenReady);
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("won't bind as main a PR another thread follows with a merge armed", () =>
+    Effect.gen(function* () {
+      reset();
+      const follower = yield* monitoredThread;
+      const id = yield* monitoredThread;
+      const store = yield* ThreadStore;
+      const runtimes = yield* ThreadRuntimes;
+      yield* runtimes.updateThread(follower, (t) => {
+        const { boundPr: _, ...rest } = t;
+        return { ...rest, extraPrs: [held] };
+      });
+      yield* runtimes.updateThread(id, (t) => {
+        const { boundPr: _, ...rest } = t;
+        return rest;
+      });
+      const refused = yield* (yield* Babysit).setReviewMonitor(id, true).pipe(Effect.flip);
+      expect(refused.message).toContain("is set to merge from");
+      expect((yield* store.getThread(id)).boundPr).toBeUndefined();
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });
