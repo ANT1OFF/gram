@@ -3,8 +3,8 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import type { WorkerMachineResize } from "../embedding/worker-machines.ts";
+import { makeKeyedLock } from "../git/keyed-lock.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import {
   askTurn,
@@ -38,7 +38,18 @@ export type HeavyAnswer =
       readonly machine: string;
       readonly position: number;
       readonly said: string;
+      /** Epoch ms: ask again then if Gram hasn't said it is this worker's turn. */
+      readonly askAgainAt: number;
+    }
+  | {
+      readonly kind: "kept";
+      readonly machine: string;
+      readonly said: string;
+      /** Epoch ms the hold it has ends at. */
+      readonly until: number;
     };
+
+const ASK_AGAIN_AFTER_LAST_HOLD_MS = 2 * 60_000;
 
 export interface ResizeInput {
   readonly size: string;
@@ -58,6 +69,14 @@ export interface HeavyTurnsDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "sendNotice">;
   /** A thread's title, for telling a worker who holds the room it waits for. */
   readonly titleOf: (thread: ThreadId) => Effect.Effect<string | undefined>;
+  /**
+   * A wake for a waiting worker that outlives a restart of the server, at `at` (epoch ms), and its
+   * cancel: what tells it to ask again if its turn's note never comes. Its id, or undefined.
+   */
+  readonly fallbackWake: {
+    readonly set: (thread: ThreadId, at: number, note: string) => Effect.Effect<string | undefined>;
+    readonly cancel: (thread: ThreadId, id: string) => Effect.Effect<void>;
+  };
 }
 
 const holdOf = (thread: ThreadId, answered: Answered, minutes: number | undefined, now: number) =>
@@ -86,7 +105,11 @@ export const makeHeavyTurns = (
       caller: ThreadId,
       input: ResizeInput,
     ) => Effect.Effect<HeavyAnswer, AppToolError>;
-    readonly memoryKilled: (machine: string, at: number) => Effect.Effect<void>;
+    readonly memoryKilled: (
+      machine: string,
+      at: number,
+      busy?: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<void>;
     /** The machine's memory kills in the last hour, and when the last was; none: undefined. */
     readonly killsOn: (
       machine: string,
@@ -99,10 +122,11 @@ export const makeHeavyTurns = (
     deps.runtimes
       .sendNotice(thread, HEAVY_TURN_KEY, { text, author: "server" }, { steer: true })
       .pipe(
-        Effect.asVoid,
-        Effect.catch((error) =>
-          Effect.logWarning("couldn't tell a worker about its heavy step").pipe(
-            Effect.annotateLogs({ threadId: thread, error: String(error) }),
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("couldn't tell a worker about its heavy step", cause).pipe(
+            Effect.annotateLogs({ threadId: thread }),
+            Effect.as(false),
           ),
         ),
       );
@@ -119,7 +143,19 @@ export const makeHeavyTurns = (
 
   return Effect.gen(function* () {
     const machines = new Map<string, MachineTurns>();
-    const lock = yield* Semaphore.make(1);
+    const wakes = new Map<ThreadId, string>();
+    const dropWake = (thread: ThreadId) =>
+      Effect.suspend(() => {
+        const id = wakes.get(thread);
+        if (id === undefined) return Effect.void;
+        wakes.delete(thread);
+        return deps.fallbackWake.cancel(thread, id);
+      });
+    const locks = makeKeyedLock<string>();
+    const underLock =
+      (machine: string) =>
+      <A, E>(effect: Effect.Effect<A, E>) =>
+        locks.withLock(machine, effect);
     const turnsOf = (machine: string) => machines.get(machine) ?? NO_TURNS;
     const keep = (machine: string, turns: MachineTurns) => {
       if (
@@ -138,6 +174,7 @@ export const makeHeavyTurns = (
           const now = yield* Clock.currentTimeMillis;
           const [next] = dueTurns(turnsOf(machine), now);
           if (next === undefined) return;
+          yield* dropWake(next.thread);
           const answered = yield* deps
             .resize(next.thread, { size: next.size, minutes: next.minutes, reason: next.reason })
             .pipe(
@@ -148,12 +185,16 @@ export const makeHeavyTurns = (
           if (holds(answered)) {
             const hold = holdOf(next.thread, answered, next.minutes, now);
             keep(machine, granted(turnsOf(machine), hold, now));
-            yield* tell(
+            const told = yield* tell(
               next.thread,
               `It is your turn for the heavy step you asked room for on ${machine}` +
                 (next.reason === undefined ? "" : ` (${next.reason})`) +
                 `: it holds ${hold.size || next.size} for you until ${time(hold.until)} UTC. Run it now, and give the room back with request_resources size "default" when it is done.`,
             );
+            if (!told) {
+              yield* deps.resize(next.thread, { size: "default" }).pipe(Effect.ignore);
+              keep(machine, gaveBack(turnsOf(machine), next.thread, now));
+            }
           } else {
             keep(machine, gaveBack(turnsOf(machine), next.thread, now));
             yield* tell(
@@ -171,19 +212,31 @@ export const makeHeavyTurns = (
         const notAWorkersMachine = machine === undefined;
         if (notAWorkersMachine) return yield* deps.resize(caller, input);
         if (wanted === "default") {
-          const answered = yield* deps.resize(caller, input);
+          const answered = yield* Effect.exit(deps.resize(caller, input));
           const now = yield* Clock.currentTimeMillis;
-          yield* lock.withPermits(1)(
+          yield* underLock(machine)(
             Effect.andThen(
-              Effect.sync(() => keep(machine, gaveBack(turnsOf(machine), caller, now))),
+              Effect.andThen(
+                dropWake(caller),
+                Effect.sync(() => keep(machine, gaveBack(turnsOf(machine), caller, now))),
+              ),
               promoteUnderLock(machine),
             ),
           );
-          return answered;
+          return yield* answered;
         }
-        return yield* lock.withPermits(1)(
+        return yield* underLock(machine)(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
+            const standing = live(turnsOf(machine), now);
+            const own = standing.holds.find((hold) => hold.thread === caller);
+            if (own !== undefined && standing.waiting.length > 0)
+              return {
+                kind: "kept" as const,
+                machine,
+                until: own.until,
+                said: `Other workers wait for room on ${machine}, so your hold isn't extended: it ends at ${time(own.until)} UTC. Finish the step within it and give the room back with size "default"; ask again after that if you need more.`,
+              };
             const asked: HeavyAsk = {
               thread: caller,
               size: wanted,
@@ -222,25 +275,37 @@ export const makeHeavyTurns = (
               notGrown = grown.kind === "refused" ? grown.message : `it can't hold ${LARGER_SIZE}`;
             }
             const holders = yield* whoHolds(verdict.holders);
+            const askAgainAt =
+              Math.max(now, ...verdict.holders.map((hold) => hold.until)) +
+              ASK_AGAIN_AFTER_LAST_HOLD_MS;
+            yield* dropWake(caller);
+            const wake = yield* deps.fallbackWake.set(
+              caller,
+              askAgainAt,
+              `Your turn for the heavy step on ${machine} should have come by now. Call request_resources again to take it or keep your place.`,
+            );
+            if (wake !== undefined) wakes.set(caller, wake);
             return {
               kind: "queued" as const,
               machine,
               position: verdict.position,
+              askAgainAt,
               said:
                 (notGrown === undefined
                   ? ""
                   : `${machine} couldn't grow to ${LARGER_SIZE} (${notGrown}), so heavy steps take turns. `) +
                 `${machine} is shared, and as many heavy steps as it runs at once already hold room on it (${holders}). ` +
-                `You are ${verdict.position === 1 ? "next" : `number ${verdict.position}`} in line. Don't start the step now: end your turn or do lighter work, and Gram tells you when it is your turn, with the room held for you. Asking again keeps your place.`,
+                `You are ${verdict.position === 1 ? "next" : `number ${verdict.position}`} in line. Don't start the step now: end your turn or do lighter work, and Gram tells you when it is your turn, with the room held for you. If it hasn't by ${time(askAgainAt)} UTC, Gram wakes you to ask again; asking again keeps your place.`,
             };
           }),
         );
       });
 
-    const memoryKilledOn = (machine: string, at: number) =>
-      lock.withPermits(1)(
+    const memoryKilledOn = (machine: string, reportedAt: number, busy?: ReadonlyArray<ThreadId>) =>
+      underLock(machine)(
         Effect.gen(function* () {
-          const { turns, escalate } = memoryKilled(turnsOf(machine), at);
+          const at = Math.min(reportedAt, yield* Clock.currentTimeMillis);
+          const { turns, escalate } = memoryKilled(turnsOf(machine), at, busy);
           keep(machine, turns);
           yield* Effect.logInfo("a machine's memory kill lowers its heavy steps").pipe(
             Effect.annotateLogs({ machine, escalate: escalate ?? "none" }),
@@ -250,7 +315,8 @@ export const makeHeavyTurns = (
             .resize(escalate, {
               size: LARGER_SIZE,
               minutes: GRANTED_MINUTES,
-              reason: "killed for memory twice within an hour while it ran alone",
+              reason:
+                "killed for memory twice within an hour with no other worker's command running",
             })
             .pipe(
               Effect.catch((error) =>
@@ -263,12 +329,12 @@ export const makeHeavyTurns = (
             keep(machine, granted(turnsOf(machine), hold, now));
             yield* tell(
               escalate,
-              `Your heavy step on ${machine} was killed for memory twice within an hour while it ran alone there, so it needs more than the machine held. Gram asked for ${LARGER_SIZE} for it: it holds ${hold.size || LARGER_SIZE} until ${time(hold.until)} UTC${answered.kind === "resized" && answered.state === "waiting" ? ", once its node has room" : ""}. Check what the killed step left, then run it again.`,
+              `Your heavy step on ${machine} was killed for memory twice within an hour while no other worker's command ran there, so it needs more than the machine held. Gram asked for ${LARGER_SIZE} for it: it holds ${hold.size || LARGER_SIZE} until ${time(hold.until)} UTC${answered.kind === "resized" && answered.state === "waiting" ? ", once its node has room" : ""}. Check what the killed step left, then run it again.`,
             );
           } else
             yield* tell(
               escalate,
-              `Your heavy step on ${machine} was killed for memory twice within an hour while it ran alone there, so it needs more than the machine holds, and ${machine} can't grow to ${LARGER_SIZE}: ${answered.kind === "refused" ? answered.message : "it can't hold that size"}. Don't run it again as it is: run less of it at once, or tell your orchestrator it needs a larger machine.`,
+              `Your heavy step on ${machine} was killed for memory twice within an hour while no other worker's command ran there, so it needs more than the machine holds, and ${machine} can't grow to ${LARGER_SIZE}: ${answered.kind === "refused" ? answered.message : "it can't hold that size"}. Don't run it again as it is: run less of it at once, or tell your orchestrator it needs a larger machine.`,
             );
         }),
       );
@@ -281,7 +347,7 @@ export const makeHeavyTurns = (
           keep(machine, standing);
           continue;
         }
-        yield* lock.withPermits(1)(promoteUnderLock(machine));
+        yield* underLock(machine)(promoteUnderLock(machine));
       }
     });
     yield* Effect.forkScoped(Effect.repeat(look, Schedule.spaced(LOOK_FOR_LAPSED_HOLDS_EVERY)));

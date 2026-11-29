@@ -58,6 +58,7 @@ interface RequestResourcesAnswer {
   readonly state: string;
   readonly said: string;
   readonly position?: number;
+  readonly askAgainAt?: string;
   readonly size?: string;
   readonly until?: string;
 }
@@ -77,7 +78,7 @@ export const makeRequestResources = (
     descriptor: {
       name: "request_resources",
       class: "self",
-      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for; \`queued\` means wait until Gram says it is your turn.`,
+      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
     },
     audience: ["worker"],
     input: Schema.Struct({
@@ -96,19 +97,27 @@ export const makeRequestResources = (
                 state: "queued",
                 position: answered.position,
                 said: answered.said,
+                askAgainAt: new Date(answered.askAgainAt).toISOString(),
               })
-            : answered.kind === "refused"
-              ? Effect.fail(
-                  new AppToolError({ tool: "request_resources", message: answered.message }),
-                )
-              : Effect.succeed({
+            : answered.kind === "kept"
+              ? Effect.succeed({
                   machine: answered.machine,
-                  ...resizeAnswer(answered, input.size.trim() === "default"),
-                  ...(answered.size === undefined ? {} : { size: answered.size }),
-                  ...(answered.until === undefined
-                    ? {}
-                    : { until: new Date(answered.until).toISOString() }),
-                }),
+                  state: "kept",
+                  said: answered.said,
+                  until: new Date(answered.until).toISOString(),
+                })
+              : answered.kind === "refused"
+                ? Effect.fail(
+                    new AppToolError({ tool: "request_resources", message: answered.message }),
+                  )
+                : Effect.succeed({
+                    machine: answered.machine,
+                    ...resizeAnswer(answered, input.size.trim() === "default"),
+                    ...(answered.size === undefined ? {} : { size: answered.size }),
+                    ...(answered.until === undefined
+                      ? {}
+                      : { until: new Date(answered.until).toISOString() }),
+                  }),
         ),
       ),
   });

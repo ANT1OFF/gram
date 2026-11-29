@@ -21,6 +21,8 @@ export type ReviewNoticeFinding = typeof ReviewNoticeFinding.Type;
 export const ReviewNotice = Schema.Struct({
   kind: Schema.Literal("review"),
   number: Schema.Int,
+  /** `owner/repo`, for a PR the thread follows beside its main one; absent for the main PR. */
+  repo: Schema.optionalKey(Schema.String),
   headRefOid: Schema.optionalKey(Schema.String),
   /** The bot's verdict on the current head; absent while it has none. */
   verdict: Schema.optionalKey(ReviewVerdict),
@@ -91,7 +93,7 @@ export const serializeReviewNotice = (
     ...(notice.round === undefined ? [] : [`round ${notice.round}`]),
   ];
   const lines = [
-    `Review update on #${notice.number}${head}${facts.length === 0 ? "" : `: ${facts.join("; ")}`}.`,
+    `Review update on ${notice.repo ?? ""}#${notice.number}${head}${facts.length === 0 ? "" : `: ${facts.join("; ")}`}.`,
   ];
   if (notice.ciFailed.length > 0)
     lines.push(
@@ -123,6 +125,8 @@ export const serializeReviewNotice = (
 export const HumanReviewNotice = Schema.Struct({
   kind: Schema.Literal("humanReview"),
   number: Schema.Int,
+  /** `owner/repo`, for a PR the thread follows beside its main one; absent for the main PR. */
+  repo: Schema.optionalKey(Schema.String),
   headRefOid: Schema.optionalKey(Schema.String),
   /** Newest first. */
   reviews: Schema.Array(HumanReview),
@@ -145,7 +149,7 @@ const REVIEW_BODY_HEADER = `${FENCE_OPENER}: a review body, written on GitHub by
 export const serializeHumanReviewNotice = (notice: HumanReviewNotice, worker = false): string => {
   const head = notice.headRefOid === undefined ? "" : ` (head ${notice.headRefOid.slice(0, 7)})`;
   const fresh = new Set(notice.newReviewIds);
-  const lines = [`A person reviewed #${notice.number}${head}.`];
+  const lines = [`A person reviewed ${notice.repo ?? ""}#${notice.number}${head}.`];
   for (const review of notice.reviews) {
     const where =
       review.commitOid === ""

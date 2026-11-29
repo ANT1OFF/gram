@@ -394,19 +394,29 @@ there are, and what each holds, are the provider's.
 asked for, not the sum, so two heavy steps can fill what one asked for, and the kernel then ends
 the hungriest process there, whoever's it is. So the server runs one heavy step at a time on a
 machine (`orchestration/heavy-turns.ts`; on an 8 GiB machine one step added 1.5 to 2.7 GiB to the
-2.2 GiB three resting workers took): an ask for a size past that answers `queued`, with who holds
-the room and until when, and asks the provider nothing. When a hold is given back or runs out, the
-next in line gets its resize asked for it and a note steered into its thread saying its room is
-held. While a machine holds `xlarge` it runs two at once. For an hour after the machine's host
-reports a memory kill (`orchestration/memory-kills.ts`) it runs one at a time whatever its size,
-and a worker whose step was killed twice in that hour, more than two minutes apart, while it held
-the room alone gets `xlarge` asked for it for 30 minutes, within the provider's own limits, and is
-told either way. A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait,
-and waits only if the provider can't grow it, saying why. The user sets it under Settings →
-workspace (Heavy steps) or on a `settings_propose` card; the orchestrator sets it itself with
-`heavy_steps`, which records that it did, when and why (`heavyStepsSet`), shown beside the
-setting until it changes. `worker_machines` shows each machine's memory kills in the last hour
-(`memoryKills`). The line is kept in memory: after a restart of the server nobody waits.
+2.2 GiB three resting workers took), two while it holds `xlarge`, and one whatever its size for an
+hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
+
+- An ask past that answers `queued`, with who holds the room, until when, and `askAgainAt`, and
+  asks the provider nothing. The waiting worker gets a wake of its own at `askAgainAt`, which
+  outlives a restart of the server, telling it to ask again; the line itself is kept in memory, so
+  after a restart the first to ask again gets the room.
+- A holder that asks again while another waits keeps the time it has (`kept`), so one worker can't
+  hold the room ahead of the line.
+- When a hold is given back (even if the provider's answer to the give-back fails) or runs out,
+  the next in line gets its resize asked for it and a note steered into its thread saying its room
+  is held, and its wake is dropped. A note that can't reach its worker gives the room back and
+  moves the line on.
+- A worker whose step was killed twice in an hour, more than two minutes apart, while it held the
+  room and no other thread had a command running on the machine, gets `xlarge` asked for it for 30
+  minutes, within the provider's own limits, and is told either way. A kill reported with a time
+  ahead of the server's clock counts as now.
+- A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait, and waits only
+  if the provider can't grow it, saying why. The user sets it under Settings → workspace (Heavy
+  steps) or on a `settings_propose` card; the orchestrator sets it itself with `heavy_steps`, which
+  records that it did, when and why (`heavyStepsSet`), shown beside the setting until the user
+  changes it. `worker_machines` shows each machine's memory kills in the last hour
+  (`memoryKills`).
 
 While a worker host is online with work, the server also measures, observe only, whether it could
 have been paused (`embedding/idle-measure.ts`): every minute, whether each thread on it is at rest
@@ -573,7 +583,16 @@ follows, and this Gram's own cap is all that bounds a machine.
   or `501`: it keeps none.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
-  cap?, workers, usage?: { cpu, memoryGb } }] }`.
+  cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
+  was read: `cpu` (cores in use), `memoryGb`, `cpuRequest`, `cpuLimit`, `memoryRequestGb`,
+  `memoryLimitGb`, `diskGb`, `diskSizeGb`, `at` (when it was read), `room` (whether the provider
+  would take one more worker there now, by its own rule) and `pressure: { cpu, memory }`, each
+  the ISO time since when the machine has been short of it, or `null`. `worker_machines` shows it
+  as it is said (`"not measured"` where it is absent, never zero) with `pressure` (`none`, `cpu`,
+  `memory` or `both`) and `pressureSince`. The provider alone admits a worker: Gram never takes
+  one onto a machine on its figures. An offline machine is listed there only while a live worker
+  of the orchestrator is on it, a spawn holds a seat there, or this list says it is running or
+  holds seats on it.
 - `POST /hosts/resize` carries `worker`, the asking worker's seat: the hold is then that
   worker's, and the provider has the machine hold the largest of its workers' holds.
 - `POST /hosts/release` may answer `{ applied: false, code: "occupied", workers }`: workers still

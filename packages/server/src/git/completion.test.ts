@@ -160,6 +160,13 @@ describe("completionStep", () => {
     expect(step({}, state, [state.pr, { ...extra, state: "CLOSED" }])).toMatchObject({
       kind: "settle",
     });
+    // A followed PR merged while the main one is still open (merge_when_ready with `pr`) settles
+    // nothing, and reopens nothing either.
+    const mainOpen = git({ pr: pr(7), extraPrs: [done] });
+    expect(step({}, mainOpen, [mainOpen.pr, done])).toEqual({ kind: "none" });
+    expect(step({ settledMerge: record([7]) }, mainOpen, [mainOpen.pr, done])).toEqual({
+      kind: "none",
+    });
     // The main one closed unmerged: the followed one's merge settles it.
     const closed = git({ pr: pr(7, { state: "CLOSED" }), extraPrs: [done] });
     expect(step({}, closed, [closed.pr, done])).toMatchObject({

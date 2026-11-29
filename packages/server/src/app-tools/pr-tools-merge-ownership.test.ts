@@ -460,14 +460,19 @@ describe("merge_when_ready", () => {
               };
               expect(yield* merge.delegatedAtFullAutonomy!(input)).toBe(true);
               yield* merge.run(input);
-              expect((yield* store.getThread(worker.thread.id)).boundPr).toMatchObject({
-                number: 13,
-                mergeWhenReady: {
-                  allowedBy: "autonomy",
-                  heldBy: "orchestrator",
-                  hold: "Independent review",
+              // The followed PR is armed where it is; the main PR stays as it was.
+              const armed = yield* store.getThread(worker.thread.id);
+              expect(armed.boundPr).toEqual({ repo: "acme/app", number: 12, monitor: false });
+              expect(armed.extraPrs).toMatchObject([
+                {
+                  number: 13,
+                  mergeWhenReady: {
+                    allowedBy: "autonomy",
+                    heldBy: "orchestrator",
+                    hold: "Independent review",
+                  },
                 },
-              });
+              ]);
               expect(yield* store.listRequests(thread.id)).toEqual([]);
               expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
             }),

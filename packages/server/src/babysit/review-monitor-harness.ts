@@ -89,7 +89,7 @@ export const reset = () => {
 export const FakePublisher = Layer.succeed(GitStatePublisher, {
   stateFor: () => Effect.sync(() => world.state),
   badgeFor: () => Effect.sync(() => world.boundBadge ?? world.state?.pr),
-  extraBadgesFor: () => Effect.succeed([]),
+  extraBadgesFor: () => Effect.sync(() => world.state?.extraPrs ?? []),
   stateForThread: () => Effect.sync(() => world.state),
   reconcile: () => Effect.void,
   checksRead: () => Effect.void,

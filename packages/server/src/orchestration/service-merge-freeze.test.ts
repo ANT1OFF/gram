@@ -769,4 +769,38 @@ describe.skipIf(!hasGit)("merge freezes", () => {
       );
     }),
   );
+
+  it.effect(
+    "a freeze disarms the auto-merge of a worker's own PR it follows with a merge set",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const { release } = yield* armedWorkspace(world);
+            // The release worker follows its own #13 beside another main PR, with a merge set.
+            yield* runtimes.updateThread(release.thread.id, (t) => ({
+              ...t,
+              boundPr: { repo: "acme/app", number: 99, monitor: false },
+              extraPrs: [
+                {
+                  repo: "acme/app",
+                  number: 13,
+                  monitor: false,
+                  mergeWhenReady: { method: "rebase", allowedBy: "autonomy", setAt: 1 },
+                },
+              ],
+            }));
+            yield* release.session.callTool("merge_freeze", {
+              repo: "acme/app",
+              reason: "release 1.6 cut",
+            });
+            expect(world.autoMergeCalls).toContain("disable acme/app#13");
+            expect(world.autoMerges.has("acme/app#13")).toBe(false);
+          }),
+        );
+      }),
+  );
 });

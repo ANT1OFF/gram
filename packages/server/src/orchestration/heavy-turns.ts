@@ -150,12 +150,15 @@ export const dueTurns = (turns: MachineTurns, now: number): ReadonlyArray<HeavyA
 
 /**
  * The kernel ended a process on the machine for memory at `at`: its slots halve for the window.
- * When one thread alone held room then, the kill was most likely its step; a second such kill of
- * the same thread within the window is `escalate`: its step needs a larger size, not its turn.
+ * `busy` is every thread with a command running on the machine then. When that is the one thread
+ * holding room and nobody else, the kill was its step's; a second such kill of the same thread
+ * within the window is `escalate`: its step needs a larger size, not its turn. A kill beside
+ * another thread's command, or with `busy` unknown, says nothing of whose step it was.
  */
 export const memoryKilled = (
   turns: MachineTurns,
   at: number,
+  busy?: ReadonlyArray<ThreadId>,
 ): { readonly turns: MachineTurns; readonly escalate?: ThreadId } => {
   const standing = live(turns, at);
   const lowered = {
@@ -165,6 +168,9 @@ export const memoryKilled = (
   };
   const [alone, ...others] = standing.holds;
   if (alone === undefined || others.length > 0) return { turns: lowered };
+  const onlyItsStep =
+    busy !== undefined && busy.length > 0 && busy.every((thread) => thread === alone.thread);
+  if (!onlyItsStep) return { turns: lowered };
   const before = standing.soloKills.find((kill) => kill.thread === alone.thread);
   if (before !== undefined && at - before.at < SAME_STEP_MS) return { turns: lowered };
   const again = before !== undefined;

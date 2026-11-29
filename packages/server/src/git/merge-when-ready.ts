@@ -2,18 +2,13 @@ import {
   agentOwnsPrEvents,
   AppToolError,
   currentBaseOf,
-  isLocalHost,
   samePr,
-  mergePolicyReady,
   mergeReviewPolicyOf,
   reviewBotsOf,
   autonomyOf,
   mergeAfterDependencies,
-  localCheckOnHead,
   mergeFreezeText,
   type BoundPr,
-  type LocalCheckPass,
-  type ReviewBot,
   type GitState,
   type MergeIntent,
   type PrStatus,
@@ -21,7 +16,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
-import { fullAutoMayChangeAutoMerge, gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
+import { autoMergeControls } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
   userMergeAuthorizationMatches,
@@ -39,16 +34,25 @@ import * as Stream from "effect/Stream";
 import * as Cause from "effect/Cause";
 import { forThread } from "../embedding/gh-thread.ts";
 import { EventHub } from "../events/event-hub.ts";
-import { folderExists, ghFolderOf } from "../fs/folders.ts";
+import { ghFolderOf } from "../fs/folders.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import type { MergeFence, PendingMerge } from "../persistence/merge-fence.ts";
 import { ThreadStore, type ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { isBadgeOf } from "./extra-prs.ts";
-import { type CheckSite, checkSiteOf } from "./check-site.ts";
+import {
+  bindingOf,
+  bindingsOf,
+  editBinding,
+  isBadgeOf,
+  isMainPr,
+  type PrRef,
+} from "./extra-prs.ts";
+import { ASK_AGAIN, approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
+import { checkSiteFor, makeMergeChecks, noCheckoutIn, repoDirOf } from "./merge-sites.ts";
 import { LocalChecks, type LocalCheck } from "./local-checks.ts";
-import { makeCheckSettle } from "./merge-check-cancel.ts";
+import { armedOf, makeCheckSettle } from "./merge-check-cancel.ts";
+import { armedKeys, prKey } from "./merge-attempts.ts";
 import { MergeFreezes } from "./merge-freezes.ts";
 import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
@@ -97,78 +101,12 @@ const MOVED_BASES_KEPT = 32;
 const baseKey = (repo: string, baseRef: string | undefined) =>
   `${repo.toLowerCase()}\u0000${baseRef ?? ""}`;
 
-const ASK_AGAIN = "call merge_when_ready again, so the user approves what it would merge now";
-
-/**
- * Why the user's approval of `intent` no longer covers the PR `badge` shows, or `undefined`. A user
- * approval covers the base its card named, and on a fork the exact head too: anyone who can push
- * to a fork can move its head, so a new head there merges or runs nothing until the user approves
- * it. A head in the repository itself moves only by those the repository lets push. An approval
- * recorded before Gram recorded what it covers asks again. `autonomy` intents recheck ownership at
- * launch instead.
- */
-export const approvalBlocker = (intent: MergeIntent, badge: PrStatus): string | undefined => {
-  if (intent.allowedBy !== "user") return undefined;
-  const approved = intent.approved;
-  if (approved === undefined)
-    return `the user's approval doesn't say which head and base it covers; ${ASK_AGAIN}`;
-  if (badge.baseRef === undefined) return "its base branch isn't known yet";
-  if (badge.baseRef !== approved.baseRef)
-    return `its base changed from ${approved.baseRef} to ${badge.baseRef} after the user approved it; ${ASK_AGAIN}`;
-  if (approved.fork && badge.headRefOid !== approved.head)
-    return `its head is on a fork${approved.headRepo === undefined ? "" : ` (${approved.headRepo})`} and moved from ${approved.head.slice(0, 7)}, the head the user approved, to ${badge.headRefOid?.slice(0, 7) ?? "an unknown commit"}; Gram neither checks nor merges a new fork head until the user approves it: ${ASK_AGAIN}`;
-  return undefined;
-};
-
-/**
- * Why the PR `badge` shows isn't to be merged now, before `after` is asked about, or `undefined`
- * when it is ready. A badge that didn't read the reviews can't say the approval is on its head.
- */
-export const mergeBlocker = (
-  intent: MergeIntent,
-  badge: PrStatus,
-  policy: "solo" | "bot" = "bot",
-  bots?: ReadonlyArray<ReviewBot>,
-  localCheck?: LocalCheckPass,
-  declaredCi?: boolean,
-): string | undefined => {
-  if (intent.hold !== undefined) return `held: ${intent.hold}`;
-  if (badge.state !== "OPEN") return `it is ${badge.state.toLowerCase()}`;
-  if (badge.headRefOid === undefined) return "its head isn't known yet";
-  if (intent.failedOn === badge.headRefOid) return "a merge of this head was refused";
-  const drift = approvalBlocker(intent, badge);
-  if (drift !== undefined) return drift;
-  if (badge.reviewUnread === true) return "its reviews weren't read";
-  if (!mergePolicyReady(badge, policy, bots, localCheck, declaredCi))
-    return policy === "bot"
-      ? "not approved on its head, green and clean yet"
-      : declaredCi === true
-        ? "not fresh, its base's declared CI not passing on its head, or not allowed by GitHub yet"
-        : localCheckOnHead(badge, localCheck)
-          ? badge.mergeChecks === "pending"
-            ? "locally checked, waiting on the CI jobs its merge policy always requires"
-            : "locally checked, but not fresh, free of failing checks and allowed by GitHub yet"
-          : "not fresh, green (or locally checked on its head) and allowed by GitHub yet";
-  return undefined;
-};
-
-const repoDirOf = (thread: Thread) =>
-  Effect.gen(function* () {
-    const cwd = thread.checkout.path;
-    return (yield* folderExists(cwd)) || thread.checkout.repoRoot === undefined
-      ? cwd
-      : thread.checkout.repoRoot;
-  });
-
-const checkSiteFor = (thread: Thread, here: Effect.Effect<string>): Effect.Effect<CheckSite> =>
-  isLocalHost(thread.checkout)
-    ? here
-    : Effect.succeed(checkSiteOf(thread.checkout, thread.checkout.path));
-
-const ghDirOf = (thread: Thread) => ghFolderOf(thread.checkout);
+export { approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
 
 const fenceRefusal = (message: string) =>
   new AppToolError({ tool: "resolve_merge_fence", message });
+
+const ghDirOf = (thread: Thread) => ghFolderOf(thread.checkout);
 
 export interface MergeWhenReadyShape {
   /** Explicit, approved reconciliation only; Github terminal state is always read by Gram. */
@@ -191,20 +129,26 @@ export interface MergeWhenReadyShape {
     AppToolError
   >;
   /**
-   * Looks at `threadId`'s PR now, as a new state would, so an intent set on a ready PR merges it and
-   * one waiting on `after` asks again at once.
+   * Looks at `pr` of `threadId` now, or at each of its PRs, as a new state would, so an intent set
+   * on a ready PR merges it and one waiting on `after` asks again at once. A merge already being
+   * launched is never interrupted.
    */
-  readonly check: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly check: (threadId: ThreadId, pr?: PrRef) => Effect.Effect<void>;
   /**
-   * Runs `change` to a thread's intent with no merge of it between its last look and its launch:
-   * the attempt under way is stopped first, and the PR is looked at again after.
+   * Runs `change` to the intent of `pr` of a thread, or to its intents, with no merge between its
+   * last look and its launch: the attempts under way are stopped first, and looked at again after.
    */
-  readonly mutate: <A, E>(threadId: ThreadId, change: Effect.Effect<A, E>) => Effect.Effect<A, E>;
+  readonly mutate: <A, E>(
+    threadId: ThreadId,
+    change: Effect.Effect<A, E>,
+    pr?: PrRef,
+  ) => Effect.Effect<A, E>;
   /**
-   * Under solo, runs Gram's own full check of the thread's bound PR now: its head as GitHub has it,
-   * merged onto its base's tip. A pass for that exact pair is reused, a failure is run again. The
-   * thread is told how it ends, and an armed merge looks again on a pass. Never takes a commit from
-   * the caller: what is checked is what GitHub would merge.
+   * Under solo, runs Gram's own full check of a PR the thread binds now (its main one unless `pr`
+   * names another), in the thread's checkout in that PR's repo: its head as GitHub has it, merged
+   * onto its base's tip. A pass for that exact pair is reused, a failure is run again. The thread
+   * is told how it ends, and an armed merge looks again on a pass. Never takes a commit from the
+   * caller: what is checked is what GitHub would merge.
    */
   readonly runLocalCheck: (
     threadId: ThreadId,
@@ -213,6 +157,8 @@ export interface MergeWhenReadyShape {
       readonly start?: boolean | undefined;
       /** Cancels the PR's running checks instead, unless an armed merge would start them again. */
       readonly cancel?: boolean | undefined;
+      /** A PR the thread binds; its main one when absent. */
+      readonly pr?: PrRef | undefined;
     },
   ) => Effect.Effect<LocalCheckStart>;
   /** `fullAutoMayChangeAutoMerge`, with the server's own gh. */
@@ -228,7 +174,7 @@ interface BaseTurn {
   readonly threadId: ThreadId;
   readonly pr: BoundPr;
   readonly listener: string;
-  readonly queued: Set<ThreadId>;
+  readonly queued: Map<string, { readonly threadId: ThreadId; readonly pr: PrRef }>;
 }
 
 type LocalCheckStart =
@@ -263,65 +209,31 @@ export const MergeWhenReadyLive = Layer.effect(
       freezes
         .holding(pr.repo, base, pr.number, by.workspaceId)
         .pipe(Effect.map((freeze) => (freeze === undefined ? undefined : mergeFreezeText(freeze))));
-
-    const declaredCiOnlyFor = (thread: Thread) =>
-      isLocalHost(thread.checkout) || localChecks === undefined
-        ? Effect.succeed(false)
-        : localChecks
-            .configuration(checkSiteOf(thread.checkout, thread.checkout.path), thread.projectId)
-            .pipe(Effect.map((found) => found.declaredCiOnly === true));
-
-    const localCheckFor = (thread: Thread, badge: PrStatus) =>
-      Effect.gen(function* () {
-        if (localChecks === undefined) return undefined;
-        const found = yield* localChecks.lookup(
-          yield* checkSiteFor(thread, repoDirOf(thread)),
-          badge.headRefOid,
-          currentBaseOf(badge),
-          thread.projectId,
-        );
-        const cutoff =
-          thread.boundPr === undefined
-            ? undefined
-            : verificationAfter.get(baseKey(thread.boundPr.repo, badge.baseRef));
-        return found?.status === "passed" && (cutoff === undefined || found.startedAt > cutoff)
-          ? found
-          : undefined;
-      });
-
-    const policyFor = (thread: Thread, repo: string) =>
-      Effect.gen(function* () {
-        const workspace =
-          thread.workspaceId === undefined
-            ? undefined
-            : yield* store
-                .getWorkspace(thread.workspaceId)
-                .pipe(Effect.orElseSucceed(() => undefined));
-        const bots = reviewBotsOf(yield* store.getSettings);
-        return {
-          paused: pausedFor(workspace, thread),
-          policy: mergeReviewPolicyOf(workspace?.charter, repo, bots),
-          bots,
-        };
-      });
+    const { siteOf, declaredCiOnlyFor, localCheckFor, policyFor } = makeMergeChecks(
+      store,
+      localChecks,
+      (repo, baseRef) => verificationAfter.get(baseKey(repo, baseRef)),
+    );
 
     const blockerFor = (
       thread: Thread,
-      repo: string,
+      pr: PrRef,
       intent: MergeIntent,
       badge: PrStatus,
       known?: { readonly localCheck: LocalCheck | undefined },
     ) =>
       Effect.gen(function* () {
-        const { paused, policy, bots } = yield* policyFor(thread, repo);
+        const { paused, policy, bots } = yield* policyFor(thread, pr.repo);
         if (paused !== undefined) return paused;
         const localCheck =
           policy !== "solo"
             ? undefined
             : known !== undefined
               ? known.localCheck
-              : yield* localCheckFor(thread, badge);
-        const declaredCi = policy === "solo" && (yield* declaredCiOnlyFor(thread));
+              : yield* localCheckFor(thread, pr, badge);
+        if (policy === "solo" && (yield* siteOf(thread, pr)) === undefined)
+          return noCheckoutIn(pr.repo);
+        const declaredCi = policy === "solo" && (yield* declaredCiOnlyFor(thread, pr));
         return mergeBlocker(intent, badge, policy, bots, localCheck, declaredCi);
       });
 
@@ -350,8 +262,15 @@ export const MergeWhenReadyLive = Layer.effect(
         return scope;
       });
 
-    const attempts = yield* FiberMap.make<ThreadId>();
-    const attemptHeads = new Map<ThreadId, string>();
+    const badgeOf = (thread: Thread, pr: PrRef) =>
+      isMainPr(thread, pr)
+        ? publisher.badgeFor(thread)
+        : publisher
+            .extraBadgesFor(thread)
+            .pipe(Effect.map((badges) => badges.find((badge) => isBadgeOf(badge, pr))));
+
+    const attempts = yield* FiberMap.make<string>();
+    const attemptHeads = new Map<string, { readonly threadId: ThreadId; readonly head: string }>();
     const locks = makeKeyedLock<ThreadId>();
     const serial = locks.withLock;
     const baseLocks = makeKeyedLock<string>();
@@ -503,23 +422,25 @@ export const MergeWhenReadyLive = Layer.effect(
 
     const setIntent = (
       threadId: ThreadId,
-      bound: BoundPr,
+      bound: PrRef,
       change: (intent: MergeIntent) => MergeIntent | undefined,
       setAt?: number,
     ) =>
       runtimes
         .updateThread(threadId, (t) => {
-          const current = t.boundPr;
-          if (current === undefined || !samePr(current, bound)) return t;
-          const intent = current.mergeWhenReady;
+          const intent = bindingOf(t, bound)?.mergeWhenReady;
           if (intent === undefined || (setAt !== undefined && intent.setAt !== setAt)) return t;
           const next = change(intent);
-          const { mergeWhenReady: _, ...rest } = current;
-          if (next !== undefined) return { ...t, boundPr: { ...rest, mergeWhenReady: next } };
-          if ([...unsettled.values()].some((p) => p.threadId === threadId && samePr(p.pr, bound)))
-            return { ...t, boundPr: rest };
-          const { mergeWaiting: __, ...done } = rest;
-          return { ...t, boundPr: done };
+          const fenced = [...unsettled.values()].some(
+            (p) => p.threadId === threadId && samePr(p.pr, bound),
+          );
+          return editBinding(t, bound, (current) => {
+            const { mergeWhenReady: _, ...rest } = current;
+            if (next !== undefined) return { ...rest, mergeWhenReady: next };
+            if (fenced) return rest;
+            const { mergeWaiting: __, ...done } = rest;
+            return done;
+          });
         })
         .pipe(Effect.ignore);
 
@@ -546,8 +467,8 @@ export const MergeWhenReadyLive = Layer.effect(
       loud = false,
     ) =>
       Effect.gen(function* () {
-        const current = (yield* store.getThread(thread.id)).boundPr;
-        if (current === undefined || !samePr(current, bound)) return;
+        const current = bindingOf(yield* store.getThread(thread.id), bound);
+        if (current === undefined) return;
         const pending = [...unsettled.values()].find(
           (p) => p.threadId === thread.id && samePr(p.pr, bound),
         );
@@ -564,24 +485,17 @@ export const MergeWhenReadyLive = Layer.effect(
           same?.told !== true &&
           (pending !== undefined || (loud && now - since >= RECHECKS_BEFORE_TELLING * recheckMs));
         if (same !== undefined && !telling) return;
-        yield* runtimes.updateThread(thread.id, (t) => {
-          if (t.boundPr === undefined || !samePr(t.boundPr, bound)) return t;
-          const { mergeWaiting: _, ...rest } = t.boundPr;
-          return {
-            ...t,
-            boundPr:
-              why === undefined
-                ? rest
-                : {
-                    ...rest,
-                    mergeWaiting: {
-                      why,
-                      since,
-                      ...(telling ? { told: true as const } : {}),
-                    },
-                  },
-          };
-        });
+        yield* runtimes.updateThread(thread.id, (t) =>
+          editBinding(t, bound, (binding) => {
+            const { mergeWaiting: _, ...rest } = binding;
+            return why === undefined
+              ? rest
+              : {
+                  ...rest,
+                  mergeWaiting: { why, since, ...(telling ? { told: true as const } : {}) },
+                };
+          }),
+        );
         if (!telling || why === undefined) return;
         yield* Effect.logWarning("merge_when_ready still waits").pipe(
           Effect.annotateLogs({ threadId: thread.id, pr: prName(bound), why }),
@@ -634,7 +548,7 @@ export const MergeWhenReadyLive = Layer.effect(
         { onlyIfMissing: true },
       ).pipe(Effect.asVoid);
 
-    const attempt = (threadId: ThreadId, head: string, tries = 0): Effect.Effect<void> =>
+    const attempt = (threadId: ThreadId, pr: PrRef, head: string, tries = 0): Effect.Effect<void> =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (
@@ -643,12 +557,12 @@ export const MergeWhenReadyLive = Layer.effect(
           thread.value.babysit?.phase === "watching"
         )
           return;
-        const bound = thread.value.boundPr;
+        const bound = bindingOf(thread.value, pr);
         const intent = bound?.mergeWhenReady;
         if (bound === undefined || intent === undefined) return;
-        const badge = yield* publisher.badgeFor(thread.value);
+        const badge = yield* badgeOf(thread.value, bound);
         if (badge === undefined || !isBadgeOf(badge, bound) || badge.headRefOid !== head) return;
-        if ((yield* blockerFor(thread.value, bound.repo, intent, badge)) !== undefined) return;
+        if ((yield* blockerFor(thread.value, bound, intent, badge)) !== undefined) return;
         const frozen = yield* frozenFor(thread.value, bound, badge.baseRef);
         if (frozen !== undefined) return yield* noteWait(thread.value, bound, frozen);
         const cwd = thread.value.checkout.path;
@@ -669,7 +583,9 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${waiting.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, head))));
+          return yield* recheck.pipe(
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
+          );
         }
         let launchedLocalCheck: LocalCheck | undefined;
         let foundMerged = false;
@@ -677,7 +593,7 @@ export const MergeWhenReadyLive = Layer.effect(
           threadId,
           Effect.gen(function* () {
             const now = yield* store.getThread(threadId).pipe(Effect.option);
-            const standing = Option.isSome(now) ? now.value.boundPr : undefined;
+            const standing = Option.isSome(now) ? bindingOf(now.value, bound) : undefined;
             if (
               Option.isNone(now) ||
               now.value.parked ||
@@ -766,8 +682,9 @@ export const MergeWhenReadyLive = Layer.effect(
                   Effect.gen(function* () {
                     const { policy } = yield* policyFor(now.value, bound.repo);
                     const localCheck =
-                      policy === "solo" ? yield* localCheckFor(now.value, badge) : undefined;
-                    const declaredCi = policy === "solo" && (yield* declaredCiOnlyFor(now.value));
+                      policy === "solo" ? yield* localCheckFor(now.value, bound, badge) : undefined;
+                    const declaredCi =
+                      policy === "solo" && (yield* declaredCiOnlyFor(now.value, bound));
                     const read = yield* providerPr
                       .status(
                         ghCwd,
@@ -809,19 +726,19 @@ export const MergeWhenReadyLive = Layer.effect(
                     if (
                       (localCheck !== undefined &&
                         (yield* policyFor(now.value, bound.repo)).policy !== "solo") ||
-                      (yield* blockerFor(now.value, bound.repo, standingIntent, fresh, {
+                      (yield* blockerFor(now.value, bound, standingIntent, fresh, {
                         localCheck,
                       })) !== undefined
                     )
                       return undefined;
                     if (
                       localCheck !== undefined &&
-                      (yield* localCheckFor(now.value, fresh)) !== localCheck
+                      (yield* localCheckFor(now.value, bound, fresh)) !== localCheck
                     )
                       return undefined;
                     launchedLocalCheck = localCheck;
                     const latest = yield* store.getThread(threadId);
-                    const latestBound = latest.boundPr;
+                    const latestBound = bindingOf(latest, bound);
                     const latestWorkspace =
                       latest.workspaceId === undefined
                         ? undefined
@@ -881,7 +798,7 @@ export const MergeWhenReadyLive = Layer.effect(
                           final.thread,
                           final.context,
                         ) ||
-                        JSON.stringify(final.thread.boundPr?.mergeWhenReady) !==
+                        JSON.stringify(bindingOf(final.thread, bound)?.mergeWhenReady) !==
                           JSON.stringify(intent) ||
                         JSON.stringify(final.thread.checkout) !==
                           JSON.stringify(reusedScope.thread.checkout) ||
@@ -906,7 +823,7 @@ export const MergeWhenReadyLive = Layer.effect(
                     }
                     if (
                       localCheck !== undefined &&
-                      (yield* localCheckFor(latest, fresh)) !== localCheck
+                      (yield* localCheckFor(latest, bound, fresh)) !== localCheck
                     )
                       return undefined;
                     const frozenNow = yield* frozenFor(latest, bound, fresh.baseRef);
@@ -915,7 +832,7 @@ export const MergeWhenReadyLive = Layer.effect(
                       current: Thread | undefined,
                       context: ThreadUpdateContext | undefined,
                     ): boolean => {
-                      const binding = current?.boundPr;
+                      const binding = current === undefined ? undefined : bindingOf(current, bound);
                       if (
                         current === undefined ||
                         context === undefined ||
@@ -1038,9 +955,14 @@ export const MergeWhenReadyLive = Layer.effect(
           }),
         );
         if (foundMerged)
-          yield* FiberMap.run(aftermath, `found\u0000${threadId}`, afterMerge(threadId, bound), {
-            onlyIfMissing: true,
-          });
+          yield* FiberMap.run(
+            aftermath,
+            `found\u0000${prKey(threadId, bound)}`,
+            afterMerge(threadId, bound),
+            {
+              onlyIfMissing: true,
+            },
+          );
         if (launched === undefined) return yield* noteWait(thread.value, bound, undefined);
         if ("waitingAfter" in launched) {
           yield* Effect.logDebug("merge_when_ready waits").pipe(
@@ -1051,7 +973,9 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${launched.waitingAfter.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, head))));
+          return yield* recheck.pipe(
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
+          );
         }
         if ("claimed" in launched) {
           yield* noteWait(
@@ -1059,7 +983,9 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             "another thread bound it or its merge's authority changed just before the launch",
           );
-          return yield* recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, head))));
+          return yield* recheck.pipe(
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
+          );
         }
         if ("frozen" in launched) return yield* noteWait(thread.value, bound, launched.frozen);
         if ("undeclared" in launched) {
@@ -1099,7 +1025,7 @@ export const MergeWhenReadyLive = Layer.effect(
             true,
           );
           return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, head, tries))),
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries))),
           );
         }
         yield* noteWait(thread.value, bound, undefined);
@@ -1123,7 +1049,7 @@ export const MergeWhenReadyLive = Layer.effect(
             );
           }
           return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, head, tries + 1))),
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries + 1))),
           );
         }
         const out = launched.out;
@@ -1148,12 +1074,13 @@ export const MergeWhenReadyLive = Layer.effect(
         yield* Effect.logInfo("merge_when_ready merged").pipe(
           Effect.annotateLogs({ threadId, pr: prName(bound), head }),
         );
+        const site = yield* siteOf(thread.value, bound);
         const configuration =
-          localChecks === undefined
+          localChecks === undefined || site === undefined
             ? undefined
             : yield* localChecks.configuration(
-                yield* checkSiteFor(thread.value, Effect.succeed(cwd)),
-                thread.value.projectId,
+                yield* checkSiteFor(site.checkout, Effect.succeed(site.checkout.path)),
+                site.projectId,
               );
         const gateNotice =
           (yield* policyFor(thread.value, bound.repo)).policy === "solo" &&
@@ -1188,10 +1115,10 @@ export const MergeWhenReadyLive = Layer.effect(
         forThread(threadId),
       );
 
-    const lookAfresh = (threadId: ThreadId): Effect.Effect<void> =>
+    const lookAfresh = (threadId: ThreadId, pr: PrRef): Effect.Effect<void> =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
-        const bound = Option.isSome(thread) ? thread.value.boundPr : undefined;
+        const bound = Option.isSome(thread) ? bindingOf(thread.value, pr) : undefined;
         if (Option.isNone(thread) || bound?.mergeWhenReady === undefined) return;
         const read = yield* providerPr
           .status(
@@ -1201,23 +1128,27 @@ export const MergeWhenReadyLive = Layer.effect(
             { fresh: true },
           )
           .pipe(Effect.orElseSucceed(() => undefined));
-        yield* stop(threadId);
-        yield* evaluate(thread.value, read ?? (yield* publisher.badgeFor(thread.value)));
+        yield* stopPr(threadId, bound);
+        yield* evaluate(thread.value, bound, read ?? (yield* badgeOf(thread.value, bound)));
       }).pipe(forThread(threadId));
 
-    const afterMerge = (threadId: ThreadId, bound: Pick<BoundPr, "repo" | "number">) =>
+    const afterMerge = (threadId: ThreadId, merged: PrRef) =>
       Effect.gen(function* () {
         const others = (yield* store.listThreads)
-          .filter(
-            (other) =>
-              other.id !== threadId &&
-              other.boundPr?.mergeWhenReady !== undefined &&
-              other.boundPr.repo.toLowerCase() === bound.repo.toLowerCase(),
+          .flatMap((other) =>
+            bindingsOf(other)
+              .filter(
+                (bound) =>
+                  bound.mergeWhenReady !== undefined &&
+                  bound.repo.toLowerCase() === merged.repo.toLowerCase() &&
+                  !(other.id === threadId && samePr(bound, merged)),
+              )
+              .map((bound) => ({ other, bound, setAt: bound.mergeWhenReady!.setAt })),
           )
-          .toSorted((a, b) => a.boundPr!.mergeWhenReady!.setAt - b.boundPr!.mergeWhenReady!.setAt);
-        for (const other of others) {
+          .toSorted((a, b) => a.setAt - b.setAt);
+        for (const { other, bound } of others) {
           yield* refreshes.request(other.checkout.path, true, { expectChange: true });
-          yield* lookAfresh(other.id);
+          yield* lookAfresh(other.id, bound);
         }
       });
 
@@ -1230,15 +1161,27 @@ export const MergeWhenReadyLive = Layer.effect(
           const turn = turns.get(key);
           if (turn?.listener !== listener) return;
           turns.delete(key);
-          for (const threadId of turn.queued) yield* lookAfresh(threadId);
+          for (const queued of turn.queued.values()) yield* lookAfresh(queued.threadId, queued.pr);
         }),
         { onlyIfMissing: true },
       );
 
-    const stop = (threadId: ThreadId) => {
-      attemptHeads.delete(threadId);
-      return FiberMap.remove(attempts, threadId);
-    };
+    const stopKey = (key: string) =>
+      Effect.suspend(() => {
+        attemptHeads.delete(key);
+        return FiberMap.remove(attempts, key);
+      });
+
+    const stopPr = (threadId: ThreadId, pr: PrRef) => stopKey(prKey(threadId, pr));
+
+    const stop = (threadId: ThreadId, keep?: (key: string) => boolean) =>
+      Effect.suspend(() =>
+        Effect.forEach(
+          [...attemptHeads].filter(([key, each]) => each.threadId === threadId && !keep?.(key)),
+          ([key]) => stopKey(key),
+          { discard: true },
+        ),
+      );
 
     const listening = new Set<string>();
     const turnLocks = makeKeyedLock<string>();
@@ -1253,19 +1196,29 @@ export const MergeWhenReadyLive = Layer.effect(
         key,
         Effect.gen(function* () {
           if (listening.has(listener)) return "running" as const;
-          const take = (queued: Set<ThreadId>) => {
+          const take = (queued: BaseTurn["queued"]) => {
             turns.set(key, { threadId, pr: bound, listener, queued });
             listening.add(listener);
             return "claimed" as const;
           };
           const turn = turns.get(key);
-          if (turn === undefined || turn.threadId === threadId)
-            return take(turn?.queued ?? new Set());
+          if (turn === undefined) return take(new Map());
+          if (turn.threadId === threadId) {
+            const self = samePr(turn.pr, bound)
+              ? undefined
+              : yield* store.getThread(threadId).pipe(Effect.option);
+            if (
+              self === undefined ||
+              Option.isNone(self) ||
+              bindingOf(self.value, turn.pr)?.mergeWhenReady === undefined
+            )
+              return take(turn.queued);
+          }
           const waits = {
             waits: `its check waits for ${prName(turn.pr)}, whose merge would move the base`,
           };
           const queue = () => {
-            turn.queued.add(threadId);
+            turn.queued.set(prKey(threadId, bound), { threadId, pr: bound });
             return waits;
           };
           if (listening.has(turn.listener)) return queue();
@@ -1276,9 +1229,7 @@ export const MergeWhenReadyLive = Layer.effect(
               if (turns.get(key) !== turn) return "gone" as const;
               const armed =
                 Option.isSome(holder) &&
-                holder.value.boundPr !== undefined &&
-                samePr(holder.value.boundPr, turn.pr) &&
-                holder.value.boundPr.mergeWhenReady !== undefined;
+                bindingOf(holder.value, turn.pr)?.mergeWhenReady !== undefined;
               if (armed) return "held" as const;
               return take(turn.queued);
             }),
@@ -1323,7 +1274,7 @@ export const MergeWhenReadyLive = Layer.effect(
         if (paused || policy !== "solo") return undefined;
         if (mergeBlocker(intent, badge, "solo", bots, { head, base }) !== undefined)
           return undefined;
-        const listener = `${thread.id}\u0000${head}\u0000${base}`;
+        const listener = `${prKey(thread.id, bound)}\u0000${head}\u0000${base}`;
         if (listening.has(listener)) return undefined;
         const key = baseKey(bound.repo, badge.baseRef);
         if (movedBases.get(key)?.includes(base))
@@ -1331,13 +1282,15 @@ export const MergeWhenReadyLive = Layer.effect(
         const provenance = yield* checkProvenance(thread, bound, badge, head, intent);
         if (provenance !== undefined)
           return `Gram doesn't run its own check of ${head.slice(0, 7)} on this machine, since ${prName(bound)} isn't this thread's own (${explainOwnershipBlocker(provenance).reason}) and the user didn't approve merging this head; CI on the head can still satisfy the merge, or ${ASK_AGAIN}`;
-        const dir = yield* checkSiteFor(thread, repoDirOf(thread));
+        const site = yield* siteOf(thread, bound);
+        if (site === undefined) return noCheckoutIn(bound.repo);
+        const dir = yield* checkSiteFor(site.checkout, repoDirOf(site.checkout));
         const claim = yield* claimTurn(key, thread.id, bound, listener);
         if (claim === "running") return undefined;
         if (claim !== "claimed") return claim.waits;
         const found = yield* localChecks
           .ensure(dir, head, base, {
-            projectId: thread.projectId,
+            ...(site.projectId === undefined ? {} : { projectId: site.projectId }),
             approvalThread: thread.id,
             pr: bound,
             since: intent.setAt,
@@ -1349,7 +1302,7 @@ export const MergeWhenReadyLive = Layer.effect(
                     ? Effect.void
                     : tell(thread, bound, localCheckFailedText(bound, done), "local-check"),
                 ),
-                Effect.andThen(Effect.suspend(() => check(thread.id))),
+                Effect.andThen(Effect.suspend(() => check(thread.id, bound))),
                 Effect.andThen(
                   Effect.suspend(() =>
                     turnOver(key, listener, done.status === "passed" ? recheck : Effect.void),
@@ -1371,16 +1324,23 @@ export const MergeWhenReadyLive = Layer.effect(
         return undefined;
       });
 
-    const evaluate = (thread: Thread, badge: PrStatus | undefined): Effect.Effect<void> =>
+    const evaluate = (
+      thread: Thread,
+      pr: PrRef | undefined,
+      badge: PrStatus | undefined,
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
-        yield* settleChecks(thread, badge);
-        const bound = thread.boundPr;
+        yield* settleChecks(thread, badge, pr);
+        const armed = armedKeys(thread);
+        yield* stop(thread.id, (key) => armed.has(key));
+        const bound = pr === undefined ? undefined : bindingOf(thread, pr);
         const intent = bound?.mergeWhenReady;
-        if (bound === undefined || intent === undefined) return yield* stop(thread.id);
+        if (bound === undefined || intent === undefined) return;
+        const halt = stopPr(thread.id, bound);
         if (thread.parked || badge === undefined || !isBadgeOf(badge, bound)) return;
-        if (thread.babysit?.phase === "watching") return yield* stop(thread.id);
+        if (thread.babysit?.phase === "watching") return yield* halt;
         if (badge.state !== "OPEN") {
-          yield* stop(thread.id);
+          yield* halt;
           yield* setIntent(thread.id, bound, () => undefined, intent.setAt);
           if (badge.state === "CLOSED")
             yield* tell(
@@ -1395,7 +1355,7 @@ export const MergeWhenReadyLive = Layer.effect(
           intent.hold === undefined ? yield* frozenFor(thread, bound, badge.baseRef) : undefined;
         if (frozen !== undefined) {
           yield* noteWait(thread, bound, frozen);
-          return yield* stop(thread.id);
+          return yield* halt;
         }
         const drift =
           intent.hold === undefined && head !== undefined && badge.baseRef !== undefined
@@ -1405,24 +1365,22 @@ export const MergeWhenReadyLive = Layer.effect(
           if (bound.mergeWaiting?.why !== drift)
             yield* tell(thread, bound, `merge_when_ready on ${prName(bound)} waits: ${drift}.`);
           yield* noteWait(thread, bound, drift);
-          return yield* stop(thread.id);
+          return yield* halt;
         }
-        if (
-          (yield* blockerFor(thread, bound.repo, intent, badge)) !== undefined ||
-          head === undefined
-        ) {
+        if ((yield* blockerFor(thread, bound, intent, badge)) !== undefined || head === undefined) {
           yield* noteWait(thread, bound, yield* startLocalCheck(thread, bound, intent, badge));
-          return yield* stop(thread.id);
+          return yield* halt;
         }
-        const same = attemptHeads.get(thread.id) === head;
-        attemptHeads.set(thread.id, head);
+        const key = prKey(thread.id, bound);
+        const same = attemptHeads.get(key)?.head === head;
+        attemptHeads.set(key, { threadId: thread.id, head });
         yield* FiberMap.run(
           attempts,
-          thread.id,
-          attempt(thread.id, head).pipe(
+          key,
+          attempt(thread.id, bound, head).pipe(
             Effect.ensuring(
               Effect.sync(() => {
-                if (attemptHeads.get(thread.id) === head) attemptHeads.delete(thread.id);
+                if (attemptHeads.get(key)?.head === head) attemptHeads.delete(key);
               }),
             ),
           ),
@@ -1430,11 +1388,26 @@ export const MergeWhenReadyLive = Layer.effect(
         );
       });
 
+    const evaluateAll = (
+      thread: Thread,
+      main: PrStatus | undefined,
+      extras: ReadonlyArray<PrStatus>,
+    ) =>
+      Effect.gen(function* () {
+        yield* evaluate(thread, thread.boundPr, main);
+        for (const extra of thread.extraPrs ?? [])
+          yield* evaluate(
+            thread,
+            extra,
+            extras.find((badge) => isBadgeOf(badge, extra)),
+          );
+      });
+
     for (const key of unsettled.keys()) yield* watchFence(key);
 
     yield* publisher.observe(
       {
-        onState: (thread, state: GitState) => evaluate(thread, state.pr),
+        onState: (thread, state: GitState) => evaluateAll(thread, state.pr, state.extraPrs ?? []),
         onRound: () => Effect.void,
       },
       { replay: true },
@@ -1450,7 +1423,7 @@ export const MergeWhenReadyLive = Layer.effect(
         const id = thread.workspaceId;
         if (
           id !== undefined &&
-          thread.boundPr?.mergeWhenReady !== undefined &&
+          bindingsOf(thread).some((bound) => bound.mergeWhenReady !== undefined) &&
           (resumed.includes(id) || resumed.includes(`${id}\u0000${thread.spawnedBy?.feature}`))
         ) {
           yield* check(thread.id);
@@ -1475,14 +1448,10 @@ export const MergeWhenReadyLive = Layer.effect(
     yield* freezes.changes.pipe(
       Stream.runForEach((change) =>
         Effect.gen(function* () {
-          for (const thread of yield* store.listThreads) {
-            if (
-              thread.boundPr?.mergeWhenReady !== undefined &&
-              thread.boundPr.repo.toLowerCase() === change.repo.toLowerCase()
-            ) {
-              yield* check(thread.id);
-            }
-          }
+          for (const thread of yield* store.listThreads)
+            for (const bound of armedOf(thread))
+              if (bound.repo.toLowerCase() === change.repo.toLowerCase())
+                yield* check(thread.id, bound);
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("merge_when_ready freeze check failed").pipe(
@@ -1494,12 +1463,20 @@ export const MergeWhenReadyLive = Layer.effect(
       Effect.forkScoped,
     );
 
-    const check: MergeWhenReadyShape["check"] = (threadId) =>
+    const check: MergeWhenReadyShape["check"] = (threadId, pr) =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (Option.isNone(thread)) return;
+        if (pr !== undefined) {
+          yield* stopPr(threadId, pr);
+          return yield* evaluate(thread.value, pr, yield* badgeOf(thread.value, pr));
+        }
         yield* stop(threadId);
-        yield* evaluate(thread.value, yield* publisher.badgeFor(thread.value));
+        yield* evaluateAll(
+          thread.value,
+          yield* publisher.badgeFor(thread.value),
+          thread.value.extraPrs === undefined ? [] : yield* publisher.extraBadgesFor(thread.value),
+        );
       });
 
     const runLocalCheck: MergeWhenReadyShape["runLocalCheck"] = (threadId, options) =>
@@ -1507,9 +1484,15 @@ export const MergeWhenReadyLive = Layer.effect(
         if (localChecks === undefined) return { refused: "Gram's local checks aren't available" };
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (Option.isNone(thread)) return { refused: "the thread wasn't found" };
-        const bound = thread.value.boundPr;
+        const named = options?.pr;
+        const bound = named === undefined ? thread.value.boundPr : bindingOf(thread.value, named);
         if (bound === undefined)
-          return { refused: "this thread has no bound pull request: push, open it and pr_bind it" };
+          return {
+            refused:
+              named === undefined
+                ? "this thread has no bound pull request: push, open it and pr_bind it"
+                : `${prName(named)} isn't bound to this thread; pr_bind it first`,
+          };
         const cancel = options?.cancel === true;
         if (cancel && bound.mergeWhenReady !== undefined)
           return {
@@ -1555,16 +1538,18 @@ export const MergeWhenReadyLive = Layer.effect(
           };
         }
         if (cancel) return { cancelled: yield* localChecks.cancel(bound, "its thread asked") };
-        const site = yield* checkSiteFor(thread.value, Effect.succeed(cwd));
-        const configuration = yield* localChecks.configuration(site, thread.value.projectId);
+        const at = yield* siteOf(thread.value, bound);
+        if (at === undefined) return { refused: noCheckoutIn(bound.repo) };
+        const site = yield* checkSiteFor(at.checkout, ghFolderOf(at.checkout));
+        const configuration = yield* localChecks.configuration(site, at.projectId);
         if (configuration.config === undefined) return { refused: configuration.reason };
         if (configuration.config.refusal !== undefined)
           return { refused: configuration.config.refusal };
-        const before = yield* localChecks.lookup(site, head, base, thread.value.projectId);
+        const before = yield* localChecks.lookup(site, head, base, at.projectId);
         if (options?.start === false) return { check: before, reused: false };
         const requestedAt = yield* Clock.currentTimeMillis;
         const found = yield* localChecks.ensure(site, head, base, {
-          projectId: thread.value.projectId,
+          ...(at.projectId === undefined ? {} : { projectId: at.projectId }),
           approvalThread: threadId,
           pr: bound,
           since: requestedAt,
@@ -1585,8 +1570,8 @@ export const MergeWhenReadyLive = Layer.effect(
                         : localCheckFailedText(bound, done),
                 })
                 .pipe(Effect.ignore);
-              if (now.boundPr?.mergeWhenReady !== undefined)
-                yield* Effect.suspend(() => check(threadId));
+              if (bindingOf(now, bound)?.mergeWhenReady !== undefined)
+                yield* Effect.suspend(() => check(threadId, bound));
             }),
         });
         if (found === undefined)
@@ -1726,30 +1711,18 @@ export const MergeWhenReadyLive = Layer.effect(
         return result;
       });
 
-    const mutate: MergeWhenReadyShape["mutate"] = (threadId, change) =>
-      serial(threadId, Effect.andThen(stop(threadId), change)).pipe(
-        Effect.ensuring(check(threadId)),
-      );
+    const mutate: MergeWhenReadyShape["mutate"] = (threadId, change, pr) =>
+      serial(
+        threadId,
+        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change),
+      ).pipe(Effect.ensuring(check(threadId, pr)));
 
-    const stopGitHubAutoMerge: MergeWhenReadyShape["stopGitHubAutoMerge"] = (threadId, pr) =>
-      freezes.fence(
-        pr.repo,
-        freezes.forget(pr.repo, pr.number).pipe(
-          Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
-          Effect.flatMap((cwd) =>
-            gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
-          ),
-          Effect.orElseSucceed(
-            () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
-          ),
-        ),
-      );
-
-    const mayChangeAutoMerge: MergeWhenReadyShape["mayChangeAutoMerge"] = (callerId, targetId) =>
-      fullAutoMayChangeAutoMerge(orchestration, callerId, targetId).pipe(
-        Effect.provideService(ThreadStore, store),
-        Effect.provideService(Proc, proc),
-      );
+    const { stopGitHubAutoMerge, mayChangeAutoMerge } = autoMergeControls({
+      store,
+      proc,
+      freezes,
+      orchestration,
+    });
 
     return MergeWhenReady.of({
       check,

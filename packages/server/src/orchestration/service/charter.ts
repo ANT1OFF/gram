@@ -177,6 +177,20 @@ const charterChangeNotes = (
   return notes;
 };
 
+/**
+ * A charter a proposal's card set `heavySteps` on, without the orchestrator's record of setting it:
+ * the user's word is the last, and the row and the charter note say so.
+ */
+export const withoutStaleHeavyStepsSet = (
+  charter: OrchestratorCharter | undefined,
+  writes: ReadonlyArray<{ readonly key: string }>,
+): OrchestratorCharter | undefined => {
+  if (charter === undefined || !writes.some((write) => write.key === "workspace.heavySteps"))
+    return charter;
+  const { heavyStepsSet: _set, ...rest } = charter;
+  return rest;
+};
+
 /** What the charter takes from the rest of the service. */
 export interface CharterDeps {
   readonly wake: Digests["wake"];
@@ -409,7 +423,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
     Effect.uninterruptible(
       writeCharter(
         workspaceId,
-        (standing) => applyCharterWrites(standing, writes),
+        (standing) => withoutStaleHeavyStepsSet(applyCharterWrites(standing, writes), writes),
         audit,
         requires,
       ),

@@ -119,7 +119,7 @@ export function WorkerPackingField({
       <div data-testid="heavy-steps" data-value={heavy}>
         <SettingRow
           label="Heavy steps"
-          description="When more workers on one shared machine start a full check, a build or a test run than it runs at once: the rest wait their turn, or the machine grows to the next size while they run, which costs more."
+          description="A shared machine runs one full check, build or test run at a time (two at 16 GB), since one can take a third of its memory. Others wait their turn, or the machine grows to the next size while they run, which costs more."
           keywords={["hosted", "machine", "shared", "memory", "build", "check", "test", "xlarge"]}
           {...(heavySet?.by === "orchestrator"
             ? {

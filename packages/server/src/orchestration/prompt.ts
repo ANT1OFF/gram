@@ -127,7 +127,7 @@ const OWN_MACHINE_LINE =
   '- You run on a machine of your own, which runs small. Before a heavy step (a full check suite, a big build, a long test run), call `request_resources` with `{"size": "large"}` and a `reason`, run it once the answer says the size is held (it can also say it waits, or that it can\'t), and give it back with `{"size": "default"}` when it is done. If a process was killed for running out of memory, ask, then run it again.\n';
 
 const SHARED_MACHINE_LINE =
-  '- You share your machine with other workers of your orchestrator. It runs small: before a heavy step (a full check suite, a big build, a long test run), call `request_resources` with `{"size": "large"}` and a `reason`, run it once the answer says the size is held (`queued`: start when Gram says it is your turn), and give it back with `{"size": "default"}` when it is done. Your worktree is yours; the home folder, the ports and the memory are everyone\'s. Bind a port the system picks or one of your own, never a fixed one a sibling may hold. Install tools into your worktree, not globally. Leave other workers\' folders and processes alone unless your brief names them.\n';
+  '- You share your machine with other workers of your orchestrator. It runs small: before a heavy step (a full check suite, a big build, a long test run), call `request_resources` with `{"size": "large"}` and a `reason`, run it once the answer says the size is held, and give it back with `{"size": "default"}` when it is done. Your worktree is yours; the home folder, the ports and the memory are everyone\'s. Bind a port the system picks or one of your own, never a fixed one a sibling may hold. Install tools into your worktree, not globally. Leave other workers\' folders and processes alone unless your brief names them.\n';
 
 const WORKER_TOOLS = [
   "report",
@@ -327,7 +327,7 @@ ${alsoIn
       `- ${repo.project}: ${repo.path}${repo.branch === undefined ? "" : ` (branch ${repo.branch})`}`,
   )
   .join("\n")}
-Open one pull request per repo you changed, and bind each with \`pr_bind\` so it shows on this thread: the first as it is, every one after it with its \`repo\` and \`number\` and \`add: true\`, since without them \`pr_bind\` looks for a pull request in your working directory's repo only. Link the pull requests to each other in their descriptions. Say in your \`report\` which repos you changed and the order they should merge in.`;
+Open one pull request per repo you changed and bind each with \`pr_bind\`: the first as it is, every one after it with its \`repo\`, \`number\` and \`add: true\` (alone, \`pr_bind\` finds only your working directory's). The PR tools take those as \`pr\` (\`owner/repo#N\`). Link the pull requests to each other in their descriptions. Say in your \`report\` which repos you changed and the order they should merge in.`;
 
 const CODEX_PLAIN_LINE =
   "End a turn that changed something (files, commits, a branch, a pull request) or did multi-step work by calling `wrap_up`, on the MCP server named `gram`, before your closing message, as its description says; search for it by that name if it isn't listed. Skip it when the turn only answered a question. Before you bind, follow or merge a pull request, call `read_playbook` on the same server with `deliver-a-pull-request`.";

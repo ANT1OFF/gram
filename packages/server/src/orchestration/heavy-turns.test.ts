@@ -69,24 +69,36 @@ describe("turns for heavy steps on a shared machine", () => {
   });
 });
 
-describe("a step killed for memory while it ran alone", () => {
+describe("a step killed for memory with no other worker's command running", () => {
   it("escalates only the second time within the hour", () => {
-    const first = memoryKilled(holding([A]), 0);
+    const first = memoryKilled(holding([A]), 0, [A]);
     expect(first.escalate).toBeUndefined();
-    const again = memoryKilled(granted(first.turns, hold(A, 50 * MIN), 10 * MIN), 20 * MIN);
+    const again = memoryKilled(granted(first.turns, hold(A, 50 * MIN), 10 * MIN), 20 * MIN, [A]);
     expect(again.escalate).toBe(A);
   });
 
   it("takes kills within two minutes of each other as the same failed step", () => {
-    const first = memoryKilled(holding([A]), 0);
-    const sameStep = memoryKilled(first.turns, SAME_STEP_MS - 1);
+    const first = memoryKilled(holding([A]), 0, [A]);
+    const sameStep = memoryKilled(first.turns, SAME_STEP_MS - 1, [A]);
     expect(sameStep.escalate).toBeUndefined();
-    expect(memoryKilled(sameStep.turns, SAME_STEP_MS).escalate).toBe(A);
+    expect(memoryKilled(sameStep.turns, SAME_STEP_MS, [A]).escalate).toBe(A);
   });
 
-  it("doesn't escalate when two steps ran: that is a matter of turns", () => {
-    const first = memoryKilled(holding([A, B]), 0);
-    expect(memoryKilled(first.turns, 10 * MIN).escalate).toBeUndefined();
+  it("doesn't escalate when two steps held room: that is a matter of turns", () => {
+    const first = memoryKilled(holding([A, B]), 0, [A]);
+    expect(memoryKilled(first.turns, 10 * MIN, [A]).escalate).toBeUndefined();
+  });
+
+  it("doesn't escalate when another worker's command ran, though it asked no room", () => {
+    const first = memoryKilled(holding([A]), 0, [A, B]);
+    expect(memoryKilled(first.turns, 10 * MIN, [A, B]).escalate).toBeUndefined();
+  });
+
+  it("doesn't escalate the holder when its own command wasn't running, or nobody knows", () => {
+    const first = memoryKilled(holding([A]), 0, [B]);
+    expect(memoryKilled(first.turns, 10 * MIN, [B]).escalate).toBeUndefined();
+    const unknown = memoryKilled(holding([A]), 0);
+    expect(memoryKilled(unknown.turns, 10 * MIN).escalate).toBeUndefined();
   });
 
   it("counts the machine's kills within the hour, for worker_machines", () => {
@@ -96,13 +108,13 @@ describe("a step killed for memory while it ran alone", () => {
   });
 
   it("forgets a kill older than the hour", () => {
-    const first = memoryKilled(holding([A], 3 * KILL_WINDOW_MS), 0);
-    expect(memoryKilled(first.turns, KILL_WINDOW_MS + 1).escalate).toBeUndefined();
+    const first = memoryKilled(holding([A], 3 * KILL_WINDOW_MS), 0, [A]);
+    expect(memoryKilled(first.turns, KILL_WINDOW_MS + 1, [A]).escalate).toBeUndefined();
   });
 
   it("doesn't escalate a step that already holds the larger size", () => {
     const larger = granted(NO_TURNS, hold(A, 60 * MIN, "xlarge"), 0);
-    const first = memoryKilled(larger, 0);
-    expect(memoryKilled(first.turns, 10 * MIN).escalate).toBeUndefined();
+    const first = memoryKilled(larger, 0, [A]);
+    expect(memoryKilled(first.turns, 10 * MIN, [A]).escalate).toBeUndefined();
   });
 });

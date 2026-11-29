@@ -1,8 +1,10 @@
 import type { ThreadId } from "@gram/contracts";
-import { gh, gitFailMsg, type Proc } from "@gram/git";
+import { gh, gitFailMsg, Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import type { OrchestrationShape } from "../orchestration/service/shape.ts";
-import { ThreadStore } from "../persistence/thread-store.ts";
+import { ghFolderOf } from "../fs/folders.ts";
+import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { MergeFreezesShape } from "./merge-freezes.ts";
 import { workerOwnsPr } from "./worker-pr.ts";
 
 /**
@@ -36,6 +38,41 @@ export const gitHubAutoMergeOff = (
       () => `Gram couldn't read or turn off GitHub's auto-merge of ${pr.repo}#${pr.number}`,
     ),
   );
+
+/**
+ * `MergeWhenReady`'s `stopGitHubAutoMerge` (`gitHubAutoMergeOff` for a gate only Gram knows of,
+ * inside the repo's freeze fence, its freeze record forgotten) and `mayChangeAutoMerge`
+ * (`fullAutoMayChangeAutoMerge` with the server's own gh).
+ */
+export const autoMergeControls = (deps: {
+  readonly store: ThreadStoreShape;
+  readonly proc: ProcShape;
+  readonly freezes: MergeFreezesShape;
+  readonly orchestration: OrchestrationShape | undefined;
+}) => ({
+  stopGitHubAutoMerge: (
+    threadId: ThreadId,
+    pr: { readonly repo: string; readonly number: number },
+  ) =>
+    deps.freezes.fence(
+      pr.repo,
+      deps.freezes.forget(pr.repo, pr.number).pipe(
+        Effect.andThen(deps.store.getThread(threadId)),
+        Effect.flatMap((thread) => ghFolderOf(thread.checkout)),
+        Effect.flatMap((cwd) =>
+          gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, deps.proc)),
+        ),
+        Effect.orElseSucceed(
+          () => `Gram couldn't read or turn off GitHub's auto-merge of ${pr.repo}#${pr.number}`,
+        ),
+      ),
+    ),
+  mayChangeAutoMerge: (callerId: ThreadId, targetId: ThreadId) =>
+    fullAutoMayChangeAutoMerge(deps.orchestration, callerId, targetId).pipe(
+      Effect.provideService(ThreadStore, deps.store),
+      Effect.provideService(Proc, deps.proc),
+    ),
+});
 
 /**
  * Whether `callerId` may turn GitHub's auto-merge of `targetId`'s bound PR off with no card: as for

@@ -87,6 +87,7 @@ import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
+import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
 import { makeWorkerSandbox } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
@@ -564,7 +565,12 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     });
 
     const dependsOn = yield* makeDependsOn;
-    const machineTools = yield* makeWorkerMachineTools({ sandbox: planning, runtimes });
+    const machineTools = yield* makeWorkerMachineTools({
+      sandbox: planning,
+      runtimes,
+      setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
+      fallbackWake: waitingWorkerWakes({ orchestration, threadWakes, lock: wakeScheduleLock }),
+    });
 
     const setStage = defineAppTool({
       descriptor: {
