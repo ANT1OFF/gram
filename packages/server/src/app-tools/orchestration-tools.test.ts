@@ -14,7 +14,8 @@ import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { makeRuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { archiveHold } from "./archive-leaves.ts";
-import { joinMessages, OrchestrationAppToolsLive, originOf } from "./orchestration-tools.ts";
+import { OrchestrationAppToolsLive } from "./orchestration-tools.ts";
+import { joinMessages, originOf } from "./send-message-texts.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 const TestLayer = OrchestrationAppToolsLive.pipe(Layer.provideMerge(makeRuntimeTestLayer()));
