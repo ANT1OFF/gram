@@ -9,6 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
+import type { MachineUsage, ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
@@ -31,9 +32,68 @@ const statusReader = (runtimes: Pick<ThreadRuntimesShape, "status">) => (id: Thr
 
 const AT_REST: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error"]);
 
+/**
+ * What a machine is short of, as its provider says it (`MachineUsage.pressure`), with since when
+ * (the earlier of the two). Undefined: the provider said nothing of pressure.
+ */
+export const pressureOf = (
+  usage: MachineUsage | undefined,
+):
+  | { readonly pressure: "none" | "cpu" | "memory" | "both"; readonly pressureSince?: string }
+  | undefined => {
+  const said = usage?.pressure;
+  if (said === undefined) return undefined;
+  const { cpu, memory } = said;
+  if (cpu === undefined)
+    return memory === undefined
+      ? { pressure: "none" }
+      : { pressure: "memory", pressureSince: memory };
+  if (memory === undefined) return { pressure: "cpu", pressureSince: cpu };
+  return {
+    pressure: "both",
+    pressureSince: Date.parse(cpu) <= Date.parse(memory) ? cpu : memory,
+  };
+};
+
+/**
+ * Whether an orchestrator's `worker_machines` lists a machine its workers were on, or one of the
+ * person's with no worker (`candidate`). An offline workers' machine is listed only while a live
+ * worker of the orchestrator is on it (`atWork`: not finished, not archived), a spawn holds a seat
+ * there, or its provider says it is running or holds seats on it; a stopped, empty one, however
+ * recently it stopped, is not. One set aside here is not listed unless a live worker is on it. Any
+ * other machine (the orchestrator's own, or one a person joined) is listed as it always was.
+ */
+export const listedForOrchestrator = (
+  machine: {
+    readonly onDemand?: string | undefined;
+    readonly onlineSince?: number | undefined;
+    readonly offlineFor?: number | undefined;
+  },
+  seen: {
+    readonly candidate: boolean;
+    readonly atWork: boolean;
+    readonly setAside: boolean;
+    readonly held: boolean;
+    readonly row: Pick<ProvidedWorkerMachine, "running" | "workers"> | undefined;
+  },
+): boolean => {
+  if (!seen.candidate) return false;
+  if (seen.atWork) return true;
+  if (seen.setAside) return false;
+  if (machine.onDemand !== "worker") return !offlineTooLong(machine);
+  return (
+    machine.onlineSince !== undefined ||
+    seen.held ||
+    seen.row?.running === true ||
+    (seen.row?.workers.length ?? 0) > 0
+  );
+};
+
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
   readonly runtimes: Pick<ThreadRuntimesShape, "status">;
+  /** Whether a joined machine is set aside here (`PairedMachine.setAside`). Left out: none is. */
+  readonly setAside?: ((id: string) => boolean) | undefined;
 }
 
 /**
@@ -44,6 +104,7 @@ export interface WorkerMachineToolsDeps {
 export const makeWorkerMachineTools = ({
   sandbox,
   runtimes,
+  setAside = () => false,
 }: WorkerMachineToolsDeps): Effect.Effect<ReadonlyArray<ReturnType<typeof defineAppTool>>> =>
   Effect.sync(() => {
     const { store, joined } = sandbox;
@@ -79,15 +140,22 @@ export const makeWorkerMachineTools = ({
         const shown = joined().filter((machine) =>
           asWorker
             ? machine.id === hostOf(effectiveCheckout(me))
-            : (hostsOf.has(machine.id) ||
-                machine.id === own ||
-                (source?.theirs(machine) === true &&
-                  !threads.some(
-                    (thread) =>
-                      thread.spawnedBy !== undefined &&
-                      hostOf(effectiveCheckout(thread)) === machine.id,
-                  ))) &&
-              (!offlineTooLong(machine) || atWorkOn.has(machine.id)),
+            : machine.id === own
+              ? !offlineTooLong(machine) || atWorkOn.has(machine.id)
+              : listedForOrchestrator(machine, {
+                  candidate:
+                    hostsOf.has(machine.id) ||
+                    (source?.theirs(machine) === true &&
+                      !threads.some(
+                        (thread) =>
+                          thread.spawnedBy !== undefined &&
+                          hostOf(effectiveCheckout(thread)) === machine.id,
+                      )),
+                  atWork: atWorkOn.has(machine.id),
+                  setAside: setAside(machine.id),
+                  held: reservedSeats(machine.name).length > 0,
+                  row: rows?.find((each) => each.name === machine.name),
+                }),
         );
         if (asWorker && shown.length === 0)
           return yield* fail(
@@ -140,7 +208,9 @@ export const makeWorkerMachineTools = ({
             ...(row?.isolation === undefined ? {} : { isolation: row.isolation }),
             ...(row?.environment === undefined ? {} : { environment: row.environment }),
             ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - taken) }),
-            ...(row?.usage === undefined ? {} : { usage: row.usage }),
+            ...(row === undefined
+              ? {}
+              : { usage: row.usage ?? ("not measured" as const), ...pressureOf(row.usage) }),
             inTurn: on.filter((thread) => !AT_REST.has(statuses.get(thread.id) ?? "cold")).length,
             workers: on.map((thread) => ({
               threadId: thread.id,
@@ -170,7 +240,7 @@ export const makeWorkerMachineTools = ({
         name: "worker_machines",
         class: "read",
         description:
-          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room` (free slots: resting workers, done with nothing pending, take none), `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `machine` names one.",
+          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room` (free slots: resting workers, done with nothing pending, take none), `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `usage` and `pressure` as measured; one under `pressure` is a poor place for more workers. `machine` names one.",
       },
       audience: ["orchestrator", "worker"],
       input: Schema.Struct({ machine: Schema.optionalKey(Schema.NonEmptyString) }),
