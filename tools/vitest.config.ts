@@ -18,6 +18,7 @@ export default defineProject({
       "notices/*.test.mjs",
       "sherpa-onnx/*.test.mjs",
       "agent-guards/*.test.mjs",
+      "public-text/*.test.mjs",
     ],
   },
 });
