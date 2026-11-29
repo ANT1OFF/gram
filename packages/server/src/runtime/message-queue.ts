@@ -196,6 +196,7 @@ export const makeMessageQueue = ({
       const pending = rt.noteHeard?.turnId === turnId ? rt.noteHeard.items : [];
       const drafted = yield* waits.draftNote(rt.threadId, pending);
       if (drafted === undefined) return input;
+      yield* waits.carried(rt.threadId, drafted.news);
       rt.noteHeard = { turnId, items: [...pending, ...drafted.news] };
       const waitNote = fenceWaitNote(drafted.note);
       return { ...input, text: `${input.text}\n\n${waitNote}`, waitNote };
@@ -263,7 +264,10 @@ export const makeMessageQueue = ({
         if (read !== forAgentInput && rt.lostSession === seed) rt.lostSession = undefined;
         if (read !== forAgentInput && rt.worktreeHookNote === hookNote)
           rt.worktreeHookNote = undefined;
-        if (read !== forAgentInput && rt.stopNote === stopped) rt.stopNote = undefined;
+        if (read !== forAgentInput && rt.stopNote === stopped) {
+          rt.stopNote = undefined;
+          rt.stoppedBy = undefined;
+        }
         return turn.id;
       }
       if (rt.carrying?.turnId === turn.id) return yield* Effect.die(lost);

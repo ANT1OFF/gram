@@ -20,6 +20,11 @@ export const WAIT_COPY_MAX = 20_000;
 export const MAX_OPEN_WAITS = 12;
 /** How long an item the helper resolved offers Undo in the tray. */
 export const HELPER_RESOLVE_UNDO_MS = 10 * 60_000;
+/**
+ * How long the tray offers Undo after the user's Done or Dismiss. The thread that raised the item
+ * is told only once this has passed, so an Undo inside it sends nothing.
+ */
+export const WAIT_RESOLVE_UNDO_MS = 10_000;
 
 /** An item of a thread's Waiting on you; unique within the thread. */
 export const WaitId = Schema.NonEmptyString.pipe(Schema.brand("WaitId"));

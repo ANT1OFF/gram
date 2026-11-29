@@ -16,7 +16,8 @@ const waitsFull = (threadId: ThreadId) => (full: { readonly open: number }) =>
 /**
  * `thread.resolveWait` and `thread.addWait`: what the user does to a thread's
  * Waiting on you. Done, Dismiss (not done, with why) and Undo resolve or reopen an item; the agent
- * hears of each with the next message.
+ * hears of each with the next message, and of a Done or Dismiss of an item it raised without one,
+ * once Undo has lapsed (`makeWaitWakes`).
  */
 export const threadWaitHandlers = Effect.gen(function* () {
   const store = yield* ThreadStore;
