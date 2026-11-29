@@ -507,6 +507,11 @@ const KILLED: AgentEvent = {
   type: "ended",
   reason: "error: Claude Code process exited with code 143",
 };
+const CLI_KILLED: AgentEvent = {
+  type: "ended",
+  reason: "Claude Code was killed by SIGKILL.",
+  killed: true,
+};
 
 describe("a joined machine replaced mid-turn", () => {
   it.live(
@@ -598,6 +603,79 @@ describe("a joined machine replaced mid-turn", () => {
 });
 
 describe("an agent that ends on a joined machine", () => {
+  it.live(
+    "carries on after a CLI kill while its host stays, then holds a repeat kill",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        const store = yield* ThreadStore;
+        const sessionId = (yield* store.getThread(thread.id)).agentSessionId;
+        yield* first.emit({
+          type: "chunk",
+          messageId: REPLY("reply-1"),
+          chunk: {
+            type: "tool-input-available",
+            toolCallId: "bash-1",
+            toolName: "Bash",
+            input: { command: "bunx vitest run" },
+          },
+        });
+        yield* first.end(CLI_KILLED);
+        const second = yield* nthSession(thread.id, 2);
+        expect(second.options.resumeId).toBe(sessionId);
+        yield* second.emit({ type: "status", status: "idle" });
+        yield* eventually(
+          "the continuation",
+          Effect.sync(() => second.sent.length === 1),
+        );
+        expect(second.sent[0]?.text).not.toBe("build the feature");
+        expect(bashOf(yield* store.listMessages(thread.id))).toMatchObject({
+          state: "output-error",
+        });
+        yield* second.emit({
+          type: "chunk",
+          messageId: REPLY("reply-2"),
+          chunk: replyStart("reply-2"),
+        });
+        yield* statusIs(thread.id, "running");
+        yield* second.end(CLI_KILLED);
+        yield* statusIs(thread.id, "error");
+        const after = yield* store.getThread(thread.id);
+        expect(after.lastError).toBeDefined();
+        expect(after.lastError?.machineLost).toBeUndefined();
+        const fake = yield* FakeAgentControl;
+        expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([
+          first,
+          second,
+        ]);
+      }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+    },
+    30_000,
+  );
+
+  it.live(
+    "doesn't continue a CLI kill while the thread waits for the user",
+    () => {
+      const machine = fakeMachine();
+      return Effect.gen(function* () {
+        const { thread, first } = yield* midTurn(machine);
+        yield* first.emit({
+          type: "request",
+          request: { kind: "question", id: "q-1" as never, questions: [] },
+        });
+        yield* statusIs(thread.id, "needsInput");
+        yield* first.end(CLI_KILLED);
+        yield* statusIs(thread.id, "error");
+        const kept = yield* (yield* ThreadStore).getThread(thread.id);
+        expect(kept.lastError).toBeDefined();
+        const fake = yield* FakeAgentControl;
+        expect(fake.sessions.filter((s) => s.options.threadId === thread.id)).toEqual([first]);
+      }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+    },
+    30_000,
+  );
+
   it.live(
     "carries on as after a restart when its host went with it",
     () => {

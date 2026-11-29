@@ -227,6 +227,8 @@ export const TurnEndEvent = Schema.Struct({
 export const EndedEvent = Schema.Struct({
   type: Schema.Literal("ended"),
   reason: Schema.String,
+  /** The adapter observed SIGKILL on its own CLI process. The sender and cause may be unknown. */
+  killed: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The joined machine, by name, whose host no longer had the session when it came back: it
    * restarted under it. The conversation is still there to resume on that machine.

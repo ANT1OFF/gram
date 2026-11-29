@@ -117,7 +117,7 @@ export interface CodexServer {
 
 export interface CodexListener {
   readonly message: (message: ServerMessage) => void;
-  readonly exit: () => void;
+  readonly exit: (signal: NodeJS.Signals | null) => void;
 }
 
 export interface CodexServersShape {
@@ -683,11 +683,11 @@ export const CodexServersLive = (
           const listeners = new Map<string, Set<CodexListener>>();
           let self: CodexServer | undefined;
           let threadOwner: ReturnType<typeof ownership.owner> | undefined;
-          child.once("exit", () => {
+          child.once("exit", (_code, signal) => {
             threadOwner?.exit();
             children.delete(child);
             if (self !== undefined && servers.get(key) === self) servers.delete(key);
-            for (const set of listeners.values()) for (const listener of set) listener.exit();
+            for (const set of listeners.values()) for (const listener of set) listener.exit(signal);
             if (home === "gateway" && serverHome !== undefined) {
               gatewayChildren--;
               run(
@@ -854,7 +854,7 @@ export const CodexServersLive = (
                     listeners.set(threadId, set);
                   }
                   set.add(listener);
-                  if (!children.has(child)) listener.exit();
+                  if (!children.has(child)) listener.exit(child.signalCode);
                 }),
                 () =>
                   Effect.sync(() => {

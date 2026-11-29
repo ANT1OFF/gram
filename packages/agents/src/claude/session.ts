@@ -52,6 +52,7 @@ import * as Stream from "effect/Stream";
 import { GatewayKeyProvider } from "../gateway.ts";
 import {
   acceptChildSwitchStartup,
+  cliEnded,
   endInputAndWait,
   isRunning,
   ownAgentChild,
@@ -72,6 +73,7 @@ import {
   buildRemoteAppToolServer,
 } from "./apptools.ts";
 import {
+  cliExecutableOption,
   environmentDiagnostic,
   expectedCliVersion,
   restoresSessionCost,
@@ -922,9 +924,8 @@ export const makeClaudeHost = (
       };
       let initialized = false;
       let readToTurnEnd: (() => Promise<void>) | undefined;
-      const executable = prepared.sdkExecutable;
       const options: Options = {
-        ...(executable === undefined ? {} : { pathToClaudeCodeExecutable: executable }),
+        ...cliExecutableOption(prepared.sdkExecutable),
         env,
         cwd: o.cwd,
         spawnClaudeCodeProcess: ({ command, args, cwd, env: spawnEnv, signal }) => {
@@ -1348,7 +1349,7 @@ export const makeClaudeHost = (
         Effect.andThen(
           Effect.sync(() => {
             for (const event of mapper.flush()) emit(event);
-            emit({ type: "ended", reason: endedReason ?? "exited" });
+            emit(cliEnded("Claude Code", ownedChild?.signalCode, endedReason));
             Queue.endUnsafe(events);
           }),
         ),
@@ -1652,9 +1653,7 @@ export const makeClaudeHost = (
           sdk.query({
             prompt: silentPrompt,
             options: {
-              ...(prepared.sdkExecutable === undefined
-                ? {}
-                : { pathToClaudeCodeExecutable: prepared.sdkExecutable }),
+              ...cliExecutableOption(prepared.sdkExecutable),
               strictMcpConfig: CONFINED_MCP.strictMcpConfig,
               env: { ...prepared.env, ...CONFINED_MCP.env },
               cwd: homedir(),
@@ -1757,9 +1756,7 @@ export const makeClaudeHost = (
             sdk.query({
               prompt: silentPrompt,
               options: {
-                ...(prepared.sdkExecutable === undefined
-                  ? {}
-                  : { pathToClaudeCodeExecutable: prepared.sdkExecutable }),
+                ...cliExecutableOption(prepared.sdkExecutable),
                 cwd: homedir(),
                 env: { ...prepared.env, ...CONFINED_MCP.env },
                 strictMcpConfig: true,
