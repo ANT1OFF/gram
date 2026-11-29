@@ -361,6 +361,7 @@ export const addWorktree = (
   Effect.gen(function* () {
     const args = ["-c", "core.longpaths=true", "worktree", "add"];
     let startPoint: string | undefined;
+    const atRemote = yield* branchExists(repoTop, `refs/remotes/origin/${safeBranch}`);
     if (yield* branchExists(repoTop, safeBranch)) {
       startPoint = safeBranch;
     } else {
@@ -388,7 +389,7 @@ export const addWorktree = (
     }
     const copiedIncludes = yield* copyWorktreeIncludes(repoTop, worktreeDir);
     yield* seedWorktreePermissions(repoTop, worktreeDir);
-    return { copiedIncludes, startPoint, untrusted: false, made: args.includes("-b") };
+    return { copiedIncludes, startPoint, untrusted: false, made: args.includes("-b") && !atRemote };
   });
 
 export interface CreateWorktreeRequest {

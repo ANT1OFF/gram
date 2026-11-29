@@ -103,7 +103,8 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
           base: "main",
           openCheckouts: [],
         });
-        expect(fresh.checkout.branchMade).toBe(true);
+        // A branch of that name was at the remote: not Gram's to name.
+        expect(fresh.checkout.branchMade).toBeUndefined();
         expect(yield* named(fresh.checkout)).toBeUndefined();
         sh(clone, "worktree", "remove", "--force", fresh.checkout.path);
         sh(clone, "branch", "-D", "grace/pr");
@@ -118,6 +119,30 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
         });
         expect(reused.checkout.branchMade).toBeUndefined();
         expect(yield* named(reused.checkout)).toBeUndefined();
+        sh(clone, "worktree", "remove", "--force", reused.checkout.path);
+
+        // Made from the colleague's branch, from its commit, or fast-forwarded onto it: never
+        // Gram's own, and even recorded as made, the remote's tip came by a fetch, not a push here.
+        const grace = sh(clone, "rev-parse", "origin/grace/pr");
+        for (const [name, base] of [
+          ["from-ref", "origin/grace/pr"],
+          ["from-commit", grace],
+          ["fast-forwarded", "main"],
+        ] as const) {
+          sh(clone, "branch", "-D", "grace/pr");
+          const at = yield* createWorktree({
+            repoPath: clone,
+            branch: "grace/pr",
+            base,
+            openCheckouts: [],
+          });
+          if (name === "fast-forwarded")
+            sh(at.checkout.path, "merge", "--quiet", "--ff-only", "origin/grace/pr");
+          expect(sh(at.checkout.path, "rev-parse", "HEAD"), name).toBe(grace);
+          expect(at.checkout.branchMade, name).toBeUndefined();
+          expect(yield* named({ ...at.checkout, branchMade: true }), name).toBeUndefined();
+          sh(clone, "worktree", "remove", "--force", at.checkout.path);
+        }
 
         // A branch Gram made and this computer pushed: named, at the remote's tip.
         const own = yield* createWorktree({
@@ -131,9 +156,22 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
         sh(own.checkout.path, "add", "-A");
         sh(own.checkout.path, "commit", "--quiet", "-m", "cart");
         sh(own.checkout.path, "push", "--quiet", "origin", "feat/cart");
+        expect(own.checkout.branchMade).toBe(true);
         expect(yield* named(own.checkout)).toMatchObject({
           branches: [{ branch: "feat/cart", head: sh(own.checkout.path, "rev-parse", "HEAD") }],
         });
+
+        // A colleague pushes onto it, and this computer fetches and fast-forwards: the remote's
+        // tip came by a fetch, so the branch isn't named any more.
+        sh(seed, "fetch", "--quiet", "origin", "feat/cart");
+        sh(seed, "checkout", "--quiet", "-b", "feat/cart", "FETCH_HEAD");
+        write(join(seed, "theirs.txt"), "theirs\n");
+        sh(seed, "add", "-A");
+        sh(seed, "commit", "--quiet", "-m", "theirs on top");
+        sh(seed, "push", "--quiet", "origin", "feat/cart");
+        sh(own.checkout.path, "fetch", "--quiet", "origin");
+        sh(own.checkout.path, "merge", "--quiet", "--ff-only", "origin/feat/cart");
+        expect(yield* named(own.checkout)).toBeUndefined();
         removeDir(dir);
       }).pipe(Effect.provide(ProcLive)),
   );

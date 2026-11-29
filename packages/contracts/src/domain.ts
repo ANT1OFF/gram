@@ -341,9 +341,10 @@ export const Checkout = Schema.Struct({
    */
   untrusted: Schema.optionalKey(Schema.Boolean),
   /**
-   * Gram created this branch when it made the worktree (`git worktree add -b`): it wasn't there
-   * before, so it is the thread's own, not a colleague's or a pull request's. Absent for a branch
-   * that was checked out as it was.
+   * Gram created this branch when it made the worktree (`git worktree add -b`), and no branch of
+   * that name was here or at the remote (`origin`) then, so it is the thread's own, not a
+   * colleague's or a pull request's. Absent for a branch checked out as it was, or one made after
+   * a branch of that name the remote already had.
    */
   branchMade: Schema.optionalKey(Schema.Literal(true)),
   /** A checkout physically created by Gram, with the revision as it was created. */
