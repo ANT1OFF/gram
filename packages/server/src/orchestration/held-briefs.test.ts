@@ -48,11 +48,14 @@ const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Sco
 
 const HOUR = 3_600_000;
 
-/** The orchestrator's agent reports its 5-hour window at `utilization`, resetting in an hour. */
-const report = (session: FakeSession, utilization: number) =>
+/**
+ * The orchestrator's agent reports its 5-hour window at `utilization`, resetting in an hour, or
+ * `inMs` from now.
+ */
+const report = (session: FakeSession, utilization: number, inMs = HOUR) =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
-    const resetsAt = now + HOUR;
+    const resetsAt = now + inMs;
     yield* session.emit({
       type: "rateLimit",
       status: utilization >= 0.8 ? "warning" : "allowed",
@@ -844,16 +847,24 @@ describe.skipIf(!hasGit)("holding low-priority briefs near a limit", () => {
         Effect.gen(function* () {
           const { thread, workspaceId } = yield* openOrchestrator(world);
           const session = yield* optedIn(thread.id, workspaceId);
-          // Two briefs a millisecond apart: the second's alarm fires while the first is spawning.
+          // Two briefs due a millisecond apart: the second's alarm fires while the first is
+          // spawning.
           const firstReset = yield* report(session, 0.85);
           const first = (yield* lowCall(session, "first")) as HeldSpawn;
-          yield* TestClock.adjust(1);
-          const secondReset = yield* report(session, 0.86);
+          const secondReset = yield* report(session, 0.86, HOUR + 1);
           const second = (yield* lowCall(session, "second")) as HeldSpawn;
           expect([first.until, second.until]).toEqual([firstReset, secondReset]);
           expect(secondReset).toBe(firstReset + 1);
-          // The window then reads low again, so neither is held once more at its reset.
-          yield* report(session, 0.5);
+          // The window then reads low again, so neither is held once more at its reset. It reads
+          // so in the millisecond both were held: a reading taken after a brief was held would
+          // let that brief go at once (`onLimitHeadroom`), and its spawn's git would then run
+          // across the hour the clock jumps below, which fires that git's timeout.
+          yield* report(session, 0.5, HOUR + 1);
+          yield* settle;
+          expect((yield* outboxOf(workspaceId)).heldBriefs?.map((each) => each.until)).toEqual([
+            firstReset,
+            secondReset,
+          ]);
 
           yield* TestClock.adjust(firstReset - (yield* Clock.currentTimeMillis));
           yield* TestClock.adjust(1);
