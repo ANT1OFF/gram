@@ -7,7 +7,7 @@ import type { PairedMachine } from "./paired-machines.ts";
 import type { HostConnection } from "./protocol.ts";
 
 const EVERY = "5 seconds";
-const FRESH_WITHIN_MS = 15_000;
+const FRESH_WITHIN_MS = 60_000;
 
 type MemoryConnection = Pick<HostConnection, "memoryEvents">;
 type MemoryHosts = {
@@ -28,6 +28,7 @@ export type MachineMemoryKill = {
   readonly machine: string;
   readonly count: number;
   readonly at: number;
+  readonly fresh: boolean;
 };
 
 /** Looks for increases on one confirmed connection and cgroup. Rejoins start from a baseline. */
@@ -51,10 +52,7 @@ export const memoryReports = (
               .connection(id)
               .pipe(Effect.orElseSucceed(() => undefined));
             const sample = yield* connection?.memoryEvents ?? Effect.succeed(undefined);
-            if (connection === undefined || sample === undefined) {
-              latest.delete(id);
-              return;
-            }
+            if (connection === undefined || sample === undefined) return;
             const at = yield* Clock.currentTimeMillis;
             const before = latest.get(id);
             latest.set(id, { connection, sample, at });
@@ -66,9 +64,8 @@ export const memoryReports = (
             yield* Effect.logWarning("a machine's cgroup reported memory kills").pipe(
               Effect.annotateLogs({ hostId: id, machine: name, count, fresh }),
             );
-            if (!fresh) return;
-            yield* notice({ id, machine: name, count, at });
-            if (machine.onDemand === "worker") yield* kills.report(name, at);
+            yield* notice({ id, machine: name, count, at, fresh });
+            if (fresh && machine.onDemand === "worker") yield* kills.report(name, at);
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("couldn't report a machine's memory kills", cause),

@@ -619,9 +619,10 @@ the local app, as the other `/machines/*` routes are.
   the host's cgroup. An increase records the number of processes killed. Threads with commands
   running there get a notice that the victim may be any of the processes sharing the cgroup.
   Gram can steer that notice into a running agent without starting a turn for it. Reconnects
-  and new cgroups establish a baseline. One fresh observation feeds one heavy-step memory
-  incident for an on-demand worker machine. A second observation during a worker's commands
-  within an hour also tells the workspace's orchestrator.
+  and new cgroups establish a baseline. A missed read keeps the last good count. Observations
+  at most a minute apart feed the heavy-step policy for an on-demand worker machine. A longer
+  gap sends a notice without changing capacity. A second observation during a worker's
+  commands within an hour also tells the workspace's orchestrator.
 - A machine that is lost (its node gone, its process killed) gets no stop. So, with the hosted
   features on, Gram keeps a thread's work on a joined machine under the same hidden ref while it
   works: five seconds after each of its turns ends, and while a turn runs whenever the last keep

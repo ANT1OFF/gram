@@ -23,8 +23,9 @@ export const makeMemoryNotices = ({
   readonly orchestration: Pick<OrchestrationShape, "addNote"> | undefined;
 }) => {
   const firstSeen = new Map<ThreadId, { host: HostId; at: number; told: boolean }>();
-  return ({ id, machine, count, at }: MachineMemoryKill) =>
+  return ({ id, machine, count, at, fresh }: MachineMemoryKill) =>
     Effect.gen(function* () {
+      let notified = false;
       for (const [threadId, seen] of firstSeen) {
         if (at - seen.at >= HOUR) firstSeen.delete(threadId);
       }
@@ -42,12 +43,10 @@ export const makeMemoryNotices = ({
         );
         if (!runningCommand) continue;
         const title = `The kernel killed ${count === 1 ? "one process" : `${count} processes`} on ${machine} under memory pressure.`;
-        yield* hub.publish({
-          type: "notify",
-          kind: "info",
-          title,
-          threadId: thread.id,
-        });
+        if (!notified) {
+          yield* hub.publish({ type: "notify", kind: "info", title, threadId: thread.id });
+          notified = true;
+        }
         yield* runtimes
           .sendNotice(
             thread.id,
@@ -63,6 +62,7 @@ export const makeMemoryNotices = ({
           )
           .pipe(Effect.ignore);
         if (
+          !fresh ||
           orchestration === undefined ||
           thread.workspaceId === undefined ||
           thread.spawnedBy === undefined

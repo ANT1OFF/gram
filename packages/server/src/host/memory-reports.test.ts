@@ -15,7 +15,8 @@ describe("reported memory kills", () => {
       const admitted: string[] = [];
       let sample: HostMemorySample = { counterId: "1:2", oomKills: 10 };
       let provisioned = true;
-      const memoryEvents = Effect.sync(() => sample);
+      let available = true;
+      const memoryEvents = Effect.sync(() => (available ? sample : undefined));
       let connection = { memoryEvents };
       yield* kills.listen((machine) => Effect.sync(() => void admitted.push(machine)));
       const scan = yield* memoryReports(
@@ -29,6 +30,9 @@ describe("reported memory kills", () => {
       );
       yield* scan;
       expect(notified).toEqual([]);
+      available = false;
+      yield* scan;
+      available = true;
       sample = { ...sample, oomKills: 13 };
       yield* scan;
       yield* scan;
@@ -44,15 +48,22 @@ describe("reported memory kills", () => {
       yield* scan;
       expect(notified.map((each) => each.count)).toEqual([3, 1]);
       expect(admitted).toEqual([name, name]);
-      yield* TestClock.adjust("20 seconds");
+      yield* TestClock.adjust("60 seconds");
       sample = { ...sample, oomKills: 27 };
       yield* scan;
-      expect(notified).toHaveLength(2);
-      provisioned = false;
+      expect(notified.map((each) => each.count)).toEqual([3, 1, 1]);
+      expect(admitted).toEqual([name, name, name]);
+      yield* TestClock.adjust("61 seconds");
       sample = { ...sample, oomKills: 28 };
       yield* scan;
-      expect(notified).toHaveLength(3);
-      expect(admitted).toEqual([name, name]);
+      expect(notified).toHaveLength(4);
+      expect(notified.at(-1)?.fresh).toBe(false);
+      expect(admitted).toEqual([name, name, name]);
+      provisioned = false;
+      sample = { ...sample, oomKills: 29 };
+      yield* scan;
+      expect(notified).toHaveLength(5);
+      expect(admitted).toEqual([name, name, name]);
     }).pipe(Effect.provideService(MemoryKills, kills));
   });
 });
