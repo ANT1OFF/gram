@@ -864,8 +864,23 @@ export interface ThreadStoreShape {
   ): Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly id: WaitId; readonly at: number }>
   >;
-  /** Ends what `ids` owe their thread: a message carries their news, or nothing is to wake it. */
-  clearWaitWakes(threadId: ThreadId, ids: ReadonlyArray<WaitId>): Effect.Effect<void>;
+  /**
+   * Ends what `ids` owe their thread: a message carries their news, or nothing is to wake it.
+   * Answers the ids that owed a wake until now.
+   */
+  clearWaitWakes(
+    threadId: ThreadId,
+    ids: ReadonlyArray<WaitId>,
+  ): Effect.Effect<ReadonlyArray<WaitId>>;
+  /**
+   * Puts back, due at `at`, the wakes `clearWaitWakes` ended for `items` when the message carrying
+   * their news didn't reach the agent: each still as it was then (`resolvedAt`) and still unheard.
+   */
+  restoreWaitWakes(
+    threadId: ThreadId,
+    items: ReadonlyArray<WaitItem>,
+    at: number,
+  ): Effect.Effect<void>;
   /**
    * Records that someone stopped the thread's turn `turnId` (`ThreadRuntimes.interrupt`'s `by`):
    * until a later turn starts, nothing wakes it unprompted. Kept across a restart.

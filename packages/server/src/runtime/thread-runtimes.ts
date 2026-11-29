@@ -1045,7 +1045,7 @@ const make = Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
       const target = yield* locked(rt, claimStop(rt, options?.turnId, options?.by));
       const by = options?.by;
-      if (target !== undefined && "turn" in target && by !== undefined && by.kind !== "gram")
+      if (target !== undefined && "turn" in target && by?.kind === "user")
         yield* store.putWakeStop(threadId, target.turn.id);
       if (options?.endLimitWait === true) yield* cancelLimitWait(threadId);
       if (target !== undefined) yield* runStop(rt, target);

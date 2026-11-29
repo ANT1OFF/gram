@@ -19,6 +19,7 @@ export type WaitRowsShape = Pick<
   | "markWaitsTold"
   | "listWaitWakes"
   | "clearWaitWakes"
+  | "restoreWaitWakes"
   | "putWakeStop"
   | "wakeStopOf"
 >;
@@ -223,13 +224,25 @@ export const makeWaitRows = ({
       ),
     clearWaitWakes: (threadId, ids) =>
       ids.length === 0
+        ? Effect.succeed([])
+        : tx(
+            Effect.forEach(ids, (id) =>
+              sql<{ id: string }>`UPDATE wait_items SET wake_at = NULL
+                WHERE thread_id = ${threadId} AND id = ${id} AND wake_at IS NOT NULL
+                RETURNING id`.pipe(Effect.map((rows) => rows.map((row) => WaitId.make(row.id)))),
+            ).pipe(Effect.map((cleared) => cleared.flat())),
+          ),
+    restoreWaitWakes: (threadId, items, at) =>
+      items.length === 0
         ? Effect.void
         : tx(
             Effect.forEach(
-              ids,
-              (id) =>
-                sql`UPDATE wait_items SET wake_at = NULL
-                  WHERE thread_id = ${threadId} AND id = ${id}`,
+              items,
+              (item) =>
+                sql`UPDATE wait_items SET wake_at = ${at}
+                  WHERE thread_id = ${threadId} AND id = ${item.id} AND wake_at IS NULL
+                    AND resolved_at IS ${item.resolvedAt ?? null}
+                    AND (told_at IS NULL OR told_at < resolved_at)`,
               { discard: true },
             ),
           ),

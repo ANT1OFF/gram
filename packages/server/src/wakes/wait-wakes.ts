@@ -114,11 +114,7 @@ export const makeWaitWakes = ({
       build: () =>
         Effect.gen(function* () {
           const { ids, due } = yield* owedStillDue(store, threadId);
-          if (ids.length === 0) return undefined;
-          if (!due) {
-            yield* arm(threadId);
-            return undefined;
-          }
+          if (ids.length === 0 || !due) return undefined;
           if (yield* runtimes.queueHoldsFor(threadId)) {
             yield* retry(threadId);
             return undefined;

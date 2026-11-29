@@ -13,11 +13,13 @@ import {
   completeTurn,
   makeWorld,
   openOrchestrator,
+  spawn,
   settle,
   waitSent,
   withServer,
   type World,
 } from "../orchestration/test-harness.ts";
+import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { threadWaitHandlers } from "../rpc/handlers/thread-waits.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
@@ -87,13 +89,13 @@ const after = (ms: number) => Effect.andThen(TestClock.adjust(ms), settle);
 
 const sentAfter = (session: FakeSession, count: number) => session.sent.slice(count);
 
-/** Every input any session of the thread was sent that is the wake's own message. */
+/** Every input any session of the thread was sent or steered that is the wake's own message. */
 const newsSent = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const fake = yield* FakeAgentControl;
     return fake.sessions
       .filter((each) => each.options.threadId === threadId)
-      .flatMap((each) => each.sent)
+      .flatMap((each) => [...each.sent, ...each.steered])
       .filter((input) => input.text.includes(WAIT_NEWS_TEXT));
   });
 
@@ -449,6 +451,116 @@ describe.skipIf(!hasGit)("Waiting on you wakes", () => {
           yield* after(WAIT_RESOLVE_UNDO_MS);
           expect(yield* newsSent(threadId)).toEqual([]);
           expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake the agent refuses mid-turn is owed again and goes at the turn's end", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* raised(world, ["Review the mock"]);
+          yield* runtimes.send(threadId, { text: "keep going" });
+          yield* waitSent(threadId, 2);
+          yield* fake.setSteerFails(true);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          expect(session.steered).toEqual([]);
+          yield* fake.setSteerFails(false);
+          yield* session.completeTurn();
+          yield* waitSent(threadId, 3);
+          expect(session.sent[2]?.text).toContain(WAIT_NEWS_TEXT);
+          expect(session.sent[2]?.text).toContain('The user marked done: "Review the mock"');
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake turn the agent refuses is owed again and sent on the retry", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const { threadId, ids } = yield* raised(world, ["Review the mock"]);
+          yield* fake.setSendRefusal((input) => input.text.includes(WAIT_NEWS_TEXT));
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          expect(yield* newsSent(threadId)).toHaveLength(1);
+          yield* fake.setSendRefusal(undefined);
+          yield* after(2 * 60_000);
+          const news = yield* newsSent(threadId);
+          expect(news).toHaveLength(2);
+          expect(news[1]?.text).toContain('The user marked done: "Review the mock"');
+        }),
+      );
+    }),
+  );
+
+  it.effect("a message steered into the turn carries the news: the wake sends nothing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* raised(world, ["Review the mock"]);
+          yield* runtimes.send(threadId, { text: "keep going" });
+          yield* waitSent(threadId, 2);
+          yield* userResolves(threadId, ids[0]!);
+          yield* runtimes.steer(threadId, { text: "and this too" });
+          expect(session.steered.at(-1)?.text).toContain('The user marked done: "Review the mock"');
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          yield* completeTurn(session);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(yield* newsSent(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a pause that starts while the wake waits behind a turn holds it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const orchestration = yield* Orchestration;
+          const { session: lead, workspaceId } = yield* openOrchestrator(world);
+          yield* fake.setSteerCapability(false);
+          const { result, session } = yield* spawn(lead, { feature: "packing" });
+          const worker = result.threadId;
+          const added = yield* runTool(worker, "wait_on_user", {
+            kind: "review",
+            title: "Review the controls",
+          });
+          yield* userResolves(worker, (added as { id: WaitId }).id);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          yield* orchestration.setPaused(workspaceId, true);
+          yield* session.completeTurn();
+          yield* settle;
+          yield* after(3 * 60_000);
+          expect(session.sent).toHaveLength(1);
+          yield* orchestration.setPaused(workspaceId, false);
+          yield* after(3 * 60_000);
+          // The pause's own resume message carries the news, and nothing else repeats it.
+          const told = fake.sessions
+            .filter((each) => each.options.threadId === worker)
+            .flatMap((each) => each.sent)
+            .filter((input) => input.text.includes('The user marked done: "Review the controls"'));
+          expect(told).toHaveLength(1);
+          expect(yield* newsSent(worker)).toEqual([]);
         }),
       );
     }),

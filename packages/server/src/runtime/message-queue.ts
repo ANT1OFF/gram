@@ -193,11 +193,12 @@ export const makeMessageQueue = ({
       }
       const thread = yield* store.getThread(rt.threadId).pipe(Effect.option);
       if (Option.isNone(thread) || thread.value.role === "orchestrator") return input;
-      const pending = rt.noteHeard?.turnId === turnId ? rt.noteHeard.items : [];
+      const same = rt.noteHeard?.turnId === turnId ? rt.noteHeard : undefined;
+      const pending = same?.items ?? [];
       const drafted = yield* waits.draftNote(rt.threadId, pending);
       if (drafted === undefined) return input;
-      yield* waits.carried(rt.threadId, drafted.news);
-      rt.noteHeard = { turnId, items: [...pending, ...drafted.news] };
+      const woke = [...(same?.woke ?? []), ...(yield* waits.carried(rt.threadId, drafted.news))];
+      rt.noteHeard = { turnId, items: [...pending, ...drafted.news], woke };
       const waitNote = fenceWaitNote(drafted.note);
       return { ...input, text: `${input.text}\n\n${waitNote}`, waitNote };
     }).pipe(
@@ -209,6 +210,15 @@ export const makeMessageQueue = ({
       ),
     );
   };
+
+  const untakenSteer = (rt: Runtime, before: Runtime["noteHeard"]) =>
+    Effect.suspend(() => {
+      const after = rt.noteHeard;
+      rt.noteHeard = before;
+      const kept = new Set((before?.woke ?? []).map((item) => item.id));
+      const lost = (after?.woke ?? []).filter((item) => !kept.has(item.id));
+      return waits.uncarried(rt.threadId, lost);
+    });
 
   const sendNow = (
     rt: Runtime,
@@ -325,14 +335,10 @@ export const makeMessageQueue = ({
             Effect.as(false),
           ),
         ),
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            rt.noteHeard = before;
-          }),
-        ),
+        Effect.onInterrupt(() => untakenSteer(rt, before)),
       );
       if (!taken) {
-        rt.noteHeard = before;
+        yield* untakenSteer(rt, before);
         return false;
       }
       turn.lastInputAt = yield* Clock.currentTimeMillis;

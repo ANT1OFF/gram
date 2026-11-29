@@ -220,7 +220,7 @@ export const makeTurnLifecycle = ({
       const told = rt.noteHeard;
       if (told === undefined || told.turnId !== turnId) return Effect.void;
       rt.noteHeard = undefined;
-      return taken ? waits.heard(rt.threadId, told.items) : Effect.void;
+      return taken ? waits.heard(rt.threadId, told.items) : waits.uncarried(rt.threadId, told.woke);
     });
 
   const failPendingDeliveries = (rt: Runtime, reason: SystemDeliveryFailure) =>
