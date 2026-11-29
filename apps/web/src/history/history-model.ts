@@ -1,4 +1,5 @@
 import {
+  checkoutRepoName,
   mergedAndDone,
   ThreadId,
   threadPrBadges,
@@ -194,9 +195,7 @@ const threadEntries = (
         kind,
         title: threadDisplayTitle(thread),
         place: owner.label,
-        repo:
-          projects.get(thread.projectId) ??
-          lastSegment(thread.checkout.repoRoot ?? thread.checkout.path),
+        repo: projects.get(thread.projectId) ?? checkoutRepoName(thread.checkout),
         outcome: threadOutcome(summary, settled),
         agent: thread.model.agent,
         archived: thread.parked,

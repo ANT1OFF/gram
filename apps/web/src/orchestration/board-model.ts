@@ -1,4 +1,5 @@
 import {
+  checkoutRepoName,
   DEFAULT_PR_WAKE_EVENTS,
   featureState,
   liveWorkerState,
@@ -115,16 +116,10 @@ export const sectionsOf = <T extends Groupable>(
   };
 };
 
-const baseName = (path: string): string =>
-  path
-    .replace(/[\\/]+$/, "")
-    .split(/[\\/]/)
-    .pop() ?? path;
-
 /**
  * The repos a worker across repos works in, its own first; `undefined`
  * for a worker in one. The ledger names them; until it arrives the thread's extra worktrees do, by
- * their repo's folder.
+ * their repository (`checkoutRepoName`), never a clone's hashed folder.
  */
 export const workerRepoNames = (
   thread: Pick<Thread, "checkout" | "extraCheckouts">,
@@ -136,8 +131,8 @@ export const workerRepoNames = (
   const extras = thread.extraCheckouts ?? [];
   if (extras.length === 0) return undefined;
   return {
-    primary: entry?.project ?? baseName(thread.checkout.repoRoot ?? thread.checkout.path),
-    others: extras.map((checkout) => baseName(checkout.repoRoot ?? checkout.path)),
+    primary: entry?.project ?? checkoutRepoName(thread.checkout),
+    others: extras.map(checkoutRepoName),
   };
 };
 
@@ -153,7 +148,7 @@ export const workerHeadRepos = (
   entry: Pick<WorkerLedgerEntry, "project" | "alsoIn"> | undefined,
 ): WorkerHeadRepos =>
   workerRepoNames(thread, entry) ?? {
-    primary: entry?.project ?? baseName(thread.checkout.repoRoot ?? thread.checkout.path),
+    primary: entry?.project ?? checkoutRepoName(thread.checkout),
     others: [],
   };
 

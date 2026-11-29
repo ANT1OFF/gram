@@ -379,7 +379,7 @@ function StateLine({ worker, row }: { worker: ThreadId; row: PanelRow | undefine
   if (summary === undefined) return null;
   const display = threadStatusOf(summary, detail);
   const agent = summary.thread.model?.agent;
-  const active = summary.thread.lastActivityAt;
+  const quietSince = display.working ? undefined : summary.thread.lastActivityAt;
   const status = row === undefined || display.working ? display.label : row.status;
   const tabPr = prTargetOf(summary.git, summary.thread.boundPr)?.number;
   return (
@@ -411,7 +411,7 @@ function StateLine({ worker, row }: { worker: ThreadId; row: PanelRow | undefine
       <span data-testid="beside-status" className="min-w-0 truncate" title={status}>
         {nowBesidePrs(status, shownPrNumbers(chips, true))}
       </span>
-      <AgentAge agent={agent} at={active} now={now} />
+      <AgentAge agent={agent} at={quietSince} now={now} />
     </div>
   );
 }

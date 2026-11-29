@@ -82,6 +82,7 @@ export * from "./page-url.ts";
 export * from "./rpc.ts";
 export * from "./app-windows.ts";
 export * from "./checkout-use.ts";
+export * from "./checkout-repo.ts";
 export * from "./hosts.ts";
 export * from "./machines.ts";
 export * from "./machine-compute-incident.ts";
