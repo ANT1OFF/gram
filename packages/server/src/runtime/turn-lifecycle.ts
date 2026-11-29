@@ -555,13 +555,21 @@ export const makeTurnLifecycle = ({
           queueLength: rt.queue.length,
         }),
       );
+      const endUsage =
+        turn.usage === undefined ? undefined : { ...turn.usage, lastRequestAt: turn.lastInputAt };
       yield* store.endTurn(turn.id, {
         endedAt,
         reason,
-        ...(turn.usage === undefined
-          ? {}
-          : { usage: { ...turn.usage, lastRequestAt: turn.lastInputAt } }),
+        ...(endUsage === undefined ? {} : { usage: endUsage }),
       });
+      if (endUsage?.lastRequestAt !== undefined) {
+        yield* hub.publish({
+          type: "thread.usage",
+          threadId: rt.threadId,
+          usage: endUsage,
+          turnId: turn.id,
+        });
+      }
       if (turn.reply !== undefined) {
         const end = { at: endedAt, reason: limited ? ("interrupted" as const) : reason };
         yield* guarded(

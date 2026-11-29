@@ -1405,6 +1405,12 @@ and settings by chat can change both with the usual approval card.
   or an open worker question. A held compaction looks again every 30 seconds until its deadline.
 - **Before a stop.** A deployment that stops the server when it is idle asks it first
   ([before an idle stop](EMBEDDING.md#before-an-idle-stop)), and what waits for its time goes then.
+- **A stopped server.** With an [outside scheduler](EMBEDDING.md#an-outside-scheduler), a waiting
+  compaction is registered with it, so a server stopped without asking (a new version, a lost
+  machine) is started for it; one held when the server was asked to stop isn't, since what clears
+  the hold starts the server anyway. A server that starts plans again what its threads' last
+  turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
+  compaction plans none. [Design note](design/wake-to-compact.md).
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.

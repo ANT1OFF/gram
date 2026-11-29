@@ -118,8 +118,10 @@ DELETE <GRAM_SCHEDULER_URL>/timers/<key>
 ```
 
 `PUT` replaces whatever the key held, and `DELETE` of a key the scheduler doesn't hold may answer
-`404`. Keys are `wake:<id>`, `workspace-wake:<id>`, `snooze:<thread>` and
-`routine:<workspace>:<routine>`, percent-encoded in the path. Redirects are not followed.
+`404`. Keys are `wake:<id>`, `workspace-wake:<id>`, `snooze:<thread>`,
+`routine:<workspace>:<routine>` and `idle-compact:<thread>` (an
+[idle compaction](AGENTS_AND_FEATURES.md#idle-compaction) due before the thread's prompt cache
+expires), percent-encoded in the path. Redirects are not followed.
 
 When a timer's time comes, the scheduler calls the server:
 
@@ -716,6 +718,11 @@ POST /embed/v1/idle-stop
 - The compaction is a turn like any other: its status and usage reach the event sink, which a
   deployment that reads activity from them will see.
 - It stops nothing itself. Called on a server that will go on running, it only compacts sooner.
+- A held compaction keeps its time in the server, and with an
+  [outside scheduler](#an-outside-scheduler) its `idle-compact:` timer is taken back: what clears
+  the hold starts the server anyway. A stop that doesn't ask first loses nothing either: the
+  scheduler starts the server at the compaction's time, and a server that starts plans its
+  threads' compactions again from what it stored.
 
 ## A person's message for a thread
 

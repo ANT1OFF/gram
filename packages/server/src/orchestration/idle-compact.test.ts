@@ -1,7 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { Thread, ThreadId, TurnId, UsageSummary, WorkspaceId } from "@gram/contracts";
+import type {
+  GramUIMessage,
+  Thread,
+  ThreadId,
+  TurnId,
+  UsageSummary,
+  WorkspaceId,
+} from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import { Timers } from "../embedding/timers.ts";
+import type { TurnRecord } from "../persistence/thread-store.ts";
 import type { ComposerHold } from "../runtime/composer-presence.ts";
 import type { DeliveryRest, SystemDelivery } from "../runtime/thread-runtimes.ts";
 import {
@@ -12,7 +22,10 @@ import {
   IDLE_COMPACT_MIN_IDLE_MS,
   IDLE_COMPACT_RETRY_MS,
   IDLE_COMPACT_STOP_WAIT_MS,
+  IDLE_COMPACT_WAKE_COST,
   idleCompactionCost,
+  idleCompactPaysForWake,
+  idleCompactTimerKey,
   makeIdleCompactor,
   planIdleCompact,
   restHold,
@@ -131,6 +144,14 @@ describe("cost model", () => {
     expect(idleCompactionCost(IDLE_COMPACT_MIN_CONTEXT).net).toBeGreaterThan(0);
   });
 
+  it("wakes a stopped server for any compaction it plans, and for none that can't pay", () => {
+    expect(idleCompactionCost(IDLE_COMPACT_MIN_CONTEXT).net).toBeGreaterThan(
+      4 * IDLE_COMPACT_WAKE_COST,
+    );
+    expect(idleCompactPaysForWake(IDLE_COMPACT_MIN_CONTEXT)).toBe(true);
+    expect(idleCompactPaysForWake(85_000)).toBe(false);
+  });
+
   it("reads the TTL only from writes that asked for an hour and nothing shorter", () => {
     expect(cacheTtlOf({ fiveMinute: 0, oneHour: 1 })).toBe("1h");
     expect(cacheTtlOf({ fiveMinute: 1, oneHour: 9 })).toBe("5m");
@@ -147,15 +168,44 @@ describe("cost model", () => {
   });
 });
 
+/** What an outside scheduler was told: each wait's key and time, and each it was taken back. */
+interface Registered {
+  readonly key: string;
+  readonly at: number;
+  ended?: "came" | "taken back";
+}
+
 /** A compactor over stubs: the deliveries it asks for, and switches for each hold. */
 const harness = Effect.gen(function* () {
   const requests: Array<SystemDelivery> = [];
   const compacted: Array<string> = [];
+  const registered: Array<Registered> = [];
   const state = {
     usage: usageAt(0) as UsageSummary | undefined,
+    lastTurn: { id: "turn-1", threadId, startedAt: 0, endedAt: MIN, reason: "completed" } as
+      | TurnRecord
+      | undefined,
+    lastTurnMessages: [] as ReadonlyArray<GramUIMessage>,
     presence: undefined as ComposerHold | undefined,
     held: undefined as IdleCompactHold | undefined,
     scope: scope as IdleCompactScope | undefined,
+  };
+  const scheduler = {
+    until: (key: string, at: number) =>
+      Effect.gen(function* () {
+        const entry: Registered = { key, at };
+        registered.push(entry);
+        const now = yield* Clock.currentTimeMillis;
+        yield* Effect.sleep(Math.max(0, at - now));
+        entry.ended = "came";
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            const entry = registered.at(-1);
+            if (entry !== undefined && entry.ended === undefined) entry.ended = "taken back";
+          }),
+        ),
+      ),
   };
   const compactor = yield* makeIdleCompactor({
     runtimes: {
@@ -165,15 +215,31 @@ const harness = Effect.gen(function* () {
     store: {
       lastTurnUsage: () => Effect.sync(() => state.usage),
       getThread: () => Effect.succeed(thread),
+      lastTurn: () => Effect.sync(() => state.lastTurn),
+      turnMessages: () => Effect.sync(() => state.lastTurnMessages),
     },
     presence: { holdOf: () => Effect.sync(() => state.presence) },
     scope: () => Effect.sync(() => state.scope),
     held: () => Effect.sync(() => state.held),
     compacted: (t) => Effect.sync(() => void compacted.push(t.id)),
-  });
+  }).pipe(Effect.provideService(Timers, scheduler));
   const build = (rest: DeliveryRest = atRest) => requests.at(-1)!.build("turn-c" as TurnId, rest);
-  return { compactor, requests, compacted, state, build };
+  return { compactor, requests, compacted, registered, state, build };
 });
+
+/** The user message an idle compaction's turn opens with, as the store keeps it. */
+const compactionMessage = {
+  id: "m-compact",
+  role: "user",
+  parts: [
+    { type: "text", text: "/compact" },
+    {
+      type: "data-idle-compact",
+      id: "m-compact",
+      data: { kind: "idleCompact", contextTokens: 400_000, workspaceId },
+    },
+  ],
+} as GramUIMessage;
 
 /** Plans one compaction from now and lets it fall due. */
 const due = (h: Effect.Success<typeof harness>) =>
@@ -386,6 +452,96 @@ describe("makeIdleCompactor", () => {
       h.state.presence = undefined;
       expect(yield* h.compactor.compactBeforeStop).toEqual({ compacting: 0 });
       expect(h.requests).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "before a stop, takes back the wake of one something holds, and still sends it here",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        h.state.held = "question";
+        yield* h.compactor.onTurnEnd(thread, ended(MIN));
+        yield* TestClock.adjust(30 * MIN);
+        expect(yield* h.compactor.compactBeforeStop).toEqual({ compacting: 0 });
+        expect(h.registered).toEqual([
+          { key: idleCompactTimerKey(threadId), at: IDLE_COMPACT_AFTER_MS, ended: "taken back" },
+        ]);
+        // The server wasn't stopped after all, and the question closed: it goes at its time.
+        h.state.held = undefined;
+        yield* TestClock.adjust(IDLE_COMPACT_AFTER_MS - 30 * MIN);
+        expect(h.requests).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells an outside scheduler when it is due, and takes it back when a turn starts", () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      yield* h.compactor.onTurnEnd(thread, ended(MIN));
+      expect(h.registered).toEqual([
+        { key: idleCompactTimerKey(threadId), at: IDLE_COMPACT_AFTER_MS },
+      ]);
+      yield* h.compactor.onTurnStart(threadId);
+      expect(h.registered[0]!.ended).toBe("taken back");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a restart, as when a stopped server is woken for a compaction", () => {
+  it.effect("compacts at once when it fell due while the server was stopped, once", () =>
+    Effect.gen(function* () {
+      // The server stopped before the turn's compaction was due, and wakes 56 minutes in.
+      yield* TestClock.adjust(56 * MIN);
+      const woken = yield* harness;
+      yield* woken.compactor.resume(thread);
+      yield* TestClock.adjust(0);
+      expect(woken.requests).toHaveLength(1);
+      expect(yield* woken.build()).toMatchObject({ text: "/compact" });
+      // It compacted and stopped again; the next start finds the compaction as its last turn.
+      yield* TestClock.adjust(MIN);
+      const again = yield* harness;
+      again.state.lastTurn = {
+        id: "turn-c" as TurnId,
+        threadId,
+        startedAt: 56 * MIN,
+        endedAt: 57 * MIN,
+        reason: "completed",
+      };
+      again.state.lastTurnMessages = [compactionMessage];
+      yield* again.compactor.resume(thread);
+      yield* TestClock.adjust(2 * IDLE_COMPACT_AFTER_MS);
+      expect(again.requests).toHaveLength(0);
+      expect(again.registered).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits for its time again, and tells the scheduler again, when it isn't due yet", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(20 * MIN);
+      const h = yield* harness;
+      yield* h.compactor.resume(thread);
+      expect(h.registered).toEqual([
+        { key: idleCompactTimerKey(threadId), at: IDLE_COMPACT_AFTER_MS },
+      ]);
+      yield* TestClock.adjust(IDLE_COMPACT_AFTER_MS - 20 * MIN - 1);
+      expect(h.requests).toHaveLength(0);
+      yield* TestClock.adjust(1);
+      expect(h.requests).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("plans nothing once the deadline passed, or after a turn still running", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(IDLE_COMPACT_LATEST_MS + MIN);
+      const late = yield* harness;
+      yield* late.compactor.resume(thread);
+      yield* TestClock.adjust(0);
+      expect(late.requests).toHaveLength(0);
+      expect(late.registered).toEqual([]);
+      const cut = yield* harness;
+      cut.state.lastTurn = { ...cut.state.lastTurn!, endedAt: undefined };
+      yield* cut.compactor.resume(thread);
+      expect(cut.registered).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

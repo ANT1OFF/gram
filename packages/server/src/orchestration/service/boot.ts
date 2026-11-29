@@ -1,4 +1,9 @@
-import { continueAfterRestart, type ThreadId, type WorkspaceId } from "@gram/contracts";
+import {
+  continueAfterRestart,
+  type Thread,
+  type ThreadId,
+  type WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { workersOf, inErrorPause, AWAY_REASON, type OrchestrationKit } from "./kit.ts";
 import type { Digests } from "./digests.ts";
@@ -25,6 +30,8 @@ export interface BootDeps {
   readonly resumeHandoff: HandoffPart["resumeHandoff"];
   readonly wake: Digests["wake"];
   readonly armRecovery: Pauses["armRecovery"];
+  /** Plans again the idle compaction a thread's last turn left owed before the restart. */
+  readonly resumeIdleCompact: (thread: Thread) => Effect.Effect<void>;
 }
 
 /** The boot signal's handler. */
@@ -57,6 +64,7 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
     resumeHandoff,
     wake,
     armRecovery,
+    resumeIdleCompact,
   } = deps;
 
   const onBoot = Effect.gen(function* () {
@@ -89,6 +97,11 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
       }
       yield* armHolds(state, threads);
       yield* armAlarms(state.workspace.id);
+      for (const each of threads) {
+        if (each.id === holder || workerWorkspaces.get(each.id) === state.workspace.id) {
+          yield* resumeIdleCompact(each);
+        }
+      }
       yield* armLimitResume(state.workspace.id);
       if (state.paused === undefined) yield* armPauseResumes(state.workspace.id);
       yield* armQuestionTimers(state.workspace.id);
