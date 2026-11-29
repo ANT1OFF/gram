@@ -1,7 +1,6 @@
 import { type AppToolError, heavyStepsOf, type ThreadId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import type { WorkerMachineResize } from "../embedding/worker-machines.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
@@ -143,6 +142,24 @@ export const makeHeavyTurns = (
 
   return Effect.gen(function* () {
     const machines = new Map<string, MachineTurns>();
+    const scope = yield* Effect.scope;
+    let looking = false;
+    const anyWaiting = () => [...machines.values()].some((turns) => turns.waiting.length > 0);
+    const lookWhileWaiting = (look: Effect.Effect<void>) =>
+      Effect.suspend(() => {
+        if (looking) return Effect.void;
+        looking = true;
+        return Effect.forkIn(
+          Effect.gen(function* () {
+            while (anyWaiting()) {
+              yield* Effect.sleep(LOOK_FOR_LAPSED_HOLDS_EVERY);
+              yield* look;
+            }
+            looking = false;
+          }).pipe(Effect.onInterrupt(() => Effect.sync(() => void (looking = false)))),
+          scope,
+        ).pipe(Effect.asVoid);
+      });
     const wakes = new Map<ThreadId, string>();
     const dropWake = (thread: ThreadId) =>
       Effect.suspend(() => {
@@ -285,6 +302,7 @@ export const makeHeavyTurns = (
               `Your turn for the heavy step on ${machine} should have come by now. Call request_resources again to take it or keep your place.`,
             );
             if (wake !== undefined) wakes.set(caller, wake);
+            yield* lookWhileWaiting(look);
             return {
               kind: "queued" as const,
               machine,
@@ -350,7 +368,6 @@ export const makeHeavyTurns = (
         yield* underLock(machine)(promoteUnderLock(machine));
       }
     });
-    yield* Effect.forkScoped(Effect.repeat(look, Schedule.spaced(LOOK_FOR_LAPSED_HOLDS_EVERY)));
     yield* (yield* MemoryKills).listen(memoryKilledOn);
 
     const killsOn = (machine: string) =>
