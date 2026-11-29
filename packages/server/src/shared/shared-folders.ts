@@ -15,6 +15,7 @@ import {
   type Thread,
   type WorkspaceId,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -35,7 +36,9 @@ import { sharedTrees, sideOf } from "./host-shared.ts";
 export { sharedFolderNote } from "./note.ts";
 import {
   NO_BASE,
+  SHARED_ROUND_BUDGET,
   type SharedBase,
+  type SharedBudget,
   type SharedRefusal,
   type SharedSide,
   syncRound,
@@ -51,12 +54,23 @@ export const SHARED_SYNC_EVERY = Duration.seconds(5);
 export const SHARED_ROUND_WAIT = Duration.seconds(30);
 /**
  * How long a session's open waits on a machine that has never held this workspace's folder, whose
- * first round copies all of it. A large folder took the whole 30 seconds on every newly joined
- * machine, before its first session could start; the copy carries on in the background, smallest
- * files first, so notes are there in moments and large files follow.
+ * first rounds copy all of it. A large folder took the whole 30 seconds on every newly joined
+ * machine, before its first session could start; the copy carries on in the background, small
+ * and recent files first, so notes are there in moments and large files follow.
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
+/**
+ * How long a stop's flush spends sending the machine's files up, across its workspaces, counted
+ * from when it is asked: waiting for a round under way, listing and copying all come out of it.
+ */
+export const SHARED_FLUSH_SENDS = Duration.seconds(10);
+/**
+ * When a stop's flush gives up, a file still under way or not: inside the stop's 15 seconds
+ * (`SHARED_FLUSH_MS`), so it says what it left before the stop stops waiting for it.
+ */
+export const SHARED_FLUSH_GIVES_UP = Duration.seconds(13);
+const LOG_ROUNDS_SLOWER_THAN = Duration.seconds(5);
 /**
  * How long `placesOf` waits for a machine to say where its mirror is before it goes on without
  * it: the folder here is still read, and a path in the mirror there is checked like any other.
@@ -73,8 +87,13 @@ export interface SharedFoldersShape {
   readonly forSession: (thread: Thread) => Effect.Effect<string | undefined>;
   /** The control plane's own folder for a workspace, made when it isn't there. */
   readonly folderOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
-  /** One round now for each workspace mirrored on `hostId`: before it stops, say. */
-  readonly flush: (hostId: HostId) => Effect.Effect<void>;
+  /**
+   * Before `hostId` stops: for each workspace mirrored there, the round under way ends at its next
+   * step and one round copies the machine's files up, and only that, for at most
+   * `SHARED_FLUSH_SENDS` in all. Answers how many of the machine's files it couldn't send, or
+   * `undefined` when it can't tell: the machine was away, or a round failed.
+   */
+  readonly flush: (hostId: HostId) => Effect.Effect<number | undefined>;
   /**
    * A thread's shared folder as this machine reads it: `here`, the control plane's own, and for a
    * thread on another machine `there`, its mirror on that machine, with `inStep` bringing what was
@@ -229,10 +248,16 @@ export const makeSharedFolders = (
   dataDir: string,
   hosts: Pick<WorkerHostsShape, "get"> & Partial<Pick<WorkerHostsShape, "paired">>,
   every: Duration.Input = SHARED_SYNC_EVERY,
-  waits: { readonly round: Duration.Input; readonly firstCopy: Duration.Input } = {
+  waits: {
+    readonly round: Duration.Input;
+    readonly firstCopy: Duration.Input;
+    readonly flushSends?: Duration.Input;
+    readonly flushGivesUp?: Duration.Input;
+  } = {
     round: SHARED_ROUND_WAIT,
     firstCopy: SHARED_FIRST_COPY_WAIT,
   },
+  budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
 ) =>
   Effect.gen(function* () {
     const treeOf = sharedTrees(join(dataDir, "shared"));
@@ -267,6 +292,8 @@ export const makeSharedFolders = (
         await rename(`${toldFile}.partial`, toldFile);
       }).pipe(Effect.ignore),
     );
+    const flushing = new Map<string, number>();
+    const isFlushing = (key: string) => (flushing.get(key) ?? 0) > 0;
 
     const baseFile = (hostId: HostId, workspaceId: WorkspaceId) =>
       join(basesDir, Buffer.from(hostId).toString("hex"), `${workspaceId}.json`);
@@ -501,23 +528,45 @@ export const makeSharedFolders = (
       return dropped;
     });
 
-    const round = (hostId: HostId, workspaceId: WorkspaceId) =>
+    const round = (
+      hostId: HostId,
+      workspaceId: WorkspaceId,
+      kind: { readonly flushUntil: number } | undefined = undefined,
+    ) =>
       rounds.withLock(
         keyOf(hostId, workspaceId),
         Effect.gen(function* () {
+          const key = keyOf(hostId, workspaceId);
+          if (kind === undefined && isFlushing(key)) return { cut: false, unsent: undefined };
           const host = yield* hosts.get(hostId).pipe(Effect.option);
-          if (host._tag === "None" || host.value.shared === undefined) return false;
+          if (host._tag === "None" || host.value.shared === undefined) return undefined;
+          const started = yield* Clock.currentTimeMillis;
           const own = sideThatNotes(yield* ownSide(workspaceId));
           const there = sideThatNotes(sideOf(host.value.shared, workspaceId));
           const base = yield* readBaseNoneIfUnnamed(hostId, workspaceId);
-          const done = yield* syncRound(own.side, there.side, base);
+          const done = yield* kind === undefined
+            ? syncRound(own.side, there.side, base, {
+                ...budget,
+                enough: () => isFlushing(key),
+              })
+            : syncRound(
+                own.side,
+                there.side,
+                base,
+                {
+                  steps: Number.POSITIVE_INFINITY,
+                  within: Duration.infinity,
+                  until: kind.flushUntil,
+                },
+                { upOnly: true },
+              );
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           const said = done.refused.map((r) => `${r.on}: ${r.why}`).join("; ");
-          if (said === "") refusalLastSaid.delete(keyOf(hostId, workspaceId));
-          else if (refusalLastSaid.get(keyOf(hostId, workspaceId)) !== said) {
-            refusalLastSaid.set(keyOf(hostId, workspaceId), said);
+          if (said === "") refusalLastSaid.delete(key);
+          else if (refusalLastSaid.get(key) !== said) {
+            refusalLastSaid.set(key, said);
             for (const refusal of done.refused)
               yield* Effect.logWarning(
                 "shared folder: a round would have deleted too much, so it copied the files back",
@@ -532,22 +581,34 @@ export const makeSharedFolders = (
                 }),
               );
           }
-          if (done.copied + done.deleted > 0 || done.deferred > 0)
-            yield* Effect.logDebug("shared folder: a round").pipe(
+          const tookMs = (yield* Clock.currentTimeMillis) - started;
+          if (
+            done.copied + done.deleted > 0 ||
+            tookMs > Duration.toMillis(LOG_ROUNDS_SLOWER_THAN)
+          ) {
+            const up = done.copiedUp;
+            yield* Effect.logInfo(
+              kind === undefined ? "shared folder: a round" : "shared folder: a stop's flush",
+            ).pipe(
               Effect.annotateLogs({
                 hostId,
                 workspaceId,
-                copied: done.copied,
+                tookMs,
+                copiedUp: up,
+                copiedDown: done.copied - up,
                 deleted: done.deleted,
                 deferred: done.deferred,
+                left: done.left,
+                cut: done.cut,
               }),
             );
-          return true;
+          }
+          return { cut: done.cut, unsent: done.unsent };
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("shared folder: a round failed").pipe(
               Effect.annotateLogs({ hostId, workspaceId, cause: String(cause) }),
-              Effect.as(true),
+              Effect.as({ cut: false, unsent: undefined }),
             ),
           ),
         ),
@@ -556,9 +617,12 @@ export const makeSharedFolders = (
     const mirror = (hostId: HostId, workspaceId: WorkspaceId) =>
       Effect.gen(function* () {
         let away = 0;
+        let cut = false;
         while (away < AWAY_ROUNDS) {
-          yield* Effect.sleep(every);
-          away = (yield* round(hostId, workspaceId)) ? 0 : away + 1;
+          if (!cut) yield* Effect.sleep(every);
+          const done = yield* round(hostId, workspaceId);
+          away = done === undefined ? away + 1 : 0;
+          cut = done?.cut === true;
         }
         mirrored.get(hostId)?.delete(workspaceId);
       });
@@ -618,13 +682,52 @@ export const makeSharedFolders = (
       );
 
     const flush: SharedFoldersShape["flush"] = (hostId) =>
-      Effect.forEach(
-        [...(mirrored.get(hostId) ?? [])],
-        (workspaceId) => round(hostId, workspaceId),
-        {
-          discard: true,
-        },
-      );
+      Effect.suspend(() => {
+        const workspaces = [...(mirrored.get(hostId) ?? [])];
+        const keys = workspaces.map((workspaceId) => keyOf(hostId, workspaceId));
+        for (const key of keys) flushing.set(key, (flushing.get(key) ?? 0) + 1);
+        return Effect.gen(function* () {
+          const until =
+            (yield* Clock.currentTimeMillis) +
+            Duration.toMillis(waits.flushSends ?? SHARED_FLUSH_SENDS);
+          const sent = yield* Effect.gen(function* () {
+            let unsent: number | undefined = 0;
+            for (const workspaceId of workspaces) {
+              const done = yield* round(hostId, workspaceId, { flushUntil: until });
+              unsent =
+                unsent === undefined || done?.unsent === undefined
+                  ? undefined
+                  : unsent + done.unsent;
+            }
+            return unsent;
+          }).pipe(Effect.timeoutOption(waits.flushGivesUp ?? SHARED_FLUSH_GIVES_UP));
+          const unsent = sent._tag === "Some" ? sent.value : undefined;
+          if (unsent !== 0)
+            yield* Effect.logWarning(
+              "shared folder: a stop's flush left files on the machine",
+            ).pipe(
+              Effect.annotateLogs({
+                hostId,
+                unsent:
+                  unsent ??
+                  (sent._tag === "None"
+                    ? "unknown: out of time"
+                    : "unknown: a round failed, or its listing was cut off"),
+              }),
+            );
+          return unsent;
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              for (const key of keys) {
+                const left = (flushing.get(key) ?? 1) - 1;
+                if (left > 0) flushing.set(key, left);
+                else flushing.delete(key);
+              }
+            }),
+          ),
+        );
+      });
 
     const placesOf: SharedFoldersShape["placesOf"] = (thread) =>
       Effect.gen(function* () {

@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.46.0](https://github.com/ANT1OFF/gram/compare/v1.45.0...v1.46.0) (2026-11-29)
+
+
+### Features
+
+* a desktop signed in to a hosted server sends it what waits on you, and only that ([#1106](https://github.com/ANT1OFF/gram/issues/1106)) ([3a3a653](https://github.com/ANT1OFF/gram/commit/3a3a653024de09c5cf3d27749c1ce746b6d18e91))
+* a hosted server's workspaces sit in the sidebar beside this computer's ([#1125](https://github.com/ANT1OFF/gram/issues/1125)) ([fe1deaa](https://github.com/ANT1OFF/gram/commit/fe1deaa6afc1e018bc2100cb40625022f0509ecb))
+* a question carries refs the user opens with one click, wherever the file lives ([#1094](https://github.com/ANT1OFF/gram/issues/1094)) ([ef62a45](https://github.com/ANT1OFF/gram/commit/ef62a4542d26b13c4e905679656b23c72d9064e1))
+* a thread across repos shows each repo's PR, files and chip ([#1126](https://github.com/ANT1OFF/gram/issues/1126)) ([8298e92](https://github.com/ANT1OFF/gram/commit/8298e927ca53c12486e0aec5aeb9b83f94296753))
+* a thread's other repos bring their own rules into its session ([#1114](https://github.com/ANT1OFF/gram/issues/1114)) ([5d89fb2](https://github.com/ANT1OFF/gram/commit/5d89fb2e82cb25dcdcaaed0b5ad39d38ad55fb70))
+* digests wake the orchestrator only for what it must act on ([#1097](https://github.com/ANT1OFF/gram/issues/1097)) ([8833a47](https://github.com/ANT1OFF/gram/commit/8833a470f19a3aa70618336a29bc6d972f1abd5d))
+* **embed:** an embedding app can carry a thread's messages itself ([#1112](https://github.com/ANT1OFF/gram/issues/1112)) ([825dd12](https://github.com/ANT1OFF/gram/commit/825dd1215f27edb3e3e9016e5de6e30d535aa9c6))
+* **embed:** an embedding app can carry a thread's stops, fresh sessions and resumes ([#1123](https://github.com/ANT1OFF/gram/issues/1123)) ([f9c326b](https://github.com/ANT1OFF/gram/commit/f9c326b8d8dd5cb530cf9054c8a3b5df49cdccec))
+* **embed:** the agent reads who wrote a message an embedding host sent for a named person ([#1118](https://github.com/ANT1OFF/gram/issues/1118)) ([509e2fc](https://github.com/ANT1OFF/gram/commit/509e2fc17f5ca1ed8dbb8d47989afb092145fb23))
+* full auto merges any PR the workspace's own account or a bot opened ([#1107](https://github.com/ANT1OFF/gram/issues/1107)) ([3bf5c12](https://github.com/ANT1OFF/gram/commit/3bf5c12f8287dc10c8d04d1b790ca3f724df3d7b))
+* GRAM_MERGE_UNAVAILABLE, for a deployment that can't merge; and round-2 prompt fixes ([#1095](https://github.com/ANT1OFF/gram/issues/1095)) ([4c4d64c](https://github.com/ANT1OFF/gram/commit/4c4d64c8e50936244a8c29ed4364602559ad0d00))
+* the event sink sends Waiting on you as asks, answerable through asks/answer ([#1105](https://github.com/ANT1OFF/gram/issues/1105)) ([f948a64](https://github.com/ANT1OFF/gram/commit/f948a64f4c5d45f4422dd9a9160f525be0820c76))
+* wake a stopped server to compact before its cache expires, and report context and cache expiry ([#1130](https://github.com/ANT1OFF/gram/issues/1130)) ([85b6395](https://github.com/ANT1OFF/gram/commit/85b6395d0612456f0e239b811009a4ffcc6e1ef1))
+
+
+### Bug Fixes
+
+* a give-back on a shared machine that still holds a larger size says so, not that it grew ([#1131](https://github.com/ANT1OFF/gram/issues/1131)) ([d2a6ea2](https://github.com/ANT1OFF/gram/commit/d2a6ea2fd0d7350032ba08e02984a62eac81913c))
+* a PR's checks count only the latest run of each workflow on its head ([#1082](https://github.com/ANT1OFF/gram/issues/1082)) ([359af9b](https://github.com/ANT1OFF/gram/commit/359af9b19b32d3e2663cea2c0f6eb4a892344465))
+* a worker's machine offline more than a day leaves the machine lists ([#1115](https://github.com/ANT1OFF/gram/issues/1115)) ([ebfaa13](https://github.com/ANT1OFF/gram/commit/ebfaa13b48f171ccea9a23f84adfb8f3f951af92))
+* an interrupted or stopped tool call no longer reads as the user refusing it ([#1085](https://github.com/ANT1OFF/gram/issues/1085)) ([6c02a2e](https://github.com/ANT1OFF/gram/commit/6c02a2e13e740c3d52232d3d960ef0cd487852ab))
+* an unreachable decision service no longer reads as a policy refusal ([#1091](https://github.com/ANT1OFF/gram/issues/1091)) ([70e7aef](https://github.com/ANT1OFF/gram/commit/70e7aef07bbc915f831d1eb61f62b6e66fc03676))
+* babysit's ready notice no longer claims a clean merge state and all checks green ([#1092](https://github.com/ANT1OFF/gram/issues/1092)) ([ddefc3f](https://github.com/ANT1OFF/gram/commit/ddefc3f7aa3df9a9f609b5eb1d1643a0e0d5d4ec))
+* count CI in worker verification reports and clarify runtime notices ([#1111](https://github.com/ANT1OFF/gram/issues/1111)) ([e8cbb8a](https://github.com/ANT1OFF/gram/commit/e8cbb8a15ee9f50ec569e9ee4c58c56671f780f4))
+* digests point to whole reports, and ledger rows stop misleading ([#1090](https://github.com/ANT1OFF/gram/issues/1090)) ([9e291f0](https://github.com/ANT1OFF/gram/commit/9e291f0517a68018fde7c49499a18b1a0aff5944))
+* digests stay quiet about re-armed waits and fold rows the orchestrator has read ([#1086](https://github.com/ANT1OFF/gram/issues/1086)) ([ef2f0ee](https://github.com/ANT1OFF/gram/commit/ef2f0eea2f218e8edeb81b828edbafbfb39a70be))
+* monitors wake once a failed CI run finishes, and rebinding keeps them ([#1108](https://github.com/ANT1OFF/gram/issues/1108)) ([db8aa12](https://github.com/ANT1OFF/gram/commit/db8aa12f31d5c32122915dfaf41b4b5f2d485201))
+* **orchestration:** role prompts a quarter shorter, and agent texts true to the code ([#1113](https://github.com/ANT1OFF/gram/issues/1113)) ([d8f5311](https://github.com/ANT1OFF/gram/commit/d8f53117ffb9e8028f7a028ced9a73d9b104db01))
+* **orchestration:** texts that point a role at a tool it lacks, or name the wrong cause ([#1128](https://github.com/ANT1OFF/gram/issues/1128)) ([52cc056](https://github.com/ANT1OFF/gram/commit/52cc0567a316a18a65753023508a0e77e200ca12))
+* orchestrator digests and refusals say who closed, withdrew or can lift what ([#1088](https://github.com/ANT1OFF/gram/issues/1088)) ([837c6c8](https://github.com/ANT1OFF/gram/commit/837c6c82ff6e2bd109de7d39d9e9b313e9ebc832))
+* runtime texts and the behaviours behind them tell the agent who acted and what it meant ([#1093](https://github.com/ANT1OFF/gram/issues/1093)) ([cd8dfb3](https://github.com/ANT1OFF/gram/commit/cd8dfb315d5b9dd6fb7c783be6c5a841edb51d66))
+* say which cross-thread tools skip the card on your own worker, and what full autonomy asks ([#1087](https://github.com/ANT1OFF/gram/issues/1087)) ([fd2e2d9](https://github.com/ANT1OFF/gram/commit/fd2e2d9c9a797a64edc8af41cc2002ae0e26ed71))
+* shared spawns open a new machine when the provider is full, and finished workers free their slot ([#1122](https://github.com/ANT1OFF/gram/issues/1122)) ([faecebb](https://github.com/ANT1OFF/gram/commit/faecebb587867a84b51cb9326c8a3a50e76011aa))
+* **shared:** an empty or lost mirror never deletes the shared folder ([#1129](https://github.com/ANT1OFF/gram/issues/1129)) ([8833605](https://github.com/ANT1OFF/gram/commit/883360559fa5f364cf979314fb741f288ec0166f))
+* shorter interrupt, stop and withdrawn-request notes ([#1089](https://github.com/ANT1OFF/gram/issues/1089)) ([bf1bc04](https://github.com/ANT1OFF/gram/commit/bf1bc04c2490e91638257b139e58ba43174b58d8))
+* tell a session where it runs, and that a deliberate limit isn't an obstacle to work around ([#1084](https://github.com/ANT1OFF/gram/issues/1084)) ([55a584a](https://github.com/ANT1OFF/gram/commit/55a584afe4b80f4029da0bd4bb84b0f9b9d52a0b))
+* **threads:** a model API's 402 reads as a spend cap with the host's words and a Raise cap link ([#1119](https://github.com/ANT1OFF/gram/issues/1119)) ([da23c8e](https://github.com/ANT1OFF/gram/commit/da23c8e200f5ca1e682097d072aabee2aa63a1f6))
+
 ## [1.45.0](https://github.com/ANT1OFF/gram/compare/v1.44.0...v1.45.0) (2026-11-26)
 
 

@@ -6,6 +6,8 @@ import {
   type SharedListing,
   type SharedPart,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { SharedWrite } from "./tree.ts";
 
@@ -219,43 +221,113 @@ const copy = (
 export interface SharedRound {
   readonly base: SharedBase;
   readonly copied: number;
+  /** Of `copied`, the files that went from the machine to the control plane. */
+  readonly copiedUp: number;
   readonly deleted: number;
   /** Steps refused because a side changed meanwhile, or that failed; the next round tries again. */
   readonly deferred: number;
+  /** Steps the round never tried: past its budget, or not its kind (`upOnly`). */
+  readonly left: number;
+  /** Whether the budget ran out with steps left that the round would have taken. */
+  readonly cut: boolean;
+  /**
+   * The machine's files the control plane still lacks: copies up deferred or never tried, or
+   * `undefined` when the machine's listing was cut off and there may be more past it.
+   */
+  readonly unsent: number | undefined;
   readonly refused: ReadonlyArray<SharedRefusal>;
 }
 
-const removalsThenSmallestCopies = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
-  steps.toSorted((a, b) =>
-    a.kind === "copy" && b.kind === "copy"
-      ? a.entry.size - b.entry.size
-      : (a.kind === "copy" ? 1 : 0) - (b.kind === "copy" ? 1 : 0),
-  );
+/** How much one round may do before it stops, so the next lists both sides again. */
+export interface SharedBudget {
+  readonly steps: number;
+  /** Time for steps, counted once both sides are listed; the first step is always tried. */
+  readonly within: Duration.Input;
+  /** A time, in epoch milliseconds, past which no step starts, listings included. */
+  readonly until?: number;
+  /** Ends the round at the next step when true: a stop's flush is waiting for it, say. */
+  readonly enough?: () => boolean;
+}
 
 /**
- * One round between the control plane's copy and a machine's mirror. It removes first, then
- * copies the smallest files first, so a round cut short (a session's open waits only so long) has
- * placed as many files as it could.
+ * A round's budget: short enough that a machine's own new files leave it, and newer files reach
+ * it, within seconds of a first copy starting, rather than after the whole folder.
+ */
+export const SHARED_ROUND_BUDGET: SharedBudget = { steps: 200, within: Duration.seconds(20) };
+
+const pathOf = (step: SharedStep) => (step.kind === "copy" ? step.entry.path : step.path);
+const up = (step: SharedStep) => step.kind === "copy" && step.from === "host";
+
+const KIB = 1024;
+const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 1 : 2);
+const stageOf = (step: SharedStep) => (step.kind === "delete" ? 0 : step.from === "host" ? 1 : 2);
+
+/**
+ * Deletes, then every copy from the machine, then copies to it; each copy by size class (up to
+ * 64 KiB, up to 1 MiB, larger), newest first within one, and of the same time the smaller first.
+ */
+export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
+  steps.toSorted((a, b) => {
+    const stage = stageOf(a) - stageOf(b);
+    if (stage !== 0 || a.kind !== "copy" || b.kind !== "copy") return stage;
+    return (
+      sizeClass(a.entry.size) - sizeClass(b.entry.size) ||
+      b.entry.mtimeMs - a.entry.mtimeMs ||
+      a.entry.size - b.entry.size
+    );
+  });
+
+/**
+ * One round between the control plane's copy and a machine's mirror. The whole plan is made, and
+ * `tooManyDeletes` decided on it, before any step; then the steps run in `inRoundOrder` until the
+ * budget runs out. A step never tried keeps what was agreed for its path, as a deferred one does,
+ * so a cut round's base implies no delete. `upOnly` takes only the copies from the machine: a
+ * stop's last round, which must finish in seconds and leaves the rest for when it is back.
  */
 export const syncRound = (
   server: SharedSide,
   host: SharedSide,
   base: SharedBase,
+  budget: SharedBudget = SHARED_ROUND_BUDGET,
+  options: { readonly upOnly?: boolean } = {},
 ): Effect.Effect<SharedRound, unknown> =>
   Effect.gen(function* () {
+    const within = Duration.toMillis(budget.within);
     const [onServer, onHost] = yield* Effect.all([server.list, host.list], {
       concurrency: 2,
     });
     const plan = planRound(onServer, onHost, base);
+    const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
     let copied = 0;
+    let copiedUp = 0;
     let deleted = 0;
     let deferred = 0;
+    let left = 0;
+    let cut = false;
+    let unsent = 0;
+    let tried = 0;
     const keepBase = (path: string) => {
       const was = plan.agreed[path];
       if (was !== undefined) next[path] = was;
     };
-    for (const step of removalsThenSmallestCopies(plan.steps)) {
+    for (const step of inRoundOrder(plan.steps)) {
+      const wanted = options.upOnly !== true || up(step);
+      if (wanted && !cut) {
+        const now = yield* Clock.currentTimeMillis;
+        cut =
+          tried >= budget.steps ||
+          (tried > 0 && now - planned >= within) ||
+          (budget.until !== undefined && now >= budget.until) ||
+          budget.enough?.() === true;
+      }
+      if (!wanted || cut) {
+        keepBase(pathOf(step));
+        left += 1;
+        if (up(step)) unsent += 1;
+        continue;
+      }
+      tried += 1;
       if (step.kind === "copy") {
         const [source, target] = step.from === "server" ? [server, host] : [host, server];
         const placed = yield* copy(source, target, step.entry, step.ifMatch).pipe(
@@ -264,9 +336,11 @@ export const syncRound = (
         if (placed) {
           next[step.entry.path] = step.entry.sha256;
           copied += 1;
+          if (up(step)) copiedUp += 1;
         } else {
           keepBase(step.entry.path);
           deferred += 1;
+          if (up(step)) unsent += 1;
         }
       } else {
         const side = step.on === "server" ? server : host;
@@ -283,8 +357,12 @@ export const syncRound = (
     return {
       base: { files: next, server: onServer.mirror, host: onHost.mirror },
       copied,
+      copiedUp,
       deleted,
       deferred,
+      left,
+      cut,
+      unsent: onHost.complete ? unsent : undefined,
       refused: plan.refused,
     };
   });
