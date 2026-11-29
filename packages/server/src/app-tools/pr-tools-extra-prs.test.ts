@@ -2,11 +2,14 @@
 // tool works on that binding in place, never on the main PR, with the same ownership rule.
 import { describe, expect, it } from "@effect/vitest";
 import type { PrStatus } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasGit, run } from "../git/test-repo.ts";
+import { MergeWhenReady } from "../git/merge-when-ready.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
   atAutonomy,
   completeTurn,
@@ -269,6 +272,70 @@ describe.skipIf(!hasGit)("the PR tools on a followed PR", () => {
           }),
         );
       }).pipe(Effect.scoped),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "won't set a followed PR to merge while another thread has it set, before any card",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const w = yield* acrossWorker(world);
+          const runtimes = yield* ThreadRuntimes;
+          const other = yield* runtimes.create({
+            projectRoot: world.repo,
+            checkout: { kind: "main", path: world.repo },
+          });
+          yield* runtimes.updateThread(other.id, (t) => ({
+            ...t,
+            extraPrs: [
+              {
+                ...EXTRA,
+                monitor: false,
+                mergeWhenReady: { method: "squash", allowedBy: "user", setAt: 1 },
+              },
+            ],
+          }));
+          yield* atAutonomy(w.thread, "publish");
+          const refused = yield* w
+            .tool("merge_when_ready")
+            .run({ pr: "acme/warehouse#5" })
+            .pipe(Effect.flip, Effect.timeout("10 seconds"));
+          expect(refused.message).toContain("already set to merge from");
+          expect(yield* (yield* ThreadStore).listRequests(w.worker.thread.id)).toEqual([]);
+          expect((yield* w.current()).extraPrs?.[0]?.mergeWhenReady).toBeUndefined();
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "a look at one followed PR leaves the main PR's merge being launched to finish",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const w = yield* acrossWorker(world);
+          const gate = yield* Deferred.make<void>();
+          let started = 0;
+          world.mergeLaunch = Effect.sync(() => void started++).pipe(
+            Effect.andThen(Deferred.await(gate)),
+          );
+          yield* w.publish(armedWorkerBadge(true), extraBadge({ checks: "pending" }));
+          yield* w.tool("merge_when_ready").run({});
+          yield* waitReal(
+            "the main PR's launch",
+            Effect.sync(() => started > 0),
+          );
+          // As the followed PR's local check ending, or its own new state, looks at it again.
+          yield* (yield* MergeWhenReady).check(w.worker.thread.id, EXTRA);
+          yield* Deferred.succeed(gate, undefined);
+          yield* waitReal(
+            "the main PR's intent cleared",
+            w.current().pipe(Effect.map((t) => t.boundPr?.mergeWhenReady === undefined)),
+          );
+          expect(w.merges()).toEqual([mergeOf("12", "acme/app")]);
+        }),
+      ),
     GIT_HEAVY,
   );
 });

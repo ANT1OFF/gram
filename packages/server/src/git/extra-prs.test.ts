@@ -6,6 +6,7 @@ import {
   applyPrEdit,
   armedElsewhereRefusal,
   bindAsMain,
+  mainOrFollowed,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -173,6 +174,21 @@ describe("extra PRs", () => {
     expect(bindAsMain([following], bare)(following).thread?.boundPr?.mergeWhenReady).toEqual(
       held.mergeWhenReady,
     );
+  });
+
+  it("never writes back an intent read before the write over the followed PR as it is now", () => {
+    const old = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+    const stale = { repo: "example/web", number: 8, monitor: false, mergeWhenReady: old };
+    const held = { ...old, hold: "after the release", heldBy: "orchestrator" as const, setAt: 2 };
+    const now = { ...base, extraPrs: [{ ...stale, mergeWhenReady: held }] };
+    expect(bindMainPr(now, { ...stale, reviewMonitor: true }).boundPr).toEqual({
+      ...stale,
+      mergeWhenReady: held,
+      reviewMonitor: true,
+    });
+    const disarmed = { ...base, extraPrs: [{ repo: "example/web", number: 8, monitor: false }] };
+    expect(bindMainPr(disarmed, stale).boundPr?.mergeWhenReady).toBeUndefined();
+    expect(mainOrFollowed(now, stale).mergeWhenReady).toEqual(held);
   });
 
   it("validates a reference", () => {

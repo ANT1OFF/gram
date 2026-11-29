@@ -5,7 +5,6 @@ import {
   InvalidState,
   MONITOR_MARK_REVIEWS_MAX,
   mergeStateAllowsMerge,
-  ORCHESTRATOR_HAS_NO_PR,
   requiredChecksOf,
   reviewBotsOf,
   samePr,
@@ -40,7 +39,6 @@ import { asBackground } from "../github/budget.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
 import {
   bindingsOf,
-  bindMainPr,
   editBinding,
   isBadgeOf,
   isMainPr,
@@ -51,7 +49,12 @@ import { GitRefresh, GitServerConfig } from "../git/platform.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeTargets, type PrTarget } from "./targets.ts";
 import { makeMarkWriter, snapshotMark as markOfSnapshot } from "./marks.ts";
-import { makeSetReviewMonitor, refuseArmedElsewhere } from "./review-monitor-bind.ts";
+import {
+  bindAsMainOf,
+  makeSetReviewMonitor,
+  refuseArmedElsewhere,
+  refuseOrchestratorPrOf,
+} from "./review-monitor-bind.ts";
 import { PrReviews } from "../git/review.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -812,14 +815,6 @@ export const BabysitLive = Layer.effect(
         if (watching !== undefined) yield* rerunFlakes((yield* commit)?.rerun ?? []);
       });
 
-    const refuseOrchestrator = (threadId: ThreadId) =>
-      Effect.gen(function* () {
-        const thread = yield* store.getThread(threadId);
-        if (thread.role === "orchestrator") {
-          return yield* new InvalidState({ message: ORCHESTRATOR_HAS_NO_PR, threadId });
-        }
-      });
-
     const setEnabled: BabysitShape["setEnabled"] = (threadId, enabled, budget) =>
       Effect.gen(function* () {
         if (!enabled) {
@@ -832,7 +827,7 @@ export const BabysitLive = Layer.effect(
               : { ...rest, boundPr: { ...unmarked(rest.boundPr), reviewMonitor: false } };
           });
         }
-        yield* refuseOrchestrator(threadId);
+        yield* refuseOrchestratorPrOf(threadId).pipe(Effect.provideService(ThreadStore, store));
         const found = yield* target(threadId);
         if (found === undefined) {
           return yield* new InvalidState({
@@ -856,10 +851,14 @@ export const BabysitLive = Layer.effect(
               ? { existingReviewId: existing }
               : { countedReviewId: existing }),
         };
-        const updated = yield* runtimes.updateThread(threadId, (thread) => {
-          const { mergeWhenReady: _, ...bound } = unmarked(thread.boundPr ?? found.bound);
-          return bindMainPr({ ...thread, babysit }, { ...bound, reviewMonitor: true });
-        });
+        yield* bindAsMainOf(threadId, found.bound, (main) => {
+          const { mergeWhenReady: _, ...bound } = unmarked(main);
+          return { ...bound, reviewMonitor: true };
+        }).pipe(Effect.provideService(ThreadRuntimes, runtimes));
+        const updated = yield* runtimes.updateThread(threadId, (thread) => ({
+          ...thread,
+          babysit,
+        }));
         const watched = updated.boundPr ?? found.bound;
         yield* refreshes.request(found.cwd, true);
         yield* runtimes
@@ -878,7 +877,6 @@ export const BabysitLive = Layer.effect(
     const setReviewMonitor: BabysitShape["setReviewMonitor"] = yield* makeSetReviewMonitor({
       target,
       onMachine,
-      refuseOrchestrator,
     });
 
     const pushedFix: BabysitShape["pushedFix"] = (cwd, body, head) =>

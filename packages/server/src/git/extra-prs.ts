@@ -234,17 +234,38 @@ export const reboundPr = (thread: Thread, ref: PrRef): BoundPr => ({
 
 /**
  * `thread` with `boundPr` as its main PR. A PR has one row: if the thread followed it as an extra,
- * that entry goes and its binding comes over whole (intent, hold, `after`, approval, monitors and
- * dependencies), with only what `boundPr` sets itself in its place. (`normalizeThreadPrs` in the
- * store is the backstop for writers that don't come through here.)
+ * that entry goes and its binding comes over whole, as `thread` has it now: its merge intent, what
+ * it waits on and its dependencies are that entry's alone, whatever `boundPr` carries, so a binding
+ * read before the write never puts back an intent since changed; `boundPr` sets only the rest.
+ * (`normalizeThreadPrs` in the store is the backstop for writers that don't come through here.)
  */
 export const bindMainPr = (thread: Thread, boundPr: BoundPr): Thread => {
   const extra = thread.extraPrs?.find((each) => samePr(each, boundPr));
+  const { mergeWhenReady: _, mergeWaiting: __, dependsOn: ___, ...set } = boundPr;
   return {
     ...removeExtraPr(thread, boundPr),
-    boundPr: extra === undefined ? boundPr : { ...extra, ...boundPr },
+    boundPr: extra === undefined ? boundPr : { ...extra, ...set },
   };
 };
+
+/**
+ * The binding a writer makes main from `thread` as the write reads it: its main PR, else its
+ * binding of `ref`, else a new one; never one read before the write.
+ */
+export const mainOrFollowed = (thread: Thread, ref: PrRef): BoundPr =>
+  thread.boundPr ??
+  bindingOf(thread, ref) ?? { repo: ref.repo, number: ref.number, monitor: false };
+
+/** The refusal for a main binding the store's write kept from sticking. */
+export const notBoundRefusal = (pr: PrRef) =>
+  `${label(pr)} couldn't become this thread's pull request: another thread is merging it or follows it with a merge set. Follow it with add: true.`;
+
+/** Why a write meant to make `pr` the main PR didn't: its own refusal, or the store's. */
+export const mainBindRefusal = (
+  result: { readonly thread: Thread; readonly refused: string | undefined },
+  pr: PrRef,
+): string | undefined =>
+  result.refused ?? (isMainPr(result.thread, pr) ? undefined : notBoundRefusal(pr));
 
 /**
  * `bindMainPr` for a writer that makes `boundPr` the main PR, refused while another thread follows

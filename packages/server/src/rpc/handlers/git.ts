@@ -51,6 +51,7 @@ import {
   editMainPr,
   hidePr,
   isBadgeOf,
+  mainBindRefusal,
   promoteExtraPr,
   rebindBlocker,
   removeExtraPr,
@@ -471,7 +472,7 @@ export const gitHandlers = Effect.gen(function* () {
         );
         if (armedElsewhere !== undefined)
           return yield* new InvalidState({ message: armedElsewhere, threadId });
-        const { thread, refused } = yield* applyPrEdit(runtimes.updateThread, threadId, (t) => {
+        const edited = yield* applyPrEdit(runtimes.updateThread, threadId, (t) => {
           const blocked = rebindBlocker(t, boundPr);
           return blocked === undefined
             ? {
@@ -484,8 +485,9 @@ export const gitHandlers = Effect.gen(function* () {
               }
             : { refused: blocked };
         });
+        const refused = mainBindRefusal(edited, boundPr);
         if (refused !== undefined) return yield* new InvalidState({ message: refused, threadId });
-        yield* refreshes.request(effectiveCheckout(thread).path, true);
+        yield* refreshes.request(effectiveCheckout(edited.thread).path, true);
         return boundPr;
       }),
 

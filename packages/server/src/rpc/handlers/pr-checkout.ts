@@ -8,7 +8,12 @@ import {
 import { fetchPrHead, originOwnerRepo, prHead, Proc, tryRepoTop, type PrHead } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { resolveFolder } from "../../fs/folders.ts";
-import { applyPrEdit, armedElsewhereRefusal, bindAsMain } from "../../git/extra-prs.ts";
+import {
+  applyPrEdit,
+  armedElsewhereRefusal,
+  bindAsMain,
+  mainBindRefusal,
+} from "../../git/extra-prs.ts";
 import { toGitError } from "../../git/mapping.ts";
 import { GitRefresh } from "../../git/platform.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -83,13 +88,16 @@ export const prCheckoutHandlers = Effect.gen(function* () {
           checkout,
           title: head.title === "" ? `PR #${head.number}` : `#${head.number} ${head.title}`,
         });
-        const { thread: bound } = yield* applyPrEdit(
+        const edited = yield* applyPrEdit(
           runtimes.updateThread,
           thread.id,
           bindAsMain(claims, boundPr),
         );
         yield* refreshes.request(checkout.path, true);
-        return bound;
+        const refused = mainBindRefusal(edited, boundPr);
+        if (refused !== undefined)
+          return yield* new InvalidState({ message: refused, threadId: thread.id });
+        return edited.thread;
       }),
   } satisfies Partial<Handlers>;
 });

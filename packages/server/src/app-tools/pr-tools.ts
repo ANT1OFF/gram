@@ -69,6 +69,7 @@ import { makeLocalCheckTool } from "./local-check-tool.ts";
 import {
   approvalScopeText,
   heldMessage,
+  refuseInBabysit,
   reservedRefusal,
   watchingMergeRefusal,
 } from "./pr-tool-texts.ts";
@@ -84,6 +85,7 @@ import { MachineBranchPr } from "../git/machine-branch-pr.ts";
 import { ThreadPrLookup } from "../git/thread-pr.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
+import { armedByOtherRefusal } from "../persistence/pr-claims.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { defineAppTool, failed, OWN_PR_AUDIENCE, refuseOrchestratorPr } from "./definition.ts";
@@ -133,16 +135,6 @@ const refuseOverHold = (
     ? Effect.fail(new AppToolError({ tool, message: heldMessage(intent) }))
     : Effect.void;
 };
-
-const refuseInBabysit = (thread: Thread) =>
-  thread.babysit === undefined
-    ? Effect.void
-    : Effect.fail(
-        new AppToolError({
-          tool: "set_auto_merge",
-          message: "Auto-merge isn't allowed in babysit mode; the user merges.",
-        }),
-      );
 
 export const PrAppToolsLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -363,7 +355,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 held = heldMessage(intent);
                 return t;
               }
-              unbound = ref;
+              unbound = bindingOf(t, ref);
               return removeExtraPr(t, ref);
             }
             const { boundPr, ...rest } = t;
@@ -710,7 +702,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           );
           const merged = yield* mergeWhenReady === undefined
             ? go
-            : mergeWhenReady.mutate(thread.id, go);
+            : mergeWhenReady.mutate(thread.id, go, { repo, number });
           invalidatePrBadges();
           yield* refreshes.request(cwd, true, { expectChange: true });
           return {
@@ -961,10 +953,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           const binding = bindingOf(thread, { repo, number });
           if (input.enabled === false) yield* refuseOverHold(MERGE, caller, thread, binding);
           const claimants = (yield* store.listThreadsForClaims).threads;
-          const armedElsewhere =
-            binding === undefined
-              ? armedElsewhereRefusal(claimants, thread.id, { repo, number })
-              : undefined;
+          const armedElsewhere = armedByOtherRefusal(claimants, thread.id, { repo, number });
           if (input.enabled !== false && armedElsewhere !== undefined)
             return yield* new AppToolError({ tool: MERGE, message: armedElsewhere });
           return {
@@ -1209,7 +1198,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   "This thread is parked or watching its PR; call it again after that changes.";
                 return t;
               }
-              if (allowedBy === "autonomy" && context?.prClaimedByOther === true) {
+              if (
+                (allowedBy === "autonomy" && context?.prClaimedByOther === true) ||
+                context?.prArmedByOther === true
+              ) {
                 refused =
                   "Another thread bound this pull request between the check and this write, so it is that thread's to merge now; call again if it should still be yours.";
                 return t;
@@ -1323,11 +1315,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller
               : undefined,
-            allowedBy === "autonomy" && enabled ? { pr } : undefined,
+            enabled ? { pr } : undefined,
           );
           const updated = yield* mergeWhenReady === undefined
             ? write
-            : mergeWhenReady.mutate(thread.id, write);
+            : mergeWhenReady.mutate(thread.id, write, pr);
           if (refused !== undefined)
             return yield* new AppToolError({ tool: MERGE, message: refused });
           if (

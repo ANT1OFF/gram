@@ -168,6 +168,49 @@ describe("ThreadStore and a reserved PR", () => {
     ),
   );
 
+  it.effect("brings a thread back following, not claiming, a PR another thread has armed", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const project = yield* store.ensureProject({ root: "/synthetic/repo", name: "fixture" });
+        const intent = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+        const armed = { ...pr, monitor: false, mergeWhenReady: intent };
+        yield* store.insertThread(
+          thread("archived", project.id, { parked: true, boundPr: { ...pr, monitor: true } }),
+        );
+        yield* store.insertThread(
+          thread("owner", project.id, { boundPr: main, extraPrs: [armed] }),
+        );
+        // Restored from the archive: its main PR is now one it only follows.
+        const restored = yield* store.updateThread("archived" as ThreadId, (t) => ({
+          ...t,
+          parked: false,
+        }));
+        expect(restored.boundPr).toBeUndefined();
+        expect(restored.extraPrs).toEqual([{ ...pr, monitor: true }]);
+        // Reopened from closed: its kept binding comes back the same way, armed or not.
+        const reopened = yield* store.insertThread(
+          thread("reopened", project.id, { boundPr: armed }),
+        );
+        expect(reopened.boundPr).toBeUndefined();
+        expect(reopened.extraPrs).toEqual([{ ...pr, monitor: false }]);
+        expect((yield* store.getThread("owner" as ThreadId)).extraPrs).toEqual([armed]);
+        // The write a carded merge_when_ready makes is told another thread has it armed.
+        let armedByOther: boolean | undefined;
+        yield* store.updateThread(
+          "reopened" as ThreadId,
+          (t, context) => {
+            armedByOther = context?.prArmedByOther;
+            return t;
+          },
+          undefined,
+          { pr },
+        );
+        expect(armedByOther).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("stores a restored thread that would claim the reserved PR archived", () =>
     withStore(
       Effect.gen(function* () {

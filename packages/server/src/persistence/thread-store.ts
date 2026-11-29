@@ -91,6 +91,7 @@ import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
 import { pruneHistory } from "./history-prune.ts";
+import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
 import { backfillProjectOrigins, originOfRow, originToRecord } from "./project-origins.ts";
 import { notePrivacy, noteReaders } from "../embedding/readable-by.ts";
 import { unlinkOrchestrationIn } from "./orchestration-links.ts";
@@ -412,6 +413,8 @@ export interface ThreadUpdateContext {
    * refuse an autonomous intent when a sibling's `pr_bind` committed since its ownership check.
    */
   readonly prClaimedByOther?: boolean;
+  /** Whether another unparked thread has that PR's merge armed, main or followed; with it. */
+  readonly prArmedByOther?: boolean;
 }
 
 /** Trusted server plan; mutation revalidates its stored target and checkout. */
@@ -1755,7 +1758,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const context =
               claimScan === undefined
                 ? base
-                : { ...base!, prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr) };
+                : {
+                    ...base!,
+                    prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
+                    prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
+                  };
             const next = yield* holdForReservations(
               thread,
               keepReader(thread, normalizeThreadPrs(f(thread, context))),
@@ -2165,10 +2172,21 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           };
         });
 
-      const holdForArmedFollowers = (before: Thread, next: Thread) =>
+      const holdForArmedFollowers = (before: Thread | undefined, next: Thread) =>
         Effect.gen(function* () {
           const main = next.boundPr;
-          if (next.parked || main === undefined) return next;
+          if (next.parked) return next;
+          if (before === undefined || before.parked) {
+            if (main === undefined && !(next.extraPrs ?? []).some((e) => e.mergeWhenReady))
+              return next;
+            const held = reactivatedClaims((yield* claimRows).threads, next);
+            if (held !== next)
+              yield* Effect.logWarning("a thread came back without its claim on an armed PR").pipe(
+                Effect.annotateLogs({ threadId: next.id }),
+              );
+            return held;
+          }
+          if (main === undefined) return next;
           if (before.boundPr !== undefined && samePrRef(before.boundPr, main)) return next;
           const armed = armedFollowerOf((yield* claimRows).threads, next.id, main);
           if (armed === undefined) return next;
@@ -2436,7 +2454,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 yield* holdForReservations(
                   before,
                   before === undefined ? thread : keepReader(before, thread),
-                ),
+                ).pipe(Effect.flatMap((held) => holdForArmedFollowers(before, held))),
               );
             }),
           ),

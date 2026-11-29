@@ -1,5 +1,17 @@
-import type { MergeIntent, Thread } from "@gram/contracts";
+import { AppToolError, type MergeIntent, type Thread } from "@gram/contracts";
+import * as Effect from "effect/Effect";
 import { prName } from "../git/merge-when-ready.ts";
+
+/** Refuses `set_auto_merge` on a thread in babysit mode, where the user merges. */
+export const refuseInBabysit = (thread: Thread) =>
+  thread.babysit === undefined
+    ? Effect.void
+    : Effect.fail(
+        new AppToolError({
+          tool: "set_auto_merge",
+          message: "Auto-merge isn't allowed in babysit mode; the user merges.",
+        }),
+      );
 
 /** What a merge approval covers, in the words its card and result use. */
 export const approvalScopeText = (scope: NonNullable<MergeIntent["approved"]>) =>

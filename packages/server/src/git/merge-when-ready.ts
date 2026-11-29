@@ -16,7 +16,7 @@ import {
   type ThreadId,
 } from "@gram/contracts";
 import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
-import { fullAutoMayChangeAutoMerge, gitHubAutoMergeOff } from "./github-auto-merge-off.ts";
+import { autoMergeControls } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
   userMergeAuthorizationMatches,
@@ -52,6 +52,7 @@ import { ASK_AGAIN, approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
 import { checkSiteFor, makeMergeChecks, noCheckoutIn, repoDirOf } from "./merge-sites.ts";
 import { LocalChecks, type LocalCheck } from "./local-checks.ts";
 import { armedOf, makeCheckSettle } from "./merge-check-cancel.ts";
+import { armedKeys, prKey } from "./merge-attempts.ts";
 import { MergeFreezes } from "./merge-freezes.ts";
 import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
@@ -102,12 +103,6 @@ const baseKey = (repo: string, baseRef: string | undefined) =>
 
 export { approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
 
-const prKey = (threadId: ThreadId, pr: PrRef) =>
-  `${threadId}\u0000${pr.repo.toLowerCase()}#${pr.number}`;
-
-const armedKeys = (thread: Thread) =>
-  new Set(armedOf(thread).map((bound) => prKey(thread.id, bound)));
-
 const fenceRefusal = (message: string) =>
   new AppToolError({ tool: "resolve_merge_fence", message });
 
@@ -134,15 +129,20 @@ export interface MergeWhenReadyShape {
     AppToolError
   >;
   /**
-   * Looks at each of `threadId`'s PRs now, as a new state would, so an intent set on a ready PR
-   * merges it and one waiting on `after` asks again at once.
+   * Looks at `pr` of `threadId` now, or at each of its PRs, as a new state would, so an intent set
+   * on a ready PR merges it and one waiting on `after` asks again at once. A merge already being
+   * launched is never interrupted.
    */
-  readonly check: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly check: (threadId: ThreadId, pr?: PrRef) => Effect.Effect<void>;
   /**
-   * Runs `change` to a thread's intents with no merge of one between its last look and its launch:
-   * the attempts under way are stopped first, and the PRs are looked at again after.
+   * Runs `change` to the intent of `pr` of a thread, or to its intents, with no merge between its
+   * last look and its launch: the attempts under way are stopped first, and looked at again after.
    */
-  readonly mutate: <A, E>(threadId: ThreadId, change: Effect.Effect<A, E>) => Effect.Effect<A, E>;
+  readonly mutate: <A, E>(
+    threadId: ThreadId,
+    change: Effect.Effect<A, E>,
+    pr?: PrRef,
+  ) => Effect.Effect<A, E>;
   /**
    * Under solo, runs Gram's own full check of a PR the thread binds now (its main one unless `pr`
    * names another), in the thread's checkout in that PR's repo: its head as GitHub has it, merged
@@ -1302,7 +1302,7 @@ export const MergeWhenReadyLive = Layer.effect(
                     ? Effect.void
                     : tell(thread, bound, localCheckFailedText(bound, done), "local-check"),
                 ),
-                Effect.andThen(Effect.suspend(() => check(thread.id))),
+                Effect.andThen(Effect.suspend(() => check(thread.id, bound))),
                 Effect.andThen(
                   Effect.suspend(() =>
                     turnOver(key, listener, done.status === "passed" ? recheck : Effect.void),
@@ -1448,17 +1448,10 @@ export const MergeWhenReadyLive = Layer.effect(
     yield* freezes.changes.pipe(
       Stream.runForEach((change) =>
         Effect.gen(function* () {
-          for (const thread of yield* store.listThreads) {
-            if (
-              bindingsOf(thread).some(
-                (bound) =>
-                  bound.mergeWhenReady !== undefined &&
-                  bound.repo.toLowerCase() === change.repo.toLowerCase(),
-              )
-            ) {
-              yield* check(thread.id);
-            }
-          }
+          for (const thread of yield* store.listThreads)
+            for (const bound of armedOf(thread))
+              if (bound.repo.toLowerCase() === change.repo.toLowerCase())
+                yield* check(thread.id, bound);
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("merge_when_ready freeze check failed").pipe(
@@ -1470,10 +1463,14 @@ export const MergeWhenReadyLive = Layer.effect(
       Effect.forkScoped,
     );
 
-    const check: MergeWhenReadyShape["check"] = (threadId) =>
+    const check: MergeWhenReadyShape["check"] = (threadId, pr) =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (Option.isNone(thread)) return;
+        if (pr !== undefined) {
+          yield* stopPr(threadId, pr);
+          return yield* evaluate(thread.value, pr, yield* badgeOf(thread.value, pr));
+        }
         yield* stop(threadId);
         yield* evaluateAll(
           thread.value,
@@ -1574,7 +1571,7 @@ export const MergeWhenReadyLive = Layer.effect(
                 })
                 .pipe(Effect.ignore);
               if (bindingOf(now, bound)?.mergeWhenReady !== undefined)
-                yield* Effect.suspend(() => check(threadId));
+                yield* Effect.suspend(() => check(threadId, bound));
             }),
         });
         if (found === undefined)
@@ -1714,30 +1711,18 @@ export const MergeWhenReadyLive = Layer.effect(
         return result;
       });
 
-    const mutate: MergeWhenReadyShape["mutate"] = (threadId, change) =>
-      serial(threadId, Effect.andThen(stop(threadId), change)).pipe(
-        Effect.ensuring(check(threadId)),
-      );
+    const mutate: MergeWhenReadyShape["mutate"] = (threadId, change, pr) =>
+      serial(
+        threadId,
+        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change),
+      ).pipe(Effect.ensuring(check(threadId, pr)));
 
-    const stopGitHubAutoMerge: MergeWhenReadyShape["stopGitHubAutoMerge"] = (threadId, pr) =>
-      freezes.fence(
-        pr.repo,
-        freezes.forget(pr.repo, pr.number).pipe(
-          Effect.andThen(store.getThread(threadId).pipe(Effect.flatMap(ghDirOf))),
-          Effect.flatMap((cwd) =>
-            gitHubAutoMergeOff(cwd, pr).pipe(Effect.provideService(Proc, proc)),
-          ),
-          Effect.orElseSucceed(
-            () => `Gram couldn't read or turn off GitHub's auto-merge of ${prName(pr)}`,
-          ),
-        ),
-      );
-
-    const mayChangeAutoMerge: MergeWhenReadyShape["mayChangeAutoMerge"] = (callerId, targetId) =>
-      fullAutoMayChangeAutoMerge(orchestration, callerId, targetId).pipe(
-        Effect.provideService(ThreadStore, store),
-        Effect.provideService(Proc, proc),
-      );
+    const { stopGitHubAutoMerge, mayChangeAutoMerge } = autoMergeControls({
+      store,
+      proc,
+      freezes,
+      orchestration,
+    });
 
     return MergeWhenReady.of({
       check,
