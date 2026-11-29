@@ -321,7 +321,7 @@ describe.skipIf(!hasGit)("moving a worker to another machine", () => {
       expect(readFileSync(join(cwd, "build", "out.js"), "utf8")).toBe("built\n");
       expect(existsSync(sessionFileOn(a, cwd, sessionId))).toBe(true);
       expect((yield* store.getThread(thread.id)).relocated?.sourceHeld).toEqual([
-        { cwd, repoRoot: cloneOn(a, remote.bare) },
+        { cwd, repoRoot: cloneOn(a, remote.bare), commit: expect.stringMatching(/^[0-9a-f]{40}$/) },
       ]);
       // A later look, with it still not open, removes nothing either.
       expect(yield* mover.release(thread.id)).toContain("isn't open on new-box yet");

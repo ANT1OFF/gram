@@ -80,6 +80,8 @@ export const CarriedSessionRef = Schema.Struct({
 });
 export type CarriedSessionRef = typeof CarriedSessionRef.Type;
 
+const KEPT_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /** The most earlier moves a thread can still owe the machines they left (`earlierHeld`). */
 export const EARLIER_HELD_MAX = 4;
 
@@ -121,7 +123,8 @@ export const ThreadRelocated = Schema.Struct({
   told: Schema.optionalKey(Schema.Literal(true)),
   /**
    * Owed to the machine it left, once a session of the thread is open where it is now: its
-   * folders there are removed, and its conversation's files when they were carried. Written with
+   * folders there are removed (each with the commit its work was kept at, which a folder on this
+   * computer must still be as before it is), and its conversation's files when they were carried. Written with
    * the switch and dropped once done, so a server that stops in between still does it. Absent
    * for a machine that was gone: what a lost disk still holds is never removed by a move.
    */
@@ -130,6 +133,7 @@ export const ThreadRelocated = Schema.Struct({
       Schema.Struct({
         cwd: Schema.String.check(Schema.isMaxLength(4096)),
         repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+        commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(KEPT_COMMIT))),
       }),
     ).check(Schema.isMaxLength(16)),
   ),
@@ -146,6 +150,7 @@ export const ThreadRelocated = Schema.Struct({
           Schema.Struct({
             cwd: Schema.String.check(Schema.isMaxLength(4096)),
             repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+            commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(KEPT_COMMIT))),
           }),
         ).check(Schema.isMaxLength(16)),
         session: Schema.optionalKey(CarriedSessionRef),

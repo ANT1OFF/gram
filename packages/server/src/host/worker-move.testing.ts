@@ -94,6 +94,7 @@ export const cloneOn = (disk: Disk, bare: string) => {
     run(disk.clone, "config", `url.${bare}.insteadOf`, REMOTE);
     run(disk.clone, "config", "user.email", "test@example.test");
     run(disk.clone, "config", "user.name", "Test");
+    write(join(disk.clone, ".git", "info", "exclude"), "/.worktrees/\n");
   }
   return tryRealPathSync(disk.clone)!;
 };

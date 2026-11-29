@@ -245,17 +245,26 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     );
 
   const READS = "The workers on a machine can read each other's files.";
+  const leavingHere = (path: string, to: string) =>
+    `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. Its folder here, ${path}, is removed once its session is open on ${to}, and the files git ignores in it (.env, installs, build output) go with it. Its conversation file here stays.`;
+  const LANDING_HERE =
+    "Its folder here is made in its project's own clone, under .worktrees, works with your own git sign-in, and opens as untrusted: the folder's own agent settings and hooks aren't loaded.";
   const describe = (callerId: ThreadId, target: MoveWorkerTarget) =>
     workerOf(callerId, target.threadId).pipe(
       Effect.flatMap(({ caller, worker }) =>
         destination(caller, target.machine).pipe(
-          Effect.map(nameOf),
-          Effect.orElseSucceed(
-            () => `a new machine${target.machine === undefined ? "" : ` (${target.machine})`}`,
-          ),
-          Effect.map(
-            (to) =>
-              `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work. ${READS}`,
+          Effect.map((hostId) => ({ to: nameOf(hostId), down: hostId === undefined })),
+          Effect.orElseSucceed(() => ({
+            to: `a new machine${target.machine === undefined ? "" : ` (${target.machine})`}`,
+            down: false,
+          })),
+          Effect.map(({ to, down }) =>
+            [
+              `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work.`,
+              ...(isLocalHost(worker.checkout) ? [leavingHere(worker.checkout.path, to)] : []),
+              ...(down ? [LANDING_HERE] : []),
+              READS,
+            ].join(" "),
           ),
         ),
       ),

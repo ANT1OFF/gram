@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import * as nodePath from "node:path";
 import {
   type Checkout,
   type HostId,
@@ -9,8 +10,16 @@ import {
   type Project,
   type Thread,
 } from "@gram/contracts";
-import type { HostHello } from "@gram/contracts/host";
-import { type ProcShape, WorktreeError, type Worktrees } from "@gram/git";
+import { HostFailed, type HostHello } from "@gram/contracts/host";
+import {
+  excludeWorktreesFolder,
+  git,
+  Proc,
+  type ProcShape,
+  WorktreeError,
+  type Worktrees,
+  writeWorktreeTree,
+} from "@gram/git";
 import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
@@ -31,6 +40,15 @@ export interface MoveEnd {
   readonly worktrees: Pick<HostWorktrees, "remove">;
   readonly stop: Pick<HostConnection["stop"], "keep" | "restore">;
   readonly sessionCarry?: HostConnection["sessionCarry"];
+  /**
+   * Why the folder `cwd` is no longer as its work was kept at `commit`, or undefined when it is:
+   * its files are that commit's tree, its HEAD at or below it, and it holds no other repository
+   * (a submodule, or a clone made in it), whose own work a keep doesn't carry. This computer's
+   * alone: a folder here is removed only when this says nothing.
+   */
+  readonly keptAsIs?: (cwd: string, commit: string) => Effect.Effect<string | undefined>;
+  /** This end for a move of `thread`: this computer's makes its folder in the thread's own project. */
+  readonly forThread?: (thread: Thread) => MoveEnd;
 }
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
@@ -48,6 +66,8 @@ export interface LocalMoveEndDeps {
   readonly roots?: SessionCarryRoots;
   /** The transports a push or fetch may use (`StopDeps.protocols`); tests allow `file`. */
   readonly protocols?: string;
+  /** The project a folder is made in first, when it is a clone of the repository: the thread's. */
+  readonly prefer?: string;
 }
 
 const notCloned = () =>
@@ -58,22 +78,47 @@ const notCloned = () =>
     dirty: false,
   });
 
+/** A folder name a move makes: plain, never one that a path could read as a way out. */
+export const PLAIN_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/** Where a thread's folder on this computer may be made or removed by a move. */
+export const inWorktreesOf = (repoRoot: string, cwd: string): boolean =>
+  nodePath.resolve(nodePath.dirname(cwd)) === nodePath.resolve(repoRoot, ".worktrees") &&
+  PLAIN_FOLDER.test(nodePath.basename(cwd));
+
+const branchHolder = (clone: string, branch: string) =>
+  git(clone, ["worktree", "list", "--porcelain"], { timeoutMs: 10_000 }).pipe(
+    Effect.map((out) => {
+      let at: string | undefined;
+      for (const line of out.stdout.split("\n")) {
+        if (line.startsWith("worktree ")) at = line.slice("worktree ".length);
+        else if (line === `branch refs/heads/${branch}`) return at;
+      }
+      return undefined;
+    }),
+  );
+
 /**
  * This computer as a move's end, run in the server: the same keep, restore and conversation
  * calls a machine's host serves, over this computer's own folders, git and CLI homes. A folder is
- * made again in the clone a project here already is (the project's root, by its origin), never in
- * a clone made for the move; a repository with no project here is refused.
+ * made again in the clone a project here already is (the thread's own project first, at its
+ * repository's top), never in a clone made for the move, and only as a plain folder directly
+ * under that clone's `.worktrees`; a repository with no project here is refused. It never takes
+ * a branch from the project's own checkout or another worktree: a branch checked out anywhere in
+ * that clone refuses the move, naming the folder.
  */
 export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
   const ensure = (url: string) =>
     Effect.gen(function* () {
       const identity = cloneIdentityOf(url);
-      const project = (yield* deps.projects).find(
+      const rootOf = (project: Project) => project.repoRoot ?? project.root;
+      const clones = (yield* deps.projects).filter(
         (each) =>
-          identity !== undefined && each.originIdentity === identity && existsSync(each.root),
+          identity !== undefined && each.originIdentity === identity && existsSync(rootOf(each)),
       );
+      const project = clones.find((each) => each.id === deps.prefer) ?? clones[0];
       if (project === undefined) return yield* notCloned();
-      return { path: project.root };
+      return { path: rootOf(project) };
     });
   const stop = stopOn({
     proc: deps.proc,
@@ -82,14 +127,68 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     ...(deps.protocols === undefined ? {} : { protocols: deps.protocols }),
     ensure: (url) => ensure(url),
   });
+  const refused = (message: string) => new HostFailed({ message });
+  const restore = stop.restore;
+  const guarded: HostConnection["stop"]["restore"] =
+    restore === undefined
+      ? undefined
+      : (request) =>
+          Effect.gen(function* () {
+            const { path: clone } = yield* ensure(request.url).pipe(
+              Effect.mapError((error) => refused(error.message)),
+            );
+            if (!inWorktreesOf(clone, request.cwd))
+              return yield* refused(
+                "A folder moved to this computer is made only as a plain folder directly under its project's .worktrees.",
+              );
+            if (request.branch !== undefined) {
+              const holder = yield* branchHolder(clone, request.branch).pipe(
+                Effect.provideService(Proc, deps.proc),
+                Effect.orElseSucceed(() => clone),
+              );
+              if (holder !== undefined)
+                return yield* refused(
+                  `${request.branch} is checked out in ${holder} on this computer. Switch that folder to another branch, then move it again.`,
+                );
+            }
+            const common = yield* git(clone, [
+              "rev-parse",
+              "--path-format=absolute",
+              "--git-common-dir",
+            ]).pipe(
+              Effect.map((out) => out.stdout.trim()),
+              Effect.provideService(Proc, deps.proc),
+              Effect.orElseSucceed(() => ""),
+            );
+            if (common !== "") excludeWorktreesFolder(common);
+            return yield* restore(request);
+          });
+  const keptAsIs = (cwd: string, commit: string) =>
+    Effect.gen(function* () {
+      const tree = yield* writeWorktreeTree(cwd);
+      const kept = yield* git(cwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
+      if (kept.status !== 0 || kept.stdout.trim() !== tree)
+        return "it has changed since its work was kept";
+      const below = yield* git(cwd, ["merge-base", "--is-ancestor", "HEAD", commit]);
+      if (below.status !== 0) return "it has commits made after its work was kept";
+      const entries = yield* git(cwd, ["ls-tree", "-r", tree]);
+      if (entries.stdout.split("\n").some((line) => line.startsWith("160000 ")))
+        return "it holds another repository (a submodule, or a clone made in it), whose own work doesn't move with it";
+      return undefined;
+    }).pipe(
+      Effect.provideService(Proc, deps.proc),
+      Effect.catchCause(() => Effect.succeed<string | undefined>("it couldn't be checked")),
+    );
   return {
     hello: { hostId: LOCAL_HOST_ID, capabilities: HOST_SERVES, features: HOST_FEATURES },
     repos: { ensure },
     worktrees: { remove: deps.worktrees.remove },
-    stop: { keep: stop.keep, ...(stop.restore === undefined ? {} : { restore: stop.restore }) },
+    stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
     sessionCarry: sessionCarryOn(
       deps.roots ?? sessionCarryRootsFrom(process.env, homedir(), deps.dataDir),
     ),
+    keptAsIs,
+    forThread: (thread) => localMoveEnd({ ...deps, prefer: thread.projectId }),
   };
 };
 

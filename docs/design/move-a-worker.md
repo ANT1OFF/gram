@@ -156,8 +156,13 @@ turn on is the caller's own step.
 2. This computer as the machine it leaves or moves to. Built: `host/move-end.ts` makes this
    computer a move's end in the server, with the same keep, restore and conversation calls a
    host serves, over its own git and CLI homes. A folder made here goes in the clone a project
-   here is of that repository (`Project.originIdentity`), never a clone made for the move; a
-   folder here records no repository, so its project's origin says which it is.
+   here is of that repository (`Project.originIdentity`, the thread's own project first), never a
+   clone made for the move, as a plain folder directly under its `.worktrees`, on the branch Gram
+   recorded (one the other machine says differs refuses the move), never taking a branch checked
+   out in a folder here; it opens untrusted. A folder here is removed only while it is exactly
+   as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`) and holds no other repository;
+   the conversation's files in the person's own CLI home stay. A folder here records no
+   repository, so its project's origin says which it is.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

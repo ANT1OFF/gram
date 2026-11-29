@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { usedCheckoutPaths } from "../runtime/create-in-checkout.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import type { MoveEnd } from "./move-end.ts";
+import { inWorktreesOf, type MoveEnd } from "./move-end.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 
 export interface MoveOwedDeps {
@@ -83,7 +83,13 @@ export const heldOf = (thread: Thread): ReadonlyArray<Held> => {
  * session's files are found by its id, wherever they are filed). `reclaim` pays, once the thread
  * is claimed for a move back to a machine it left, what is owed there: the folders are an older
  * copy of the work it brings (one would hold its branch, which git checks out once), and so is
- * the conversation, which would make the machine refuse the newer one. The debt is on the thread's record, so it is paid by whoever looks next (`release`).
+ * the conversation, which would make the machine refuse the newer one.
+ *
+ * On this computer a folder is removed only when it is a plain folder under its project's
+ * `.worktrees` and still exactly as its work was kept (`MoveEnd.keptAsIs`): one changed since,
+ * with commits of its own, or holding another repository is left as it is, its debt dropped and
+ * said. The conversation's files in the person's own CLI home here are never removed. The debt
+ * is on the thread's record, so it is paid by whoever looks next (`release`).
  */
 export const makeMoveOwed = (deps: MoveOwedDeps) => {
   const nameOf = (id: HostId) =>
@@ -94,11 +100,27 @@ export const makeMoveOwed = (deps: MoveOwedDeps) => {
   const pay = (thread: Thread, held: Held, threads: ReadonlyArray<Thread>) =>
     Effect.gen(function* () {
       const source = yield* deps.endOf(held.fromHost).pipe(Effect.option);
-      if (source._tag === "None") return { held, away: true };
+      if (source._tag === "None") return { held, away: true, asIs: [] };
       const used = usedCheckoutPaths(threads, held.fromHost);
+      const ours = isLocalHost({ hostId: held.fromHost });
       const left: Array<HeldFolder> = [];
+      const asIs: Array<string> = [];
       for (const folder of held.folders) {
         if (used.includes(folder.cwd)) continue;
+        const changed = ours
+          ? !inWorktreesOf(folder.repoRoot, folder.cwd)
+            ? "it isn't a folder Gram made in its project's .worktrees"
+            : folder.commit === undefined
+              ? "what its work was kept at wasn't recorded"
+              : yield* (
+                  source.value.keptAsIs?.(folder.cwd, folder.commit) ??
+                    Effect.succeed("it couldn't be checked")
+                )
+          : undefined;
+        if (changed !== undefined) {
+          asIs.push(`${folder.cwd} was left on this computer: ${changed}.`);
+          continue;
+        }
         yield* source.value.worktrees
           .remove({
             repoPath: folder.repoRoot,
@@ -114,22 +136,30 @@ export const makeMoveOwed = (deps: MoveOwedDeps) => {
       const here = [thread.checkout, ...(thread.extraCheckouts ?? [])].some(
         (folder) => hostOf(folder) === held.fromHost,
       );
-      if (held.session !== undefined && !here)
+      if (held.session !== undefined && !here && !ours)
         yield* (
           source.value.sessionCarry
             ?.drop({ ...held.session, threadId: thread.id })
             .pipe(Effect.timeout(TIDY_WITHIN), Effect.ignore) ?? Effect.void
         );
-      return { held: left.length === 0 ? undefined : { ...held, folders: left }, away: false };
+      return {
+        held: left.length === 0 ? undefined : { ...held, folders: left },
+        away: false,
+        asIs,
+      };
     });
 
   const payWhere = (thread: Thread, pick: (held: Held) => boolean) =>
     Effect.gen(function* () {
       const moved = thread.relocated!;
       const threads = yield* deps.store.listThreads;
-      const paid: Array<{ readonly held: Held | undefined; readonly away: boolean }> = [];
+      const paid: Array<{
+        readonly held: Held | undefined;
+        readonly away: boolean;
+        readonly asIs: ReadonlyArray<string>;
+      }> = [];
       for (const held of heldOf(thread))
-        paid.push(pick(held) ? yield* pay(thread, held, threads) : { held, away: false });
+        paid.push(pick(held) ? yield* pay(thread, held, threads) : { held, away: false, asIs: [] });
       const [latest, ...earlier] = moved.sourceHeld === undefined ? [undefined, ...paid] : paid;
       const earlierLeft = earlier.flatMap((each) => (each?.held === undefined ? [] : [each.held]));
       yield* deps.runtimes
@@ -146,7 +176,10 @@ export const makeMoveOwed = (deps: MoveOwedDeps) => {
           };
         })
         .pipe(Effect.ignore);
-      return paid.flatMap((each) => (each.held === undefined ? [] : [each]));
+      return {
+        still: paid.flatMap((each) => (each.held === undefined ? [] : [each])),
+        asIs: paid.flatMap((each) => each.asIs),
+      };
     });
 
   const release = (threadId: ThreadId): Effect.Effect<string | undefined> =>
@@ -158,15 +191,16 @@ export const makeMoveOwed = (deps: MoveOwedDeps) => {
       const status = yield* deps.runtimes.status(threadId);
       if (!OPEN.has(status))
         return `Its session isn't open on ${moved.to} yet, so ${nameOf(owed[0]!.fromHost)} still holds its folders until it is.`;
-      const still = yield* payWhere(thread, () => true);
-      if (still.length === 0) return undefined;
-      return still
-        .map(({ held, away }) =>
+      const { still, asIs } = yield* payWhere(thread, () => true);
+      const said = [
+        ...asIs,
+        ...still.map(({ held, away }) =>
           away
             ? `${nameOf(held!.fromHost)} can't be reached now, so it still holds the thread's folders; they go once it is back.`
             : `${nameOf(held!.fromHost)} still holds ${held!.folders.map((each) => each.cwd).join(", ")}: it couldn't be removed there.`,
-        )
-        .join(" ");
+        ),
+      ];
+      return said.length === 0 ? undefined : said.join(" ");
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined)));
 
   const reclaim = (threadId: ThreadId, on: HostId): Effect.Effect<void> =>

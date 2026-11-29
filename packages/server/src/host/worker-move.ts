@@ -23,7 +23,7 @@ import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
+import { type MoveEnd, moveEndsOf, PLAIN_FOLDER, withOrigins } from "./move-end.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork, keptOf } from "./stop-resume.ts";
@@ -223,10 +223,11 @@ const makeFolder = (connection: MoveEnd, threadId: ThreadId, kept: KeptFolder) =
             : refuse(`Its folder couldn't be made on that machine: ${cut(error.message)}`),
         ),
       );
+    const named = joinFor(kept.folder.path).basename(kept.folder.path);
     let cwd = paths.join(
       repoPath,
       ".worktrees",
-      joinFor(kept.folder.path).basename(kept.folder.path),
+      PLAIN_FOLDER.test(named) ? named : randomWorktreeName(),
     );
     let answer = yield* restoreAt(cwd);
     if (!answer.restored && (answer.there === true || answer.note === FOLDER_THERE)) {
@@ -253,7 +254,9 @@ const makeFolder = (connection: MoveEnd, threadId: ThreadId, kept: KeptFolder) =
     const checkout: Checkout = {
       ...rest,
       path: cwd,
-      ...(isLocalHost(connection.hello) ? {} : { hostId: connection.hello.hostId }),
+      ...(isLocalHost(connection.hello)
+        ? { untrusted: true as const }
+        : { hostId: connection.hello.hostId }),
       repoRoot: repoPath,
     };
     return { checkout, commit: answer.commit, remove };
@@ -387,7 +390,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       return { thread, held };
     });
 
-  const keepNow = (source: MoveEnd, thread: Thread, from: HostId) =>
+  const keepNow = (source: MoveEnd, thread: Thread, from: HostId, to: HostId) =>
     Effect.gen(function* () {
       const kept = yield* keptWork(source, from, thread).pipe(
         Effect.timeoutOrElse({
@@ -409,7 +412,18 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           return yield* refuse(
             `Its work in ${folder.path} couldn't be kept${work?.note === undefined ? "." : `: ${cut(work.note)}`}`,
           );
-        const branch = work.branch ?? folder.branch;
+        if (
+          isLocalHost({ hostId: to }) &&
+          work.branch !== undefined &&
+          folder.branch !== undefined &&
+          work.branch !== folder.branch
+        )
+          return yield* refuse(
+            `Its folder ${folder.path} is on ${work.branch} there, not on ${folder.branch}, the branch Gram gave it, so it isn't brought to this computer. Switch it back to ${folder.branch} first.`,
+          );
+        const branch = isLocalHost({ hostId: to })
+          ? (folder.branch ?? work.branch)
+          : (work.branch ?? folder.branch);
         folders.push({
           folder,
           url: cloneUrlOf(folder.cloneIdentity!)!,
@@ -480,7 +494,8 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       if (refusal !== undefined) return yield* refuse(refusal, threadId);
       const from = hostOf(thread.checkout);
       const fromName = nameOf(deps, from);
-      const target = yield* connectionTo(to, `${toName} can't be reached`);
+      const reached = yield* connectionTo(to, `${toName} can't be reached`);
+      const target = reached.forThread?.(thread) ?? reached;
       if (target.stop.restore === undefined || !hostServes(target.hello, "wip-restore-ref"))
         return yield* refuse(
           `${toName} runs an older Gram that can't take a thread's work from another machine. Update it, then move it again.`,
@@ -532,7 +547,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         if (had?.packing === "exclusive" && place?.placement?.packing !== "exclusive")
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept =
-          source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from);
+          source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
         if (earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(
@@ -621,13 +636,17 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(gone
             ? {}
             : {
-                sourceHeld: kept
-                  .slice(0, 16)
-                  .flatMap(({ folder }) =>
-                    folder.repoRoot === undefined
-                      ? []
-                      : [{ cwd: folder.path, repoRoot: folder.repoRoot }],
-                  ),
+                sourceHeld: kept.slice(0, 16).flatMap(({ folder, commit }) =>
+                  folder.repoRoot === undefined
+                    ? []
+                    : [
+                        {
+                          cwd: folder.path,
+                          repoRoot: folder.repoRoot,
+                          ...(commit === undefined ? {} : { commit }),
+                        },
+                      ],
+                ),
               }),
           ...(place?.movedFrom === undefined
             ? {}
