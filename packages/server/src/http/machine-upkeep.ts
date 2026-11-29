@@ -1,5 +1,7 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { makeMachineTurns } from "../embedding/machine-turns.ts";
 import { startMovingAsked } from "../embedding/signed-in-moves.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
 import { EventHub } from "../events/event-hub.ts";
@@ -17,7 +19,7 @@ export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
   Parameters<typeof resumeOwedMachines>[0] & {
     readonly hosts: RemoteHostsShape;
     readonly store: Pick<ThreadStoreShape, "getWorkspace">;
-    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice">;
+    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice" | "snapshot">;
   };
 
 /**
@@ -46,10 +48,19 @@ export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
       return yield* Effect.logInfo(
         "hosted worker machines aren't looked at for their provider's asks to move them: no desktop app",
       );
+    const turns = makeMachineTurns(yield* Clock.currentTimeMillis);
+    yield* deps.runtimes.observe({
+      onTurnEnd: (thread) =>
+        Clock.currentTimeMillis.pipe(Effect.map((at) => turns.ended(thread, at))),
+    });
     yield* startMovingAsked({
       port: signedIn.port,
       machines: () => deps.hosts.list(),
-      prepare: (id) => prepareStop(deps, id, { force: true }),
+      turns: (id) =>
+        Effect.zipWith(deps.runtimes.snapshot, Clock.currentTimeMillis, (threads, now) =>
+          turns.of(id, threads, now),
+        ),
+      prepare: (id, { force }) => prepareStop(deps, id, { force }),
       readied: (id) => deps.hosts.stops.holding(id),
       takeBack: (id) => cancelStop(deps, id),
     });

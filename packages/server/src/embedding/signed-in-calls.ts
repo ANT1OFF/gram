@@ -36,6 +36,8 @@ export const parseMachineStatus = (
    * (`signed-in-moves.ts`).
    */
   readonly moveRequested?: number;
+  /** With `moveRequested`: a planned move, made only while no turn runs on the machine. */
+  readonly moveWhenIdle?: true;
 } => {
   if (!Predicate.isObject(value)) return {};
   const body = value;
@@ -66,6 +68,9 @@ export const parseMachineStatus = (
     ...(cause !== undefined && isStopCause(cause) ? { cause } : {}),
     ...(since === undefined ? {} : { since }),
     ...(moveRequested === undefined ? {} : { moveRequested }),
+    ...(moveRequested !== undefined && body["moveWhenIdle"] === true
+      ? { moveWhenIdle: true as const }
+      : {}),
     ...(phase === undefined ? {} : { phase }),
     ...(message === undefined ? {} : { message }),
     ...(publicKey !== undefined && PUBLIC_KEY.test(publicKey) ? { publicKey } : {}),
