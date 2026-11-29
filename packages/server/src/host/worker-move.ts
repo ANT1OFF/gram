@@ -34,8 +34,6 @@ const CLONE_WITHIN = "10 minutes";
 const RESTORE_WITHIN = "10 minutes";
 const CARRY_WITHIN = "5 minutes";
 const TIDY_WITHIN = "2 minutes";
-/** How long a wedged machine is given to keep the work before it is taken as gone. */
-export const WEDGED_SOURCE_WAIT = "45 seconds";
 
 /** The place a move takes on the machine it goes to, by whoever decides placements. */
 export interface MovePlace {
