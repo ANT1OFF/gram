@@ -199,6 +199,18 @@ describe("first run", () => {
     expect(screen.queryByTestId("welcome-keep-running")).toBeNull();
   });
 
+  it("waits to know whether this machine can keep agents running, so a quick Skip can't pass the ask by", async () => {
+    const { api, render } = load(withOnboarding({}));
+    let answer!: (status: Awaited<ReturnType<typeof api.keptHost>>) => void;
+    vi.spyOn(api, "keptHost").mockReturnValue(new Promise((done) => (answer = done)));
+    await render();
+    await waitFor(() => expect(api.keptHost).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    answer({ available: true, on: false, running: false, sessions: 0 });
+    expect(await screen.findByTestId("welcome-keep-running")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeTruthy();
+  });
+
   it("records Keep them running when picked, and isn't asked where this machine can't keep them", async () => {
     const { render, updateSettings } = load(withOnboarding({}));
     await render();

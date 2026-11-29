@@ -175,7 +175,7 @@ function FirstRun() {
     void keepRecommended().then(record);
   };
 
-  if (!listed) return null;
+  if (!listed || !keepRunning.settled) return null;
 
   return (
     <section

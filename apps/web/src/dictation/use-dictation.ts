@@ -204,6 +204,7 @@ export function useDictation(
     { readonly run: () => void; readonly holdsStart: boolean } | undefined
   >(undefined);
   const lastFetch = useRef<SpeechFetch | undefined>(undefined);
+  const startGenerationForLatePreflights = useRef(0);
   const showFetch = useCallback((next: SpeechFetch | undefined) => {
     lastFetch.current = next;
     setFetch(next);
@@ -257,7 +258,9 @@ export function useDictation(
     const created = createDictation(
       {
         preflight: async (wanted) => {
+          const mine = startGenerationForLatePreflights.current;
           const ready = await target.current.check(wanted.performance ?? "balanced");
+          if (mine !== startGenerationForLatePreflights.current) return ready;
           const missing = !ready.ok && ready.code === "model-missing";
           if (missing || (ready.ok && accurateStalled(lastFetch.current))) {
             if (tones.current.confirmed) fetchMissingModels(wanted);
@@ -326,6 +329,7 @@ export function useDictation(
     if (performance === undefined) return;
     if (fetch?.stage === "ready") showFetch(undefined);
     setVocabularyWanted(true);
+    startGenerationForLatePreflights.current += 1;
     tones.current = { confirmed, live: false, started: false };
     fetchAwaitingConfirm.current = undefined;
     const wanted: DictationTarget = {
@@ -336,6 +340,7 @@ export function useDictation(
     void dictation.current?.start(wanted);
   };
   const stop = () => {
+    startGenerationForLatePreflights.current += 1;
     const holding = fetchAwaitingConfirm.current?.holdsStart === true;
     fetchAwaitingConfirm.current = undefined;
     if (!holding) return dictation.current?.stop();
@@ -397,6 +402,7 @@ export function useDictation(
     level: () => dictation.current?.level() ?? 0,
     stop,
     cancel: () => {
+      startGenerationForLatePreflights.current += 1;
       fetchAwaitingConfirm.current = undefined;
       dictation.current?.cancel();
     },

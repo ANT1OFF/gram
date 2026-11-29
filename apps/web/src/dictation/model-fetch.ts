@@ -34,23 +34,34 @@ export const firstUseModels = async (
   return status.installed === undefined ? { model, accurate } : { accurate };
 };
 
+type InstallsStarted =
+  | { readonly kind: "skipped" }
+  | { readonly kind: "started" }
+  | { readonly kind: "busy"; readonly message: string };
+
+const downloadingNow = (status: SpeechStatus) =>
+  status.install.state === "downloading" || status.install.state === "verifying";
+
 /**
- * Starts each install in the lifecycle queue, one already under way (`busy`) being as good as
- * started, and only if the fetch is still wanted when its turn comes: Settings may have turned
- * voice input off, and deleted the models, while this waited behind it. Answers whether it did.
+ * Starts each install in the lifecycle queue, and only if the fetch is still wanted when its turn
+ * comes: Settings may have turned voice input off, and deleted the models, while this waited
+ * behind it. A `busy` refusal counts as started only when that very model is downloading; for a
+ * sibling variant downloading, or the model being removed, the stage is `busy`.
  */
 export const startInstallsIfWanted = (
   api: FetchApi,
   models: readonly SpeechModelId[],
   wanted: () => boolean,
-): Promise<boolean> => {
-  let started = false;
+): Promise<InstallsStarted> => {
+  let started: InstallsStarted = { kind: "skipped" };
   return inOrder(async () => {
     if (!wanted()) return;
-    started = true;
+    started = { kind: "started" };
     for (const id of models)
-      await api.installSpeechModel(id).catch((error: unknown) => {
+      await api.installSpeechModel(id).catch(async (error: unknown) => {
         if (!(error instanceof SpeechRefused && error.reason === "busy")) throw error;
+        if (!downloadingNow(await api.speechStatus(id)))
+          started = { kind: "busy", message: error.message };
       });
   }).then(() => started);
 };
@@ -72,14 +83,12 @@ const followUntilInstalledFailedOrStopped = (
       settle(() => resolve({ kind: "absent", totalBytes: 0 })),
     );
     const latest = new Map<SpeechModelId, SpeechStatus>();
-    let begun = false;
     const update = () => {
       if (latest.size < models.length) return;
       const progress = combinedProgress(models.map((id) => latest.get(id)!));
-      if (progress.kind === "downloading" || progress.kind === "verifying") begun = true;
       onProgress(progress);
-      const stopped = begun && (progress.kind === "paused" || progress.kind === "absent");
-      if (progress.kind === "ready" || progress.kind === "failed" || stopped)
+      const startedThenBackAtIdle = progress.kind === "paused" || progress.kind === "absent";
+      if (progress.kind === "ready" || progress.kind === "failed" || startedThenBackAtIdle)
         settle(() => resolve(progress));
     };
     for (const id of models)
@@ -111,7 +120,13 @@ export const fetchForFirstUse = async (
     models: readonly SpeechModelId[],
   ): Promise<ModelProgress> => {
     const go = () => !signal.aborted && wanted();
-    if (!(await startInstallsIfWanted(api, models, go))) return { kind: "absent", totalBytes: 0 };
+    const started = await startInstallsIfWanted(api, models, go);
+    if (started.kind === "skipped") return { kind: "absent", totalBytes: 0 };
+    if (started.kind === "busy") {
+      if (!signal.aborted)
+        onFetch({ stage: name, progress: { kind: "busy", message: started.message }, models });
+      return { kind: "absent", totalBytes: 0 };
+    }
     return followUntilInstalledFailedOrStopped(api, models, signal, (progress) => {
       if (progress.kind !== "ready" && !signal.aborted) onFetch({ stage: name, progress, models });
     });

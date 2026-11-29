@@ -1,9 +1,9 @@
-import { DEFAULT_SPEECH_MODEL, SPEECH_ACCURATE_MODELS } from "@gram/contracts";
+import { DEFAULT_SPEECH_MODEL, SPEECH_ACCURATE_MODELS, SpeechRefused } from "@gram/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { createSpeechMock } from "@/api/speech/mock";
 
-import type { SpeechFetch } from "./fetch-state";
+import { accurateStalled, fetchRunning, type SpeechFetch } from "./fetch-state";
 import { inOrder } from "./lifecycle";
 import { fetchForFirstUse, firstUseModels, stopFetch } from "./model-fetch";
 
@@ -128,5 +128,56 @@ describe("a first use's fetch", () => {
       expect(seen, how).toEqual([]);
       expect(await installed(api, DEFAULT_SPEECH_MODEL)).toBe(false);
     }
+  });
+
+  it("says so rather than waiting, when a sibling variant downloads or the model is being removed", async () => {
+    const api = fastMock();
+    vi.spyOn(api, "installSpeechModel").mockRejectedValue(
+      new SpeechRefused({
+        model: DEFAULT_SPEECH_MODEL,
+        reason: "busy",
+        message: "Another variant of the speech model is downloading. Pause it first.",
+      }),
+    );
+    const seen: SpeechFetch[] = [];
+    await fetchForFirstUse(
+      api,
+      { model: DEFAULT_SPEECH_MODEL, accurate: [] },
+      new AbortController().signal,
+      (fetch) => {
+        seen.push(fetch);
+      },
+    );
+    expect(seen).toEqual([
+      {
+        stage: "model",
+        progress: {
+          kind: "busy",
+          message: "Another variant of the speech model is downloading. Pause it first.",
+        },
+        models: [DEFAULT_SPEECH_MODEL],
+      },
+    ]);
+  });
+
+  it("ends when an install is stopped before its first progress, and the mic takes it up again", async () => {
+    const api = fastMock();
+    vi.spyOn(api, "installSpeechModel").mockImplementation(async (id) => {
+      await api.speech.install(id);
+      return api.speech.cancel(id);
+    });
+    const seen: SpeechFetch[] = [];
+    await fetchForFirstUse(
+      api,
+      { accurate: SPEECH_ACCURATE_MODELS },
+      new AbortController().signal,
+      (fetch) => {
+        seen.push(fetch);
+      },
+    );
+    const last = seen.at(-1);
+    expect(last).toMatchObject({ stage: "accurate" });
+    expect(fetchRunning(last)).toBe(false);
+    expect(accurateStalled(last)).toBe(true);
   });
 });
