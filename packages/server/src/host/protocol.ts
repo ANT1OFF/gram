@@ -16,7 +16,6 @@ import {
   type HostStatus,
   type HostStopKept,
   type HostStopPrepared,
-  type HostMemorySample,
   type HostStopRestored,
   type HostUpdateCheck,
   type HostUpdateProgress,
@@ -41,7 +40,7 @@ import {
   type HostPortScan,
   type LoopbackEvent,
   type LoopbackHost,
-  HostRpcs,
+  HostRpcs as BaseHostRpcs,
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
@@ -64,7 +63,6 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -102,7 +100,12 @@ import type { HostSessionsService } from "./sessions.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
-import { hostMemoryEvents } from "./memory-events.ts";
+import {
+  boundedMemorySample,
+  HostMemoryEventsRpc,
+  hostMemoryEvents,
+  type HostMemorySample,
+} from "./memory-events.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -133,6 +136,8 @@ export interface HostClaudeToken {
   /** True when there was one to delete. */
   readonly forgetToken: Effect.Effect<boolean, HostFailed>;
 }
+
+const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc);
 
 /** What a host serves: its folders, worktrees, git state and port scan, and who it says it is. */
 export interface HostService {
@@ -1672,14 +1677,7 @@ export const connectHost = (
         Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
       ),
       ...(hello.platform === "linux" && hostServes(hello, "memory-events")
-        ? {
-            memoryEvents: guarded(client["host.memoryEvents"]()).pipe(
-              Effect.map((reply) => reply.sample),
-              Effect.timeoutOption("1 second"),
-              Effect.map(Option.getOrUndefined),
-              Effect.orElseSucceed(() => undefined),
-            ),
-          }
+        ? { memoryEvents: boundedMemorySample(guarded(client["host.memoryEvents"]())) }
         : {}),
       stop: {
         prepare: (request) =>

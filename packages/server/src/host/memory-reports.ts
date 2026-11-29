@@ -1,8 +1,9 @@
-import type { HostId, HostMemorySample, HostUnavailable } from "@gram/contracts";
+import type { HostId, HostUnavailable } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { MemoryKills } from "../orchestration/memory-kills.ts";
+import type { HostMemorySample } from "./memory-events.ts";
 import type { PairedMachine } from "./paired-machines.ts";
 import type { HostConnection } from "./protocol.ts";
 

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, type HostMemorySample } from "@gram/contracts";
+import { HostId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { makeMemoryKills, MemoryKills } from "../orchestration/memory-kills.ts";
+import type { HostMemorySample } from "./memory-events.ts";
 import { memoryReports, type MachineMemoryKill } from "./memory-reports.ts";
 
 describe("reported memory kills", () => {
