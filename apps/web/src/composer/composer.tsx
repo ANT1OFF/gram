@@ -1284,13 +1284,22 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
             {dictation.available && (
-              <DictationButton
-                state={dictation.state}
-                fetch={dictation.fetch}
-                hint={dictateHint}
-                level={dictation.level}
-                onToggle={dictation.toggle}
-              />
+              <span
+                className={cn(
+                  "flex",
+                  dictation.state.phase === "idle" &&
+                    dictation.fetch === undefined &&
+                    "@max-[20rem]/composer:hidden",
+                )}
+              >
+                <DictationButton
+                  state={dictation.state}
+                  fetch={dictation.fetch}
+                  hint={dictateHint}
+                  level={dictation.level}
+                  onToggle={dictation.toggle}
+                />
+              </span>
             )}
             <PendingRestart threadId={threadId} />
             <ContextRing threadId={threadId} countUp={focused} />
