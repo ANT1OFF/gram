@@ -1,3 +1,5 @@
+import type { CutTurn } from "./cut-at-boot.ts";
+import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { AskNote } from "../embedding/event-sink.ts";
 import type {
   ThreadId,
@@ -36,7 +38,7 @@ import type {
   HostId,
   AgentKind,
 } from "@gram/contracts";
-import type { HistoryRewind, ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
+import type { HistoryRewind, ThreadStoreShape } from "../persistence/thread-store.ts";
 import type * as Effect from "effect/Effect";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
@@ -472,9 +474,11 @@ export interface ThreadRuntimesShape {
    * an earlier boot closed but stopped before telling of (`CutAtBootRecord`) while each is still
    * its thread's last turn.
    */
-  readonly cutAtBoot: ReadonlyArray<TurnRecord>;
+  readonly cutAtBoot: ReadonlyArray<CutTurn>;
   /** Forgets the earlier boots' cut turns, once this boot has told of `cutAtBoot`. */
   readonly settleCutAtBoot?: Effect.Effect<void>;
+  /** The one budget for every continuation Gram makes on its own, kept across its restarts. */
+  readonly continuationBudget?: ContinuationBudgetShape;
   /**
    * Sends what the previous run left queued in each thread that isn't archived, opening its
    * session. Run once at boot, after the session policy is set; an archived thread's queue waits

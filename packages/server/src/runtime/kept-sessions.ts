@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import { LocalHostProcess } from "../host/local-process.ts";
 import { CutAtBootRecord } from "./cut-at-boot.ts";
+import { ContinuationBudget } from "./continuation-budget.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import type { KeepHooks, KeptSession } from "./host-agent-sessions.ts";
 
@@ -143,6 +144,22 @@ export const makeKeptSessions = (
     } satisfies KeptSessionsShape;
   });
 
+/**
+ * The turns a boot closed (`CutAtBootRecord`) and the continuation budget (`ContinuationBudget`),
+ * kept in `dataDir` whenever the database is a file; for an in-memory database, whose threads
+ * don't outlive the run either, nothing recorded and a budget for this run.
+ */
+export const bootRecords = (
+  dataDir: string,
+  databaseFile: string,
+): Layer.Layer<CutAtBootRecord | ContinuationBudget> =>
+  databaseFile === ":memory:"
+    ? Layer.merge(
+        Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
+        Layer.sync(ContinuationBudget, ContinuationBudget.inMemory),
+      )
+    : Layer.merge(CutAtBootRecord.layer(dataDir), ContinuationBudget.layer(dataDir));
+
 export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShape>()(
   "@gram/server/KeptSessions",
 ) {
@@ -150,25 +167,26 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
   static readonly off: KeptSessionsShape = off;
 
   /**
+   * What one boot leaves for the next in `dataDir`: the kept sessions (`layer`), only where Gram
+   * keeps terminals (`keptTerminals`, absent when headless or in memory), and the turns a boot
+   * closed (`CutAtBootRecord`) and the continuation budget (`ContinuationBudget`), whenever the
+   * database is a file: a headless Gram restarted by its supervisor keeps them too.
+   */
+  static acrossBoots(
+    dataDir: string,
+    keptTerminals: string | undefined,
+    databaseFile: string,
+  ): Layer.Layer<KeptSessions | CutAtBootRecord | ContinuationBudget, never, LocalHostProcess> {
+    return Layer.merge(
+      keptTerminals === undefined ? Layer.succeed(KeptSessions, off) : KeptSessions.layer(dataDir),
+      bootRecords(dataDir, databaseFile),
+    );
+  }
+
+  /**
    * The kept sessions of this machine's host when it is the one kept running after Gram quits
    * (`LocalHostProcess.keptRunning`), recorded in Gram's data folder; nothing kept otherwise.
    */
-  /**
-   * What one boot leaves for the next in `dataDir`: the kept sessions (`layer`) and the turns a
-   * boot closed (`CutAtBootRecord`); neither without a data folder, as a headless or in-memory
-   * Gram has none.
-   */
-  static acrossBoots(
-    dataDir: string | undefined,
-  ): Layer.Layer<KeptSessions | CutAtBootRecord, never, LocalHostProcess> {
-    return dataDir === undefined
-      ? Layer.merge(
-          Layer.succeed(KeptSessions, off),
-          Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
-        )
-      : Layer.merge(KeptSessions.layer(dataDir), CutAtBootRecord.layer(dataDir));
-  }
-
   static layer(dataDir: string): Layer.Layer<KeptSessions, never, LocalHostProcess> {
     return Layer.effect(
       KeptSessions,

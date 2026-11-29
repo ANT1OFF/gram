@@ -73,7 +73,7 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
-import { CutAtBootRecord } from "./cut-at-boot.ts";
+import { bootRecordsHere, closeAtBoot } from "./cut-at-boot.ts";
 import { browserNotReady } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
@@ -335,16 +335,8 @@ const make = Effect.gen(function* () {
       : Effect.succeed(Option.none());
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
-  yield* store.clearRequests();
-  const bootAt = yield* Clock.currentTimeMillis;
-  const cutOff = yield* store.closeOpenTurns(bootAt, kept.survivors);
-  const cutRecord =
-    Option.getOrUndefined(yield* Effect.serviceOption(CutAtBootRecord)) ?? CutAtBootRecord.off;
-  const cutAtBoot = yield* Effect.filter(cutRecord.merge(cutOff, bootAt), (turn) =>
-    cutOff.includes(turn)
-      ? Effect.succeed(true)
-      : store.lastTurn(turn.threadId).pipe(Effect.map((last) => last?.id === turn.id)),
-  );
+  const { continuationBudget, cutRecord } = yield* bootRecordsHere;
+  const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
     yield* Effect.logInfo("withdrew messages the previous run never sent").pipe(
@@ -926,6 +918,7 @@ const make = Effect.gen(function* () {
   });
 
   const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = yield* makeSessions({
+    continuationBudget,
     accountScopeFor,
     limitReadings,
     store,
@@ -1597,6 +1590,7 @@ const make = Effect.gen(function* () {
     handOverSwitch: agentSwitch.handOverSwitch,
     cutAtBoot,
     settleCutAtBoot: Effect.sync(() => cutRecord.settle()),
+    continuationBudget,
     ...queueMethods,
     sendQueuedAtBoot: agentSwitch.handOverOwed.pipe(Effect.andThen(queueMethods.sendQueuedAtBoot)),
     create,

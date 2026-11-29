@@ -83,6 +83,23 @@ export interface RestartFacts {
   readonly now: number;
 }
 
+/**
+ * Why Gram may not carry a cut turn on by itself, or `undefined` when it may: the turn waited on the
+ * user (an approval, a question or a plan), or the thread was carried on
+ * `MACHINE_RESTART_CONTINUATIONS` times within the window already. Every path that continues a cut
+ * turn on its own (a machine restart, Gram's own restart) asks this.
+ */
+export const continuationHold = (facts: {
+  readonly waitingOnUser: boolean;
+  readonly recent: ReadonlyArray<number>;
+  readonly now: number;
+}): "waitsOnUser" | "budgetSpent" | undefined =>
+  facts.waitingOnUser
+    ? "waitsOnUser"
+    : recentContinuations(facts.recent, facts.now).length >= MACHINE_RESTART_CONTINUATIONS
+      ? "budgetSpent"
+      : undefined;
+
 /** The decision, and the continuation times to keep for the next one. */
 export const afterMachineRestart = (
   facts: RestartFacts,
@@ -95,7 +112,12 @@ export const afterMachineRestart = (
   const recent = recentContinuations(facts.recent, now);
   if (facts.turnOpen && facts.stopAsked) return { next: { kind: "rest", ...machine }, recent };
   if (!facts.turnOpen && !facts.queued) return { next: { kind: "rest", ...machine }, recent };
-  if (facts.waitingOnUser && facts.moved !== true)
+  const hold = continuationHold({
+    waitingOnUser: facts.waitingOnUser && facts.moved !== true,
+    recent,
+    now,
+  });
+  if (hold === "waitsOnUser")
     return {
       next: {
         kind: "fail",
@@ -104,7 +126,7 @@ export const afterMachineRestart = (
       },
       recent,
     };
-  if (recent.length >= MACHINE_RESTART_CONTINUATIONS)
+  if (hold === "budgetSpent")
     return {
       next: {
         kind: "fail",

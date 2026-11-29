@@ -971,7 +971,7 @@ export const ServerCore = Layer.unwrap(
               ),
             ),
             Layer.provideMerge(
-              KeptSessions.acrossBoots(keptTerminals === undefined ? undefined : config.dataDir),
+              KeptSessions.acrossBoots(config.dataDir, keptTerminals, databaseFile),
             ),
             Layer.provideMerge(
               config.headless === true
