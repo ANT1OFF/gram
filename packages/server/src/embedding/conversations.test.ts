@@ -231,6 +231,11 @@ describe("conversations", () => {
         expect(String(yield* old.callTool("reply", reply).pipe(Effect.flip))).toContain(
           "doesn't own the conversation",
         );
+        // Refused by the owner check `reply` makes under the lock a claim takes, not only by the
+        // tool's own look before it.
+        expect(
+          String(yield* conversations.reply(before.id, C.id, "Ana is.", "k2").pipe(Effect.flip)),
+        ).toContain("doesn't own");
         expect(((yield* now.callTool("reply", reply)) as { sent: boolean }).sent).toBe(true);
         const replies = yield* eventually(
           "the reply at the host",
