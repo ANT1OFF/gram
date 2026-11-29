@@ -1,8 +1,19 @@
 import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
+import type { EndedEvent } from "@gram/contracts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 
 export const isRunning = (child: ChildProcess): boolean =>
   child.exitCode === null && child.signalCode === null;
+
+/** SIGKILL is direct evidence of a kill, regardless of who sent the signal. */
+export const cliEnded = (
+  name: string,
+  signal: NodeJS.Signals | null | undefined,
+  reason = "exited",
+): typeof EndedEvent.Type =>
+  signal === "SIGKILL"
+    ? { type: "ended", reason: `${name} was killed by SIGKILL.`, killed: true }
+    : { type: "ended", reason };
 
 /**
  * How to start `binary`: directly, except a Windows batch file (npm's `codex.cmd` or
