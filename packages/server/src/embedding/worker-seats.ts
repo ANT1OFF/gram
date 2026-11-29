@@ -137,6 +137,8 @@ export type WorkerSeats =
       readonly cap?: number;
       readonly size?: string;
       readonly mode?: MachineSharing;
+      /** For an attach that said where the worker came from: how many branches went with it. */
+      readonly moved?: { readonly branches: number };
     }
   | {
       readonly kind: "refused";
@@ -174,12 +176,16 @@ export const parseSeatsAnswer = (status: number, body: unknown): WorkerSeats => 
   if (status >= 200 && status < 300 && workers !== undefined) {
     const size = fields["size"];
     const mode = sharingIn(fields["mode"]);
+    const moved = Predicate.isObject(fields["moved"]) ? fields["moved"]["branches"] : undefined;
     return {
       kind: "seats",
       workers,
       ...(cap === undefined ? {} : { cap }),
       ...(typeof size === "string" && SHORT.test(size) ? { size } : {}),
       ...(mode === undefined ? {} : { mode }),
+      ...(typeof moved === "number" && Number.isInteger(moved) && moved >= 0
+        ? { moved: { branches: moved } }
+        : {}),
     };
   }
   if (status === 404 || status === 501) return { kind: "none" };

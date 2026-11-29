@@ -6,7 +6,7 @@ import { relocatedText } from "./relocated-note.ts";
 import type { Runtime } from "./runtime-state.ts";
 
 export interface SessionArrivalDeps {
-  readonly store: Pick<ThreadStore["Service"], "updateThread">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "updateThread">;
   readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
   /** The thread's recent turns as an agent reads them; `movedFrom` names the Gram it came from. */
   readonly seed: (
@@ -32,7 +32,9 @@ export interface SessionArrival {
  * agent's own conversation didn't come with it. `lost` is what the open already found it must
  * read because the agent's own conversation wasn't found: a move that carried one is then
  * recorded as not having, so nothing calls it the same conversation and the machine the thread
- * left keeps the files. Each is marked as said on the thread as it is taken.
+ * left keeps the files. So is one whose open fell back to a new session with no turns to give it
+ * (`lost` absent, its conversation marked unused). Each is marked as said on the
+ * thread as it is taken.
  */
 export const makeSessionArrival =
   ({ store, publishUpsert, seed }: SessionArrivalDeps) =>
@@ -55,7 +57,9 @@ export const makeSessionArrival =
       }
       const moved = thread.relocated;
       if (moved === undefined || moved.told === true) return { lost: reads };
-      const notFound = moved.session === "carried" && lost !== undefined;
+      const opened = yield* store.getThread(rt.threadId).pipe(Effect.orElseSucceed(() => thread));
+      const notFound =
+        moved.session === "carried" && (lost !== undefined || opened.agentSessionUnused === true);
       const relocated: ThreadRelocated = notFound
         ? { ...moved, session: "rebuilt", sessionNote: NOT_FOUND_THERE }
         : moved;

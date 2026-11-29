@@ -102,6 +102,7 @@ import {
   guarded,
   replyOf,
   type GetRuntime,
+  BACKGROUND_WORK,
 } from "./runtime-state.ts";
 import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
@@ -1432,6 +1433,8 @@ const make = Effect.gen(function* () {
           if (rt.reserved) return yield* busy("the thread is being worked on");
           if (plan.endWork !== true && (rt.turn !== undefined || !RELOCATABLE.has(rt.status)))
             return yield* busy("the thread is at work");
+          if (plan.endWork !== true && (rt.background.length > 0 || rt.activity.subagentsRunning))
+            return yield* busy(BACKGROUND_WORK);
           if (rt.status === "ended") return yield* busy("the thread has ended");
           if (!(yield* sameCheckout(threadId, plan.from))) return yield* busy(MOVED_MEANWHILE);
           rt.reserved = true;

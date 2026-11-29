@@ -72,7 +72,9 @@ thread goes on in a new session given the recent turns, and its files stay where
 
 `host/worker-move.ts`, around `ThreadRuntimes.relocate`:
 
-1. **Check.** Refused with the reason, nothing changed: a thread in a turn, on this computer, in a
+1. **Check.** Refused with the reason, nothing changed: a thread in a turn or with work in the
+   background (a shell, a subagent), one whose last move's hand-over the provider hasn't
+   confirmed, on this computer, in a
    folder Gram didn't make from a clone, working in another worktree than its own, or given
    folders that are only on its machine; a machine too old to take another's work.
 2. **Claim.** No send, turn or session of the thread starts until the move lets go. Its place on
@@ -93,7 +95,16 @@ thread goes on in a new session given the recent turns, and its files stay where
      until a session of the thread is **seen open** where it is now. A session that fails to
      start there, for want of a sign-in or a model, leaves everything where it was.
    - `relocated.handOver`: a provider that is told of moves hears where the worker came from and
-     which branches go with it. A refusal is final and is said in the move's result.
+     which branches go with it. A refusal is final and is said in the move's result, and so is an
+     answer that moved none of them (`relocated.handedNone`) or a provider that keeps seats but
+     isn't told of moves.
+
+   A folder some thread uses on the machine it left (another one, or this one back again) is
+   never removed: its debt is dropped. A thread moved on before a session opened where it went
+   carries what earlier moves owe (`relocated.earlierHeld`, at most four) and pays it all once a
+   session opens; moved back to a machine that still holds an older copy, the move clears that
+   copy first, as its folder would hold the branch and its conversation would refuse the newer
+   one. A conversation is never dropped on a machine the thread is on.
 
 Until the switch the machine it leaves is untouched but for a hidden ref, and everything made on
 the other is removed again, so a move abandoned at any step leaves the worker working where it
@@ -105,10 +116,17 @@ A server that stops between the build and the switch leaves a folder, staged fil
 the machine the thread didn't move to: nothing of the thread's rights or record moved, and the
 move can be asked again. Nothing sweeps those leftovers yet.
 
+**A machine that is stopped** with its disk kept, by this Gram or by whoever runs it, is not gone:
+a live move asks for it (`StopMarks.wanting`, as a session about to open does) and waits up to
+`WAKE_WAIT_MS` for its connection.
+
 **A machine that is gone** (`source: "gone"`, `move_worker`'s `lost`) is Gram's to establish, never
-the caller's: it is taken only when the machine has no connection now and has had none for three
-minutes, the time its host keeps a session without one, after which nothing of the thread runs
-there. Against a connected machine, or one that just dropped, it is refused and changes nothing.
+the caller's: it is taken only when the machine has no connection now and has had none for
+`GONE_AFTER_MS` (the three minutes its host keeps a session without one, and a minute for the
+host's last dial and check), counted from this Gram's start at the earliest, after which nothing
+of the thread runs there. Against a connected machine, one that just dropped, or one that is only
+stopped, it is refused and changes nothing; a stopped machine a move asked for that didn't come
+may then be taken as lost.
 Then nothing is asked of the machine. Each folder comes back as its last keep left it at the
 remote, a turn it was in ends, and the agent starts a new session given the recent turns, told
 when its work was last saved. What its disk still holds is never removed by the move. The same key

@@ -589,8 +589,9 @@ whole sequence and what is built so far.
   running (terminals, background tasks, previews), "always allow" answers, and anything the old
   machine had been granted. No sign-in, token or key is read or moved: the session runs on the new
   machine's own.
-- **When it is refused.** In the middle of a turn (move it once the turn has ended), to or from
-  this computer, for a thread in a folder Gram didn't make from a clone, for one given folders
+- **When it is refused.** In the middle of a turn (move it once the turn has ended), while its
+  agent has a shell or a subagent running in the background (that work ends where it runs), while
+  its last move's hand-over to the machines' provider isn't confirmed, to or from this computer, for a thread in a folder Gram didn't make from a clone, for one given folders
   that are only on its machine, and where a spawn there would be refused. A worker placed on an
   exclusive machine moves only to another exclusive machine of its own. A refused move changes
   nothing.
@@ -605,10 +606,20 @@ whole sequence and what is built so far.
   what came and what didn't. The machine it left keeps its folders and the conversation's files
   until a session of the thread is seen open on the new one; one that can't start there (no
   sign-in, no such model) leaves them where they were, and the move's result says so. A
-  conversation the new machine's agent doesn't find stays on the old one.
+  conversation the new machine's agent doesn't find stays on the old one. A folder another thread
+  has opened there since is never removed. Moved again before a session opened, the worker owes
+  both machines until one does; moved back to a machine that still holds an older copy of its
+  folder, that copy is cleared for the work it brings.
+- **Its branches.** Where the machines' provider keeps the right to push a branch per machine, it
+  is told of the move and hands the worker's branches to the new machine. When it isn't told of
+  moves, or moved none of them, the result says a push from the new machine may be refused.
+- **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
+  it to be started and waits up to five minutes for it, then keeps its work as it is now.
 - **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for
-  a machine with no connection for three minutes, the time its host keeps a session without one,
-  and refuses it for one that is connected or just dropped. Then nothing is asked of it: the
+  a machine with no connection for four minutes (the three its host keeps a session without one,
+  and a minute for its last dial), counted from this Gram's start at the earliest, and refuses it
+  for one that is connected, just dropped, or only stopped (unless it wasn't started when a move
+  asked for it). Then nothing is asked of it: the
   worker's folders come back as [last kept](#stop-a-machine-and-keep-its-disk), at most a few
   minutes old, its agent starts a new session given the recent turns, and what its disk still
   holds is left alone.

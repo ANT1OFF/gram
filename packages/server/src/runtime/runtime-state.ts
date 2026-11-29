@@ -573,6 +573,9 @@ export const atRest = (rt: Runtime, afterError = false): boolean =>
   rt.background.length === 0 &&
   !rt.activity.subagentsRunning;
 
+/** What `ThreadRuntimes.relocate` refuses a thread with: its agent has work in the background. */
+export const BACKGROUND_WORK = "the thread has work in the background";
+
 /** A thread's runtime, made cold from the store the first time it is asked for. */
 export type GetRuntime = (threadId: ThreadId) => Effect.Effect<Runtime, ThreadNotFound>;
 

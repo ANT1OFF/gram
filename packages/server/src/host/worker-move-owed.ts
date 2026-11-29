@@ -1,12 +1,21 @@
-import type { CarriedSessionRef, HostId, Thread, ThreadId, ThreadStatus } from "@gram/contracts";
+import {
+  type CarriedSessionRef,
+  type HostId,
+  hostOf,
+  type Thread,
+  type ThreadId,
+  type ThreadRelocated,
+  type ThreadStatus,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { ThreadStore } from "../persistence/thread-store.ts";
+import { usedCheckoutPaths } from "../runtime/create-in-checkout.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 
 export interface MoveOwedDeps {
   readonly hosts: Pick<RemoteHostsShape, "connection" | "list">;
-  readonly store: Pick<ThreadStore["Service"], "getThread">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads">;
   readonly runtimes: Pick<ThreadRuntimesShape, "startSession" | "status" | "updateThread">;
 }
 
@@ -34,61 +43,130 @@ export const carriedRefOf = (thread: Thread, cwd: string): CarriedSessionRef | s
   };
 };
 
+type Held = NonNullable<ThreadRelocated["earlierHeld"]>[number];
+type HeldFolder = Held["folders"][number];
+
 /**
- * What a moved thread still owes the machine it left (`ThreadRelocated.sourceHeld`): its folders
- * there, and its conversation's files when the machine it moved to took them. Removed only once
- * a session of the thread is open where it is now, so the machine it left holds everything until
- * the other is seen to work; a conversation the new machine's agent didn't find stays where it
- * was. The debt is on the thread's record, so it is paid by whoever looks next (`release`).
+ * Every machine a thread's moves still owe, the latest move's first (`sourceHeld`), then those
+ * that moved on before a session opened (`earlierHeld`).
+ */
+export const heldOf = (thread: Thread): ReadonlyArray<Held> => {
+  const moved = thread.relocated;
+  if (moved === undefined) return [];
+  const ref = carriedRefOf(thread, moved.fromPath);
+  const latest: ReadonlyArray<Held> =
+    moved.sourceHeld === undefined
+      ? []
+      : [
+          {
+            fromHost: moved.fromHost,
+            folders: moved.sourceHeld,
+            ...(moved.session === "carried" && typeof ref !== "string" ? { session: ref } : {}),
+          },
+        ];
+  return [...latest, ...(moved.earlierHeld ?? [])];
+};
+
+/**
+ * What a moved thread still owes the machines it left (`ThreadRelocated.sourceHeld`, and
+ * `earlierHeld` for moves it made before a session opened): its folders there, and its
+ * conversation's files when the machine it moved to took them. Removed only once a session of the
+ * thread is open where it is now, so a machine it left holds everything until the other is seen
+ * to work; a conversation the new machine's agent didn't find stays where it was. A folder a
+ * thread uses there now, another one or this one back again, is never removed: the debt for it is
+ * dropped. Nor is a conversation on a machine the thread is on again, where it is the live one (a
+ * session's files are found by its id, wherever they are filed). `reclaim` pays, once the thread
+ * is claimed for a move back to a machine it left, what is owed there: the folders are an older
+ * copy of the work it brings (one would hold its branch, which git checks out once), and so is
+ * the conversation, which would make the machine refuse the newer one. The debt is on the thread's record, so it is paid by whoever looks next (`release`).
  */
 export const makeMoveOwed = (deps: MoveOwedDeps) => {
   const nameOf = (id: HostId) => deps.hosts.list().find((each) => each.id === id)?.name ?? id;
 
-  const release = (threadId: ThreadId): Effect.Effect<string | undefined> =>
+  const pay = (thread: Thread, held: Held, threads: ReadonlyArray<Thread>) =>
     Effect.gen(function* () {
-      const thread = yield* deps.store.getThread(threadId);
-      const moved = thread.relocated;
-      const held = moved?.sourceHeld;
-      if (moved === undefined || held === undefined) return undefined;
-      const from = nameOf(moved.fromHost);
-      const status = yield* deps.runtimes.status(threadId);
-      if (!OPEN.has(status))
-        return `Its session isn't open on ${moved.to} yet, so ${from} still holds its folders until it is.`;
-      const source = yield* deps.hosts.connection(moved.fromHost).pipe(Effect.option);
-      if (source._tag === "None")
-        return `${from} can't be reached now, so it still holds the thread's folders; they go once it is back.`;
-      const left: Array<{ readonly cwd: string; readonly repoRoot: string }> = [];
-      for (const folder of held)
+      const source = yield* deps.hosts.connection(held.fromHost).pipe(Effect.option);
+      if (source._tag === "None") return { held, away: true };
+      const used = usedCheckoutPaths(threads, held.fromHost);
+      const left: Array<HeldFolder> = [];
+      for (const folder of held.folders) {
+        if (used.includes(folder.cwd)) continue;
         yield* source.value.worktrees
           .remove({
             repoPath: folder.repoRoot,
             worktreeDir: folder.cwd,
             force: true,
-            openCheckouts: [],
+            openCheckouts: used,
           })
           .pipe(
             Effect.timeout(TIDY_WITHIN),
             Effect.catch(() => Effect.sync(() => void left.push(folder))),
           );
-      const ref = carriedRefOf(thread, moved.fromPath);
-      const taken = moved.session === "carried" && typeof ref !== "string";
-      if (taken)
+      }
+      const here = [thread.checkout, ...(thread.extraCheckouts ?? [])].some(
+        (folder) => hostOf(folder) === held.fromHost,
+      );
+      if (held.session !== undefined && !here)
         yield* (
           source.value.sessionCarry
-            ?.drop({ ...ref, threadId })
+            ?.drop({ ...held.session, threadId: thread.id })
             .pipe(Effect.timeout(TIDY_WITHIN), Effect.ignore) ?? Effect.void
         );
+      return { held: left.length === 0 ? undefined : { ...held, folders: left }, away: false };
+    });
+
+  const payWhere = (thread: Thread, pick: (held: Held) => boolean) =>
+    Effect.gen(function* () {
+      const moved = thread.relocated!;
+      const threads = yield* deps.store.listThreads;
+      const paid: Array<{ readonly held: Held | undefined; readonly away: boolean }> = [];
+      for (const held of heldOf(thread))
+        paid.push(pick(held) ? yield* pay(thread, held, threads) : { held, away: false });
+      const [latest, ...earlier] = moved.sourceHeld === undefined ? [undefined, ...paid] : paid;
+      const earlierLeft = earlier.flatMap((each) => (each?.held === undefined ? [] : [each.held]));
       yield* deps.runtimes
-        .updateThread(threadId, (now) => {
+        .updateThread(thread.id, (now) => {
           if (now.relocated === undefined || now.relocated.at !== moved.at) return now;
-          const { sourceHeld: _paid, ...rest } = now.relocated;
-          return { ...now, relocated: left.length === 0 ? rest : { ...rest, sourceHeld: left } };
+          const { sourceHeld: _paid, earlierHeld: _before, ...rest } = now.relocated;
+          return {
+            ...now,
+            relocated: {
+              ...rest,
+              ...(latest?.held === undefined ? {} : { sourceHeld: latest.held.folders }),
+              ...(earlierLeft.length === 0 ? {} : { earlierHeld: earlierLeft }),
+            },
+          };
         })
         .pipe(Effect.ignore);
-      return left.length === 0
-        ? undefined
-        : `${from} still holds ${left.map((each) => each.cwd).join(", ")}: it couldn't be removed there.`;
+      return paid.flatMap((each) => (each.held === undefined ? [] : [each]));
+    });
+
+  const release = (threadId: ThreadId): Effect.Effect<string | undefined> =>
+    Effect.gen(function* () {
+      const thread = yield* deps.store.getThread(threadId);
+      const moved = thread.relocated;
+      const owed = heldOf(thread);
+      if (moved === undefined || owed.length === 0) return undefined;
+      const status = yield* deps.runtimes.status(threadId);
+      if (!OPEN.has(status))
+        return `Its session isn't open on ${moved.to} yet, so ${nameOf(owed[0]!.fromHost)} still holds its folders until it is.`;
+      const still = yield* payWhere(thread, () => true);
+      if (still.length === 0) return undefined;
+      return still
+        .map(({ held, away }) =>
+          away
+            ? `${nameOf(held!.fromHost)} can't be reached now, so it still holds the thread's folders; they go once it is back.`
+            : `${nameOf(held!.fromHost)} still holds ${held!.folders.map((each) => each.cwd).join(", ")}: it couldn't be removed there.`,
+        )
+        .join(" ");
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined)));
+
+  const reclaim = (threadId: ThreadId, on: HostId): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const thread = yield* deps.store.getThread(threadId);
+      if (!heldOf(thread).some((held) => held.fromHost === on)) return;
+      yield* payWhere(thread, (held) => held.fromHost === on);
+    }).pipe(Effect.catchCause(() => Effect.void));
 
   const releaseAfterOpening = (threadId: ThreadId): Effect.Effect<string | undefined> =>
     Effect.gen(function* () {
@@ -104,5 +182,5 @@ export const makeMoveOwed = (deps: MoveOwedDeps) => {
       return yield* release(threadId);
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(undefined)));
 
-  return { release, releaseAfterOpening };
+  return { release, releaseAfterOpening, reclaim };
 };

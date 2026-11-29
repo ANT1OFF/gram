@@ -214,7 +214,9 @@ describe("a provider that is told of moves", () => {
     "hears where the worker came from once it is switched, with the machine's own environment",
     () =>
       Effect.gen(function* () {
-        const { admission, calls, from, to, leaving } = yield* twoMachines({ moves: true });
+        const { admission, calls, from, to, leaving, handed } = yield* twoMachines({
+          moves: true,
+        });
         // Before anything is made: its seat on the machine it moves to, and where it came from.
         const place = yield* admission.moving(CALLER, leaving, `m-${to}`, undefined);
         expect(place.movedFrom).toEqual({ machine: from, seat: "seat-there" });
@@ -245,6 +247,11 @@ describe("a provider that is told of moves", () => {
             },
           },
         });
+        // It moved them, as it says; or it took the hand-over and moved none of them, which is said.
+        handed.branches = 1;
+        expect(yield* admission.handOver(moved)).toBe("done");
+        handed.branches = 0;
+        expect(yield* admission.handOver(moved)).toBe("none");
         // Nothing owed, nothing asked.
         const asked = calls.length;
         expect(yield* admission.handOver({ ...moved, relocated: {} } as unknown as Thread)).toBe(
@@ -266,6 +273,8 @@ describe("a provider that is told of moves", () => {
           undefined,
         );
         expect(place.movedFrom).toBeUndefined();
+        // It still keeps seats per machine: its branches stay where they were, and that is said.
+        expect(place.untold).toBe(true);
 
         const refusing = yield* twoMachines({ moves: true });
         const placed = yield* refusing.admission.moving(

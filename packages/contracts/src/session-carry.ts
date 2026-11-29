@@ -80,6 +80,9 @@ export const CarriedSessionRef = Schema.Struct({
 });
 export type CarriedSessionRef = typeof CarriedSessionRef.Type;
 
+/** The most earlier moves a thread can still owe the machines they left (`earlierHeld`). */
+export const EARLIER_HELD_MAX = 4;
+
 /** How a move's session came to the machine the thread now runs on. */
 export const MovedSession = Schema.Literals(["carried", "rebuilt"]);
 export type MovedSession = typeof MovedSession.Type;
@@ -130,6 +133,30 @@ export const ThreadRelocated = Schema.Struct({
       }),
     ).check(Schema.isMaxLength(16)),
   ),
+  /**
+   * What earlier moves still owe the machines they left, when the thread moved on before a session
+   * of it opened where they took it: paid as `sourceHeld` is, once a session is open where it is
+   * now. `session` is the conversation those moves carried away, whose files go too.
+   */
+  earlierHeld: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        fromHost: HostId,
+        folders: Schema.Array(
+          Schema.Struct({
+            cwd: Schema.String.check(Schema.isMaxLength(4096)),
+            repoRoot: Schema.String.check(Schema.isMaxLength(4096)),
+          }),
+        ).check(Schema.isMaxLength(16)),
+        session: Schema.optionalKey(CarriedSessionRef),
+      }),
+    ).check(Schema.isMaxLength(EARLIER_HELD_MAX)),
+  ),
+  /**
+   * The provider took the hand-over and moved none of the branches named: a branch the worker
+   * pushed from the machine it left may be refused from here.
+   */
+  handedNone: Schema.optionalKey(Schema.Literal(true)),
   /**
    * Owed to the machines' provider, where it is told of moves: the worker came from `machine`
    * (its `seat` there), and these branches go with it, by repository as `host/owner/name`.
