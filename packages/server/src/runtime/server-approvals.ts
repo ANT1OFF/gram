@@ -427,7 +427,7 @@ export const makeServerApprovals = ({
           kind: "approval",
           decision: "deny",
           scope: "once",
-          message: DECISION_UNAVAILABLE,
+          message: "Gram lost this card’s policy check. Approval couldn’t be confirmed. Ask again.",
         });
       }
       const thread = yield* store.getThread(threadId).pipe(Effect.option);

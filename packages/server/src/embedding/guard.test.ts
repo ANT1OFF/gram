@@ -112,7 +112,7 @@ describe("decision hook: an action the server takes", () => {
         ]);
         // A person's rejection goes to the hook too, which can only ask again: it never allows.
         const refused = yield* Effect.flip(guard(thread.id, question, card));
-        expect(refused.message).toBe("Not approved (pr.merge).");
+        expect(refused.forAgent).toBe("Nothing was done.");
         expect(asked).toHaveLength(4);
       }).pipe(Effect.provide(layer));
     }),

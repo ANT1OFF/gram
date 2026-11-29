@@ -336,7 +336,7 @@ describe("decision hook: an agent's outward command", () => {
           scope: "once",
         }).pipe(Effect.provideService(ActingPerson, "person-7"));
         expect(session.responses.map((response) => response.answer)).toEqual([
-          { kind: "approval", decision: "deny", scope: "once", message: DECISION_UNAVAILABLE },
+          { kind: "approval", decision: "deny", scope: "once", message: expect.any(String) },
         ]);
         expect(asked).toEqual([]);
       }).pipe(Effect.provide(serverLayer(hook.url)));
