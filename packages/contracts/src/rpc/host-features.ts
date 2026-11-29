@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
  * that. On the wire these are plain strings, so a control plane reads a hello naming one it
  * doesn't know yet, and ignores it.
  */
-export const HostFeature = Schema.Literals([
+export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "thread-places",
   "browser-policy",
   "session-retarget",
@@ -31,5 +31,6 @@ export const HostFeature = Schema.Literals([
   "loopback-tunnels",
   "worktree-hooks",
   "repository-check-setup",
+  "memory-events",
 ]);
 export type HostFeature = typeof HostFeature.Type;

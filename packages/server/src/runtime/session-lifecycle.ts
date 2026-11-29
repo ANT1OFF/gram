@@ -530,6 +530,7 @@ const sessionLifecycle = ({
         decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
       rt.capabilities = host.capabilities;
       rt.cwd = thread.checkout.path;
+      rt.commandHost = sessionHostOf(thread);
       rt.accountScope = yield* accountScopeFor(thread);
       rt.quota = accountOf({ ...thread.model, accountScope: rt.accountScope });
       if (

@@ -2,13 +2,23 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { startMovingAsked } from "../embedding/signed-in-moves.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
+import { EventHub } from "../events/event-hub.ts";
+import { makeMemoryNotices } from "../host/memory-notices.ts";
+import { startMemoryReports } from "../host/memory-reports.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { cancelStop, prepareStop, readyOnGoing, resumeOwedMachines } from "../host/stop-resume.ts";
 import { startWipKeeper } from "../host/wip-keeper.ts";
+import { Orchestration } from "../orchestration/service.ts";
+import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 
 /** What the joined machines' upkeep reads and changes. */
 export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
-  Parameters<typeof resumeOwedMachines>[0] & { readonly hosts: RemoteHostsShape };
+  Parameters<typeof resumeOwedMachines>[0] & {
+    readonly hosts: RemoteHostsShape;
+    readonly store: Pick<ThreadStoreShape, "getWorkspace">;
+    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice">;
+  };
 
 /**
  * What looks after joined machines beside the routes, for as long as the scope lasts: their
@@ -22,6 +32,15 @@ export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
     const off = deps.hosts.onGoing(readyOnGoing(deps));
     yield* Effect.addFinalizer(() => Effect.sync(off));
     yield* resumeOwedMachines(deps);
+    const hub = yield* Effect.serviceOption(EventHub);
+    const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
+    yield* startMemoryReports(
+      deps.hosts,
+      deps.runtimes.commandThreadsOn,
+      Option.isNone(hub)
+        ? () => Effect.void
+        : makeMemoryNotices({ ...deps, hub: hub.value, orchestration }),
+    );
     const signedIn = Option.getOrUndefined(yield* Effect.serviceOption(SignedInWorkers));
     if (signedIn?.port.available !== true)
       return yield* Effect.logInfo(

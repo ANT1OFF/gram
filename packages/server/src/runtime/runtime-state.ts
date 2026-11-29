@@ -28,6 +28,7 @@ import {
   type GramUIMessage,
   type ServerEvent,
   type ThreadNotFound,
+  type HostId,
 } from "@gram/contracts";
 import type { MessageAccumulator } from "./message-accumulator.ts";
 import type { ThreadFeedItem } from "../events/event-hub.ts";
@@ -46,6 +47,8 @@ import type { CloseThreadOptions } from "./thread-runtimes-shape.ts";
 
 export interface InFlight {
   readonly messageId: MessageId;
+  /** The session host at the time this lane started. */
+  readonly commandHost?: HostId | undefined;
   /** The turn the message started in; a background subagent's transcript is saved after it ends. */
   readonly turnId: TurnId | undefined;
   readonly accumulator: MessageAccumulator;
@@ -214,6 +217,8 @@ export interface Runtime {
   turn: Turn | undefined;
   /** Messages still streaming (or finished this turn), by id; subagent transcripts can interleave. */
   readonly open: Map<MessageId, InFlight>;
+  commandHost?: HostId | undefined;
+  commandEnds?: Map<HostId, number> | undefined;
   /** Running tool calls whose command GitHub will react to (`touchesRemote`), by tool call id. */
   readonly remoteCalls: Set<string>;
   /** The turn `stopAtToolBoundary` stops once no tool call is in flight. */

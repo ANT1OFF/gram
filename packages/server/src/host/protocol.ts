@@ -40,7 +40,7 @@ import {
   type HostPortScan,
   type LoopbackEvent,
   type LoopbackHost,
-  HostRpcs,
+  HostRpcs as BaseHostRpcs,
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
@@ -100,6 +100,12 @@ import type { HostSessionsService } from "./sessions.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
+import {
+  boundedMemorySample,
+  HostMemoryEventsRpc,
+  hostMemoryEvents,
+  type HostMemorySample,
+} from "./memory-events.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -130,6 +136,8 @@ export interface HostClaudeToken {
   /** True when there was one to delete. */
   readonly forgetToken: Effect.Effect<boolean, HostFailed>;
 }
+
+const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc);
 
 /** What a host serves: its folders, worktrees, git state and port scan, and who it says it is. */
 export interface HostService {
@@ -341,6 +349,7 @@ const handlersFor = (host: HostService) => {
         (host.status ?? Effect.succeed(UNKNOWN_STATUS)).pipe(
           Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
         ),
+      "host.memoryEvents": () => hostMemoryEvents,
       "host.update.check": () =>
         (host.update?.check ?? Effect.succeed({})).pipe(
           Effect.catchCause(() => Effect.succeed({})),
@@ -841,6 +850,7 @@ export interface HostConnection {
    * doesn't answer, is too old to know the call, or has gone.
    */
   readonly status?: Effect.Effect<HostStatus>;
+  readonly memoryEvents?: Effect.Effect<HostMemorySample | undefined>;
   /** Its project checks; absent on a host that doesn't serve `checks`, an older one say. */
   readonly checks?: HostChecksConnection;
   /** Its own update, when it serves `update`. */
@@ -1666,6 +1676,9 @@ export const connectHost = (
         }),
         Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
       ),
+      ...(hello.platform === "linux" && hostServes(hello, "memory-events")
+        ? { memoryEvents: boundedMemorySample(guarded(client["host.memoryEvents"]())) }
+        : {}),
       stop: {
         prepare: (request) =>
           stopCall(
