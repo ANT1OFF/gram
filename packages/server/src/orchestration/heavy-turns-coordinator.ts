@@ -87,6 +87,10 @@ export const makeHeavyTurns = (
       input: ResizeInput,
     ) => Effect.Effect<HeavyAnswer, AppToolError>;
     readonly memoryKilled: (machine: string, at: number) => Effect.Effect<void>;
+    /** The machine's memory kills in the last hour, and when the last was; none: undefined. */
+    readonly killsOn: (
+      machine: string,
+    ) => Effect.Effect<{ readonly lastHour: number; readonly last: number } | undefined>;
   },
   never,
   Scope.Scope
@@ -118,7 +122,12 @@ export const makeHeavyTurns = (
     const lock = yield* Semaphore.make(1);
     const turnsOf = (machine: string) => machines.get(machine) ?? NO_TURNS;
     const keep = (machine: string, turns: MachineTurns) => {
-      if (turns.holds.length === 0 && turns.waiting.length === 0 && turns.soloKills.length === 0)
+      if (
+        turns.holds.length === 0 &&
+        turns.waiting.length === 0 &&
+        turns.soloKills.length === 0 &&
+        turns.kills.length === 0
+      )
         machines.delete(machine);
       else machines.set(machine, turns);
     };
@@ -194,6 +203,7 @@ export const makeHeavyTurns = (
               );
               return answered;
             }
+            let notGrown: string | undefined;
             if (heavyStepsOf(yield* deps.charterOf(caller)) === "grow" && wanted !== LARGER_SIZE) {
               const grown = yield* deps
                 .resize(caller, { ...input, size: LARGER_SIZE })
@@ -209,6 +219,7 @@ export const makeHeavyTurns = (
                 );
                 return grown;
               }
+              notGrown = grown.kind === "refused" ? grown.message : `it can't hold ${LARGER_SIZE}`;
             }
             const holders = yield* whoHolds(verdict.holders);
             return {
@@ -216,6 +227,9 @@ export const makeHeavyTurns = (
               machine,
               position: verdict.position,
               said:
+                (notGrown === undefined
+                  ? ""
+                  : `${machine} couldn't grow to ${LARGER_SIZE} (${notGrown}), so heavy steps take turns. `) +
                 `${machine} is shared, and as many heavy steps as it runs at once already hold room on it (${holders}). ` +
                 `You are ${verdict.position === 1 ? "next" : `number ${verdict.position}`} in line. Don't start the step now: end your turn or do lighter work, and Gram tells you when it is your turn, with the room held for you. Asking again keeps your place.`,
             };
@@ -273,6 +287,13 @@ export const makeHeavyTurns = (
     yield* Effect.forkScoped(Effect.repeat(look, Schedule.spaced(LOOK_FOR_LAPSED_HOLDS_EVERY)));
     yield* (yield* MemoryKills).listen(memoryKilledOn);
 
-    return { ask, memoryKilled: memoryKilledOn };
+    const killsOn = (machine: string) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        const { kills } = live(turnsOf(machine), now);
+        const last = kills.at(-1);
+        return last === undefined ? undefined : { lastHour: kills.length, last };
+      });
+
+    return { ask, memoryKilled: memoryKilledOn, killsOn };
   });
 };

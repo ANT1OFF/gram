@@ -6,6 +6,7 @@ import {
   gaveBack,
   granted,
   KILL_WINDOW_MS,
+  live,
   memoryKilled,
   NO_TURNS,
   slotsOf,
@@ -81,6 +82,12 @@ describe("a step killed for memory while it ran alone", () => {
   it("doesn't escalate when two steps ran: that is a matter of turns", () => {
     const first = memoryKilled(holding([A, B]), 0);
     expect(memoryKilled(first.turns, 10 * MIN).escalate).toBeUndefined();
+  });
+
+  it("counts the machine's kills within the hour, for worker_machines", () => {
+    const twice = memoryKilled(memoryKilled(NO_TURNS, 0).turns, 10 * MIN).turns;
+    expect(live(twice, 20 * MIN).kills).toEqual([0, 10 * MIN]);
+    expect(live(twice, KILL_WINDOW_MS + 1).kills).toEqual([10 * MIN]);
   });
 
   it("forgets a kill older than the hour", () => {

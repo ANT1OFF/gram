@@ -44,9 +44,11 @@ export interface MachineTurns {
   readonly loweredUntil?: number;
   /** When a step was killed for memory while its thread held the machine's room alone. */
   readonly soloKills: ReadonlyArray<{ readonly thread: ThreadId; readonly at: number }>;
+  /** When the machine's memory kills within the window were, epoch ms, oldest first. */
+  readonly kills: ReadonlyArray<number>;
 }
 
-export const NO_TURNS: MachineTurns = { holds: [], waiting: [], soloKills: [] };
+export const NO_TURNS: MachineTurns = { holds: [], waiting: [], soloKills: [], kills: [] };
 
 /** What still stands at `now`: holds not yet ended, kills within the window. */
 export const live = (turns: MachineTurns, now: number): MachineTurns => {
@@ -55,6 +57,7 @@ export const live = (turns: MachineTurns, now: number): MachineTurns => {
     ...rest,
     holds: turns.holds.filter((hold) => hold.until > now),
     soloKills: turns.soloKills.filter((kill) => now - kill.at < KILL_WINDOW_MS),
+    kills: turns.kills.filter((at) => now - at < KILL_WINDOW_MS),
     ...(loweredUntil !== undefined && loweredUntil > now ? { loweredUntil } : {}),
   };
 };
@@ -146,7 +149,11 @@ export const memoryKilled = (
   at: number,
 ): { readonly turns: MachineTurns; readonly escalate?: ThreadId } => {
   const standing = live(turns, at);
-  const lowered = { ...standing, loweredUntil: at + KILL_WINDOW_MS };
+  const lowered = {
+    ...standing,
+    loweredUntil: at + KILL_WINDOW_MS,
+    kills: [...standing.kills, at],
+  };
   const [alone, ...others] = standing.holds;
   if (alone === undefined || others.length > 0) return { turns: lowered };
   const again = standing.soloKills.some((kill) => kill.thread === alone.thread);

@@ -62,6 +62,26 @@ export const makeWorkerMachineTools = ({
         .pipe(Effect.mapError(() => failWith(tool)(`No thread ${id} can be read.`)));
     const atRestOrNot = statusReader(runtimes);
 
+    const heavyTurns = yield* makeHeavyTurns({
+      machineOf: (caller) =>
+        store.getThread(caller).pipe(
+          Effect.map((thread) => {
+            const host = hostOf(effectiveCheckout(thread));
+            return joined().find((each) => each.id === host && each.onDemand === "worker")?.name;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      charterOf: (caller) =>
+        charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
+      resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
+      runtimes,
+      titleOf: (thread) =>
+        store.getThread(thread).pipe(
+          Effect.map((each) => each.title),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
+
     const view = (caller: ThreadId) =>
       Effect.gen(function* () {
         const tool = "worker_machines";
@@ -109,6 +129,11 @@ export const makeWorkerMachineTools = ({
             shown.some((m) => m.id === hostOf(effectiveCheckout(thread)))
           )
             statuses.set(thread.id, yield* atRestOrNot(thread.id));
+        const killed = new Map<string, { readonly lastHour: number; readonly last: number }>();
+        for (const machine of shown) {
+          const kills = yield* heavyTurns.killsOn(machine.name);
+          if (kills !== undefined) killed.set(machine.name, kills);
+        }
         const machines = shown.map((machine) => {
           const row = rows?.find((each) => each.name === machine.name);
           const on = theirs.filter(
@@ -138,6 +163,7 @@ export const makeWorkerMachineTools = ({
           const hosted = machine.onDemand === "worker";
           const cap = hosted ? machineCap(charter, offer, { row }) : undefined;
           const packing = sandbox.claims?.get(machine.name)?.mode ?? packingOn(threads, machine.id);
+          const kills = killed.get(machine.name);
           return {
             name: machine.name,
             online: machine.onlineSince !== undefined,
@@ -150,6 +176,14 @@ export const makeWorkerMachineTools = ({
             ...(row?.environment === undefined ? {} : { environment: row.environment }),
             ...(cap === undefined ? {} : { cap, room: Math.max(0, cap - taken) }),
             ...(row?.usage === undefined ? {} : { usage: row.usage }),
+            ...(kills === undefined
+              ? {}
+              : {
+                  memoryKills: {
+                    lastHour: kills.lastHour,
+                    last: new Date(kills.last).toISOString(),
+                  },
+                }),
             inTurn: on.filter((thread) => !AT_REST.has(statuses.get(thread.id) ?? "cold")).length,
             workers: on.map((thread) => ({
               threadId: thread.id,
@@ -192,25 +226,6 @@ export const makeWorkerMachineTools = ({
         ),
     });
 
-    const heavyTurns = yield* makeHeavyTurns({
-      machineOf: (caller) =>
-        store.getThread(caller).pipe(
-          Effect.map((thread) => {
-            const host = hostOf(effectiveCheckout(thread));
-            return joined().find((each) => each.id === host && each.onDemand === "worker")?.name;
-          }),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      charterOf: (caller) =>
-        charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
-      resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
-      runtimes,
-      titleOf: (thread) =>
-        store.getThread(thread).pipe(
-          Effect.map((each) => each.title),
-          Effect.orElseSucceed(() => undefined),
-        ),
-    });
     const requestResources = makeRequestResources(heavyTurns.ask);
 
     const heavySteps = defineAppTool({
