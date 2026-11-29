@@ -145,6 +145,18 @@ changes into events that wake the thread that cares:
   card names the head and base it covers and whether the PR is from a fork. A user's approval is
   pinned to that base, and on a fork to that exact head: a retarget, or a push to the fork, merges
   and checks nothing until the user approves again.
+- **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
+  `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
+  Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as
+  for a merge, reads the head from GitHub and the Actions runs on that head itself, and reruns the
+  failed jobs of each workflow's latest run with the user's own `gh` login. Only runs whose head
+  sha, branch and repository are the pull request's own count. Nothing the caller sends reaches `gh`
+  but that thread and repo. Each head gets one rerun: a `ciRerun` event with the worker, who asked,
+  the head and the runs is written before the first request to GitHub, so a call cut off, timed out
+  or refused still spends the head and a real failure can't be retried away. A new push gets one of
+  its own. A run still in progress is refused, so the orchestrator sets a wake on
+  the PR's `checksSettled` and calls again. It is an outward action: at `full` autonomy on its own
+  worker it needs no card, below `full` or in a paused workspace the user approves it.
 - **Digests.** Worker reports, finished turns, errors, long-open requests and pull request changes
   wake the orchestrator with one digest built from the current ledger.
 - **Routines.** A workspace's [routines](#routines) start a fresh worker (or brief the orchestrator)

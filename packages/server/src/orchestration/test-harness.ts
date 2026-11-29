@@ -174,6 +174,21 @@ export interface World {
    * the repo: `null` for no such run; absent, it can't be read.
    */
   readonly ciStates: Map<string, CiState | null>;
+  /** The Actions runs GitHub lists on a head sha, for `gh api …/actions/runs`; none when absent. */
+  readonly headRuns: Map<
+    string,
+    Array<{
+      readonly id: number;
+      readonly workflow_id: number;
+      readonly name: string;
+      status: string;
+      conclusion: string | null;
+      readonly head_sha?: string;
+      readonly head_branch?: string | null;
+      readonly event?: string;
+      readonly head_repository?: { readonly full_name: string } | null;
+    }>
+  >;
   /**
    * This machine's load averages (absent: it keeps none) and its volumes' space by path, `*` for
    * any path not named.
@@ -287,6 +302,7 @@ export const makeWorld = Effect.gen(function* () {
     branchHeads: new Map(),
     defaultBranches: new Map(),
     ciStates: new Map(),
+    headRuns: new Map(),
     machineLoad: [1, 1, 1],
     diskSpace: new Map(),
     originRepos: new Map(),
