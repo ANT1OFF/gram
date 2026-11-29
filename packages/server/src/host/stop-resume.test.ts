@@ -43,7 +43,7 @@ const gated = (stops: StopMarks) =>
   awaitedMachines(
     () => Effect.succeed({ id: MACHINE } as unknown as WorkerHost),
     { machines: { get: () => ({ confirmedAt: 1 }) } as never, stops },
-    { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+    { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
     60 * 60_000,
   );
 
@@ -962,7 +962,7 @@ describe("resuming a machine on another disk", () => {
           store: { listThreads: Effect.succeed([only]) },
           runtimes: { startSession: () => Effect.void },
           settings: {
-            getSettings: Effect.succeed({ experimental: { embedding: false } } as never),
+            getSettings: Effect.succeed({ hosting: { enabled: false } } as never),
           },
         };
         yield* resumeOwedMachines(deps as never);
@@ -1613,7 +1613,7 @@ describe("resuming a machine on another disk", () => {
               { thread: { id: "t-folder" }, status: "idle" },
             ]),
           },
-          settings: { getSettings: Effect.succeed({ experimental: { embedding: true } } as never) },
+          settings: { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         };
         // The resume ran, the machine owes nothing, but its session failed as it opened.
         yield* resumeHost(retrying as unknown as StopResumeDeps, MACHINE);
@@ -1660,7 +1660,7 @@ describe("resuming a machine on another disk", () => {
           stops.arrive(MACHINE, { diskId: "disk-bbbbbbbb" });
           stops.back(MACHINE);
           const watchers: Array<() => void> = [];
-          const settings = { experimental: { embedding: false } };
+          const settings = { hosting: { enabled: false } };
           const joined = {
             id: MACHINE,
             name: "box",
@@ -1683,7 +1683,7 @@ describe("resuming a machine on another disk", () => {
           expect(asked.length).toBeGreaterThan(0);
           expect(stops.owes(MACHINE)).toBe(false);
           // With them on, it is left to whoever starts the machines.
-          settings.experimental.embedding = true;
+          settings.hosting.enabled = true;
           stops.arrive(MACHINE, { diskId: "disk-cccccccc" });
           stops.back(MACHINE);
           asked.length = 0;

@@ -1,5 +1,7 @@
 import type { ThreadId } from "@gram/contracts";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -20,6 +22,8 @@ import { promoteHoldTarget, registerHoldTarget, resetHold, type HoldTarget } fro
 import { createPushToTalk, releasesChord, type PushToTalk } from "./push-to-talk";
 import { spacedAfter, type DictationState } from "./session";
 import { useDictation, type DictationControls } from "./use-dictation";
+
+const DictationFetch = lazy(() => import("./dictation-fetch"));
 
 /**
  * Dictation as every composer has it, the thread's and the `/new` drafts' alike: the shortcut, the
@@ -244,8 +248,25 @@ export function DictationStrip({ partial }: { partial: string }) {
   );
 }
 
-/** A persistent, wrapping error next to the composer, until dictation is retried or cancelled. */
-export function DictationError({ state }: { state: DictationState }) {
+/** What dictation has to say under the field: its error, or how a first use's fetch is going. */
+export function DictationNotes({
+  dictation,
+}: {
+  dictation: Pick<DictationControls, "state" | "fetch" | "stopFetch">;
+}) {
+  return (
+    <>
+      <DictationError state={dictation.state} />
+      {dictation.fetch !== undefined && (
+        <Suspense fallback={null}>
+          <DictationFetch fetch={dictation.fetch} onStop={dictation.stopFetch} />
+        </Suspense>
+      )}
+    </>
+  );
+}
+
+function DictationError({ state }: { state: DictationState }) {
   if (state.phase !== "error") return null;
   return (
     <p role="alert" className="px-4 pb-2 text-meta text-warning-text">

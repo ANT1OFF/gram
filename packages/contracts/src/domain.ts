@@ -17,7 +17,7 @@ import { BabysitState, HumanReviewNotice, ReviewNotice } from "./babysit.ts";
 import { CodexHome } from "./codex-home.ts";
 import { ThreadRelocated } from "./session-carry.ts";
 import { DocId } from "./docs.ts";
-import { ConversationRef } from "./conversations.ts";
+import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { SavedWork } from "./saved-work.ts";
 import { hidesText, revealHidden, valueHidesText } from "./reveal.ts";
 import { ChecksRollup, PrState } from "./git.ts";
@@ -1127,7 +1127,7 @@ export const Thread = Schema.Struct({
    * orchestrator hands it over (`spawn_worker`'s `conversations`); a worker's go back to its
    * orchestrator when it closes. Absent: none.
    */
-  conversations: Schema.optionalKey(Schema.Array(ConversationRef)),
+  conversations: Schema.optionalKey(Schema.Array(OwnedConversation)),
   /**
    * The workspace the thread belongs to: the one an orchestrator runs, or the one a worker was
    * spawned in or joined (`thread.joinWorkspace`, `adopt_thread`). A worker keeps it when its

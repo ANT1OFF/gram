@@ -2,6 +2,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { WORKERS_PER_MACHINE_MAX } from "./worker-packing.ts";
 import {
+  HeavySteps,
+  heavyStepsOf,
   type OrchestratorCharter,
   PauseAtLimitPct,
   WorkerPackingDefault,
@@ -31,6 +33,11 @@ const SCALARS: Readonly<
   "workspace.workersPerMachine": {
     schema: WorkersPerMachine,
     expected: `expected a whole number from 1 to ${WORKERS_PER_MACHINE_MAX}, or null for what the machine's provider allows`,
+  },
+  "workspace.heavySteps": {
+    schema: HeavySteps,
+    expected: "expected takeTurns or grow, or null for takeTurns",
+    unset: "takeTurns",
   },
 };
 
@@ -74,5 +81,10 @@ export const PACKING_ROWS: ReadonlyArray<{
     label: "Most workers on one machine",
     read: (charter) => charter?.workersPerMachine,
     unset: "what the machine's provider allows",
+  },
+  {
+    key: "workspace.heavySteps",
+    label: "Heavy steps on a shared machine",
+    read: (charter) => (charter === undefined ? undefined : heavyStepsOf(charter)),
   },
 ];

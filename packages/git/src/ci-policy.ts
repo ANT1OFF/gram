@@ -33,7 +33,7 @@ const extraLanes = (path: string): ReadonlyArray<CiLane> | undefined => {
   if (/^apps\/web\/(e2e-real|pr-shots)\//.test(path)) return [];
   if (path.startsWith("apps/desktop/")) return ["package"];
   if (
-    /^tools\/(release-rc|release-stable|mock-kit|dead-code)\//.test(path) ||
+    /^tools\/(release-rc|release-stable|mock-kit|dead-code|public-text)\//.test(path) ||
     /^tools\/(check-docs|check-public-scaffold|scaffold-boundaries|check-release-please|test-release-please|check-dependency-pins)\.mjs$/.test(
       path,
     )

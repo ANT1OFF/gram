@@ -989,6 +989,7 @@ export const planSettingsChanges = (
         if (error !== undefined) errors.push(`${key}: ${error}`);
         break;
       }
+      case "workspace.heavySteps":
       case "workspace.workerPacking":
       case "workspace.workersPerMachine":
       case "workspace.pauseAtLimitPct": {

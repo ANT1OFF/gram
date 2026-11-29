@@ -63,7 +63,7 @@ describe("CI lanes", () => {
 
   it("keeps the tests-only tools out of the workspaces and their builds", () => {
     const testsOnly =
-      /tools\/(release-rc|release-stable|mock-kit|dead-code)\/|tools\/(check-docs|check-public-scaffold|scaffold-boundaries|check-release-please|test-release-please|check-dependency-pins)\.mjs/;
+      /tools\/(release-rc|release-stable|mock-kit|dead-code|public-text)\/|tools\/(check-docs|check-public-scaffold|scaffold-boundaries|check-release-please|test-release-please|check-dependency-pins)\.mjs/;
     const offenders = sources
       .filter((path) => /^(apps|packages)\//.test(path) && !isTest(path))
       .filter((path) => specifiers(path).some((spec) => testsOnly.test(spec)));

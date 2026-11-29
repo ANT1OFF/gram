@@ -63,7 +63,7 @@ import {
   DictationMirror,
   DictationStrip,
   dictationStatus,
-  DictationError,
+  DictationNotes,
   useCaretAtEnd,
   useComposerDictation,
   useMirrorFit,
@@ -1255,7 +1255,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         {dictation.partial !== "" && (!caretAtEnd || (partialInline && hintPinned)) && (
           <DictationStrip partial={dictation.partial} />
         )}
-        <DictationError state={dictation.state} />
+        <DictationNotes dictation={dictation} />
         <div
           data-testid="composer-toolbar"
           className="flex flex-nowrap items-center gap-1 px-2 pb-2"
@@ -1284,12 +1284,22 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
             {dictation.available && (
-              <DictationButton
-                state={dictation.state}
-                hint={dictateHint}
-                level={dictation.level}
-                onToggle={dictation.toggle}
-              />
+              <span
+                className={cn(
+                  "flex",
+                  dictation.state.phase === "idle" &&
+                    dictation.fetch === undefined &&
+                    "@max-[20rem]/composer:hidden",
+                )}
+              >
+                <DictationButton
+                  state={dictation.state}
+                  fetch={dictation.fetch}
+                  hint={dictateHint}
+                  level={dictation.level}
+                  onToggle={dictation.toggle}
+                />
+              </span>
             )}
             <PendingRestart threadId={threadId} />
             <ContextRing threadId={threadId} countUp={focused} />

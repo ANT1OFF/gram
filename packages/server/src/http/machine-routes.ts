@@ -1,5 +1,7 @@
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import {
@@ -117,25 +119,41 @@ export const MACHINE_MANAGEMENT_PATHS: ReadonlySet<string> = new Set([
  * is recorded as one that may hold it (a time, never the token).
  */
 export const claudeTokenCaptureFor = (hosts: RemoteHostsShape, start?: StartSetupToken) =>
-  makeClaudeTokenCapture({
-    ...(start === undefined ? {} : { start }),
-    send: (id, token) =>
-      hosts.connection(HostId.make(id)).pipe(
-        Effect.mapError((error) => new HostFailed({ message: error.message })),
-        Effect.flatMap((connection) => connection.claude.setToken(token)),
-      ),
-    mark: (id) => hosts.machines.tokenSent(id, true),
-    joinOf: (id) => {
-      const machine = hosts.machines.get(id);
-      return machine?.confirmedAt === undefined
-        ? undefined
-        : `${machine.publicKey}:${machine.joinedAt}:${machine.confirmedAt}`;
-    },
+  Effect.gen(function* () {
+    const runtimes = Option.getOrUndefined(yield* Effect.serviceOption(ThreadRuntimes));
+    const loginReplaced = (id: string) =>
+      runtimes?.credentialsChanged(HostId.make(id), "claude") ?? Effect.void;
+    const capture = yield* makeClaudeTokenCapture({
+      ...(start === undefined ? {} : { start }),
+      send: (id, token) =>
+        hosts.connection(HostId.make(id)).pipe(
+          Effect.mapError((error) => new HostFailed({ message: error.message })),
+          Effect.flatMap((connection) => connection.claude.setToken(token)),
+          Effect.tap(() => loginReplaced(id)),
+        ),
+      mark: (id) => hosts.machines.tokenSent(id, true),
+      joinOf: (id) => {
+        const machine = hosts.machines.get(id);
+        return machine?.confirmedAt === undefined
+          ? undefined
+          : `${machine.publicKey}:${machine.joinedAt}:${machine.confirmedAt}`;
+      },
+    });
+    return { ...capture, loginReplaced } satisfies TokenCapture;
   });
+
+/** The capture, and the recheck (`credentialsChanged`) a machine's token sent or deleted starts. */
+export type TokenCapture = ClaudeTokenCapture & {
+  readonly loginReplaced?: (id: string) => Effect.Effect<void>;
+};
 
 const SIGN_IN_CODE = /^[A-Za-z0-9#._~+/=-]{1,512}$/;
 
-const forgetOn = (hosts: RemoteHostsShape, id: string) =>
+const forgetOn = (
+  hosts: RemoteHostsShape,
+  id: string,
+  loginReplaced?: (id: string) => Effect.Effect<void>,
+) =>
   hosts.connection(HostId.make(id)).pipe(
     Effect.flatMap((connection) => connection.claude.forgetToken),
     Effect.map(() => {
@@ -145,6 +163,7 @@ const forgetOn = (hosts: RemoteHostsShape, id: string) =>
       return true;
     }),
     Effect.orElseSucceed(() => false),
+    Effect.tap((forgot) => (forgot ? (loginReplaced?.(id) ?? Effect.void) : Effect.void)),
   );
 
 /** What a joining machine's host reaches: answered before any browser auth, by its own rules. */
@@ -363,7 +382,7 @@ export const machineManagement = (
   path: string,
   appVersion?: string,
   ssh?: string,
-  capture?: ClaudeTokenCapture,
+  capture?: TokenCapture,
   access?: DialAccess,
   folders?: (id: HostId) => HostFolders,
   provisionedOn = false,
@@ -661,7 +680,7 @@ export const machineManagement = (
           return refuse("no such machine", 404);
         const forgot = yield* capture === undefined
           ? forgetOn(hosts, id)
-          : capture.holding(id, { drop: false }, forgetOn(hosts, id));
+          : capture.holding(id, { drop: false }, forgetOn(hosts, id, capture.loginReplaced));
         if (!forgot)
           return json(
             {

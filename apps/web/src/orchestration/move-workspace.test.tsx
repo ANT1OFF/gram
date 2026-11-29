@@ -101,7 +101,7 @@ const install = (
     },
   };
   useServerSettings.setState({
-    settings: applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: hosted } }),
+    settings: applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: hosted } }),
   });
   (window as { gram?: Partial<DesktopBridge> }).gram = { platform: "darwin", hostedDevice: bridge };
   return { calls, tell: (next: HostedMoveProgress) => act(() => progress?.(next)) };

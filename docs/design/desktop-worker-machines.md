@@ -3,7 +3,7 @@
 [Up: other machines](../MACHINES.md) · [Embedding](../EMBEDDING.md#workers-own-machines) ·
 [Lending this machine](personal-device.md)
 
-Status: design, November 2026. Behind the hosted-features setting (`experimental.embedding`), like
+Status: design, November 2026. Behind the hosted-features setting (`hosting.enabled`), like
 every hosted call the desktop app makes.
 
 An orchestrator in a Gram that runs embedded in a hosted server can give a heavy worker a machine

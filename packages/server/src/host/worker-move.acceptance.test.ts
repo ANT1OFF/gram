@@ -348,8 +348,8 @@ const world = (options: { readonly features?: ReadonlyArray<HostFeature> } = {})
     );
     const store = yield* ThreadStore;
     yield* store.updateSettings(
-      (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
-      [["experimental", "embedding"]],
+      (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
+      [["hosting", "enabled"]],
     );
     yield* joinMachine(a);
     yield* joinMachine(b);

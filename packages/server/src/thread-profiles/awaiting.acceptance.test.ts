@@ -127,8 +127,8 @@ const starterOver = (machines: ReturnType<typeof machinesOf>, dataDir: string) =
 const turnOn = Effect.gen(function* () {
   const store = yield* ThreadStore;
   yield* store.updateSettings(
-    (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
-    [["experimental", "embedding"]],
+    (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
+    [["hosting", "enabled"]],
   );
 });
 

@@ -1,18 +1,23 @@
 import {
   AppToolError,
   effectiveCheckout,
+  HeavySteps,
+  heavyStepsOf,
   hostOf,
   type ThreadId,
   type ThreadStatus,
   workerPackingOf,
 } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import { defineAppTool } from "../app-tools/definition.ts";
 import type { MachineUsage, ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { makeMoveWorker, type MovePlanner } from "./move-worker-tool.ts";
+import { type HeavyTurnsDeps, makeHeavyTurns } from "./heavy-turns-coordinator.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import {
   countedOnMachine,
@@ -92,10 +97,12 @@ export const listedForOrchestrator = (
 
 export interface WorkerMachineToolsDeps {
   readonly sandbox: WorkerSandboxDeps;
-  readonly runtimes: Pick<ThreadRuntimesShape, "status"> &
+  readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice"> &
     Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession">>;
   /** The planner of a spawn's `sandbox`, which places a moved worker too; without it, no `move_worker`. */
   readonly workerSandbox?: MovePlanner | undefined;
+  /** A worker's own wake, for one told to wait its turn for a heavy step (`HeavyTurnsDeps`). */
+  readonly fallbackWake: HeavyTurnsDeps["fallbackWake"];
   /** Whether a joined machine is set aside here (`PairedMachine.setAside`). Left out: none is. */
   readonly setAside?: ((id: string) => boolean) | undefined;
 }
@@ -110,14 +117,40 @@ export const makeWorkerMachineTools = ({
   runtimes,
   workerSandbox,
   setAside = () => false,
-}: WorkerMachineToolsDeps): Effect.Effect<ReadonlyArray<ReturnType<typeof defineAppTool>>> =>
-  Effect.sync(() => {
+  fallbackWake,
+}: WorkerMachineToolsDeps): Effect.Effect<
+  ReadonlyArray<ReturnType<typeof defineAppTool>>,
+  never,
+  Scope.Scope
+> =>
+  Effect.gen(function* () {
     const { store, joined } = sandbox;
     const read = (tool: string, id: ThreadId) =>
       store
         .getThread(id)
         .pipe(Effect.mapError(() => failWith(tool)(`No thread ${id} can be read.`)));
     const atRestOrNot = statusReader(runtimes);
+
+    const heavyTurns = yield* makeHeavyTurns({
+      machineOf: (caller) =>
+        store.getThread(caller).pipe(
+          Effect.map((thread) => {
+            const host = hostOf(effectiveCheckout(thread));
+            return joined().find((each) => each.id === host && each.onDemand === "worker")?.name;
+          }),
+          Effect.orElseSucceed(() => undefined),
+        ),
+      charterOf: (caller) =>
+        charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
+      resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
+      runtimes,
+      fallbackWake,
+      titleOf: (thread) =>
+        store.getThread(thread).pipe(
+          Effect.map((each) => each.title),
+          Effect.orElseSucceed(() => undefined),
+        ),
+    });
 
     const view = (caller: ThreadId) =>
       Effect.gen(function* () {
@@ -173,6 +206,11 @@ export const makeWorkerMachineTools = ({
             shown.some((m) => m.id === hostOf(effectiveCheckout(thread)))
           )
             statuses.set(thread.id, yield* atRestOrNot(thread.id));
+        const killed = new Map<string, { readonly lastHour: number; readonly last: number }>();
+        for (const machine of shown) {
+          const kills = yield* heavyTurns.killsOn(machine.name);
+          if (kills !== undefined) killed.set(machine.name, kills);
+        }
         const machines = shown.map((machine) => {
           const row = rows?.find((each) => each.name === machine.name);
           const on = theirs.filter(
@@ -202,6 +240,7 @@ export const makeWorkerMachineTools = ({
           const hosted = machine.onDemand === "worker";
           const cap = hosted ? machineCap(charter, offer, { row }) : undefined;
           const packing = sandbox.claims?.get(machine.name)?.mode ?? packingOn(threads, machine.id);
+          const kills = killed.get(machine.name);
           return {
             name: machine.name,
             online: machine.onlineSince !== undefined,
@@ -216,6 +255,14 @@ export const makeWorkerMachineTools = ({
             ...(row === undefined
               ? {}
               : { usage: row.usage ?? ("not measured" as const), ...pressureOf(row.usage) }),
+            ...(kills === undefined
+              ? {}
+              : {
+                  memoryKills: {
+                    lastHour: kills.lastHour,
+                    last: new Date(kills.last).toISOString(),
+                  },
+                }),
             inTurn: on.filter((thread) => !AT_REST.has(statuses.get(thread.id) ?? "cold")).length,
             workers: on.map((thread) => ({
               threadId: thread.id,
@@ -236,6 +283,7 @@ export const makeWorkerMachineTools = ({
                 ...(charter?.workersPerMachine === undefined
                   ? {}
                   : { workersPerMachine: charter.workersPerMachine }),
+                heavySteps: heavyStepsOf(charter),
               }),
         };
       });
@@ -245,7 +293,7 @@ export const makeWorkerMachineTools = ({
         name: "worker_machines",
         class: "read",
         description:
-          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room` (free slots: resting workers, done with nothing pending, take none), `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `usage` and `pressure` as measured; one under `pressure` is a poor place for more workers. `machine` names one.",
+          "Your workers' machines (a worker: its own), each with `packing`, size, `cap`, `room` (free slots; resting workers take none), `inTurn`, `workers`, `usage` and `pressure` as measured (put no more workers on one under `pressure`); for an orchestrator, its own machine and the `default` too. `machine` names one.",
       },
       audience: ["orchestrator", "worker"],
       input: Schema.Struct({ machine: Schema.optionalKey(Schema.NonEmptyString) }),
@@ -257,12 +305,49 @@ export const makeWorkerMachineTools = ({
         ),
     });
 
-    const requestResources = makeRequestResources((caller, input) =>
-      requestWorkerResize(sandbox, caller, input),
-    );
+    const requestResources = makeRequestResources(heavyTurns.ask);
+
+    const heavySteps = defineAppTool({
+      descriptor: {
+        name: "heavy_steps",
+        class: "self",
+        description:
+          "Shared machines: `takeTurns` (default; heavy steps wait their turn) or `grow` (ask the next size up; costs more). The user sees your `reason`.",
+      },
+      audience: ["orchestrator"],
+      input: Schema.Struct({
+        value: HeavySteps,
+        reason: Schema.NonEmptyString.check(Schema.isMaxLength(200)),
+      }),
+      handle: (caller, { value, reason }) =>
+        Effect.gen(function* () {
+          const tool = "heavy_steps";
+          const authority = yield* sandbox.orchestration.authorityOf(caller);
+          if (authority === undefined)
+            return yield* failWith(tool)("Only a workspace's orchestrator sets this.");
+          const at = yield* Clock.currentTimeMillis;
+          yield* sandbox.orchestration
+            .editCharter(authority.state.workspace.id, (standing) => {
+              const { heavySteps: _was, heavyStepsSet: _set, ...rest } = standing;
+              return {
+                ...rest,
+                ...(value === "takeTurns" ? {} : { heavySteps: value }),
+                heavyStepsSet: { value, by: "orchestrator", at, reason },
+              };
+            })
+            .pipe(Effect.mapError((error) => failWith(tool)(error.message)));
+          return {
+            heavySteps: value,
+            said:
+              value === "grow"
+                ? "Heavy steps on your shared machines now grow the machine when more ask for room than it runs, within what the organisation allows; the user sees that you set it and why."
+                : "Heavy steps on your shared machines now take turns; the user sees that you set it and why.",
+          };
+        }),
+    });
     const { relocate, startSession } = runtimes;
     if (workerSandbox === undefined || relocate === undefined || startSession === undefined)
-      return [requestResources, workerMachines];
+      return [requestResources, workerMachines, heavySteps];
     const moveWorker = makeMoveWorker({
       orchestration: sandbox.orchestration,
       store,
@@ -272,5 +357,5 @@ export const makeWorkerMachineTools = ({
       headless: sandbox.workerHosts?.headless !== undefined,
       planner: workerSandbox,
     });
-    return [requestResources, workerMachines, moveWorker.tool];
+    return [requestResources, workerMachines, heavySteps, moveWorker.tool];
   });

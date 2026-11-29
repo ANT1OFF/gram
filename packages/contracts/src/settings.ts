@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { fieldsOf } from "./untyped-fields.ts";
+import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
 import { ChimeSound } from "./chime.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
@@ -294,7 +295,8 @@ export const AgentSettings = Schema.Struct({
   /**
    * Runs this machine's host as a service of the user's that outlives the app, so agents keep
    * working after Gram quits and Gram picks them up when it opens again. Off unless turned on;
-   * read through `keepRunningAfterQuitOn`. Takes effect when Gram next starts.
+   * read through `keepRunningAfterQuitOn`. Takes effect when Gram next starts. A new install's
+   * welcome asks once, No unless changed, and stores the answer here; absent is never answered.
    */
   keepRunningAfterQuit: Schema.optionalKey(Schema.Boolean),
   /** A new chat's model: pinned, or following a tier. Absent follows the CLI's own default. */
@@ -576,22 +578,6 @@ export type InboxSettings = typeof InboxSettings.Type;
 /** The most snoozes, and the most cleared failures, the Inbox keeps. */
 export const INBOX_SET_ASIDE_LIMIT = 200;
 
-/**
- * Switches for features that started out as experiments. The key keeps its name after a feature
- * graduates, so a stored choice carries over; each reader says what an absent key means.
- */
-export const ExperimentalSettings = Schema.Struct({
-  /** Local dictation into the composer. Read through `voiceInputOn`; off unless turned on. */
-  voiceInput: Schema.optionalKey(Schema.Boolean),
-  /**
-   * The features for running Gram as the control plane of a hosted or self-hosted install, behind
-   * another service: every one of them is off unless this is on. Read through `embeddingOn`. A
-   * server with no window to turn it on in takes it from `GRAM_EMBEDDING`.
-   */
-  embedding: Schema.optionalKey(Schema.Boolean),
-});
-export type ExperimentalSettings = typeof ExperimentalSettings.Type;
-
 const SweepDays = Schema.Int.check(Schema.isGreaterThan(0));
 
 const OrchestratorConnector = Schema.String.check(
@@ -658,6 +644,12 @@ const CallCap = Schema.Int.check(Schema.isGreaterThan(0));
 const SoundVolume = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 export const VoiceSettings = Schema.Struct({
+  /**
+   * Local dictation into the composer. Read through `voiceInputOn`; on unless turned off, with the
+   * speech model fetched on first use. It was `experimental.voiceInput` until November 2026;
+   * migration `0019_graduated_settings` moved a stored choice here.
+   */
+  enabled: Schema.optionalKey(Schema.Boolean),
   /** The performance slider's stop, which picks the model. Read through `speechPerformanceOf`. */
   performance: Schema.optionalKey(SpeechPerformanceStop),
   /** Holds the microphone open between dictations. Read through `keepMicrophoneReadyOf`. */
@@ -768,13 +760,15 @@ export const Settings = Schema.Struct({
   composer: Schema.optionalKey(ComposerSettings),
   /** Absent until the user has seen a PR's red build or change request. */
   attention: Schema.optionalKey(AttentionSettings),
-  /** Absent until one of its switches is turned off or on. */
-  experimental: Schema.optionalKey(ExperimentalSettings),
+  /** Absent until hosted features are turned on or off. */
+  hosting: Schema.optionalKey(HostingSettings),
+  /** Only as the server answers; see `HostingMirror`. */
+  experimental: Schema.optionalKey(HostingMirror),
   /** Absent until one of its switches is turned off or on. */
   workspaces: Schema.optionalKey(WorkspaceSettings),
   /** Absent until a helper setting is changed. */
   helpers: Schema.optionalKey(HelperSettings),
-  /** Absent until a speech model is chosen. */
+  /** Absent until a voice setting is changed. */
   voice: Schema.optionalKey(VoiceSettings),
   /** Absent until something in the Inbox is snoozed or cleared. */
   inbox: Schema.optionalKey(InboxSettings),
@@ -946,17 +940,12 @@ export const worktreeSweepOf = (settings: Settings): WorktreeSweep | undefined =
 export const orchestrationMode = (settings: Settings): PermissionMode =>
   settings.agents.defaultMode === "bypassPermissions" ? "bypassPermissions" : "auto";
 
-/** Whether local voice input is on: off unless the user turned it on. */
-export const voiceInputOn = (settings: Settings): boolean =>
-  settings.experimental?.voiceInput === true;
-
 /**
- * Whether the hosted features are on (`experimental.embedding`): off unless turned on. Each
- * feature for running Gram behind another service checks this before anything of its own.
+ * Whether local voice input is on: on unless the user turned it off. On says the composer offers
+ * dictation; the speech model is fetched the first time it is used.
  */
-export const embeddingOn = (settings: {
-  readonly experimental?: ExperimentalSettings | undefined;
-}): boolean => settings.experimental?.embedding === true;
+export const voiceInputOn = (settings: Pick<Settings, "voice">): boolean =>
+  settings.voice?.enabled !== false;
 
 /** The performance slider's stop: Balanced unless the user moved it. */
 export const speechPerformanceOf = (settings: Settings): SpeechPerformanceStop =>
@@ -1255,10 +1244,9 @@ export const SettingsPatch = Schema.Struct({
       acknowledged: Schema.optionalKey(AttentionSettings.fields.acknowledged),
     }),
   ),
-  experimental: Schema.optionalKey(
+  hosting: Schema.optionalKey(
     Schema.Struct({
-      voiceInput: Schema.optionalKey(ExperimentalSettings.fields.voiceInput),
-      embedding: Schema.optionalKey(ExperimentalSettings.fields.embedding),
+      enabled: Schema.optionalKey(HostingSettings.fields.enabled),
     }),
   ),
   usageHistory: Schema.optionalKey(UsageHistorySettings),
@@ -1292,6 +1280,7 @@ export const SettingsPatch = Schema.Struct({
   ),
   voice: Schema.optionalKey(
     Schema.Struct({
+      enabled: clearable(Schema.Boolean),
       performance: clearable(SpeechPerformanceStop),
       keepMicrophoneReady: clearable(Schema.Boolean),
       mode: clearable(SpeechMode),

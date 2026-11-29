@@ -413,6 +413,55 @@ describe("the relays the app keeps", () => {
 });
 
 describe("the codes a server's answers carry", () => {
+  it("carries only structured incident fields from provider status", async () => {
+    const relays = makeWorkerMachineRelays({
+      device: () => undefined,
+      post: () => undefined,
+      watch: false,
+    });
+    const ask = (computeIncident: unknown) =>
+      answerWorkerMachines(
+        {
+          type: "machines.request",
+          id: "c",
+          op: "call",
+          origin: ORIGIN,
+          call: "status",
+          body: { name: NAME },
+        },
+        deviceFor([], { on: true }, { phase: "running", computeIncident }),
+        relays,
+      );
+    const at = "2027-01-15T08:00:00Z";
+    expect(
+      await ask({
+        kind: "evicted",
+        at,
+        generation: 2,
+        resource: "ephemeral-storage",
+        detail: "private",
+      }),
+    ).toEqual({
+      type: "machines.response",
+      id: "c",
+      result: {
+        ok: true,
+        status: 202,
+        body: {
+          phase: "running",
+          computeIncident: {
+            kind: "evicted",
+            at: Date.parse(at),
+            generation: 2,
+            resource: "ephemeral-storage",
+          },
+        },
+      },
+    });
+    const invalid = await ask({ kind: "evicted", at: "soon", generation: 2 });
+    expect(invalid).not.toHaveProperty("result.body.computeIncident");
+  });
+
   it("reach this machine's server for each call that reads them", async () => {
     const relays = makeWorkerMachineRelays({
       device: () => undefined,

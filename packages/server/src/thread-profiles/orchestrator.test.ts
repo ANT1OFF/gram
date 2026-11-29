@@ -44,8 +44,8 @@ const ID = "0b4c2f9e-6a51-4c3e-9d7a-2f1e8b6c5a40" as ThreadId;
 const turnOn = Effect.gen(function* () {
   const store = yield* ThreadStore;
   yield* store.updateSettings(
-    (settings) => applySettingsPatch(settings, { experimental: { embedding: true } }),
-    [["experimental", "embedding"]],
+    (settings) => applySettingsPatch(settings, { hosting: { enabled: true } }),
+    [["hosting", "enabled"]],
   );
 });
 
@@ -163,7 +163,7 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
           path: join(world.dir, PROFILE_THREADS_DIR, worker.id),
         });
         expect(worker.spawnedBy).toMatchObject({ threadId: ID, feature: "rota" });
-        expect(worker.conversations).toEqual([chat]);
+        expect(worker.conversations).toEqual([{ ...chat, lastActiveAt: expect.any(Number) }]);
         expect((yield* store.getThread(ID)).conversations).toBeUndefined();
         // The profile's files and skills, none of the orchestrator's charter, the same server.
         expect(readFileSync(join(worker.checkout.path, "AGENTS.md"), "utf8")).toBe(

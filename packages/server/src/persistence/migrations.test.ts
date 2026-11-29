@@ -1,4 +1,12 @@
-import { DEFAULT_SETTINGS, type HostId, Settings, Thread, type ThreadId } from "@gram/contracts";
+import {
+  applySettingsPatch,
+  DEFAULT_SETTINGS,
+  embeddingOn,
+  type HostId,
+  Settings,
+  Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { describe, expect, it } from "@effect/vitest";
@@ -71,6 +79,7 @@ describe("migration ordering gate", () => {
         [16, "workspace_holders"],
         [17, "project_origins"],
         [18, "dream_cursors"],
+        [19, "graduated_settings"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -732,6 +741,160 @@ describe("the baseline", () => {
           });
         }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
       }),
+  );
+  it.effect(
+    "upgrades the database before graduated settings: a stored experimental choice keeps its value",
+    () =>
+      Effect.gen(function* () {
+        const file = join(yield* tempDir, "previous-to-graduated-settings.db");
+        const entries = Object.entries(migrations);
+        // By name, not position: later migrations append after it.
+        const index = entries.findIndex(([key]) => /^\d+_graduated_settings$/.test(key));
+        expect(index).toBeGreaterThan(0);
+        const previous = Object.fromEntries(entries.slice(0, index));
+        const open = (record: Parameters<typeof migratorOptions>[0]) =>
+          SqliteMigrator.layer(migratorOptions(record)).pipe(
+            Layer.provideMerge(SqliteClient.layer({ filename: file })),
+          );
+        const encoded = Schema.encodeSync(Settings)(DEFAULT_SETTINGS);
+        const saved = JSON.stringify({
+          ...encoded,
+          experimental: { voiceInput: false, embedding: true },
+          voice: { mode: "live" },
+        });
+        const supplied = JSON.stringify({ experimental: { voiceInput: true } });
+        const aside = JSON.stringify({ experimental: { embedding: true } });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${saved})`;
+          yield* sql`INSERT INTO settings (key, value) VALUES ('supplied', ${supplied})`;
+          yield* sql`INSERT INTO settings (key, value) VALUES ('app.unreadable.1', ${aside})`;
+        }).pipe(Effect.provide(open(previous)));
+        for (let reopen = 0; reopen < 2; reopen++) {
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{ key: string; value: string }>`SELECT key, value
+              FROM settings ORDER BY key`;
+            expect(rows.map((row) => [row.key, JSON.parse(row.value)])).toEqual([
+              // The shared row: dictation turned off stays off, hosted features on stay on.
+              [
+                "app",
+                { ...encoded, voice: { enabled: false, mode: "live" }, hosting: { enabled: true } },
+              ],
+              // A row set aside is the user's to recover as it was.
+              ["app.unreadable.1", { experimental: { embedding: true } }],
+              ["supplied", { voice: { enabled: true } }],
+            ]);
+          }).pipe(Effect.provide(open(migrations)));
+        }
+        yield* Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const settings = yield* store.getSettings;
+          expect(settings.voice).toEqual({ enabled: true, mode: "live" });
+          expect(settings.hosting).toEqual({ enabled: true });
+          expect(settings).not.toHaveProperty("experimental");
+        }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+      }),
+  );
+  it.effect(
+    "takes an older build's later choice over what this build stored, after a rollback and back",
+    () =>
+      Effect.gen(function* () {
+        const encoded = Schema.encodeSync(Settings)(DEFAULT_SETTINGS);
+        // An older build run on this data keeps `hosting` and `voice.enabled` as keys it doesn't
+        // know, and writes the old names when its switches change.
+        for (const [name, stale, later] of [
+          ["turned-off", true, false],
+          ["turned-on", false, true],
+        ] as const) {
+          const file = join(yield* tempDir, `rollback-${name}.db`);
+          const open = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
+            Layer.provideMerge(SqliteClient.layer({ filename: file })),
+          );
+          const written = JSON.stringify({
+            ...encoded,
+            hosting: { enabled: stale },
+            voice: { enabled: stale, mode: "live" },
+            experimental: { embedding: later, voiceInput: later },
+          });
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${written})`;
+          }).pipe(Effect.provide(open));
+          yield* Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const read = yield* store.getSettings;
+            expect(embeddingOn(read), name).toBe(later);
+            expect(read.voice).toEqual({ enabled: later, mode: "live" });
+            expect(read).not.toHaveProperty("experimental");
+            // This build's next write drops the old names, so they can't reassert themselves.
+            yield* store.updateSettings(
+              (settings) => applySettingsPatch(settings, { logLevel: "debug" }),
+              [["logLevel"]],
+            );
+          }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{
+              value: string;
+            }>`SELECT value FROM settings WHERE key = 'app'`;
+            const row = JSON.parse(rows[0]!.value) as Record<string, unknown>;
+            expect(row).not.toHaveProperty("experimental");
+            expect(row["hosting"]).toEqual({ enabled: later });
+          }).pipe(Effect.provide(open));
+        }
+      }),
+  );
+  it.effect("never takes the hosted features switch from what is supplied, by either name", () =>
+    Effect.gen(function* () {
+      const file = join(yield* tempDir, "supplied-hosting.db");
+      const open = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
+        Layer.provideMerge(SqliteClient.layer({ filename: file })),
+      );
+      const encoded = Schema.encodeSync(Settings)(DEFAULT_SETTINGS);
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${JSON.stringify({ ...encoded, hosting: { enabled: true } })})`;
+        // Neither HTTP route lets one be supplied; a row holding one anyway is never applied.
+        yield* sql`INSERT INTO settings (key, value) VALUES ('supplied', ${JSON.stringify({
+          hosting: { enabled: false },
+          experimental: { embedding: false, voiceInput: false },
+          logLevel: "warn",
+        })})`;
+      }).pipe(Effect.provide(open));
+      yield* Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const read = yield* store.getSettings;
+        expect(embeddingOn(read)).toBe(true);
+        expect(read.logLevel).toBe("warn");
+        expect(read.voice?.enabled).toBe(false);
+      }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+    }),
+  );
+  it.effect("upgrades settings with nothing experimental, or a row it can't read, unchanged", () =>
+    Effect.gen(function* () {
+      const entries = Object.entries(migrations);
+      const index = entries.findIndex(([key]) => /^\d+_graduated_settings$/.test(key));
+      const previous = Object.fromEntries(entries.slice(0, index));
+      for (const [name, value] of [
+        ["none", JSON.stringify({ voice: { mode: "live" } })],
+        ["unreadable", "{not json"],
+      ] as const) {
+        const file = join(yield* tempDir, `graduated-settings-${name}.db`);
+        const open = (record: Parameters<typeof migratorOptions>[0]) =>
+          SqliteMigrator.layer(migratorOptions(record)).pipe(
+            Layer.provideMerge(SqliteClient.layer({ filename: file })),
+          );
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO settings (key, value) VALUES ('app', ${value})`;
+        }).pipe(Effect.provide(open(previous)));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* sql`SELECT value FROM settings WHERE key = 'app'`).toEqual([{ value }]);
+        }).pipe(Effect.provide(open(migrations)));
+      }
+    }),
   );
   it.effect("upgrades a database with no saved grid, or a row it can't read, to no rows", () =>
     Effect.gen(function* () {

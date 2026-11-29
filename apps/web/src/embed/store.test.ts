@@ -26,12 +26,12 @@ describe("what a mount takes of the embedding app's additions", () => {
 
   it("is nothing while the server's hosted features are off", () => {
     expect(shellFor(DEFAULT_SETTINGS, shell)).toEqual({});
-    const off = applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: false } });
+    const off = applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: false } });
     expect(shellFor(off, shell)).toEqual({});
   });
 
   it("is all of it once they are on", () => {
-    const on = applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: true } });
+    const on = applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } });
     expect(shellFor(on, shell)).toBe(shell);
     expect(shellFor(on, undefined)).toEqual({});
   });

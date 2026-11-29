@@ -395,6 +395,28 @@ export type IdleCompactKind = typeof IdleCompactKind.Type;
 export const WorkerPackingDefault = Schema.Literals(["orchestrator", "shared", "own"]);
 export type WorkerPackingDefault = typeof WorkerPackingDefault.Type;
 
+/**
+ * What heavy steps (a full check, a big build, a long test run) do on a machine several workers
+ * share, when more of them ask for room at once than it holds:
+ *
+ * - `takeTurns`: the rest wait their turn and are told when it comes;
+ * - `grow`: the machine is asked to hold the next size up while they run, and they take turns
+ *   only if it can't.
+ */
+export const HeavySteps = Schema.Literals(["takeTurns", "grow"]);
+export type HeavySteps = typeof HeavySteps.Type;
+
+/** Who last set `heavySteps`, when, and why: shown beside the setting, so a person sees it. */
+export const HeavyStepsSet = Schema.Struct({
+  /** The value it was set to; the record says nothing once the setting no longer has it. */
+  value: HeavySteps,
+  by: Schema.Literals(["user", "orchestrator"]),
+  /** Epoch ms. */
+  at: Schema.Number,
+  reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type HeavyStepsSet = typeof HeavyStepsSet.Type;
+
 /** How many workers a workspace lets one machine carry: 1 to `WORKERS_PER_MACHINE_MAX`. */
 export const WorkersPerMachine = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: WORKERS_PER_MACHINE_MAX }),
@@ -415,7 +437,8 @@ export const OrchestratorCharter = Schema.Struct({
   /**
    * The new items (reports that say what they learned, merges, answered questions, finished
    * threads) an automatic memory update waits for, alongside `memoryUpdateEveryHours`. Read both
-   * through `memoryUpdateRuleOf`; with both absent, updates run only when asked.
+   * through `memoryUpdateRuleOf`; with both absent, updates run only when asked. New workspaces
+   * start with both at their defaults (`NEW_WORKSPACE_CHOICES`).
    */
   automaticDreamThreshold: Schema.optionalKey(AutomaticDreamThreshold),
   /** How memory updates land; absent is review. Read it through `memoryUpdateModeOf`. */
@@ -435,6 +458,13 @@ export const OrchestratorCharter = Schema.Struct({
   workerPacking: Schema.optionalKey(WorkerPackingDefault),
   /** The most workers on one machine here; it only lowers what the machine's provider allows. */
   workersPerMachine: Schema.optionalKey(WorkersPerMachine),
+  /**
+   * What heavy steps do on a shared machine when more ask for room than it holds. Absent is
+   * `takeTurns`. The user sets it in Settings or on a proposal's card; the orchestrator may set it
+   * itself (`heavy_steps`), which `heavyStepsSet` records. Read it through `heavyStepsOf`.
+   */
+  heavySteps: Schema.optionalKey(HeavySteps),
+  heavyStepsSet: Schema.optionalKey(HeavyStepsSet),
   /**
    * When a subscription limit a new worker would run against reaches this share, `spawn_worker`
    * asks the user once whether to pause new workers until it resets. Absent never pauses.
@@ -491,13 +521,15 @@ export const OrchestratorCharter = Schema.Struct({
   /**
    * When a subscription limit stops a spawn (its account is at its limit, or the limit gates hold
    * or refuse it) and another worker model of the roster is clear of it, `spawn_worker` offers the
-   * orchestrator those models with their notes. Never a silent swap. Absent is off.
+   * orchestrator those models with their notes. Never a silent swap. Absent is off; new
+   * workspaces start with it on (`NEW_WORKSPACE_CHOICES`).
    */
   routeAtLimit: Schema.optionalKey(Schema.Boolean),
   /**
    * Watch the Actions runs of each workspace repo's default branch, and tell the orchestrator in its
    * digest when the branch turns red (with the pull requests merged since it was green) and when it
-   * is green again (`packages/server/src/wakes/main-watch.ts`). Absent is off.
+   * is green again (`packages/server/src/wakes/main-watch.ts`). Absent is off; new workspaces
+   * start with it on (`NEW_WORKSPACE_CHOICES`).
    */
   watchDefaultBranch: Schema.optionalKey(Schema.Boolean),
   /**
@@ -525,6 +557,27 @@ export type OrchestratorCharter = typeof OrchestratorCharter.Type;
 export const workerPackingOf = (
   charter: Pick<OrchestratorCharter, "workerPacking"> | undefined,
 ): WorkerPackingDefault => charter?.workerPacking ?? "orchestrator";
+
+/**
+ * What heavy steps do on a shared machine here: the workspace's choice, `takeTurns` when it made
+ * none. `allowed` is the most a rule above the workspace (an organisation's) lets it choose; a
+ * choice past it reads as the rule's.
+ */
+export const heavyStepsOf = (
+  charter: Pick<OrchestratorCharter, "heavySteps"> | undefined,
+  allowed: HeavySteps = "grow",
+): HeavySteps => {
+  const chosen = charter?.heavySteps ?? "takeTurns";
+  return allowed === "takeTurns" ? "takeTurns" : chosen;
+};
+
+/** Who set `heavySteps` as it stands, when that was recorded: none once it was changed since. */
+export const heavyStepsSetOf = (
+  charter: Pick<OrchestratorCharter, "heavySteps" | "heavyStepsSet"> | undefined,
+): HeavyStepsSet | undefined => {
+  const set = charter?.heavyStepsSet;
+  return set !== undefined && set.value === (charter?.heavySteps ?? "takeTurns") ? set : undefined;
+};
 
 /**
  * How many workers one machine carries here: what its provider says a machine of that size is for
@@ -569,10 +622,23 @@ export const DEFAULT_CHARTER: OrchestratorCharter = {
 
 /**
  * What a new workspace starts with on beside `DEFAULT_CHARTER`, kept out of it so a charter that
- * never wrote them down (one made before they existed) keeps them off.
+ * never wrote them down (one made before they existed) keeps them off: going beyond the roster,
+ * offering models clear of a limit, watching the default branch's CI, and memory updates on the
+ * default schedule (landing for review, `memoryUpdateModeOf`).
  */
-export const NEW_WORKSPACE_CHOICES: Pick<OrchestratorCharter, "otherWorkerModels"> = {
+export const NEW_WORKSPACE_CHOICES: Pick<
+  OrchestratorCharter,
+  | "otherWorkerModels"
+  | "routeAtLimit"
+  | "watchDefaultBranch"
+  | "memoryUpdateEveryHours"
+  | "automaticDreamThreshold"
+> = {
   otherWorkerModels: true,
+  routeAtLimit: true,
+  watchDefaultBranch: true,
+  memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
+  automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
 };
 
 /** What a new workspace's orchestrator runs on until the user saves another: Claude's Opus, high effort. */

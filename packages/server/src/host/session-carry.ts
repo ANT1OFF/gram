@@ -69,6 +69,50 @@ export interface HostSessionCarry<E = InvalidState | HostFailed> {
   ) => Effect.Effect<{ readonly dropped: boolean }, E>;
 }
 
+const NO_CARRY = new HostFailed({ message: "This host carries no agent sessions." });
+
+type CarryCall = keyof HostSessionCarry;
+type CarryRequest<K extends CarryCall> = Parameters<HostSessionCarry[K]>[0];
+type CarryAnswer<K extends CarryCall> = Effect.Success<ReturnType<HostSessionCarry[K]>>;
+type CarryRpc<K extends CarryCall, Unanswered> = (
+  request: CarryRequest<K>,
+) => Effect.Effect<CarryAnswer<K>, Unanswered>;
+
+/** The host protocol's handlers of the carry's calls, for a host that may serve none. */
+export const sessionCarryServed = (carry: HostSessionCarry | undefined) => ({
+  "host.sessionCarry.list": (request: CarryRequest<"list">) =>
+    carry?.list(request) ?? Effect.fail(NO_CARRY),
+  "host.sessionCarry.read": (request: CarryRequest<"read">) =>
+    carry?.read(request) ?? Effect.fail(NO_CARRY),
+  "host.sessionCarry.write": (request: CarryRequest<"write">) =>
+    carry?.write(request) ?? Effect.fail(NO_CARRY),
+  "host.sessionCarry.place": (request: CarryRequest<"place">) =>
+    carry?.place(request) ?? Effect.fail(NO_CARRY),
+  "host.sessionCarry.drop": (request: CarryRequest<"drop">) =>
+    carry?.drop(request) ?? Effect.fail(NO_CARRY),
+});
+
+/**
+ * The carry as a control plane asks it of a host: each call made on the host protocol's `client`
+ * and passed through `through`, which gives a call that got no answer its error.
+ */
+export const sessionCarryCalls = <Unanswered, E>(
+  client: {
+    readonly "host.sessionCarry.list": CarryRpc<"list", Unanswered>;
+    readonly "host.sessionCarry.read": CarryRpc<"read", Unanswered>;
+    readonly "host.sessionCarry.write": CarryRpc<"write", Unanswered>;
+    readonly "host.sessionCarry.place": CarryRpc<"place", Unanswered>;
+    readonly "host.sessionCarry.drop": CarryRpc<"drop", Unanswered>;
+  },
+  through: <A>(call: Effect.Effect<A, Unanswered>) => Effect.Effect<A, E>,
+): HostSessionCarry<E> => ({
+  list: (request) => through(client["host.sessionCarry.list"](request)),
+  read: (request) => through(client["host.sessionCarry.read"](request)),
+  write: (request) => through(client["host.sessionCarry.write"](request)),
+  place: (request) => through(client["host.sessionCarry.place"](request)),
+  drop: (request) => through(client["host.sessionCarry.drop"](request)),
+});
+
 /** Where this host's agents keep their sessions, and where a carry is staged. Host-owned paths. */
 export interface SessionCarryRoots {
   /** Claude Code's `projects` folder. */

@@ -561,6 +561,17 @@ machine is moving, to see whether the host goes too: a host stopped with its who
 can pass on its agent's end, killed by the same signal, before its own connection closes. When the
 host stays, the end is the agent's own and the turn fails as before.
 
+A provider can report a container memory kill or a node eviction through its signed-in machine
+status or by posting `{ id, computeIncident: { kind, generation, at, resource? } }` to
+`/machines/compute-incident` on the control plane. `kind` is `oom-killed` or `evicted`.
+`at` is the provider's observation time as epoch milliseconds or an ISO 8601 timestamp.
+`resource` may be `memory`, `ephemeral-storage` or `pid` for an eviction. With signed-in
+status, Gram checks the provider's run and generation against the run it knew before the loss.
+For the direct route, the provider checks its own generation before sending. Gram ties that
+report to the exact departed connection by machine ID and time. The continuation says what
+the provider observed when the cause is available at recovery. The reconnect deadline, disk
+checks and continuation budget still apply.
+
 ## Move a worker to another machine
 
 An orchestrator can move one of its own workers from one machine to another (`move_worker`): the
@@ -601,7 +612,7 @@ with an older one only the folders do.
 
 ## Stop a machine and keep its disk
 
-Part of the hosted features (Settings → About → Diagnostics → Hosted features, off by default).
+Part of the hosted features (Settings → Machines → Hosted servers → Hosted features, off by default).
 With the setting off none of this is there: the routes below answer not found, and a thread on a
 machine that is away fails as it always did.
 
@@ -659,6 +670,11 @@ the local app, as the other `/machines/*` routes are.
   session end. The conversation shows that turn's card with Resume worker
   (`thread.resumeAfterMachineLost`): the same conversation gets Gram's note of what was cut off,
   which brings the machine back and its folder as last kept.
+- A cut-off turn can also continue when its host dials in late on the same disk while Gram is
+  still running. Gram waits up to 30 minutes from the disconnect, closes the previous session
+  by its handle, then reopens the conversation with a note about the interruption. Turns waiting
+  for the person's decision or stopped by the person stay held. A different disk still follows
+  the ordinary lost-machine and work restore path.
 - When the Claude Code or Codex CLI gets SIGKILL while its host stays up, Gram can continue the
   interrupted turn once in the same conversation. It names the signal, marks unfinished tool calls
   as interrupted, and asks the agent to check what worked and change its approach before retrying.

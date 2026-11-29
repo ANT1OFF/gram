@@ -43,7 +43,11 @@ import {
   connectorListed,
   connectorSetOf,
   DEFAULT_CHARTER,
+  DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
+  DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
   leftOutBy,
+  memoryUpdateModeOf,
+  memoryUpdateRuleOf,
   narrowAllowlist,
   modelSlotOf,
   newWorkspaceCharter,
@@ -175,9 +179,15 @@ describe("orchestration schemas", () => {
       ...DEFAULT_CHARTER,
       workerMode: "auto",
       orchestratorModel: { agent: "claude", model: "opus", variant: "high", speed: "standard" },
-      // A new workspace lets the orchestrator go beyond the roster when none of it fits.
+      // A new workspace starts with the built workspace features on: going beyond the roster when
+      // none of it fits, models clear of a limit, the default branch watched, memory updates on.
       otherWorkerModels: true,
+      routeAtLimit: true,
+      watchDefaultBranch: true,
+      memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
+      automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
     });
+    expect(memoryUpdateModeOf(fresh)).toBe("review");
     expect(fresh).not.toHaveProperty("workerModels");
     expect(newWorkspaceCharter({ recommended: true }).otherWorkerModels).toBe(true);
     // A saved roster keeps its model and the profile the user picked.
@@ -200,7 +210,9 @@ describe("orchestration schemas", () => {
     expect(DEFAULT_CHARTER).not.toHaveProperty("otherWorkerModels");
     expect(briefFooterOf(stored)).toBeUndefined();
     expect(newWorkspaceCharter({})).not.toHaveProperty("workerBriefFooter");
-    expect(newWorkspaceCharter({})).not.toHaveProperty("routeAtLimit");
+    // One made before they existed keeps the workspace features off.
+    expect(stored).not.toHaveProperty("watchDefaultBranch");
+    expect(memoryUpdateRuleOf(stored)).toBeUndefined();
     // A blank footer appends nothing; one is kept trimmed, and a footer too long is refused.
     expect(briefFooterOf({ workerBriefFooter: "  \n " })).toBeUndefined();
     expect(briefFooterOf({ workerBriefFooter: "  Run X before merging.\n" })).toBe(

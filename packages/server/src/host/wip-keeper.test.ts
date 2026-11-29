@@ -62,7 +62,7 @@ const keeper = (
         stops: makeStopMarks(),
       },
       store: {
-        getSettings: Effect.succeed({ experimental: { embedding: true } }),
+        getSettings: Effect.succeed({ hosting: { enabled: true } }),
         getThread: () => Effect.sync(() => thread),
       },
       runtimes: {

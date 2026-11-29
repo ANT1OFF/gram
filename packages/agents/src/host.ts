@@ -12,7 +12,9 @@ import type {
   CodexHome,
   ConfiguredServer,
   ConnectorTool,
+  HostId,
   InterruptHung,
+  MachineComputeIncident,
   McpScope,
   McpServerConfig,
   ModeRefused,
@@ -400,6 +402,15 @@ export interface SteerOptions {
   readonly interrupt?: boolean;
 }
 
+export type LateSessionReconnect = Effect.Effect<
+  | {
+      readonly hostId: HostId;
+      readonly closeOldSession: Effect.Effect<boolean>;
+      readonly computeIncident?: MachineComputeIncident | undefined;
+    }
+  | undefined
+>;
+
 export interface AgentSession {
   /**
    * Workspace-switch only. Requests graceful relinquishment and succeeds only after the actual
@@ -427,6 +438,10 @@ export interface AgentSession {
    * no `identity` comes first, and its events pick up where the last Gram's handling ended.
    */
   readonly reattached?: boolean;
+  /** After a joined-host loss, waits for its original disk and returns its old session close. */
+  readonly lateReconnect?: LateSessionReconnect;
+  /** The provider's confirmed explanation of the interrupted host session, if it arrived. */
+  readonly computeIncident?: () => MachineComputeIncident | undefined;
   /** Starts a turn. The runtime owns the queue and only calls this while idle. */
   send(input: UserInput, options?: SendOptions): Effect.Effect<void>;
   /**

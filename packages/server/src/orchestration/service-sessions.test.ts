@@ -1,6 +1,12 @@
 // Orchestration service: tasks, admitted agents and models, autonomy and connectors.
 import { describe, expect, it } from "@effect/vitest";
-import { type AgentKind, DEFAULT_CHARTER, type ModelRef, type ProfileId } from "@gram/contracts";
+import {
+  type AgentKind,
+  DEFAULT_CHARTER,
+  type ModelRef,
+  NEW_WORKSPACE_CHOICES,
+  type ProfileId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
@@ -729,7 +735,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           expect(made.charter).toEqual({
             ...DEFAULT_CHARTER,
             workerMode: "auto",
-            otherWorkerModels: true,
+            ...NEW_WORKSPACE_CHOICES,
           });
           expect(made.charter.autonomy).toBe("full");
           // With no model of its own, at publish, it asks before what can't be taken back, which

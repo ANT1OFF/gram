@@ -474,12 +474,13 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
 
         // From one of the platform's conversations: the thread owns it as the message goes in.
         const conversation = { id: "slack:T1/C2/1700000000.000100", label: "Slack · #runbooks" };
+        const owned = [{ ...conversation, lastActiveAt: expect.any(Number) }];
         const fromChat = yield* call(at, "/embed/v1/thread-messages", {
           token: TOKEN,
           body: { ...message, key: "m-c", text: "From the channel.", conversation },
         });
         expect(fromChat.status).toBe(200);
-        expect((yield* store.getThread(thread.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(thread.id)).conversations).toEqual(owned);
 
         // Another thread the host sends one from it to doesn't take it, unless the host claims it
         // for that thread: then it moves there, and the first thread owns it no longer.
@@ -494,7 +495,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
             body: { ...toSecond, key: "m-c2", conversation },
           })).status,
         ).toBe(200);
-        expect((yield* store.getThread(thread.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(thread.id)).conversations).toEqual(owned);
         expect((yield* store.getThread(second.id)).conversations).toBeUndefined();
         expect(
           (yield* call(at, "/embed/v1/thread-messages", {
@@ -502,12 +503,12 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
             body: { ...toSecond, key: "m-c3", conversation, claimConversation: true },
           })).status,
         ).toBe(200);
-        expect((yield* store.getThread(second.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(second.id)).conversations).toEqual(owned);
         expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
         // A message that reaches a thread any other way, as an agent's, a tool's or a client's
         // does, carries no claim and moves nothing.
         yield* runtimes.send(thread.id, { text: "Mine again?", conversation });
-        expect((yield* store.getThread(second.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(second.id)).conversations).toEqual(owned);
         expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
 
         // With files: kept in the thread's attachments folder and given to the agent as its own
@@ -949,7 +950,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       const flag = yield* call(at, "/embed/v1/settings", {
         token: TOKEN,
         method: "PUT",
-        body: { settings: { experimental: { embedding: false } } },
+        body: { settings: { hosting: { enabled: false } } },
       });
       expect(flag.status).toBe(400);
 

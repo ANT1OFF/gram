@@ -1,4 +1,8 @@
-import { MACHINE_LOST_DURING_MAX, type ThreadId } from "@gram/contracts";
+import {
+  MACHINE_LOST_DURING_MAX,
+  type MachineComputeIncident,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { EventHub } from "../events/event-hub.ts";
@@ -9,18 +13,40 @@ import * as Predicate from "effect/Predicate";
 /** The `noticeKeys` key of the note a resume after a lost machine starts with. */
 export const MACHINE_LOST_KEY = "machine-lost";
 
+export const computeLossReason = (incident: MachineComputeIncident | undefined): string => {
+  if (incident === undefined) return "";
+  if (incident.kind === "oom-killed")
+    return " The machine provider reported that the worker container was killed for running out of memory.";
+  switch (incident.resource) {
+    case "memory":
+      return " The machine provider reported that the worker was evicted because the node ran low on memory.";
+    case "ephemeral-storage":
+      return " The machine provider reported that the worker was evicted because the node ran low on temporary disk space.";
+    case "pid":
+      return " The machine provider reported that the worker was evicted because the node ran low on process IDs.";
+    default:
+      return " The machine provider reported that the worker was evicted.";
+  }
+};
+
+export const computeRecoveryNote = (incident: MachineComputeIncident | undefined): string =>
+  computeLossReason(incident) +
+  (incident?.kind === "oom-killed"
+    ? " Reduce the command's scope or concurrency before retrying a memory-intensive step."
+    : "");
+
 /** The note the resumed turn starts with, in Gram's words. */
 export const machineLostText = (machine: string, during?: string): string =>
   `Note: ${machine}, the machine this session runs on, was lost and your last turn was cut off` +
   (during === undefined ? "" : ` while \`${during}\` ran`) +
-  ". Same conversation, resumed. Recent edits may be missing and whatever ran (shells, " +
-  "background tasks, subagents) stopped. Before you replay anything, check what happened: " +
+  ". Same conversation, resumed. Check for missing edits and see whether shells, background tasks " +
+  "and subagents finished, stopped or are still running. Before you replay anything, check " +
   "git status, the PR, what an outside call did. Rerun only what is confirmed not done or safe " +
   "to repeat, then carry on.";
 
 /** What a tool call the loss cut off ends with: it was stopped, how it ended is unknown. */
 export const machineLostToolText = (machine: string): string =>
-  `Interrupted: ${machine} was lost while this ran, so it stopped before it finished. Its result is unknown.`;
+  `Interrupted: Gram lost contact with ${machine} while this ran. Its result is unknown.`;
 
 /** The command of the first cut-off tool call that ran one, as the machine-lost card shows it. */
 export const commandDuring = (inputs: ReadonlyArray<unknown>): string | undefined => {

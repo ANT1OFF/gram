@@ -390,6 +390,37 @@ Any other answer is a refusal, with the provider's `message`: over the person's 
 the organisation allows, asked too often, or `404` and `501` where hosts aren't resized. Which sizes
 there are, and what each holds, are the provider's.
 
+**Heavy steps take turns on a machine.** A machine holds the largest size any of its workers
+asked for, not the sum, so two heavy steps can fill what one asked for, and the kernel then ends
+the hungriest process there, whoever's it is. So the server runs one heavy step at a time on a
+machine (`orchestration/heavy-turns.ts`; on an 8 GiB machine one step added 1.5 to 2.7 GiB to the
+2.2 GiB three resting workers took), two while it holds `xlarge`, and one whatever its size for an
+hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
+
+- An ask past that answers `queued`, with who holds the room, until when, and `askAgainAt`, and
+  asks the provider nothing. The waiting worker gets a wake of its own at `askAgainAt`, which
+  outlives a restart of the server, telling it to ask again; the line itself is kept in memory, so
+  after a restart the first to ask again gets the room.
+- A turn lasts the minutes asked (30 by default), or the provider's hold if that ends first: a
+  provider may keep a shared machine's size far longer than one step. It is held whatever the
+  provider answers, a refusal included, since it guards the machine's memory, not the resize.
+- A holder that asks again while another waits keeps the time it has (`notExtended`), so one
+  worker can't hold the room ahead of the line.
+- When a hold is given back (even if the provider's answer to the give-back fails) or runs out,
+  the next in line gets its resize asked for it and a note steered into its thread saying its room
+  is held, and its wake is dropped. A note that can't reach its worker gives the room back and
+  moves the line on.
+- A worker whose step was killed twice in an hour, more than two minutes apart, while it held the
+  room and no other thread had a command running on the machine, gets `xlarge` asked for it for 30
+  minutes, within the provider's own limits, and is told either way. A kill reported with a time
+  ahead of the server's clock counts as now.
+- A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait, once, while the
+  machine doesn't hold it yet, and waits if the provider can't grow it now, saying why. The user sets it under Settings → workspace (Heavy
+  steps) or on a `settings_propose` card; the orchestrator sets it itself with `heavy_steps`, which
+  records that it did, when and why (`heavyStepsSet`), shown beside the setting until the user
+  changes it. `worker_machines` shows each machine's memory kills in the last hour
+  (`memoryKills`).
+
 While a worker host is online with work, the server also measures, observe only, whether it could
 have been paused (`embedding/idle-measure.ts`): every minute, whether each thread on it is at rest
 with no queued send, open question, background task or busy terminal, no wake that reads the machine
@@ -552,7 +583,13 @@ follows, and this Gram's own cap is all that bounds a machine.
   { workers, cap?, size?, mode? }`. `409 { code, message, cap?, workers? }` refuses the seat:
   `machine_full`, `exclusive`, `other_orchestrator`, `environment_mismatch` or `released`. The
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
-  or `501`: it keeps none.
+  or `501`: it keeps none. A `machine_full` for a machine under its cap carries `reason`:
+  `headroom` (too little memory left for one more heavy step) or `unmeasured` (no fresh reading
+  of it). A `{shared: true}` spawn, or one the workspace packs by default, then goes on a new
+  shared machine with the same picks, asked for once: should that refuse it too, the spawn is
+  refused. A spawn that named the machine is refused, and so is a `machine_full` with no
+  `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
+  it does one whose `usage.room` is `false` while it holds a seat.
 - A provider that keeps something per machine for a worker (which machine may push its branches,
   say) adds `"moves": true` to `sharing`. When a worker is [moved](MACHINES.md#move-a-worker-to-another-machine)
   between two of its machines, the seat it takes on the new one is asked for once more just
@@ -781,8 +818,9 @@ POST /embed/v1/thread-messages
 
 - **The id** is the platform's, 1 to 200 printable characters with no space, and opaque to Gram. `label` (at most 120 characters) is how a person and the agent read where it is. The transcript shows "From Slack · #runbooks" under the message, and the agent reads a line above it naming the conversation and how to answer it.
 - **Who owns it.** The thread the platform first sends a message from it to owns it (`Thread.conversations`), unless another open thread already does: then the message is still delivered, and the agent is told another thread answers there. A thread owns at most 50.
-- **Claiming it for a thread.** A platform that moves a conversation to another thread of its own, such as when it replaces the thread that answered it with a new one, says so on the message it sends there: `"claimConversation": true` beside `conversation`. The addressed thread then owns the conversation, from whichever thread owned it, and is told to answer it with `reply`; the move is sent as `conversation.owner`. Only the platform's own message can claim: the flag is a field of `/embed/v1/thread-messages`, never of a `conversation` reference, so nothing an agent, a tool, a mirror or a client sends can set it, and it moves a conversation only into the thread the message is addressed to, which the message must already be allowed to reach. A thread that already owns 50 takes no more, and the conversation stays where it was. Without the flag, ownership is as above. A server that predates the flag ignores it.
+- **Claiming it for a thread.** A platform that moves a conversation to another thread of its own, such as when it replaces the thread that answered it with a new one, says so on the message it sends there: `"claimConversation": true` beside `conversation`. The addressed thread then owns the conversation, from whichever thread owned it, and is told to answer it with `reply`; the move is sent as `conversation.owner`. Only the platform's own message can claim: the flag is a field of `/embed/v1/thread-messages`, never of a `conversation` reference, so nothing an agent, a tool, a mirror or a client sends can set it, and it moves a conversation only into the thread the message is addressed to, which the message must already be allowed to reach. At the cap, a claim needs room from an idle conversation. If none qualifies, the conversation stays where it was. Without the flag, ownership is as above. A server that predates the flag ignores it.
 - **What the previous owner sees.** Its transcript keeps the messages it had. The conversation is no longer in its `Thread.conversations`, and its next `reply` there is refused, including one from a turn already under way: a reply is checked against the owner under the same lock a claim takes, so a conversation gets an answer from one thread, never from both. A message the platform still sends it from that conversation reaches it with the line that another thread answers there.
+- **Making room.** When an incoming conversation needs a slot in a full thread, Gram releases one conversation. It chooses the first older entry without an activity timestamp in stored order, or the least recently active entry if it has gone at least 30 days without a message to its owner, a reply or a transfer. Those activities timestamp an older entry too, so it is protected for 30 days. The host receives a `conversation.owner` event with no owner. The transcript stays, and a later host message can acquire the conversation again.
 - **A reply** is the owner's `reply` tool, naming the conversation. It is sent as `conversation.reply` `{id, conversation, text, files?}` on the event sink, for the platform to post; `id` is the reply's own. A thread that doesn't own the conversation is refused, so text one conversation's people wrote can't make an agent post in another. A thread at `supervised`, by its profile or its workspace, asks the user before each reply, unless the decision hook decided that reply: the conversation is the platform's, so the hook's answer (below) says whether a person approves it, and Gram raises no card of its own. Where the hook is absent or off, the reply asks at `supervised` as before. With no event sink configured, the tool is absent; with hosted features off, it refuses.
 - **Asked first.** With a [decision hook](DOCKER.md#decision-hook), every reply is asked about as `conversation.reply` before anything is sent, with `{conversation, text, files?}` as its detail: the platform's rules can let it through, refuse it or have a person approve it.
 - **Files with a reply.** `reply`'s `files` names up to 10 files, 25 MB together, in the thread's folder (its checkout, or on Gram's own machine its attachments too): nothing past it is read, whether named by an absolute path, `..` or a link, and a file that may hold credentials is refused. They are read once, before the hook is asked, so what is decided on is what goes out. A reply's `key` names one reply for good: the same call again is that reply, and other text or files under it are refused. Each is named in the event's `files` as `{name, mediaType, size, sha256}`, and kept for 7 days, outside the thread's folder so a worker that closes as it replies leaves them behind. The platform reads each back in its place in `files`:
@@ -900,7 +938,7 @@ GET /embed/v1/settings
 - The answer lists what was taken. A setting this build doesn't know is left out of it rather than refused, so a deployment can tell which of its settings are in force.
 - What is supplied is kept in the server's database and holds through a restart. It is applied only while the hosted features are on.
 - A setting that is no longer supplied keeps the value it last had, and can be changed inside again.
-- `experimental.embedding` can't be supplied: it is what turns this on (`GRAM_EMBEDDING`).
+- `hosting.enabled` (until November 2026 `experimental.embedding`) can't be supplied: it is what turns this on (`GRAM_EMBEDDING`).
 - Every other setting can be supplied, the default permission mode, the terminal's shell and the editor command among them. Whoever holds `GRAM_EMBED_TOKEN` configures this server as its owner would, and the person using it can't undo that: give the token only to the service that is meant to.
 
 The Settings page doesn't yet mark a supplied setting: a change to one fails with the message above.

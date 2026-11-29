@@ -30,7 +30,7 @@ import type { ProfileRepositories } from "./repositories.ts";
 import { makeProfileStarter, NAME_A_MACHINE, PROFILE_THREADS_DIR } from "./start.ts";
 
 const MACHINE = HostId.make("machine-1");
-const ON = applySettingsPatch(DEFAULT_SETTINGS, { experimental: { embedding: true } });
+const ON = applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } });
 
 const profile = (over: Partial<ThreadProfile> = {}): ThreadProfile => ({
   version: 1,

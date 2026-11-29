@@ -129,6 +129,10 @@ export const ownedRuntimes = (
     rewind: (threadId, ...rest) =>
       Effect.andThen(admit(threadId), runtimes.rewind(threadId, ...rest)),
     fork: (plan, options) => Effect.andThen(admit(plan.source.id), runtimes.fork(plan, options)),
+    tryLimitWait: (threadId) =>
+      Effect.andThen(admitOrAbsent(threadId), runtimes.tryLimitWait(threadId)),
+    resumeLimitWait: (threadId) =>
+      Effect.andThen(admitOrAbsent(threadId), runtimes.resumeLimitWait(threadId)),
     restartSession: (threadId, ...rest) =>
       Effect.andThen(admit(threadId), runtimes.restartSession(threadId, ...rest)),
     startSession: (threadId) => Effect.andThen(admit(threadId), runtimes.startSession(threadId)),

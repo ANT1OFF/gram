@@ -64,7 +64,7 @@ const checked = (over: { reach?: string; ahead?: number }) => ({
   reach: {
     repository: "example-co/billing-api",
     reach: over.reach ?? "yes",
-    ...(over.reach === "no" ? { reason: "The Runheim GitHub App doesn't reach it." } : {}),
+    ...(over.reach === "no" ? { reason: "Example's GitHub App doesn't reach it." } : {}),
   },
 });
 
@@ -81,7 +81,7 @@ test("a task goes to a hosted workspace only once its checks pass", async ({ pag
   await expect(page.getByTestId("app-shell")).toBeVisible();
   const made = await page.evaluate(async () => {
     const mock = window.gramMock!;
-    await mock.simulateSettingsChange({ experimental: { embedding: true } });
+    await mock.simulateSettingsChange({ hosting: { enabled: true } });
     return mock.simulateOrchestration();
   });
   await page.evaluate((id) => {
@@ -131,7 +131,7 @@ const openSend = async (page: Page) => {
   await expect(page.getByTestId("app-shell")).toBeVisible();
   const made = await page.evaluate(async () => {
     const mock = window.gramMock!;
-    await mock.simulateSettingsChange({ experimental: { embedding: true } });
+    await mock.simulateSettingsChange({ hosting: { enabled: true } });
     return mock.simulateOrchestration();
   });
   await page.evaluate((id) => {
