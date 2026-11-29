@@ -325,7 +325,14 @@ export interface Runtime {
    * The Waiting on you items a note in turn `turnId` told of, recorded as heard once the agent
    * takes that turn's input as a delivery is (`settleDelivery`), and dropped as news otherwise.
    */
-  noteHeard: { readonly turnId: TurnId; readonly items: ReadonlyArray<WaitItem> } | undefined;
+  noteHeard:
+    | {
+        readonly turnId: TurnId;
+        readonly items: ReadonlyArray<WaitItem>;
+        /** Of `items`, those whose wake the note ended (`ThreadWaits.carried`). */
+        readonly woke: ReadonlyArray<WaitItem>;
+      }
+    | undefined;
   /**
    * The agent reported `retrying` in the open turn and has shown no progress since, which `status`
    * shows as `running`.

@@ -47,6 +47,7 @@ import type { Handlers } from "../rpc/handlers/common.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { DAY_MS } from "../zone-time.ts";
 import { conditionWakeOf, WakeConditions } from "./conditions.ts";
+import { makeWaitWakes } from "./wait-wakes.ts";
 
 const THREAD_WAKE_RETRY = Duration.minutes(1);
 
@@ -68,7 +69,8 @@ export interface ThreadWakesShape {
    */
   cancel(threadId: ThreadId, id: string | undefined): Effect.Effect<{ readonly cancelled: number }>;
   /**
-   * Arms every stored wake, one already due at once. Called once, after the session policy is set
+   * Arms every stored wake, one already due at once, and the news of Waiting on you each thread is
+   * owed (`makeWaitWakes`). Called once, after the session policy is set
    * and the wake tools are registered: a due wake opens a session, which keeps the policy and the
    * tool list it opened with.
    */
@@ -166,6 +168,7 @@ export const ThreadWakesLive = Layer.effect(
     const alarms = yield* FiberMap.make<string>();
     const armed = new Map<string, ThreadId>();
     const lock = yield* Semaphore.make(1);
+    const waitWakes = yield* makeWaitWakes({ store, runtimes, hub, timers });
 
     const syncWatches = store.listThreadWakes.pipe(
       Effect.flatMap((wakes) => publisher.watchPrs("threadWakes", prWakeWatches(wakes))),
@@ -340,6 +343,7 @@ export const ThreadWakesLive = Layer.effect(
             : arm(wake);
       }
       yield* syncWatches;
+      yield* waitWakes.start;
     });
 
     yield* conditions.register({

@@ -1,0 +1,568 @@
+// The user's Done or Dismiss on Waiting on you wakes the thread that raised the item, once the
+// tray's Undo has lapsed: once per item, across a second click and a restart, and never for an
+// Undo, an archived or stopped thread, an orchestrator, an item the user added, what the thread
+// resolved itself, news a message carried first, or a wake a day old.
+import { describe, expect, it } from "@effect/vitest";
+import { MessageId, WAIT_RESOLVE_UNDO_MS, type ThreadId, type WaitId } from "@gram/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import { AppToolRegistry } from "../app-tools/registry.ts";
+import { hasGit } from "../git/test-repo.ts";
+import {
+  completeTurn,
+  makeWorld,
+  openOrchestrator,
+  spawn,
+  settle,
+  waitSent,
+  withServer,
+  type World,
+} from "../orchestration/test-harness.ts";
+import { Orchestration } from "../orchestration/service.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { threadWaitHandlers } from "../rpc/handlers/thread-waits.ts";
+import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { ThreadWaits } from "../waits/service.ts";
+import { WAIT_NEWS_TEXT, WAIT_WAKE_MAX_AGE_MS } from "./wait-wakes.ts";
+
+const runTool = (threadId: ThreadId, name: string, input: unknown) =>
+  Effect.gen(function* () {
+    const registry = yield* AppToolRegistry;
+    const tool = registry.forThread(threadId).find((t) => t.descriptor.name === name);
+    if (tool === undefined) return yield* Effect.die(`no tool ${name}`);
+    return yield* tool.run(input);
+  });
+
+/** A plain thread whose first turn put `titles` on the user's Waiting on you, now at rest. */
+const raised = (world: World, titles: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const thread = yield* runtimes.create({
+      projectRoot: world.repo,
+      checkout: { kind: "main", path: world.repo },
+      title: "Raising items",
+      input: { text: "hello" },
+    });
+    const session = yield* waitSent(thread.id, 1);
+    const ids: Array<WaitId> = [];
+    for (const title of titles) {
+      const added = yield* runTool(thread.id, "wait_on_user", { kind: "review", title });
+      ids.push((added as { id: WaitId }).id);
+    }
+    yield* completeTurn(session);
+    return { threadId: thread.id, session, ids };
+  });
+
+/**
+ * Brings the test clock up to the wall clock, which the store stamps what the agent heard with, and
+ * the handler the user's Done: a test starts its clock there and moves it on by seconds, never by
+ * the decades a jump would take, which would end the thread's idle session.
+ */
+const catchUp = Effect.gen(function* () {
+  const lag = Date.now() - (yield* Clock.currentTimeMillis);
+  if (lag > 0) yield* TestClock.adjust(lag);
+});
+
+/** The user's Done, or with `dismiss` their Dismiss, as the tray's Done is stored. */
+const userResolves = (threadId: ThreadId, id: WaitId, dismiss = false) =>
+  Effect.gen(function* () {
+    const waits = yield* ThreadWaits;
+    yield* catchUp;
+    const at = yield* Clock.currentTimeMillis;
+    yield* waits.resolve(threadId, id, {
+      by: "user",
+      at,
+      ...(dismiss ? { ending: "dismissed" as const } : {}),
+    });
+  });
+
+const owed = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    return yield* store.listWaitWakes(threadId);
+  });
+
+/** Moves the clock on by `ms` and lets what that set off run. */
+const after = (ms: number) => Effect.andThen(TestClock.adjust(ms), settle);
+
+const sentAfter = (session: FakeSession, count: number) => session.sent.slice(count);
+
+/** Every input any session of the thread was sent or steered that is the wake's own message. */
+const newsSent = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const fake = yield* FakeAgentControl;
+    return fake.sessions
+      .filter((each) => each.options.threadId === threadId)
+      .flatMap((each) => [...each.sent, ...each.steered])
+      .filter((input) => input.text.includes(WAIT_NEWS_TEXT));
+  });
+
+/** `raised`, then a second turn left running, on an agent that takes nothing mid-turn. */
+const busy = (world: World, titles: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const fake = yield* FakeAgentControl;
+    yield* fake.setSteerCapability(false);
+    const runtimes = yield* ThreadRuntimes;
+    const made = yield* raised(world, titles);
+    yield* runtimes.send(made.threadId, { text: "keep going" });
+    yield* waitSent(made.threadId, 2);
+    return made;
+  });
+
+describe.skipIf(!hasGit)("Waiting on you wakes", () => {
+  it.effect("a Done wakes the thread once Undo has lapsed, and only once", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const handlers = yield* threadWaitHandlers;
+          const { threadId, session, ids } = yield* raised(world, ["Review the mock"]);
+          yield* catchUp;
+          yield* handlers["thread.resolveWait"]({ threadId, id: ids[0]! });
+
+          // Nothing inside the window the tray offers Undo for.
+          yield* after(WAIT_RESOLVE_UNDO_MS - 3_000);
+          expect(session.sent).toHaveLength(1);
+
+          yield* TestClock.adjust(6_000);
+          yield* waitSent(threadId, 2);
+          const [news] = sentAfter(session, 1);
+          expect(news?.text).toContain(WAIT_NEWS_TEXT);
+          expect(news?.text).toContain(`The user marked done: "Review the mock" (${ids[0]})`);
+          yield* completeTurn(session);
+
+          // A second click changes nothing, and nothing more is owed.
+          yield* handlers["thread.resolveWait"]({ threadId, id: ids[0]! });
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(2);
+          expect(yield* owed(threadId)).toEqual([]);
+
+          // The transcript keeps it as Gram's, not as something the user typed.
+          const store = yield* ThreadStore;
+          const users = (yield* store.listMessages(threadId)).filter((m) => m.role === "user");
+          expect(users.at(-1)?.metadata?.author).toBe("server");
+        }),
+      );
+    }),
+  );
+
+  it.effect("a Dismiss wakes it saying it was dismissed, not done", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { threadId, session, ids } = yield* raised(world, ["Approve the rollout"]);
+          yield* userResolves(threadId, ids[0]!, true);
+          yield* TestClock.adjust(WAIT_RESOLVE_UNDO_MS);
+          yield* waitSent(threadId, 2);
+          const [news] = sentAfter(session, 1);
+          expect(news?.text).toContain("The user dismissed, without doing it");
+          expect(news?.text).not.toContain("marked done");
+          yield* completeTurn(session);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(2);
+        }),
+      );
+    }),
+  );
+
+  it.effect("an Undo inside the window sends nothing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const waits = yield* ThreadWaits;
+          const { threadId, session, ids } = yield* raised(world, ["Send the note"]);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS / 2);
+          yield* waits.resolve(threadId, ids[0]!, undefined);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(1);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("what the thread resolves itself wakes nobody", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { threadId, session, ids } = yield* raised(world, ["Merge it"]);
+          yield* runTool(threadId, "resolve_wait", { id: ids[0]! });
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(1);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("an archived thread isn't woken; its next message still carries the news", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const waits = yield* ThreadWaits;
+          const { threadId, session, ids } = yield* raised(world, ["Read the report"]);
+          yield* userResolves(threadId, ids[0]!);
+          yield* runtimes.updateThread(threadId, (t) => ({ ...t, parked: true }));
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(1);
+          expect(yield* owed(threadId)).toEqual([]);
+          expect((yield* waits.draftNote(threadId, []))?.news).toMatchObject([{ id: ids[0] }]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a thread the user stopped isn't woken", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* raised(world, ["Check the dashboard"]);
+          yield* runtimes.send(threadId, { text: "keep going" });
+          yield* waitSent(threadId, 2);
+          yield* runtimes.interrupt(threadId, { by: { kind: "user" } });
+          yield* settle;
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(2);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a Done just before a restart wakes the thread after it, once", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      const threadId = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { threadId: raisedIn, ids } = yield* raised(world, ["Review the plan"]);
+          yield* userResolves(raisedIn, ids[0]!);
+          return raisedIn;
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          const session = yield* waitSent(threadId, 1);
+          expect(session.sent[0]?.text).toContain(WAIT_NEWS_TEXT);
+          expect(session.sent[0]?.text).toContain('The user marked done: "Review the plan"');
+          yield* completeTurn(session);
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(yield* owed(threadId)).toEqual([]);
+          const store = yield* ThreadStore;
+          const news = (yield* store.listMessages(threadId)).filter((m) =>
+            m.parts.some((p) => p.type === "text" && p.text.includes(WAIT_NEWS_TEXT)),
+          );
+          expect(news).toHaveLength(1);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake held behind a busy turn goes nowhere once the item is reopened", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const waits = yield* ThreadWaits;
+          const { threadId, session, ids } = yield* busy(world, ["Review the mock"]);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          expect(session.sent).toHaveLength(2);
+          yield* waits.resolve(threadId, ids[0]!, undefined);
+          yield* completeTurn(session);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(2);
+          expect(yield* newsSent(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a message that carries the news first leaves the held wake nothing to send", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* busy(world, ["Review the mock"]);
+          yield* runtimes.send(threadId, { text: "and then this" });
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          // The queued message starts the next turn at once: the thread is never seen idle.
+          yield* session.completeTurn();
+          yield* waitSent(threadId, 3);
+          expect(session.sent[2]?.text).toContain("and then this");
+          expect(session.sent[2]?.text).toContain('The user marked done: "Review the mock"');
+          yield* completeTurn(session);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(3);
+          expect(yield* newsSent(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake held behind a turn the user then stops isn't sent", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* busy(world, ["Check the dashboard"]);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          yield* runtimes.interrupt(threadId, { by: { kind: "user" } });
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(2);
+          expect(yield* newsSent(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a thread the user stopped stays unwoken after a restart", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      const { threadId, ids } = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const made = yield* raised(world, ["Check the dashboard"]);
+          yield* runtimes.send(made.threadId, { text: "keep going" });
+          yield* waitSent(made.threadId, 2);
+          yield* runtimes.interrupt(made.threadId, { by: { kind: "user" } });
+          yield* settle;
+          return made;
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(yield* newsSent(threadId)).toEqual([]);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("an item the user added for themselves wakes nobody", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const handlers = yield* threadWaitHandlers;
+          const { threadId, session } = yield* raised(world, []);
+          const message = (yield* store.listMessages(threadId)).find((m) => m.role === "user");
+          const item = yield* handlers["thread.addWait"]({
+            threadId,
+            messageId: MessageId.make(message!.id),
+            kind: "action",
+            title: "Book the room",
+          });
+          yield* userResolves(threadId, item.id);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(session.sent).toHaveLength(1);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("an orchestrator's item wakes nobody: its digest tells it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread } = yield* openOrchestrator(world);
+          const added = yield* runTool(thread.id, "wait_on_user", {
+            kind: "review",
+            title: "Review the plan",
+          });
+          yield* userResolves(thread.id, (added as { id: WaitId }).id);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(yield* newsSent(thread.id)).toEqual([]);
+          expect(yield* owed(thread.id)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake more than a day overdue isn't sent, after a long time down", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      const threadId = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { threadId: raisedIn, ids } = yield* raised(world, ["Review the plan"]);
+          yield* userResolves(raisedIn, ids[0]!);
+          return raisedIn;
+        }),
+      );
+      yield* TestClock.adjust(WAIT_WAKE_MAX_AGE_MS + WAIT_RESOLVE_UNDO_MS * 2);
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          expect(yield* newsSent(threadId)).toEqual([]);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake the agent refuses mid-turn is owed again and goes at the turn's end", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* raised(world, ["Review the mock"]);
+          yield* runtimes.send(threadId, { text: "keep going" });
+          yield* waitSent(threadId, 2);
+          yield* fake.setSteerFails(true);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          expect(session.steered).toEqual([]);
+          yield* fake.setSteerFails(false);
+          yield* session.completeTurn();
+          yield* waitSent(threadId, 3);
+          expect(session.sent[2]?.text).toContain(WAIT_NEWS_TEXT);
+          expect(session.sent[2]?.text).toContain('The user marked done: "Review the mock"');
+        }),
+      );
+    }),
+  );
+
+  it.effect("a wake turn the agent refuses is owed again and sent on the retry", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const { threadId, ids } = yield* raised(world, ["Review the mock"]);
+          yield* fake.setSendRefusal((input) => input.text.includes(WAIT_NEWS_TEXT));
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          expect(yield* newsSent(threadId)).toHaveLength(1);
+          yield* fake.setSendRefusal(undefined);
+          yield* after(2 * 60_000);
+          const news = yield* newsSent(threadId);
+          expect(news).toHaveLength(2);
+          expect(news[1]?.text).toContain('The user marked done: "Review the mock"');
+        }),
+      );
+    }),
+  );
+
+  it.effect("a message steered into the turn carries the news: the wake sends nothing", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session, ids } = yield* raised(world, ["Review the mock"]);
+          yield* runtimes.send(threadId, { text: "keep going" });
+          yield* waitSent(threadId, 2);
+          yield* userResolves(threadId, ids[0]!);
+          yield* runtimes.steer(threadId, { text: "and this too" });
+          expect(session.steered.at(-1)?.text).toContain('The user marked done: "Review the mock"');
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          yield* completeTurn(session);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 3);
+          expect(yield* newsSent(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a pause that starts while the wake waits behind a turn holds it", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const orchestration = yield* Orchestration;
+          const { session: lead, workspaceId } = yield* openOrchestrator(world);
+          yield* fake.setSteerCapability(false);
+          const { result, session } = yield* spawn(lead, { feature: "packing" });
+          const worker = result.threadId;
+          const added = yield* runTool(worker, "wait_on_user", {
+            kind: "review",
+            title: "Review the controls",
+          });
+          yield* userResolves(worker, (added as { id: WaitId }).id);
+          yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+          yield* orchestration.setPaused(workspaceId, true);
+          yield* session.completeTurn();
+          yield* settle;
+          yield* after(3 * 60_000);
+          expect(session.sent).toHaveLength(1);
+          yield* orchestration.setPaused(workspaceId, false);
+          yield* after(3 * 60_000);
+          // The pause's own resume message carries the news, and nothing else repeats it.
+          const told = fake.sessions
+            .filter((each) => each.options.threadId === worker)
+            .flatMap((each) => each.sent)
+            .filter((input) => input.text.includes('The user marked done: "Review the controls"'));
+          expect(told).toHaveLength(1);
+          expect(yield* newsSent(worker)).toEqual([]);
+        }),
+      );
+    }),
+  );
+});
