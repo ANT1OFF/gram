@@ -45,3 +45,17 @@ export const moveGraduatedSettings = (
   }
   return JSON.stringify(next);
 };
+
+/** The `app` row's text as this build reads it: `moveGraduatedSettings`, or as stored. */
+export const graduatedAppRow = (stored: string | undefined): string | undefined =>
+  stored === undefined ? undefined : (moveGraduatedSettings(stored, "app") ?? stored);
+
+/** The `supplied` row's JSON as this build reads it, its old names moved or dropped. */
+export const graduatedSuppliedJson = (stored: string): unknown =>
+  JSON.parse(moveGraduatedSettings(stored, "supplied") ?? stored);
+
+/** What of a supplied patch is applied: all of it but the hosted features switch, never supplied. */
+export const suppliedOverlay = <P extends { readonly hosting?: unknown }>({
+  hosting: _neverSupplied,
+  ...applied
+}: P): Omit<P, "hosting"> => applied;
