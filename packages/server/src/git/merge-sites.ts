@@ -153,5 +153,20 @@ export const makeMergeChecks = (
       };
     });
 
-  return { siteOf, declaredCiOnlyFor, localCheckFor, policyFor };
+  /**
+   * Where git on this machine diffs `pr`'s base and head for the lanes its declared CI needs:
+   * `undefined` for a checkout here, whose folder `gh` already runs in; for a checkout on another
+   * machine, this machine's clone of its project, when there is one. Never the other machine's path.
+   */
+  const laneDirFor = (thread: Thread, pr: PrRef) =>
+    Effect.gen(function* () {
+      const site = yield* siteOf(thread, pr);
+      if (site === undefined || isLocalHost(site.checkout)) return undefined;
+      const project = (yield* store.listProjects).find((each) => each.id === site.projectId);
+      if (project === undefined) return undefined;
+      const dir = project.repoRoot ?? project.root;
+      return (yield* folderExists(dir)) ? dir : undefined;
+    });
+
+  return { siteOf, declaredCiOnlyFor, laneDirFor, localCheckFor, policyFor };
 };

@@ -73,6 +73,7 @@ import {
   prName,
 } from "./check-texts.ts";
 import {
+  launchHeldText,
   mergedText,
   notYetMergedText,
   refusedText,
@@ -209,7 +210,7 @@ export const MergeWhenReadyLive = Layer.effect(
       freezes
         .holding(pr.repo, base, pr.number, by.workspaceId)
         .pipe(Effect.map((freeze) => (freeze === undefined ? undefined : mergeFreezeText(freeze))));
-    const { siteOf, declaredCiOnlyFor, localCheckFor, policyFor } = makeMergeChecks(
+    const { siteOf, declaredCiOnlyFor, laneDirFor, localCheckFor, policyFor } = makeMergeChecks(
       store,
       localChecks,
       (repo, baseRef) => verificationAfter.get(baseKey(repo, baseRef)),
@@ -685,6 +686,7 @@ export const MergeWhenReadyLive = Layer.effect(
                       policy === "solo" ? yield* localCheckFor(now.value, bound, badge) : undefined;
                     const declaredCi =
                       policy === "solo" && (yield* declaredCiOnlyFor(now.value, bound));
+                    const laneDir = yield* laneDirFor(now.value, bound);
                     const read = yield* providerPr
                       .status(
                         ghCwd,
@@ -695,6 +697,7 @@ export const MergeWhenReadyLive = Layer.effect(
                           forMerge: true,
                           ...(localCheck === undefined ? {} : { localCheckHead: localCheck.head }),
                           ...(declaredCi ? { declaredCi: true } : {}),
+                          ...(laneDir === undefined ? {} : { laneDir }),
                         },
                       )
                       .pipe(Effect.option);
@@ -724,13 +727,14 @@ export const MergeWhenReadyLive = Layer.effect(
                     if (localCheck !== undefined && tip !== localCheck.base)
                       return { recheck: fresh } as const;
                     if (
-                      (localCheck !== undefined &&
-                        (yield* policyFor(now.value, bound.repo)).policy !== "solo") ||
-                      (yield* blockerFor(now.value, bound, standingIntent, fresh, {
-                        localCheck,
-                      })) !== undefined
+                      localCheck !== undefined &&
+                      (yield* policyFor(now.value, bound.repo)).policy !== "solo"
                     )
                       return undefined;
+                    const blocked = yield* blockerFor(now.value, bound, standingIntent, fresh, {
+                      localCheck,
+                    });
+                    if (blocked !== undefined) return { blocked } as const;
                     if (
                       localCheck !== undefined &&
                       (yield* localCheckFor(now.value, bound, fresh)) !== localCheck
@@ -1013,17 +1017,13 @@ export const MergeWhenReadyLive = Layer.effect(
             yield* startLocalCheck(thread.value, bound, intent, launched.recheck),
           );
         }
-        if ("lagging" in launched || "unread" in launched || "unsettled" in launched) {
-          yield* noteWait(
-            thread.value,
-            bound,
-            "lagging" in launched
-              ? `GitHub still reads ${launched.lagging.slice(0, 7)} as the tip of ${badge.baseRef ?? "its base"}, which a merge by Gram moved on from`
-              : "unread" in launched
-                ? "its state on GitHub couldn't be read"
-                : `whether ${prName(launched.unsettled)} merged isn't known yet, and that decides the base`,
-            true,
-          );
+        if (
+          "lagging" in launched ||
+          "unread" in launched ||
+          "unsettled" in launched ||
+          "blocked" in launched
+        ) {
+          yield* noteWait(thread.value, bound, launchHeldText(launched, badge.baseRef), true);
           return yield* recheck.pipe(
             Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries))),
           );
