@@ -28,8 +28,9 @@ const OPTIONS = [
  * The first run's question whether agents keep running after Gram quits
  * (`agents.keepRunningAfterQuit`), answered No unless changed. It is asked only where this machine
  * can keep them (the kept host is available) and only while no answer is stored, so a first run
- * that recorded one, or an install that chose in Settings, is never asked again. `answer` is the
- * patch the welcome saves as it is left, `undefined` when nothing was asked.
+ * that recorded one, or an install that chose in Settings, is never asked again. `patch` is what
+ * the welcome saves as it is left, `undefined` when nothing was asked. Until `settled` (whether
+ * this machine can keep them is known) the welcome waits, so a quick Skip can't pass the question by.
  */
 export function useKeepRunningAsk() {
   const api = useApi();
@@ -48,6 +49,7 @@ export function useKeepRunningAsk() {
     answer,
     setAnswer,
     patch: asked ? { keepRunningAfterQuit: answer === "keep" } : undefined,
+    settled: !unanswered || !kept.isPending,
   };
 }
 

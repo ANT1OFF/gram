@@ -15,13 +15,15 @@ const fetchText = (fetch: SpeechFetch): string => {
     case "downloading":
       return `${what}: ${formatSize(progress.receivedBytes)} of ${formatSize(progress.totalBytes)}`;
     case "absent":
-      return `${what}: ${formatSize(progress.totalBytes)}`;
+      return `${what}: stopped before it began. The mic starts it again.`;
     case "verifying":
       return `${what}: checking it`;
     case "paused":
       return `${what}: stopped at ${formatSize(progress.receivedBytes)} of ${formatSize(progress.totalBytes)}. The mic goes on from there.`;
     case "failed":
       return `${FAILURE_TITLES[progress.reason]}. ${progress.message} The mic tries again.`;
+    case "busy":
+      return `${what}: not yet. ${progress.message} The mic tries again.`;
   }
 };
 
