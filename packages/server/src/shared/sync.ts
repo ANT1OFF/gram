@@ -255,11 +255,19 @@ export interface SharedBudget {
  */
 export const SHARED_ROUND_BUDGET: SharedBudget = { steps: 200, within: Duration.seconds(20) };
 
+/**
+ * How many files over 64 KiB a round copies at once, within one stage and size class: a file's own
+ * parts still go one after another. Deletes go one at a time, and so do files of 64 KiB or less:
+ * the notes and handoffs agents leave each other, which arrive strictly newest first.
+ */
+export const SHARED_COPIES_AT_ONCE = 3;
+
 const pathOf = (step: SharedStep) => (step.kind === "copy" ? step.entry.path : step.path);
 const up = (step: SharedStep) => step.kind === "copy" && step.from === "host";
 
 const KIB = 1024;
 const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 1 : 2);
+const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
 const stageOf = (step: SharedStep) => (step.kind === "delete" ? 0 : step.from === "host" ? 1 : 2);
 
 /**
@@ -279,10 +287,13 @@ export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
 
 /**
  * One round between the control plane's copy and a machine's mirror. The whole plan is made, and
- * `tooManyDeletes` decided on it, before any step; then the steps run in `inRoundOrder` until the
- * budget runs out. A step never tried keeps what was agreed for its path, as a deferred one does,
- * so a cut round's base implies no delete. `upOnly` takes only the copies from the machine: a
- * stop's last round, which must finish in seconds and leaves the rest for when it is back.
+ * `tooManyDeletes` decided on it, before any step; then the steps start in `inRoundOrder` until
+ * the budget runs out: the deletes, then the copies up, then the copies down, each stage and size
+ * class within it done before the next starts, and `SHARED_COPIES_AT_ONCE` copies of files over
+ * 64 KiB at a time. A step never tried keeps what was agreed for its path, as a deferred one does,
+ * and a copy under way when the budget ran out still finishes, so a cut round's base implies no
+ * delete. `upOnly` takes only the copies from the machine: a stop's last round, which must finish
+ * in seconds and leaves the rest for when it is back.
  */
 export const syncRound = (
   server: SharedSide,
@@ -311,48 +322,71 @@ export const syncRound = (
       const was = plan.agreed[path];
       if (was !== undefined) next[path] = was;
     };
-    for (const step of inRoundOrder(plan.steps)) {
-      const wanted = options.upOnly !== true || up(step);
-      if (wanted && !cut) {
-        const now = yield* Clock.currentTimeMillis;
+    const budgetLetsStartAt = (now: number) => {
+      if (!cut)
         cut =
           tried >= budget.steps ||
           (tried > 0 && now - planned >= within) ||
           (budget.until !== undefined && now >= budget.until) ||
           budget.enough?.() === true;
-      }
-      if (!wanted || cut) {
-        keepBase(pathOf(step));
-        left += 1;
-        if (up(step)) unsent += 1;
-        continue;
-      }
+      if (cut) return false;
       tried += 1;
-      if (step.kind === "copy") {
-        const [source, target] = step.from === "server" ? [server, host] : [host, server];
-        const placed = yield* copy(source, target, step.entry, step.ifMatch).pipe(
-          Effect.catch(() => Effect.succeed(false)),
-        );
-        if (placed) {
-          next[step.entry.path] = step.entry.sha256;
-          copied += 1;
-          if (up(step)) copiedUp += 1;
-        } else {
-          keepBase(step.entry.path);
-          deferred += 1;
+      return true;
+    };
+    const take = (step: SharedStep) =>
+      Effect.gen(function* () {
+        const wanted = options.upOnly !== true || up(step);
+        const now = yield* Clock.currentTimeMillis;
+        if (!wanted || !budgetLetsStartAt(now)) {
+          keepBase(pathOf(step));
+          left += 1;
           if (up(step)) unsent += 1;
+          return;
         }
-      } else {
-        const side = step.on === "server" ? server : host;
-        const { removed } = yield* side
-          .remove(step.path, step.ifMatch)
-          .pipe(Effect.catch(() => Effect.succeed({ removed: false })));
-        if (removed) deleted += 1;
-        else {
-          keepBase(step.path);
-          deferred += 1;
+        if (step.kind === "copy") {
+          const [source, target] = step.from === "server" ? [server, host] : [host, server];
+          const placed = yield* copy(source, target, step.entry, step.ifMatch).pipe(
+            Effect.catch(() => Effect.succeed(false)),
+          );
+          if (placed) {
+            next[step.entry.path] = step.entry.sha256;
+            copied += 1;
+            if (up(step)) copiedUp += 1;
+          } else {
+            keepBase(step.entry.path);
+            deferred += 1;
+            if (up(step)) unsent += 1;
+          }
+        } else {
+          const side = step.on === "server" ? server : host;
+          const { removed } = yield* side
+            .remove(step.path, step.ifMatch)
+            .pipe(Effect.catch(() => Effect.succeed({ removed: false })));
+          if (removed) deleted += 1;
+          else {
+            keepBase(step.path);
+            deferred += 1;
+          }
         }
-      }
+      });
+    const ordered = inRoundOrder(plan.steps);
+    const groups: SharedStep[][] = [];
+    for (const step of ordered) {
+      const last = groups.at(-1)?.[0];
+      if (last !== undefined && stageOf(last) === stageOf(step) && classOf(last) === classOf(step))
+        groups.at(-1)!.push(step);
+      else groups.push([step]);
+    }
+    for (const steps of groups) {
+      let at = 0;
+      const runner = Effect.gen(function* () {
+        while (at < steps.length) yield* take(steps[at++]!);
+      });
+      const runners = classOf(steps[0]!) > 0 ? Math.min(SHARED_COPIES_AT_ONCE, steps.length) : 1;
+      yield* Effect.all(
+        Array.from({ length: runners }, () => runner),
+        { concurrency: "unbounded", discard: true },
+      );
     }
     return {
       base: { files: next, server: onServer.mirror, host: onHost.mirror },
