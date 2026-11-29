@@ -627,8 +627,10 @@ whole sequence and what is built so far.
   otherwise it is left and the move says so. Its conversation file here stays; moved back
   down, the newer conversation takes its place and the one left here is kept beside it,
   renamed. A folder an earlier move still holds here stays, as it was, until the worker's
-  session is open here again, and the card names it. Work is kept and fetched with this computer's own git sign-in.
-  This computer is never lost.
+  session is open here again, and the card names it. Where the machines' provider takes it, a
+  worker moved up keeps its one branch: it is given to the new machine at the commit this
+  computer last knew it at. Work is kept and fetched with this computer's own git sign-in. This
+  computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.
 - **A machine that is gone** (`lost: true`). Gram decides whether it is: it takes `lost` only for

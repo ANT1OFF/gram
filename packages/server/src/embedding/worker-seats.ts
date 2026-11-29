@@ -74,6 +74,11 @@ export interface WorkerSeatsAsk {
          * provider that says `sharing.moves`. Its seat there is given up in the same call.
          */
         readonly movedFrom?: WorkerMoved | undefined;
+        /**
+         * The worker moved here from the person's own computer, for a provider that says
+         * `sharing.movesUp`: its one branch, and the commit the computer last knew it at.
+         */
+        readonly movedUp?: WorkerMovedUp | undefined;
       }
     | undefined;
   readonly detach?: ReadonlyArray<string> | undefined;
@@ -89,6 +94,15 @@ export interface WorkerMoved {
   readonly name: string;
   readonly seat?: string | undefined;
   readonly branches: ReadonlyArray<{ readonly repository: string; readonly branch: string }>;
+}
+
+/** The one branch a worker moved up from its person's computer brings (`attach.movedUp`). */
+export interface WorkerMovedUp {
+  readonly branches: ReadonlyArray<{
+    readonly repository: string;
+    readonly branch: string;
+    readonly head: string;
+  }>;
 }
 
 const MAX_MOVED_BRANCHES = 16;
@@ -215,7 +229,12 @@ const seatsAreWellFormed = (ask: WorkerSeatsAsk) =>
   (ask.attach === undefined ||
     (isSeat(ask.attach.worker) &&
       (ask.attach.environment === undefined || text(ask.attach.environment, 64) !== undefined) &&
-      (ask.attach.movedFrom === undefined || movedIsWellFormed(ask.attach.movedFrom)))) &&
+      (ask.attach.movedFrom === undefined || movedIsWellFormed(ask.attach.movedFrom)) &&
+      (ask.attach.movedUp === undefined ||
+        (ask.attach.movedFrom === undefined &&
+          ask.attach.movedUp.branches.length === 1 &&
+          movedIsWellFormed({ name: ask.name, branches: ask.attach.movedUp.branches }) &&
+          ask.attach.movedUp.branches.every((each) => /^[0-9a-f]{40}$/.test(each.head)))))) &&
   (ask.detach ?? []).every(isSeat) &&
   (ask.detach ?? []).length <= MAX_SEATS;
 
@@ -240,6 +259,17 @@ export const seatsBody = (ask: WorkerSeatsAsk): Record<string, unknown> => ({
                   branches: ask.attach.movedFrom.branches.map(({ repository, branch }) => ({
                     repository,
                     branch,
+                  })),
+                },
+              }),
+          ...(ask.attach.movedUp === undefined
+            ? {}
+            : {
+                movedUp: {
+                  branches: ask.attach.movedUp.branches.map(({ repository, branch, head }) => ({
+                    repository,
+                    branch,
+                    head,
                   })),
                 },
               }),

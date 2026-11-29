@@ -186,7 +186,9 @@ export const ThreadRelocated = Schema.Struct({
    * Owed to the machines' provider, where it is told of moves: the worker came from `machine`
    * (its `seat` there), and these branches go with it, by repository as `host/owner/name`.
    * Written with the switch and dropped once the provider took it, so it is asked again until
-   * then; `failed` is the provider's refusal, after which it is not asked again.
+   * then; `failed` is the provider's refusal, after which it is not asked again. `up`: the worker
+   * came from this computer, and its one branch is given to the machine it moved to at `head`,
+   * the commit this computer last knew the branch at, on the signed-in person's word.
    */
   handOver: Schema.optionalKey(
     Schema.Struct({
@@ -196,8 +198,10 @@ export const ThreadRelocated = Schema.Struct({
         Schema.Struct({
           repository: Schema.String.check(Schema.isMaxLength(512)),
           branch: Schema.String.check(Schema.isMaxLength(255)),
+          head: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))),
         }),
       ).check(Schema.isMaxLength(16)),
+      up: Schema.optionalKey(Schema.Literal(true)),
       failed: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
     }),
   ),

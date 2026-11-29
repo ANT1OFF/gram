@@ -172,7 +172,10 @@ turn on is the caller's own step.
    removes a folder an earlier move holds here: one still as kept lets go of its branch (its HEAD
    detached) and stays owed until a session is open here. A folder made here is marked untrusted
    in itself (`markUntrustedWorktree`), so every opener reads it. A folder here records no
-   repository, so its project's origin says which it is.
+   repository, so its project's origin says which it is. A provider that says
+   `sharing.movesUp` is told the one branch of a worker moved up, at the commit this computer's
+   remote-tracking branch was at (`relocated.handOver` with `up`), and gives it to the new
+   machine on the signed-in person's word.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

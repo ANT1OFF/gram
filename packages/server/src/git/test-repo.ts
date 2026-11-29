@@ -124,3 +124,31 @@ export const eventually = <A, E, R>(
     }
     return yield* Effect.die(new Error(`timed out waiting for ${label}`));
   });
+
+/**
+ * Sets git's system configuration (`GIT_CONFIG_SYSTEM`) for this process to `insteadOf` rewrites
+ * of `rules` (each `[url the rewrite sends to, url it rewrites]`), as a machine sends a host's
+ * remotes elsewhere; the folder's and the user's own config are the agent's to write, this is
+ * the machine's. Gives back an undo.
+ */
+export const machineRewrites = (rules: ReadonlyArray<readonly [string, string]>): (() => void) => {
+  const saved = {
+    system: process.env["GIT_CONFIG_SYSTEM"],
+    nosystem: process.env["GIT_CONFIG_NOSYSTEM"],
+  };
+  const file = nodePath.join(tempDir(), "gitconfig");
+  fs.writeFileSync(
+    file,
+    rules.map(([to, from]) => `[url "${to}"]\n\tinsteadOf = ${from}\n`).join(""),
+  );
+  process.env["GIT_CONFIG_SYSTEM"] = file;
+  delete process.env["GIT_CONFIG_NOSYSTEM"];
+  return () => {
+    for (const [name, value] of [
+      ["GIT_CONFIG_SYSTEM", saved.system],
+      ["GIT_CONFIG_NOSYSTEM", saved.nosystem],
+    ] as const)
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  };
+};

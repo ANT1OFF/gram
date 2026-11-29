@@ -164,3 +164,36 @@ export const effectiveOriginsReach = <E>(
     const [fetch, push] = first;
     return fetch === undefined || push === undefined ? undefined : { fetch, push };
   });
+
+/**
+ * Whether git in `dir` fetches and pushes `origin` only from the repository `identity` names,
+ * strictly: one URL each way after rewrites (`git remote get-url --all` lists every stored
+ * `remote.origin.url`, so a second one fails here); and each of those reaching it (`effectiveOriginsReach`, where only the machine's own system
+ * configuration may rewrite). Anything else, a second URL, a rewrite the folder or the user made,
+ * or a git that doesn't answer, is no. For what is granted on the strength of it, as a branch a
+ * worker moves up with.
+ */
+export const originOnlyIs = (dir: string, identity: string): Effect.Effect<boolean, never, Proc> =>
+  Effect.gen(function* () {
+    const lines = (args: ReadonlyArray<string>) =>
+      git(dir, args, { timeoutMs: 2_000 }).pipe(
+        Effect.map((out) =>
+          out.status === 0
+            ? out.stdout
+                .split("\n")
+                .map((line) => line.trim())
+                .filter((line) => line !== "")
+            : [],
+        ),
+        Effect.orElseSucceed((): Array<string> => []),
+      );
+    for (const args of EFFECTIVE_ORIGINS) if ((yield* lines(args)).length !== 1) return false;
+    return yield* effectiveOriginsReach(
+      { name: "the folder", originIdentity: identity },
+      dir,
+      (message) => Effect.fail(message),
+    ).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  });

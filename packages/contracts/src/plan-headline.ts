@@ -6,14 +6,8 @@ import {
   reopenedSinceMerge,
   threadPrBadges,
 } from "./completion.ts";
-import {
-  approvalSubject,
-  type PendingRequest,
-  type PlanItem,
-  type SidebarGroup,
-  type Thread,
-  type ThreadStatus,
-} from "./domain.ts";
+import { approvalSubject } from "./approval-words.ts";
+import type { PendingRequest, PlanItem, SidebarGroup, Thread, ThreadStatus } from "./domain.ts";
 import { requiredChecksOf, type GitState, type PrStatus } from "./git.ts";
 import { nextStep, openStep, planText, type PlanStep, type ThreadPlan } from "./thread-plan.ts";
 
