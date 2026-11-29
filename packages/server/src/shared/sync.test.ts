@@ -19,6 +19,7 @@ import {
   planRound,
   SHARED_DELETE_FREE,
   type SharedBase,
+  type SharedRound,
   type SharedSide,
   syncRound,
   tooManyDeletes as tooMany,
@@ -32,6 +33,20 @@ let host: SharedTree;
 const side = (tree: SharedTree): SharedSide => tree;
 const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect);
 const round = (base: SharedBase) => run(syncRound(side(server), side(host), base));
+const cutAt = (steps: number) => (base: SharedBase) =>
+  run(syncRound(side(server), side(host), base, { steps, within: "1 minute" }));
+/** Rounds of `steps` each until one isn't cut, as the mirror loop runs them. */
+const roundsOf = async (steps: number, base: SharedBase) => {
+  const done: SharedRound[] = [];
+  let last = base;
+  for (let n = 0; n < 50; n += 1) {
+    const one = await cutAt(steps)(last);
+    done.push(one);
+    last = one.base;
+    if (!one.cut) break;
+  }
+  return done;
+};
 
 const put = async (root: string, path: string, text: string, mtimeSeconds?: number) => {
   const file = join(root, path);
@@ -284,6 +299,63 @@ describe("a mirror that lost its files", () => {
     expect((await run(host.list)).entries).toHaveLength(32);
     expect(await serverFiles()).toBe(32);
     expect(await text(server.root, "draft.md")).toBe("not sent yet");
+  });
+});
+
+describe("a round cut by its budget", () => {
+  it("agrees only on what is on both sides, so the next round deletes nothing and finishes", async () => {
+    for (let n = 0; n < 30; n += 1) await put(server.root, `notes/n-${n}.md`, `n${n}`);
+    const first = await cutAt(10)(NO_BASE);
+    expect(first).toMatchObject({ copied: 10, left: 20, cut: true });
+    const onHost = new Map((await run(host.list)).entries.map((e) => [e.path, e.sha256]));
+    for (const [path, sha256] of Object.entries(first.base.files))
+      expect(onHost.get(path), path).toBe(sha256);
+    const rest = await roundsOf(10, first.base);
+    expect(rest.reduce((sum, r) => sum + r.deleted, 0)).toBe(0);
+    expect(rest.reduce((sum, r) => sum + r.copied, 0)).toBe(20);
+    expect(await serverFiles()).toBe(30);
+    expect((await run(host.list)).entries).toHaveLength(30);
+    expect(Object.keys(rest.at(-1)!.base.files)).toHaveLength(30);
+  });
+
+  it("keeps what was agreed for a change it never reached", async () => {
+    const agreedOn = await agreeOn(5);
+    for (let n = 0; n < 5; n += 1) await put(server.root, `frames/f-${n}.txt`, `changed ${n}`);
+    const done = await cutAt(2)(agreedOn.base);
+    expect(done).toMatchObject({ copied: 2, left: 3 });
+    // notes.md, unchanged, and the three changes the round never reached keep their entries.
+    const kept = Object.entries(agreedOn.base.files).filter(
+      ([path, sha256]) => done.base.files[path] === sha256,
+    );
+    expect(kept).toHaveLength(4);
+    const again = await roundsOf(2, done.base);
+    expect(again.reduce((sum, r) => sum + r.copied, 0)).toBe(3);
+    expect(await text(host.root, "frames/f-4.txt")).toBe("changed 4");
+  });
+
+  it("still refuses, in every round, a delete the cap refuses whole", async () => {
+    const first = await agreeOn(30);
+    await rm(join(host.root, "frames"), { recursive: true });
+    // Five steps a round: a slice of five deletes would pass the cap; the whole thirty don't.
+    const rounds = await roundsOf(5, first.base);
+    expect(rounds.length).toBeGreaterThan(1);
+    expect(rounds[0]!.refused).toMatchObject([{ on: "server" }]);
+    expect(rounds[0]!.refused[0]!.paths).toHaveLength(30);
+    expect(rounds.reduce((sum, r) => sum + r.deleted, 0)).toBe(0);
+    expect(await serverFiles()).toBe(31);
+    expect(await text(host.root, "frames/f-29.txt")).toBe("f29");
+  });
+
+  it("goes deletes first, then the machine's files up, then what the machine is owed", async () => {
+    const first = await agreeOn(0);
+    await put(server.root, "down.md", "to the machine");
+    await put(host.root, "up.md", "from the machine");
+    await rm(join(host.root, "notes.md"));
+    const done = await cutAt(2)(first.base);
+    expect(done).toMatchObject({ deleted: 1, copied: 1, copiedUp: 1, left: 1, cut: true });
+    expect(await exists(server.root, "notes.md")).toBe(false);
+    expect(await text(server.root, "up.md")).toBe("from the machine");
+    expect(await exists(host.root, "down.md")).toBe(false);
   });
 });
 

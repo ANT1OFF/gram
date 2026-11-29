@@ -2,7 +2,7 @@ import { HostId, HostUnavailable, type Thread, ThreadId, WorkspaceId } from "@gr
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -33,6 +33,8 @@ const folders = (
     slowWrites?: (path: string) => boolean;
     firstCopy?: Duration.Input;
     hostRoot?: string;
+    every?: Duration.Input;
+    steps?: number;
   } = {},
 ) => {
   const plain = sharedOnHost(options.hostRoot ?? join(dir, "host"));
@@ -47,11 +49,20 @@ const folders = (
     connected && id === REMOTE
       ? Effect.succeed({ id, shared } as unknown as WorkerHost)
       : Effect.fail(new HostUnavailable({ hostId: id, message: "away" }));
-  return makeSharedFolders(join(dir, "data"), { get }, "20 millis", {
-    round: "10 seconds",
-    firstCopy: options.firstCopy ?? "10 seconds",
-  });
+  return makeSharedFolders(
+    join(dir, "data"),
+    { get },
+    options.every ?? "20 millis",
+    { round: "10 seconds", firstCopy: options.firstCopy ?? "10 seconds" },
+    { steps: options.steps ?? 200, within: "20 seconds" },
+  );
 };
+
+const has = (root: string, path: string) =>
+  stat(join(root, path)).then(
+    () => true,
+    () => false,
+  );
 
 describe("shared folders", () => {
   it("gives a thread on this machine the folder kept with Gram's data", async () => {
@@ -126,6 +137,116 @@ describe("shared folders", () => {
           expect(
             yield* Effect.promise(() => readFile(join(path!, "evidence", "shot-5.png"), "utf8")),
           ).toHaveLength(4096 * 5);
+        }),
+      ),
+    );
+  });
+
+  it("sends a file written on the machine while its first copy is under way, before the copy ends", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Twenty files that take 300 ms each to reach the machine: six seconds of first copy.
+          const f = yield* folders(true, {
+            slowWrites: () => true,
+            firstCopy: "100 millis",
+            steps: 3,
+          });
+          const own = yield* f.folderOf(WS);
+          yield* Effect.promise(async () => {
+            await mkdir(join(own!, "evidence"));
+            for (let n = 0; n < 20; n += 1)
+              await writeFile(join(own!, "evidence", `shot-${n}.png`), `shot ${n}`);
+          });
+          const path = yield* f.forSession(threadOn(REMOTE));
+          yield* Effect.promise(async () => {
+            await mkdir(join(path!, "judges"));
+            await writeFile(join(path!, "judges", "verdict.md"), "approve");
+          });
+          let waited = 0;
+          while (!(yield* Effect.promise(() => has(own!, "judges/verdict.md"))) && waited < 4000) {
+            yield* Effect.sleep("20 millis");
+            waited += 20;
+          }
+          expect(
+            yield* Effect.promise(() => readFile(join(own!, "judges", "verdict.md"), "utf8")),
+          ).toBe("approve");
+          // The first copy is still bringing the rest.
+          const arrived = yield* Effect.promise(async () => {
+            let count = 0;
+            for (let n = 0; n < 20; n += 1)
+              if (await has(path!, `evidence/shot-${n}.png`)) count += 1;
+            return count;
+          });
+          expect(arrived).toBeLessThan(20);
+        }),
+      ),
+    );
+  });
+
+  it("brings a newly joined machine newer files before older ones of the same size", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders(true, { slowWrites: () => true, firstCopy: "10 millis" });
+          const own = yield* f.folderOf(WS);
+          const day = 86_400;
+          // Written in name order, so neither name nor order of writing gives the answer away.
+          const files = [
+            { path: "a-oldest.md", at: 1_700_000_000 },
+            { path: "b-newest.md", at: 1_700_000_000 + 3 * day },
+            { path: "c-older.md", at: 1_700_000_000 + day },
+            { path: "d-newer.md", at: 1_700_000_000 + 2 * day },
+          ];
+          yield* Effect.promise(async () => {
+            for (const { path, at } of files) {
+              await writeFile(join(own!, path), path);
+              await utimes(join(own!, path), at, at);
+            }
+            // Newer than all of them, but larger than 64 KiB: it comes after the small ones.
+            await writeFile(join(own!, "e-large.bin"), "x".repeat(100 * 1024));
+          });
+          const path = yield* f.forSession(threadOn(REMOTE));
+          const order: string[] = [];
+          const all = [...files.map((file) => file.path), "e-large.bin"];
+          for (let waited = 0; order.length < all.length && waited < 5000; waited += 20) {
+            for (const name of all)
+              if (!order.includes(name) && (yield* Effect.promise(() => has(path!, name))))
+                order.push(name);
+            yield* Effect.sleep("20 millis");
+          }
+          expect(order).toEqual([
+            "b-newest.md",
+            "d-newer.md",
+            "c-older.md",
+            "a-oldest.md",
+            "e-large.bin",
+          ]);
+        }),
+      ),
+    );
+  });
+
+  it("sends only the machine's own files up at a stop, deleting nothing anywhere", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders(true, { every: "1 hour" });
+          const own = yield* f.folderOf(WS);
+          yield* Effect.promise(() => writeFile(join(own!, "gone.md"), "agreed"));
+          const path = yield* f.forSession(threadOn(REMOTE));
+          expect(yield* Effect.promise(() => has(path!, "gone.md"))).toBe(true);
+          yield* Effect.promise(async () => {
+            await writeFile(join(path!, "report.md"), "from there");
+            await writeFile(join(own!, "brief-2.md"), "from here");
+            await rm(join(own!, "gone.md"));
+          });
+          expect(yield* f.flush(REMOTE)).toBe(0);
+          expect(yield* Effect.promise(() => readFile(join(own!, "report.md"), "utf8"))).toBe(
+            "from there",
+          );
+          expect(yield* Effect.promise(() => has(path!, "brief-2.md"))).toBe(false);
+          expect(yield* Effect.promise(() => has(path!, "gone.md"))).toBe(true);
         }),
       ),
     );
