@@ -7,7 +7,6 @@ import {
   type Autonomy,
   autonomyOf,
   type CatalogueRow,
-  type Checkout,
   connectorEntryProblem,
   customModelsOf,
   type GitState,
@@ -38,7 +37,7 @@ import {
   type WorkspaceId,
   type WorkspaceState,
 } from "@gram/contracts";
-import { Proc, samePathKey, samePath, basename, tryRepoRoots } from "@gram/git";
+import { Proc, samePathKey, tryRepoRoots } from "@gram/git";
 import * as Clock from "effect/Clock";
 import type * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -125,7 +124,6 @@ import { WorkerHosts } from "../../host/worker-host.ts";
 import { Conversations } from "../../embedding/conversations.ts";
 import { workerMachinesOffered } from "./worker-machines-offered.ts";
 import { heldBriefOf } from "../limit-pause.ts";
-import type { PromptWorktree } from "../prompt.ts";
 import { prMarkOf } from "./pr-mark.ts";
 
 export { prMarkOf };
@@ -145,15 +143,7 @@ export const OUTBOX_UNREADABLE_DETAIL =
 export const heldOf = (outbox: OutboxState) =>
   (outbox.heldBriefs ?? []).map(heldBriefOf).toSorted((a, b) => a.until - b.until);
 
-/** The project a checkout belongs to: the one whose root is its repo's main checkout. */
-export const projectOfCheckout = (
-  projects: Iterable<Project>,
-  checkout: Checkout,
-): Project | undefined => {
-  const root = checkout.repoRoot ?? checkout.path;
-  for (const project of projects) if (samePath(project.root, root)) return project;
-  return undefined;
-};
+export { extraRepoFactsOf, projectOfCheckout, worktreesOf } from "./checkout-projects.ts";
 
 /** The threads the workspace's current orchestrator spawned, parked ones included. */
 export const workersOf = (threads: ReadonlyArray<Thread>, state: WorkspaceState) => {
@@ -176,19 +166,6 @@ export interface OutsideRepo {
 /** A repo as a card names it: one Gram doesn't know yet with its folder, to be checked. */
 export const repoLabel = (repo: OutsideRepo): string =>
   repo.unknown === true ? `${repo.name} (${repo.root})` : repo.name;
-
-/** A worker's other worktrees as its prompt and the tools' results name them. */
-export const worktreesOf = (
-  projects: Iterable<Project>,
-  extras: ReadonlyArray<Checkout>,
-): ReadonlyArray<PromptWorktree> => {
-  const known = [...projects];
-  return extras.map((extra) => ({
-    project: projectOfCheckout(known, extra)?.name ?? basename(extra.repoRoot ?? extra.path),
-    path: extra.path,
-    ...(extra.branch === undefined ? {} : { branch: extra.branch }),
-  }));
-};
 
 /** The `deliveryFailed` pause for an orchestrator in error: the one a recovery lifts by itself. */
 export const IN_ERROR_DETAIL =

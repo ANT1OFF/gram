@@ -1,5 +1,8 @@
 import {
+  checkoutRepoName,
+  checkoutRepoOf,
   effectiveCheckout,
+  sameRepoName,
   samePr,
   type BoundPr,
   type GitState,
@@ -58,8 +61,6 @@ export interface RepoNames {
 
 const shortRepo = (repo: string) => repo.split("/").at(-1) ?? repo;
 
-const baseName = (path: string) => path.replace(/\/+$/, "").split("/").at(-1) ?? path;
-
 const SETTLED = new Set(["merged", "closed"]);
 
 /** How many PRs the thread has: its own (bound, else its branch's) and those it follows. */
@@ -76,9 +77,11 @@ export const showsRepoSections = (thread: ReposThread, git: GitState | undefined
 /**
  * One section per repository, in the order the thread names them: its own repository first, then
  * the others that have a PR, then a PR in a repository it has no worktree in, and last the
- * repositories with none, each a quiet row. A PR belongs to its checkout's repository by origin for
- * the thread's own, else by the repository's short name; a second PR in one repository gets a
- * section of its own.
+ * repositories with none, each a quiet row. A PR belongs to the checkout of its repository, by the
+ * origin Gram recorded for the checkout (`checkoutRepoOf`), which a clone on another machine has
+ * though its git state names no origin; else by the thread's own origin, else by the repository's
+ * short name. A second PR in one repository gets a section of its own, and two checkouts of one
+ * repository take its PRs in turn, told apart by their branches.
  */
 export function repoSectionsOf(
   thread: ReposThread,
@@ -89,10 +92,17 @@ export function repoSectionsOf(
   const extras = thread.extraCheckouts ?? [];
   const named = names.others.length === extras.length;
   const places = [
-    { key: own.path, name: names.primary, branch: git?.branch ?? own.branch, local: true },
+    {
+      key: own.path,
+      name: names.primary,
+      repo: checkoutRepoOf(own) ?? git?.origin,
+      branch: git?.branch ?? own.branch,
+      local: true,
+    },
     ...extras.map((extra, index) => ({
       key: extra.path,
-      name: named ? names.others[index]! : baseName(extra.repoRoot ?? extra.path),
+      name: named ? names.others[index]! : checkoutRepoName(extra),
+      repo: checkoutRepoOf(extra),
       branch: extra.branch,
       local: false,
     })),
@@ -147,9 +157,13 @@ export function repoSectionsOf(
   const loose: RepoSection[] = [];
   for (const { pr, local } of prs) {
     const short = pr.fullRepo === undefined ? undefined : shortRepo(pr.fullRepo).toLowerCase();
-    const place = local
-      ? places[0]
-      : places.find((each) => !each.local && each.name.toLowerCase() === short);
+    const place =
+      places.find((each) => !taken.has(each.key) && sameRepoName(each.repo, pr.fullRepo)) ??
+      (local
+        ? places[0]
+        : places.find(
+            (each) => !each.local && each.repo === undefined && each.name.toLowerCase() === short,
+          ));
     if (place !== undefined && !taken.has(place.key)) {
       taken.set(place.key, pr);
       continue;
