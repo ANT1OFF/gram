@@ -114,6 +114,11 @@ origin. The server's site then holds a session of the same person as the app's s
 browser would after they signed in there, so the scope is asked for only of a server that names
 the endpoint, and the person grants it there as any other.
 
+A server that fronts Gram cells with such a session marks the person's statement as a window's
+sign-in ([Docker](DOCKER.md), `crit` `window`). The cell then refuses them what would outlast the
+sign-in (shared memory, the orchestrator's charter and standing, project scripts, lasting
+approvals), and a cell too old to know the mark refuses the statement outright.
+
 ## What waits on you, sent to a hosted server
 
 With the app signed in to a hosted server that names `asks_endpoint`, the person can let one of

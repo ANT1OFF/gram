@@ -22,6 +22,13 @@ import * as Predicate from "effect/Predicate";
  * - `role`: `member`, who may do everything, or `viewer`, who may only read;
  * - `iat` and `exp`: seconds. A statement lives at most {@link MAX_LIFETIME_SECONDS}.
  *
+ * A person's statement may also say they signed in through a window's sign-in: one another app
+ * lent a window of its own, which lasts only as long as that app's sign-in does. Its header then
+ * carries {@link WINDOW_PARAM} `true`, named in `crit` (RFC 7515, section 4.1.11), and nothing
+ * else in `crit`. A server that doesn't know the parameter refuses the statement for its `crit`, so
+ * a proxy can't sign such a person in to a server that would let them do more than a window may
+ * (`rpc/window-reach.ts`). The person is then {@link Actor} `window`.
+ *
  * The platform in front can also speak for itself, as no person: a statement whose header has
  * `typ` {@link SERVICE_TYP}, with `role` `service` and a `path` claim naming the one path it is
  * for. It is let through only to register and remove the hosts it starts and to move workspaces
@@ -54,7 +61,18 @@ export interface Actor {
   /** What to show for them; their id when the proxy named none. */
   readonly name: string;
   readonly role: ActorRole;
+  /**
+   * They signed in through a window's sign-in ({@link WINDOW_PARAM}): they may do the workspace's
+   * work and change nothing that would outlast that sign-in (`rpc/window-reach.ts`).
+   */
+  readonly window?: true;
 }
+
+/**
+ * The JOSE header parameter that marks a person's statement as a window's sign-in, always named
+ * in `crit` with it.
+ */
+export const WINDOW_PARAM = "window";
 
 export interface FrontedIdentityConfig {
   readonly issuer: string;
@@ -179,7 +197,17 @@ export const verifyIdentity = (
   const header = parseObject(headerBytes);
   if (header === undefined) return refuse("malformed");
   if (header["alg"] !== "EdDSA") return refuse("algorithm");
-  if ("crit" in header || "b64" in header || "jwk" in header || "jku" in header || "x5u" in header)
+  if ("b64" in header || "jwk" in header || "jku" in header || "x5u" in header)
+    return refuse("malformed");
+  const crit = header["crit"];
+  const window =
+    crit === undefined
+      ? false
+      : Array.isArray(crit) && crit.length === 1 && crit[0] === WINDOW_PARAM
+        ? true
+        : undefined;
+  if (window === undefined) return refuse("malformed");
+  if (WINDOW_PARAM in header !== window || (window && header[WINDOW_PARAM] !== true))
     return refuse("malformed");
   const kid = header["kid"];
   if (kid !== undefined && typeof kid !== "string") return refuse("malformed");
@@ -221,6 +249,7 @@ export const verifyIdentity = (
   const role = claims["role"];
   const forService = header["typ"] === SERVICE_TYP;
   if (forService !== (role === SERVICE_ROLE)) return refuse("role");
+  if (window && (forService || header["typ"] === DEVICE_TYP)) return refuse("role");
   if (forService) {
     const path = claims["path"];
     if (typeof path !== "string" || !/^\/[a-z/-]{0,64}$/.test(path)) return refuse("role");
@@ -243,7 +272,7 @@ export const verifyIdentity = (
       return refuse("role");
     return { ok: true, device: { actor: { id, name, role }, publicKey, workspace, path } };
   }
-  return { ok: true, actor: { id, name, role } };
+  return { ok: true, actor: window ? { id, name, role, window } : { id, name, role } };
 };
 
 /** The environment a fronted server is configured by. All four are set, or none. */

@@ -9,6 +9,7 @@ import {
   DEVICE_TYP,
   SERVICE_TYP,
   verifyIdentity,
+  WINDOW_PARAM,
 } from "./fronted-identity.ts";
 import { makeTestProxy, signStatement } from "./fronted-identity.testing.ts";
 
@@ -153,6 +154,52 @@ describe("a fronting proxy's signed identity", () => {
     expect(check(proxy.statement({}, { header: { crit: ["exp"] } }))).toEqual({
       ok: false,
       reason: "malformed",
+    });
+  });
+
+  test("says a person signed in through a window's sign-in only in a header named critical", () => {
+    const window = { crit: [WINDOW_PARAM], [WINDOW_PARAM]: true };
+    expect(check(proxy.statement({}, { header: window }))).toEqual({
+      ok: true,
+      actor: { id: "user-ada", name: "Ada", role: "member", window: true },
+    });
+    expect(check(proxy.statement({ role: "viewer" }, { header: window }))).toEqual({
+      ok: true,
+      actor: { id: "user-ada", name: "Ada", role: "viewer", window: true },
+    });
+    // Without `crit` a server that doesn't know the mark would take it as anyone's: refused here,
+    // as is any other `crit`, a mark of another value, or one on a device's or service's statement.
+    for (const header of [
+      { [WINDOW_PARAM]: true },
+      { crit: [WINDOW_PARAM] },
+      { crit: [WINDOW_PARAM], [WINDOW_PARAM]: false },
+      { crit: [WINDOW_PARAM, "exp"], [WINDOW_PARAM]: true },
+      { crit: WINDOW_PARAM, [WINDOW_PARAM]: true },
+    ])
+      expect([header, check(proxy.statement({}, { header }))]).toEqual([
+        header,
+        { ok: false, reason: "malformed" },
+      ]);
+    expect(
+      check(
+        proxy.statement(
+          { role: "service", path: "/x" },
+          { header: { ...window, typ: SERVICE_TYP } },
+        ),
+      ),
+    ).toEqual({ ok: false, reason: "role" });
+    const device = { device_key: "A".repeat(42) + "E", workspace: "w1", path: "/desktop/device" };
+    expect(check(proxy.statement(device, { header: { ...window, typ: DEVICE_TYP } }))).toEqual({
+      ok: false,
+      reason: "role",
+    });
+    // The mark is sealed onto the connection with the person, and kept off when absent.
+    const marked = { id: "user-ada", name: "Ada", role: "member" as const, window: true as const };
+    expect(actorOf(actorHeadersForTests(marked))).toEqual(marked);
+    expect(actorOf(actorHeadersForTests({ id: "u", name: "U", role: "member" }))).toEqual({
+      id: "u",
+      name: "U",
+      role: "member",
     });
   });
 

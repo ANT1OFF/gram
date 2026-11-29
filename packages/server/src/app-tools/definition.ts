@@ -132,7 +132,8 @@ export interface AppToolDefinition<S extends ToolInput = ToolInput, T = S["Type"
   readonly alwaysAsks?: true;
   /**
    * Who may approve this tool's card (`ApprovalReach`): `deployment` for a call that does what only
-   * the deployment may do directly, `localApp` for what only the local app may. Absent, anyone who
+   * the deployment may do directly, `localApp` for what only the local app may, `lasting` for one
+   * that sets up what goes on after the work at hand (a routine). Absent, anyone who
    * may answer the thread, as for work on the thread itself: a push or a pull request.
    */
   readonly approvalReach?: ApprovalReach;

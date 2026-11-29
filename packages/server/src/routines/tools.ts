@@ -220,6 +220,7 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
           'Save a routine: a brief on a `schedule` ("daily HH:MM", "weekdays HH:MM", "weekly mon HH:MM", "every N hours"; local) or `on` an event ("review requested [owner/repo]", "pr ready", "ci failed [branch]", "release npm|github NAME [min-age DAYS]"). "worker" runs in `project` on `model`; "orchestrator" briefs you. Asks the user.',
       },
       audience: ["orchestrator", "worker"],
+      approvalReach: "lasting",
       input: Schema.Struct({
         name: RoutineName,
         brief: RoutineBrief,
@@ -275,6 +276,7 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
           "Change a routine named by `routine`; only given fields change, as in routine_create. The user approves all but `off: true` alone or `remove: true` (its workers carry on). Turning on or rescheduling counts from now.",
       },
       audience: ["orchestrator"],
+      approvalReach: "lasting",
       input: Schema.Struct({
         routine: Schema.String,
         name: Schema.optionalKey(RoutineName),
