@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { TurnId } from "@gram/contracts";
 import { featuresOf, isLiveWorker, type WorkerFacts } from "./ledger.ts";
 
 // A worker's state while some of what decides it is still to be looked up.
@@ -59,18 +60,20 @@ describe("a merged worker whose PR badge isn't looked up yet", () => {
   });
 });
 
+const step = (status: "todo" | "done") => ({
+  id: `s-${status}`,
+  text: status,
+  status,
+  source: "agent",
+});
+
+const planned = (...statuses: ReadonlyArray<"todo" | "done">) =>
+  ({
+    plan: { goal: "g", steps: statuses.map(step), basis: "", updatedAt: 1, updatedBy: "agent" },
+    turnPlan: undefined,
+  }) as unknown as WorkerFacts["plan"];
+
 describe("a merged worker with work left", () => {
-  const step = (status: "todo" | "done") => ({
-    id: `s-${status}`,
-    text: status,
-    status,
-    source: "agent",
-  });
-  const planned = (...statuses: ReadonlyArray<"todo" | "done">) =>
-    ({
-      plan: { goal: "g", steps: statuses.map(step), basis: "", updatedAt: 1, updatedBy: "agent" },
-      turnPlan: undefined,
-    }) as unknown as WorkerFacts["plan"];
   const done = { threadId: "w", state: "done", summary: "s", at: 10 } as WorkerFacts["lastReport"];
 
   it("has open work while its plan has steps left, and is finished once they are done", () => {
@@ -84,7 +87,12 @@ describe("a merged worker with work left", () => {
   });
 
   it("has open work when its last turn was cut after its report, unless a stop was asked", () => {
-    const cut = { id: "t2", startedAt: 20, endedAt: 30, reason: "interrupted" } as const;
+    const cut = {
+      id: TurnId.make("t2"),
+      startedAt: 20,
+      endedAt: 30,
+      reason: "interrupted" as const,
+    };
     expect(row(facts({ lastReport: done, lastTurn: cut })).openWork).toBe("turnCut");
     const asked = { started: true, stoppedTurn: "t2" } as WorkerFacts["memo"];
     expect(row(facts({ lastReport: done, lastTurn: cut, memo: asked })).openWork).toBeUndefined();

@@ -375,7 +375,6 @@ export type Signal =
   | { readonly type: "handoffRetry"; readonly workspaceId: WorkspaceId }
   | { readonly type: "contextLow"; readonly workspaceId: WorkspaceId }
   | { readonly type: "outboxUnreadable"; readonly workspaceId: WorkspaceId }
-  | { readonly type: "idleSweep" }
   | { readonly type: "boot" };
 
 const CATALOGUE_WAIT = "3 seconds";
@@ -445,8 +444,6 @@ export const SIGNAL_COALESCING: Coalescing<Signal> = {
       }
       case "limitHeadroom":
         return "limits";
-      case "idleSweep":
-        return "idle";
       case "boot":
         return undefined;
     }
@@ -455,8 +452,7 @@ export const SIGNAL_COALESCING: Coalescing<Signal> = {
     if (
       signal.type === "gitState" ||
       signal.type === "contextLow" ||
-      signal.type === "limitHeadroom" ||
-      signal.type === "idleSweep"
+      signal.type === "limitHeadroom"
     )
       return signal.type;
     if (signal.type !== "hub") return undefined;
