@@ -1,5 +1,6 @@
 import { ledgerPrsOf } from "./ci-fix-ownership.ts";
 import * as Schema from "effect/Schema";
+import { isSpendCap } from "./agent-failure.ts";
 import { ChecksRollup } from "./git.ts";
 import { ThreadId, WorkspaceId } from "./ids.ts";
 import {
@@ -16,6 +17,9 @@ import {
   WorkerState,
 } from "./orchestration.ts";
 import * as Predicate from "effect/Predicate";
+
+/** A worker stopped by a spend cap, in the words its row and the ledger give it. */
+export const SPEND_CAP_LINE = "paused at spend cap";
 
 /** The five stations of a card's stage line, in order. */
 export const FeatureStation = Schema.Literals(["briefed", "working", "checks", "review", "merged"]);
@@ -248,7 +252,11 @@ export const nowLineOf = (
     const report = worker.lastReport;
     switch (worker.state) {
       case "error":
-        return worker.lastError?.lostMachine === true ? "machine lost" : "stopped on an error";
+        return worker.lastError?.lostMachine === true
+          ? "machine lost"
+          : worker.lastError !== undefined && isSpendCap(worker.lastError)
+            ? SPEND_CAP_LINE
+            : "stopped on an error";
       case "merged":
         return worker.pr === undefined ? "merged" : `merged as #${worker.pr.number}`;
       case "delivered":

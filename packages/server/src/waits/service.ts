@@ -21,6 +21,7 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -144,6 +145,11 @@ export interface ThreadWaitsShape {
   ): Effect.Effect<ReadonlyArray<WaitItem>>;
   /** Late-bound by the runtimes, which depend on this service. */
   bindTranscript(transcript: WaitTranscript): Effect.Effect<void>;
+  /**
+   * Runs `effect`, a `put` or `resolve`, on a fiber of its own, for a caller that holds the
+   * thread's runtime lock: drawing the item's chip in the transcript takes it.
+   */
+  aside(effect: Effect.Effect<void>): Effect.Effect<void>;
 }
 
 /** Which version of an item this is: any change to it, Done and Undo included, moves it on. */
@@ -172,6 +178,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
       const store = yield* ThreadStore;
       const hub = yield* EventHub;
       const writes = yield* Semaphore.make(1);
+      const asides = yield* FiberSet.make<void>();
       let transcript: WaitTranscript | undefined;
 
       const restyle = (threadId: ThreadId, item: WaitItem, state?: "revised") =>
@@ -377,6 +384,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
           Effect.sync(() => {
             transcript = bound;
           }),
+        aside: (effect) => FiberSet.run(asides, effect).pipe(Effect.asVoid),
       });
     }),
   );
