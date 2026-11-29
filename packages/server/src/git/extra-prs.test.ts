@@ -4,8 +4,15 @@ import { describe, expect, it } from "vitest";
 import {
   addExtraPr,
   applyPrEdit,
+  armedElsewhereRefusal,
+  bindAsMain,
+  mainOrFollowed,
+  bindingOf,
   bindMainPr,
+  editBinding,
   editMainPr,
+  editPr,
+  reboundPr,
   hidePr,
   narrowThreadHiddenPrs,
   promoteExtraPr,
@@ -90,15 +97,37 @@ describe("extra PRs", () => {
     ).toBeDefined();
   });
 
-  it("promotes an extra and demotes the primary without its review monitor", () => {
+  it("promotes an extra and demotes the primary with its monitors and dependencies", () => {
+    const dependsOn = [{ repo: "example/lib", number: 3, setBy: "thread" as const, setAt: 1 }];
     const thread = addExtraPr(
-      { ...base, boundPr: primary },
+      { ...base, boundPr: { ...primary, dependsOn, seen: { head: "a1" } } },
       { repo: "example/web", number: 8 },
       false,
     ).thread!;
     const promoted = promoteExtraPr(thread, { repo: "example/web", number: 8 }).thread!;
     expect(promoted.boundPr).toEqual({ repo: "example/web", number: 8, monitor: false });
-    expect(promoted.extraPrs).toEqual([{ repo: "example/api", number: 412, monitor: true }]);
+    expect(promoted.extraPrs).toEqual([{ ...primary, dependsOn }]);
+  });
+
+  it("edits a binding in place, main or extra, and never moves one", () => {
+    const intent = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+    const thread = addExtraPr(
+      { ...base, boundPr: primary },
+      { repo: "example/web", number: 8 },
+      false,
+    ).thread!;
+    const armed = editBinding(thread, { repo: "EXAMPLE/web", number: 8 }, (bound) => ({
+      ...bound,
+      mergeWhenReady: intent,
+    }));
+    expect(armed.boundPr).toBe(thread.boundPr);
+    expect(bindingOf(armed, { repo: "example/web", number: 8 })?.mergeWhenReady).toEqual(intent);
+    expect(editBinding(thread, { repo: "example/web", number: 9 }, () => primary)).toBe(thread);
+    expect(editPr({ repo: "example/web", number: 9 }, (bound) => bound)(thread).refused).toContain(
+      "isn't bound",
+    );
+    // Binding that extra as the main PR keeps its intent rather than dropping it.
+    expect(reboundPr(armed, { repo: "example/web", number: 8 }).mergeWhenReady).toEqual(intent);
   });
 
   it("won't move the primary out from under babysit mode", () => {
@@ -120,6 +149,46 @@ describe("extra PRs", () => {
     const bound = bindMainPr(thread, { repo: "EXAMPLE/web", number: 8, monitor: false });
     expect(bound.boundPr).toEqual({ repo: "EXAMPLE/web", number: 8, monitor: false });
     expect(bound.extraPrs).toEqual([{ repo: "example/web", number: 9, monitor: false }]);
+  });
+
+  it("binds a followed PR as main with its binding whole, and not one another thread arms", () => {
+    const held = {
+      repo: "example/web",
+      number: 8,
+      monitor: true,
+      dependsOn: [{ repo: "example/lib", number: 3, setBy: "orchestrator" as const, setAt: 1 }],
+      mergeWhenReady: {
+        method: "squash" as const,
+        allowedBy: "user" as const,
+        hold: "after the release",
+        heldBy: "orchestrator" as const,
+        after: [{ repo: "example/lib", number: 3 }],
+        setAt: 1,
+      },
+    };
+    const following = { ...base, extraPrs: [held] };
+    const bare = { repo: "example/web", number: 8, monitor: false, reviewMonitor: true };
+    expect(bindMainPr(following, bare).boundPr).toEqual({ ...held, ...bare });
+    const other = { ...base, id: "t2", title: "other" } as Thread;
+    expect(bindAsMain([following], bare)(other).refused).toContain("is set to merge from");
+    expect(bindAsMain([following], bare)(following).thread?.boundPr?.mergeWhenReady).toEqual(
+      held.mergeWhenReady,
+    );
+  });
+
+  it("never writes back an intent read before the write over the followed PR as it is now", () => {
+    const old = { method: "squash" as const, allowedBy: "user" as const, setAt: 1 };
+    const stale = { repo: "example/web", number: 8, monitor: false, mergeWhenReady: old };
+    const held = { ...old, hold: "after the release", heldBy: "orchestrator" as const, setAt: 2 };
+    const now = { ...base, extraPrs: [{ ...stale, mergeWhenReady: held }] };
+    expect(bindMainPr(now, { ...stale, reviewMonitor: true }).boundPr).toEqual({
+      ...stale,
+      mergeWhenReady: held,
+      reviewMonitor: true,
+    });
+    const disarmed = { ...base, extraPrs: [{ repo: "example/web", number: 8, monitor: false }] };
+    expect(bindMainPr(disarmed, stale).boundPr?.mergeWhenReady).toBeUndefined();
+    expect(mainOrFollowed(now, stale).mergeWhenReady).toEqual(held);
   });
 
   it("validates a reference", () => {
@@ -170,7 +239,9 @@ describe("extra PRs", () => {
     await Effect.runPromise(promote);
     await Effect.runPromise(toggle);
     expect(row.boundPr).toEqual({ repo: "example/web", number: 8, monitor: false });
-    expect(row.extraPrs).toEqual([{ repo: "example/api", number: 412, monitor: true }]);
+    expect(row.extraPrs).toEqual([
+      { repo: "example/api", number: 412, monitor: true, reviewMonitor: true },
+    ]);
   });
 
   it("hides a PR's row without touching its binding, once per PR and up to the cap", () => {
@@ -226,6 +297,37 @@ describe("extra PRs", () => {
   });
 });
 
+describe("binding a PR another thread has armed", () => {
+  it("is refused as a main PR while that thread, not archived, has it set to merge", () => {
+    const pr = { repo: "example/web", number: 7 };
+    const intent = { requestedAt: 1, allowedBy: "autonomy" } as never;
+    const armedExtra = {
+      ...base,
+      id: "t2",
+      title: "Web worker",
+      boundPr: primary,
+      extraPrs: [{ ...pr, monitor: false, mergeWhenReady: intent }],
+    } as unknown as Thread;
+    const following = {
+      ...armedExtra,
+      id: "t3",
+      extraPrs: [{ ...pr, monitor: false }],
+    } as unknown as Thread;
+    expect(armedElsewhereRefusal([armedExtra], "t1", pr)).toContain(
+      "set to merge from “Web worker” [thread t2]",
+    );
+    expect(armedElsewhereRefusal([armedExtra], "t2", pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([{ ...armedExtra, parked: true }], "t1", pr)).toBeUndefined();
+    expect(armedElsewhereRefusal([following], "t1", pr)).toBeUndefined();
+    const armedMain = {
+      ...armedExtra,
+      boundPr: { ...pr, monitor: false, mergeWhenReady: intent },
+      extraPrs: [],
+    } as unknown as Thread;
+    expect(armedElsewhereRefusal([armedMain], "t1", pr)).toBeUndefined();
+  });
+});
+
 describe("monitor marks", () => {
   const seen = { head: "a1", ci: "passing", checks: "pending", reviewId: "PRR_1" } as const;
 
@@ -266,5 +368,15 @@ describe("monitor marks", () => {
     expect(prunedMarks(off).boundPr).toEqual({ repo: "acme/web", number: 7, monitor: false });
     const kept = prunedMarks(ciOnly);
     expect(prunedMarks(kept)).toBe(kept);
+    // A followed PR's review monitor keeps its mark as the main PR's does.
+    const reviewedExtra: Thread = {
+      ...base,
+      extraPrs: [{ repo: "acme/api", number: 3, monitor: true, reviewMonitor: true, seen }],
+    };
+    expect(prunedMarks(reviewedExtra).extraPrs?.[0]?.seen).toEqual({
+      head: "a1",
+      checks: "pending",
+      reviewId: "PRR_1",
+    });
   });
 });

@@ -1,15 +1,19 @@
 import { samePr, type Thread, type ThreadId } from "@gram/contracts";
 import type { ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { fullAutonomyAllows, isDelegated } from "../orchestration/rules.ts";
+import { bindingOf } from "./extra-prs.ts";
 
-/** Exact scope of a recorded per-call approval; no other flag or binding implies provenance. */
+/**
+ * Exact scope of a recorded per-call approval on `pr`'s binding, main or extra; no other flag or
+ * binding implies provenance.
+ */
 export const userMergeAuthorizationMatches = (
   caller: ThreadId,
   thread: Thread,
   pr: { readonly repo: string; readonly number: number },
   method: "squash" | "merge" | "rebase",
 ) => {
-  const bound = thread.boundPr;
+  const bound = bindingOf(thread, pr);
   const intent = bound?.mergeWhenReady;
   const approval = intent?.userAuthorization;
   return (

@@ -2,6 +2,7 @@ import { InvalidState, ORCHESTRATOR_HAS_NO_PR, type BoundPr } from "@gram/contra
 import { createPr, Proc, prDraftFromCommits } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { actionGuard } from "../../embedding/guard.ts";
+import { applyPrEdit, bindAsMain, mainBindRefusal } from "../../git/extra-prs.ts";
 import { GitRefresh } from "../../git/platform.ts";
 import { threadFolder } from "../../git/thread-pr.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
@@ -52,8 +53,18 @@ export const prCreateHandlers = Effect.gen(function* () {
           Effect.mapError((e) => new InvalidState({ message: e.message, threadId })),
         );
         const boundPr: BoundPr = { repo: created.repo, number: created.number, monitor: false };
-        yield* runtimes.updateThread(threadId, (t) => ({ ...t, boundPr }));
+        const edited = yield* applyPrEdit(
+          runtimes.updateThread,
+          threadId,
+          bindAsMain((yield* store.listThreadsForClaims).threads, boundPr),
+        );
         yield* refreshes.request(cwd, true, { expectChange: true });
+        const refused = mainBindRefusal(edited, boundPr);
+        if (refused !== undefined)
+          return yield* new InvalidState({
+            message: `Opened ${created.url}, but ${refused}`,
+            threadId,
+          });
         return created;
       }),
   } satisfies Partial<Handlers>;

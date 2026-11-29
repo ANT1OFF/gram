@@ -60,7 +60,7 @@ const VERDICT_TITLE: Record<ReviewVerdict, string> = {
 };
 
 const reviewRoundTitle = (round: ReviewRound) =>
-  `Review round ${round.number}${round.verdict ? `: ${VERDICT_TITLE[round.verdict]}` : " finished"}`;
+  `Review round ${round.repo === undefined ? "" : `${round.repo}#`}${round.number}${round.verdict ? `: ${VERDICT_TITLE[round.verdict]}` : " finished"}`;
 
 const reviewRoundBody = ({ blockers, unresolved }: ReviewRound["counts"]) =>
   unresolved === 0 ? "No unresolved findings" : `${blockers} blocking, ${unresolved} unresolved`;

@@ -235,6 +235,8 @@ export type ApplySuggestionResult = typeof ApplySuggestionResult.Type;
 /** A completed bot round, published once per round after a quiet window. */
 export const ReviewRound = Schema.Struct({
   number: Schema.Int,
+  /** `owner/repo` of a PR the thread follows beside its main one; absent for the main PR. */
+  repo: Schema.optionalKey(Schema.String),
   reviewId: Schema.String,
   verdict: Schema.optionalKey(ReviewVerdict),
   verdictOnHead: Schema.optionalKey(Schema.Literals(["approved", "changesRequested"])),

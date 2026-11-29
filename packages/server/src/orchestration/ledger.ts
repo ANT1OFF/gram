@@ -384,9 +384,10 @@ const sameRepo = (a: string | undefined, b: string | undefined): boolean =>
 
 const extraRow = (facts: WorkerFacts, bound: BoundPr): WorkerPr => {
   const badge = extraBadge(facts.extraBadges, bound);
+  const monitored = bound.monitor || bound.reviewMonitor === true;
   return badge === undefined
     ? { repo: bound.repo, number: bound.number }
-    : prRow(bound.repo, badge, bound.mergeWhenReady, bound.monitor || bound.reviewMonitor === true);
+    : prRow(bound.repo, badge, bound.mergeWhenReady, monitored, bound.mergeWaiting);
 };
 
 const alsoInOf = (facts: WorkerFacts, workspacePrs: WorkspacePrs): ReadonlyArray<WorkerRepo> =>
