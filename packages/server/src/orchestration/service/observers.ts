@@ -327,7 +327,6 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       return true;
     });
 
-  /** A worker went quiet mid-turn (`active`), or spoke again: the ledger moves, and a new silence wakes. */
   const onQuiet = (thread: Thread, active: boolean) =>
     Effect.gen(function* () {
       const state = yield* listeningWorkspace(thread);

@@ -9,8 +9,6 @@ import {
 } from "@gram/contracts";
 import type { WorkerFacts } from "./ledger.ts";
 
-// What the ledger flags about a worker beyond its state: armed automation, a silent stop, work left.
-
 /** Automation armed on this worker: an idle turn can deliberately yield to these events. */
 export const waitingOnAutomation = (
   thread: Thread,

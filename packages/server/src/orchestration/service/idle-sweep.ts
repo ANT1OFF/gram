@@ -86,7 +86,6 @@ export const runIdleSweep = (
         yield* deps.wake(workspaceId, IDLE_OPEN_WORK_REASON, true);
       });
 
-    /** One sweep of every workspace; one that fails is logged and the rest go on. */
     const sweep = Effect.gen(function* () {
       for (const state of yield* store.listWorkspaces) {
         yield* sweepWorkspace(state.workspace.id).pipe(

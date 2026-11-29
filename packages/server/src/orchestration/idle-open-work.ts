@@ -54,7 +54,6 @@ export interface IdleWorkerFacts {
 
 const AT_REST = new Set(["idle", "cold", "error"]);
 
-/** The open work a worker has, in a few words; `undefined` when it has none. */
 const openWorkText = (worker: IdleWorkerFacts["worker"]): string | undefined => {
   if (worker.openWork === "turnCut") return "its last turn was cut short";
   if (worker.openWork === "planLeft") return "plan steps left after its merge";
