@@ -18,6 +18,13 @@ import {
   type World,
 } from "./test-harness.ts";
 
+const brief = (feature: string) => ({
+  project: "shop",
+  feature,
+  title: feature,
+  brief: `Do ${feature}.`,
+});
+
 const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
@@ -126,6 +133,33 @@ describe.skipIf(!hasGit)("the worker cap under a burst of spawns", () => {
             });
           const results = [yield* Fiber.join(second), yield* Fiber.join(third)];
           expect(results.filter((each) => each._tag === "Success")).toHaveLength(1);
+          expect((yield* orchestration.ledger(workspaceId)).budget.liveWorkers).toBe(2);
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  // A shared spawn its planned machine had no room for is seated on a new one as it goes ahead:
+  // the yes its card got still stands behind it there.
+  it.effect(
+    "keeps a carded spawn's yes when its worker is seated on another machine",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const { thread, workspaceId } = yield* openOrchestrator(world);
+          yield* orchestration.setCharter(workspaceId, {
+            ...DEFAULT_CHARTER,
+            maxConcurrentWorkers: 1,
+          });
+          yield* orchestration.spawnWorker(thread.id, brief("first"), false);
+          const second = brief("second");
+          expect(yield* orchestration.describeSpawn(thread.id, second)).toMatch(/Allow one more/);
+          const spawned = yield* orchestration.spawnWorker(thread.id, second, true, {
+            name: "local",
+            placement: { machine: "local", packing: "shared" },
+          });
+          expect(spawned).toHaveProperty("threadId");
           expect((yield* orchestration.ledger(workspaceId)).budget.liveWorkers).toBe(2);
         }),
       ),

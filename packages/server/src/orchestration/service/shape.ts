@@ -722,11 +722,16 @@ export interface OrchestrationShape {
    * A worker for the orchestrator's brief; a low-priority one at a subscription limit is held
    * instead (`HeldSpawn`), and spawned when the limit resets or a turn on its agent goes through.
    */
-  /** `carded`, as the approval gate told the tool's handler: false marks the input `uncarded`, true `carded`. */
+  /**
+   * `carded`, as the approval gate told the tool's handler: false marks the input `uncarded`, true
+   * `carded`. `seatedInsteadOfPlanned`: the machine its sandbox seated it on instead of
+   * `input.machine`, which had no room; `input` stays the one its card was made for.
+   */
   spawnWorker(
     callerId: ThreadId,
     input: SpawnWorkerInput,
     carded?: boolean,
+    seatedInsteadOfPlanned?: { readonly name: string; readonly placement: WorkerPlacement },
   ): Effect.Effect<SpawnedWorker | HeldSpawn | RouteOffer, AppToolError>;
   /**
    * The caller's workspace's worker brief footer (`briefFooterOf`), for `spawn_worker` to append
