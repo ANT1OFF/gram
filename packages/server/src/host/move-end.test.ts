@@ -176,3 +176,134 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
       }).pipe(Effect.provide(ProcLive)),
   );
 });
+
+/** A remote with main, and a colleague's grace/pr pushed after this computer cloned it. */
+const staleWorld = (dir: string) => {
+  const bare = join(dir, "shop.git");
+  sh(dir, "init", "--quiet", "--bare", "--initial-branch=main", bare);
+  const seed = join(dir, "seed");
+  sh(dir, "clone", "--quiet", bare, seed);
+  identify(seed);
+  write(join(seed, "a.txt"), "a\n");
+  sh(seed, "add", "-A");
+  sh(seed, "commit", "--quiet", "-m", "begin");
+  sh(seed, "push", "--quiet", "origin", "HEAD:main");
+  // This computer cloned before the colleague pushed grace/pr.
+  const clone = join(dir, "clone");
+  sh(dir, "clone", "--quiet", bare, clone);
+  identify(clone);
+  sh(seed, "checkout", "--quiet", "-b", "grace/pr");
+  write(join(seed, "grace.txt"), "grace\n");
+  sh(seed, "add", "-A");
+  sh(seed, "commit", "--quiet", "-m", "grace's work");
+  sh(seed, "push", "--quiet", "origin", "grace/pr");
+  const commit = (cwd: string, file: string) => {
+    write(join(cwd, file), `${file}\n`);
+    sh(cwd, "add", "-A");
+    sh(cwd, "commit", "--quiet", "-m", file);
+  };
+  return { bare, seed, clone, commit, grace: sh(seed, "rev-parse", "HEAD") };
+};
+
+describe.skipIf(!hasGit)(
+  "the branch a move up names, when a fetch or a stale clone brought someone's commits",
+  () => {
+    const namer = Effect.gen(function* () {
+      const end = localMoveEnd({
+        proc: yield* Proc,
+        worktrees: { remove: () => Effect.void },
+        projects: Effect.succeed([]),
+        dataDir: tempDir(),
+      });
+      const identity = cloneIdentityOf("https://github.com/acme/shop.git")!;
+      return (checkout: Checkout) =>
+        upHandOverOf(end, { ...checkout, cloneIdentity: identity }, "this computer");
+    });
+
+    it.live(
+      "a clone that hadn't fetched the colleague's branch: the branch isn't made, nor named",
+      () =>
+        Effect.gen(function* () {
+          const dir = tempDir();
+          const { clone, commit } = staleWorld(dir);
+          const named = yield* namer;
+          const at = yield* createWorktree({
+            repoPath: clone,
+            branch: "grace/pr",
+            base: "main",
+            openCheckouts: [],
+          });
+          // Origin itself has grace/pr, though this clone hadn't seen it.
+          expect(at.checkout.branchMade).toBeUndefined();
+          identify(at.checkout.path);
+          sh(at.checkout.path, "fetch", "--quiet", "origin");
+          sh(at.checkout.path, "merge", "--quiet", "--ff-only", "origin/grace/pr");
+          commit(at.checkout.path, "fix.txt");
+          sh(at.checkout.path, "push", "--quiet", "origin", "grace/pr");
+          expect(yield* named({ ...at.checkout, branchMade: true })).toBeUndefined();
+          removeDir(dir);
+        }).pipe(Effect.provide(ProcLive)),
+    );
+
+    it.live("a branch a fetch ever moved isn't named, though this computer pushed it since", () =>
+      Effect.gen(function* () {
+        const dir = tempDir();
+        const { seed, clone, commit } = staleWorld(dir);
+        const named = yield* namer;
+        const own = yield* createWorktree({
+          repoPath: clone,
+          branch: "feat/cart",
+          base: "main",
+          openCheckouts: [],
+        });
+        expect(own.checkout.branchMade).toBe(true);
+        const wt = own.checkout.path;
+        identify(wt);
+        commit(wt, "cart.txt");
+        sh(wt, "push", "--quiet", "origin", "feat/cart");
+        expect(yield* named(own.checkout)).toBeDefined();
+        // The colleague adds to it; this computer fetches, fast-forwards and pushes again.
+        sh(seed, "fetch", "--quiet", "origin", "feat/cart");
+        sh(seed, "checkout", "--quiet", "-b", "feat/cart", "FETCH_HEAD");
+        commit(seed, "theirs.txt");
+        sh(seed, "push", "--quiet", "origin", "feat/cart");
+        sh(wt, "fetch", "--quiet", "origin");
+        sh(wt, "merge", "--quiet", "--ff-only", "origin/feat/cart");
+        commit(wt, "mine-again.txt");
+        sh(wt, "push", "--quiet", "origin", "feat/cart");
+        expect(sh(wt, "reflog", "--format=%gs", "-1", "refs/remotes/origin/feat/cart")).toMatch(
+          /^update by push/,
+        );
+        expect(yield* named(own.checkout)).toBeUndefined();
+        removeDir(dir);
+      }).pipe(Effect.provide(ProcLive)),
+    );
+
+    it.live(
+      "a colleague's commit fetched another way, then pushed back unchanged, isn't made",
+      () =>
+        Effect.gen(function* () {
+          const dir = tempDir();
+          const { bare, clone, grace } = staleWorld(dir);
+          for (const [name, base, fetch] of [
+            ["by url", "FETCH_HEAD", ["fetch", "--quiet", bare, "grace/pr"]],
+            ["by mirror", "mirror/grace/pr", ["fetch", "--quiet", "mirror"]],
+          ] as const) {
+            if (name === "by mirror") sh(clone, "remote", "add", "mirror", bare);
+            sh(clone, ...fetch);
+            const at = yield* createWorktree({
+              repoPath: clone,
+              branch: "grace/pr",
+              base,
+              openCheckouts: [],
+            });
+            expect(sh(at.checkout.path, "rev-parse", "HEAD"), name).toBe(grace);
+            expect(at.checkout.branchMade, name).toBeUndefined();
+            sh(clone, "worktree", "remove", "--force", at.checkout.path);
+            sh(clone, "branch", "-D", "grace/pr");
+          }
+          removeDir(dir);
+        }).pipe(Effect.provide(ProcLive)),
+    );
+  },
+);

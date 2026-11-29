@@ -73,8 +73,8 @@ export interface MoveEnd {
   readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
   /**
    * The commit `branch` was at the remote as the folder `cwd` last knew it (its remote-tracking
-   * branch), or undefined when it never was there, when that ref was last moved by anything but
-   * this computer's own push there (a fetch brings someone else's commits), or when that commit
+   * branch), or undefined when it never was there, when that ref was ever moved by anything but
+   * this computer's own pushes there (a fetch brings someone else's commits), or when that commit
    * isn't in this computer's own branch of that name. This computer's alone.
    */
   readonly remoteTip?: (cwd: string, branch: string) => Effect.Effect<string | undefined>;
@@ -335,14 +335,21 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
         );
         const head = tip.stdout.trim();
         if (tip.status !== 0 || !/^[0-9a-f]{40}$/.test(head)) return undefined;
-        const last = yield* git(
+        const log = yield* git(
           cwd,
-          ["reflog", "-1", "--format=%gs%x00%H", `refs/remotes/origin/${branch}`],
+          ["reflog", "--format=%gs%x00%H", `refs/remotes/origin/${branch}`],
           { timeoutMs: 10_000 },
         );
-        const [said, at] = last.stdout.trim().split("\0");
-        if (last.status !== 0 || !said?.startsWith("update by push") || at !== head)
-          return undefined;
+        const entries = log.stdout
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => line.split("\0"));
+        const pushedOnly =
+          log.status === 0 &&
+          entries.length > 0 &&
+          entries[0]?.[1] === head &&
+          entries.every(([said]) => said?.startsWith("update by push") === true);
+        if (!pushedOnly) return undefined;
         const ours = yield* git(
           cwd,
           ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`],
@@ -439,8 +446,9 @@ export const trustArrived = (
  * repository, at the commit this computer last knew it at the remote. Only a worktree branch Gram
  * itself created (`Checkout.branchMade`), never an untrusted folder's (a fork's pull request
  * head), a main checkout's or a branch that was there before Gram made the folder, which may be
- * anyone's; and only while this computer's own push put that commit there and it is in this
- * computer's branch (`remoteTip`), so a commit someone else pushed is never named.
+ * anyone's; and only while every move of its remote-tracking ref was this computer's own push,
+ * the newest to that commit, and the commit is in this computer's branch (`remoteTip`). A branch
+ * a fetch ever touched is never named, so someone else's commits can't reach it by that way.
  * None for a branch never pushed: no machine owns it, so the new machine makes it as its own.
  */
 export const upHandOverOf = (
