@@ -401,8 +401,11 @@ hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
   asks the provider nothing. The waiting worker gets a wake of its own at `askAgainAt`, which
   outlives a restart of the server, telling it to ask again; the line itself is kept in memory, so
   after a restart the first to ask again gets the room.
-- A holder that asks again while another waits keeps the time it has (`kept`), so one worker can't
-  hold the room ahead of the line.
+- A turn lasts the minutes asked (30 by default), or the provider's hold if that ends first: a
+  provider may keep a shared machine's size far longer than one step. It is held whatever the
+  provider answers, a refusal included, since it guards the machine's memory, not the resize.
+- A holder that asks again while another waits keeps the time it has (`notExtended`), so one
+  worker can't hold the room ahead of the line.
 - When a hold is given back (even if the provider's answer to the give-back fails) or runs out,
   the next in line gets its resize asked for it and a note steered into its thread saying its room
   is held, and its wake is dropped. A note that can't reach its worker gives the room back and
@@ -411,8 +414,8 @@ hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
   room and no other thread had a command running on the machine, gets `xlarge` asked for it for 30
   minutes, within the provider's own limits, and is told either way. A kill reported with a time
   ahead of the server's clock counts as now.
-- A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait, and waits only
-  if the provider can't grow it, saying why. The user sets it under Settings → workspace (Heavy
+- A workspace whose `heavySteps` is `grow` asks `xlarge` for an ask that would wait, once, while the
+  machine doesn't hold it yet, and waits if the provider can't grow it now, saying why. The user sets it under Settings → workspace (Heavy
   steps) or on a `settings_propose` card; the orchestrator sets it itself with `heavy_steps`, which
   records that it did, when and why (`heavyStepsSet`), shown beside the setting until the user
   changes it. `worker_machines` shows each machine's memory kills in the last hour

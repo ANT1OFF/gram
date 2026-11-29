@@ -99,10 +99,10 @@ export const makeRequestResources = (
                 said: answered.said,
                 askAgainAt: new Date(answered.askAgainAt).toISOString(),
               })
-            : answered.kind === "kept"
+            : answered.kind === "notExtended"
               ? Effect.succeed({
                   machine: answered.machine,
-                  state: "kept",
+                  state: "notExtended",
                   said: answered.said,
                   until: new Date(answered.until).toISOString(),
                 })

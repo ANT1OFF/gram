@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { HeavySteps, ThreadId } from "@gram/contracts";
+import { AppToolError, type HeavySteps, type ThreadId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -21,6 +21,12 @@ const world = (
     readonly heavySteps?: HeavySteps;
     readonly refuse?: ReadonlyArray<string>;
     readonly unreachable?: ReadonlyArray<ThreadId>;
+    /** How long the provider says it holds a size, in minutes; 30 unless said. */
+    readonly providerHolds?: number;
+    /** Sizes the provider answers `waiting` for. */
+    readonly waitingFor?: ReadonlyArray<string>;
+    /** The provider's answer to a give-back fails. */
+    readonly failGiveBack?: boolean;
   } = {},
 ) => {
   const resized: Array<{ readonly thread: ThreadId; readonly input: ResizeInput }> = [];
@@ -37,7 +43,11 @@ const world = (
         resized.push({ thread, input });
         const now = yield* Clock.currentTimeMillis;
         if (input.size === "default")
-          return { kind: "resized" as const, state: "released" as const, machine: MACHINE };
+          return options.failGiveBack === true
+            ? yield* new AppToolError({ tool: "request_resources", message: "unreachable" })
+            : { kind: "resized" as const, state: "released" as const, machine: MACHINE };
+        if (options.waitingFor?.includes(input.size) === true)
+          return { kind: "resized" as const, state: "waiting" as const, machine: MACHINE };
         if (options.refuse?.includes(input.size) === true)
           return {
             kind: "refused" as const,
@@ -48,7 +58,7 @@ const world = (
           kind: "resized" as const,
           state: "grown" as const,
           size: input.size,
-          until: now + 30 * MIN,
+          until: now + (options.providerHolds ?? 30) * MIN,
           machine: MACHINE,
         };
       }),
@@ -104,7 +114,7 @@ describe("heavy steps on a shared machine", () => {
       yield* turns.ask(B, heavy);
       const before = resized.length;
       const again = yield* turns.ask(A, heavy);
-      expect(again).toMatchObject({ kind: "kept", until: 30 * MIN });
+      expect(again).toMatchObject({ kind: "notExtended", until: 30 * MIN });
       expect(resized).toHaveLength(before);
     }).pipe(Effect.scoped),
   );
@@ -158,6 +168,63 @@ describe("heavy steps on a shared machine", () => {
       expect(second.kind === "queued" ? second.said : "").toContain(
         "past what the organisation allows",
       );
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the room's turn, whatever the provider answers", () => {
+  it.effect("ends at the minutes asked, though the provider keeps the size longer", () =>
+    Effect.gen(function* () {
+      const { turns: make, told } = world({ providerHolds: 90 });
+      const turns = yield* make;
+      yield* turns.ask(A, { ...heavy, minutes: 20 });
+      expect(yield* turns.ask(B, heavy)).toMatchObject({ askAgainAt: 22 * MIN });
+      yield* TestClock.adjust("20 minutes");
+      yield* TestClock.adjust("30 seconds");
+      expect(told.map((each) => each.thread)).toEqual([B]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("frees the room when the provider's answer to a give-back fails", () =>
+    Effect.gen(function* () {
+      const { turns: make, told } = world({ failGiveBack: true });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      yield* turns.ask(B, heavy);
+      const gaveBack = yield* Effect.flip(turns.ask(A, { size: "default" }));
+      expect(gaveBack.message).toBe("unreachable");
+      expect(told.map((each) => each.thread)).toEqual([B]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps one in turn when the provider refuses the size, not the whole line", () =>
+    Effect.gen(function* () {
+      const { turns: make, told } = world({ refuse: ["large"] });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      yield* turns.ask(B, heavy);
+      yield* turns.ask(C, heavy);
+      yield* turns.ask(A, { size: "default" });
+      expect(told.map((each) => each.thread)).toEqual([B]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("grows once, not past two at once", () =>
+    Effect.gen(function* () {
+      const { turns: make } = world({ heavySteps: "grow" });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      expect(yield* turns.ask(B, heavy)).toMatchObject({ state: "grown", size: "xlarge" });
+      expect(yield* turns.ask(C, heavy)).toMatchObject({ kind: "queued" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes turns while the larger size only waits for room on its node", () =>
+    Effect.gen(function* () {
+      const { turns: make } = world({ heavySteps: "grow", waitingFor: ["xlarge"] });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      expect(yield* turns.ask(B, heavy)).toMatchObject({ kind: "queued" });
     }).pipe(Effect.scoped),
   );
 });

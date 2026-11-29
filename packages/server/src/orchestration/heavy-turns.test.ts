@@ -81,7 +81,10 @@ describe("a step killed for memory with no other worker's command running", () =
     const first = memoryKilled(holding([A]), 0, [A]);
     const sameStep = memoryKilled(first.turns, SAME_STEP_MS - 1, [A]);
     expect(sameStep.escalate).toBeUndefined();
-    expect(memoryKilled(sameStep.turns, SAME_STEP_MS, [A]).escalate).toBe(A);
+    // Measured from the step's last kill: one whose processes die over minutes is one step.
+    const stillSame = memoryKilled(sameStep.turns, SAME_STEP_MS, [A]);
+    expect(stillSame.escalate).toBeUndefined();
+    expect(memoryKilled(stillSame.turns, 3 * SAME_STEP_MS, [A]).escalate).toBe(A);
   });
 
   it("doesn't escalate when two steps held room: that is a matter of turns", () => {
@@ -105,6 +108,12 @@ describe("a step killed for memory with no other worker's command running", () =
     const twice = memoryKilled(memoryKilled(NO_TURNS, 0).turns, 10 * MIN).turns;
     expect(live(twice, 20 * MIN).kills).toEqual([0, 10 * MIN]);
     expect(live(twice, KILL_WINDOW_MS + 1).kills).toEqual([10 * MIN]);
+  });
+
+  it("keeps the later lowering when an older kill is reported late", () => {
+    const recent = memoryKilled(NO_TURNS, 100 * MIN).turns;
+    const late = memoryKilled(recent, 10 * MIN).turns;
+    expect(slotsOf(late, 120 * MIN)).toBe(1);
   });
 
   it("forgets a kill older than the hour", () => {

@@ -163,7 +163,7 @@ export const memoryKilled = (
   const standing = live(turns, at);
   const lowered = {
     ...standing,
-    loweredUntil: at + KILL_WINDOW_MS,
+    loweredUntil: Math.max(standing.loweredUntil ?? 0, at + KILL_WINDOW_MS),
     kills: [...standing.kills, at],
   };
   const [alone, ...others] = standing.holds;
@@ -172,7 +172,15 @@ export const memoryKilled = (
     busy !== undefined && busy.length > 0 && busy.every((thread) => thread === alone.thread);
   if (!onlyItsStep) return { turns: lowered };
   const before = standing.soloKills.find((kill) => kill.thread === alone.thread);
-  if (before !== undefined && at - before.at < SAME_STEP_MS) return { turns: lowered };
+  if (before !== undefined && at - before.at < SAME_STEP_MS)
+    return {
+      turns: {
+        ...lowered,
+        soloKills: standing.soloKills.map((kill) =>
+          kill.thread === alone.thread ? { ...kill, at } : kill,
+        ),
+      },
+    };
   const again = before !== undefined;
   return {
     turns: {

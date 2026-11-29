@@ -41,7 +41,7 @@ export type HeavyAnswer =
       readonly askAgainAt: number;
     }
   | {
-      readonly kind: "kept";
+      readonly kind: "notExtended";
       readonly machine: string;
       readonly said: string;
       /** Epoch ms the hold it has ends at. */
@@ -78,15 +78,29 @@ export interface HeavyTurnsDeps {
   };
 }
 
-const holdOf = (thread: ThreadId, answered: Answered, minutes: number | undefined, now: number) =>
+/**
+ * The turn a worker holds after its ask was answered, whatever the answer: the turn guards the
+ * machine's memory, not the resize. It lasts the minutes asked, or the provider's hold if that
+ * ends first (a provider can keep a shared machine's size far longer than one worker's step), and
+ * counts at the size grown only once the machine holds it.
+ */
+export const turnOf = (
+  thread: ThreadId,
+  answered: Answered,
+  minutes: number | undefined,
+  now: number,
+) =>
   ({
     thread,
-    size: (answered.kind === "resized" ? answered.size : undefined) ?? "",
-    until:
-      (answered.kind === "resized" ? answered.until : undefined) ??
+    size: answered.kind === "resized" && answered.state === "grown" ? (answered.size ?? "") : "",
+    until: Math.min(
       now + (minutes ?? GRANTED_MINUTES) * 60_000,
+      (answered.kind === "resized" ? answered.until : undefined) ?? Number.POSITIVE_INFINITY,
+    ),
   }) satisfies HeavyHold;
 
+const grown = (answered: Answered): boolean =>
+  answered.kind === "resized" && answered.state === "grown";
 const holds = (answered: Answered) =>
   answered.kind === "resized" && (answered.state === "grown" || answered.state === "waiting");
 
@@ -153,10 +167,13 @@ export const makeHeavyTurns = (
           Effect.gen(function* () {
             while (anyWaiting()) {
               yield* Effect.sleep(LOOK_FOR_LAPSED_HOLDS_EVERY);
-              yield* look;
+              yield* look.pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("couldn't move a machine's line on", cause),
+                ),
+              );
             }
-            looking = false;
-          }).pipe(Effect.onInterrupt(() => Effect.sync(() => void (looking = false)))),
+          }).pipe(Effect.ensuring(Effect.sync(() => void (looking = false)))),
           scope,
         ).pipe(Effect.asVoid);
       });
@@ -199,25 +216,20 @@ export const makeHeavyTurns = (
                 Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
               ),
             );
-          if (holds(answered)) {
-            const hold = holdOf(next.thread, answered, next.minutes, now);
-            keep(machine, granted(turnsOf(machine), hold, now));
-            const told = yield* tell(
-              next.thread,
-              `It is your turn for the heavy step you asked room for on ${machine}` +
-                (next.reason === undefined ? "" : ` (${next.reason})`) +
-                `: it holds ${hold.size || next.size} for you until ${time(hold.until)} UTC. Run it now, and give the room back with request_resources size "default" when it is done.`,
-            );
-            if (!told) {
-              yield* deps.resize(next.thread, { size: "default" }).pipe(Effect.ignore);
-              keep(machine, gaveBack(turnsOf(machine), next.thread, now));
-            }
-          } else {
+          const turn = turnOf(next.thread, answered, next.minutes, now);
+          keep(machine, granted(turnsOf(machine), turn, now));
+          const told = yield* tell(
+            next.thread,
+            `It is your turn for the heavy step you asked room for on ${machine}` +
+              (next.reason === undefined ? "" : ` (${next.reason})`) +
+              (holds(answered)
+                ? `: it holds ${next.size} for you, and the turn is yours until ${time(turn.until)} UTC.`
+                : `, until ${time(turn.until)} UTC, though the machine couldn't hold ${next.size} (${answered.kind === "refused" ? answered.message : "it can't hold that size"}): run it at the size it has, with less in parallel.`) +
+              ` Run it now, and give the room back with request_resources size "default" when it is done.`,
+          );
+          if (!told) {
+            yield* deps.resize(next.thread, { size: "default" }).pipe(Effect.ignore);
             keep(machine, gaveBack(turnsOf(machine), next.thread, now));
-            yield* tell(
-              next.thread,
-              `It is your turn for the heavy step you asked room for on ${machine}, but the machine couldn't hold ${next.size}: ${answered.kind === "refused" ? answered.message : "it can't hold that size"}. Run it at the size it has, with less in parallel, or ask again.`,
-            );
           }
         }
       });
@@ -249,7 +261,7 @@ export const makeHeavyTurns = (
             const own = standing.holds.find((hold) => hold.thread === caller);
             if (own !== undefined && standing.waiting.length > 0)
               return {
-                kind: "kept" as const,
+                kind: "notExtended" as const,
                 machine,
                 until: own.until,
                 said: `Other workers wait for room on ${machine}, so your hold isn't extended: it ends at ${time(own.until)} UTC. Finish the step within it and give the room back with size "default"; ask again after that if you need more.`,
@@ -264,32 +276,42 @@ export const makeHeavyTurns = (
             const { turns, verdict } = askTurn(turnsOf(machine), asked, now);
             keep(machine, turns);
             if (verdict.kind === "admit") {
+              yield* dropWake(caller);
               const answered = yield* deps.resize(caller, input);
               keep(
                 machine,
-                holds(answered)
-                  ? granted(turnsOf(machine), holdOf(caller, answered, input.minutes, now), now)
-                  : gaveBack(turnsOf(machine), caller, now),
+                granted(turnsOf(machine), turnOf(caller, answered, input.minutes, now), now),
               );
               return answered;
             }
             let notGrown: string | undefined;
-            if (heavyStepsOf(yield* deps.charterOf(caller)) === "grow" && wanted !== LARGER_SIZE) {
-              const grown = yield* deps
+            const machineGrown = standing.holds.some((hold) => hold.size === LARGER_SIZE);
+            if (
+              heavyStepsOf(yield* deps.charterOf(caller)) === "grow" &&
+              wanted !== LARGER_SIZE &&
+              !machineGrown
+            ) {
+              const larger = yield* deps
                 .resize(caller, { ...input, size: LARGER_SIZE })
                 .pipe(
                   Effect.catch((error) =>
                     Effect.succeed<Answered>({ kind: "refused", message: error.message, machine }),
                   ),
                 );
-              if (holds(grown)) {
+              if (grown(larger)) {
+                yield* dropWake(caller);
                 keep(
                   machine,
-                  granted(turnsOf(machine), holdOf(caller, grown, input.minutes, now), now),
+                  granted(turnsOf(machine), turnOf(caller, larger, input.minutes, now), now),
                 );
-                return grown;
+                return larger;
               }
-              notGrown = grown.kind === "refused" ? grown.message : `it can't hold ${LARGER_SIZE}`;
+              notGrown =
+                larger.kind === "refused"
+                  ? larger.message
+                  : larger.kind === "resized" && larger.state === "waiting"
+                    ? `its node has no room for ${LARGER_SIZE} yet`
+                    : `it can't hold ${LARGER_SIZE}`;
             }
             const holders = yield* whoHolds(verdict.holders);
             const askAgainAt =
@@ -343,11 +365,11 @@ export const makeHeavyTurns = (
             );
           const now = yield* Clock.currentTimeMillis;
           if (holds(answered)) {
-            const hold = holdOf(escalate, answered, GRANTED_MINUTES, now);
-            keep(machine, granted(turnsOf(machine), hold, now));
+            const hold = turnOf(escalate, answered, GRANTED_MINUTES, now);
+            if (grown(answered)) keep(machine, granted(turnsOf(machine), hold, now));
             yield* tell(
               escalate,
-              `Your heavy step on ${machine} was killed for memory twice within an hour while no other worker's command ran there, so it needs more than the machine held. Gram asked for ${LARGER_SIZE} for it: it holds ${hold.size || LARGER_SIZE} until ${time(hold.until)} UTC${answered.kind === "resized" && answered.state === "waiting" ? ", once its node has room" : ""}. Check what the killed step left, then run it again.`,
+              `Your heavy step on ${machine} was killed for memory twice within an hour while no other worker's command ran there, so it needs more than the machine held. Gram asked for ${LARGER_SIZE} for it: it holds ${LARGER_SIZE} until ${time(hold.until)} UTC${answered.kind === "resized" && answered.state === "waiting" ? ", once its node has room" : ""}. Check what the killed step left, then run it again.`,
             );
           } else
             yield* tell(
