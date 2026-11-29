@@ -11,17 +11,20 @@ import { Channels } from "@gram/shell/channels";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 
 import { appIconDir } from "./app-icon.ts";
+import { redactBoot } from "./boot-redaction.ts";
 import {
   COMPANION_LAUNCH_FLAG,
   companionDesktopEntry,
+  ownAppImage,
   relaunchCommand,
+  writesLauncher,
 } from "./companion-launcher.ts";
 import { lines, readFromCompanion, type ToCompanion } from "./companion-protocol.ts";
 
 const debugPort = (): readonly string[] => {
-  const port = Number(process.env["REMOTE_DEBUGGING_PORT"]);
+  const port = Number(process.env["GRAM_COMPANION_DEBUG_PORT"]);
   return !app.isPackaged && Number.isInteger(port) && port > 0
-    ? [`--remote-debugging-port=${port + 1}`]
+    ? [`--remote-debugging-port=${port}`]
     : [];
 };
 
@@ -38,22 +41,29 @@ const openAtLastQuit = (path: string): boolean => {
 };
 const installDesktopEntry = (log: (message: string, error?: unknown) => void) => {
   if (process.platform !== "linux") return;
+  if (!writesLauncher({ packaged: app.isPackaged, argv: process.argv, env: process.env })) return;
   const dir = join(
     process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"),
     "applications",
   );
   const path = join(dir, "gram-companion.desktop");
-  const entry = companionDesktopEntry(
-    relaunchCommand({
-      execPath: process.execPath,
-      argv: process.argv,
-      packaged: app.isPackaged,
-      appPath: app.getAppPath(),
-      appImage: process.env["APPIMAGE"],
-      userData: app.getPath("userData"),
-    }),
-    join(appIconDir(), `${APP_ICONS[0]}.png`),
-  );
+  let entry: string;
+  try {
+    entry = companionDesktopEntry(
+      relaunchCommand({
+        execPath: process.execPath,
+        argv: process.argv,
+        packaged: app.isPackaged,
+        appPath: app.getAppPath(),
+        appImage: ownAppImage(process.env, process.execPath),
+        userData: app.getPath("userData"),
+      }),
+      join(appIconDir(), `${APP_ICONS[0]}.png`),
+    );
+  } catch (error) {
+    log("companion: launcher entry", error);
+    return;
+  }
   try {
     if (readFileSync(path, "utf8") === entry) return;
   } catch {}
@@ -90,7 +100,9 @@ export function installCompanionHost(
   let child: ChildProcess | undefined;
   let quitting = false;
 
-  const tell = (message: ToCompanion) => child?.stdin?.write(`${JSON.stringify(message)}\n`);
+  const tell = (message: ToCompanion) => {
+    if (child?.stdin?.writable === true) child.stdin.write(`${JSON.stringify(message)}\n`);
+  };
   const showApp = (threadId?: string) => {
     const target = appWindows().find((each) => !each.isDestroyed());
     if (target === undefined) {
@@ -121,9 +133,14 @@ export function installCompanionHost(
         ...process.argv.filter((arg) => arg.startsWith("--ozone-platform")),
         ...debugPort(),
       ],
-      { env, stdio: ["pipe", "pipe", "inherit"] },
+      { env, stdio: ["pipe", "pipe", "pipe"] },
     );
     child = started;
+    started.stdin?.on("error", (error) => options.log("companion: stdin", error));
+    started.stderr?.on(
+      "data",
+      lines((line) => process.stderr.write(`[companion] ${redactBoot(line)}\n`)),
+    );
     started.stdout?.on(
       "data",
       lines((line) => {

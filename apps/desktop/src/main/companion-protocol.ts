@@ -37,7 +37,12 @@ export function readToCompanion(line: string): ToCompanion | undefined {
     typeof value["url"] === "string" &&
     typeof value["storePath"] === "string"
   ) {
-    const url = new URL(value["url"]);
+    let url: URL;
+    try {
+      url = new URL(value["url"]);
+    } catch {
+      return undefined;
+    }
     if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
       return undefined;
     return { type: "boot", url: value["url"], storePath: value["storePath"] };

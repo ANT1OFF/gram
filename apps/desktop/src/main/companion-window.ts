@@ -11,7 +11,11 @@ import { COMPANION_ARG } from "@gram/shell/preload";
 
 import { appIconDir } from "./app-icon.ts";
 import { installCompanionHost } from "./companion-host.ts";
-import { COMPANION_LAUNCH_FLAG } from "./companion-launcher.ts";
+import {
+  COMPANION_LAUNCH_FLAG,
+  relaunchCommand,
+  windowsCommandLine,
+} from "./companion-launcher.ts";
 import { companionPlatform } from "./companion-platform.ts";
 import { createCompanionTray } from "./companion-tray.ts";
 
@@ -79,7 +83,16 @@ export function createCompanionBrowserWindow(
     win.setAppDetails({
       appId: PLATFORM.appId,
       appIconPath: process.execPath,
-      relaunchCommand: `"${process.execPath}" ${COMPANION_LAUNCH_FLAG}`,
+      relaunchCommand: windowsCommandLine(
+        relaunchCommand({
+          execPath: process.execPath,
+          argv: process.argv,
+          packaged: app.isPackaged,
+          appPath: app.getAppPath(),
+          appImage: undefined,
+          userData: app.getPath("userData"),
+        }),
+      ),
       relaunchDisplayName: TITLE,
     });
   win.webContents.setWindowOpenHandler(({ url }) => {

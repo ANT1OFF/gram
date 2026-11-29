@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { app } from "electron";
 
 import { LINUX_HOST_SWITCHES } from "@gram/server/host/launch-args";
+import { installBootRedaction } from "./boot-redaction.ts";
 import { shippedTarget } from "./shipped-target.ts";
+
+installBootRedaction(process.stderr);
 
 const shipped = (name: string) => join(app.getAppPath(), "out", "server", name);
 

@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { app, ipcMain, session, type BrowserWindow } from "electron";
+import { app, ipcMain, net, session, type BrowserWindow } from "electron";
 
 import { isTrustedSenderUrl } from "@gram/shell/core";
 import { installCompanion } from "@gram/shell/modules/companion";
@@ -44,6 +45,17 @@ const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
+const answered = async (origin: string): Promise<void> => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await net.fetch(`${origin}/`, { method: "HEAD" });
+      return;
+    } catch {
+      await sleep(Math.min(250 * (attempt + 1), 2000));
+    }
+  }
+};
+
 void app.whenReady().then(async () => {
   const { url, storePath } = await boot;
   const origin = new URL(url).origin;
@@ -61,7 +73,7 @@ void app.whenReady().then(async () => {
       createCompanionBrowserWindow(bounds, {
         preloadPath: join(__dirname, "../preload/index.js"),
         openLink: (link) => send({ type: "openLink", url: link }),
-        url: Promise.resolve(url),
+        url: answered(origin).then(() => url),
       }),
     title: TITLE,
     storePath,

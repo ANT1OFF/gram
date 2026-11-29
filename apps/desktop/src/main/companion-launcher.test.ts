@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { companionDesktopEntry, relaunchCommand } from "./companion-launcher.ts";
+import {
+  companionDesktopEntry,
+  ownAppImage,
+  relaunchCommand,
+  windowsCommandLine,
+  writesLauncher,
+} from "./companion-launcher.ts";
 import { readToCompanion } from "./companion-protocol.ts";
 
 const boot = (url: string) =>
@@ -17,6 +23,39 @@ describe("the companion's boot URL over its pipe", () => {
     expect(boot("http://192.168.1.2:4317/?boot=t")).toBeUndefined();
   });
 });
+
+/**
+ * The Exec key read back as the desktop entry spec says a launcher reads it: the string's escapes
+ * first, then the quoting, then `%%` as a literal `%`.
+ */
+const execArgs = (entry: string): string[] => {
+  const lines = entry.split("\n").filter((line) => line.startsWith("Exec="));
+  expect(lines).toHaveLength(1);
+  const value = lines[0]!.slice(5).replaceAll("\\\\", "\\");
+  const args: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const char = value[i]!;
+    if (quoted && char === "\\") {
+      current += value[i + 1];
+      i += 1;
+    } else if (char === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if (char === " " && !quoted) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+    } else {
+      current += char;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args.map((arg) => arg.replaceAll("%%", "%"));
+};
 
 describe("the companion's launcher entry", () => {
   const base = {
@@ -43,9 +82,59 @@ describe("the companion's launcher entry", () => {
     ]);
   });
 
-  it("quotes paths with spaces and asks for the companion under its own window class", () => {
-    const entry = companionDesktopEntry(["/opt/My Apps/gram"], "/i.png");
-    expect(entry).toContain('Exec="/opt/My Apps/gram" --companion');
-    expect(entry).toContain("StartupWMClass=gram-companion");
+  it("writes an Exec line that reads back as exactly the arguments, whatever a path holds", () => {
+    for (const userData of [
+      "/home/u/My Data/Gram",
+      '/home/u/a$HOME\\b"c`d/Gram',
+      "/home/u/100%u/Gram",
+    ]) {
+      const command = ["/opt/My Apps/gram", `--user-data-dir=${userData}`];
+      expect(execArgs(companionDesktopEntry(command, "/i.png"))).toEqual([
+        ...command,
+        "--companion",
+      ]);
+    }
+    expect(companionDesktopEntry(["/opt/gram"], "/i.png")).toContain(
+      "StartupWMClass=gram-companion",
+    );
+  });
+
+  it("refuses an argument that could add a key of its own to the entry", () => {
+    expect(() =>
+      companionDesktopEntry(["/opt/gram", "--user-data-dir=/x\nExec=/bin/sh -c id"], "/i.png"),
+    ).toThrow(/control character/);
+  });
+});
+
+describe("where the launcher comes from", () => {
+  it("trusts APPIMAGE only when this binary runs from inside that AppImage", () => {
+    const env = { APPIMAGE: "/home/me/Gram.AppImage", APPDIR: "/tmp/.mount_GramX" };
+    expect(ownAppImage(env, "/tmp/.mount_GramX/gram")).toBe("/home/me/Gram.AppImage");
+    expect(ownAppImage(env, "/opt/Gram/gram")).toBeUndefined();
+    expect(ownAppImage({ APPIMAGE: "/home/me/Other.AppImage" }, "/opt/Gram/gram")).toBeUndefined();
+  });
+
+  it("is written by a packaged app or on request, never by a dev, smoke or isolated run", () => {
+    expect(writesLauncher({ packaged: true, argv: ["gram"], env: {} })).toBe(true);
+    expect(writesLauncher({ packaged: false, argv: ["electron", "."], env: {} })).toBe(false);
+    expect(writesLauncher({ packaged: true, argv: ["gram", "--smoke"], env: {} })).toBe(false);
+    expect(
+      writesLauncher({
+        packaged: false,
+        argv: ["electron"],
+        env: { GRAM_COMPANION_LAUNCHER: "1" },
+      }),
+    ).toBe(true);
+  });
+
+  it("relaunches on Windows on the same profile, each argument one argument", () => {
+    expect(
+      windowsCommandLine([
+        "C:\\Program Files\\Gram\\Gram.exe",
+        "--user-data-dir=C:\\Users\\me\\Gram\\",
+      ]),
+    ).toBe(
+      '"C:\\Program Files\\Gram\\Gram.exe" "--user-data-dir=C:\\Users\\me\\Gram\\\\" "--companion"',
+    );
   });
 });
