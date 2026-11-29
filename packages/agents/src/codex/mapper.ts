@@ -76,7 +76,7 @@ export interface CodexMapper {
   /** A file change item's patches, for the approval card. */
   changes(itemId: string): ReadonlyArray<FileUpdateChange> | undefined;
   /** Finishes an open turn, e.g. when the app-server exits mid-turn. */
-  flush(): Array<AgentEvent>;
+  flush(killed?: boolean): Array<AgentEvent>;
   /** The status for an approval card going up, when `answersApprovals` kept Codex's own flag back. */
   awaitingApproval(): Array<AgentEvent>;
   /**
@@ -1065,7 +1065,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
     compactionRequested: (pending) => {
       manualCompaction = pending;
     },
-    flush: () => {
+    flush: (killed = false) => {
       const out: Array<AgentEvent> = [];
       for (const command of commands.values()) {
         if (!endedTurns.has(command.turn.id)) continue;
@@ -1084,7 +1084,7 @@ export const makeCodexMapper = (options: CodexMapperOptions): CodexMapper => {
       );
       commands.clear();
       if (hadBackground) background(out);
-      endTurn(out, "failed", "Codex stopped before the turn finished");
+      if (!killed) endTurn(out, "failed", "Codex stopped before the turn finished");
       return out;
     },
   };

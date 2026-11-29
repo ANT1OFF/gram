@@ -18,6 +18,9 @@ export {
 } from "../cli/discovery.ts";
 export const PROBE_SCRIPT = probeScript("claude");
 
+export const cliExecutableOption = (path: string | undefined) =>
+  path === undefined ? {} : { pathToClaudeCodeExecutable: path };
+
 /** Preserves Claude's public startup-error contract at the adapter boundary. */
 export const resolveBinary = (candidates: ReadonlyArray<string>, fs: BinaryFs) =>
   resolveExecutable(candidates, fs).pipe(

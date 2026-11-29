@@ -401,6 +401,10 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           { ...message, mode: "shout" },
           { ...message, conversation: { id: "has a space" } },
           { ...message, conversation: { id: "slack:C1", channel: "C1" } },
+          // A claim is the host's own flag on its message, never part of a conversation reference.
+          { ...message, conversation: { id: "slack:C1", claim: true } },
+          { ...message, conversation: { id: "slack:C1" }, claimConversation: "yes" },
+          { ...message, claimConversation: true },
           { ...message, attachments: {} },
           { ...message, attachments: [{ name: "a.png", mediaType: "image/png", data: "%%%" }] },
           { ...message, attachments: [{ name: "a.png", mediaType: "png", data: "AAAA" }] },
@@ -476,6 +480,35 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         });
         expect(fromChat.status).toBe(200);
         expect((yield* store.getThread(thread.id)).conversations).toEqual([conversation]);
+
+        // Another thread the host sends one from it to doesn't take it, unless the host claims it
+        // for that thread: then it moves there, and the first thread owns it no longer.
+        const second = yield* runtimes.create({
+          projectRoot: repo,
+          checkout: { kind: "main", path: repo },
+        });
+        const toSecond = { ...message, threadId: second.id, text: "From the channel again." };
+        expect(
+          (yield* call(at, "/embed/v1/thread-messages", {
+            token: TOKEN,
+            body: { ...toSecond, key: "m-c2", conversation },
+          })).status,
+        ).toBe(200);
+        expect((yield* store.getThread(thread.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(second.id)).conversations).toBeUndefined();
+        expect(
+          (yield* call(at, "/embed/v1/thread-messages", {
+            token: TOKEN,
+            body: { ...toSecond, key: "m-c3", conversation, claimConversation: true },
+          })).status,
+        ).toBe(200);
+        expect((yield* store.getThread(second.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
+        // A message that reaches a thread any other way, as an agent's, a tool's or a client's
+        // does, carries no claim and moves nothing.
+        yield* runtimes.send(thread.id, { text: "Mine again?", conversation });
+        expect((yield* store.getThread(second.id)).conversations).toEqual([conversation]);
+        expect((yield* store.getThread(thread.id)).conversations).toBeUndefined();
 
         // With files: kept in the thread's attachments folder and given to the agent as its own
         // attachments are; sent again under its key, the same files at the same paths.

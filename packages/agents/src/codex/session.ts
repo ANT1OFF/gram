@@ -35,6 +35,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { dreamSupportFor } from "../dream-support.ts";
+import { cliEnded } from "../child-process.ts";
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { promptText } from "../claude/session.ts";
 import { GatewayKeyProvider } from "../gateway.ts";
@@ -1160,9 +1161,10 @@ export const makeCodexHost = (
             emit(event);
           }
         },
-        exit: () => {
-          for (const event of mapper.flush()) emit(event);
-          emit({ type: "ended", reason: "exited" });
+        exit: (signal) => {
+          const killed = signal === "SIGKILL";
+          for (const event of mapper.flush(killed)) emit(event);
+          emit(cliEnded("Codex app-server", signal));
           Queue.endUnsafe(events);
         },
       });
