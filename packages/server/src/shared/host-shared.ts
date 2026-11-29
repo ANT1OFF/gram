@@ -1,4 +1,5 @@
 import {
+  HostFailed,
   InvalidState,
   isSharedWorkspaceId,
   type SharedListing,
@@ -30,6 +31,18 @@ export interface HostShared<E = unknown> {
     ifMatch: string,
   ) => Effect.Effect<{ readonly removed: boolean }, E>;
 }
+
+const NO_SHARED = Effect.fail(new HostFailed({ message: "This host keeps no shared folders." }));
+
+/** A host's shared folders as its protocol serves them: one that keeps none fails every call. */
+export const sharedOf = <E>(shared: HostShared<E> | undefined): HostShared<E | HostFailed> =>
+  shared ?? {
+    open: () => NO_SHARED,
+    list: () => NO_SHARED,
+    read: () => NO_SHARED,
+    write: () => NO_SHARED,
+    remove: () => NO_SHARED,
+  };
 
 /** One workspace's mirror on a machine, as one side of a sync. */
 export const sideOf = <E>(shared: HostShared<E>, workspaceId: WorkspaceId): SharedSide => ({

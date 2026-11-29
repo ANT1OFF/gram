@@ -26,5 +26,6 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "loopback-tunnels",
   "worktree-hooks",
   "repository-check-setup",
+  "memory-events",
   "session-carry",
 ];

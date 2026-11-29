@@ -40,7 +40,7 @@ import {
   type HostPortScan,
   type LoopbackEvent,
   type LoopbackHost,
-  HostRpcs,
+  HostRpcs as BaseHostRpcs,
   HostUnavailable,
   InvalidState,
   LOCAL_HOST_ID,
@@ -81,7 +81,7 @@ import type { HostThreadPlaces } from "./thread-places.ts";
 import type { HostCheckRequest, HostChecks } from "./checks.ts";
 import type { HostFiles } from "./files.ts";
 import type { HostFolders } from "./folders.ts";
-import type { HostShared } from "../shared/host-shared.ts";
+import { type HostShared, sharedOf } from "../shared/host-shared.ts";
 import { type HostSessionCarry, sessionCarryCalls, sessionCarryServed } from "./session-carry.ts";
 import { NOT_A_CLAUDE_TOKEN } from "./host-config.ts";
 import type { HostGit } from "./git.ts";
@@ -101,6 +101,12 @@ import type { HostSessionsService } from "./sessions.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
+import {
+  boundedMemorySample,
+  HostMemoryEventsRpc,
+  hostMemoryEvents,
+  type HostMemorySample,
+} from "./memory-events.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -131,6 +137,8 @@ export interface HostClaudeToken {
   /** True when there was one to delete. */
   readonly forgetToken: Effect.Effect<boolean, HostFailed>;
 }
+
+const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc);
 
 /** What a host serves: its folders, worktrees, git state and port scan, and who it says it is. */
 export interface HostService {
@@ -268,7 +276,6 @@ const seenToWire = (seen: ConnectorsSeen) => ({
 
 const noFolders = new HostFailed({ message: "This host doesn't list its folders." });
 const noAppTools = new HostFailed({ message: "This host carries no app-tool calls." });
-const noShared = new HostFailed({ message: "This host keeps no shared folders." });
 const noLoopback = new HostFailed({ message: "This host opens no loopback tunnels." });
 const noWorktreeHooks = new HostFailed({ message: "This host runs no worktree hooks." });
 const noThreadPlaces = new HostFailed({
@@ -316,20 +323,14 @@ const handlersFor = (host: HostService) => {
       "host.attachments.put": ({ threadId, name, data }) =>
         host.attachments.put(threadId, name, data),
       "host.attachments.remove": ({ threadId }) => host.attachments.remove(threadId),
-      "host.shared.open": ({ workspaceId }) =>
-        host.shared === undefined ? Effect.fail(noShared) : host.shared.open(workspaceId),
-      "host.shared.list": ({ workspaceId }) =>
-        host.shared === undefined ? Effect.fail(noShared) : host.shared.list(workspaceId),
+      "host.shared.open": ({ workspaceId }) => sharedOf(host.shared).open(workspaceId),
+      "host.shared.list": ({ workspaceId }) => sharedOf(host.shared).list(workspaceId),
       "host.shared.read": ({ workspaceId, path, offset, length }) =>
-        host.shared === undefined
-          ? Effect.fail(noShared)
-          : host.shared.read(workspaceId, path, offset, length),
+        sharedOf(host.shared).read(workspaceId, path, offset, length),
       "host.shared.write": ({ workspaceId, ...write }) =>
-        host.shared === undefined ? Effect.fail(noShared) : host.shared.write(workspaceId, write),
+        sharedOf(host.shared).write(workspaceId, write),
       "host.shared.remove": ({ workspaceId, path, ifMatch }) =>
-        host.shared === undefined
-          ? Effect.fail(noShared)
-          : host.shared.remove(workspaceId, path, ifMatch),
+        sharedOf(host.shared).remove(workspaceId, path, ifMatch),
       ...sessionCarryServed(host.sessionCarry),
       "host.threadPlaces.make": ({ threadId, files }) =>
         host.threadPlaces === undefined
@@ -345,6 +346,7 @@ const handlersFor = (host: HostService) => {
         (host.status ?? Effect.succeed(UNKNOWN_STATUS)).pipe(
           Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
         ),
+      "host.memoryEvents": () => hostMemoryEvents,
       "host.update.check": () =>
         (host.update?.check ?? Effect.succeed({})).pipe(
           Effect.catchCause(() => Effect.succeed({})),
@@ -847,6 +849,7 @@ export interface HostConnection {
    * doesn't answer, is too old to know the call, or has gone.
    */
   readonly status?: Effect.Effect<HostStatus>;
+  readonly memoryEvents?: Effect.Effect<HostMemorySample | undefined>;
   /** Its project checks; absent on a host that doesn't serve `checks`, an older one say. */
   readonly checks?: HostChecksConnection;
   /** Its own update, when it serves `update`. */
@@ -1675,6 +1678,9 @@ export const connectHost = (
         }),
         Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
       ),
+      ...(hello.platform === "linux" && hostServes(hello, "memory-events")
+        ? { memoryEvents: boundedMemorySample(guarded(client["host.memoryEvents"]())) }
+        : {}),
       stop: {
         prepare: (request) =>
           stopCall(

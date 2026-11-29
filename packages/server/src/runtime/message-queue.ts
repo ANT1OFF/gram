@@ -579,7 +579,7 @@ export const makeMessageQueue = ({
     join?: JoinQueued,
     noticeKey?: string,
     joinsWith?: (queued: UserInput) => boolean,
-    steerNotice = false,
+    steerNotice: boolean | "only" = false,
   ): Effect.Effect<
     JoinResult & { readonly steered?: boolean; readonly replaced?: boolean },
     ThreadNotFound | InvalidState | AgentUnavailable
@@ -611,6 +611,7 @@ export const makeMessageQueue = ({
           }
           const enqueue = () =>
             Effect.gen(function* () {
+              if (steerNotice === "only") return { queued: false };
               const now = yield* Clock.currentTimeMillis;
               for (const id of rt.queuedAt.keys()) {
                 if (!rt.queue.some((item) => item.id === id)) rt.queuedAt.delete(id);
@@ -700,6 +701,7 @@ export const makeMessageQueue = ({
               }
             }
           }
+          if (steerNotice === "only") return { queued: false };
           switch (rt.status) {
             case "ended":
               return yield* new InvalidState({
@@ -1038,7 +1040,7 @@ export const makeQueueMethods = ({
       undefined,
       key,
       undefined,
-      options?.steer !== false,
+      options?.steer ?? true,
     ).pipe(
       Effect.map((result) => ({
         queued: result.queued,

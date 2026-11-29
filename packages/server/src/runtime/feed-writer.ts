@@ -28,6 +28,7 @@ import {
 } from "@gram/contracts";
 import { chunkOutput } from "../outputs/observed.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";
+import { commandThreadsOn, rememberClosedLane, rememberCommandResult } from "./command-activity.ts";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
@@ -257,6 +258,7 @@ export const makeFeedWriter = ({
           chunk.type === "start" ? chunk.messageMetadata?.parentToolUseId : undefined;
         inFlight = {
           messageId,
+          commandHost: rt.commandHost,
           turnId: rt.turn?.id,
           accumulator: new MessageAccumulator(messageId),
           imageSources: new Set(),
@@ -273,6 +275,7 @@ export const makeFeedWriter = ({
         rt.open.set(messageId, inFlight);
         if (rt.turn !== undefined && !inFlight.nested) rt.turn.reply = messageId;
       }
+      yield* rememberCommandResult(rt, inFlight, chunk);
       const completed = inFlight.accumulator.apply(chunk);
       if (chunk.type === "finish" || chunk.type === "abort") inFlight.finished = true;
       const folded = inFlight.accumulator;
@@ -356,6 +359,7 @@ export const makeFeedWriter = ({
         (chunk.type === "finish" || chunk.type === "abort") &&
         inFlight.accumulator.preliminaryTools().length === 0
       ) {
+        yield* rememberClosedLane(rt, inFlight);
         rt.open.delete(messageId);
         closeIn(rt, messageId);
       }
@@ -403,8 +407,10 @@ export const makeFeedWriter = ({
           }
           yield* persist(rt, inFlight, true);
           inFlight.unsaved = false;
-          if (inFlight.finished && inFlight.accumulator.preliminaryTools().length === 0)
+          if (inFlight.finished && inFlight.accumulator.preliminaryTools().length === 0) {
+            yield* rememberClosedLane(rt, inFlight);
             rt.open.delete(inFlight.messageId);
+          }
         }
       }),
     );
@@ -453,6 +459,7 @@ export const makeFeedWriter = ({
           }
           yield* persist(rt, inFlight, true);
           inFlight.unsaved = false;
+          yield* rememberClosedLane(rt, inFlight);
           rt.open.delete(inFlight.messageId);
         }
       }),
@@ -495,7 +502,13 @@ export const makeFeedMethods = ({
   publishMessage,
 }: FeedMethodsDeps): Pick<
   ThreadRuntimesShape,
-  "emitChunk" | "whileIdle" | "updateDataPart" | "replay" | "liveMessages" | "history"
+  | "emitChunk"
+  | "whileIdle"
+  | "updateDataPart"
+  | "replay"
+  | "liveMessages"
+  | "history"
+  | "commandThreadsOn"
 > => ({
   emitChunk: (threadId, chunk) =>
     getRuntime(threadId).pipe(Effect.flatMap((rt) => locked(rt, appendDataPart(rt, chunk)))),
@@ -574,6 +587,8 @@ export const makeFeedMethods = ({
         }),
       );
     }),
+  commandThreadsOn: (host, since) =>
+    Effect.sync(() => commandThreadsOn(runtimes.values(), host, since)),
   liveMessages: (threadId) =>
     Effect.sync(() => {
       const rt = runtimes.get(threadId);

@@ -260,7 +260,7 @@ export interface ThreadRuntimesShape {
    * `running` turn whose agent can take mid-turn input; anything else (a turn waiting on the user,
    * an agent that can't steer, idle compaction, a thread at rest) takes it as `send` does, and so
    * does a steer the agent refuses. `options.steer: false` queues it for the end of a running turn
-   * instead. `key`
+   * instead. `options.steer: "only"` delivers it only to a turn that accepts steering. `key`
    * names what the notice is about, so a newer one replaces an older one with the same key still
    * in the queue, in its place, and the thread only ever reads the newest. It isn't steered past
    * something queued behind that older one. Nothing else in the queue
@@ -272,7 +272,7 @@ export interface ThreadRuntimesShape {
     threadId: ThreadId,
     key: string,
     input: UserInput,
-    options?: { readonly steer?: boolean },
+    options?: { readonly steer?: boolean | "only" },
   ): Effect.Effect<NoticeResult, ThreadNotFound | InvalidState | AgentUnavailable>;
   /** Takes every notice `sendNotice` queued under a key `drop` picks out of the queue. */
   dropNotices(threadId: ThreadId, drop: (key: string) => boolean): Effect.Effect<void>;
@@ -514,6 +514,11 @@ export interface ThreadRuntimesShape {
    * its parts complete (`PERSIST_SPACING`), so what is stored can be behind. Empty for a thread at rest.
    */
   readonly liveMessages: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<GramUIMessage>>;
+  /** Threads whose commands are running or returned since the caller's observation. */
+  readonly commandThreadsOn: (
+    host: HostId,
+    since: number,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>>;
   /** Validates a rewind to `messageId` and works out where the agent resumes. */
   rewindTarget(
     threadId: ThreadId,
