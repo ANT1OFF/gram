@@ -1,13 +1,11 @@
 import {
   DEFAULT_CHARTER,
-  decodeThreadProfile,
   InvalidState,
   type ModelRef,
   type OrchestratorCharter,
-  type ThreadProfile,
   type ThreadProfileBinding,
-  profileBindingOf,
 } from "@gram/contracts";
+import { decodeThreadProfile, type ThreadProfile, profileBindingOf } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

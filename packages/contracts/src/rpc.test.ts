@@ -733,14 +733,16 @@ describe("GramRpcs", () => {
     expect(new Set(tags)).toEqual(new Set(GramRpcs.requests.keys()));
   });
 
-  it("exports from each subpath entry only what the root exports", async () => {
+  it("exports from each subpath entry only what the root exports, and from host and server only what it doesn't", async () => {
     const root: Record<string, unknown> = await import("./index.ts");
     const entries = readdirSync(new URL("./entries", import.meta.url));
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries.map((file) => file.replace(/\.ts$/, ""))) {
       const exports: Record<string, unknown> = await import(`./entries/${entry}.ts`);
+      const apart = entry === "host" || entry === "server";
       for (const [name, value] of Object.entries(exports)) {
-        expect(root[name], `${entry}: ${name}`).toBe(value);
+        if (apart) expect(name in root, `${entry}: ${name} has one home`).toBe(false);
+        else expect(root[name], `${entry}: ${name}`).toBe(value);
       }
     }
   });

@@ -1,4 +1,5 @@
-import type { HostId, MachineComputeIncident } from "@gram/contracts";
+import type { HostId } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import type { HostConnection } from "./protocol.ts";
 
 const COMPUTE_INCIDENT_CORRELATION_WINDOW_MS = 90_000;

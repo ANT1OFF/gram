@@ -3,9 +3,9 @@ import {
   type HostId,
   InvalidState,
   LOCAL_HOST_ID,
-  type ProfileFile,
   type ThreadId,
 } from "@gram/contracts";
+import type { ProfileFile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";

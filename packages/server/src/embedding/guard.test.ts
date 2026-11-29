@@ -2,7 +2,8 @@
 // HTTP endpoint on loopback: a refusal stops it, an ask raises a card that carries the decision, and
 // an answer the hook doesn't take raises a new card rather than ending the action.
 import { describe, expect, it } from "@effect/vitest";
-import type { DecisionRequest, Thread, ThreadId } from "@gram/contracts";
+import type { Thread, ThreadId } from "@gram/contracts";
+import type { DecisionRequest } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";

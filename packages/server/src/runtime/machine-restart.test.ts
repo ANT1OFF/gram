@@ -8,11 +8,11 @@ import {
   HOST_PROTOCOL_VERSION,
   HostId,
   HostUnavailable,
-  type MachineComputeIncident,
   MessageId,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -344,6 +344,46 @@ const bashOf = (messages: ReadonlyArray<{ readonly parts: ReadonlyArray<unknown>
   messages
     .flatMap((m) => m.parts as ReadonlyArray<Record<string, unknown>>)
     .find((part) => part["toolCallId"] === "bash-1");
+
+describe("command activity on a worker host", () => {
+  it.live("retains a command's machine and finish time after the turn closes", () => {
+    const machine = fakeMachine();
+    return Effect.gen(function* () {
+      const { thread, first } = yield* midTurn(machine);
+      const runtimes = yield* ThreadRuntimes;
+      const since = Date.now();
+      const reply = REPLY("reply-1");
+      yield* first.emit({
+        type: "chunk",
+        messageId: reply,
+        chunk: {
+          type: "tool-input-available",
+          toolCallId: "bash-1",
+          toolName: "Bash",
+          input: { command: "build" },
+        },
+      });
+      yield* eventually(
+        "the running command",
+        runtimes
+          .commandThreadsOn(MACHINE, since)
+          .pipe(Effect.map((threads) => threads.includes(thread.id))),
+      );
+      yield* first.emit({
+        type: "chunk",
+        messageId: reply,
+        chunk: { type: "tool-output-error", toolCallId: "bash-1", errorText: "exit 137" },
+      });
+      yield* first.emit({ type: "chunk", messageId: reply, chunk: { type: "finish" } });
+      yield* first.emit({ type: "turnEnd", reason: "completed" });
+      yield* first.emit({ type: "status", status: "idle" });
+      yield* statusIs(thread.id, "idle");
+      expect(yield* runtimes.liveMessages(thread.id)).toEqual([]);
+      expect(yield* runtimes.commandThreadsOn(MACHINE, since)).toEqual([thread.id]);
+      expect(yield* runtimes.commandThreadsOn(MACHINE, Date.now() + 1_000)).toEqual([]);
+    }).pipe(Effect.ensuring(machine.stop), Effect.scoped, Effect.provide(onMachine(machine)));
+  });
+});
 
 describe("a joined machine whose host restarts mid-turn", () => {
   it.live(

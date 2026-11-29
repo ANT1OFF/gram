@@ -1,4 +1,4 @@
-import { isSharedPath, SHARED_ABSENT, SHARED_FILES_MAX } from "@gram/contracts";
+import { isSharedPath, SHARED_ABSENT, SHARED_FILES_MAX } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import {
   mkdtemp,

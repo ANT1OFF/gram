@@ -7,8 +7,8 @@ import {
   ProfileId,
   type Thread,
   ThreadId,
-  type ThreadProfile,
 } from "@gram/contracts";
+import type { ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";

@@ -51,6 +51,16 @@ export const archiveHold = (
 };
 
 /**
+ * Why archiving a thread with `pending` wakes would lose them, or `undefined` with none: a wake
+ * whose thread is archived is held, re-armed until it is unarchived, and never fires
+ * (`wakes/thread-wakes.ts` `held`, and the workspace outbox likewise).
+ */
+export const wakeHold = (pending: number): string | undefined =>
+  pending === 0
+    ? undefined
+    : `it has ${pending === 1 ? "a wake" : `${pending} wakes`} pending, which won't fire while it is archived`;
+
+/**
  * What `archive_thread` adds to its answer when the thread it archived leaves items open on the
  * user's Waiting on you, so its orchestrator withdraws or keeps them; nothing when it leaves none.
  */
@@ -63,3 +73,24 @@ export const waitsLeftBy = (store: Pick<ThreadStoreShape, "listWaits">, threadId
       note: `It still has ${open.length === 1 ? "1 item" : `${open.length} items`} on the user's Waiting on you. Withdraw with resolve_wait (this threadId) what no longer waits on them, or keep it.`,
     };
   });
+
+/**
+ * `archive_thread`'s answer: `base`, with what the thread leaves on the user's Waiting on you
+ * (`waitsLeftBy`) and, when `force` archived it with wakes pending (`wakeHold`), that they are lost.
+ */
+export const archivedAnswer = <Base extends object>(
+  base: Base,
+  waits: { readonly openWaits?: ReadonlyArray<unknown>; readonly note?: string },
+  wakes: string | undefined,
+) => {
+  const lost =
+    wakes === undefined
+      ? undefined
+      : `Archived though ${wakes}: unarchive it if it still has something to wake for.`;
+  const note = [waits.note, lost].filter((each) => each !== undefined).join(" ");
+  return {
+    ...base,
+    ...(waits.openWaits === undefined ? {} : { openWaits: waits.openWaits }),
+    ...(note === "" ? {} : { note }),
+  };
+};

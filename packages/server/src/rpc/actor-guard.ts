@@ -245,6 +245,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "orchestrator.setPaused",
   "orchestrator.setStage",
   "orchestrator.switch",
+  "orchestrator.workerPacking",
   "pages.list",
   "pages.open",
   "pages.pin",

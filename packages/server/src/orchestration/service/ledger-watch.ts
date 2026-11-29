@@ -36,7 +36,7 @@ import {
 import { activeHolds, limitUses, subscriptionAgents, subscriptionLimits } from "../limit-pause.ts";
 import { wakesOf } from "../outbox.ts";
 import { ledgerQuestions } from "../worker-questions.ts";
-import { heldOf, projectOfCheckout, workersOf, clipped, type OrchestrationKit } from "./kit.ts";
+import { heldOf, extraRepoFactsOf, workersOf, clipped, type OrchestrationKit } from "./kit.ts";
 import type { WorkerQuestions } from "./questions.ts";
 import type { OrchestrationShape } from "./shape.ts";
 
@@ -100,16 +100,9 @@ export const makeLedgerWatch = (
       const workers = workersOf(yield* store.listThreads, state);
       const projects = new Map((yield* store.listProjects).map((p) => [p.id, p]));
       const extrasOf = (thread: Thread): ReadonlyArray<ExtraRepoFacts> =>
-        (thread.extraCheckouts ?? []).map((checkout) => {
-          const sampled = extraFacts.get(samePathKey(checkout.path));
-          return {
-            checkout,
-            project: projectOfCheckout(projects.values(), checkout),
-            files: sampled?.files ?? [],
-            signatures: sampled?.signatures,
-            repo: sampled?.repo,
-          };
-        });
+        (thread.extraCheckouts ?? []).map((checkout) =>
+          extraRepoFactsOf(projects.values(), checkout, extraFacts.get(samePathKey(checkout.path))),
+        );
       const latest = new Map<ThreadId, WorkerReport>();
       const interfaces: Record<string, string> = {};
       const reported = yield* store.latestWorkerReports(

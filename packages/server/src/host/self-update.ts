@@ -22,7 +22,7 @@ import type {
   HostUpdateCheck,
   HostUpdateOutcome,
   HostUpdateProgress,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import { relativeInside } from "@gram/git";
 import { CHECKSUMS_SIGNATURE, requireChecksumsSignature } from "@gram/git/release-signature";
 import type { Admission } from "./admission.ts";

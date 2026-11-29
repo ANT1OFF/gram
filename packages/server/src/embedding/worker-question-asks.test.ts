@@ -1,12 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import type {
   AnswerWorkerQuestionInput,
-  SinkBatch,
-  SinkEvent,
   ThreadId,
   WorkerQuestion,
   WorkspaceId,
 } from "@gram/contracts";
+import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, type MachineComputeIncident, type MachineProviderWord } from "@gram/contracts";
+import { HostId, type MachineProviderWord } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 
 import { parseMachineStatus, providerIncidentOf, providerWordOf } from "./signed-in-calls.ts";

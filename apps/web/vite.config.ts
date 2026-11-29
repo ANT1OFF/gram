@@ -64,8 +64,11 @@ const e2eTokenEndpoint = (token: string): Plugin => {
  * Each route keeps a budget too: what opening it loads beyond the first paint, which is its own
  * chunk and every chunk that one imports statically. The budgets are in `bundle-budgets.json`,
  * in kB of minified code. A build over any of them fails, so a route that grew says so in the
- * pull request that grew it; raise the number there when the growth is meant.
- * `GRAM_BUNDLE_REPORT=1` prints every route's size.
+ * pull request that grew it; raise the number there when the growth is meant, to the new size and
+ * a few kB more. The first paint carries all of the root `@gram/contracts` the app uses: a contract
+ * only the server or a host process calls goes behind `@gram/contracts/host` or `/server`, which it
+ * never loads (docs/ARCHITECTURE.md, "Package boundaries"). `GRAM_BUNDLE_REPORT=1` prints every
+ * route's size.
  */
 interface BundleBudgets {
   readonly firstPaintKb: number;

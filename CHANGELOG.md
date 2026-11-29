@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.47.0](https://github.com/ANT1OFF/gram/compare/v1.46.0...v1.47.0) (2026-11-29)
+
+
+### Features
+
+* dedicated worker machines, and a person sees and picks only the packing their organisation allows ([#1154](https://github.com/ANT1OFF/gram/issues/1154)) ([9b47186](https://github.com/ANT1OFF/gram/commit/9b47186feb59f9ed992e3742f05f03b355d5de3a))
+* **device:** a hosted server's site opens signed in as the app is, held to what a window may do ([#1134](https://github.com/ANT1OFF/gram/issues/1134)) ([e4719d4](https://github.com/ANT1OFF/gram/commit/e4719d4480df7cdf9d13b87ecd1cf1a24a0f8580))
+* dictation on with the model fetched on first use, new workspaces start with built features, hosted features out of experimental, keep-running asked on first run ([#1124](https://github.com/ANT1OFF/gram/issues/1124)) ([9343cd3](https://github.com/ANT1OFF/gram/commit/9343cd306741b82c18858f024badb66e3b9f0ad2))
+* **embedding:** the host's message can claim a conversation for the thread it is sent to ([#1141](https://github.com/ANT1OFF/gram/issues/1141)) ([0c6d8f3](https://github.com/ANT1OFF/gram/commit/0c6d8f38070c11f805ac1a7b1961bfb20a6070c1))
+* explain provider-reported worker restarts ([#1152](https://github.com/ANT1OFF/gram/issues/1152)) ([280712b](https://github.com/ANT1OFF/gram/commit/280712b870657bc9b0b051abef62df96d80e50b9))
+* **orchestration:** heavy steps take turns on a shared machine ([#1145](https://github.com/ANT1OFF/gram/issues/1145)) ([585a7d7](https://github.com/ANT1OFF/gram/commit/585a7d737eb6afe71d9a2e353dc4affa5ec7871b))
+* **server:** a shared spawn its machine has no headroom for goes on a new machine, once ([#1149](https://github.com/ANT1OFF/gram/issues/1149)) ([4edab6f](https://github.com/ANT1OFF/gram/commit/4edab6f12014cc24491c58dbd6731b49777d7347))
+* **server:** worker_machines shows a machine's use and pressure, and drops stopped empty machines ([#1144](https://github.com/ANT1OFF/gram/issues/1144)) ([c424232](https://github.com/ANT1OFF/gram/commit/c424232be06a4698e1ad05c648e44ad15ec21467))
+* **shared:** a session knows the state of its copy, and a report waits for its files ([#1135](https://github.com/ANT1OFF/gram/issues/1135)) ([d2fd11c](https://github.com/ANT1OFF/gram/commit/d2fd11cf438fd98db6752dfa32fd3e4ddc802629))
+* **shared:** limits speak up, credential-shaped names are held, gone machines' records are dropped ([#1133](https://github.com/ANT1OFF/gram/issues/1133)) ([97c619c](https://github.com/ANT1OFF/gram/commit/97c619c90dbe9053d2a4043ba2b1e6de57b2592b))
+* **shared:** short sync rounds that send the machine's own files first ([#1132](https://github.com/ANT1OFF/gram/issues/1132)) ([1d31e0f](https://github.com/ANT1OFF/gram/commit/1d31e0f470b3716fb98dd04112d598c13da05e2e))
+* the PR tools work on every PR a thread follows, main or extra ([#1138](https://github.com/ANT1OFF/gram/issues/1138)) ([a8dd396](https://github.com/ANT1OFF/gram/commit/a8dd39639808b38a9da7dec896beb1fc2fcd85cd))
+
+
+### Bug Fixes
+
+* a usage-limit hold ends when it no longer applies ([#1153](https://github.com/ANT1OFF/gram/issues/1153)) ([6d447ac](https://github.com/ANT1OFF/gram/commit/6d447ac8e41c854e42bff0908f5f8d6d60e081df))
+* continue a worker after its agent CLI is killed ([#1142](https://github.com/ANT1OFF/gram/issues/1142)) ([136ebd7](https://github.com/ANT1OFF/gram/commit/136ebd7be9bb67db54b308ccf3dffb4f51addf16))
+* continue a worker when its disk reconnects late ([#1143](https://github.com/ANT1OFF/gram/issues/1143)) ([f65ad2e](https://github.com/ANT1OFF/gram/commit/f65ad2e9b923d448734adf7d7041d78cc26c98f0))
+* **embedding:** release idle conversations when a thread reaches its limit ([#1151](https://github.com/ANT1OFF/gram/issues/1151)) ([bb75c29](https://github.com/ANT1OFF/gram/commit/bb75c295c728409f6035c527b13460715f3a2ef2))
+* **server:** a window's sign-in leaves a workspace that exists, its orchestrator's model and kept permission rules alone ([#1137](https://github.com/ANT1OFF/gram/issues/1137)) ([5cfe8de](https://github.com/ANT1OFF/gram/commit/5cfe8de15be689c063442a80c655096c031dd065))
+* **server:** worker_machines' description fits the worker's prompt budget again ([#1148](https://github.com/ANT1OFF/gram/issues/1148)) ([ce00692](https://github.com/ANT1OFF/gram/commit/ce00692f3a332a2e38dfeab7e3896c897f4ba5c4))
+
+
+### Performance Improvements
+
+* **shared:** cheaper sync rounds: a running byte count, hashes kept across restarts, copies side by side ([#1139](https://github.com/ANT1OFF/gram/issues/1139)) ([2ae178c](https://github.com/ANT1OFF/gram/commit/2ae178cc8d589d01efef9ac018da40fc18fbdecf))
+
 ## [1.46.0](https://github.com/ANT1OFF/gram/compare/v1.45.0...v1.46.0) (2026-11-29)
 
 

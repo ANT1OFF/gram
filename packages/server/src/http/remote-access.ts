@@ -3,7 +3,7 @@ import {
   PROFILE_START_PATH,
   PROFILE_WAIT_PATH,
   THREAD_READERS_PATH,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import { createHash } from "node:crypto";
 import { sessionHash, type RemoteSession, type RemoteSessionStore } from "./remote-sessions.ts";
 import { authTarget } from "./auth-target.ts";

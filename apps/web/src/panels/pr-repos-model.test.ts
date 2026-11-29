@@ -1,5 +1,7 @@
-import type { BoundPr, GitState, PrStatus } from "@gram/contracts";
+import { HostId, type BoundPr, type GitState, type PrStatus } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
+
+import { workerHeadRepos } from "@/orchestration/board-model";
 
 import {
   mergeOrderLines,
@@ -37,11 +39,23 @@ const git = (pr: PrStatus | undefined, extraPrs: readonly PrStatus[] = []): GitS
   ...(extraPrs.length === 0 ? {} : { extraPrs }),
 });
 
+const identity = (repo: string) =>
+  JSON.stringify(["https:", "example.test", "443", "", `/${repo}.git`]);
+
 const worktree = (repo: string) => ({
   kind: "worktree" as const,
   path: `/code/${repo}/.worktrees/feat-shared-session`,
   repoRoot: `/code/${repo}`,
   branch: "feat/shared-session",
+});
+
+const machineWorktree = (repo: string, hash: string) => ({
+  kind: "worktree" as const,
+  path: `/srv/repos/example.test/acme/${repo}+${hash}/.worktrees/feat-shared-session`,
+  repoRoot: `/srv/repos/example.test/acme/${repo}+${hash}`,
+  hostId: HostId.make("m-1"),
+  branch: "feat/shared-session",
+  cloneIdentity: JSON.stringify(["https:", "example.test", "443", "", `/acme/${repo}.git`]),
 });
 
 const web: BoundPr = {
@@ -110,6 +124,63 @@ describe("repoSectionsOf", () => {
   it("names a repository by its folder when the names don't line up with the worktrees", () => {
     const sections = repoSectionsOf(spanning, state, { primary: "web", others: [] });
     expect(sections.map((section) => section.name)).toEqual(["web", "api", "infra"]);
+  });
+
+  describe("a thread on another machine", () => {
+    // Its clones sit in folders with a hash suffix, its git state names no origin (a joined
+    // machine's never does), and its project names differ from its folders'.
+    const hosted = {
+      checkout: machineWorktree("web", "0123456789abcdef"),
+      extraCheckouts: [machineWorktree("api", "fedcba9876543210")],
+      boundPr: web,
+      extraPrs: [api],
+    } as ReposThread;
+    const { origin: _origin, ...noOrigin } = state;
+
+    it("puts each PR under its repository's checkout and lists none without one", () => {
+      const sections = repoSectionsOf(hosted, noOrigin, workerHeadRepos(hosted, undefined));
+      expect(sections.map((section) => [section.name, section.pr?.number])).toEqual([
+        ["web", 1109],
+        ["api", 412],
+      ]);
+    });
+
+    it("holds by repository whatever the project names are", () => {
+      const sections = repoSectionsOf(hosted, noOrigin, { primary: "Web", others: ["Backend"] });
+      expect(sections.map((section) => [section.name, section.pr?.number])).toEqual([
+        ["Web", 1109],
+        ["Backend", 412],
+      ]);
+    });
+
+    it("names a clone without a recorded origin by its folder, without the hash", () => {
+      const { cloneIdentity: _own, ...own } = hosted.checkout;
+      const { cloneIdentity: _extra, ...extra } = hosted.extraCheckouts![0]!;
+      const unrecorded = { ...hosted, checkout: own, extraCheckouts: [extra] } as ReposThread;
+      expect(workerHeadRepos(unrecorded, undefined)).toEqual({ primary: "web", others: ["api"] });
+    });
+  });
+
+  it("gives two checkouts of one repository its PRs in turn", () => {
+    const twice = {
+      checkout: { ...worktree("web"), cloneIdentity: identity("acme/web") },
+      extraCheckouts: [
+        { ...worktree("api"), cloneIdentity: identity("acme/api") },
+        {
+          ...worktree("api"),
+          path: "/code/api/.worktrees/second",
+          cloneIdentity: identity("acme/api"),
+        },
+      ],
+      boundPr: web,
+      extraPrs: [api, { repo: "acme/api", number: 413, monitor: false }],
+    } as ReposThread;
+    const sections = repoSectionsOf(twice, state, { primary: "web", others: ["api", "api"] });
+    expect(sections.map((section) => [section.key, section.pr?.number])).toEqual([
+      [twice.checkout.path, 1109],
+      [twice.extraCheckouts![0]!.path, 412],
+      [twice.extraCheckouts![1]!.path, 413],
+    ]);
   });
 });
 

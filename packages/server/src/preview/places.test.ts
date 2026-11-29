@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { SHARED_ABSENT } from "@gram/contracts";
+import { SHARED_ABSENT } from "@gram/contracts/server";
 import { createHash } from "node:crypto";
 import { gitPlatformTest } from "../git/platform.ts";
 import { sharedTree } from "../shared/tree.ts";

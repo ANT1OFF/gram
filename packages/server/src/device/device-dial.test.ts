@@ -15,10 +15,10 @@ import {
   DEVICE_SIGNATURE_HEADER,
   DEVICE_TIME_HEADER,
   DeviceId,
-  DeviceRpcs,
   deviceDialBytes,
   ThreadId,
 } from "@gram/contracts";
+import { DeviceRpcs } from "@gram/contracts/host";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

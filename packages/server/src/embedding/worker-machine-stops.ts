@@ -1,7 +1,8 @@
 import { existsSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
-import { errnoCode, fieldsOf, WORKER_MACHINE_NAME } from "@gram/contracts";
+import { errnoCode, fieldsOf } from "@gram/contracts";
+import { WORKER_MACHINE_NAME } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

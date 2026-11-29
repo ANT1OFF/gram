@@ -1,4 +1,5 @@
-import { HostId, WORKER_MACHINE_RELAYS_MOST } from "@gram/contracts";
+import { HostId } from "@gram/contracts";
+import { WORKER_MACHINE_RELAYS_MOST } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { StartsSent } from "./signed-in-calls.ts";

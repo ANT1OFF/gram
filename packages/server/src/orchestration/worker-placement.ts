@@ -67,7 +67,9 @@ const ELSEWHERE =
  *   carries nobody, and only those count.
  *
  * A machine is its claim's orchestrator's alone. An exclusive one carries the one worker it was
- * asked for, known by its seat: no other is placed there, even once it stands empty. A machine "of its own" is one nobody else is on, so an `own` or `exclusive` spawn
+ * asked for, known by its seat: no other is placed there, even once it stands empty. A dedicated
+ * one carries one worker at a time: another is placed there, by naming it, once it stands empty.
+ * A machine "of its own" is one nobody else is on, so an `own`, `dedicated` or `exclusive` spawn
  * that comes to a machine carrying a worker is refused, whatever name led it there. A `shared`
  * spawn joins only a machine asked for as shared, with the same picks; a machine named outright
  * (`named`) is taken as it is unless a pick named with it differs. The cap is counted last, over
@@ -135,7 +137,7 @@ export const decidePlacement = (facts: {
       "mode",
       `${name} was asked for as a machine other workers may be placed on, so it can't become one worker's alone. Give this spawn a clientRequestId of its own for a new machine.`,
     );
-  if (as === "own" && (claim.mode !== "own" || others > 0))
+  if ((as === "own" || as === "dedicated") && (claim.mode !== as || others > 0))
     return refuse(
       "in_use",
       `A machine was already asked for under this request, project, feature and title (${name})${
@@ -225,9 +227,7 @@ export interface PlacementAsk {
   /** The worker itself, when it is on the machine already: not counted against its own place. */
   readonly thread?: ThreadId | undefined;
   readonly charter: Pick<OrchestratorCharter, "workersPerMachine"> | undefined;
-  readonly sharing:
-    | { readonly workers: Readonly<Record<string, number>>; readonly size?: string | undefined }
-    | undefined;
+  readonly sharing: Parameters<typeof machineCap>[1];
   readonly row?: ProvidedWorkerMachine | undefined;
   /** What the place is kept by once admitted (`occupantKey`): left out, the seat. */
   readonly occupant?: string | undefined;
@@ -366,6 +366,7 @@ export const makeWorkerPlacement = (deps: {
             size: claim?.picks["size"] ?? ask.picks["size"],
             row: ask.row,
             said: capsSaid.get(ask.name),
+            mode: claim?.mode ?? (ask.as === "dedicated" ? "dedicated" : undefined),
           });
           const decided = decidePlacement({
             ...ask,
@@ -405,6 +406,7 @@ export const makeWorkerPlacement = (deps: {
           size: claim?.picks["size"] ?? ask.picks["size"],
           row: ask.row,
           said: capsSaid.get(ask.name),
+          mode: claim?.mode ?? (ask.as === "dedicated" ? "dedicated" : undefined),
         });
         const decided = decidePlacement({
           ...ask,

@@ -1,12 +1,10 @@
+import { errnoCode, InvalidState, type ThreadId } from "@gram/contracts";
 import {
-  errnoCode,
-  InvalidState,
   PROFILE_FILES_MAX,
   PROFILE_FILES_MAX_BYTES,
   type ProfileFile,
   profilePathProblem,
-  type ThreadId,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import { git, Proc, type ProcShape, realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { lstat, mkdir, rm, rmdir } from "node:fs/promises";

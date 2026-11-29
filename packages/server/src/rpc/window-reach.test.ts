@@ -78,6 +78,7 @@ const WINDOW_OPEN = new Set([
   "orchestrator.retrySwitch",
   "orchestrator.setGroup",
   "orchestrator.setStage",
+  "orchestrator.workerPacking",
   "pages.list",
   "pages.open",
   "pages.pin",

@@ -1,4 +1,5 @@
-import type { GitState, HostHello } from "@gram/contracts";
+import type { GitState } from "@gram/contracts";
+import type { HostHello } from "@gram/contracts/host";
 import { type GitStateRuntime, samePathKey, type Worktrees } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

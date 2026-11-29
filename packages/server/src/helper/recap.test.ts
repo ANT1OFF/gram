@@ -5,8 +5,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SETTINGS,
   RECAP_IDLE_MS,
-  prContextOf,
-  type PrContext,
   type PrStatus,
   RECAP_PRECOMPUTE_MS,
   type GitState,
@@ -18,6 +16,7 @@ import {
   type TurnId,
   type WrapUpData,
 } from "@gram/contracts";
+import { prContextOf, type PrContext } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";

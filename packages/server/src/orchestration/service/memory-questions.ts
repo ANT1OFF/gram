@@ -1,15 +1,17 @@
 import {
   QUESTIONS_FILE,
+  type MemoryQuestion,
+  type MemoryWrite,
+  type ServerEvent,
+  type WorkspaceId,
+} from "@gram/contracts";
+import {
   readQuestionsEdit,
   renderStoredQuestions,
   storedQuestionList,
   storedQuestionsOf,
-  type MemoryQuestion,
-  type MemoryWrite,
-  type ServerEvent,
   type StoredMemoryQuestions,
-  type WorkspaceId,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { makeKeyedLock } from "../../git/keyed-lock.ts";

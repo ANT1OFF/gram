@@ -1,4 +1,4 @@
-import { isSharedPath, SHARED_FILES_MAX, SHARED_RESERVED_PREFIX } from "@gram/contracts";
+import { isSharedPath, SHARED_FILES_MAX, SHARED_RESERVED_PREFIX } from "@gram/contracts/server";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, rm, writeFile } from "node:fs/promises";

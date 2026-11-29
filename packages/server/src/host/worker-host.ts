@@ -1,6 +1,5 @@
 import {
   embeddingOn,
-  type HostHello,
   type HostId,
   hostOf,
   HostUnavailable,
@@ -9,6 +8,7 @@ import {
   type ThreadId,
   ThreadNotFound,
 } from "@gram/contracts";
+import type { HostHello } from "@gram/contracts/host";
 import { GitStateRuntime, Proc, Worktrees } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";

@@ -1,4 +1,5 @@
-import { HostFailed, HostId, type HostStopRestored, type Thread, ThreadId } from "@gram/contracts";
+import { HostId, type Thread, ThreadId } from "@gram/contracts";
+import { HostFailed, type HostStopRestored } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { cloneIdentityOf } from "./repos.ts";
 import { makeStopMarks } from "./stop-marks.ts";

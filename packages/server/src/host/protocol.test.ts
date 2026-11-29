@@ -17,13 +17,11 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import {
   HOST_PROTOCOL_OLDEST,
   HOST_PROTOCOL_VERSION,
-  HostCapability,
-  HostHello,
-  hostServes,
   HostId,
   LOCAL_HOST_ID,
   type ThreadId,
 } from "@gram/contracts";
+import { HostCapability, HostHello, hostServes } from "@gram/contracts/host";
 import { type GitStateChange, Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -45,11 +43,10 @@ import {
   helloMismatch,
   HOST_FEATURES,
   HOST_SERVES,
-  scanFromWire,
-  scanToWire,
   serveHost,
   type HostService,
 } from "./protocol.ts";
+import { scanFromWire, scanToWire } from "./port-scan-wire.ts";
 import type { PortScan } from "../ports/scan.ts";
 import { makeRepo, removeDir, tempDir, write } from "../git/test-repo.ts";
 import { noAgents, sessionsOnHost } from "./sessions.ts";

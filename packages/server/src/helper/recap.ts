@@ -2,15 +2,11 @@ import {
   RECAP_MAX_CHARS,
   RECAP_NEXT_MAX_CHARS,
   RECAP_PRECOMPUTE_MS,
-  PR_LEAD_RULE,
-  PR_RULES,
   ThreadRecap,
-  blursApproval,
   latestWrapUp,
   recapDue,
   recapFacts,
   type GitState,
-  type PrContext,
   type RecapView,
   type GramUIMessage,
   type Thread,
@@ -18,6 +14,7 @@ import {
   type ThreadStatus,
   type TurnId,
 } from "@gram/contracts";
+import { PR_LEAD_RULE, PR_RULES, blursApproval, type PrContext } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";

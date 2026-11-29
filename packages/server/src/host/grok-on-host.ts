@@ -1,5 +1,6 @@
 import type { AgentHost } from "@gram/agents";
-import type { AgentUnavailable, HostAntigravityStatus, HostGrokStatus } from "@gram/contracts";
+import type { AgentUnavailable } from "@gram/contracts";
+import type { HostAntigravityStatus, HostGrokStatus } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { parseToolVersion } from "../launch-checks/checks.ts";
 import { hostModelOf, loginShell, type ShellRun } from "./claude-sign-in.ts";

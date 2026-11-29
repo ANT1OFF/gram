@@ -1,4 +1,4 @@
-import { isSharedPath, SHARED_ABSENT, type SharedListing } from "@gram/contracts";
+import { isSharedPath, SHARED_ABSENT, type SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";

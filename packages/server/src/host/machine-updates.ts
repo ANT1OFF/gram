@@ -1,10 +1,10 @@
+import type { HostId } from "@gram/contracts";
 import type {
   HostBusy,
-  HostId,
   HostUpdateCheck,
   HostUpdateProgress,
   HostUpdateRefused,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { HostConnection } from "./protocol.ts";

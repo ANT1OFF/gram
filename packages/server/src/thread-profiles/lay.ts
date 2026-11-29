@@ -1,4 +1,5 @@
-import { errnoCode, InvalidState, type ProfileFile } from "@gram/contracts";
+import { errnoCode, InvalidState } from "@gram/contracts";
+import type { ProfileFile } from "@gram/contracts/server";
 import { git, Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { appendFile, lstat, mkdir, readFile, writeFile } from "node:fs/promises";

@@ -588,6 +588,7 @@ function AutonomySection({ state, changes }: { state: WorkspaceState; changes: C
         onChange={(next, title) => void changes.saveCharter(next, title)}
       />
       <WorkerPackingField
+        workspaceId={state.workspace.id}
         charter={charter}
         disabled={changes.busy}
         onChange={(next, title) => void changes.saveCharter(next, title)}

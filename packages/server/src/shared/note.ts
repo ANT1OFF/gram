@@ -1,4 +1,4 @@
-import { SHARED_FILES_MAX } from "@gram/contracts";
+import { SHARED_FILES_MAX } from "@gram/contracts/server";
 
 /** What a note says of a copy's state: `SharedStatus` without what only the tools need. */
 export interface SharedNoteStatus {

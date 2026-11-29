@@ -11,7 +11,6 @@ import {
   ReasoningVariant,
   RoutineState,
   SwitchNoteMode,
-  StoredMemoryQuestions,
   StoredWakeCondition,
   ThreadId,
   type PendingWake,
@@ -22,6 +21,7 @@ import {
   WorkerQuiet,
   type WorkspaceId,
 } from "@gram/contracts";
+import { StoredMemoryQuestions } from "@gram/contracts/server";
 import * as Schema from "effect/Schema";
 import { createHash } from "node:crypto";
 import { decodeStored, type FieldPath } from "../persistence/stored.ts";

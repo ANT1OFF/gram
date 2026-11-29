@@ -12,6 +12,19 @@ import {
   AgentUnavailable,
   type AgentKind,
   AnswerUndelivered,
+  HOST_PROTOCOL_OLDEST,
+  HOST_PROTOCOL_VERSION,
+  InterruptHung,
+  ModeRefused,
+  type HostId,
+  HostUnavailable,
+  InvalidState,
+  LOCAL_HOST_ID,
+  NotFound,
+  type TerminalEvent,
+  type UserInput,
+} from "@gram/contracts";
+import {
   type HostAgentReload,
   type HostStatus,
   type HostStopKept,
@@ -22,11 +35,7 @@ import {
   HostUpdateRefused,
   type HostSessionOpen,
   type HostSessionOpened,
-  HOST_PROTOCOL_OLDEST,
-  HOST_PROTOCOL_VERSION,
   HOST_REQUIRED_CAPABILITIES,
-  InterruptHung,
-  ModeRefused,
   type HostCapability,
   hostServes,
   type HostCheckResult,
@@ -36,20 +45,12 @@ import {
   type HostAppToolsAnswer,
   type HostAppToolsRequest,
   type HostHello,
-  type HostId,
-  type HostPortScan,
   type LoopbackEvent,
   type LoopbackHost,
-  HostRpcs,
-  HostUnavailable,
-  InvalidState,
-  LOCAL_HOST_ID,
+  HostRpcs as BaseHostRpcs,
   type MachineComputeIncident,
   HostWorktreeFailed,
-  NotFound,
-  type TerminalEvent,
-  type UserInput,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import {
   type ProcError,
   ProcSpawnError,
@@ -68,6 +69,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { PortScan } from "../ports/scan.ts";
+import { scanFromWire, scanToWire } from "./port-scan-wire.ts";
 import {
   NetAddress,
   RpcClient,
@@ -100,6 +102,12 @@ import type { HostSessionsService } from "./sessions.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
+import {
+  boundedMemorySample,
+  HostMemoryEventsRpc,
+  hostMemoryEvents,
+  type HostMemorySample,
+} from "./memory-events.ts";
 import type {
   OpenSettings,
   OpenTerminal,
@@ -130,6 +138,8 @@ export interface HostClaudeToken {
   /** True when there was one to delete. */
   readonly forgetToken: Effect.Effect<boolean, HostFailed>;
 }
+
+const HostRpcs = BaseHostRpcs.add(HostMemoryEventsRpc);
 
 /** What a host serves: its folders, worktrees, git state and port scan, and who it says it is. */
 export interface HostService {
@@ -213,35 +223,6 @@ export const HOST_FENCED_REASON =
   "Gram runs this machine on another disk now. To make this disk the machine: gram-host new-disk";
 
 export { HOST_FEATURES } from "./host-features.ts";
-
-const pairs = (map: ReadonlyMap<number, ReadonlyArray<number>>) =>
-  [...map].map(([pid, values]) => [pid, [...values]] as const);
-
-/** A scan as lists, for the wire. */
-export const scanToWire = (scan: PortScan): HostPortScan => ({
-  listening: pairs(scan.listening),
-  children: pairs(scan.children),
-  ...(scan.processes === undefined
-    ? {}
-    : {
-        processes: [...scan.processes.values()].map((row) => ({
-          pid: row.pid,
-          ppid: row.ppid,
-          ...(row.pgid === undefined ? {} : { pgid: row.pgid }),
-          ...(row.tpgid === undefined ? {} : { tpgid: row.tpgid }),
-          command: row.command,
-        })),
-      }),
-});
-
-/** A scan off the wire, as the port chips read it. */
-export const scanFromWire = (wire: HostPortScan): PortScan => ({
-  listening: new Map(wire.listening),
-  children: new Map(wire.children),
-  ...(wire.processes === undefined
-    ? {}
-    : { processes: new Map(wire.processes.map((row) => [row.pid, row] as const)) }),
-});
 
 const failureText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -341,6 +322,7 @@ const handlersFor = (host: HostService) => {
         (host.status ?? Effect.succeed(UNKNOWN_STATUS)).pipe(
           Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
         ),
+      "host.memoryEvents": () => hostMemoryEvents,
       "host.update.check": () =>
         (host.update?.check ?? Effect.succeed({})).pipe(
           Effect.catchCause(() => Effect.succeed({})),
@@ -841,6 +823,7 @@ export interface HostConnection {
    * doesn't answer, is too old to know the call, or has gone.
    */
   readonly status?: Effect.Effect<HostStatus>;
+  readonly memoryEvents?: Effect.Effect<HostMemorySample | undefined>;
   /** Its project checks; absent on a host that doesn't serve `checks`, an older one say. */
   readonly checks?: HostChecksConnection;
   /** Its own update, when it serves `update`. */
@@ -1666,6 +1649,9 @@ export const connectHost = (
         }),
         Effect.catchCause(() => Effect.succeed(UNKNOWN_STATUS)),
       ),
+      ...(hello.platform === "linux" && hostServes(hello, "memory-events")
+        ? { memoryEvents: boundedMemorySample(guarded(client["host.memoryEvents"]())) }
+        : {}),
       stop: {
         prepare: (request) =>
           stopCall(

@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { resolveClaudeCli, tokenChildEnv } from "@gram/agents/claude";
-import { type HostFailed, redactText } from "@gram/contracts";
+import { redactText } from "@gram/contracts";
+import type { HostFailed } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

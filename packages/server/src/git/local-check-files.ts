@@ -1,4 +1,4 @@
-import type { HostCheckResult } from "@gram/contracts";
+import type { HostCheckResult } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { closeSync, constants, lstatSync, openSync, readdirSync, writeFileSync } from "node:fs";
 import { diagnoseExit, lastLines, type LocalCheckOutcome } from "./check-process.ts";

@@ -1,4 +1,5 @@
-import { type DeviceExecEvent, type DeviceHello, DeviceRpcs } from "@gram/contracts";
+import type { DeviceExecEvent, DeviceHello } from "@gram/contracts";
+import { DeviceRpcs } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

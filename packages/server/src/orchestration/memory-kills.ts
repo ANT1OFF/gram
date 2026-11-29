@@ -6,8 +6,8 @@ import type * as Scope from "effect/Scope";
 /**
  * Where a machine's memory kills are told: the kernel ended a process on the machine named
  * `machine` because the machine ran out of memory, seen at `at` (epoch ms, the server's clock),
- * once per fresh observation however many processes it ended. `busy` is every thread with a
- * command running on the machine then; leave it out when that isn't known. Whoever reads the
+ * once per fresh observation however many processes it ended. `busy` includes threads whose
+ * commands ran on the machine between samples; leave it out when that isn't known. Whoever reads the
  * machine's memory reports them; whoever acts on them (turns for heavy steps) listens. One per
  * server: its default is shared by everything that reads it.
  */

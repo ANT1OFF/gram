@@ -1,12 +1,10 @@
 import {
-  BUNDLE_MESSAGES_MAX,
   type Checkout,
   type CheckoutRequest,
   checkoutRequestHost,
   cloneFolderOf,
   effectiveCheckout,
   embeddingOn,
-  hostServes,
   InvalidState,
   isLocalHost,
   type NotFound,
@@ -16,6 +14,8 @@ import {
   type ThreadNotFound,
   type ThreadStatus,
 } from "@gram/contracts";
+import { BUNDLE_MESSAGES_MAX } from "@gram/contracts/server";
+import { hostServes } from "@gram/contracts/host";
 import {
   type ExportThreadInput,
   type ImportThreadForPersonInput,

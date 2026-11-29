@@ -1,4 +1,8 @@
 import { fieldsOf } from "@gram/contracts";
+import {
+  ProviderPackingMode,
+  type WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
 import * as ByteSize from "effect/ByteSize";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -20,6 +24,7 @@ import {
 } from "./workspace-machines.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
 export const ON_DEMAND_START_PATH = "/machines/on-demand/start";
 export const ON_DEMAND_STOP_PATH = "/machines/on-demand/stop";
@@ -109,6 +114,8 @@ export interface OnDemandChoices {
   readonly sharing?: {
     readonly workers: Readonly<Record<string, number>>;
     readonly size?: string;
+    /** How the person's policy lets their workers be packed. Absent: it says nothing. */
+    readonly packing?: WorkerPackingAllowance;
   };
 }
 
@@ -306,7 +313,35 @@ const parseSharing = (value: unknown): OnDemandChoices["sharing"] => {
     workers[size] = most;
   }
   const size = (value as { size?: unknown }).size;
-  return { workers, ...(typeof size === "string" && CHOICE_ID.test(size) ? { size } : {}) };
+  const packing = parsePacking((value as { packing?: unknown }).packing);
+  return {
+    workers,
+    ...(typeof size === "string" && CHOICE_ID.test(size) ? { size } : {}),
+    ...(packing === undefined ? {} : { packing }),
+  };
+};
+
+const isProviderPackingMode = Schema.is(ProviderPackingMode);
+
+/**
+ * A provider's `sharing.packing`, read field by field: its modes, its default among them, and its
+ * most workers on one machine. An empty list is a policy too, one that allows neither sharing nor
+ * dedicated machines; a list of none this Gram knows is read as saying nothing.
+ */
+export const parsePacking = (value: unknown): WorkerPackingAllowance | undefined => {
+  if (!Predicate.isObject(value) || !Array.isArray(value["modes"])) return undefined;
+  const listed = value["modes"].slice(0, 8);
+  const modes = [...new Set(listed.filter(isProviderPackingMode))];
+  if (modes.length === 0 && listed.length > 0) return undefined;
+  const fallback = value["default"];
+  const most = value["workersPerMachine"];
+  return {
+    modes,
+    ...(isProviderPackingMode(fallback) && modes.includes(fallback) ? { default: fallback } : {}),
+    ...(typeof most === "number" && Number.isInteger(most) && most >= 1 && most <= MAX_WORKERS_SAID
+      ? { workersPerMachine: most }
+      : {}),
+  };
 };
 
 /**

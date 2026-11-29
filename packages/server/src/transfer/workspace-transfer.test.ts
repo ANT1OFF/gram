@@ -3,12 +3,8 @@
 // second imports the bundle as it would arrive over HTTP, and its orchestrator carries on there.
 import { wakeOnEverything } from "../orchestration/service-kit.ts";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  applySettingsPatch,
-  ImportWorkspaceInput,
-  type ThreadId,
-  type WorkspaceBundle,
-} from "@gram/contracts";
+import { applySettingsPatch, type ThreadId } from "@gram/contracts";
+import { ImportWorkspaceInput, type WorkspaceBundle } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
