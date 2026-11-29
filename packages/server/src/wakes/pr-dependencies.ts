@@ -188,7 +188,7 @@ export const PrDependenciesLive = Layer.effect(
             }
             if (fired === undefined) continue;
             if (fired.event === "merged" && mergeWhenReady !== undefined) {
-              yield* mergeWhenReady.check(thread.id);
+              yield* mergeWhenReady.check(thread.id, thread.boundPr);
             }
           }
         }
@@ -335,7 +335,7 @@ export const PrDependenciesLive = Layer.effect(
           };
         });
         const updated = yield* (
-          mergeWhenReady === undefined ? write : mergeWhenReady.mutate(targetId, write)
+          mergeWhenReady === undefined ? write : mergeWhenReady.mutate(targetId, write, bound)
         ).pipe(Effect.mapError((e) => refused(e.message)));
         if (blocked !== undefined) return yield* refused(blocked);
         yield* syncWatches;

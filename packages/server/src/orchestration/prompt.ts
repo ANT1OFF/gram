@@ -327,7 +327,7 @@ ${alsoIn
       `- ${repo.project}: ${repo.path}${repo.branch === undefined ? "" : ` (branch ${repo.branch})`}`,
   )
   .join("\n")}
-Open one pull request per repo you changed, and bind each with \`pr_bind\` so it shows on this thread: the first as it is, every one after it with its \`repo\` and \`number\` and \`add: true\`, since without them \`pr_bind\` looks for a pull request in your working directory's repo only. Link the pull requests to each other in their descriptions. Say in your \`report\` which repos you changed and the order they should merge in.`;
+Open one pull request per repo you changed and bind each with \`pr_bind\`: the first as it is, every one after it with its \`repo\`, \`number\` and \`add: true\` (alone, \`pr_bind\` finds only your working directory's). The PR tools take those as \`pr\` (\`owner/repo#N\`). Link the pull requests to each other in their descriptions. Say in your \`report\` which repos you changed and the order they should merge in.`;
 
 const CODEX_PLAIN_LINE =
   "End a turn that changed something (files, commits, a branch, a pull request) or did multi-step work by calling `wrap_up`, on the MCP server named `gram`, before your closing message, as its description says; search for it by that name if it isn't listed. Skip it when the turn only answered a question. Before you bind, follow or merge a pull request, call `read_playbook` on the same server with `deliver-a-pull-request`.";

@@ -17,8 +17,9 @@ wherever this page is shorter.
   `reason`.
 - **One worker across repos** (`project`, plus the others in `alsoIn`) when the change is one piece of
   thinking: the repos must agree on something, or the edits elsewhere are small (a registration, a
-  config entry, a version bump, generated code). Put the substance in `project`: rewind, the per-turn
-  diff and the review monitor follow the first repo only.
+  config entry, a version bump, generated code). Put the substance in `project`: rewind and the
+  per-turn diff follow the first repo only. Its pull requests in the others are followed beside the
+  main one, and the PR tools reach each by `pr`.
 - **One worker per repo** under the same `feature` when the pieces are big enough to run side by side,
   can be reviewed and merged alone, or one side's contract should settle first. Brief the providing
   side first, or write the contract into every brief.

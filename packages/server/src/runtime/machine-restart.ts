@@ -4,6 +4,8 @@ export const MACHINE_RESTART_KEY = "machine-restart";
 /** How many times a thread's work is carried on after a machine restart within `WINDOW`. */
 export const MACHINE_RESTART_CONTINUATIONS = 3;
 export const MACHINE_RESTART_WINDOW_MS = 60 * 60_000;
+export const recentContinuations = (recent: ReadonlyArray<number>, now: number) =>
+  recent.filter((at) => now - at < MACHINE_RESTART_WINDOW_MS);
 
 /** The note the continued turn starts with, in Gram's words: a move's when `moved`. */
 export const machineRestartText = (machine: string, moved?: true): string =>
@@ -90,7 +92,7 @@ export const afterMachineRestart = (
     machine: facts.machine,
     ...(facts.moved === true ? { moved: true as const } : {}),
   };
-  const recent = facts.recent.filter((at) => now - at < MACHINE_RESTART_WINDOW_MS);
+  const recent = recentContinuations(facts.recent, now);
   if (facts.turnOpen && facts.stopAsked) return { next: { kind: "rest", ...machine }, recent };
   if (!facts.turnOpen && !facts.queued) return { next: { kind: "rest", ...machine }, recent };
   if (facts.waitingOnUser && facts.moved !== true)

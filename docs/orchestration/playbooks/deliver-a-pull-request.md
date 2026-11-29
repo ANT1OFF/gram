@@ -12,7 +12,10 @@ and briefs the worker for the rest.
   request for this branch, and the thread's badge and CI state follow it from then on.
 - A change across repos has one pull request per repo. Bind the first as it is. Bind each one after it
   with `repo`, `number` and `add: true`: without them `pr_bind` looks only in your working directory's
-  repo. A thread follows up to 8 beside its main one, for the badge and CI only.
+  repo. A thread follows up to 8 beside its main one. `pr_monitor`, `pr_review_monitor`,
+  `local_check` and `merge_when_ready` take one as `pr` (`owner/repo#N`) and act on it in place,
+  never on the main one; a local check of it runs in your worktree of its repo. Babysit mode stays
+  with the main pull request.
 - A thread has one main pull request. A second `pr_bind` replaces it, unless `merge_when_ready` is
   armed on it (let that merge land, or drop the intent with `enabled: false`, first) or your
   orchestrator holds its merge or declared its dependencies.

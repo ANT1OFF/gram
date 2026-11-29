@@ -75,6 +75,7 @@ import { discoverPrsElsewhere, wantsPrElsewhere } from "./pr-elsewhere.ts";
 import { ThreadVisibility } from "./visibility.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { makePrWatches, type PrWatch } from "./pr-watches.ts";
+import { makeReviewRounds } from "./review-rounds.ts";
 
 export type { PrWatch } from "./pr-watches.ts";
 
@@ -213,11 +214,8 @@ export class GitStatePublisher extends Context.Service<GitStatePublisher, GitSta
  * GitHub about even while no window is showing: the agent is waiting on the answer, not a badge.
  */
 export const hasWatch = (thread: Thread): boolean =>
-  thread.boundPr?.monitor === true ||
-  thread.boundPr?.reviewMonitor === true ||
-  thread.boundPr?.mergeWhenReady !== undefined ||
   thread.babysit?.phase === "watching" ||
-  (thread.extraPrs ?? []).some((extra) => extra.monitor);
+  targetsOf(thread).some((pr) => pr.monitor || readsReviews(pr));
 
 const EXPECT_CHANGE_FOR = Duration.minutes(3);
 
@@ -271,9 +269,10 @@ const boundElsewhere = (thread: Thread, state: GitState) => {
   return state.pr?.number === bound.number && sameRepo ? undefined : bound;
 };
 
-const wantsReviews = (thread: Thread) =>
-  (thread.boundPr?.reviewMonitor === true || thread.boundPr?.mergeWhenReady !== undefined) &&
-  !thread.parked;
+const readsReviews = (pr: BoundPr) => pr.reviewMonitor === true || pr.mergeWhenReady !== undefined;
+
+const wantsReviews = (thread: Thread, pr = thread.boundPr) =>
+  pr !== undefined && readsReviews(pr) && !thread.parked;
 
 const sweepCost = (checkouts: number, reviewed = 0) =>
   Math.max(1, Math.ceil((checkouts + reviewed) * 0.15));
@@ -307,9 +306,15 @@ export const GitStatePublisherLive = Layer.effectContext(
     const states = new Map<string, GitState>();
     const published = new Map<ThreadId, GitState>();
     const checks = new Map<string, ChecksRollup>();
-    const rounds = new Map<ThreadId, { readonly url: string; readonly reviewId: string }>();
-    const pendingRounds = new Map<ThreadId, string>();
-    const roundTimers = yield* FiberMap.make<ThreadId>();
+    const rounds = yield* makeReviewRounds({
+      published,
+      debounce: config.reviewRoundDebounce,
+      publish: (threadId, round) =>
+        Effect.gen(function* () {
+          yield* hub.publish({ type: "pr.reviewRound", threadId, round });
+          for (const observer of observers) yield* observer.onRound(threadId, round);
+        }),
+    });
     const locks = makeKeyedLock<string>();
     const watched = new Set<string>();
     const sweptOnly = new Set<string>();
@@ -485,7 +490,11 @@ export const GitStatePublisherLive = Layer.effectContext(
           ({ thread, extra }) =>
             Effect.gen(function* () {
               const next = yield* pr
-                .status(cwd, { repo: extra.repo, number: extra.number })
+                .status(cwd, {
+                  repo: extra.repo,
+                  number: extra.number,
+                  reviews: extras && wantsReviews(thread, extra),
+                })
                 .pipe(forThread(thread.id), Effect.option);
               if (Option.isNone(next)) return;
               changed = noteMissing(thread, extra, next.value === undefined) || changed;
@@ -772,7 +781,7 @@ export const GitStatePublisherLive = Layer.effectContext(
         const watching = new Set<string>();
         for (const extra of thread.extraPrs ?? []) {
           const extraBadge = extraBadges.get(thread.id)?.get(extraKey(extra));
-          if (!extra.monitor || extraBadge === undefined) continue;
+          if (!extra.monitor || extra.reviewMonitor === true || extraBadge === undefined) continue;
           const key = extraWatchKey(thread.id, extra);
           watching.add(key);
           yield* watchChecks(key, thread, extra, extraBadge, extra.repo);
@@ -830,55 +839,6 @@ export const GitStatePublisherLive = Layer.effectContext(
       Effect.forkScoped,
     );
 
-    const publishRound = (threadId: ThreadId, reviewId: string) =>
-      Effect.gen(function* () {
-        const badge = published.get(threadId)?.pr;
-        const review = badge?.review;
-        if (badge === undefined || review === undefined) return;
-        if (review.roundInFlight || review.latestReviewId !== reviewId) return;
-        pendingRounds.delete(threadId);
-        const round: ReviewRound = {
-          number: badge.number,
-          reviewId,
-          ...(review.latestVerdict === undefined ? {} : { verdict: review.latestVerdict }),
-          ...(review.verdictOnHead === undefined ? {} : { verdictOnHead: review.verdictOnHead }),
-          counts: review.threads,
-        };
-        yield* hub.publish({ type: "pr.reviewRound", threadId, round });
-        for (const observer of observers) yield* observer.onRound(threadId, round);
-      });
-
-    const detectRound = (thread: Thread, state: GitState) =>
-      Effect.gen(function* () {
-        const badge = state.pr;
-        const review = badge?.review;
-        const reviewId = review?.latestReviewId;
-        if (badge === undefined || review === undefined || reviewId === undefined) return;
-        if (review.roundInFlight) return;
-        const url = badge.url.toLowerCase();
-        const seen = thread.boundPr?.seen;
-        const kept =
-          seen !== undefined &&
-          (seen.reviewId !== undefined || seen.reviewsRead === true) &&
-          thread.boundPr !== undefined &&
-          isBadgeOf(badge, thread.boundPr)
-            ? { url, reviewId: seen.reviewId ?? "" }
-            : undefined;
-        const previous = rounds.get(thread.id) ?? kept;
-        rounds.set(thread.id, { url, reviewId });
-        const isNew =
-          previous !== undefined && previous.url === url && previous.reviewId !== reviewId;
-        if (!isNew && pendingRounds.get(thread.id) !== reviewId) return;
-        pendingRounds.set(thread.id, reviewId);
-        yield* FiberMap.run(
-          roundTimers,
-          thread.id,
-          Effect.sleep(config.reviewRoundDebounce).pipe(
-            Effect.andThen(publishRound(thread.id, reviewId)),
-          ),
-        );
-      });
-
     const publishTo = (thread: Thread, read: GitState) =>
       Effect.gen(function* () {
         const state = yield* namedChecks(read);
@@ -915,7 +875,7 @@ export const GitStatePublisherLive = Layer.effectContext(
           yield* Effect.all([
             monitor(thread, state),
             notifyCi(thread, state),
-            detectRound(thread, state),
+            rounds.detect(thread, state),
           ]).pipe(forThread(thread.id));
         }
         for (const observer of observers) yield* observer.onState(thread, state);
@@ -1118,9 +1078,7 @@ export const GitStatePublisherLive = Layer.effectContext(
 
     const silence = (id: ThreadId) =>
       Effect.gen(function* () {
-        rounds.delete(id);
-        pendingRounds.delete(id);
-        yield* FiberMap.remove(roundTimers, id);
+        yield* rounds.forget(id);
         for (const key of [...checks.keys(), ...awaitingNotice]) {
           if (key === id || key.startsWith(`${id}|`)) yield* stopWatching(key);
         }
@@ -1356,7 +1314,11 @@ export const GitStatePublisherLive = Layer.effectContext(
                         reviews: extras && wantsReviews(thread),
                       },
                     ]),
-                ...(thread.extraPrs ?? []).map(({ repo, number }) => ({ repo, number })),
+                ...(thread.extraPrs ?? []).map((extra) => ({
+                  repo: extra.repo,
+                  number: extra.number,
+                  reviews: extras && wantsReviews(thread, extra),
+                })),
                 ...(thread.parked ? [] : prWatches.forThread(thread.id)).map((watch) => ({
                   repo: watch.repo,
                   number: watch.number,
@@ -1624,7 +1586,9 @@ export const GitStatePublisherLive = Layer.effectContext(
         const after = Option.isNone(activity) ? "active" : yield* activity.value.level;
         away = !onScreen(after);
         const open = yield* openThreads;
-        const reviewed = open.filter((t) => boundPrs.has(t.id) && wantsReviews(t)).length;
+        const reviewed =
+          open.filter((t) => boundPrs.has(t.id) && wantsReviews(t)).length +
+          open.flatMap((t) => (t.extraPrs ?? []).filter((extra) => wantsReviews(t, extra))).length;
         const wait = Effect.sleep(
           yield* nextSweepDelay(after, refusedBefore, checkoutsOf(open).size, reviewed),
         );

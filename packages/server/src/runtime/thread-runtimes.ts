@@ -430,6 +430,7 @@ const make = Effect.gen(function* () {
             closing: false,
             reserved: false,
             endedReason: undefined,
+            agentKilled: false,
             restartedMachine: undefined,
             lostMachine: undefined,
             machineRestart: undefined,

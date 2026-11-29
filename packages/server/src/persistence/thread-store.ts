@@ -29,6 +29,8 @@ import {
   Label,
   type LabelId,
   normalizeThreadPrs,
+  claimsPr,
+  armedFollowerOf,
   NotFound,
   Palette,
   type PaletteId,
@@ -89,6 +91,7 @@ import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
 import { pruneHistory } from "./history-prune.ts";
+import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
 import { backfillProjectOrigins, originOfRow, originToRecord } from "./project-origins.ts";
 import { notePrivacy, noteReaders } from "../embedding/readable-by.ts";
 import { unlinkOrchestrationIn } from "./orchestration-links.ts";
@@ -392,7 +395,7 @@ const samePrRef = (
 ) => a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
 
 const recordClaims = (thread: Thread, pending: PendingMerge) =>
-  (thread.boundPr !== undefined && samePrRef(thread.boundPr, pending.pr)) ||
+  claimsPr(thread, pending.pr) ||
   (pending.branch !== undefined &&
     ([thread.checkout, ...(thread.extraCheckouts ?? [])].some(
       (checkout) => checkout.branch === pending.branch,
@@ -410,6 +413,8 @@ export interface ThreadUpdateContext {
    * refuse an autonomous intent when a sibling's `pr_bind` committed since its ownership check.
    */
   readonly prClaimedByOther?: boolean;
+  /** Whether another unparked thread has that PR's merge armed, main or followed; with it. */
+  readonly prArmedByOther?: boolean;
 }
 
 /** Trusted server plan; mutation revalidates its stored target and checkout. */
@@ -1753,11 +1758,15 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const context =
               claimScan === undefined
                 ? base
-                : { ...base!, prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr) };
+                : {
+                    ...base!,
+                    prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
+                    prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
+                  };
             const next = yield* holdForReservations(
               thread,
               keepReader(thread, normalizeThreadPrs(f(thread, context))),
-            );
+            ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
             return yield* writeThread(stampParked(thread, next, Date.now()));
           }),
         );
@@ -2096,11 +2105,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ({ threads, unknown }) =>
               unknown.some((id) => id !== excludeId) ||
               threads.some(
-                (thread) =>
-                  thread.id !== excludeId &&
-                  !thread.parked &&
-                  thread.boundPr !== undefined &&
-                  samePrRef(thread.boundPr, pr),
+                (thread) => thread.id !== excludeId && !thread.parked && claimsPr(thread, pr),
               ),
           ),
         );
@@ -2143,17 +2148,50 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             }
             return next;
           }
-          const bound = next.boundPr;
+          const claimed = [
+            ...(next.boundPr === undefined ? [] : [next.boundPr]),
+            ...(next.extraPrs ?? []).filter((extra) => extra.mergeWhenReady !== undefined),
+          ];
+          const bound = claimed.find(
+            (pr) => !claimsPr(before, pr) && reserved.some((each) => samePrRef(each.pr, pr)),
+          );
           if (bound === undefined) return next;
-          if (before.boundPr !== undefined && samePrRef(before.boundPr, bound)) return next;
-          const pending = reserved.find((each) => samePrRef(each.pr, bound));
-          if (pending === undefined) return next;
+          const pending = reserved.find((each) => samePrRef(each.pr, bound))!;
           yield* Effect.logWarning("binding of a reserved PR refused").pipe(
             Effect.annotateLogs({
               threadId: next.id,
               pr: `${bound.repo}#${bound.number}`,
               reservedBy: pending.threadId,
             }),
+          );
+          const { boundPr: _, extraPrs: __, ...rest } = next;
+          return {
+            ...rest,
+            ...(before.boundPr === undefined ? {} : { boundPr: before.boundPr }),
+            ...(before.extraPrs === undefined ? {} : { extraPrs: before.extraPrs }),
+          };
+        });
+
+      const holdForArmedFollowers = (before: Thread | undefined, next: Thread) =>
+        Effect.gen(function* () {
+          const main = next.boundPr;
+          if (next.parked) return next;
+          if (before === undefined || before.parked) {
+            if (main === undefined && !(next.extraPrs ?? []).some((e) => e.mergeWhenReady))
+              return next;
+            const held = reactivatedClaims((yield* claimRows).threads, next);
+            if (held !== next)
+              yield* Effect.logWarning("a thread came back without its claim on an armed PR").pipe(
+                Effect.annotateLogs({ threadId: next.id }),
+              );
+            return held;
+          }
+          if (main === undefined) return next;
+          if (before.boundPr !== undefined && samePrRef(before.boundPr, main)) return next;
+          const armed = armedFollowerOf((yield* claimRows).threads, next.id, main);
+          if (armed === undefined) return next;
+          yield* Effect.logWarning("main binding of another thread's armed PR refused").pipe(
+            Effect.annotateLogs({ threadId: next.id, pr: `${main.repo}#${main.number}` }),
           );
           const { boundPr: _, extraPrs: __, ...rest } = next;
           return {
@@ -2416,7 +2454,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 yield* holdForReservations(
                   before,
                   before === undefined ? thread : keepReader(before, thread),
-                ),
+                ).pipe(Effect.flatMap((held) => holdForArmedFollowers(before, held))),
               );
             }),
           ),

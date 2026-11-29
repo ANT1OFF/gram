@@ -564,7 +564,12 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     });
 
     const dependsOn = yield* makeDependsOn;
-    const machines = yield* makeWorkerMachineTools({ sandbox: planning, runtimes, workerSandbox });
+    const machineTools = yield* makeWorkerMachineTools({
+      sandbox: planning,
+      runtimes,
+      workerSandbox,
+      setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
+    });
 
     const setStage = defineAppTool({
       descriptor: {
@@ -1102,7 +1107,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       scheduleWake,
       cancelWake,
       dependsOn,
-      ...machines,
+      ...machineTools,
       memoryList,
       memoryRead,
       memoryWrite,

@@ -1,4 +1,11 @@
-import { type Checkout, hostOf, isLocalHost, LOCAL_HOST_ID, type Thread } from "@gram/contracts";
+import {
+  type Checkout,
+  claimsPr,
+  hostOf,
+  isLocalHost,
+  LOCAL_HOST_ID,
+  type Thread,
+} from "@gram/contracts";
 import { git, prHead, prProvenance, type Proc, samePath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { cloneUrlOf } from "../host/repos.ts";
@@ -290,12 +297,7 @@ const boundByAnotherThreadOrUnreadable = (thread: Thread, repo: string, number: 
     const { threads, unknown } = yield* store.listThreadsForClaims;
     if (unknown.some((id) => id !== thread.id)) return true;
     return threads.some(
-      (other) =>
-        other.id !== thread.id &&
-        !other.parked &&
-        other.boundPr !== undefined &&
-        sameRepo(other.boundPr.repo, repo) &&
-        other.boundPr.number === number,
+      (other) => other.id !== thread.id && !other.parked && claimsPr(other, { repo, number }),
     );
   });
 

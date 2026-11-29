@@ -83,7 +83,7 @@ export function FindingList({
 
 /** The review monitor's queued notice, shown in place of the text the agent reads. */
 export function ReviewNoticeCard({ notice, text }: { notice: ReviewNotice; text: string }) {
-  const title = `Review update on #${notice.number}`;
+  const title = `Review update on ${notice.repo ?? ""}#${notice.number}`;
   return (
     <article
       aria-label={title}
@@ -154,7 +154,7 @@ export function HumanReviewNoticeCard({
   notice: HumanReviewNotice;
   text: string;
 }) {
-  const title = `Review from a person on #${notice.number}`;
+  const title = `Review from a person on ${notice.repo ?? ""}#${notice.number}`;
   const fresh = new Set(notice.newReviewIds);
   return (
     <article
