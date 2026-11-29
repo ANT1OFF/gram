@@ -70,7 +70,7 @@ import {
   UsageSummary,
   UserInput,
   type WaitId,
-  WaitItem,
+  type WaitItem,
   type WakeConditionFired,
   type WakeConditionSeen,
   withoutHelperSteps,
@@ -104,13 +104,7 @@ import {
   rememberPrivateIn,
 } from "./private-readers.ts";
 import { isLockWait, SearchCatchUp } from "../search/catch-up.ts";
-import {
-  isStaleSuggestion,
-  resolvedWait,
-  waitRowsOf,
-  type WaitResolution,
-  type WaitRows,
-} from "./wait-resolution.ts";
+import type { WaitResolution, WaitRows } from "./wait-resolution.ts";
 import * as UpdateSeal from "./update-seal.ts";
 import * as WalCheckpointer from "./wal-checkpointer.ts";
 import { captureReadWorker, layer as readWorkerLayer, withReadWorker } from "./read-worker.ts";
@@ -129,6 +123,7 @@ import {
 } from "./stored.ts";
 import { durableCommit, durableSqliteLayer } from "./durable-commit.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
+import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
 import { DAY_MS } from "../zone-time.ts";
 import * as Predicate from "effect/Predicate";
@@ -859,6 +854,40 @@ export interface ThreadStoreShape {
     items: ReadonlyArray<WaitItem>,
     at: number,
   ): Effect.Effect<void>;
+  /**
+   * The items whose thread is owed news of the user's Done or Dismiss (`resolvedWait`'s `wakeAt`),
+   * one thread's or every thread's, each with when that is due. Hearing of an item, reopening it or
+   * `clearWaitWakes` ends what it owes.
+   */
+  listWaitWakes(
+    threadId?: ThreadId,
+  ): Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly id: WaitId; readonly at: number }>
+  >;
+  /**
+   * Ends what `ids` owe their thread: a message carries their news, or nothing is to wake it.
+   * Answers the ids that owed a wake until now.
+   */
+  clearWaitWakes(
+    threadId: ThreadId,
+    ids: ReadonlyArray<WaitId>,
+  ): Effect.Effect<ReadonlyArray<WaitId>>;
+  /**
+   * Puts back, due at `at`, the wakes `clearWaitWakes` ended for `items` when the message carrying
+   * their news didn't reach the agent: each still as it was then (`resolvedAt`) and still unheard.
+   */
+  restoreWaitWakes(
+    threadId: ThreadId,
+    items: ReadonlyArray<WaitItem>,
+    at: number,
+  ): Effect.Effect<void>;
+  /**
+   * Records that someone stopped the thread's turn `turnId` (`ThreadRuntimes.interrupt`'s `by`):
+   * until a later turn starts, nothing wakes it unprompted. Kept across a restart.
+   */
+  putWakeStop(threadId: ThreadId, turnId: TurnId): Effect.Effect<void>;
+  /** The turn `putWakeStop` last recorded for the thread, if any. */
+  wakeStopOf(threadId: ThreadId): Effect.Effect<TurnId | undefined>;
 
   getSettings: Effect.Effect<Settings>;
   putSettings(settings: Settings): Effect.Effect<void>;
@@ -1449,49 +1478,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           (r) => decodeStored(UIMessageSchema, r.message),
         );
 
-      const readWait = (threadId: ThreadId, id: WaitId) =>
-        sql<{ item: string }>`SELECT item FROM wait_items
-          WHERE thread_id = ${threadId} AND id = ${id}`.pipe(
-          Effect.flatMap((rows) =>
-            rows[0] === undefined
-              ? Effect.succeed(undefined)
-              : readableRow(
-                  unreadable,
-                  "wait_items",
-                  `${threadId}/${id}`,
-                  decodeStored(WaitItem, rows[0].item),
-                ),
-          ),
-          Effect.flatMap((item) =>
-            item === undefined || isStaleSuggestion(item)
-              ? Effect.fail(new NotFound({ entity: "wait", id }))
-              : Effect.succeed(item),
-          ),
-        );
-
-      const writeWait = (threadId: ThreadId, item: WaitItem, toldAt: number | null | undefined) =>
-        (toldAt === undefined
-          ? sql`INSERT INTO wait_items
-                (thread_id, id, message_id, created_at, resolved_at, person, item)
-              VALUES (${threadId}, ${item.id}, ${item.messageId ?? null}, ${item.createdAt},
-                ${item.resolvedAt ?? null}, ${item.person ?? null}, ${toJson(WaitItem, item)})
-              ON CONFLICT (thread_id, id) DO UPDATE SET message_id = excluded.message_id,
-                resolved_at = excluded.resolved_at, item = excluded.item`
-          : sql`INSERT INTO wait_items
-                (thread_id, id, message_id, created_at, resolved_at, told_at, person, item)
-              VALUES (${threadId}, ${item.id}, ${item.messageId ?? null}, ${item.createdAt},
-                ${item.resolvedAt ?? null}, ${toldAt}, ${item.person ?? null},
-                ${toJson(WaitItem, item)})
-              ON CONFLICT (thread_id, id) DO UPDATE SET message_id = excluded.message_id,
-                resolved_at = excluded.resolved_at, told_at = excluded.told_at,
-                item = excluded.item`
-        ).pipe(Effect.asVoid);
-
-      const toldAtOf = (threadId: ThreadId, id: WaitId) =>
-        sql<{ told_at: number | null }>`SELECT told_at FROM wait_items
-          WHERE thread_id = ${threadId} AND id = ${id}`.pipe(
-          Effect.map((rows) => rows[0]?.told_at ?? null),
-        );
+      const waitRows = makeWaitRows({ sql, unreadable, run, tx });
 
       const readPlan = (threadId: string) =>
         Effect.gen(function* () {
@@ -3340,101 +3327,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ),
           ),
 
-        listWaits: (threadId, which = "open") =>
-          run(
-            (which === "open"
-              ? sql<{ id: string; item: string }>`SELECT id, item FROM wait_items
-                  WHERE thread_id = ${threadId} AND resolved_at IS NULL
-                  ORDER BY created_at, rowid`
-              : sql<{ id: string; item: string }>`SELECT id, item FROM wait_items
-                  WHERE thread_id = ${threadId} ORDER BY created_at, rowid`
-            ).pipe(
-              Effect.flatMap((rows) =>
-                readableRows(
-                  unreadable,
-                  "wait_items",
-                  rows,
-                  (r) => `${threadId}/${r.id}`,
-                  (r) => decodeStored(WaitItem, r.item),
-                ),
-              ),
-              Effect.map(waitRowsOf(which)),
-            ),
-          ),
-        listResolvedWaits: (threadId, since) =>
-          run(
-            sql<{ id: string; item: string }>`SELECT id, item FROM wait_items
-              WHERE thread_id = ${threadId} AND resolved_at >= ${since}
-              ORDER BY created_at, rowid`.pipe(
-              Effect.flatMap((rows) =>
-                readableRows(
-                  unreadable,
-                  "wait_items",
-                  rows,
-                  (r) => `${threadId}/${r.id}`,
-                  (r) => decodeStored(WaitItem, r.item),
-                ),
-              ),
-              Effect.map(waitRowsOf("all")),
-            ),
-          ),
-        getWait: (threadId, id) => run(readWait(threadId, id)),
-        putWait: (threadId, item, toldAt) => run(writeWait(threadId, item, toldAt ?? null)),
-        replaceWait: (threadId, item) => run(writeWait(threadId, item, undefined)),
-        resolveWait: (threadId, id, resolution) =>
-          tx(
-            Effect.gen(function* () {
-              const item = yield* readWait(threadId, id);
-              const ownAgent = resolution?.by === "agent" && resolution.thread === undefined;
-              if (resolution !== undefined && item.resolvedAt !== undefined) {
-                if (ownAgent) {
-                  yield* sql`UPDATE wait_items SET told_at = ${resolution.at}
-                    WHERE thread_id = ${threadId} AND id = ${id}`;
-                }
-                return item;
-              }
-              const { next, toldAt } = resolvedWait(
-                item,
-                resolution,
-                yield* toldAtOf(threadId, id),
-              );
-              yield* writeWait(threadId, next, toldAt);
-              return next;
-            }),
-          ),
-        listWaitNews: (threadId) =>
-          run(
-            sql<{ id: string; item: string }>`SELECT id, item FROM wait_items
-              WHERE thread_id = ${threadId}
-                AND (told_at IS NULL OR (resolved_at IS NOT NULL AND told_at < resolved_at))
-              ORDER BY created_at, rowid`.pipe(
-              Effect.flatMap((rows) =>
-                readableRows(
-                  unreadable,
-                  "wait_items",
-                  rows,
-                  (r) => `${threadId}/${r.id}`,
-                  (r) => decodeStored(WaitItem, r.item),
-                ),
-              ),
-              Effect.map((items) => items.filter((item) => !isStaleSuggestion(item))),
-            ),
-          ),
-        markWaitsTold: (threadId, items, at) =>
-          items.length === 0
-            ? Effect.void
-            : tx(
-                Effect.forEach(
-                  items,
-                  (item) =>
-                    sql`UPDATE wait_items SET told_at = CASE
-                        WHEN resolved_at IS ${item.resolvedAt ?? null}
-                          THEN MAX(${at}, COALESCE(resolved_at, ${at}))
-                        ELSE NULL END
-                      WHERE thread_id = ${threadId} AND id = ${item.id}`,
-                  { discard: true },
-                ),
-              ),
+        ...waitRows,
 
         getSettings: run(readSettings),
         putSettings: (settings) => tx(writeSettings(settings)),
@@ -3552,6 +3445,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 "automatic_dream",
                 "dream_watermarks",
                 "dream_cursors",
+                "shared_log",
               ]) {
                 yield* sql`DELETE FROM ${sql(table)} WHERE workspace_id = ${id}`;
               }

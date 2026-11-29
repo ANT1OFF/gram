@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
+  copyFile,
   lstat,
   mkdir,
   open,
@@ -27,7 +28,8 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import type { FileHandle } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { isStrictlyInside } from "@gram/git";
 import { DAY_MS } from "../zone-time.ts";
 import { bytesOf } from "./bytes.ts";
@@ -60,6 +62,13 @@ export interface SharedWrite {
   readonly ifMatch: string;
 }
 
+/** A second name `sharedTree`'s `setAside` gave the file a write replaces, outside the folder. */
+export interface SetAside {
+  readonly path: string;
+  /** Removes that name, when the write it was taken for didn't land. */
+  readonly drop: () => Promise<void>;
+}
+
 /** A shared folder's files on one machine, read and written as a sync does. */
 export interface SharedTree {
   readonly root: string;
@@ -80,11 +89,26 @@ export interface SharedTree {
    * Takes in one part of a file. The first part checks the room and holds the file's whole size
    * with nothing awaited between, so files coming in side by side can't both pass on one room.
    */
-  readonly write: (write: SharedWrite) => Effect.Effect<{ readonly placed: boolean }, InvalidState>;
+  readonly write: (
+    write: SharedWrite,
+  ) => Effect.Effect<{ readonly placed: boolean; readonly setAside?: string }, InvalidState>;
   readonly remove: (
     path: string,
     ifMatch: string,
   ) => Effect.Effect<{ readonly removed: boolean }, InvalidState>;
+  /**
+   * Copies the plain file at `from` (a path in the folder, or a file `remove` put in the trash) to a
+   * new file `into`, outside the folder, once `admit` takes its size: a copy-on-write clone where the
+   * file system makes one, and otherwise a copy of at most that size through the file it opened,
+   * never through a link. Refused through a part that isn't a folder, as `read` is. Answers the
+   * size copied, `"gone"` when the file isn't there or isn't the same file once copied, and
+   * `"refused"` when `admit` turned it away; `into` is left only for a size.
+   */
+  readonly snapshot: (
+    from: string,
+    into: string,
+    admit: (size: number) => boolean,
+  ) => Effect.Effect<number | "gone" | "refused", InvalidState>;
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -100,7 +124,30 @@ const attempt = <A>(what: string, run: () => Promise<A>): Effect.Effect<A, Inval
       error instanceof InvalidState ? error : invalid(`${what}: ${messageOf(error)}`),
   });
 
-const hashFile = async (path: string): Promise<string> => {
+/** Copies at most `size` bytes of the open file `from` into a new file `into`, through both handles. */
+export const copyBounded = async (from: FileHandle, into: string, size: number) => {
+  const target = await open(into, "wx", 0o600);
+  try {
+    const buffer = Buffer.alloc(Math.min(size, SHARED_PART_BYTES));
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await from.read(
+        buffer,
+        0,
+        Math.min(buffer.length, size - offset),
+        offset,
+      );
+      if (bytesRead === 0) break;
+      await target.write(buffer, 0, bytesRead, offset);
+      offset += bytesRead;
+    }
+  } finally {
+    await target.close();
+  }
+};
+
+/** A file's SHA-256, read without following a link. */
+export const hashFile = async (path: string): Promise<string> => {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
     const hash = createHash("sha256");
@@ -116,7 +163,18 @@ const hashFile = async (path: string): Promise<string> => {
 export const sharedTree = (
   root: string,
   maxBytes: number = SHARED_FOLDER_MAX_BYTES,
-  options: { readonly now?: () => number } = {},
+  options: {
+    readonly now?: () => number;
+    /**
+     * Gives the file a write is about to replace a second name outside the folder, by a hard link
+     * on the same file system, for the shared store, before the write's rename replaces it: the
+     * path is never absent, and a crash leaves the folder as it was. Answers that name, or
+     * `undefined` to let the write replace the file as before.
+     */
+    readonly setAside?: (absolute: string, size: number) => Promise<SetAside | undefined>;
+    /** Told where in the trash `remove` moved the file at `absolute`. */
+    readonly trashed?: (absolute: string, kept: string) => void;
+  } = {},
 ): SharedTree => {
   const base = resolve(root);
   const now = options.now ?? Date.now;
@@ -427,11 +485,16 @@ export const sharedTree = (
           await makeParents(absolute, path);
           const seconds = mtimeMs / 1000;
           await utimes(incoming, seconds, seconds);
-          await rename(incoming, absolute);
+          const aside =
+            ifMatch === SHARED_ABSENT ? undefined : await options.setAside?.(absolute, replaced);
+          await rename(incoming, absolute).catch(async (error: unknown) => {
+            await aside?.drop();
+            throw error;
+          });
           room.release(incoming, size - replaced);
           const info = await lstat(absolute);
           knowAs(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
-          return { placed: true };
+          return aside === undefined ? { placed: true } : { placed: true, setAside: aside.path };
         });
       } finally {
         await rm(incoming, { force: true });
@@ -464,8 +527,67 @@ export const sharedTree = (
         if (!gone) break;
         folder = dirname(folder);
       }
+      options.trashed?.(absolute, kept);
       return { removed: true };
     });
 
-  return { root: base, open: openFolder, list, read, write, remove };
+  const foldersAllTheWay = async (top: string, absolute: string) => {
+    let at = base;
+    for (const part of relative(base, absolute).split(sep).slice(0, -1)) {
+      at = join(at, part);
+      if (!(await lstat(at)).isDirectory())
+        throw invalid(`${absolute} goes through something that isn't a folder`);
+    }
+    if (!isStrictlyInside(top, absolute)) throw invalid(`${absolute} isn't in ${top}`);
+    return absolute;
+  };
+
+  const snapshot = (from: string, into: string, admit: (size: number) => boolean) =>
+    attempt(`Couldn't copy ${from}`, async (): Promise<number | "gone" | "refused"> => {
+      const inTrash = isStrictlyInside(trashAt, from);
+      if (!(await lstat(base)).isDirectory()) throw invalid(`${base} isn't a folder`);
+      const confined = () => (inTrash ? foldersAllTheWay(trashAt, from) : resolveIn(from));
+      const absolute = await confined();
+      const handle = await open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(
+        (error: unknown) => {
+          if (codeOf(error) === "ENOENT" || codeOf(error) === "ELOOP") return undefined;
+          throw error;
+        },
+      );
+      if (handle === undefined) return "gone";
+      const sameFile = async () => {
+        const there = await lstat(absolute).catch(() => undefined);
+        const opened = await handle.stat();
+        return there?.isFile() === true && there.ino === opened.ino && there.dev === opened.dev;
+      };
+      try {
+        const opened = await handle.stat();
+        if (!opened.isFile()) return "gone";
+        if (!admit(opened.size)) return "refused";
+        const cloned =
+          (await sameFile()) &&
+          (await copyFile(absolute, into, constants.COPYFILE_FICLONE_FORCE).then(
+            () => true,
+            () => false,
+          ));
+        if (!cloned) {
+          await rm(into, { force: true });
+          await copyBounded(handle, into, opened.size);
+        }
+        const copied = await lstat(into);
+        await confined();
+        if (!(await sameFile()) || copied.size !== opened.size) {
+          await rm(into, { force: true });
+          return "gone";
+        }
+        return copied.size;
+      } catch (error) {
+        await rm(into, { force: true });
+        throw error;
+      } finally {
+        await handle.close();
+      }
+    });
+
+  return { root: base, open: openFolder, list, read, write, remove, snapshot };
 };

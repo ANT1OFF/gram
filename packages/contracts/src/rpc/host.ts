@@ -30,9 +30,10 @@ import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
 import { HostId, ProfileId, RequestId, TerminalId, ThreadId, WorkspaceId } from "../ids.ts";
+import { hostSessionCarryRpcs } from "./host-session-carry.ts";
+import { hostThreadPlacesRpcs } from "./host-thread-places.ts";
 import { SHARED_PART_BYTES, SharedListing, SharedPart } from "../shared-folder.ts";
 import { TerminalEvent, TerminalInfo, TerminalOpened } from "../terminal.ts";
-import { ProfileFile } from "../thread-profile.ts";
 import { FileImage } from "../thread-ui.ts";
 import { WorktreeList } from "../worktrees.ts";
 import {
@@ -653,6 +654,7 @@ export const HostRpcs = RpcGroup.make(
     error: readErrors,
   }),
   Rpc.make("host.attachments.remove", { payload: { threadId: ThreadId } }),
+  ...hostSessionCarryRpcs(readErrors),
   Rpc.make("host.shared.open", {
     payload: { workspaceId: WorkspaceId },
     success: Schema.Struct({ path: Schema.String }),
@@ -692,17 +694,7 @@ export const HostRpcs = RpcGroup.make(
     success: Schema.Struct({ removed: Schema.Boolean }),
     error: readErrors,
   }),
-  Rpc.make("host.threadPlaces.make", {
-    payload: { threadId: ThreadId, files: Schema.Array(ProfileFile) },
-    success: Schema.Struct({ path: Schema.String }),
-    error: readErrors,
-  }),
-  Rpc.make("host.threadPlaces.lay", {
-    payload: { checkout: Schema.String, files: Schema.Array(ProfileFile) },
-    success: Schema.Struct({ laid: Schema.Array(Schema.String) }),
-    error: readErrors,
-  }),
-  Rpc.make("host.threadPlaces.remove", { payload: { threadId: ThreadId } }),
+  ...hostThreadPlacesRpcs(readErrors),
   Rpc.make("host.ports.scan", { success: HostPortScan, error: HostFailed }),
   Rpc.make("host.loopback.open", {
     payload: { tunnelId: LoopbackTunnelId, host: LoopbackHost, port: LoopbackPort },

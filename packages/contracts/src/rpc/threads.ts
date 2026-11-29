@@ -242,6 +242,10 @@ export const ThreadRpcs = RpcGroup.make(
     payload: { ...threadRef, docId: DocId },
     error: errors(ThreadNotFound),
   }),
+  Rpc.make("thread.trustFolder", {
+    payload: threadRef,
+    error: errors(ThreadNotFound, InvalidState),
+  }),
   Rpc.make("thread.park", {
     payload: { ...threadRef, parked: Schema.Boolean },
     error: errors(ThreadNotFound),

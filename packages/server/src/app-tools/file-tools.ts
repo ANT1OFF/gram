@@ -205,6 +205,9 @@ export const sharedFolderTools = (
           folder: places.there ?? places.here,
           files: state.files,
           bytes: state.bytes,
+          ...(state.versions === undefined
+            ? {}
+            : { version: `${state.version ?? 0} of ${state.versions}` }),
           ...(state.hostId === undefined
             ? { copy: "the control plane's own: nothing to wait for" }
             : {

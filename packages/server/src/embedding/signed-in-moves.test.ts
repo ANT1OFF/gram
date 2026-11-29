@@ -12,6 +12,7 @@ import {
   type MoveDeps,
   startMovingAsked,
 } from "./signed-in-moves.ts";
+import type { MachineTurns } from "./machine-turns.ts";
 import { fencedCalls } from "./signed-in-fences.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 import type { ProvidedMachine } from "./worker-machines.ts";
@@ -36,9 +37,16 @@ const provider = (options: {
   readonly asking?: boolean;
   readonly moved?: { readonly status: number; readonly body: unknown } | "unanswered";
   readonly readied?: boolean;
+  /** The ask is a planned one (`moveWhenIdle`). */
+  readonly whenIdle?: boolean;
+  /** What this Gram tells of the machine's turns. */
+  readonly turns?: MachineTurns;
+  /** Whether the machine says it is idle to an unforced readying. */
+  readonly hostIdle?: boolean;
 }) => {
   const calls: Array<{ call: string; body: unknown; run?: unknown }> = [];
   const prepared: Array<HostId> = [];
+  const forced: Array<boolean> = [];
   const takenBack: Array<HostId> = [];
   const deps: MoveDeps = {
     port: {
@@ -57,6 +65,7 @@ const provider = (options: {
                 phase: "running",
                 ...RUN,
                 ...(options.asking === false ? {} : { moveRequested: "2027-01-15T08:00:00Z" }),
+                ...(options.whenIdle === true ? { moveWhenIdle: true } : {}),
               },
             };
           const moved = options.moved ?? { status: 200, body: { moved: true } };
@@ -69,15 +78,19 @@ const provider = (options: {
       worker(),
       worker({ id: "m-away", name: "worker-89abcdef", onlineSince: undefined }),
     ],
-    prepare: (id) =>
+    prepare: (id, { force }) =>
       Effect.sync(() => {
         prepared.push(id);
-        return { kept: [{ pushed: true }] };
+        forced.push(force);
+        return force || options.hostIdle !== false
+          ? { idle: true, kept: [{ pushed: true }] }
+          : { idle: false, kept: [] };
       }),
+    ...(options.turns === undefined ? {} : { turns: () => Effect.succeed(options.turns!) }),
     readied: () => options.readied ?? true,
     takeBack: (id) => Effect.sync(() => void takenBack.push(id)),
   };
-  return { deps, calls, prepared, takenBack };
+  return { deps, calls, prepared, forced, takenBack };
 };
 
 describe("a hosted worker machine its provider asks to move", () => {
@@ -98,6 +111,60 @@ describe("a hosted worker machine its provider asks to move", () => {
       ]);
       expect(yield* moveAskedMachines(deps, done, () => NOW)).toEqual(["already-done"]);
       expect(prepared).toHaveLength(1);
+    }),
+  );
+
+  it.effect("tells its provider its turns with each status", () =>
+    Effect.gen(function* () {
+      const turns = { running: false, idleSince: NOW - 600_000 };
+      const { deps, calls } = provider({ asking: false, turns });
+      yield* moveAskedMachines(deps, makeMoveMemory(), () => NOW);
+      expect(calls).toEqual([{ call: "status", body: { name: "worker-0123abcd", turns } }]);
+    }),
+  );
+
+  it.effect("waits, readying nothing and using no try, while a planned move finds a turn", () =>
+    Effect.gen(function* () {
+      const { deps, calls, prepared } = provider({ whenIdle: true, turns: { running: true } });
+      const memory = makeMoveMemory();
+      for (let look = 0; look <= MOVE_TRIES; look++)
+        expect(yield* moveAskedMachines(deps, memory, () => NOW)).toEqual(["waits-for-idle"]);
+      expect(prepared).toEqual([]);
+      expect(calls.every((each) => each.call === "status")).toBe(true);
+    }),
+  );
+
+  it.effect("readies a planned move unforced, and waits while the machine says it isn't idle", () =>
+    Effect.gen(function* () {
+      const idle = { running: false, idleSince: NOW - 600_000 };
+      const busy = provider({ whenIdle: true, turns: idle, hostIdle: false });
+      const memory = makeMoveMemory();
+      expect(yield* moveAskedMachines(busy.deps, memory, () => NOW)).toEqual(["waits-for-idle"]);
+      expect(busy.forced).toEqual([false]);
+      expect(busy.calls.map((each) => each.call)).toEqual(["status"]);
+
+      const quiet = provider({ whenIdle: true, turns: idle });
+      expect(yield* moveAskedMachines(quiet.deps, makeMoveMemory(), () => NOW)).toEqual(["moved"]);
+      expect(quiet.forced).toEqual([false]);
+      // An ask to move now is readied forced, whatever runs there.
+      const now = provider({ turns: { running: true } });
+      expect(yield* moveAskedMachines(now.deps, makeMoveMemory(), () => NOW)).toEqual(["moved"]);
+      expect(now.forced).toEqual([true]);
+    }),
+  );
+
+  it.effect("settles a planned ask apart from a later ask to move the same run now", () =>
+    Effect.gen(function* () {
+      const memory = makeMoveMemory();
+      const planned = provider({
+        whenIdle: true,
+        turns: { running: false, idleSince: NOW - 600_000 },
+        moved: { status: 200, body: { moved: false, code: "not_movable" } },
+      });
+      expect(yield* moveAskedMachines(planned.deps, memory, () => NOW)).toEqual(["refused"]);
+      const now = provider({ turns: { running: true } });
+      expect(yield* moveAskedMachines(now.deps, memory, () => NOW)).toEqual(["moved"]);
+      expect(now.forced).toEqual([true]);
     }),
   );
 

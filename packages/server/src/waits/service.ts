@@ -136,6 +136,20 @@ export interface ThreadWaitsShape {
   /** Records that the agent heard of `items` as they were in the note it took. */
   heard(threadId: ThreadId, items: ReadonlyArray<WaitItem>): Effect.Effect<void>;
   /**
+   * A message's note carries `items`: none is owed a wake any more (`ThreadStore.listWaitWakes`),
+   * even before the agent has taken the message. Answers those that were.
+   */
+  carried(
+    threadId: ThreadId,
+    items: ReadonlyArray<WaitItem>,
+  ): Effect.Effect<ReadonlyArray<WaitItem>>;
+  /**
+   * The message `carried` answered `items` for didn't reach the agent: each still unheard and as it
+   * was is owed its wake again, due now. Arms nothing: what didn't reach the agent is sent again
+   * (a queued input, a delivery's retry), and carries the note or the wake then.
+   */
+  uncarried(threadId: ThreadId, items: ReadonlyArray<WaitItem>): Effect.Effect<void>;
+  /**
    * The thread's items, open or `all`, for `list_waits`: the agent has heard of those it answers, unless `heard` is false, as when its orchestrator reads them.
    */
   listForAgent(
@@ -368,6 +382,18 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
             return note === undefined ? undefined : { note, news };
           }),
         heard: (threadId, items) => store.markWaitsTold(threadId, items, Date.now()),
+        carried: (threadId, items) =>
+          Effect.map(
+            store.clearWaitWakes(
+              threadId,
+              items.map((item) => item.id),
+            ),
+            (cleared) => items.filter((item) => cleared.includes(item.id)),
+          ),
+        uncarried: (threadId, items) =>
+          items.length === 0
+            ? Effect.void
+            : Effect.suspend(() => store.restoreWaitWakes(threadId, items, Date.now())),
         listForAgent: (threadId, which, heard = true) =>
           Effect.gen(function* () {
             const items = yield* store.listWaits(threadId, which);

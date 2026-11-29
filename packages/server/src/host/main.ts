@@ -29,6 +29,7 @@ import { checksOn } from "./checks.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
 import { secretPathsFrom } from "../fs/secret-paths.ts";
 import { sharedOnHost } from "../shared/host-shared.ts";
+import { sessionCarryOn, sessionCarryRootsFrom } from "./session-carry.ts";
 import { hostLoopback } from "./loopback.ts";
 import { threadPlacesOnHost } from "./thread-places.ts";
 import { cloneWorktrees } from "./clone-worktrees.ts";
@@ -310,6 +311,7 @@ const hostService = (
       reads: fileReadsOn(proc, secretPathsFrom(process.env, hostHome())),
       attachments: yield* attachmentsOnHost(hostAttachments()),
       shared: sharedOnHost(hostShared()),
+      sessionCarry: sessionCarryOn(sessionCarryRootsFrom(process.env, homedir(), hostHome())),
       appTools: yield* makeAppToolsTunnel,
       loopback: hostLoopback(),
       threadPlaces: threadPlacesOnHost(proc, hostRepos()),

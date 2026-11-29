@@ -33,6 +33,7 @@ import {
   type Thread,
   type ThreadId,
   type ThreadStatus,
+  type TurnEndReason,
   type TurnId,
   type UsageSummary,
   type WorkerLedgerEntry,
@@ -53,8 +54,9 @@ import type { ThreadPlanRecord } from "../persistence/thread-store.ts";
 import type { CostBucket, WorkerMemo } from "./outbox.ts";
 import { localDayOf } from "../zone-time.ts";
 import { workerErrorOf } from "./worker-error.ts";
+import { openWorkOf, quietOfWorker, waitingOnAutomation } from "./ledger-attention.ts";
 
-export { workerErrorOf };
+export { openWorkOf, waitingOnAutomation, workerErrorOf };
 import {
   featureState,
   groupOf,
@@ -89,7 +91,14 @@ export interface WorkerFacts {
    * The turn it started last, as the store wrote it on opening: what `Thread.lastError` is
    * judged against, so nothing that lags behind the runtime decides whether a failure stands.
    */
-  readonly lastTurn?: { readonly id: TurnId; readonly startedAt: number } | undefined;
+  readonly lastTurn?:
+    | {
+        readonly id: TurnId;
+        readonly startedAt: number;
+        readonly endedAt?: number | undefined;
+        readonly reason?: TurnEndReason | undefined;
+      }
+    | undefined;
   readonly pendingRequests: ReadonlyArray<WorkerPendingRequest>;
   readonly completedReason: CompletedReason | undefined;
   /** The publisher's cached state for the worker's checkout. */
@@ -174,53 +183,6 @@ const dependencyRows = (
       ...(drags ? { drags: true as const } : {}),
     };
   });
-
-/** Automation armed on this worker: an idle turn can deliberately yield to these events. */
-export const waitingOnAutomation = (
-  thread: Thread,
-  wakes: ReadonlyArray<PendingWake> = [],
-): boolean =>
-  wakes.length > 0 ||
-  (thread.runWatches?.length ?? 0) > 0 ||
-  [thread.boundPr, ...(thread.extraPrs ?? [])].some(
-    (pr) => pr?.monitor === true || pr?.reviewMonitor === true || pr?.mergeWhenReady !== undefined,
-  );
-
-const quietOfWorker = (facts: WorkerFacts, state: WorkerState): WorkerQuiet | undefined => {
-  const report = facts.lastReport;
-  const awaitingReply =
-    (report?.state === "blocked" || report?.state === "question") &&
-    (facts.memo?.lastInputAt === undefined || report.at >= facts.memo.lastInputAt);
-  if (
-    facts.thread.parked ||
-    facts.compacting === true ||
-    facts.thread.machineMove !== undefined ||
-    facts.memo?.userIntervened ||
-    facts.pendingRequests.length > 0 ||
-    (facts.status !== "running" && waitingOnAutomation(facts.thread, facts.wakes)) ||
-    FINISHED_STATES.has(state) ||
-    state === "done" ||
-    state === "blocked" ||
-    state === "question" ||
-    state === "error" ||
-    awaitingReply
-  )
-    return undefined;
-  if (facts.quiet !== undefined && facts.status === "running") return facts.quiet;
-  if (
-    (facts.status !== "idle" && facts.status !== "cold") ||
-    (facts.memo?.background?.length ?? 0) > 0
-  )
-    return undefined;
-  const quiet = facts.memo?.quiet;
-  if (
-    quiet === undefined ||
-    facts.memo?.reportInTurn ||
-    (facts.lastReport?.at ?? -Infinity) >= quiet.at
-  )
-    return undefined;
-  return quiet;
-};
 
 const planOfWorker = (facts: WorkerFacts): WorkerLedgerEntry["plan"] => {
   const headline = planHeadline({
@@ -531,6 +493,7 @@ const entryOf = (
   const lastError = workerErrorOf(thread);
   const plan = planOfWorker(facts);
   const quiet = quietOfWorker(facts, state);
+  const openWork = openWorkOf(facts, state);
   const stands =
     (report?.state === "blocked" || report?.state === "question") &&
     (memo?.lastInputAt === undefined || report.at >= memo.lastInputAt);
@@ -555,6 +518,7 @@ const entryOf = (
       ? { moving: true as const }
       : {}),
     ...(quiet === undefined ? {} : { quiet }),
+    ...(openWork === undefined ? {} : { openWork }),
     ...(lastError === undefined ? {} : { lastError }),
     ...(thread.limitWait === undefined || thread.limitWait.cancelled === true
       ? {}
@@ -848,6 +812,7 @@ export type CompactWorkerRow = Pick<WorkerLedgerEntry, "threadId" | "title" | "s
       | "runWatches"
       | "plan"
       | "quiet"
+      | "openWork"
       | "compacting"
       | "moving"
       | "waitingOnAutomation"
@@ -877,6 +842,7 @@ export const compactWorkerRow = (worker: WorkerLedgerEntry): CompactWorkerRow =>
     ...(worker.compacting === true ? { compacting: true as const } : {}),
     ...(worker.moving === true ? { moving: true as const } : {}),
     ...(worker.quiet === undefined ? {} : { quiet: worker.quiet }),
+    ...(worker.openWork === undefined ? {} : { openWork: worker.openWork }),
     ...(worker.waitingOnAutomation === true ? { waitingOnAutomation: true as const } : {}),
     ...(worker.limitWait === undefined ? {} : { limitWait: worker.limitWait }),
     project: worker.project,

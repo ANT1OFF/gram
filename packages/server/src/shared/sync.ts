@@ -57,6 +57,8 @@ export type SharedStep =
       readonly from: "server" | "host";
       readonly entry: SharedEntry;
       readonly ifMatch: string;
+      /** Both sides changed the file since they agreed: this copy is the later write winning. */
+      readonly conflict?: true;
     }
   | {
       readonly kind: "delete";
@@ -167,10 +169,23 @@ const planFiles = (
     }
     const serverChanged = s?.sha256 !== was;
     const hostChanged = h?.sha256 !== was;
+    const both = serverChanged && hostChanged ? { conflict: true as const } : {};
     const toHost = (entry: SharedEntry) =>
-      steps.push({ kind: "copy", from: "server", entry, ifMatch: h?.sha256 ?? SHARED_ABSENT });
+      steps.push({
+        kind: "copy",
+        from: "server",
+        entry,
+        ifMatch: h?.sha256 ?? SHARED_ABSENT,
+        ...both,
+      });
     const toServer = (entry: SharedEntry) =>
-      steps.push({ kind: "copy", from: "host", entry, ifMatch: s?.sha256 ?? SHARED_ABSENT });
+      steps.push({
+        kind: "copy",
+        from: "host",
+        entry,
+        ifMatch: s?.sha256 ?? SHARED_ABSENT,
+        ...both,
+      });
     if (serverChanged && !hostChanged) {
       if (s !== undefined) toHost(s);
       else if (h !== undefined) steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256 });
@@ -307,7 +322,15 @@ export const syncRound = (
   host: SharedSide,
   base: SharedBase,
   budget: SharedBudget = SHARED_ROUND_BUDGET,
-  options: { readonly upOnly?: boolean } = {},
+  options: {
+    readonly upOnly?: boolean;
+    /** Told the plan before any step: the shared store keeps what the steps will replace. */
+    readonly planned?: (
+      plan: SharedPlan,
+      server: SharedListing,
+      host: SharedListing,
+    ) => Effect.Effect<void>;
+  } = {},
 ): Effect.Effect<SharedRound, unknown> =>
   Effect.gen(function* () {
     const within = Duration.toMillis(budget.within);
@@ -315,6 +338,7 @@ export const syncRound = (
       concurrency: 2,
     });
     const plan = planRound(onServer, onHost, base);
+    if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
     let copied = 0;

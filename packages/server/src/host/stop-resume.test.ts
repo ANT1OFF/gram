@@ -339,12 +339,15 @@ describe("resuming a machine on another disk", () => {
         remote: "mirror",
         pushed: true,
       });
+      // With the ref it was kept under, as the machine named it: what another machine reads when
+      // the thread moves to it and this one is gone. A folder the branch held all of has none.
       expect(stops.keptOf(MACHINE, "t-worker" as ThreadId, worker)).toEqual({
         commit: COMMIT,
         caughtUp: false,
         at: 0,
         remote: "mirror",
         branch: "gram/worker",
+        ref: "refs/gram/wip/t-worker",
       });
       expect(stops.keptOf(MACHINE, "t-nothing" as ThreadId, nothing)).toEqual({
         commit: COMMIT,

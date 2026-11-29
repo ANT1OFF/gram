@@ -24,6 +24,12 @@ export const markUntrustedWorktree = (worktreeDir: string): void => {
   fs.writeFileSync(nodePath.join(gitDir, MARKER), "");
 };
 
+/** Takes back `markUntrustedWorktree`: the user trusts the folder. Nothing to do for one unmarked. */
+export const trustWorktree = (worktreeDir: string): void => {
+  const gitDir = worktreeGitDir(worktreeDir);
+  if (gitDir !== undefined) fs.rmSync(nodePath.join(gitDir, MARKER), { force: true });
+};
+
 /** Whether `worktreeDir` was recorded as untrusted (`markUntrustedWorktree`). */
 export const isUntrustedWorktree = (worktreeDir: string): boolean => {
   const gitDir = worktreeGitDir(worktreeDir);

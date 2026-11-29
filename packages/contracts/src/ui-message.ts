@@ -229,6 +229,18 @@ export const SessionRestartDataSchema = Schema.Struct({
       moved: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /**
+   * Set when the thread was moved to another machine and its session opened there
+   * (`Thread.relocated`): the machines' names, and whether the agent's own conversation came with
+   * it (`carried`) or a new one was given its recent turns (`rebuilt`).
+   */
+  relocated: Schema.optionalKey(
+    Schema.Struct({
+      from: Schema.String,
+      to: Schema.String,
+      session: Schema.Literals(["carried", "rebuilt"]),
+    }),
+  ),
 });
 export type SessionRestartData = typeof SessionRestartDataSchema.Type;
 

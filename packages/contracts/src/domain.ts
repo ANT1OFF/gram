@@ -15,6 +15,7 @@ import {
 } from "./agent-failure.ts";
 import { BabysitState, HumanReviewNotice, ReviewNotice } from "./babysit.ts";
 import { CodexHome } from "./codex-home.ts";
+import { ThreadRelocated } from "./session-carry.ts";
 import { DocId } from "./docs.ts";
 import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { SavedWork } from "./saved-work.ts";
@@ -925,6 +926,8 @@ export const Thread = Schema.Struct({
    * shown as a notice, not a failure. Cleared when the session ends.
    */
   machineMove: Schema.optionalKey(MachineMove),
+  /** The thread was moved here from another machine with its work (`ThreadRelocated`). */
+  relocated: Schema.optionalKey(ThreadRelocated),
   /**
    * The last save of its work on a joined machine that reached the remote (`wip-keeper.ts`): when,
    * and the files it held. What a lost machine gives back.

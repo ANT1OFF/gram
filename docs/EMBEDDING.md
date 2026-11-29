@@ -600,6 +600,18 @@ follows, and this Gram's own cap is all that bounds a machine.
   one; one refused on a machine it started is refused, so no spawn starts more than one. A spawn that named the machine is refused, and so is a `machine_full` with no
   `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
   it does one whose `usage.room` is `false` while it holds a seat.
+- A provider that keeps something per machine for a worker (which machine may push its branches,
+  say) adds `"moves": true` to `sharing`. When a worker is [moved](MACHINES.md#move-a-worker-to-another-machine)
+  between two of its machines, its seat on the new one is taken first, with a plain `attach`,
+  before anything is made there. Once the thread is switched, the same seat is asked for again
+  with where it came from: `attach: { worker, environment?, movedFrom: { name, seat?, branches:
+  [{ repository, branch }] } }`. `name` and `seat` are the machine it left and its seat there,
+  which the provider gives up in the same call, and `branches` are the branches this Gram gave
+  the worker's folders when it made them, each by its repository as `host/owner/name`: this
+  Gram's own record, never what a folder has checked out. It is asked again, every two minutes,
+  until the provider answers, so a provider must take the same call twice as once. A refusal is
+  final: the worker stays on the new machine, and its orchestrator is told that a push from
+  there may be refused. A provider that doesn't say `moves` is told nothing of a move.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
@@ -976,7 +988,7 @@ An item of Waiting on you ends one of three ways, recorded on the item as `endin
 - **dismissed**, by the user's Dismiss: `thread.resolveWait` with `dismiss: true` and an optional `note`, for an item that no longer makes sense and wasn't done;
 - **withdrawn**, by the thread that added it (`resolve_wait` with `ending: "withdrawn"`) or by its workspace's orchestrator, which passes the item's `threadId` and is named in `resolverThread`.
 
-The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for the other two, so a client that knows only `done` still draws it as resolved. The thread that added the item hears which with its next message, as it hears of Done; an orchestrator's digest lists what the user dismissed, and what a worker withdrew itself, apart from what they marked done. `list_waits` answers a resolved item's `state` as its ending.
+The `data-wait` chip keeps `state: "done"` for all three and adds `ending` for the other two, so a client that knows only `done` still draws it as resolved. The thread that added the item hears which with its next message, as it hears of Done. A person's Done or Dismiss (by `thread.resolveWait` or `asks/answer`) of an item the thread raised doesn't wait for that message: once `WAIT_RESOLVE_UNDO_MS` has passed with no Undo, Gram sends the thread a message of its own, which carries the news as its note and waits behind a running turn, a card, a limit wait or a paused workspace. Whether it goes is decided when the thread can take it: if an Undo, another message that carried the note, `list_waits` or an archive has ended the news by then, nothing is sent. An orchestrator, a thread whose last turn someone stopped (until a later turn starts, across a restart too), an item the user added themselves, what a thread or its orchestrator resolves, and news more than a day overdue get none; the thread hears of those with its next message. An orchestrator's digest lists what the user dismissed, and what a worker withdrew itself, apart from what they marked done. `list_waits` answers a resolved item's `state` as its ending.
 
 `resolve_wait` with `ending: "deleted"` takes an item off every list: it is resolved as withdrawn if it was open, so its chip reads withdrawn, and kept only as the record of what it was, with `deletedAt` and a `deleted` entry in its `history`. `thread.listWaits`, the tray, the counts and the digest leave it out; `list_waits` with `state: "deleted"` reads it. Nothing is removed from `wait_items`.
 

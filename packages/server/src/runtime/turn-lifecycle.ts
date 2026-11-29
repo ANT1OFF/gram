@@ -220,7 +220,7 @@ export const makeTurnLifecycle = ({
       const told = rt.noteHeard;
       if (told === undefined || told.turnId !== turnId) return Effect.void;
       rt.noteHeard = undefined;
-      return taken ? waits.heard(rt.threadId, told.items) : Effect.void;
+      return taken ? waits.heard(rt.threadId, told.items) : waits.uncarried(rt.threadId, told.woke);
     });
 
   const failPendingDeliveries = (rt: Runtime, reason: SystemDeliveryFailure) =>
@@ -596,6 +596,7 @@ export const makeTurnLifecycle = ({
         producedOutput: turn.producedOutput === true,
         synthesized: origin !== "adapter",
         queueEmpty: rt.queue.length === 0 && rt.deliveries.size === 0,
+        ...(rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id ? { stopAsked: true } : {}),
         endedAt,
         lastTool: rt.lastTool,
         ...(turn.idleCompaction === undefined

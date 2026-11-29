@@ -78,6 +78,7 @@ import { LabelChip, useThreadLabel } from "./label-chip";
 import { AwaitingMachine, MachineStarting, useMachineWait } from "./awaiting-machine";
 import { WAIT_WORDS } from "./awaiting-machine-model";
 import { MachineChip } from "./machine-chip";
+import { ArrivedUntrustedNotice } from "./arrived-untrusted-notice";
 import { FolderMissingNotice } from "./folder-missing-notice";
 import { WorktreeHookNotice } from "./worktree-hook-notice";
 import { LapsedConnectorsNotice } from "./lapsed-connectors-notice";
@@ -754,6 +755,7 @@ export function ThreadView({
           )}
           <WorktreeHookNotice thread={thread} />
           <FolderMissingNotice threadId={threadId} />
+          <ArrivedUntrustedNotice threadId={threadId} />
           <MergedCleanupNotice threadId={threadId} />
           <LapsedConnectorsNotice threadId={threadId} />
           <EditBanner threadId={threadId} />

@@ -515,6 +515,36 @@ const graduatedSettings = Effect.gen(function* () {
   }
 });
 
+const waitWakes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE wait_items ADD COLUMN wake_at INTEGER`;
+  yield* sql`CREATE INDEX wait_items_wakes ON wait_items (thread_id) WHERE wake_at IS NOT NULL`;
+  yield* sql`CREATE TABLE wait_wake_stops (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL
+  )`;
+});
+
+const sharedLog = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE shared_log (
+    workspace_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    sha256 TEXT,
+    size INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    host_id TEXT,
+    thread_id TEXT,
+    conflict INTEGER NOT NULL DEFAULT 0,
+    refused INTEGER NOT NULL DEFAULT 0,
+    kept INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace_id, seq)
+  )`;
+  yield* sql`CREATE INDEX shared_log_path ON shared_log(workspace_id, path, seq)`;
+  yield* sql`CREATE INDEX shared_log_body ON shared_log(workspace_id, sha256) WHERE kept = 0`;
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -535,6 +565,8 @@ export const migrations = {
   "0017_project_origins": projectOrigins,
   "0018_dream_cursors": dreamCursors,
   "0019_graduated_settings": graduatedSettings,
+  "0020_wait_wakes": waitWakes,
+  "0021_shared_log": sharedLog,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

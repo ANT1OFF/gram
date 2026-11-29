@@ -73,6 +73,7 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
+import { bootRecordsHere, closeAtBoot } from "./cut-at-boot.ts";
 import { browserNotReady } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
@@ -102,6 +103,7 @@ import {
   guarded,
   replyOf,
   type GetRuntime,
+  BACKGROUND_WORK,
 } from "./runtime-state.ts";
 import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
@@ -333,8 +335,8 @@ const make = Effect.gen(function* () {
       : Effect.succeed(Option.none());
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
-  yield* store.clearRequests();
-  const cutOff = yield* store.closeOpenTurns(yield* Clock.currentTimeMillis, kept.survivors);
+  const { continuationBudget, cutRecord } = yield* bootRecordsHere;
+  const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
     yield* Effect.logInfo("withdrew messages the previous run never sent").pipe(
@@ -916,6 +918,7 @@ const make = Effect.gen(function* () {
   });
 
   const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = yield* makeSessions({
+    continuationBudget,
     accountScopeFor,
     limitReadings,
     store,
@@ -1044,6 +1047,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
       const target = yield* locked(rt, claimStop(rt, options?.turnId, options?.by));
+      const by = options?.by;
+      if (target !== undefined && "turn" in target && by?.kind === "user")
+        yield* store.putWakeStop(threadId, target.turn.id);
       if (options?.endLimitWait === true) yield* cancelLimitWait(threadId);
       if (target !== undefined) yield* runStop(rt, target);
     });
@@ -1432,6 +1438,8 @@ const make = Effect.gen(function* () {
           if (rt.reserved) return yield* busy("the thread is being worked on");
           if (plan.endWork !== true && (rt.turn !== undefined || !RELOCATABLE.has(rt.status)))
             return yield* busy("the thread is at work");
+          if (plan.endWork !== true && (rt.background.length > 0 || rt.activity.subagentsRunning))
+            return yield* busy(BACKGROUND_WORK);
           if (rt.status === "ended") return yield* busy("the thread has ended");
           if (!(yield* sameCheckout(threadId, plan.from))) return yield* busy(MOVED_MEANWHILE);
           rt.reserved = true;
@@ -1471,7 +1479,7 @@ const make = Effect.gen(function* () {
               .updateThread(
                 threadId,
                 ({ currentCheckout: _current, awaitingMachine: _awaited, ...t }) => ({
-                  ...t,
+                  ...(plan.rewrite?.({ ...t, checkout }) ?? t),
                   checkout,
                 }),
               )
@@ -1580,7 +1588,9 @@ const make = Effect.gen(function* () {
     switchAgent: agentSwitch.switchAgent,
     switchNotePlan: agentSwitch.switchNotePlan,
     handOverSwitch: agentSwitch.handOverSwitch,
-    cutAtBoot: cutOff,
+    cutAtBoot,
+    settleCutAtBoot: Effect.sync(() => cutRecord.settle()),
+    continuationBudget,
     ...queueMethods,
     sendQueuedAtBoot: agentSwitch.handOverOwed.pipe(Effect.andThen(queueMethods.sendQueuedAtBoot)),
     create,
@@ -1588,6 +1598,7 @@ const make = Effect.gen(function* () {
     send,
     interrupt,
     stopAtToolBoundary,
+    queueHoldsFor,
     ...limitMethods,
     cancelLimitWait,
     credentialsChanged,

@@ -5,9 +5,8 @@ import {
   type AgentKind,
   AppToolError,
   canonicalModelId,
-  type GramUIMessage,
   listedRow,
-  type MessageOrigin,
+  type PendingRequest,
   ProfileId,
   ReasoningVariant,
   ThreadId,
@@ -37,12 +36,13 @@ import { CheckoutService } from "../runtime/hooks.ts";
 import { selectableModels } from "../runtime/model-efforts.ts";
 import { limitQueuedNote } from "../runtime/limit-wait.ts";
 import { resumeHeld } from "./resume-held.ts";
-import { ThreadRuntimes, type JoinQueued, type JoinResult } from "../runtime/thread-runtimes.ts";
+import { ThreadRuntimes, type JoinResult } from "../runtime/thread-runtimes.ts";
 import { defineAppTool } from "./definition.ts";
 import { inputAliases } from "./input.ts";
 import { checkSend } from "./loop-guard.ts";
 import { AppToolRegistry } from "./registry.ts";
 import { archiveHold, archivedAnswer, wakeHold, waitsLeftBy } from "./archive-leaves.ts";
+import { cardQueuedNote, joinMessages, originOf, waited } from "./send-message-texts.ts";
 import { ThreadWakes } from "../wakes/thread-wakes.ts";
 
 const CARD_TEXT_CAP = 400;
@@ -69,43 +69,6 @@ const missingTarget = (threadId: string) =>
     message: `This thread does not exist: ${threadId}. Use list_threads (an orchestrator: list_workers too) to obtain the full threadId; shortened IDs are not routed.`,
   });
 
-/** Where a user message came from, when another thread sent it. */
-export const originOf = (message: GramUIMessage): MessageOrigin | undefined => {
-  for (const part of message.parts) {
-    if (part.type === "data-thread-origin") return part.data;
-  }
-  return undefined;
-};
-
-const JOINED_PREFACE =
-  "These are separate messages, oldest first. A later one may change an earlier one.";
-
-const clockTime = (ms: number) => `${new Date(ms).toISOString().slice(11, 16)} UTC`;
-
-const messageDivider = (n: number, at: number | undefined) =>
-  `── Message ${n}${at === undefined ? "" : `, sent ${clockTime(at)}`} ──`;
-
-/**
- * A message from the same sender folded into its queued one, each marked as a message of its own
- * and in the order they were sent. The queued item's origin stays, less a `mode` the new message
- * doesn't share: the card would otherwise give the whole row the first one's reason for waiting.
- * How many it holds comes from the runtime, never from the text, which is the agent's and may look
- * like a joined item.
- */
-export const joinMessages: JoinQueued = ({ input, queuedAt, messages }, next, now) => {
-  const body =
-    messages > 1
-      ? input.text
-      : `${JOINED_PREFACE}\n\n${messageDivider(1, queuedAt)}\n${input.text}`;
-  const joined = {
-    ...input,
-    text: `${body}\n\n${messageDivider(messages + 1, now)}\n${next.text}`,
-  };
-  if (input.origin?.mode === undefined || input.origin.mode === next.origin?.mode) return joined;
-  const { mode: _, ...origin } = input.origin;
-  return { ...joined, origin };
-};
-
 interface SendInput {
   readonly threadId: string;
   readonly text: string;
@@ -120,11 +83,6 @@ interface ParentRoute {
   readonly threadId: ThreadId;
   readonly workspaceId: WorkspaceId;
 }
-
-const waited = (ms: number) => {
-  const minutes = Math.floor(ms / 60_000);
-  return minutes < 1 ? "under a minute" : minutes === 1 ? "1 minute" : `${minutes} minutes`;
-};
 
 /**
  * Orchestration tools: agent-driven actions on other threads. All *crossThread*, and
@@ -438,6 +396,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             );
           }
         }
+        let card: PendingRequest["kind"] | undefined;
         if (delivered === "queued") {
           const wait = (yield* store.getThread(target.thread.id).pipe(Effect.option)).pipe(
             Option.flatMap((thread) => Option.fromUndefinedOr(thread.limitWait)),
@@ -445,6 +404,8 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           if (Option.isSome(wait)) {
             notes.push(limitQueuedNote(wait.value, yield* Clock.currentTimeMillis));
           }
+          card = (yield* store.listRequests(target.thread.id))[0]?.kind;
+          if (card !== undefined) notes.push(cardQueuedNote(card));
         }
         if (counted !== undefined) sends.set(caller, counted);
         if (delegated) yield* orchestration.noteMessage(caller, target.thread.id);
@@ -453,6 +414,7 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           title: target.thread.title,
           delivered,
           ...(waitedSeconds === undefined ? {} : { joinedWaitingSeconds: waitedSeconds }),
+          ...(card === undefined ? {} : { heldOnUsersCard: card }),
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
         };
       });

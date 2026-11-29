@@ -51,7 +51,6 @@ import {
   isBadgeOf,
   rebindBlocker,
   reboundPr,
-  type PrRef,
 } from "../git/extra-prs.ts";
 import { checkoutForPr } from "../git/merge-sites.ts";
 import { ghThreadEnv } from "../embedding/github-relay.ts";
@@ -65,11 +64,13 @@ import { soloGateCantPass } from "../git/solo-gate.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeMergeFreezeTool } from "./merge-freeze-tool.ts";
 import { makeRunMonitorTool } from "./run-monitor-tool.ts";
+import { makeCiRerunTool } from "./ci-rerun-tool.ts";
 import { makeLocalCheckTool } from "./local-check-tool.ts";
 import {
   approvalScopeText,
   heldMessage,
   refuseInBabysit,
+  refuseOverHold,
   reservedRefusal,
   watchingMergeRefusal,
 } from "./pr-tool-texts.ts";
@@ -123,18 +124,6 @@ interface MergeTarget {
 const CLEAN_STATUS = /is in clean status/i;
 
 const PR_INPUT = Schema.optionalKey(Schema.Union([Schema.Int, Schema.String]));
-
-const refuseOverHold = (
-  tool: string,
-  caller: ThreadId,
-  thread: Thread,
-  pr: PrRef | undefined = thread.boundPr,
-) => {
-  const intent = pr === undefined ? undefined : bindingOf(thread, pr)?.mergeWhenReady;
-  return intent?.heldBy === "orchestrator" && caller === thread.id
-    ? Effect.fail(new AppToolError({ tool, message: heldMessage(intent) }))
-    : Effect.void;
-};
 
 export const PrAppToolsLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -307,7 +296,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: "pr_bind",
         class: "self",
         description:
-          "Follow a pull request from this thread (by default this branch's), so its badge and CI state track it. A thread has one main PR, which a second pr_bind replaces unless merge_when_ready is armed on it: wait for that merge or disable the intent first. add: true follows another PR beside it instead (up to 8; the PR tools' `pr`).",
+          "Follow a pull request (default: this branch's) so this thread's badge and CI track it. A thread has one main PR; a second pr_bind replaces it unless merge_when_ready is armed on it (wait for that merge or drop the intent). add: true follows another beside it (up to 8; the PR tools' `pr`). First: read_playbook deliver-a-pull-request.",
       },
       input: Schema.Struct({
         repo: Schema.optionalKey(Schema.String),
@@ -876,7 +865,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: MERGE,
         class: "outward",
         description:
-          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL): a followed one is armed in place, others bound as main (not while main is armed). `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks. Examples and recovery: read_playbook deliver-a-pull-request.",
+          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL): a followed one is armed in place, others bound as main (not while main is armed). `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks.",
       },
       input: Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
@@ -1423,6 +1412,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
       mergeWhenReadyTool,
       runMonitorTool,
       localCheckTool,
+      yield* makeCiRerunTool,
     ]);
   }),
 );

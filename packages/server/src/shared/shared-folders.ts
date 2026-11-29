@@ -4,19 +4,9 @@ import {
   hostOf,
   isLocalHost,
   type Thread,
-  type WorkspaceId,
+  WorkspaceId,
 } from "@gram/contracts";
-import {
-  isSharedHeldName,
-  isSharedPath,
-  isSharedWorkspaceId,
-  SHARED_FILE_MAX_BYTES,
-  SHARED_FILES_MAX,
-  SHARED_FOLDER_MAX_BYTES,
-  SHARED_CLEAR_SHARE,
-  SHARED_NEAR_SHARE,
-  type SharedListing,
-} from "@gram/contracts/server";
+import { isSharedWorkspaceId } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -31,6 +21,8 @@ import * as Stream from "effect/Stream";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { SqlClient } from "../platform/unstable.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
@@ -44,6 +36,9 @@ import {
   type SharedStatus,
 } from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
+import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
+import { makeSharedStore, unkeptRound } from "./shared-store.ts";
+export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
 export { sessionFolder, unarrivedFiles } from "./copy-status.ts";
 export { sharedFolderNote } from "./note.ts";
@@ -52,11 +47,10 @@ import {
   SHARED_ROUND_BUDGET,
   type SharedBase,
   type SharedBudget,
-  type SharedRefusal,
-  type SharedSide,
   syncRound,
 } from "./sync.ts";
-import { SHARED_FOLDER_FULL } from "./tree.ts";
+
+const TOLD_FILE = "told.json";
 
 /** How often a connected machine's mirror is brought in step. */
 export const SHARED_SYNC_EVERY = Duration.seconds(5);
@@ -138,100 +132,6 @@ export interface SharedFoldersShape {
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
 }
 
-/** Something about a workspace's shared folder its orchestrator and the person are told once. */
-export interface SharedNotice {
-  readonly workspaceId: WorkspaceId;
-  /** The machine whose copy it is about; absent for the control plane's own copy. */
-  readonly hostId?: HostId;
-  readonly kind: "files" | "bytes" | "held" | "refused";
-  /** `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held` and `refused` are news. */
-  readonly level: "near" | "limit" | "news";
-  readonly title: string;
-  readonly text: string;
-}
-
-const LEVELS = ["ok", "near", "limit"] as const;
-type Level = (typeof LEVELS)[number];
-const rank = (level: string | undefined) =>
-  Math.max(
-    0,
-    LEVELS.findIndex((known) => known === level),
-  );
-const NAMED_MOST = 10;
-const TOLD_FILE = "told.json";
-
-const highestLevelSinceClear = (
-  used: number,
-  max: number,
-  hit: boolean,
-  told: string | undefined,
-) => {
-  const now: Level = hit || used >= max ? "limit" : used >= max * SHARED_NEAR_SHARE ? "near" : "ok";
-  if (now === "ok" && used < max * SHARED_CLEAR_SHARE) return now;
-  return LEVELS[Math.max(rank(now), rank(told))]!;
-};
-
-const heldToTell = (listing: SharedListing) => {
-  const secret = new Set<string>();
-  const large = new Set<string>();
-  for (const path of listing.held) {
-    if (isSharedHeldName(path)) secret.add(path);
-    else if (isSharedPath(path)) large.add(path);
-  }
-  for (const entry of listing.entries) if (isSharedHeldName(entry.path)) secret.add(entry.path);
-  return { secret, large };
-};
-
-const namedFew = (paths: ReadonlyArray<string>) =>
-  paths.length <= NAMED_MOST
-    ? paths.join(", ")
-    : `${paths.slice(0, NAMED_MOST).join(", ")} and ${paths.length - NAMED_MOST} more`;
-
-const sideThatNotes = (side: SharedSide) => {
-  const seen: { listing?: SharedListing; full: boolean; placed: boolean } = {
-    full: false,
-    placed: false,
-  };
-  return {
-    seen,
-    side: {
-      ...side,
-      list: side.list.pipe(
-        Effect.tap((listing) =>
-          Effect.sync(() => {
-            seen.listing = listing;
-          }),
-        ),
-      ),
-      write: (write) =>
-        side.write(write).pipe(
-          Effect.tap(({ placed }) =>
-            Effect.sync(() => {
-              if (placed) seen.placed = true;
-            }),
-          ),
-          Effect.tapError((error) =>
-            Effect.sync(() => {
-              const message =
-                typeof error === "object" && error !== null && "message" in error
-                  ? String(error.message)
-                  : "";
-              if (message.startsWith(SHARED_FOLDER_FULL)) seen.full = true;
-            }),
-          ),
-        ),
-    } satisfies SharedSide,
-  };
-};
-
-interface SeenSide {
-  readonly listing?: SharedListing;
-  readonly full: boolean;
-  readonly placed: boolean;
-}
-
-const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US");
-
 export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersShape>()(
   "@gram/server/SharedFolders",
 ) {
@@ -241,7 +141,22 @@ export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersS
       Effect.gen(function* () {
         const config = yield* ServerConfig;
         const hosts = yield* WorkerHosts;
-        const folders = yield* makeSharedFolders(config.dataDir, hosts);
+        const sql = yield* Effect.serviceOption(SqlClient.SqlClient);
+        const threads = yield* Effect.serviceOption(ThreadStore);
+        const keep = Option.isSome(sql)
+          ? {
+              sql: sql.value,
+              threads: Option.isSome(threads) ? threads.value.listThreads : Effect.succeed([]),
+            }
+          : undefined;
+        const folders = yield* makeSharedFolders(
+          config.dataDir,
+          hosts,
+          SHARED_SYNC_EVERY,
+          undefined,
+          undefined,
+          keep,
+        );
         const remote = yield* Effect.serviceOption(RemoteHosts);
         const sweeps = yield* Queue.sliding<void>(1);
         if (Option.isSome(remote)) {
@@ -274,9 +189,17 @@ export const makeSharedFolders = (
     firstCopy: SHARED_FIRST_COPY_WAIT,
   },
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
+  versions?: Pick<Parameters<typeof makeSharedStore>[1], "sql" | "threads" | "maxBytes"> & {
+    readonly every?: Duration.Input;
+  },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(join(dataDir, "shared"));
+    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) => ({
+      setAside: (absolute, size) =>
+        store?.setAside(WorkspaceId.make(workspaceId), absolute, size) ??
+        Promise.resolve(undefined),
+      trashed: (absolute, kept) => store?.trashed(absolute, kept),
+    }));
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();
     const mirrors = yield* FiberMap.make<string>();
@@ -346,19 +269,11 @@ export const makeSharedFolders = (
       Effect.tryPromise(async () => {
         const file = baseFile(hostId, workspaceId);
         await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-        await writeFile(`${file}.partial`, JSON.stringify(base), { mode: 0o600 });
+        await writeFile(`${file}.partial`, JSON.stringify(base), {
+          mode: 0o600,
+        });
         await rename(`${file}.partial`, file);
       });
-
-    const ownSide = (workspaceId: WorkspaceId) =>
-      treeOf(workspaceId).pipe(
-        Effect.map((tree): SharedSide => ({
-          list: tree.list,
-          read: tree.read,
-          write: tree.write,
-          remove: tree.remove,
-        })),
-      );
 
     const tell = (key: string, state: string, notice: SharedNotice | undefined) =>
       Effect.gen(function* () {
@@ -369,142 +284,20 @@ export const makeSharedFolders = (
         yield* saveTold;
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
-
-    const speak = (
-      hostId: HostId,
-      workspaceId: WorkspaceId,
-      server: SeenSide,
-      host: SeenSide,
-      refused: ReadonlyArray<SharedRefusal>,
-    ) =>
-      Effect.gen(function* () {
-        const machineHex = Buffer.from(hostId).toString("hex");
-        const copies = [
-          { key: "server", seen: server, where: "the control plane's copy", hostId: undefined },
-          { key: machineHex, seen: host, where: `the copy on ${hostId}`, hostId },
-        ] as const;
-        for (const copy of copies) {
-          const listing = copy.seen.listing;
-          if (listing === undefined) continue;
-          const about = (kind: SharedNotice["kind"]) => `${kind} ${copy.key} ${workspaceId}`;
-          const on = copy.hostId === undefined ? {} : { hostId: copy.hostId };
-
-          const filesKey = about("files");
-          const files = listing.entries.length;
-          const filesLevel = highestLevelSinceClear(
-            files,
-            SHARED_FILES_MAX,
-            false,
-            told.get(filesKey),
-          );
-          if (rank(filesLevel) > rank(told.get(filesKey)) || filesLevel === "ok")
-            yield* tell(
-              filesKey,
-              filesLevel,
-              filesLevel === "ok"
-                ? undefined
-                : {
-                    workspaceId,
-                    ...on,
-                    kind: "files",
-                    level: filesLevel,
-                    title:
-                      filesLevel === "limit"
-                        ? "Shared folder: at its file limit"
-                        : "Shared folder: nearing its file limit",
-                    text:
-                      filesLevel === "limit"
-                        ? `The shared folder is at its limit of ${SHARED_FILES_MAX.toLocaleString("en-US")} files in ${copy.where}: files later in name order aren't carried between machines. Remove what is no longer needed, a few at a time.`
-                        : `The shared folder holds ${files.toLocaleString("en-US")} files in ${copy.where}, past ${SHARED_NEAR_SHARE * 100}% of the ${SHARED_FILES_MAX.toLocaleString("en-US")} it carries. Past the limit, files later in name order stop syncing. Remove what is no longer needed, a few at a time.`,
-                  },
-            );
-
-          const bytesKey = about("bytes");
-          const bytes = listing.entries.reduce((sum, entry) => sum + entry.size, 0);
-          const stillFull = told.get(bytesKey) === "limit" && !copy.seen.placed;
-          const bytesLevel = highestLevelSinceClear(
-            bytes,
-            SHARED_FOLDER_MAX_BYTES,
-            copy.seen.full || stillFull,
-            told.get(bytesKey),
-          );
-          if (rank(bytesLevel) > rank(told.get(bytesKey)) || bytesLevel === "ok")
-            yield* tell(
-              bytesKey,
-              bytesLevel,
-              bytesLevel === "ok"
-                ? undefined
-                : {
-                    workspaceId,
-                    ...on,
-                    kind: "bytes",
-                    level: bytesLevel,
-                    title:
-                      bytesLevel === "limit" ? "Shared folder: full" : "Shared folder: nearly full",
-                    text:
-                      bytesLevel === "limit"
-                        ? `The shared folder is full in ${copy.where} (${mib(SHARED_FOLDER_MAX_BYTES)} MiB): it takes in nothing more until a delete makes room.`
-                        : `The shared folder holds ${mib(bytes)} MiB in ${copy.where}, past ${SHARED_NEAR_SHARE * 100}% of the ${mib(SHARED_FOLDER_MAX_BYTES)} MiB a copy takes in. Remove what is no longer needed.`,
-                  },
-            );
-
-          const heldKey = about("held");
-          const { secret, large } = heldToTell(listing);
-          const state = [...[...secret].map((p) => `s:${p}`), ...[...large].map((p) => `l:${p}`)]
-            .toSorted()
-            .join("\n");
-          const before = new Set((told.get(heldKey) ?? "").split("\n"));
-          const newSecret = [...secret].filter((p) => !before.has(`s:${p}`)).toSorted();
-          const newLarge = [...large].filter((p) => !before.has(`l:${p}`)).toSorted();
-          yield* tell(
-            heldKey,
-            state,
-            newSecret.length + newLarge.length === 0
-              ? undefined
-              : {
-                  workspaceId,
-                  ...on,
-                  kind: "held",
-                  level: "news",
-                  title: "Shared folder: files held back",
-                  text: [
-                    ...(newSecret.length === 0
-                      ? []
-                      : [
-                          `In ${copy.where}, these names may hold a secret or start with a dot, so they aren't carried between machines and the sync never deletes them: ${namedFew(newSecret)}. Rename one to share it.`,
-                        ]),
-                    ...(newLarge.length === 0
-                      ? []
-                      : [
-                          `In ${copy.where}, these are over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so they stay where they were written: ${namedFew(newLarge)}.`,
-                        ]),
-                  ].join(" "),
-                },
-          );
-        }
-
-        const refusedKey = `refused ${machineHex} ${workspaceId}`;
-        const refusedState = refused.map((r) => `${r.on}: ${r.why}`).join("; ");
-        yield* tell(
-          refusedKey,
-          refusedState,
-          refused.length === 0
-            ? undefined
-            : {
-                workspaceId,
-                hostId,
-                kind: "refused",
-                level: "news",
-                title: "Shared folder: deletes refused",
-                text: refused
-                  .map(
-                    (r) =>
-                      `A sync with ${hostId} would have deleted ${r.why} in ${r.on === "server" ? "the control plane's copy" : `the copy on ${hostId}`}, so it copied them back instead (${namedFew(r.paths.slice(0, NAMED_MOST))}). To remove that many, delete a few at a time.`,
-                  )
-                  .join(" "),
-              },
-        );
-      });
+    const speak = speakOf(tell, told);
+    const store =
+      versions === undefined
+        ? undefined
+        : yield* makeSharedStore(dataDir, {
+            ...versions,
+            every: versions.every ?? every,
+            trouble: (workspaceId, trouble, holds) =>
+              tell(
+                `store-${trouble} server ${workspaceId}`,
+                holds ? trouble : "",
+                holds ? storeNotice(workspaceId, trouble) : undefined,
+              ),
+          });
 
     const dropGoneMachines: SharedFoldersShape["dropGoneMachines"] = Effect.gen(function* () {
       const paired = hosts.paired;
@@ -558,25 +351,38 @@ export const makeSharedFolders = (
           const host = yield* hosts.get(hostId).pipe(Effect.option);
           if (host._tag === "None" || host.value.shared === undefined) return undefined;
           const started = yield* Clock.currentTimeMillis;
-          const own = sideThatNotes(yield* ownSide(workspaceId));
-          const there = sideThatNotes(sideOf(host.value.shared, workspaceId));
+          const tree = yield* treeOf(workspaceId);
+          const shared = sideOf(host.value.shared, workspaceId);
+          const kept = yield* store === undefined
+            ? Effect.succeed(unkeptRound(tree, shared))
+            : store.forRound(hostId, workspaceId, tree, shared, {
+                counting: kind === undefined,
+                enough: () => kind === undefined && isFlushing(key),
+              });
+          const own = sideThatNotes(kept.server);
+          const there = sideThatNotes(kept.host);
           const base = yield* readBaseNoneIfUnnamed(hostId, workspaceId);
-          const done = yield* kind === undefined
-            ? syncRound(own.side, there.side, base, {
-                ...budget,
-                enough: () => isFlushing(key),
-              })
-            : syncRound(
-                own.side,
-                there.side,
-                base,
-                {
-                  steps: Number.POSITIVE_INFINITY,
-                  within: Duration.infinity,
-                  until: kind.flushUntil,
-                },
-                { upOnly: true },
-              );
+          const done = yield* (
+            kind === undefined
+              ? syncRound(
+                  own.side,
+                  there.side,
+                  base,
+                  { ...budget, enough: () => isFlushing(key) },
+                  { planned: kept.planned },
+                )
+              : syncRound(
+                  own.side,
+                  there.side,
+                  base,
+                  {
+                    steps: Number.POSITIVE_INFINITY,
+                    within: Duration.infinity,
+                    until: kind.flushUntil,
+                  },
+                  { upOnly: true, planned: kept.planned },
+                )
+          ).pipe(Effect.ensuring(kept.ended));
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
@@ -620,7 +426,8 @@ export const makeSharedFolders = (
               }),
             );
           }
-          rememberRound(lastRound, key, done, own.seen, there.seen, yield* Clock.currentTimeMillis);
+          const ended = yield* Clock.currentTimeMillis;
+          rememberRound(lastRound, key, done, own.seen, there.seen, ended, yield* kept.counted);
           return { cut: done.cut, unsent: done.unsent };
         }).pipe(
           Effect.catchCause((cause) =>
@@ -660,7 +467,9 @@ export const makeSharedFolders = (
 
     const folderOf: SharedFoldersShape["folderOf"] = (workspaceId) =>
       treeOf(workspaceId).pipe(
-        Effect.flatMap((tree) => tree.open),
+        Effect.flatMap((tree) =>
+          tree.open.pipe(Effect.tap(() => store?.watch(workspaceId, tree) ?? Effect.void)),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("shared folder: couldn't make one").pipe(
             Effect.annotateLogs({ workspaceId, cause: String(cause) }),
@@ -779,7 +588,7 @@ export const makeSharedFolders = (
         ),
       );
 
-    const { statusOf, arrival } = copyStatus(treeOf, lastRound);
+    const { statusOf, arrival } = copyStatus(treeOf, lastRound, store?.last);
 
     return SharedFolders.of({
       statusOf,

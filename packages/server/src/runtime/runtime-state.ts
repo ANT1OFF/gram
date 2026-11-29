@@ -325,7 +325,14 @@ export interface Runtime {
    * The Waiting on you items a note in turn `turnId` told of, recorded as heard once the agent
    * takes that turn's input as a delivery is (`settleDelivery`), and dropped as news otherwise.
    */
-  noteHeard: { readonly turnId: TurnId; readonly items: ReadonlyArray<WaitItem> } | undefined;
+  noteHeard:
+    | {
+        readonly turnId: TurnId;
+        readonly items: ReadonlyArray<WaitItem>;
+        /** Of `items`, those whose wake the note ended (`ThreadWaits.carried`). */
+        readonly woke: ReadonlyArray<WaitItem>;
+      }
+    | undefined;
   /**
    * The agent reported `retrying` in the open turn and has shown no progress since, which `status`
    * shows as `running`.
@@ -572,6 +579,9 @@ export const atRest = (rt: Runtime, afterError = false): boolean =>
   rt.queue.length === 0 &&
   rt.background.length === 0 &&
   !rt.activity.subagentsRunning;
+
+/** What `ThreadRuntimes.relocate` refuses a thread with: its agent has work in the background. */
+export const BACKGROUND_WORK = "the thread has work in the background";
 
 /** A thread's runtime, made cold from the store the first time it is asked for. */
 export type GetRuntime = (threadId: ThreadId) => Effect.Effect<Runtime, ThreadNotFound>;

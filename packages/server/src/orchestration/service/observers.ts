@@ -1,3 +1,4 @@
+import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
 import {
   type BackgroundTask,
   DEPENDENCY_DRAG_CONFLICT_MIN,
@@ -35,6 +36,7 @@ import {
 } from "../git-facts.ts";
 import { contextPct, finishedWorkers, waitingOnAutomation, workerErrorOf } from "../ledger.ts";
 import {
+  memoAtTurnEnd,
   outboxContextRearmed,
   wakesOf,
   withNotes,
@@ -326,6 +328,19 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       return true;
     });
 
+  const onQuiet = (thread: Thread, active: boolean) =>
+    Effect.gen(function* () {
+      const state = yield* listeningWorkspace(thread);
+      if (state === undefined) return;
+      yield* orchestrationChanged(state.workspace.id);
+      if (!active) return;
+      yield* wakeFor(
+        state.workspace.id,
+        { type: "turnEnded", worker: thread.title, queueEmpty: true },
+        thread,
+      );
+    });
+
   const onTurnEnd = (thread: Thread, end: ObservedTurnEnd) =>
     Effect.gen(function* () {
       openedInAuto.delete(thread.id);
@@ -346,23 +361,9 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       const before = yield* readOutbox(state.workspace.id);
       const deliberateWait =
         end.reason !== "error" && waitingOnAutomation(thread, wakesOf(before, thread.id));
-      yield* updateMemo(state.workspace.id, thread.id, (memo) => {
-        const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...rest } = memo;
-        const turnEnds = end.queueEmpty ? memo.turnEnds + 1 : memo.turnEnds;
-        if (reportInTurn !== true)
-          return end.queueEmpty && !deliberateWait
-            ? {
-                ...rest,
-                turnEnds,
-                quiet: {
-                  kind: "turnEnded",
-                  at: end.endedAt ?? thread.lastActivityAt,
-                  ...(end.lastTool === undefined ? {} : { lastTool: end.lastTool }),
-                },
-              }
-            : { ...rest, turnEnds };
-        return { ...rest, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
-      });
+      yield* updateMemo(state.workspace.id, thread.id, (memo) =>
+        memoAtTurnEnd(memo, end, { deliberateWait, at: end.endedAt ?? thread.lastActivityAt }),
+      );
       if (yield* wrapUp(state, thread, end, { stopAsked, outbox: before })) return;
       yield* orchestrationChanged(state.workspace.id);
       if (end.queueEmpty) {
@@ -894,9 +895,8 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           state.paused === undefined &&
           pausedFeatureOf(state, worker) === undefined &&
           memo?.userIntervened !== true &&
-          worker.completedAt === undefined &&
-          !worker.parked &&
-          (yield* store.listQueue(worker.id)).length === 0;
+          (yield* store.listQueue(worker.id)).length === 0 &&
+          (yield* takeBootContinuation(runtimes, worker.id));
         const continued =
           eligible &&
           (yield* runtimes
@@ -951,6 +951,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
     });
 
   return {
+    onQuiet,
     onTurnStart,
     rearmContextNote,
     onTurnEnd,

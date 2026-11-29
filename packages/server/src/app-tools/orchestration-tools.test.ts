@@ -14,7 +14,8 @@ import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { makeRuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { archiveHold } from "./archive-leaves.ts";
-import { joinMessages, OrchestrationAppToolsLive, originOf } from "./orchestration-tools.ts";
+import { OrchestrationAppToolsLive } from "./orchestration-tools.ts";
+import { joinMessages, originOf } from "./send-message-texts.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 const TestLayer = OrchestrationAppToolsLive.pipe(Layer.provideMerge(makeRuntimeTestLayer()));
@@ -115,12 +116,21 @@ describe("orchestration app tools", () => {
         yield* statusIs(worker.id, "needsApproval");
         expect(
           yield* run(c!.id, "send_message", { threadId: worker.id, text: "Waiting?" }),
-        ).toEqual({ threadId: worker.id, title: "Worker", delivered: "queued" });
+        ).toEqual({
+          threadId: worker.id,
+          title: "Worker",
+          delivered: "queued",
+          heldOnUsersCard: "approval",
+          note: expect.stringContaining("approval card"),
+        });
         expect(
           yield* run(d!.id, "send_message", { threadId: worker.id, text: "Now.", mode: "steer" }),
         ).toMatchObject({
           delivered: "queued",
-          note: "That thread can't be steered right now, so the message was queued.",
+          heldOnUsersCard: "approval",
+          note: expect.stringMatching(
+            /^That thread can't be steered right now, so the message was queued\. Its turn is held on an approval card/,
+          ),
         });
         expect(session.steered).toHaveLength(1);
         const [summary] = (yield* runtimes.snapshot).filter((s) => s.thread.id === worker.id);

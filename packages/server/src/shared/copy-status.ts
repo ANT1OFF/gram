@@ -18,6 +18,7 @@ import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { isAbsolute, join, relative } from "node:path";
 import { expandHome } from "../fs/folders.ts";
+import type { SharedLogCount } from "./shared-store.ts";
 import type { SharedRound } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
 
@@ -64,6 +65,15 @@ export interface SharedStatus {
   readonly atLimit: ReadonlyArray<"files" | "bytes">;
   /** Whether the last round refused deletes and copied the files back instead. */
   readonly refused: boolean;
+  /**
+   * The copy's position in the folder's log of changes: the latest version the last round that left
+   * both copies fully in step knew the machine held every path's latest of (it may hold newer, when
+   * others logged during that round), the control plane's own copy being at every version. Absent
+   * on a machine before a round has brought it fully in step, or when the log can't be read.
+   */
+  readonly version?: number;
+  /** The folder's latest version, of which `version` is one; absent when the log can't be read. */
+  readonly versions?: number;
 }
 
 /** Where one file stands for a thread, as `SharedFoldersShape.arrival` answers. */
@@ -99,14 +109,21 @@ export const rememberRound = (
   server: SharedSideSeen,
   host: SharedSideSeen,
   ended: number,
+  count?: SharedLogCount,
 ) => {
   const listed = server.listing;
   const complete = listed?.complete === true && host.listing?.complete === true;
   const atLimit: Array<"files" | "bytes"> = [];
   if (!complete || (listed?.entries.length ?? 0) >= SHARED_FILES_MAX) atLimit.push("files");
   if (server.full || host.full) atLimit.push("bytes");
-  const inStepAt =
-    complete && done.left === 0 && done.deferred === 0 ? ended : seen.get(key)?.inStepAt;
+  const inStep = complete && done.left === 0 && done.deferred === 0;
+  const inStepAt = inStep ? ended : seen.get(key)?.inStepAt;
+  const version =
+    inStep && count !== undefined
+      ? count.after - count.before === count.mine
+        ? count.after
+        : count.before
+      : seen.get(key)?.version;
   seen.set(key, {
     files: listed?.entries.length ?? 0,
     bytes: listed?.entries.reduce((sum, entry) => sum + entry.size, 0) ?? 0,
@@ -117,6 +134,7 @@ export const rememberRound = (
     ...(inStepAt === undefined ? {} : { inStepAt }),
     atLimit,
     refused: done.refused.length > 0,
+    ...(version === undefined ? {} : { version }),
     agreed: done.base.files,
   });
 };
@@ -133,6 +151,8 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US
 export const copyStatus = (
   treeOf: (workspaceId: WorkspaceId) => Effect.Effect<SharedTree, unknown>,
   seen: SharedRoundsSeen,
+  versionsOf: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined> = () =>
+    Effect.succeed(undefined),
 ) => {
   const listedHere = (workspaceId: WorkspaceId) =>
     Effect.gen(function* () {
@@ -152,12 +172,24 @@ export const copyStatus = (
       const workspaceId = workspaceOf(thread);
       if (workspaceId === undefined) return undefined;
       const checkout = effectiveCheckout(thread);
-      if (isLocalHost(checkout)) return yield* listedHere(workspaceId);
+      const versions = yield* versionsOf(workspaceId);
+      const of = versions === undefined ? {} : { versions };
+      if (isLocalHost(checkout))
+        return {
+          ...(yield* listedHere(workspaceId)),
+          ...of,
+          ...(versions === undefined ? {} : { version: versions }),
+        };
       const hostId = hostOf(checkout);
       const last = seen.get(keyOf(hostId, workspaceId));
-      if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId };
+      if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId, ...of };
       const { agreed: _agreed, ...status } = last;
-      return { ...status, hostId, arrived: Math.max(0, last.files - (last.owedDown ?? 0)) };
+      return {
+        ...status,
+        hostId,
+        arrived: Math.max(0, last.files - (last.owedDown ?? 0)),
+        ...of,
+      };
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("shared folder: couldn't tell its state").pipe(

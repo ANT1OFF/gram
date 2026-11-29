@@ -6,6 +6,7 @@ import {
   type WorkerPacking,
   type WorkerPlacement,
   workerPackingOf,
+  type ModelRef,
 } from "@gram/contracts";
 import { packingAllowed } from "@gram/contracts/worker-packing-allowance";
 import * as Deferred from "effect/Deferred";
@@ -201,6 +202,8 @@ export const makeWorkerSandbox = ({
         readonly project: string;
         readonly clientRequestId?: string | undefined;
         readonly model?: string | undefined;
+        /** The model of a worker that exists already (a move): held to the provider's list as it is. */
+        readonly chosen?: ModelRef | undefined;
         /** A joined machine named outright: one of workers' is placed on as `shareWith` is. */
         readonly machine?: string | undefined;
       },
@@ -267,7 +270,7 @@ export const makeWorkerSandbox = ({
         const theirs = source.theirs;
         const models = yield* source.models;
         if (models !== undefined) {
-          const chosen = yield* orchestration.spawnModel(caller, input.model);
+          const chosen = input.chosen ?? (yield* orchestration.spawnModel(caller, input.model));
           const refused =
             modelRefusal(source.label, models, chosen) ??
             pinRefusal(
@@ -706,5 +709,6 @@ export const makeWorkerSandbox = ({
       hasSeat: (seat) => attached.has(seat),
       resting: restingFor,
     });
-    return Object.assign(workerSandbox, { fence, byName, admission });
+    const picksOf = (machine: string) => claims.get(machine)?.picks;
+    return Object.assign(workerSandbox, { fence, byName, admission, picksOf });
   });

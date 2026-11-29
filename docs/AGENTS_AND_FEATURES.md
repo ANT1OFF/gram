@@ -145,6 +145,18 @@ changes into events that wake the thread that cares:
   card names the head and base it covers and whether the PR is from a fork. A user's approval is
   pinned to that base, and on a fork to that exact head: a retarget, or a push to the fork, merges
   and checks nothing until the user approves again.
+- **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
+  `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
+  Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as
+  for a merge, reads the head from GitHub and the Actions runs on that head itself, and reruns the
+  failed jobs of each workflow's latest run with the user's own `gh` login. Only runs whose head
+  sha, branch and repository are the pull request's own count. Nothing the caller sends reaches `gh`
+  but that thread and repo. Each head gets one rerun: a `ciRerun` event with the worker, who asked,
+  the head and the runs is written before the first request to GitHub, so a call cut off, timed out
+  or refused still spends the head and a real failure can't be retried away. A new push gets one of
+  its own. A run still in progress is refused, so the orchestrator sets a wake on
+  the PR's `checksSettled` and calls again. It is an outward action: at `full` autonomy on its own
+  worker it needs no card, below `full` or in a paused workspace the user approves it.
 - **Digests.** Worker reports, finished turns, errors, long-open requests and pull request changes
   wake the orchestrator with one digest built from the current ledger.
 - **Routines.** A workspace's [routines](#routines) start a fresh worker (or brief the orchestrator)
@@ -1308,7 +1320,7 @@ present and warns when they cannot be read for reasons other than absence.
 Each workspace has a shared folder: plain files that every thread in the workspace reads and
 writes, kept when threads end and machines stop. Workspace memory is short notes the orchestrator
 curates and its workers also write, each write checked against the revision it read. The shared
-folder has no curator and no revisions: the last write wins. Solo
+folder has no curator: the last write wins, and the control plane keeps what it replaced. Solo
 threads, which have no workspace, and memory updates get no shared folder.
 
 - **Where it lives.** Gram keeps the folder with its own data, at `<data>/shared/<workspace>/`. A
@@ -1356,6 +1368,48 @@ threads, which have no workspace, and memory updates get no shared folder.
   `.gram-incoming` and are moved into place whole, so an agent never reads half a file. Each copy
   keeps the hashes it has read in `.gram-hashes`, so after a restart only a file whose size or
   time changed is read again.
+- **Earlier versions.** Beside the folder, which stays a plain folder and stays the copy that
+  counts, the control plane keeps a store: each version's body by its SHA-256 under
+  `<data>/shared-store/<workspace>/objects/`, and a numbered log of changes in Gram's database
+  (path, hash or none for a delete, size, time, the machine it came from, the thread when exactly
+  one of the workspace's unfinished threads is on that machine, whether it was part of a conflict,
+  whether it is a refused delete's copy back, and whether its body is kept).
+  - **What a round replaces is never lost to a slow store.** When a round overwrites a file in the
+    control plane's folder, the old file is given a second name in the store's `staged/` folder by
+    a hard link on the same disk, made under the folder's lock just before the new file is renamed
+    over it. That is an instant with no copy, the path is never absent, and a crash leaves the
+    folder as it was; once the rename lands, the staged name is the old file's only one, so no
+    agent rewrites it. A file a round deletes goes to the folder's
+    trash as before, and the store copies it from there. The round never waits for the store:
+    one worker per workspace hashes, deduplicates and logs what rounds hand it, in order, from a
+    queue of at most 1,000 changes and 512 MB set aside. Past either, a change is logged without
+    its body, or not at all, with a warning and a notice. Staging is counted at its size on disk
+    each time, so a file an open writer keeps growing still counts. A hash a machine sends is used
+    only if it is a SHA-256 in hex.
+  - **Conflicts.** When both sides changed a file, the loser and then the winner are logged, both
+    marked, so the latest entry for a path is always what the folder holds. When the control
+    plane's write wins, the round reads the machine's version into the store before it overwrites
+    it there, each part checked against its hash and size. If it can't, the version is logged
+    without its body, with a notice. A delete that lost to an edit has no body to keep.
+  - **Also logged:** what a round sends a machine, before the next listing would find it, and what
+    a thread on this machine writes or deletes, from the folder's listing every five seconds. A
+    version that lived less than one listing is missed. The store copies a current version, to
+    keep it from a later local overwrite, with a copy-on-write clone where the file system has one
+    (APFS, Btrfs, reflink XFS) and otherwise a copy of no more than the size it admitted, through
+    the file it opened: never a hard link, since agents rewrite files in place, and never through
+    a linked folder or file. Without copy-on-write the control plane writes those versions twice;
+    replaced files cost nothing extra.
+  - **Room.** The store isn't counted in the 2 GB a copy takes in, so it never makes a copy refuse
+    a file. It keeps up to 4 GB of bodies per workspace, a body admitted only once its size fits
+    (room it can't count is no room); past that it logs changes without their bodies, which can't
+    be restored, and tells the orchestrator and you once. Nothing is removed from it yet; the
+    coming sweep keeps what was replaced or deleted for 14 days and is what frees room.
+  - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged
+    for a removed workspace; it stops with the server too, a copy under way finishing first, and
+    what was set aside but not yet logged is cleared at the next start.
+  - **Position.** Each machine has a position in the log: the latest version the last round that
+    left both copies fully in step knew it held every path's latest of. It may hold newer changes
+    still, and it is kept in memory, so after a restart it waits for the next round.
 - **When it hits a limit.** The workspace's orchestrator is told in its digest, and you by a
   notification on the orchestrator's thread, when a copy passes 80% of the file or byte limit,
   reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses
@@ -1364,7 +1418,8 @@ threads, which have no workspace, and memory updates get no shared folder.
 - **What a session knows of its copy.** A session's instructions say how many files the folder
   holds and how large it is, and how its copy stands: complete as of a time (24-hour, UTC), or
   still arriving, with how many of the files are there and that old and large files come last.
-  `shared_status` gives the same numbers, how many of the machine's own files haven't left it and
+  `shared_status` gives the same numbers, which version of the folder its copy is in step with
+  (`version: "812 of 814"`; a copy on the control plane's machine is always at the latest), how many of the machine's own files haven't left it and
   the first of their names, and whether a limit is hit or a round's deletes were refused.
   `shared_wait {path, timeoutSeconds}` (at most 300 seconds) waits until a file, named as
   `<shared>/…` or by its path on the thread's machine, is on the control plane and, for a thread
@@ -1383,7 +1438,8 @@ threads, which have no workspace, and memory updates get no shared folder.
 
 Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
-What is weak in it and what is proposed instead, none of it built:
+[The store and its log](../packages/server/src/shared/shared-store.ts).
+What is weak in it and what is being built instead:
 [the shared folder rethink](design/shared-folder-rethink.md).
 
 ## Pausing a workspace

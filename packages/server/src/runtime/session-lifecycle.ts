@@ -24,6 +24,7 @@ import {
   machineRestartToolText,
   restartMarkerOf,
 } from "./machine-restart.ts";
+import { makeSessionArrival, sessionMovedPart } from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
@@ -58,6 +59,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import { folderBringsNothing, projectFolderTrusted } from "../settings/folder-trust.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
@@ -84,6 +86,8 @@ export interface SessionLifecycleDeps {
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
+  /** One budget for every continuation Gram makes on its own (`ContinuationBudget`). */
+  readonly continuationBudget: ContinuationBudgetShape;
   readonly hub: EventHubShape;
   readonly checkouts: CheckoutServiceShape;
   readonly hosts: AgentHosts["Service"];
@@ -143,6 +147,7 @@ export const makeSessions = (deps: SessionLifecycleDeps) =>
   );
 
 const sessionLifecycle = ({
+  continuationBudget,
   accountScopeFor,
   limitReadings,
   decisions,
@@ -208,7 +213,8 @@ const sessionLifecycle = ({
       ),
     );
 
-  const continuations = makeSessionContinuations(store, isShuttingDown);
+  const arrived = makeSessionArrival({ store, publishUpsert, seed: lostSessionContext });
+  const continuations = makeSessionContinuations(store, isShuttingDown, continuationBudget);
 
   const resumeAfterRestart = (
     rt: Runtime,
@@ -677,24 +683,19 @@ const sessionLifecycle = ({
           }),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
-        const moved = thread.transferredFrom;
-        if (moved !== undefined && moved.seeded !== true && lost === undefined) {
-          lost = yield* lostSessionContext(rt, thread.model.agent, moved.name);
-          const marked = yield* store
-            .updateThread(rt.threadId, (t) =>
-              t.transferredFrom === undefined
-                ? t
-                : { ...t, transferredFrom: { ...t.transferredFrom, seeded: true } },
-            )
-            .pipe(Effect.orDie);
-          yield* publishUpsert(marked);
-        }
+        const arrival = yield* arrived(rt, thread, lost);
+        lost = arrival.lost;
         yield* locked(
           rt,
           Effect.gen(function* () {
             hooks.admitted(session.reattached === true);
             rt.session = session;
             if (lost !== undefined) rt.lostSession = lost;
+            if (arrival.marker !== undefined)
+              yield* appendDataPart(
+                rt,
+                sessionMovedPart(arrival.marker, yield* Clock.currentTimeMillis),
+              );
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
             if (

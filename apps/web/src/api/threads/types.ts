@@ -149,6 +149,8 @@ export interface ThreadsApi {
   setPlan(threadId: ThreadId, plan: PlanEdit): Promise<ThreadPlan | null>;
   pin(threadId: ThreadId, pinned: boolean): Promise<void>;
   park(threadId: ThreadId, parked: boolean): Promise<void>;
+  /** Trusts the folder a move brought to this computer (`arrivedUntrusted`), from its next session. */
+  trustFolder(threadId: ThreadId): Promise<void>;
   /** Marks the thread done (`completedReason: "user"`), or reopens it; it stays until reopened. */
   markCompleted(threadId: ThreadId, completed: boolean): Promise<void>;
   /** The manually ordered sidebar, top to bottom; each thread's `sortOrder` becomes its index. */

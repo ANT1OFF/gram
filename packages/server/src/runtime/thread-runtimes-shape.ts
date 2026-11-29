@@ -1,3 +1,5 @@
+import type { CutTurn } from "./cut-at-boot.ts";
+import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { AskNote } from "../embedding/event-sink.ts";
 import type {
   ThreadId,
@@ -36,7 +38,7 @@ import type {
   HostId,
   AgentKind,
 } from "@gram/contracts";
-import type { HistoryRewind, ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
+import type { HistoryRewind, ThreadStoreShape } from "../persistence/thread-store.ts";
 import type * as Effect from "effect/Effect";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
@@ -301,6 +303,8 @@ export interface ThreadRuntimesShape {
    * background tasks keep running. `true` when a turn was open.
    */
   stopAtToolBoundary(threadId: ThreadId): Effect.Effect<boolean, ThreadNotFound>;
+  /** Whether a queue hold (`holdQueues`) keeps the thread's queued input from starting a turn now. */
+  queueHoldsFor(threadId: ThreadId): Effect.Effect<boolean>;
   /** Resumes a thread waiting out a limit now, as its timer would; nothing without a wait. */
   resumeLimitWait(threadId: ThreadId): Effect.Effect<void, ThreadNotFound>;
   /**
@@ -465,8 +469,16 @@ export interface ThreadRuntimesShape {
   readonly snapshot: Effect.Effect<ReadonlyArray<ThreadSummary>>;
   /** One thread's entry in `snapshot`, without building the others'; `undefined` when not found. */
   summaryOf(threadId: ThreadId): Effect.Effect<ThreadSummary | undefined>;
-  /** The turns this server closed at boot because the previous run was cut off in them. */
-  readonly cutAtBoot: ReadonlyArray<TurnRecord>;
+  /**
+   * The turns this server closed at boot because the previous run was cut off in them, with those
+   * an earlier boot closed but stopped before telling of (`CutAtBootRecord`) while each is still
+   * its thread's last turn.
+   */
+  readonly cutAtBoot: ReadonlyArray<CutTurn>;
+  /** Forgets the earlier boots' cut turns, once this boot has told of `cutAtBoot`. */
+  readonly settleCutAtBoot?: Effect.Effect<void>;
+  /** The one budget for every continuation Gram makes on its own, kept across its restarts. */
+  readonly continuationBudget?: ContinuationBudgetShape;
   /**
    * Sends what the previous run left queued in each thread that isn't archived, opening its
    * session. Run once at boot, after the session policy is set; an archived thread's queue waits
@@ -642,6 +654,12 @@ export interface ThreadRuntimesShape {
        * ends as interrupted when its session stops.
        */
       readonly endWork?: boolean;
+      /**
+       * What else of the thread's record follows the placement, written in the same write as the
+       * checkout: its other folders, its place on the machine, what the move left behind. Read
+       * once `prepare` has run. The checkout is always the one `prepare` made.
+       */
+      readonly rewrite?: (thread: Thread) => Thread;
     },
   ): Effect.Effect<Thread, ThreadNotFound | InvalidState | E>;
   /**

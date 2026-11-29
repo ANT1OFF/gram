@@ -543,6 +543,12 @@ export const WorkerLedgerEntry = Schema.Struct({
   moving: Schema.optionalKey(Schema.Literal(true)),
   /** A derived attention condition, independent of the worker's PR state. */
   quiet: Schema.optionalKey(WorkerQuiet),
+  /**
+   * Work left that its state doesn't show: `planLeft`, merged or delivered with steps of its
+   * thread plan still open; `turnCut`, its last turn was cut short after its last report, with no
+   * stop asked. It counts as ongoing (`workerHasOngoingWork`), so such a worker isn't finished.
+   */
+  openWork: Schema.optionalKey(Schema.Literals(["planLeft", "turnCut"])),
   /** At rest with an armed monitor or wake, including before a PR badge has arrived. */
   waitingOnAutomation: Schema.optionalKey(Schema.Literal(true)),
   /** How its last failed turn failed (`Thread.lastError`), until a later turn completes. */
@@ -663,10 +669,12 @@ export const workerHasOngoingWork = (
     | "runWatches"
     | "userIntervened"
     | "limitWait"
+    | "openWork"
   >,
 ): boolean =>
   worker.state !== "archived" &&
   (worker.status === "running" ||
+    worker.openWork !== undefined ||
     worker.status === "starting" ||
     worker.status === "error" ||
     worker.limitWait !== undefined ||
@@ -1137,6 +1145,8 @@ const workerLine = (worker: WorkerLedgerEntry): string => {
       : [
           `went quiet mid-turn: last tool ${inline(worker.quiet.lastTool ?? "none")}, since ${new Date(worker.quiet.at).toISOString()}`,
         ]),
+    ...(worker.openWork === "planLeft" ? ["open work: plan steps left after merge"] : []),
+    ...(worker.openWork === "turnCut" ? ["open work: its last turn was cut short"] : []),
     ...(worker.userIntervened ? ["userIntervened"] : []),
     ...(worker.wakes ?? []).map(wakeText),
     ...(worker.runWatches ?? []).map(
