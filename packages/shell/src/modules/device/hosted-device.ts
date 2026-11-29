@@ -260,8 +260,12 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
     workspace: string,
     thread: string,
   ) => SignedTurnGrant | undefined;
-  /** Where the server's own site shows `workspace`, for its window. */
-  readonly sitePage: (origin: string, workspace: string) => string | undefined;
+  /** Where the server's own site shows `workspace`, for its window or, where it names one, a pane. */
+  readonly sitePage: (
+    origin: string,
+    workspace: string,
+    place?: "window" | "pane",
+  ) => string | undefined;
   /**
    * A one-time sign-in to the server's site for `workspace`'s window (`hosted-site-sign-in.ts`),
    * or undefined when the server or the sign-in offers none: the window opens the page then.
@@ -1120,11 +1124,13 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       return server.grants.mint({ origin, workspace, thread });
     },
 
-    sitePage: (origin, workspace) => {
+    sitePage: (origin, workspace, place = "window") => {
       const server = known(origin);
       if (server === undefined || !server.workspaces.some((each) => each.id === workspace))
         return undefined;
-      const pages = server.discovery.workspace_pages;
+      const { workspace_pages: pages, workspace_pane_pages: panes } = server.discovery;
+      if (place === "pane")
+        return panes === undefined ? undefined : `${panes}${encodeURIComponent(workspace)}`;
       return pages === undefined ? `${origin}/` : `${pages}${encodeURIComponent(workspace)}`;
     },
 

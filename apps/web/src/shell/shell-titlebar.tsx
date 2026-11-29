@@ -6,7 +6,9 @@ import { LaunchIssuesChip } from "@/launch-checks/banner";
 import { TitlebarOpenBeside } from "@/orchestration/worker-header";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
+import { useHostedRowShown } from "@/orchestration/hosted-workspace-rows";
 import { TitlebarPause } from "@/orchestration/workspace-pause-button";
+import { HostedMark } from "@/thread/machine-marker";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";
 import { Foldable } from "@/shell/foldable";
 import { PhoneMenuButton } from "@/shell/phone-drawer";
@@ -97,7 +99,8 @@ export function ShellTitlebar({
 
   const titlebarAtEdge = panelLeft || !panelShown;
   const phone = usePhone();
-  const embedTitle = useEmbedPageTitle();
+  const hostedShown = useHostedRowShown();
+  const embedTitle = useEmbedPageTitle() ?? hostedShown?.name;
   const roomy = useRoomySidebar();
   const host = useHostAttention();
   const pathBar = usePathBar();
@@ -180,7 +183,7 @@ export function ShellTitlebar({
           <InboxButton />
         </div>
         <TitlebarOverflow
-          orchestration={!soloBar}
+          orchestration={!soloBar && hostedShown === undefined}
           hostPage={hostPage}
           className="size-11 shrink-0"
         />
@@ -228,6 +231,11 @@ export function ShellTitlebar({
             <EmbedSwitcher placement="titlebar" />
           )}
           {embedTitle !== undefined && <EmbedPageTitle key={embedTitle} title={embedTitle} />}
+          {hostedShown !== undefined && (
+            <span title={`On ${hostedShown.server}`} className="flex shrink-0 items-center">
+              <HostedMark hosted={{ name: hostedShown.server }} />
+            </span>
+          )}
           {embedTitle === undefined && pathBar && (
             <TitlebarPath solo={soloBar} narrow={carried && folded} />
           )}
@@ -271,7 +279,9 @@ export function ShellTitlebar({
       >
         {(!needsYouPill || beforeSetup) && <InboxButton />}
         <LaunchIssuesChip className="[-webkit-app-region:no-drag]" />
-        {!soloBar && !settings && <TitlebarPause className="[-webkit-app-region:no-drag]" />}
+        {!soloBar && !settings && hostedShown === undefined && (
+          <TitlebarPause className="[-webkit-app-region:no-drag]" />
+        )}
         {!beforeSetup && usageKept && (
           <Foldable level={FOLD_ICONS} gap={2}>
             <UsageMeter
@@ -289,7 +299,7 @@ export function ShellTitlebar({
         className={cn("flex shrink-0 items-center gap-0.5", CLUSTER_GAP)}
       >
         <TitlebarOverflow
-          orchestration={!soloBar}
+          orchestration={!soloBar && hostedShown === undefined}
           hostPage={hostPage}
           folds={{
             views: !settings && embedTitle === undefined && !soloBar && !pathBar,

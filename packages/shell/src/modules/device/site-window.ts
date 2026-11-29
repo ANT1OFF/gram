@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   app,
   BrowserWindow,
@@ -8,17 +7,18 @@ import {
   webContents as allContents,
 } from "electron";
 import type { SignedTurnGrant } from "@gram/contracts";
-import { markDecisionWindow } from "../../electron/decision-windows.ts";
 import type { SiteSignIn } from "./hosted-site-sign-in.ts";
 import { HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
 import {
-  fromSitePage,
-  makeSiteGestures,
-  type SiteGestures,
-  siteThreadIdOf,
-  siteTitle,
-  staysIn,
-} from "./site-gesture.ts";
+  guardSite,
+  onOrigin,
+  partitionOf,
+  type SiteShared,
+  siteWebPreferences,
+  watchSiteGestures,
+} from "./site-contents.ts";
+import { fromSitePage, type SiteGestures, siteThreadIdOf, siteTitle } from "./site-gesture.ts";
+import { makeSitePanes } from "./site-pane.ts";
 
 /**
  * A hosted server's own site in a window of its own (`docs/design/personal-device.md`, "The
@@ -54,18 +54,7 @@ interface Site {
   readonly gestures: SiteGestures;
 }
 
-const partitionOf = (origin: string) =>
-  `persist:gram-hosted-site-${createHash("sha256").update(origin).digest("hex").slice(0, 32)}`;
-
 const DENY_ALL = () => false;
-const onOrigin = (url: string, origin: string): boolean => {
-  try {
-    return new URL(url).origin === origin;
-  } catch {
-    return false;
-  }
-};
-const ONE_LINK_PROMPT_IN_MS = 3_000;
 
 export const makeSiteWindows = (options: SiteWindowsOptions) => {
   const open = new Map<string, BrowserWindow>();
@@ -73,16 +62,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
   const sealed = new Set<string>();
   const pressed = new WeakMap<WebContents, SiteGestures>();
   const watch = (contents: WebContents) => {
-    if (pressed.has(contents)) return;
-    const gestures = makeSiteGestures();
-    pressed.set(contents, gestures);
-    contents.on("before-input-event", (_event, input) => gestures.input(input));
-    contents.on("input-event", (_event, input) => {
-      if (input.type === "mouseDown") gestures.pointer();
-    });
-    contents.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument) gestures.navigated();
-    });
+    if (!pressed.has(contents)) pressed.set(contents, watchSiteGestures(contents));
   };
   for (const contents of allContents.getAllWebContents()) watch(contents);
   app.on("web-contents-created", (_event, contents) => watch(contents));
@@ -131,7 +111,31 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     return options.turnGrant(site.origin, site.workspace, threadId) ?? null;
   });
 
+  const register = (contents: WebContents, origin: string, workspace: string): SiteGestures => {
+    const gestures = watchSiteGestures(contents);
+    sites.set(contents, { origin, workspace, gestures });
+    return gestures;
+  };
+  const signInFor = async (
+    from: WebContents,
+    origin: string,
+    workspace: string,
+  ): Promise<SiteSignIn | undefined> =>
+    pressed.get(from)?.take() === true
+      ? await options.signIn?.(origin, workspace).catch(() => undefined)
+      : undefined;
+  const shared: SiteShared = {
+    preload: options.preload,
+    openLink: options.openLink,
+    seal,
+    register,
+    signInFor,
+  };
+  const panes = makeSitePanes(shared);
+
   return {
+    /** The site in the main window's pane, beside the app's own sidebar (`site-pane.ts`). */
+    pane: panes,
     /**
      * Opens the window for `page`, a page of `origin`'s site for `workspace`, for the app's page in
      * `from`, or brings it up.
@@ -151,59 +155,17 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         height: 860,
         show: false,
         title: new URL(origin).host,
-        webPreferences: {
-          partition,
-          preload: options.preload,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          nodeIntegrationInSubFrames: false,
-          webSecurity: true,
-          webviewTag: false,
-          navigateOnDragDrop: false,
-          safeDialogs: true,
-          spellcheck: true,
-        },
+        webPreferences: siteWebPreferences(partition, options.preload),
       });
-      markDecisionWindow(win.webContents);
       const contents = win.webContents;
-      const gestures = makeSiteGestures();
-      sites.set(contents, { origin, workspace, gestures });
-      contents.on("before-input-event", (_event, input) => gestures.input(input));
-      contents.on("input-event", (_event, input) => {
-        if (input.type === "mouseDown") gestures.pointer();
-      });
-      let offered = -Infinity;
-      const offer = (url: string) => {
-        const now = performance.now();
-        if (now - offered < ONE_LINK_PROMPT_IN_MS) return;
-        offered = now;
-        options.openLink(url, win);
-      };
-      contents.setWindowOpenHandler(({ url }) => {
-        offer(url);
-        return { action: "deny" };
-      });
+      register(contents, origin, workspace);
       let handingOff = false;
-      const stay = (event: { preventDefault(): void; url: string }) => {
-        if (handingOff && !onOrigin(event.url, origin)) {
+      guardSite(contents, origin, win, options, {
+        handingOff: () => handingOff,
+        refused: () => {
           handingOff = false;
-          event.preventDefault();
           void win.loadURL(page).catch(() => undefined);
-          return;
-        }
-        if (staysIn(event.url, origin)) return;
-        event.preventDefault();
-        offer(event.url);
-      };
-      contents.on("will-navigate", stay);
-      contents.on("will-redirect", stay);
-      contents.on("did-start-navigation", (event) => {
-        if (event.isMainFrame && !event.isSameDocument) gestures.navigated();
-      });
-      contents.on("select-bluetooth-device", (event, _devices, choose) => {
-        event.preventDefault();
-        choose("");
+        },
       });
       const retitle = (words: string) => win.setTitle(siteTitle(contents.getURL(), origin, words));
       contents.on("did-navigate", () => {
@@ -220,10 +182,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
       });
       open.set(key, win);
       void (async () => {
-        const signIn =
-          pressed.get(from)?.take() === true
-            ? await options.signIn?.(origin, workspace).catch(() => undefined)
-            : undefined;
+        const signIn = await signInFor(from, origin, workspace);
         if (win.isDestroyed()) return;
         handingOff = signIn !== undefined && onOrigin(signIn.url, origin);
         await (handingOff && signIn !== undefined
@@ -236,6 +195,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
      * kept (cookies, storage, cache), so nothing signed in to it stays on this machine.
      */
     forget: async (origin: string): Promise<void> => {
+      panes.forget(origin);
       for (const [key, win] of open)
         if (key.startsWith(`${origin} `)) {
           open.delete(key);

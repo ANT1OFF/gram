@@ -353,6 +353,16 @@ describe("the bridge Settings reads the device through", () => {
     const call = served(fakeDevice(stateWith(), []));
     expect(() => call(Channels.hostedDeviceState, undefined, contents)).toThrow("untrusted sender");
   });
+
+  it("refuses every call from a hosted site's pane, though it sits in an app window", async () => {
+    const pane = {};
+    markDecisionWindow(pane as never);
+    windowOf.set(pane, { webContents: {} });
+    const call = served(fakeDevice(stateWith(), []));
+    expect(() =>
+      call(Channels.hostedDeviceShowPane, { origin: ORIGIN, workspace: "w1" }, pane),
+    ).toThrow("untrusted sender");
+  });
 });
 
 describe("what a decision shows is what it grants", () => {
