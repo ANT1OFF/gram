@@ -1,12 +1,10 @@
+import { isCredentialPath, mockRefKind, pathName } from "@gram/contracts";
 import {
-  isCredentialPath,
   isSharedPath,
-  mockRefKind,
-  pathName,
   SHARED_FILES_MAX,
   SHARED_FOLDER_MAX_BYTES,
   SHARED_RESERVED_PREFIX,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import { isInside, realPath, relativeInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";

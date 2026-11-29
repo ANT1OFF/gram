@@ -7,12 +7,12 @@ import {
   errnoCode,
   type FolderEntry,
   type FolderListing,
-  HostFailed,
   type HostFolderChecked,
   InvalidState,
   isCredentialFolder,
   type NotFound,
 } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import { git, Proc, type ProcShape, realPath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { expandHome, folderError } from "../fs/folders.ts";

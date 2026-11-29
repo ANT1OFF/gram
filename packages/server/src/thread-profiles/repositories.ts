@@ -3,9 +3,9 @@ import {
   type CheckoutRequest,
   type HostId,
   InvalidState,
-  type ProfileRepository,
   type ThreadId,
 } from "@gram/contracts";
+import type { ProfileRepository } from "@gram/contracts/server";
 import { git, Proc, type ProcShape, realPathSync } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { randomBytes } from "node:crypto";

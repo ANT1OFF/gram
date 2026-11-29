@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { type HostBusy, type HostUpdateProgress, HostUpdateRefused } from "@gram/contracts";
+import { type HostBusy, type HostUpdateProgress, HostUpdateRefused } from "@gram/contracts/host";
 import { GRAM_MAC_TEAM_ID, verifyMacCodeSignature } from "@gram/git/mac-signature";
 import { GRAM_RELEASE_PUBLIC_KEY } from "@gram/git/release-signature";
 import * as Effect from "effect/Effect";

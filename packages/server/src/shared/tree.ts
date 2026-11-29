@@ -1,5 +1,5 @@
+import { InvalidState } from "@gram/contracts";
 import {
-  InvalidState,
   isSharedHeldName,
   isSharedPath,
   SHARED_ABSENT,
@@ -11,7 +11,7 @@ import {
   type SharedEntry,
   type SharedListing,
   type SharedPart,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";

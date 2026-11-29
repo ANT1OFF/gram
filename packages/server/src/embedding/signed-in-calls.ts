@@ -2,8 +2,8 @@ import {
   type MachineProviderWord,
   MachineStopCause,
   MACHINE_PROVIDER_MESSAGE_MAX,
-  parseComputeIncident,
 } from "@gram/contracts";
+import { parseComputeIncident } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { fenceRefusalOf, RELEASE_ACTS_WITHIN_MS, runOf } from "./signed-in-fences.ts";
 import type { MachineRun, Refused, WorkerMachinePortShape } from "./signed-in-port.ts";

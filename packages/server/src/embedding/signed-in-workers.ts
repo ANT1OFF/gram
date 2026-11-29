@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
-import { HostId, hostServes, type WorkerMachineServer } from "@gram/contracts";
+import { HostId, type WorkerMachineServer } from "@gram/contracts";
+import { hostServes } from "@gram/contracts/host";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

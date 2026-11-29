@@ -6,15 +6,17 @@ import {
   readerMay,
 } from "../embedding/readable-by.ts";
 import {
-  BUNDLE_MAX_BYTES,
   embeddingOn,
-  ExportWorkspaceInput,
   type WorkspaceId,
-  ImportWorkspaceInput,
   type InvalidState,
   type NotFound,
   type ThreadNotFound,
 } from "@gram/contracts";
+import {
+  BUNDLE_MAX_BYTES,
+  ExportWorkspaceInput,
+  ImportWorkspaceInput,
+} from "@gram/contracts/server";
 import {
   ExportThreadInput,
   ImportThreadInput,

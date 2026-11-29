@@ -1,13 +1,8 @@
 // An embedding host's conversations: which thread owns each, a reply going out through the event
 // sink to a real receiver on loopback, a hand-over, and the return when a worker closes.
 import { describe, expect, it } from "@effect/vitest";
-import {
-  CONVERSATIONS_PER_THREAD_MAX,
-  applySettingsPatch,
-  type SinkBatch,
-  type SinkEvent,
-  type ThreadId,
-} from "@gram/contracts";
+import { CONVERSATIONS_PER_THREAD_MAX, applySettingsPatch, type ThreadId } from "@gram/contracts";
+import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

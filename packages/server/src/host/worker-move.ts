@@ -4,7 +4,6 @@ import {
   type Checkout,
   type HostId,
   hostOf,
-  hostServes,
   InvalidState,
   isLocalHost,
   type MovedSession,
@@ -14,6 +13,7 @@ import {
   type ThreadRelocated,
   type WorkerPlacement,
 } from "@gram/contracts";
+import { hostServes } from "@gram/contracts/host";
 import { randomWorktreeName } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

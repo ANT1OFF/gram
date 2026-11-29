@@ -1,12 +1,11 @@
 import {
   embeddingOn,
-  type HostFailed,
   HostId,
   type HostUnavailable,
   MachineStopCause,
-  parseComputeIncident,
   ThreadId,
 } from "@gram/contracts";
+import { type HostFailed, parseComputeIncident } from "@gram/contracts/host";
 import { isPushRemote } from "@gram/git";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";

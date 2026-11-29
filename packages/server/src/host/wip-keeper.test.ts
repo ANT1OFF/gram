@@ -3,7 +3,8 @@
 // the thread then says of its last save.
 
 import { describe, expect, it } from "@effect/vitest";
-import type { HostId, HostStopKept, SavedDiff, Thread, ThreadId, TurnId } from "@gram/contracts";
+import type { HostId, SavedDiff, Thread, ThreadId, TurnId } from "@gram/contracts";
+import type { HostStopKept } from "@gram/contracts/host";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";

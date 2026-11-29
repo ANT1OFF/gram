@@ -3,7 +3,6 @@ import {
   WorkerStuck,
   stuckDue,
   type GramUIMessage,
-  type PrContext,
   type StuckFacts,
   type StuckView,
   type Thread,
@@ -11,6 +10,7 @@ import {
   type ThreadStatus,
   type WorkerReport,
 } from "@gram/contracts";
+import type { PrContext } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 

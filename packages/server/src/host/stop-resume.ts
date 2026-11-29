@@ -2,13 +2,9 @@ import {
   type Checkout,
   effectiveCheckout,
   embeddingOn,
-  HostFailed,
-  type HostBusy,
   type HostId,
   hostOf,
-  type HostStopKept,
   HostUnavailable,
-  hostServes,
   InvalidState,
   LOCAL_HOST_ID,
   type SavedDiff,
@@ -16,6 +12,7 @@ import {
   type ThreadId,
   ThreadNotFound,
 } from "@gram/contracts";
+import { HostFailed, type HostBusy, type HostStopKept, hostServes } from "@gram/contracts/host";
 import { isWipRefOf } from "@gram/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

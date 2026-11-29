@@ -8,12 +8,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import {
   HOST_PROTOCOL_VERSION,
-  HostFailed,
   HostId,
   HostUnavailable,
   LOCAL_HOST_ID,
   redactText,
 } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import { ProcLive, Proc, Worktrees, WorktreesLive } from "@gram/git";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

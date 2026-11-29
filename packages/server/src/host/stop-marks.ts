@@ -1,6 +1,5 @@
 import {
   effectiveCheckout,
-  HostDiskId,
   HostId,
   hostOf,
   LOCAL_HOST_ID,
@@ -8,6 +7,7 @@ import {
   type Thread,
   ThreadId,
 } from "@gram/contracts";
+import { HostDiskId } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RESUME_STALL_MS } from "./budgets.ts";

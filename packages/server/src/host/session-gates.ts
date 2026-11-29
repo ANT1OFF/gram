@@ -1,11 +1,10 @@
+import type { AgentKind, UserInput } from "@gram/contracts";
 import {
-  type AgentKind,
   type HostFeature,
   type HostHello,
   type HostSessionOpen,
   hostServes,
-  type UserInput,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 
 /**
  * Why a session isn't opened on a host that doesn't name `browser-policy`: it would drop the

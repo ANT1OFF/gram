@@ -1,7 +1,5 @@
 import {
   DEFAULT_LOCAL_CHECK_TIMEOUT_MS,
-  type HostCheckResult,
-  hostServes,
   type InspectedWorktreeHook,
   LOCAL_HOST_ID,
   localCheckConcurrencyOf,
@@ -10,6 +8,7 @@ import {
   type ProjectLocalCheck,
   type ThreadId,
 } from "@gram/contracts";
+import { type HostCheckResult, hostServes } from "@gram/contracts/host";
 import {
   canonicalizeOrOwned,
   git,

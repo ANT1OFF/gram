@@ -1,4 +1,4 @@
-import { HostFailed } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { forgetClaudeToken, NOT_A_CLAUDE_TOKEN, writeClaudeToken } from "./host-config.ts";

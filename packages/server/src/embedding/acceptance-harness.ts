@@ -2,9 +2,9 @@ import {
   applySettingsPatch,
   type GramUIMessage,
   type ServerEvent,
-  type SinkEvent,
   type ThreadId,
 } from "@gram/contracts";
+import type { SinkEvent } from "@gram/contracts/server";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

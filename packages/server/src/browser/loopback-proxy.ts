@@ -1,13 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
 
-import {
-  LOOPBACK_CHUNK_BYTES,
-  type LoopbackHost,
-  type Thread,
-  LOCAL_HOST_ID,
-  sessionHostOf,
-} from "@gram/contracts";
+import { type Thread, LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
+import { LOOPBACK_CHUNK_BYTES, type LoopbackHost } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";

@@ -1,10 +1,5 @@
-import {
-  type AsksTarget,
-  NotFound,
-  desktopAskTitle,
-  type ServerEvent,
-  type WorkspaceId,
-} from "@gram/contracts";
+import { NotFound, type ServerEvent, type WorkspaceId } from "@gram/contracts";
+import { type AsksTarget, desktopAskTitle } from "@gram/contracts/host";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

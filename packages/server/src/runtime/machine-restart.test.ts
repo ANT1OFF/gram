@@ -8,11 +8,11 @@ import {
   HOST_PROTOCOL_VERSION,
   HostId,
   HostUnavailable,
-  type MachineComputeIncident,
   MessageId,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
+import type { MachineComputeIncident } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import type { HostHello } from "@gram/contracts";
+import type { HostHello } from "@gram/contracts/host";
 
 /** The release a host said it runs, kept only when it reads as a release: it is shown as text. */
 export const releaseOf = (hello: HostHello): string | undefined =>

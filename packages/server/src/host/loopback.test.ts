@@ -1,7 +1,8 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { HOST_PROTOCOL_VERSION, LOCAL_HOST_ID, type LoopbackEvent } from "@gram/contracts";
+import { HOST_PROTOCOL_VERSION, LOCAL_HOST_ID } from "@gram/contracts";
+import type { LoopbackEvent } from "@gram/contracts/host";
 import { ProcLive, Worktrees, WorktreesLive, Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

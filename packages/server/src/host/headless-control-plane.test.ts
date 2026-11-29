@@ -29,10 +29,10 @@ import {
   GramRpcs,
   HOST_PROTOCOL_VERSION,
   HostId,
-  PROFILE_START_PATH,
   RequestId,
   type Thread,
 } from "@gram/contracts";
+import { PROFILE_START_PATH } from "@gram/contracts/server";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

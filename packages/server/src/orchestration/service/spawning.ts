@@ -15,7 +15,6 @@ import {
   listedRow,
   LOCAL_HOST_ID,
   type ModelRef,
-  profileFilesOf,
   type Project,
   type ProjectId,
   type ReasoningVariant,
@@ -26,6 +25,7 @@ import {
   type WorkspaceId,
   pauseLiftedBy,
 } from "@gram/contracts";
+import { profileFilesOf } from "@gram/contracts/server";
 import { OWNERS_DIFFER, sameOwner } from "../../host/ownership.ts";
 import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";

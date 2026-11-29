@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AgentHost } from "@gram/agents";
-import {
-  AgentUnavailable,
-  HostId,
-  HostStatus,
-  LOCAL_HOST_ID,
-  type TerminalId,
-} from "@gram/contracts";
+import { AgentUnavailable, HostId, LOCAL_HOST_ID, type TerminalId } from "@gram/contracts";
+import { HostStatus } from "@gram/contracts/host";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { onMachineUnavailable } from "../runtime/host-agent-sessions.ts";

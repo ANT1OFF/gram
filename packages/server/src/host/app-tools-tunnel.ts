@@ -6,7 +6,7 @@ import {
   HostFailed,
   type HostAppToolsAnswer,
   type HostAppToolsRequest,
-} from "@gram/contracts";
+} from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";

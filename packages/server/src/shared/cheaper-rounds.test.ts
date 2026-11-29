@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { SHARED_ABSENT } from "@gram/contracts";
+import { SHARED_ABSENT } from "@gram/contracts/server";
 import { sharedFolderGrew } from "./room.ts";
 import { NO_BASE, SHARED_COPIES_AT_ONCE, type SharedSide, syncRound } from "./sync.ts";
 import { sharedTree, type SharedTree, type SharedWrite } from "./tree.ts";

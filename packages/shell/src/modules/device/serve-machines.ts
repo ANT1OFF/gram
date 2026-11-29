@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto";
 
 import {
-  parseComputeIncident,
   RelayDialFrame,
-  WORKER_MACHINE_CALLS,
-  WORKER_MACHINE_NAME,
-  type WorkerMachineCall,
   type WorkerMachineRelayMessage,
   type WorkerMachineResult,
   type WorkerMachineSignInsMessage,
-  WORKER_MACHINE_RELAYS_MOST,
 } from "@gram/contracts";
+import {
+  parseComputeIncident,
+  WORKER_MACHINE_CALLS,
+  WORKER_MACHINE_NAME,
+  type WorkerMachineCall,
+  WORKER_MACHINE_RELAYS_MOST,
+} from "@gram/contracts/host";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

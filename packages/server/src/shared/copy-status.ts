@@ -3,15 +3,17 @@ import {
   type HostId,
   hostOf,
   isLocalHost,
+  type Thread,
+  type WorkspaceId,
+} from "@gram/contracts";
+import {
   isSharedHeldName,
   isSharedPath,
   isSharedWorkspaceId,
   SHARED_FILE_MAX_BYTES,
   SHARED_FILES_MAX,
   type SharedListing,
-  type Thread,
-  type WorkspaceId,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { isAbsolute, join, relative } from "node:path";

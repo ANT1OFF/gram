@@ -1,3 +1,4 @@
+import { embeddingOn, type Thread } from "@gram/contracts";
 import {
   type DecisionAction,
   type DecisionApproval,
@@ -5,10 +6,8 @@ import {
   DecisionRequest,
   DecisionResponse,
   EMBEDDING_WIRE_VERSION,
-  embeddingOn,
   type EmbeddingActor,
-  type Thread,
-} from "@gram/contracts";
+} from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

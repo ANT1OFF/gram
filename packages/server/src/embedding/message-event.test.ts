@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { type GramUIMessage, SINK_MESSAGE_EVENT_MAX_BYTES, type ThreadId } from "@gram/contracts";
+import type { GramUIMessage, ThreadId } from "@gram/contracts";
+import { SINK_MESSAGE_EVENT_MAX_BYTES } from "@gram/contracts/server";
 import type { StoredMessage } from "../persistence/thread-store.ts";
 import { fitMessage, messageEvent, TEXT_CUT_MARK } from "./message-event.ts";
 

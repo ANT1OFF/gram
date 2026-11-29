@@ -4,14 +4,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_CHARTER,
-  type HostCheckResult,
-  HostFailed,
   HostId,
   HostUnavailable,
   type PrStatus,
   type ThreadId,
   WorkspaceId,
 } from "@gram/contracts";
+import { type HostCheckResult, HostFailed } from "@gram/contracts/host";
 import { Pr, Proc } from "@gram/git";
 import { captureLogs } from "@gram/agents/testing/logs";
 import * as Deferred from "effect/Deferred";

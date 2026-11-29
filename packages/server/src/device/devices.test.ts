@@ -9,9 +9,9 @@ import {
   DEVICE_TIME_HEADER,
   type DeviceHello,
   DeviceId,
-  DeviceRpcs,
   deviceDialBytes,
 } from "@gram/contracts";
+import { DeviceRpcs } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

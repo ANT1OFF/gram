@@ -13,13 +13,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AgentUnavailable,
   HOST_PROTOCOL_VERSION,
-  type HostBusy,
-  type HostFeature,
-  HostFailed,
   HostId,
   type ThreadId,
   type ThreadStatus,
 } from "@gram/contracts";
+import { type HostBusy, HostFailed, type HostFeature } from "@gram/contracts/host";
 import { Proc, ProcLive, WorktreeError, Worktrees, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

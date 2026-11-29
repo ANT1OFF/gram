@@ -31,9 +31,9 @@ import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
 import { HostId, ProfileId, RequestId, TerminalId, ThreadId, WorkspaceId } from "../ids.ts";
 import { hostSessionCarryRpcs } from "./host-session-carry.ts";
+import { hostThreadPlacesRpcs } from "./host-thread-places.ts";
 import { SHARED_PART_BYTES, SharedListing, SharedPart } from "../shared-folder.ts";
 import { TerminalEvent, TerminalInfo, TerminalOpened } from "../terminal.ts";
-import { ProfileFile } from "../thread-profile.ts";
 import { FileImage } from "../thread-ui.ts";
 import { WorktreeList } from "../worktrees.ts";
 import {
@@ -60,27 +60,6 @@ import {
 
 export * from "./host-app-tools.ts";
 export * from "./host-stop.ts";
-
-/**
- * The host protocol's version. Between releases the protocol only grows: a new call, a new optional
- * field, a new feature a host names in its hello. So a control plane and a host on different
- * releases keep working together, each without what the other doesn't have yet, and updating one
- * doesn't make the other restart. `host-compat.test.ts` holds every change to that, against the
- * protocol as each release since 1.19.0 spoke it (`host-released/<release>.json`).
- *
- * Bump it only for a break decided on purpose: a message either side already sends changing in a
- * way a released build can't read. A control plane then refuses a host outside
- * `HOST_PROTOCOL_OLDEST` to this version, its hello says so, and a joined machine shows as needing
- * an update. `HostHello`'s `protocol`, `hostId` and `release` stay readable by every build, so a
- * mismatch is always told apart from a host that didn't answer.
- */
-export const HOST_PROTOCOL_VERSION = 2;
-
-/**
- * The oldest protocol version this build's control plane still talks to. Raise it only when what a
- * host of that version sends can no longer be read.
- */
-export const HOST_PROTOCOL_OLDEST = 2;
 
 /**
  * What a host can do, named so a control plane uses only what a host advertised. This list is
@@ -715,17 +694,7 @@ export const HostRpcs = RpcGroup.make(
     success: Schema.Struct({ removed: Schema.Boolean }),
     error: readErrors,
   }),
-  Rpc.make("host.threadPlaces.make", {
-    payload: { threadId: ThreadId, files: Schema.Array(ProfileFile) },
-    success: Schema.Struct({ path: Schema.String }),
-    error: readErrors,
-  }),
-  Rpc.make("host.threadPlaces.lay", {
-    payload: { checkout: Schema.String, files: Schema.Array(ProfileFile) },
-    success: Schema.Struct({ laid: Schema.Array(Schema.String) }),
-    error: readErrors,
-  }),
-  Rpc.make("host.threadPlaces.remove", { payload: { threadId: ThreadId } }),
+  ...hostThreadPlacesRpcs(readErrors),
   Rpc.make("host.ports.scan", { success: HostPortScan, error: HostFailed }),
   Rpc.make("host.loopback.open", {
     payload: { tunnelId: LoopbackTunnelId, host: LoopbackHost, port: LoopbackPort },

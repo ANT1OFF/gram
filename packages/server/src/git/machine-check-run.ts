@@ -1,9 +1,5 @@
-import {
-  DEFAULT_LOCAL_CHECK_TIMEOUT_MS,
-  hostServes,
-  type HostCheckResult,
-  type InspectedWorktreeHook,
-} from "@gram/contracts";
+import { DEFAULT_LOCAL_CHECK_TIMEOUT_MS, type InspectedWorktreeHook } from "@gram/contracts";
+import { hostServes, type HostCheckResult } from "@gram/contracts/host";
 import { randomUUID } from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

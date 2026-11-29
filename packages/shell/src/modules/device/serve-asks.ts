@@ -1,4 +1,4 @@
-import type { AsksResult } from "@gram/contracts";
+import type { AsksResult } from "@gram/contracts/host";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

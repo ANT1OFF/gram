@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  HOST_FILE_PART_BYTES,
   HostUnavailable,
   type GramUIMessageChunk,
   type HostId,
@@ -9,6 +8,7 @@ import {
   type WorkspaceId,
   type WorkspaceOutput,
 } from "@gram/contracts";
+import { HOST_FILE_PART_BYTES } from "@gram/contracts/host";
 import type { ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

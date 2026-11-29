@@ -3,7 +3,6 @@ import {
   type CarriedSessionRef,
   type CodexHome,
   errnoCode,
-  HostFailed,
   InvalidState,
   isCarriedFileOf,
   isCarriedSessionId,
@@ -12,6 +11,7 @@ import {
   SESSION_CARRY_PART_BYTES,
   type ThreadId,
 } from "@gram/contracts";
+import { HostFailed } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { constants, existsSync } from "node:fs";

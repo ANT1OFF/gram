@@ -3,13 +3,13 @@ import {
   STUCK_AFTER_MS,
   STUCK_MAX_CHARS,
   type GramUIMessage,
-  type PrContext,
   type Thread,
   type ThreadId,
   type ThreadStatus,
   type WorkerReport,
   type WorkerStuck,
 } from "@gram/contracts";
+import type { PrContext } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 

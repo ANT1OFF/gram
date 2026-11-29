@@ -1,4 +1,4 @@
-import type { SinkEvent } from "@gram/contracts";
+import type { SinkEvent } from "@gram/contracts/server";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import type { DatabaseSync as Database, SQLOutputValue } from "node:sqlite";

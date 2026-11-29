@@ -1,12 +1,8 @@
 // An orchestrator started from a profile (`ThreadProfile.role`): the workspace made for it, the
 // slot, its session, and the workers it spawns in that workspace's folder.
 import { describe, expect, it } from "@effect/vitest";
-import {
-  applySettingsPatch,
-  type ThreadId,
-  type ThreadProfile,
-  type WorkspaceId,
-} from "@gram/contracts";
+import { applySettingsPatch, type ThreadId, type WorkspaceId } from "@gram/contracts";
+import type { ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
