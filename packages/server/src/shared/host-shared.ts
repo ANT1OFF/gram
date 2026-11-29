@@ -48,7 +48,10 @@ export const sideOf = <E>(shared: HostShared<E>, workspaceId: WorkspaceId): Shar
 });
 
 /** A tree for each workspace under `root`, made as each is first named. */
-export const sharedTrees = (root: string) => {
+export const sharedTrees = (
+  root: string,
+  optionsOf: (workspaceId: string) => Parameters<typeof sharedTree>[2] = () => ({}),
+) => {
   const base = resolve(root);
   const trees = new Map<string, SharedTree>();
   return (workspaceId: string): Effect.Effect<SharedTree, InvalidState> => {
@@ -56,7 +59,7 @@ export const sharedTrees = (root: string) => {
       return Effect.fail(new InvalidState({ message: `Not a workspace id: ${workspaceId}` }));
     let tree = trees.get(workspaceId);
     if (tree === undefined) {
-      tree = sharedTree(join(base, workspaceId));
+      tree = sharedTree(join(base, workspaceId), undefined, optionsOf(workspaceId));
       trees.set(workspaceId, tree);
     }
     return Effect.succeed(tree);

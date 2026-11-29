@@ -6,6 +6,7 @@ import {
   Settings,
   Thread,
   type ThreadId,
+  WorkspaceId,
 } from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
@@ -20,6 +21,7 @@ import { SqlClient } from "../platform/unstable.ts";
 import { MIGRATIONS_TABLE, migrationLoader, migrations, migratorOptions } from "./migrations.ts";
 import { LOCAL_PERSON, personKey } from "../embedding/person.ts";
 import { ThreadStore } from "./thread-store.ts";
+import { sharedLog } from "../shared/shared-log.ts";
 
 const tableNames = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -81,6 +83,7 @@ describe("migration ordering gate", () => {
         [18, "dream_cursors"],
         [19, "graduated_settings"],
         [20, "wait_wakes"],
+        [21, "shared_log"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -172,6 +175,8 @@ describe("the baseline", () => {
         "index messages_turn",
         "index orchestration_events_workspace",
         "index session_leases_host",
+        "index shared_log_body",
+        "index shared_log_path",
         "index thread_outputs_at",
         "index thread_wakes_thread",
         "index threads_host",
@@ -221,6 +226,7 @@ describe("the baseline", () => {
         "table session_leases",
         "table settings",
         "table settings_audit",
+        "table shared_log",
         "table tasks",
         "table thread_outputs",
         "table thread_plans",
@@ -668,6 +674,54 @@ describe("the baseline", () => {
           expect(cursors["w-busy"]!["at"]).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
         }).pipe(Effect.provide(open(migrations)));
       }),
+  );
+
+  it.effect("upgrades a database with workspaces to an empty shared log each numbers from 1", () =>
+    Effect.gen(function* () {
+      const file = join(yield* tempDir, "previous-to-shared-log.db");
+      const entries = Object.entries(migrations);
+      const index = entries.findIndex(([key]) => /^\d+_shared_log$/.test(key));
+      expect(index).toBeGreaterThan(0);
+      const open = (record: Parameters<typeof migratorOptions>[0]) =>
+        SqliteMigrator.layer(migratorOptions(record)).pipe(
+          Layer.provideMerge(SqliteClient.layer({ filename: file })),
+        );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const id of ["w-a", "w-b"])
+          yield* sql`INSERT INTO workspaces (id, created_at, data) VALUES (${id}, 1, '{}')`;
+      }).pipe(Effect.provide(open(Object.fromEntries(entries.slice(0, index)))));
+      for (let reopen = 0; reopen < 2; reopen++) {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* sql`SELECT id FROM workspaces ORDER BY id`).toEqual([
+            { id: "w-a" },
+            { id: "w-b" },
+          ]);
+          const log = sharedLog(sql);
+          const change = {
+            path: "notes.md",
+            sha256: "a".repeat(64),
+            size: 1,
+            at: 1,
+            hostId: undefined,
+            threadId: undefined,
+            conflict: false,
+            refused: false,
+            kept: false,
+          };
+          // Each workspace counts its own versions, and a delete keeps no hash.
+          const a = WorkspaceId.make("w-a");
+          const b = WorkspaceId.make("w-b");
+          const first = reopen * 2;
+          expect(yield* log.append(a, change)).toBe(first + 1);
+          expect(yield* log.append(a, { ...change, sha256: undefined, size: 0 })).toBe(first + 2);
+          expect(yield* log.append(b, change)).toBe(reopen + 1);
+          expect((yield* log.latest(a)).get("notes.md")?.sha256).toBeUndefined();
+          expect(yield* log.last(b)).toBe(reopen + 1);
+        }).pipe(Effect.provide(open(migrations)));
+      }
+    }),
   );
 
   it.effect("upgrades the database before a wait item named a person: each is for anyone", () =>

@@ -1,8 +1,9 @@
 # The workspace shared folder: how it works, what is weak, and what to change
 
-Status: research and a recommendation, 29 November 2026. Nothing here is built. The
+Status: research and a recommendation, 29 November 2026, now being built. Step 1, the "do now"
+set, has shipped; step 2 has its first half (the log and the store, below). The
 [shared folder section](../AGENTS_AND_FEATURES.md#workspace-shared-folder) describes what ships
-today.
+today; the measurements and "how it works today" below are from before step 1.
 
 Decided on 29 November 2026:
 
@@ -382,7 +383,31 @@ Each step ships on its own and leaves a working folder.
 
 1. The "do now" set. The mirror is safe and no longer blind.
 2. The log and kept versions on the control plane (next 3), recording the writer. The folder on
-   disk is unchanged; the store sits beside it.
+   disk is unchanged; the store sits beside it. Built in two parts:
+   - **2A, the log and the store (built).** Bodies by hash under
+     `<data>/shared-store/<workspace>/objects/<sha256>`, and a `shared_log` table in the database:
+     workspace, sequence number, path, hash (none for a delete), size, time, the machine, the
+     thread when it was the workspace's only unfinished one on that machine, a conflict mark, a
+     refused-delete mark and whether the body is kept. The race between "keep the earlier body"
+     and "never delay the file" is removed rather than bounded: a file a round overwrites on the
+     control plane gets a second name in the store's `staged/` by a hard link made under the
+     folder lock just before the atomic rename (same disk, no copy, no wait, and the path is never
+     absent, so a crash or another machine's listing loses nothing), a
+     file it deletes goes to the folder's trash as before, and one worker per workspace hashes,
+     deduplicates, counts against `SHARED_STORE_MAX_BYTES` (4 GiB) and logs them afterwards, from
+     a queue of at most `SHARED_STORE_QUEUE` changes and `SHARED_STAGING_MAX_BYTES` set aside.
+     A machine's losing version in a conflict is read into staging by the round before it is
+     overwritten there (the mirror doesn't keep what a write replaces, and its trash isn't
+     readable over the host protocol). The worker also lists the folder every five seconds for
+     local threads' changes, and copies current versions (clone, or a bounded copy through the
+     opened file) so a later local overwrite doesn't lose them; a version that lived less than one
+     listing interval can be missed. A version logged without its body is marked as such, with a
+     warning, and a notice unless only a listing raced a local writer. The worker stops when the
+     workspace is removed (the log also refuses rows for a removed workspace) and with the
+     server. Each machine has a position in the log, so `shared_status` answers "version N of M".
+   - **2B, sweeping and restoring (next).** Dropping what was replaced or deleted more than 14
+     days ago, which is what frees the store's room, and tools to list a path's history and
+     restore a version.
 3. Feature folders and their lifetime (next 1), with the view for the person (next 6). Existing
    top-level entries are matched to features by name and shown to the person once; what matches
    nothing goes under `unsorted/` with the fourteen-day rule.
