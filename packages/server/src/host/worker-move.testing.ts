@@ -408,7 +408,7 @@ export const world = (
       ...(options.startedAt === undefined ? {} : { startedAt: options.startedAt }),
       ...(options.wakeWithinMs === undefined ? {} : { wakeWithinMs: options.wakeWithinMs }),
     });
-    return { remote, a, b, here, hostA, hostB, mover };
+    return { remote, a, b, here, hostA, hostB, mover, local };
   });
 
 /**

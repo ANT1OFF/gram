@@ -23,12 +23,13 @@ import * as nodePath from "node:path";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { type MoveEnd, moveEndsOf, PLAIN_FOLDER, withOrigins } from "./move-end.ts";
+import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
+import { carriedRefOf, heldOf, PLAIN_FOLDER } from "./moved-folders.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf, repositoryOfIdentity } from "./repos.ts";
 import { keepThreadWork, keptOf } from "./stop-resume.ts";
 import { FOLDER_THERE } from "./stop.ts";
-import { carriedRefOf, heldOf, makeMoveOwed } from "./worker-move-owed.ts";
+import { makeMoveOwed } from "./worker-move-owed.ts";
 import { makeMoveSource } from "./worker-move-source.ts";
 
 const refuse = (message: string, threadId?: ThreadId) =>
@@ -282,7 +283,9 @@ const copyFile = (
     } while (offset < file.size);
   });
 
-type Carried = { readonly installed: ReadonlyArray<string> } | { readonly note: string };
+type Carried =
+  | { readonly installed: ReadonlyArray<string>; readonly main?: CarriedFile | undefined }
+  | { readonly note: string };
 
 const carry = (
   source: MoveEnd,
@@ -311,7 +314,10 @@ const carry = (
     for (const file of files) yield* copyFile(reader, writer, threadId, from, to, file);
     const placed = yield* writer.place({ ...to, threadId, files });
     return placed.placed
-      ? { installed: placed.installed ?? files.map((file) => file.name) }
+      ? {
+          installed: placed.installed ?? files.map((file) => file.name),
+          main: files.find((file) => !file.name.includes("/")),
+        }
       : { note: placed.note ?? "the machine it moved to didn't take it" };
   }).pipe(
     Effect.timeoutOrElse({
@@ -412,18 +418,16 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           return yield* refuse(
             `Its work in ${folder.path} couldn't be kept${work?.note === undefined ? "." : `: ${cut(work.note)}`}`,
           );
-        if (
-          isLocalHost({ hostId: to }) &&
-          work.branch !== undefined &&
-          folder.branch !== undefined &&
-          work.branch !== folder.branch
-        )
+        const down = isLocalHost({ hostId: to });
+        if (down && folder.branch === undefined)
+          return yield* refuse(
+            `Gram recorded no branch for its folder ${folder.path}, so it isn't brought to this computer: a branch here would be the other machine's word.`,
+          );
+        if (down && work.branch !== undefined && work.branch !== folder.branch)
           return yield* refuse(
             `Its folder ${folder.path} is on ${work.branch} there, not on ${folder.branch}, the branch Gram gave it, so it isn't brought to this computer. Switch it back to ${folder.branch} first.`,
           );
-        const branch = isLocalHost({ hostId: to })
-          ? (folder.branch ?? work.branch)
-          : (work.branch ?? folder.branch);
+        const branch = down ? folder.branch : (work.branch ?? folder.branch);
         folders.push({
           folder,
           url: cloneUrlOf(folder.cloneIdentity!)!,
@@ -538,6 +542,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
       let rewrite: ((placed: Thread) => Thread) | undefined;
       let session: MovedSession = "rebuilt";
       let sessionNote: string | undefined;
+      let leftHere: ThreadRelocated["leftHere"];
       let omitted: ReadonlyArray<string> = [];
 
       const prepare = Effect.gen(function* () {
@@ -548,7 +553,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept =
           source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
-        if (earlierHeld.some((held) => held.fromHost === to)) {
+        if (!isLocalHost({ hostId: to }) && earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(
             yield* deps.store.getThread(threadId).pipe(Effect.orElseSucceed(() => thread)),
@@ -562,6 +567,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         for (const each of kept) {
           const folder = yield* makeFolder(target, threadId, each);
           made.push(folder.remove);
+          yield* target.markUntrusted?.(folder.checkout.path) ?? Effect.void;
           built.push({ kept: each, checkout: folder.checkout, commit: folder.commit });
         }
         const main = built[0]!;
@@ -573,7 +579,9 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           const landing: CarriedSessionRef = { ...ref, cwd: main.checkout.path };
           const carried = yield* carry(source, target, threadId, ref, landing);
           if ("note" in carried) sessionNote = carried.note;
-          else
+          else if (isLocalHost({ hostId: from }) && carried.main !== undefined)
+            leftHere = { name: carried.main.name, sha256: carried.main.sha256 };
+          if (!("note" in carried))
             made.push(
               target.sessionCarry
                 ?.drop({ ...landing, threadId, only: carried.installed })
@@ -625,6 +633,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           ...(gone && savedAt !== undefined ? { workSavedAt: savedAt } : {}),
           omitted: left.map((line) => cut(line)).slice(0, 16),
           ...(input.key === undefined ? {} : { key: input.key }),
+          ...(leftHere === undefined ? {} : { leftHere }),
           ...(stillHeld.length === 0
             ? {}
             : {

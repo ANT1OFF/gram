@@ -623,8 +623,11 @@ whole sequence and what is built so far.
   rules and MCP servers, and once trusted its next session loads them. A fork's pull request
   folder stays untrusted. Moved up, its folder here is removed once its session is open on the
   other machine, with the files git ignores in it, but only while it is still exactly as its
-  work was kept and holds no other repository; otherwise it is left and the move says so. Its
-  conversation file here stays. Work is kept and fetched with this computer's own git sign-in.
+  work was kept, isn't locked or reached through a link, and holds no other repository;
+  otherwise it is left and the move says so. Its conversation file here stays; moved back
+  down, the newer conversation takes its place and the one left here is kept beside it,
+  renamed. A folder an earlier move still holds here stays, as it was, until the worker's
+  session is open here again, and the card names it. Work is kept and fetched with this computer's own git sign-in.
   This computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.

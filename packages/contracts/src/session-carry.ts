@@ -159,6 +159,16 @@ export const ThreadRelocated = Schema.Struct({
     ).check(Schema.isMaxLength(EARLIER_HELD_MAX)),
   ),
   /**
+   * The conversation's main file a move up from this computer left in the person's own CLI home
+   * here, as it was then: a move back sets exactly that file aside for the newer one.
+   */
+  leftHere: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.String.check(Schema.isMaxLength(1024)),
+      sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+    }),
+  ),
+  /**
    * The provider took the hand-over and moved none of the branches named: a branch the worker
    * pushed from the machine it left may be refused from here.
    */

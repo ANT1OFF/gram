@@ -1,8 +1,6 @@
 import {
   ThreadRpcs,
-  arrivedUntrusted,
   effectiveCheckout,
-  withArrivedTrusted,
   GitError,
   hideDoc,
   InvalidState,
@@ -30,6 +28,7 @@ import {
   samePath,
   sanitizeBase,
 } from "@gram/git";
+import { trustArrived } from "../../host/move-end.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -447,16 +446,7 @@ export const threadHandlers = Effect.gen(function* () {
     "thread.hideDoc": ({ threadId, docId }) =>
       runtimes.updateThread(threadId, (t) => hideDoc(t, docId)).pipe(Effect.asVoid),
     "thread.trustFolder": ({ threadId }) =>
-      Effect.gen(function* () {
-        if (!arrivedUntrusted(yield* store.getThread(threadId)))
-          return yield* new InvalidState({
-            message:
-              "Only a folder a move brought to this computer is trusted here; a fork's pull request stays untrusted.",
-            threadId,
-          });
-        yield* runtimes.updateThread(threadId, withArrivedTrusted);
-        yield* runtimes.restSession(threadId);
-      }),
+      store.getThread(threadId).pipe(Effect.flatMap((thread) => trustArrived(runtimes, thread))),
     "thread.park": ({ threadId, parked }) =>
       runtimes
         .updateThread(threadId, (t) => ({ ...t, parked }))

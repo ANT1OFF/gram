@@ -1,19 +1,18 @@
 import {
-  type CarriedSessionRef,
   type HostId,
   hostOf,
   type HostUnavailable,
   isLocalHost,
   type Thread,
   type ThreadId,
-  type ThreadRelocated,
   type ThreadStatus,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { usedCheckoutPaths } from "../runtime/create-in-checkout.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { inWorktreesOf, type MoveEnd } from "./move-end.ts";
+import type { MoveEnd } from "./move-end.ts";
+import { type Held, type HeldFolder, heldOf, inWorktreesOf } from "./moved-folders.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 
 export interface MoveOwedDeps {
@@ -30,47 +29,6 @@ const LOOK_EVERY = "250 millis";
 
 const OPEN: ReadonlySet<ThreadStatus> = new Set(["idle", "running", "needsApproval", "needsInput"]);
 const NEVER_OPENED: ReadonlySet<ThreadStatus> = new Set(["error", "ended"]);
-
-/** The session of `thread` a host can carry in `cwd`, or why it can't. */
-export const carriedRefOf = (thread: Thread, cwd: string): CarriedSessionRef | string => {
-  const agent = thread.model.agent;
-  if (agent !== "claude" && agent !== "codex")
-    return "its agent's conversation isn't one Gram carries between machines";
-  if (thread.agentSessionId === undefined || thread.agentSessionUnused === true)
-    return "it had no conversation yet";
-  if (thread.model.profileId !== undefined || thread.codexHome === "gateway")
-    return "a gateway profile's conversations stay on the machine they ran on";
-  return {
-    agent,
-    sessionId: thread.agentSessionId,
-    cwd,
-    ...(agent === "codex" && thread.codexHome !== undefined ? { home: thread.codexHome } : {}),
-  };
-};
-
-type Held = NonNullable<ThreadRelocated["earlierHeld"]>[number];
-type HeldFolder = Held["folders"][number];
-
-/**
- * Every machine a thread's moves still owe, the latest move's first (`sourceHeld`), then those
- * that moved on before a session opened (`earlierHeld`).
- */
-export const heldOf = (thread: Thread): ReadonlyArray<Held> => {
-  const moved = thread.relocated;
-  if (moved === undefined) return [];
-  const ref = carriedRefOf(thread, moved.fromPath);
-  const latest: ReadonlyArray<Held> =
-    moved.sourceHeld === undefined
-      ? []
-      : [
-          {
-            fromHost: moved.fromHost,
-            folders: moved.sourceHeld,
-            ...(moved.session === "carried" && typeof ref !== "string" ? { session: ref } : {}),
-          },
-        ];
-  return [...latest, ...(moved.earlierHeld ?? [])];
-};
 
 /**
  * What a moved thread still owes the machines it left (`ThreadRelocated.sourceHeld`, and

@@ -1,25 +1,40 @@
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import * as nodePath from "node:path";
 import {
+  arrivedUntrusted,
+  type CarriedSessionRef,
   type Checkout,
+  InvalidState,
+  isCarriedFileOf,
   type HostId,
   HostUnavailable,
   isLocalHost,
   LOCAL_HOST_ID,
   type Project,
   type Thread,
+  type ThreadNotFound,
+  withArrivedTrusted,
 } from "@gram/contracts";
 import { HostFailed, type HostHello } from "@gram/contracts/host";
 import {
+  canonicalizeOrOwned,
   excludeWorktreesFolder,
   git,
+  isStrictlyInside,
+  markUntrustedWorktree,
   Proc,
   type ProcShape,
   WorktreeError,
   type Worktrees,
+  trustWorktree,
+  tryRealPathSync,
   writeWorktreeTree,
 } from "@gram/git";
+import { encodeCwdExact } from "../orchestration/claude-project-path.ts";
+import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
@@ -27,6 +42,7 @@ import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneIdentityOf } from "./repos.ts";
 import { sessionCarryOn, sessionCarryRootsFrom, type SessionCarryRoots } from "./session-carry.ts";
 import { stopOn } from "./stop.ts";
+import { carriedRefOf, heldOf, inWorktreesOf } from "./moved-folders.ts";
 
 /**
  * What a move asks of a machine it leaves or goes to (`host/worker-move.ts`): to keep a folder's
@@ -49,6 +65,11 @@ export interface MoveEnd {
   readonly keptAsIs?: (cwd: string, commit: string) => Effect.Effect<string | undefined>;
   /** This end for a move of `thread`: this computer's makes its folder in the thread's own project. */
   readonly forThread?: (thread: Thread) => MoveEnd;
+  /**
+   * Marks a folder a move made here untrusted in the folder itself (`markUntrustedWorktree`), so
+   * a thread opened in it later is too. This computer's alone; fails when it can't be written.
+   */
+  readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
 }
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
@@ -68,6 +89,21 @@ export interface LocalMoveEndDeps {
   readonly protocols?: string;
   /** The project a folder is made in first, when it is a clone of the repository: the thread's. */
   readonly prefer?: string;
+  /**
+   * The conversation a move up left here (`ThreadRelocated.leftHere`), with where it was: set
+   * aside, renamed, when a move brings the thread back and finds exactly that file.
+   */
+  readonly leftHere?: {
+    readonly ref: CarriedSessionRef;
+    readonly name: string;
+    readonly sha256: string;
+  };
+  /**
+   * The thread's folders here an earlier move still owes, each with the commit kept: one that
+   * holds the branch a move brings back, still exactly as kept, lets go of it (its HEAD is
+   * detached, its files untouched) and stays until the debt is paid.
+   */
+  readonly heldHere?: ReadonlyArray<{ readonly cwd: string; readonly commit?: string | undefined }>;
 }
 
 const notCloned = () =>
@@ -78,16 +114,67 @@ const notCloned = () =>
     dirty: false,
   });
 
-/** A folder name a move makes: plain, never one that a path could read as a way out. */
-export const PLAIN_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-
-/** Where a thread's folder on this computer may be made or removed by a move. */
-export const inWorktreesOf = (repoRoot: string, cwd: string): boolean =>
-  nodePath.resolve(nodePath.dirname(cwd)) === nodePath.resolve(repoRoot, ".worktrees") &&
-  PLAIN_FOLDER.test(nodePath.basename(cwd));
-
 const refused = (message: string) => new HostFailed({ message });
 const rootOf = (project: Project) => project.repoRoot ?? project.root;
+
+/** How many entries a folder here is searched for another repository before it is left as is. */
+export const WALK_MOST = 50_000;
+
+const repositoryIn = (dirs: ReadonlyArray<string>): boolean | "unread" => {
+  const queue = [...dirs];
+  let seen = 0;
+  while (queue.length > 0) {
+    const dir = queue.pop()!;
+    let entries: Array<fs.Dirent>;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (++seen > WALK_MOST) return "unread";
+      if (entry.name === ".git") return true;
+      if (entry.isDirectory() && entry.name !== "node_modules")
+        queue.push(nodePath.join(dir, entry.name));
+    }
+  }
+  return false;
+};
+
+const digestOf = (path: string): string | undefined => {
+  try {
+    return createHash("sha256").update(fs.readFileSync(path)).digest("hex");
+  } catch {
+    return undefined;
+  }
+};
+
+const setAside = (roots: SessionCarryRoots, left: LocalMoveEndDeps["leftHere"]): void => {
+  if (left === undefined || !isCarriedFileOf(left.ref.agent, left.ref.sessionId, left.name)) return;
+  const root =
+    left.ref.agent === "claude"
+      ? roots.claudeProjects === undefined
+        ? undefined
+        : nodePath.join(roots.claudeProjects, encodeCwdExact(canonicalizeOrOwned(left.ref.cwd)))
+      : roots.codexSessions(left.ref.home);
+  if (root === undefined) return;
+  const file = nodePath.join(root, left.name);
+  if (!isStrictlyInside(root, file) || digestOf(file) !== left.sha256) return;
+  const aside = `.before-move-${Date.now()}`;
+  fs.renameSync(file, `${file}${aside}`);
+  const folder = nodePath.join(root, left.ref.sessionId);
+  if (left.ref.agent === "claude" && fs.existsSync(folder))
+    fs.renameSync(folder, `${folder}${aside}`);
+};
+
+const leftHereOf = (thread: Thread): LocalMoveEndDeps["leftHere"] => {
+  const moved = thread.relocated;
+  const left = moved?.leftHere;
+  if (moved === undefined || left === undefined || !isLocalHost({ hostId: moved.fromHost }))
+    return undefined;
+  const ref = carriedRefOf(thread, moved.fromPath);
+  return typeof ref === "string" ? undefined : { ref, name: left.name, sha256: left.sha256 };
+};
 
 const branchHolder = (clone: string, branch: string) =>
   git(clone, ["worktree", "list", "--porcelain"], { timeoutMs: 10_000 }).pipe(
@@ -108,7 +195,13 @@ const branchHolder = (clone: string, branch: string) =>
  * repository's top), never in a clone made for the move, and only as a plain folder directly
  * under that clone's `.worktrees`; a repository with no project here is refused. It never takes
  * a branch from the project's own checkout or another worktree: a branch checked out anywhere in
- * that clone refuses the move, naming the folder.
+ * that clone refuses the move, naming the folder, unless it is a folder of the thread's an earlier
+ * move holds here, still as kept, which lets go of it. A folder is checked as kept before it is
+ * removed (`keptAsIs`): its tree and HEAD, no lock and no link at its path, and no repository of
+ * its own anywhere in it, what git ignores included but for `node_modules` (past `WALK_MOST`
+ * entries it is left unchecked, and so not removed). A conversation a move up left here, still
+ * exactly as it was, is renamed aside before the newer one is placed; one the person went on with
+ * is never touched.
  */
 export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
   const ensure = (url: string) =>
@@ -147,7 +240,16 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
                 Effect.provideService(Proc, deps.proc),
                 Effect.orElseSucceed(() => clone),
               );
-              if (holder !== undefined)
+              const held = deps.heldHere?.find((each) => each.cwd === holder);
+              const freed =
+                held?.commit !== undefined &&
+                (yield* keptAsIs(held.cwd, held.commit)) === undefined &&
+                (yield* git(held.cwd, ["checkout", "--quiet", "--detach"]).pipe(
+                  Effect.map((out) => out.status === 0),
+                  Effect.provideService(Proc, deps.proc),
+                  Effect.orElseSucceed(() => false),
+                ));
+              if (holder !== undefined && !freed)
                 return yield* refused(
                   `${request.branch} is checked out in ${holder} on this computer. Switch that folder to another branch, then move it again.`,
                 );
@@ -164,8 +266,25 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
             if (common !== "") excludeWorktreesFolder(common);
             return yield* restore(request);
           });
+  const roots = deps.roots ?? sessionCarryRootsFrom(process.env, homedir(), deps.dataDir);
+  const carried = sessionCarryOn(roots);
+  const carry: MoveEnd["sessionCarry"] = {
+    ...carried,
+    place: (request) =>
+      Effect.sync(() => setAside(roots, deps.leftHere)).pipe(
+        Effect.andThen(carried.place(request)),
+      ),
+  };
   const keptAsIs = (cwd: string, commit: string) =>
     Effect.gen(function* () {
+      if (tryRealPathSync(cwd) !== nodePath.resolve(cwd) || !fs.lstatSync(cwd).isDirectory())
+        return "a link stands at its path, so it isn't the folder Gram made";
+      const listed = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+      const entry = listed.stdout
+        .split("\n\n")
+        .find((block) => block.startsWith(`worktree ${cwd}\n`));
+      if (entry?.split("\n").some((line) => line === "locked" || line.startsWith("locked ")))
+        return "it is locked (`git worktree lock`)";
       const tree = yield* writeWorktreeTree(cwd);
       const kept = yield* git(cwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
       if (kept.status !== 0 || kept.stdout.trim() !== tree)
@@ -173,7 +292,21 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
       const below = yield* git(cwd, ["merge-base", "--is-ancestor", "HEAD", commit]);
       if (below.status !== 0) return "it has commits made after its work was kept";
       const entries = yield* git(cwd, ["ls-tree", "-r", tree]);
-      if (entries.stdout.split("\n").some((line) => line.startsWith("160000 ")))
+      const ignored = yield* git(cwd, [
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+      ]);
+      const inIgnored = repositoryIn(
+        ignored.stdout
+          .split("\n")
+          .filter((dir) => dir.endsWith("/"))
+          .map((dir) => nodePath.join(cwd, dir)),
+      );
+      if (inIgnored === "unread") return "what git ignores in it was too much to check";
+      if (entries.stdout.split("\n").some((line) => line.startsWith("160000 ")) || inIgnored)
         return "it holds another repository (a submodule, or a clone made in it), whose own work doesn't move with it";
       return undefined;
     }).pipe(
@@ -185,11 +318,23 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     repos: { ensure },
     worktrees: { remove: deps.worktrees.remove },
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
-    sessionCarry: sessionCarryOn(
-      deps.roots ?? sessionCarryRootsFrom(process.env, homedir(), deps.dataDir),
-    ),
+    sessionCarry: carry,
     keptAsIs,
-    forThread: (thread) => localMoveEnd({ ...deps, prefer: thread.projectId }),
+    markUntrusted: (cwd) =>
+      Effect.try({
+        try: () => markUntrustedWorktree(cwd),
+        catch: () =>
+          new InvalidState({ message: `Its folder here, ${cwd}, couldn't be marked untrusted.` }),
+      }),
+    forThread: (thread) =>
+      localMoveEnd({
+        ...deps,
+        prefer: thread.projectId,
+        heldHere: heldOf(thread)
+          .filter((held) => isLocalHost({ hostId: held.fromHost }))
+          .flatMap((held) => held.folders),
+        ...(leftHereOf(thread) === undefined ? {} : { leftHere: leftHereOf(thread)! }),
+      }),
   };
 };
 
@@ -228,3 +373,25 @@ export const withOrigins = (thread: Thread, projects: ReadonlyArray<Project>): T
       : { extraCheckouts: thread.extraCheckouts.map((each) => filled(each, false)) }),
   };
 };
+
+/**
+ * The user trusts the folders a move brought to this computer (`thread.trustFolder`): the mark
+ * goes from each folder itself and from the thread's record, and an idle session is put to rest
+ * so its next one loads the folder's own settings.
+ */
+export const trustArrived = (
+  runtimes: Pick<ThreadRuntimesShape, "updateThread" | "restSession">,
+  thread: Thread,
+): Effect.Effect<void, InvalidState | ThreadNotFound> =>
+  Effect.gen(function* () {
+    if (!arrivedUntrusted(thread))
+      return yield* new InvalidState({
+        message:
+          "Only a folder a move brought to this computer is trusted here; a fork's pull request stays untrusted.",
+        threadId: thread.id,
+      });
+    for (const folder of [thread.checkout, ...(thread.extraCheckouts ?? [])])
+      if (isLocalHost(folder) && folder.untrusted === true) trustWorktree(folder.path);
+    yield* runtimes.updateThread(thread.id, withArrivedTrusted);
+    yield* runtimes.restSession(thread.id);
+  });

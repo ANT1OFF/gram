@@ -5,15 +5,26 @@
 // Synthetic: the fake agent, real git against a bare remote on disk, one host on a disk of its
 // own over in-process streams, and this computer as a third disk.
 
-import { existsSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+} from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
-import { arrivedUntrusted, LOCAL_HOST_ID, withArrivedTrusted } from "@gram/contracts";
+import { arrivedUntrusted, InvalidState, LOCAL_HOST_ID } from "@gram/contracts";
+import { isUntrustedWorktree, trustWorktree } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { hasGit, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { trustArrived } from "./move-end.ts";
+import { RemoteHosts } from "./remote-hosts.ts";
 import { cloneIdentityOf } from "./repos.ts";
+import { makeWorkerMove } from "./worker-move.ts";
 import {
   BRANCH,
   checkoutOf,
@@ -27,6 +38,24 @@ import {
   workedThread,
   world,
 } from "./worker-move.testing.ts";
+
+/** Moved up while the other machine's agent can't start, `change` done here, then opened there. */
+const heldThenOpened = (change: (cwd: string, clone: string) => void) =>
+  Effect.gen(function* () {
+    const { remote, here, hostB, mover } = yield* world();
+    const { thread, cwd } = yield* workedThread(here, remote.bare, undefined);
+    hostB.failing.open = true;
+    yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+    change(cwd, cloneOn(here, remote.bare));
+    hostB.failing.open = false;
+    yield* (yield* ThreadRuntimes).send(thread.id, { text: "carry on" });
+    yield* statusIs(thread.id, "running");
+    const said = yield* mover.release(thread.id);
+    expect(
+      (yield* (yield* ThreadStore).getThread(thread.id)).relocated?.sourceHeld,
+    ).toBeUndefined();
+    return { said: said ?? "", cwd };
+  });
 
 describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
   it.live("from this computer it carries on on a hosted machine, and leaves no folder here", () =>
@@ -137,8 +166,8 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
       // Untrusted until the person trusts it: then its next session loads the folder's settings.
       const store = yield* ThreadStore;
       expect(arrivedUntrusted(yield* store.getThread(thread.id))).toBe(true);
-      yield* runtimes.updateThread(thread.id, withArrivedTrusted);
-      expect(yield* runtimes.restSession(thread.id)).toBe("rested");
+      yield* trustArrived(runtimes, yield* store.getThread(thread.id));
+      expect(isUntrustedWorktree(landed)).toBe(false);
       expect(arrivedUntrusted(yield* store.getThread(thread.id))).toBe(false);
       yield* runtimes.send(thread.id, { text: "with its settings" });
       const third = yield* sessionsOf(thread.id, 3);
@@ -346,5 +375,183 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
         expect(basename(landed)).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
         expect(run(project, "symbolic-ref", "--short", "HEAD").trim()).toBe("main");
       }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+  it.live(
+    "up, on there, and back down: its conversation comes back, the one left here set aside",
+    () =>
+      Effect.gen(function* () {
+        const { remote, here, b, hostB, mover } = yield* world();
+        const { thread, sessionId, cwd } = yield* workedThread(here, remote.bare, undefined);
+        yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+        const there = (yield* checkoutOf(thread.id)).path;
+        yield* statusIs(thread.id, "idle");
+        expect(yield* mover.release(thread.id)).toBeUndefined();
+        // It goes on there: its conversation there is newer than the copy left here.
+        const later = '{"type":"user","text":"done on the hosted machine"}\n';
+        appendFileSync(sessionFileOn(b, there, sessionId), later);
+
+        const back = yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+
+        expect(back).toMatchObject({ moved: true, session: "carried" });
+        expect((yield* checkoutOf(thread.id)).path).toBe(cwd);
+        expect(readFileSync(sessionFileOn(here, cwd, sessionId), "utf8")).toContain(
+          "done on the hosted machine",
+        );
+        // The copy that was left here is kept beside it, renamed, never dropped.
+        const bucket = dirname(sessionFileOn(here, cwd, sessionId));
+        expect(
+          readdirSync(bucket).some((name) => name.startsWith(`${sessionId}.jsonl.before-move-`)),
+        ).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "back down while a folder here is still held, that folder stays until a session opens here",
+    () =>
+      Effect.gen(function* () {
+        const { remote, here, hostB, mover, local } = yield* world();
+        const { thread, cwd } = yield* workedThread(here, remote.bare, undefined);
+        hostB.failing.open = true;
+        yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+        const runtimes = yield* ThreadRuntimes;
+
+        // A move back that fails after its folder here was made: the held one, with what git
+        // ignores, is as it was, and the new one is gone again.
+        const failing = makeWorkerMove({
+          hosts: yield* RemoteHosts,
+          store: yield* ThreadStore,
+          runtimes,
+          local: {
+            ...local,
+            forThread: (t) => ({
+              ...local.forThread!(t),
+              markUntrusted: () =>
+                Effect.fail(new InvalidState({ message: "the disk is read-only" })),
+            }),
+          },
+        });
+        const refused = yield* failing
+          .move({ threadId: thread.id, to: LOCAL_HOST_ID })
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("the disk is read-only");
+        expect(readFileSync(join(cwd, "build", "out.js"), "utf8")).toBe("built\n");
+        expect(readFileSync(join(cwd, "feature.ts"), "utf8")).toBe("export const feature = 1;\n");
+        expect(readdirSync(join(cwd, ".."))).toEqual([basename(cwd)]);
+
+        // Moved back for real: a new folder beside it takes the branch, its session opens here, and
+        // only then does the held folder, unchanged, go.
+        const back = yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+        expect(back.moved).toBe(true);
+        const landed = (yield* checkoutOf(thread.id)).path;
+        expect(landed).not.toBe(cwd);
+        expect(run(landed, "symbolic-ref", "--short", "HEAD").trim()).toBe(BRANCH);
+        expect(readFileSync(join(landed, "feature.ts"), "utf8")).toBe(
+          "export const feature = 1;\n",
+        );
+        expect(yield* runtimes.status(thread.id)).not.toBe("error");
+        expect(existsSync(cwd)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "a folder made here is marked untrusted in itself, and only the person's trust lifts it",
+    () =>
+      Effect.gen(function* () {
+        const { remote, a, here, hostA, mover } = yield* world();
+        const project = cloneOn(here, remote.bare);
+        const { thread } = yield* workedThread(a, remote.bare, hostA.hostId, project);
+        yield* mover.move({ threadId: thread.id, to: LOCAL_HOST_ID });
+        const landed = (yield* checkoutOf(thread.id)).path;
+        // Whatever opens it next, a thread made in that worktree included, reads it as untrusted.
+        expect(isUntrustedWorktree(landed)).toBe(true);
+        trustWorktree(landed);
+        expect(isUntrustedWorktree(landed)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("moving down with no branch on record is refused, never the other machine's word", () =>
+    Effect.gen(function* () {
+      const { remote, a, here, hostA, mover } = yield* world();
+      const project = cloneOn(here, remote.bare);
+      const { thread } = yield* workedThread(a, remote.bare, hostA.hostId, project);
+      yield* (yield* ThreadStore).updateThread(thread.id, (t) => {
+        const { branch: _none, ...checkout } = t.checkout;
+        return { ...t, checkout };
+      });
+      const refused = yield* mover
+        .move({ threadId: thread.id, to: LOCAL_HOST_ID })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("Gram recorded no branch for its folder");
+      expect(existsSync(join(project, ".worktrees"))).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("a folder here with commits since its keep is left, though its files are the same", () =>
+    Effect.gen(function* () {
+      const { said, cwd } = yield* heldThenOpened((folder) => {
+        run(folder, "add", "-A");
+        run(folder, "commit", "--quiet", "-m", "committed by hand after the keep");
+      });
+      expect(said).toContain("it has commits made after its work was kept");
+      expect(existsSync(cwd)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("a folder here reached through a link is left, and so is what the link points at", () =>
+    Effect.gen(function* () {
+      let moved = "";
+      const { said, cwd } = yield* heldThenOpened((folder, clone) => {
+        moved = join(dirname(clone), "moved-by-hand");
+        run(clone, "worktree", "move", folder, moved);
+        symlinkSync(moved, folder);
+      });
+      expect(said).toContain("a link stands at its path");
+      expect(existsSync(join(moved, "feature.ts"))).toBe(true);
+      expect(lstatSync(cwd).isSymbolicLink()).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("a locked folder here is left", () =>
+    Effect.gen(function* () {
+      const { said, cwd } = yield* heldThenOpened((folder, clone) => {
+        run(clone, "worktree", "lock", folder);
+      });
+      expect(said).toContain("it is locked");
+      expect(existsSync(cwd)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("a folder here holding a repository in an ignored folder is left", () =>
+    Effect.gen(function* () {
+      const { said, cwd } = yield* heldThenOpened((folder) => {
+        const inner = join(folder, "build", "vendored");
+        run(folder, "init", "--quiet", inner);
+      });
+      expect(said).toContain("holds another repository");
+      expect(existsSync(join(cwd, "build", "vendored", ".git"))).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("a folder here whose name isn't plain is left, though it is in .worktrees", () =>
+    Effect.gen(function* () {
+      const { remote, here, hostB, mover } = yield* world();
+      const clone = cloneOn(here, remote.bare);
+      const odd = join(clone, ".worktrees", "odd name");
+      run(clone, "worktree", "add", "--quiet", "-b", "feat-odd", odd, "main");
+      const runtimes = yield* ThreadRuntimes;
+      const thread = yield* runtimes.create({
+        projectRoot: clone,
+        checkout: { kind: "worktree", path: odd, branch: "feat-odd", repoRoot: clone },
+        input: { text: "work in an odd folder" },
+      } as never);
+      const first = yield* sessionsOf(thread.id, 1);
+      yield* first.completeTurn("done here");
+      yield* statusIs(thread.id, "idle");
+
+      const moved = yield* mover.move({ threadId: thread.id, to: hostB.hostId });
+
+      expect(moved.sourceKept).toContain("isn't a folder Gram made in its project's .worktrees");
+      expect(existsSync(odd)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 });

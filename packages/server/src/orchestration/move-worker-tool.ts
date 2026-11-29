@@ -20,6 +20,7 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import { ServerConfig } from "../config.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
 import { localMoveEnd, type MoveEnd, withOrigins } from "../host/move-end.ts";
+import { heldOf } from "../host/moved-folders.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import {
   EXCLUSIVE_STAYS,
@@ -147,8 +148,18 @@ const FROM_HERE =
   "Its branch was pushed from this computer with the user's own git sign-in, so a hosted machine may be refused a push to it. If it is, have it push a branch of its own and open a pull request from that.";
 
 const READS = "The workers on a machine can read each other's files.";
-const leavingHere = (path: string, to: string) =>
-  `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. Its folder here, ${path}, is removed once its session is open on ${to}, and the files git ignores in it (.env, installs, build output) go with it. Its conversation file here stays.`;
+const heldHere = (thread: Thread) =>
+  heldOf(thread)
+    .filter((held) => isLocalHost({ hostId: held.fromHost }))
+    .flatMap((held) => held.folders.map((folder) => folder.cwd));
+const listed = (paths: ReadonlyArray<string>) =>
+  paths.length === 1
+    ? `Its folder here, ${paths[0]}, is`
+    : `Its folders here, ${paths.join(", ")}, are`;
+const leavingHere = (paths: ReadonlyArray<string>, to: string) =>
+  `Its conversation and the files git doesn't ignore go to ${to}, and to a hidden ref at the repository's remote. ${listed(paths)} removed once its session is open on ${to}, if unchanged since they were kept, and the files git ignores in them go with them. Its conversation file here stays.`;
+const heldHereLine = (paths: ReadonlyArray<string>) =>
+  `${listed(paths)} what an earlier move left here: kept until its session is open here, then removed with the files git ignores in them, if unchanged since they were kept.`;
 const LANDING_HERE =
   "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
 
@@ -262,8 +273,18 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           Effect.map(({ to, down }) =>
             [
               `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work.`,
-              ...(isLocalHost(worker.checkout) ? [leavingHere(worker.checkout.path, to)] : []),
+              ...(isLocalHost(worker.checkout)
+                ? [
+                    leavingHere(
+                      [worker.checkout, ...(worker.extraCheckouts ?? [])]
+                        .filter((folder) => isLocalHost(folder))
+                        .map((folder) => folder.path),
+                      to,
+                    ),
+                  ]
+                : []),
               ...(down ? [LANDING_HERE] : []),
+              ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
               READS,
             ].join(" "),
           ),

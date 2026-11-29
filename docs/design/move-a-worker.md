@@ -161,8 +161,13 @@ turn on is the caller's own step.
    recorded (one the other machine says differs refuses the move), never taking a branch checked
    out in a folder here. It arrives untrusted until the user trusts it (`thread.trustFolder`, a
    the computer's own user's call, never a member's, a window's or an agent's; `arrivedUntrusted`). A folder here is removed only while it is exactly
-   as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`) and holds no other repository;
-   the conversation's files in the person's own CLI home stay. A folder here records no
+   as kept (`relocated.sourceHeld[].commit`, `MoveEnd.keptAsIs`: same tree, HEAD at or below,
+   not locked, no link at its path, no other repository, an ignored folder's included); the
+   conversation's files in the person's own CLI home stay, recorded (`relocated.leftHere`) so a
+   move back sets exactly that file aside, renamed, for the newer one. A move back down never
+   removes a folder an earlier move holds here: one still as kept lets go of its branch (its HEAD
+   detached) and stays owed until a session is open here. A folder made here is marked untrusted
+   in itself (`markUntrustedWorktree`), so every opener reads it. A folder here records no
    repository, so its project's origin says which it is.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
