@@ -240,7 +240,7 @@ export const makeWorkerMachineTools = ({
         name: "worker_machines",
         class: "read",
         description:
-          "The machines your workers run on (a worker: its own): each one's `packing`, size, `cap`, `room` (free slots: resting workers, done with nothing pending, take none), `inTurn` count and `workers`; for an orchestrator also its own machine and the workspace's `default`. `usage` and `pressure` as measured; one under `pressure` is a poor place for more workers. `machine` names one.",
+          "Your workers' machines (a worker: its own), each with `packing`, size, `cap`, `room` (free slots; resting workers take none), `inTurn`, `workers`, `usage` and `pressure` as measured (put no more workers on one under `pressure`); for an orchestrator, its own machine and the `default` too. `machine` names one.",
       },
       audience: ["orchestrator", "worker"],
       input: Schema.Struct({ machine: Schema.optionalKey(Schema.NonEmptyString) }),
