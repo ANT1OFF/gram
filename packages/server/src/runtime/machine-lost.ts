@@ -13,14 +13,14 @@ export const MACHINE_LOST_KEY = "machine-lost";
 export const machineLostText = (machine: string, during?: string): string =>
   `Note: ${machine}, the machine this session runs on, was lost and your last turn was cut off` +
   (during === undefined ? "" : ` while \`${during}\` ran`) +
-  ". Same conversation, resumed. Recent edits may be missing and whatever ran (shells, " +
-  "background tasks, subagents) stopped. Before you replay anything, check what happened: " +
+  ". Same conversation, resumed. Check for missing edits and see whether shells, background tasks " +
+  "and subagents finished, stopped or are still running. Before you replay anything, check " +
   "git status, the PR, what an outside call did. Rerun only what is confirmed not done or safe " +
   "to repeat, then carry on.";
 
 /** What a tool call the loss cut off ends with: it was stopped, how it ended is unknown. */
 export const machineLostToolText = (machine: string): string =>
-  `Interrupted: ${machine} was lost while this ran, so it stopped before it finished. Its result is unknown.`;
+  `Interrupted: Gram lost contact with ${machine} while this ran. Its result is unknown.`;
 
 /** The command of the first cut-off tool call that ran one, as the machine-lost card shows it. */
 export const commandDuring = (inputs: ReadonlyArray<unknown>): string | undefined => {

@@ -621,6 +621,11 @@ the local app, as the other `/machines/*` routes are.
   session end. The conversation shows that turn's card with Resume worker
   (`thread.resumeAfterMachineLost`): the same conversation gets Gram's note of what was cut off,
   which brings the machine back and its folder as last kept.
+- A cut-off turn can also continue when its host dials in late on the same disk while Gram is
+  still running. Gram waits up to 30 minutes from the disconnect, closes the previous session
+  by its handle, then reopens the conversation with a note about the interruption. Turns waiting
+  for the person's decision or stopped by the person stay held. A different disk still follows
+  the ordinary lost-machine and work restore path.
 - When the Claude Code or Codex CLI gets SIGKILL while its host stays up, Gram can continue the
   interrupted turn once in the same conversation. It names the signal, marks unfinished tool calls
   as interrupted, and asks the agent to check what worked and change its approach before retrying.

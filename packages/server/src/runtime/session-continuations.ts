@@ -5,6 +5,7 @@ import * as Exit from "effect/Exit";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import {
   afterMachineRestart,
+  MACHINE_RESTART_CONTINUATIONS,
   recentContinuations,
   type AfterMachineRestart,
 } from "./machine-restart.ts";
@@ -65,7 +66,7 @@ export const makeSessionContinuations = (
       return next;
     });
 
-  const continueAfterAgentKill = (rt: Runtime, reason: string) =>
+  const canContinue = (rt: Runtime) =>
     Effect.gen(function* () {
       const turn = rt.turn;
       if (
@@ -79,19 +80,19 @@ export const makeSessionContinuations = (
       )
         return false;
       const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
-      if (thread.parked || thread.role === "dream") return false;
+      return !thread.parked && thread.role !== "dream";
+    });
+
+  const spend = (threadId: ThreadId, maximum: number) =>
+    Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const recent = recentContinuations(sessionContinuations.get(rt.threadId) ?? [], now);
-      if (recent.length > 0) {
-        rt.endedReason =
-          reason + " Gram already continued after a session interruption in the last hour.";
-        return false;
-      }
-      sessionContinuations.set(rt.threadId, [now]);
+      const recent = recentContinuations(sessionContinuations.get(threadId) ?? [], now);
+      if (recent.length >= maximum) return false;
+      sessionContinuations.set(threadId, [...recent, now]);
       return true;
     });
 
-  return (
+  const forExit = (
     rt: Runtime,
     stopping: Runtime["stopping"],
     exit: Exit.Exit<void, AgentUnavailable>,
@@ -112,8 +113,20 @@ export const makeSessionContinuations = (
           ? rt.endedReason
           : undefined;
       rt.agentKilled = false;
-      const recoveredKill =
-        killed !== undefined && turnCut && (yield* continueAfterAgentKill(rt, killed));
-      return { restart, lostMachine, killed, recoveredKill };
+      const interrupted = turnCut && (killed !== undefined || lostMachine !== undefined);
+      const eligible = interrupted && (yield* canContinue(rt));
+      const recoveredKill = killed !== undefined && eligible && (yield* spend(rt.threadId, 1));
+      if (killed !== undefined && eligible && !recoveredKill)
+        rt.endedReason =
+          killed + " Gram already continued after a session interruption in the last hour.";
+      return {
+        restart,
+        lostMachine,
+        killed,
+        recoveredKill,
+        recoverLate: eligible && lostMachine !== undefined,
+      };
     });
+
+  return { forExit, reserveLate: (id: ThreadId) => spend(id, MACHINE_RESTART_CONTINUATIONS) };
 };
