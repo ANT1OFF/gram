@@ -1,0 +1,46 @@
+{
+  "title": "Threads across several repos",
+  "slug": "multi-repo",
+  "status": "approved",
+  "template": "options",
+  "current": 2,
+  "approved": 2,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-11-28"
+    },
+    {
+      "n": 2,
+      "file": "v2.html",
+      "created": "2026-11-28"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Repo sections",
+      "board": "a-repo-sections",
+      "shots": {
+        "dark": "shots/v2-a-repo-sections-pr-dark.png",
+        "light": "shots/v2-a-repo-sections-pr-light.png"
+      }
+    },
+    {
+      "name": "B Repo picker",
+      "board": "b-repo-picker",
+      "shots": {
+        "dark": "shots/v2-b-repo-picker-pr-dark.png",
+        "light": "shots/v2-b-repo-picker-pr-light.png"
+      }
+    },
+    {
+      "name": "C One tree",
+      "board": "c-one-tree",
+      "shots": {
+        "dark": "shots/v2-c-one-tree-pr-dark.png",
+        "light": "shots/v2-c-one-tree-pr-light.png"
+      }
+    }
+  ]
+}

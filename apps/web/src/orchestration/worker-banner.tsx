@@ -126,12 +126,13 @@ export function WorkerBanner({
           <FolderGit2 aria-hidden className="mt-0.5 size-icon-row shrink-0" />
           <span className="min-w-0">
             Works in <span className="text-foreground/80">{repos.primary}</span>
-            {repos.others.map((name) => (
+            {repos.others.map((name, index) => (
               <span key={name}>
-                , <span className="text-foreground/80">{name}</span>
+                {index === repos.others.length - 1 ? " and " : ", "}
+                <span className="text-foreground/80">{name}</span>
               </span>
             ))}
-            . Rewind, the diff panel and the review monitor follow {repos.primary} only.
+            . Undo and rewind put back {repos.primary} only, for now.
           </span>
         </p>
       )}

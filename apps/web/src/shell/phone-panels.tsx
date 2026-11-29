@@ -6,6 +6,7 @@ import { ROUND } from "@/shell/phone-button-style";
 import { usePhonePlace } from "@/shell/phone-title";
 import { useRouteThreadId } from "@/shell/route-params";
 import { useWorkspacePlaces } from "@/shell/titlebar-path";
+import { usePrTally } from "@/panels/use-pr-tally";
 import { useLayoutStore, type RightPanelTab } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -35,6 +36,7 @@ export function PhonePanelRow() {
   const changed = useThreadsStore((s) =>
     threadId === undefined ? 0 : (s.byId[threadId]?.git?.changedFiles ?? 0),
   );
+  const prs = usePrTally(threadId);
   if (threadId === undefined) return null;
   return (
     <nav
@@ -57,12 +59,19 @@ export function PhonePanelRow() {
           aria-label={
             tab === "diff" && changed > 0
               ? `${label}, ${changed} ${changed === 1 ? "file" : "files"} changed`
-              : label
+              : tab === "pr" && prs > 0
+                ? `PRs, ${prs} pull requests`
+                : label
           }
           className={cn(PHONE_SEGMENT, "text-muted-foreground hover:text-foreground")}
           onClick={() => openThreadPanel(threadId, tab)}
         >
-          {label}
+          {tab === "pr" && prs > 0 ? "PRs" : label}
+          {tab === "pr" && prs > 0 && (
+            <span aria-hidden className="text-muted-foreground tabular-nums">
+              {prs}
+            </span>
+          )}
           {tab === "diff" && changed > 0 && (
             <span aria-hidden className="tabular-nums opacity-80">
               {changed}

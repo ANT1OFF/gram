@@ -200,7 +200,7 @@ export function revealInFiles(threadId: string, root: string, path: string) {
 /**
  * Previews `path`, a file in one of the thread's checkout `roots`, with `line` to `end` highlighted
  * and scrolled to, and brings the right panel up on Files. For a file link in the transcript; a file
- * in the first root has its folders expanded in the tree.
+ * in one of the roots has its folders expanded in the tree.
  */
 export function showFileAt(
   threadId: ThreadId,
@@ -208,7 +208,7 @@ export function showFileAt(
   path: string,
   lines: { readonly line?: number | undefined; readonly end?: number | undefined } = {},
 ) {
-  const root = roots[0];
+  const root = roots.find((candidate) => path.startsWith(`${candidate}/`)) ?? roots[0];
   const relative =
     root !== undefined && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : undefined;
   const folders = (relative ?? "")
