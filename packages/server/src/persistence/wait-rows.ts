@@ -1,4 +1,4 @@
-import { NotFound, ThreadId, WaitId, WaitItem } from "@gram/contracts";
+import { NotFound, ThreadId, TurnId, WaitId, WaitItem } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlClient, SqlError } from "../platform/unstable.ts";
@@ -19,6 +19,8 @@ export type WaitRowsShape = Pick<
   | "markWaitsTold"
   | "listWaitWakes"
   | "clearWaitWakes"
+  | "putWakeStop"
+  | "wakeStopOf"
 >;
 
 const encodeItem = (item: WaitItem): string => JSON.stringify(Schema.encodeSync(WaitItem)(item));
@@ -91,6 +93,18 @@ export const makeWaitRows = ({
     );
 
   return {
+    putWakeStop: (threadId, turnId) =>
+      run(
+        sql`INSERT INTO wait_wake_stops (thread_id, turn_id) VALUES (${threadId}, ${turnId})
+          ON CONFLICT (thread_id) DO UPDATE SET turn_id = excluded.turn_id`.pipe(Effect.asVoid),
+      ),
+    wakeStopOf: (threadId) =>
+      run(
+        sql<{ turn_id: string }>`SELECT turn_id FROM wait_wake_stops
+          WHERE thread_id = ${threadId}`.pipe(
+          Effect.map((rows) => (rows[0] === undefined ? undefined : TurnId.make(rows[0].turn_id))),
+        ),
+      ),
     listWaits: (threadId, which = "open") =>
       run(
         (which === "open"

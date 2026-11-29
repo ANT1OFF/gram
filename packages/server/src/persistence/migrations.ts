@@ -519,6 +519,10 @@ const waitWakes = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE wait_items ADD COLUMN wake_at INTEGER`;
   yield* sql`CREATE INDEX wait_items_wakes ON wait_items (thread_id) WHERE wake_at IS NOT NULL`;
+  yield* sql`CREATE TABLE wait_wake_stops (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    turn_id TEXT NOT NULL
+  )`;
 });
 
 export const migrations = {

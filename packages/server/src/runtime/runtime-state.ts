@@ -34,7 +34,7 @@ import type { MessageAccumulator } from "./message-accumulator.ts";
 import type { ThreadFeedItem } from "../events/event-hub.ts";
 import type * as Deferred from "effect/Deferred";
 import type * as Semaphore from "effect/Semaphore";
-import type { AgentSession, CutOffBy } from "@gram/agents";
+import type { AgentSession } from "@gram/agents";
 import type { CostLedger } from "./cost-ledger.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
 import type { ActivityTracker } from "./activity.ts";
@@ -293,8 +293,6 @@ export interface Runtime {
   worktreeHookNote?: string | undefined;
   /** Who stopped the last turn (`stopNote`), told to the agent with the next input it is sent. */
   stopNote?: string | undefined;
-  /** Who `stopNote` names, for as long as it waits to be told. */
-  stoppedBy?: CutOffBy | undefined;
   switchSource?: AgentSession | undefined;
   /**
    * Set while a switch's old session stops, outside the lock: what it did meanwhile (asked a

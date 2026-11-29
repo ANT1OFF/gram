@@ -996,10 +996,7 @@ const make = Effect.gen(function* () {
       if (rt.session === undefined) return undefined;
       if (turnId !== undefined && rt.turn?.id !== turnId) return undefined;
       if (rt.turn === undefined) return { background: rt.session };
-      if (by !== undefined) {
-        rt.stopNote = stopNote(by);
-        rt.stoppedBy = by;
-      }
+      if (by !== undefined) rt.stopNote = stopNote(by);
       yield* clearPendingRequests(rt, "stop-requested");
       rt.stopAsked = rt.turn.id;
       rt.stopsPending = (rt.stopsPending ?? 0) + 1;
@@ -1047,6 +1044,9 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const rt = yield* getRuntime(threadId);
       const target = yield* locked(rt, claimStop(rt, options?.turnId, options?.by));
+      const by = options?.by;
+      if (target !== undefined && "turn" in target && by !== undefined && by.kind !== "gram")
+        yield* store.putWakeStop(threadId, target.turn.id);
       if (options?.endLimitWait === true) yield* cancelLimitWait(threadId);
       if (target !== undefined) yield* runStop(rt, target);
     });
@@ -1591,7 +1591,7 @@ const make = Effect.gen(function* () {
     send,
     interrupt,
     stopAtToolBoundary,
-    stoppedBy: (threadId) => Effect.sync(() => runtimes.get(threadId)?.stoppedBy),
+    queueHoldsFor,
     ...limitMethods,
     cancelLimitWait,
     credentialsChanged,
