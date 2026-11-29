@@ -1,5 +1,12 @@
 import { Undo2 } from "lucide-react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 
 import { ChoiceCheck } from "@/components/choice-check";
@@ -285,6 +292,8 @@ export interface OptionGroupOption<T extends string> {
    */
   readonly description?: string;
   readonly testId?: string;
+  /** Why it can't be picked, said on hover and to a screen reader; set only while it can't. */
+  readonly disabledReason?: string | undefined;
 }
 
 /**
@@ -311,7 +320,19 @@ export function OptionGroup<T extends string>({
 }) {
   const slab = useId();
   const cards = options.some((option) => option.description !== undefined);
-  const radios = useRovingRadios(options, value, onChange);
+  const radios = useRovingRadios(
+    options.filter((option) => !option.disabledReason),
+    value,
+    onChange,
+  );
+  const why = (option: OptionGroupOption<T>, control: ReactElement) =>
+    option.disabledReason ? (
+      <WhyDisabled key={option.value} reason={option.disabledReason}>
+        {control}
+      </WhyDisabled>
+    ) : (
+      control
+    );
   if (cards)
     return (
       <div className={cn("@container/options w-full", className)}>
@@ -326,7 +347,8 @@ export function OptionGroup<T extends string>({
         >
           {options.map((option) => {
             const checked = option.value === value;
-            return (
+            return why(
+              option,
               <button
                 key={option.value}
                 {...radios.itemProps(option.value)}
@@ -338,7 +360,7 @@ export function OptionGroup<T extends string>({
                   ? {}
                   : { "aria-description": option.description })}
                 data-testid={option.testId}
-                disabled={disabled}
+                disabled={disabled || !!option.disabledReason}
                 className={CHOICE_CARD}
               >
                 {checked && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
@@ -349,7 +371,7 @@ export function OptionGroup<T extends string>({
                 {option.description !== undefined && (
                   <span className="text-meta text-muted-foreground">{option.description}</span>
                 )}
-              </button>
+              </button>,
             );
           })}
         </div>
@@ -362,22 +384,25 @@ export function OptionGroup<T extends string>({
       onKeyDown={disabled ? undefined : radios.onKeyDown}
       className={cn(OPTION_GROUP, className)}
     >
-      {options.map((option) => (
-        <Button
-          key={option.value}
-          {...radios.itemProps(option.value)}
-          size="sm"
-          role="radio"
-          aria-checked={option.value === value}
-          variant="ghost"
-          className={cn(SEGMENT, SEGMENT_ROOMY)}
-          data-testid={option.testId}
-          disabled={disabled}
-        >
-          {option.value === value && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
-          {option.label}
-        </Button>
-      ))}
+      {options.map((option) =>
+        why(
+          option,
+          <Button
+            key={option.value}
+            {...radios.itemProps(option.value)}
+            size="sm"
+            role="radio"
+            aria-checked={option.value === value}
+            variant="ghost"
+            className={cn(SEGMENT, SEGMENT_ROOMY)}
+            data-testid={option.testId}
+            disabled={disabled || !!option.disabledReason}
+          >
+            {option.value === value && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
+            {option.label}
+          </Button>,
+        ),
+      )}
     </div>
   );
 }

@@ -38,6 +38,8 @@ export interface SeatedInstead {
   readonly refused: string;
   readonly name: string;
   readonly placement: WorkerPlacement;
+  /** Whether it joined a machine another spawn was bringing up, rather than starting one. */
+  readonly joined?: true;
 }
 
 export interface SandboxPrepared {
@@ -47,6 +49,8 @@ export interface SandboxPrepared {
 
 /** Where a spawn goes, as the planner decided it: the machine, and how to make it ready. */
 export interface SeatedPlan {
+  /** Whether it joins a machine another spawn is bringing up, in place of one with no room. */
+  readonly joined?: boolean;
   readonly name: string;
   readonly givesBack: boolean;
   readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
@@ -120,6 +124,7 @@ export const threadOfRequest = <T extends Placed>(
 /** How many places a spawn's `sandbox` names: more than one is refused (`sandboxMisasked`). */
 export const placesNamed = (asked: WorkerSandbox | undefined): number =>
   (asked?.own === true ? 1 : 0) +
+  (asked?.dedicated === true ? 1 : 0) +
   (asked?.shared === true ? 1 : 0) +
   (asked?.shareWith === undefined ? 0 : 1);
 
@@ -129,7 +134,7 @@ export const sandboxMisasked = (
   named: number,
 ): string | undefined =>
   named > 1 || (asked?.own === false && named > 0)
-    ? 'sandbox names one place: "own": true for a machine of its own, "shared": true for one of your shared machines, "shareWith" for a machine you name, or "own": false for yours.'
+    ? 'sandbox names one place: "own": true for a machine of its own, "dedicated": true for one that carries it alone, "shared": true for one of your shared machines, "shareWith" for a machine you name, or "own": false for yours.'
     : asked?.exclusive === true && asked.own !== true
       ? 'exclusive is for a machine of its own: give "own": true with it.'
       : undefined;
@@ -167,3 +172,17 @@ export const madeAlready = (
   arrives: false,
   placement,
 });
+
+/** How a spawn asking for a machine of its own has it started. */
+export const ownModeOf = (sandbox: WorkerSandbox): "exclusive" | "dedicated" | "own" =>
+  sandbox.exclusive === true ? "exclusive" : sandbox.dedicated === true ? "dedicated" : "own";
+
+/** What a spawn naming no place asks for, as a workspace that packs workers `packing` puts it. */
+export const sandboxOfDefault = (
+  packing: "shared" | "own" | "dedicated" | "orchestrator",
+): Pick<WorkerSandbox, "shared" | "own" | "dedicated"> =>
+  packing === "shared"
+    ? { shared: true }
+    : packing === "dedicated"
+      ? { dedicated: true }
+      : { own: true };

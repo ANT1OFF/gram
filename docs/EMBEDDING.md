@@ -570,11 +570,20 @@ to rules this Gram alone could get wrong. It says so in its choices answer:
 ```
 
 `workers` is how many workers a machine of each size is for, and `size` the size a machine
-starts at when none is named. A provider that says nothing of `sharing` is sent none of what
+starts at when none is named. `packing` (optional) is what the person's policy allows:
+`{ modes, default?, workersPerMachine? }`, with `modes` among `dedicated` and `follow-use`
+(`shared` is read as `follow-use`). An empty `modes` is a policy too, one that allows neither;
+a list of none this Gram knows says nothing. A `{shared: true}` spawn needs `follow-use`, a
+`{dedicated: true}` one `dedicated`, and either is refused (`packing_not_allowed`) before any
+machine is asked for; `{own: true}` and `exclusive` are always allowed, and an own machine
+takes no second worker where sharing isn't. A machine carries at most `workersPerMachine`, and
+one where sharing isn't allowed carries one. Settings → Workspace greys the choices it doesn't
+allow, with why. A provider that says nothing of `sharing` is sent none of what
 follows, and this Gram's own cap is all that bounds a machine.
 
-- `POST /hosts/start` carries `options.sharing: { mode }`, `own`, `exclusive` or `shared`, which
-  the provider keeps with the machine.
+- `POST /hosts/start` carries `options.sharing: { mode }`, `own`, `exclusive`, `dedicated` or
+  `shared`, which the provider keeps with the machine. A `dedicated` machine carries one worker
+  at a time: another is placed there, by naming it, once it stands empty.
 - `POST /hosts/workers` `{ kind: "worker", owner, name, orchestrator?, attach?: { worker,
   environment? }, detach?: [seat] }` takes a seat for a worker (`worker` is an id this Gram makes
   for it, kept as `spawnedBy.placement.seat`: every worker on a workers' machine has one, as
@@ -585,9 +594,10 @@ follows, and this Gram's own cap is all that bounds a machine.
   spawn is then refused in the provider's words, and a machine it started is given back. `404`
   or `501`: it keeps none. A `machine_full` for a machine under its cap carries `reason`:
   `headroom` (too little memory left for one more heavy step) or `unmeasured` (no fresh reading
-  of it). A `{shared: true}` spawn, or one the workspace packs by default, then goes on a new
-  shared machine with the same picks, asked for once: should that refuse it too, the spawn is
-  refused. A spawn that named the machine is refused, and so is a `machine_full` with no
+  of it). A `{shared: true}` spawn, or one the workspace packs by default, then goes on
+  another shared machine with the same picks: one a spawn beside it is bringing up, where that
+  has room, else a new one, asked for once. One refused again on a machine it joined gets a new
+  one; one refused on a machine it started is refused, so no spawn starts more than one. A spawn that named the machine is refused, and so is a `machine_full` with no
   `reason`, as before. For the next two minutes this Gram passes that machine over as full, as
   it does one whose `usage.room` is `false` while it holds a seat.
 - A provider that keeps something per machine for a worker (which machine may push its branches,

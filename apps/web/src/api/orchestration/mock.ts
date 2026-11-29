@@ -11,7 +11,7 @@ import type { createMockOrchestration } from "../mock-orchestration";
 import type { MockWorld } from "../mock-world";
 import type { OrchestrationApi } from "./types";
 import { MockInvalidState } from "../mock-fs";
-import { mockFailOpen } from "../mock-overrides";
+import { mockFailOpen, mockWorkerPacking } from "../mock-overrides";
 
 const throwIfOpenFailsByFlag = () => {
   const message = mockFailOpen();
@@ -92,6 +92,7 @@ export function createOrchestrationMock(
     },
     setOrchestratorCharter: (workspaceId, charter) =>
       orchestration.setCharter(workspaceId, charter),
+    workerPackingAllowance: async () => mockWorkerPacking() ?? null,
     setOrchestratorPaused: (workspaceId, paused) => orchestration.setPaused(workspaceId, paused),
     orchestratorLedger: (workspaceId) => orchestration.ledger(workspaceId),
     answerWorkerQuestion: (input) => orchestration.answerWorkerQuestion(input),

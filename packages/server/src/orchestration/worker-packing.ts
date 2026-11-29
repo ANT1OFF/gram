@@ -5,10 +5,16 @@ import {
   type Thread,
   type ThreadId,
   type WorkerLedgerEntry,
+  WORKERS_PER_MACHINE_MAX,
   type WorkerPacking,
   workerPackingOf,
   workersPerMachineOf,
 } from "@gram/contracts";
+import {
+  type PackingPick,
+  packingCap,
+  type WorkerPackingAllowance,
+} from "@gram/contracts/worker-packing-allowance";
 import { WORKER_MACHINE_PICKS, type WorkerMachinePick } from "../embedding/worker-machines.ts";
 import type { ProvidedWorkerMachine, SeatRefusal } from "../embedding/worker-seats.ts";
 import { compactWorkerRow } from "./ledger.ts";
@@ -245,11 +251,58 @@ export const packingOn = (
   );
   return said.includes("exclusive")
     ? "exclusive"
-    : said.includes("shared")
-      ? "shared"
-      : said.includes("own")
-        ? "own"
-        : undefined;
+    : said.includes("dedicated")
+      ? "dedicated"
+      : said.includes("shared")
+        ? "shared"
+        : said.includes("own")
+          ? "own"
+          : undefined;
+};
+
+/**
+ * How a spawn's `sandbox` asks for its machine, in the words a provider's policy is read in
+ * (`packingAllowed`). Undefined: it names a machine outright, which its provider decides.
+ */
+export const packingPickOf = (sandbox: {
+  readonly shareWith?: string | undefined;
+  readonly exclusive?: boolean | undefined;
+  readonly dedicated?: boolean | undefined;
+  readonly shared?: boolean | undefined;
+}): PackingPick | undefined =>
+  sandbox.shareWith !== undefined
+    ? undefined
+    : sandbox.exclusive === true
+      ? "exclusive"
+      : sandbox.dedicated === true
+        ? "dedicated"
+        : sandbox.shared === true
+          ? "shared"
+          : "own";
+
+const PICK_WORDS: Readonly<Record<PackingPick, string>> = {
+  orchestrator: "your machine",
+  own: "a machine of its own",
+  exclusive: "a machine never shared",
+  dedicated: "a dedicated machine, one worker at a time",
+  shared: "a shared machine",
+};
+
+/** What an orchestrator is told of a pick its person's provider's policy doesn't allow. */
+export const notAllowedWords = (
+  pick: PackingPick,
+  allowance: Pick<WorkerPackingAllowance, "modes"> | undefined,
+  defaulted: boolean,
+): string => {
+  const instead = pick === "dedicated" ? '{"shared": true}' : '{"dedicated": true}';
+  const how = [
+    ...new Set(allowance?.modes.map((mode) => (mode === "dedicated" ? "dedicated" : "shared"))),
+  ];
+  const allows =
+    how.length === 0
+      ? `it allows neither shared nor dedicated machines. Ask with sandbox: {"own": true}`
+      : `it allows ${how.join(" and ")} machines. Ask with sandbox: ${instead}, or {"own": true}`;
+  return `${defaulted ? "This workspace puts workers on " : "This worker asks for "}${PICK_WORDS[pick]}, which your organisation doesn't allow: ${allows} for a machine of its own.`;
 };
 
 type Picks = Partial<Record<WorkerMachinePick, string>>;
@@ -297,18 +350,29 @@ export const picksMismatch = (asked: Picks, machine: Picks | undefined): string 
 export const machineCap = (
   charter: Pick<OrchestratorCharter, "workersPerMachine"> | undefined,
   sharing:
-    | { readonly workers: Readonly<Record<string, number>>; readonly size?: string | undefined }
+    | {
+        readonly workers: Readonly<Record<string, number>>;
+        readonly size?: string | undefined;
+        readonly packing?: WorkerPackingAllowance | undefined;
+      }
     | undefined,
   machine: {
     readonly size?: string | undefined;
     readonly row?: ProvidedWorkerMachine | undefined;
     readonly said?: number | undefined;
+    /** How it was asked for: a `dedicated` machine carries one worker. */
+    readonly mode?: string | undefined;
   },
 ): number => {
   const size = machine.row?.size ?? machine.size ?? sharing?.size;
-  return workersPerMachineOf(
-    charter,
-    machine.row?.cap ?? machine.said ?? (size === undefined ? undefined : sharing?.workers[size]),
+  const allows = packingCap(sharing?.packing);
+  return Math.min(
+    workersPerMachineOf(
+      charter,
+      machine.row?.cap ?? machine.said ?? (size === undefined ? undefined : sharing?.workers[size]),
+    ),
+    allows ?? WORKERS_PER_MACHINE_MAX,
+    machine.mode === "dedicated" || machine.row?.mode === "dedicated" ? 1 : WORKERS_PER_MACHINE_MAX,
   );
 };
 
@@ -364,7 +428,9 @@ export const packingLine = (
       ? 'a spawn with no `sandbox` goes onto one of your shared hosted machines, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"own": true}` gives one its own)'
       : packing === "own"
         ? 'a spawn with no `sandbox` gets a hosted machine of its own, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"shared": true}` packs one)'
-        : "a spawn with no `sandbox` runs on your machine";
+        : packing === "dedicated"
+          ? 'a spawn with no `sandbox` gets a dedicated hosted machine, one worker at a time, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"shared": true}` packs one)'
+          : "a spawn with no `sandbox` runs on your machine";
   return `where workers run: ${where}${cap === undefined ? "" : `; at most ${cap} worker${cap === 1 ? "" : "s"} on one machine`}`;
 };
 

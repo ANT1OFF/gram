@@ -114,3 +114,34 @@ describe("OptionGroup keyboard", () => {
     expect(screen.getAllByRole("radio").map((radio) => radio.tabIndex)).toEqual([0, -1]);
   });
 });
+
+describe("OptionGroup choices that can't be picked", () => {
+  it.each([
+    ["segmented", false],
+    ["cards", true],
+  ])("can't be clicked, says why, and the arrow keys pass over it (%s)", (_name, described) => {
+    const onChange = vi.fn();
+    render(
+      <OptionGroup
+        label="Pick"
+        value="a"
+        onChange={onChange}
+        options={(["a", "b", "c"] as const).map((each) => ({
+          value: each,
+          label: each.toUpperCase(),
+          ...(described ? { description: `About ${each}` } : {}),
+          ...(each === "b" ? { disabledReason: "Not allowed here" } : {}),
+        }))}
+      />,
+    );
+    const [a, b, c] = screen.getAllByRole("radio");
+    expect(b!.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(b!);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByText("Not allowed here")).toBeTruthy();
+    a!.focus();
+    fireEvent.keyDown(a!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(c);
+    expect(onChange).toHaveBeenCalledWith("c");
+  });
+});

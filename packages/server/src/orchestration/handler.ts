@@ -1,5 +1,6 @@
 import {
   InvalidState,
+  NotFound,
   OrchestrationRpcs,
   type DraftId,
   type ThreadId,
@@ -19,12 +20,25 @@ import { makeFinishedWorkers } from "./finished-workers.ts";
 import { routineHandlers } from "../routines/routines.ts";
 import { Orchestration } from "./service.ts";
 import { clientInput } from "../runtime/user-input.ts";
+import { OnDemand } from "../embedding/on-demand.ts";
+import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
+import { WorkerHosts } from "../host/worker-host.ts";
+import { packingAllowanceOf } from "./worker-placed.ts";
 
 /** `workspace.*`, `orchestrator.*`, `thread.detach` and `thread.joinWorkspace`. */
 export const orchestrationHandlers = Effect.gen(function* () {
   const orchestration = yield* Orchestration;
   const runtimes = yield* ThreadRuntimes;
   const config = yield* ServerConfig;
+  const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+  const machines = {
+    store: yield* ThreadStore,
+    onDemand: Option.getOrUndefined(yield* Effect.serviceOption(OnDemand)),
+    signedIn: Option.getOrUndefined(yield* Effect.serviceOption(SignedInWorkers)),
+    workerHosts: Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts)),
+    joined: () => (remoteHosts === undefined ? [] : remoteHosts.list()),
+  };
   const finished = makeFinishedWorkers({
     store: yield* ThreadStore,
     archive: Option.getOrUndefined(yield* Effect.serviceOption(ThreadArchive)),
@@ -124,6 +138,24 @@ export const orchestrationHandlers = Effect.gen(function* () {
     },
     "orchestrator.setCharter": ({ workspaceId, charter }) =>
       orchestration.setCharter(workspaceId, charter),
+    "orchestrator.workerPacking": ({ workspaceId }) =>
+      Effect.gen(function* () {
+        const reader = yield* currentReader;
+        const state = (yield* orchestration.listWorkspaces).find(
+          (each) =>
+            each.workspace.id === workspaceId &&
+            readerMay(
+              reader,
+              privacyOfWorkspace(each.workspace.id, each.workspace.orchestratorThreadId),
+            ),
+        );
+        if (state === undefined)
+          return yield* new NotFound({ entity: "workspace", id: workspaceId });
+        const holder = state.workspace.orchestratorThreadId;
+        const allowance =
+          holder === undefined ? undefined : yield* packingAllowanceOf(machines, holder);
+        return allowance ?? null;
+      }),
     "orchestrator.setPaused": ({ workspaceId, paused }) =>
       orchestration.setPaused(workspaceId, paused),
     "orchestrator.ledger": ({ workspaceId }) => orchestration.ledger(workspaceId),

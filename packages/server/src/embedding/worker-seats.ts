@@ -15,7 +15,7 @@ import { callOutside } from "./outside.ts";
  */
 
 /** How a machine may be shared, as its start says it. */
-export const MachineSharing = Schema.Literals(["own", "exclusive", "shared"]);
+export const MachineSharing = Schema.Literals(["own", "exclusive", "dedicated", "shared"]);
 export type MachineSharing = typeof MachineSharing.Type;
 export const isMachineSharing = Schema.is(MachineSharing);
 
