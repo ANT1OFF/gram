@@ -255,12 +255,33 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       : makeWorkerMove({ hosts, store, runtimes: deps.runtimes });
   });
 
+  const owing = new Set<ThreadId>();
+  let looked = false;
   const settleOwed: Effect.Effect<void> = Effect.gen(function* () {
+    if (!looked) {
+      looked = true;
+      for (const thread of yield* store.listThreads)
+        if (thread.relocated?.handOver !== undefined || thread.relocated?.sourceHeld !== undefined)
+          owing.add(thread.id);
+    }
+    if (owing.size === 0) return;
     const mover = yield* moverOf;
-    for (const thread of yield* store.listThreads) {
-      if (thread.relocated?.handOver !== undefined) yield* settle(thread);
-      if (thread.relocated?.sourceHeld !== undefined)
-        yield* mover?.release(thread.id) ?? Effect.void;
+    for (const id of owing) {
+      const thread = yield* store.getThread(id).pipe(Effect.option);
+      if (thread._tag === "None") {
+        owing.delete(id);
+        continue;
+      }
+      if (thread.value.relocated?.handOver !== undefined) yield* settle(thread.value);
+      if (thread.value.relocated?.sourceHeld !== undefined)
+        yield* mover?.release(id) ?? Effect.void;
+      const after = yield* store.getThread(id).pipe(Effect.option);
+      const owes =
+        after._tag === "Some" &&
+        (after.value.relocated?.sourceHeld !== undefined ||
+          (after.value.relocated?.handOver !== undefined &&
+            after.value.relocated.handOver.failed === undefined));
+      if (!owes) owing.delete(id);
     }
   }).pipe(Effect.catchCause(() => Effect.void));
 
@@ -292,6 +313,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           settle,
         })
         .pipe(Effect.mapError((error) => fail(error.message)));
+      owing.add(worker.id);
       const push = pushNote(
         yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)),
       );
