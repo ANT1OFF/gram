@@ -362,25 +362,27 @@ export const makeSharedFolders = (
           const own = sideThatNotes(kept.server);
           const there = sideThatNotes(kept.host);
           const base = yield* readBaseNoneIfUnnamed(hostId, workspaceId);
-          const done = yield* kind === undefined
-            ? syncRound(
-                own.side,
-                there.side,
-                base,
-                { ...budget, enough: () => isFlushing(key) },
-                { planned: kept.planned },
-              )
-            : syncRound(
-                own.side,
-                there.side,
-                base,
-                {
-                  steps: Number.POSITIVE_INFINITY,
-                  within: Duration.infinity,
-                  until: kind.flushUntil,
-                },
-                { upOnly: true, planned: kept.planned },
-              );
+          const done = yield* (
+            kind === undefined
+              ? syncRound(
+                  own.side,
+                  there.side,
+                  base,
+                  { ...budget, enough: () => isFlushing(key) },
+                  { planned: kept.planned },
+                )
+              : syncRound(
+                  own.side,
+                  there.side,
+                  base,
+                  {
+                    steps: Number.POSITIVE_INFINITY,
+                    within: Duration.infinity,
+                    until: kind.flushUntil,
+                  },
+                  { upOnly: true, planned: kept.planned },
+                )
+          ).pipe(Effect.ensuring(kept.ended));
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);

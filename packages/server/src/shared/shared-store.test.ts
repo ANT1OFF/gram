@@ -121,6 +121,7 @@ const folders = (
     maxBytes?: number;
     threads?: Effect.Effect<ReadonlyArray<Thread>>;
     readsAfterFirst?: Duration.Input;
+    round?: Duration.Input;
     machine?: (shared: HostShared) => HostShared;
   } = {},
 ) =>
@@ -137,7 +138,7 @@ const folders = (
       join(dir, "data"),
       { get },
       "1 hour",
-      { round: "10 seconds", firstCopy: "10 seconds" },
+      { round: options.round ?? "10 seconds", firstCopy: "10 seconds" },
       { steps: 200, within: "20 seconds" },
       {
         sql,
@@ -189,6 +190,12 @@ const kept = (hash: string) =>
 const keptText = (hash: string) => readFile(join(objects(), hash), "utf8");
 const partials = async () =>
   (await readdir(objects()).catch(() => [])).filter((n) => n.startsWith(".partial-"));
+
+const has = (root: string, path: string) =>
+  stat(join(root, path)).then(
+    () => true,
+    () => false,
+  );
 
 const leftInStore = async () => ({
   partials: await partials(),
@@ -836,13 +843,13 @@ describe("the shared store's lifetime and its machines", () => {
     );
   });
 
-  it("logs no conflict for a copy to the machine that didn't land", async () => {
+  it("logs no conflict for a copy the machine refused", async () => {
     let refusing = false;
     const machine = (shared: HostShared): HostShared => ({
       ...shared,
       write: (workspaceId, write) =>
         refusing && write.path === "verdict.md"
-          ? Effect.fail(new HostUnavailable({ hostId: REMOTE, message: "gone" }))
+          ? Effect.succeed({ placed: false })
           : shared.write(workspaceId, write),
     });
     await run(
@@ -865,4 +872,106 @@ describe("the shared store's lifetime and its machines", () => {
       }),
     );
   });
+
+  it("keeps a machine's losing version when the answer to the write that replaced it is lost", async () => {
+    let losing = false;
+    const machine = (shared: HostShared): HostShared => ({
+      ...shared,
+      write: (workspaceId, write) =>
+        losing && write.path === "verdict.md"
+          ? shared
+              .write(workspaceId, write)
+              .pipe(
+                Effect.andThen(
+                  Effect.fail(new HostUnavailable({ hostId: REMOTE, message: "answer lost" })),
+                ),
+              )
+          : shared.write(workspaceId, write),
+    });
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ machine });
+        yield* Effect.promise(() => writeFile(join(s.own, "verdict.md"), "agreed"));
+        yield* s.f.forSession(threadOn(REMOTE));
+        yield* s.logged("verdict.md", "agreed");
+        yield* Effect.promise(async () => {
+          await writeFile(join(s.there, "verdict.md"), "there");
+          await at(join(s.there, "verdict.md"), 1_800_000_000);
+          await writeFile(join(s.own, "verdict.md"), "here");
+          await at(join(s.own, "verdict.md"), 1_800_000_100);
+        });
+        losing = true;
+        yield* s.inStep;
+        losing = false;
+        expect(yield* Effect.promise(() => readFile(join(s.there, "verdict.md"), "utf8"))).toBe(
+          "here",
+        );
+        const versions = yield* eventually(s.history("verdict.md"), (all) =>
+          all.some((v) => v.sha256 === sha("there")),
+        );
+        expect(versions.find((v) => v.sha256 === sha("there"))).toMatchObject({
+          hostId: REMOTE,
+          conflict: true,
+          kept: true,
+        });
+        expect(yield* Effect.promise(() => keptText(sha("there")))).toBe("there");
+      }),
+    );
+  });
+
+  for (const winner of ["machine", "control plane"] as const)
+    it(`loses no ${winner === "machine" ? "control plane's" : "machine's"} losing version to rounds cut off by their own wait`, async () => {
+      await run(
+        Effect.gen(function* () {
+          const s = yield* folders({ every: "1 hour", round: "12 millis" });
+          const names = Array.from({ length: 40 }, (_, n) => `note-${n}.md`);
+          yield* Effect.promise(async () => {
+            for (const name of names) await writeFile(join(s.own, name), "agreed");
+          });
+          for (let n = 0; n < 200; n++) {
+            yield* s.inStep;
+            if (yield* Effect.promise(() => has(s.there, names.at(-1)!))) break;
+          }
+          yield* s.logged(names.at(-1)!, "agreed");
+          const [earlier, later] = winner === "machine" ? [s.own, s.there] : [s.there, s.own];
+          yield* Effect.promise(async () => {
+            for (const name of names) {
+              await writeFile(join(earlier, name), `loser ${name}`);
+              await at(join(earlier, name), 1_800_000_000);
+              await writeFile(join(later, name), `winner ${name}`);
+              await at(join(later, name), 1_800_000_100);
+            }
+          });
+          for (let n = 0; n < 60; n++) {
+            yield* s.inStep;
+            yield* Effect.sleep("20 millis");
+          }
+          // Once the store has caught up, each loser is still where it was, or logged and kept.
+          const lost = yield* eventually(
+            Effect.gen(function* () {
+              const missing: string[] = [];
+              for (const name of names) {
+                const loser = `loser ${name}`;
+                const still = yield* Effect.promise(() =>
+                  readFile(join(earlier, name), "utf8").catch(() => ""),
+                );
+                if (still === loser) continue;
+                const row = (yield* s.history(name)).find((v) => v.sha256 === sha(loser));
+                if (row?.kept !== true) missing.push(name);
+              }
+              return missing;
+            }),
+            (missing) => missing.length === 0,
+            15_000,
+          );
+          expect(lost).toEqual([]);
+          const left = yield* eventually(
+            Effect.promise(() => leftInStore()),
+            (inStore) => inStore.staged.length === 0,
+            15_000,
+          );
+          expect(left.staged).toEqual([]);
+        }),
+      );
+    }, 90_000);
 });
