@@ -52,7 +52,7 @@ export function useHostedPaneView(
     const sync = () => {
       cancel = undefined;
       const box = node.getBoundingClientRect();
-      const covered = paneCovered(document, node);
+      const covered = paneCovered(document, node) || box.width < 1 || box.height < 1;
       const now = covered ? "covered" : `${box.left} ${box.top} ${box.width} ${box.height}`;
       if (now === sent) return;
       sent = now;

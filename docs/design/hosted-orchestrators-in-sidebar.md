@@ -255,11 +255,17 @@ Still open, each with the default the build takes:
   navigation or title bar of its own ([EMBEDDED_WEB_APP.md](../EMBEDDED_WEB_APP.md#inside-another-apps-window)).
 - **The view** (`site-pane.ts`). One `WebContentsView` per main window, made on the first
   `showPane` and kept while hidden; another workspace takes its place. It has the site window's
-  partition, web preferences, preload, navigation rules and turn grant, and its contents are marked
+  partition, web preferences, preload, permission rules and turn grant, and its contents are marked
   as a decision window's, so the app's bridge refuses them. A new view asks for the one-time sign-in
   only after the person's own click or Enter in the app's page, as a window does; once that
   sign-in lands on the server's own page, main loads the pane page, and the view shows only once
   the pane page has loaded.
+- **Its origin.** A window may go to any `https:` page, since its title then names the other host;
+  the pane has no title of its own and sits under the app's, so it stays on the server's origin,
+  and any other page goes through the link-trust prompt. A server whose site sends the pane
+  elsewhere to sign in (another identity provider) shows in its own window instead.
+- **Focus.** The view takes the keys as it first shows. Hidden for an overlay, it gives them back
+  to the app's page only if it had them, and takes them again after only then.
 - **Bounds.** The local page's `/hosted` route draws an empty box under the title bar and sends
   its box in CSS pixels as it moves (a `ResizeObserver`, the window's size). Main scales it by the
   page's zoom and holds it inside the window's content (`site-pane-bounds.ts`).

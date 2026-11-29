@@ -115,10 +115,11 @@ const BOX = { x: 260, y: 40, width: 700, height: 600 };
 
 const setup = () => {
   const asked: Array<string> = [];
+  const offered: Array<string> = [];
   const windows = makeSiteWindows({
     preload: "/site-preload.js",
     turnGrant: () => undefined,
-    openLink: () => undefined,
+    openLink: (url) => offered.push(url),
     signIn: async (origin, workspace) => {
       asked.push(`${origin} ${workspace}`);
       return SIGN_IN;
@@ -126,7 +127,7 @@ const setup = () => {
   });
   const win = new FakeWindow();
   appEvents.emit("web-contents-created", {}, win.webContents);
-  return { panes: windows.pane, windows, win, app: win.webContents, asked };
+  return { panes: windows.pane, windows, win, app: win.webContents, asked, offered };
 };
 
 const landed = (view: FakeView, url: string) => {
@@ -202,6 +203,46 @@ describe("a server's site in the main window's pane", () => {
     expect(view.visible).toBe(true);
     app.fire("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     expect(view.visible).toBe(false);
+  });
+
+  it("keeps to the server's origin: another site goes through the link-trust prompt", async () => {
+    const { panes, app, offered } = setup();
+    panes.show(ORIGIN, "hw-1", PANE, BOX, app as never);
+    const view = FakeView.made.at(-1)!;
+    await vi.waitFor(() => expect(view.webContents.loads).toHaveLength(1));
+    landed(view, PANE);
+    const inside = { url: `${ORIGIN}/pane/w/hw-1/t/1`, preventDefault: vi.fn() };
+    view.webContents.fire("will-navigate", inside);
+    expect(inside.preventDefault).not.toHaveBeenCalled();
+    for (const event of ["will-navigate", "will-redirect"]) {
+      const away = { url: "https://phish.example/", preventDefault: vi.fn() };
+      view.webContents.fire(event, away);
+      expect(away.preventDefault, event).toHaveBeenCalled();
+    }
+    expect(offered).toEqual(["https://phish.example/"]);
+  });
+
+  it("takes the keys as it opens, and after an overlay only if it had them", async () => {
+    const { panes, app } = setup();
+    panes.show(ORIGIN, "hw-1", PANE, BOX, app as never);
+    const view = FakeView.made.at(-1)!;
+    await vi.waitFor(() => expect(view.webContents.loads).toHaveLength(1));
+    landed(view, PANE);
+    expect(view.webContents.focused).toBe(true);
+    // The person typed in the app's own page; a toast comes and goes over the pane.
+    view.webContents.focused = false;
+    app.focused = true;
+    panes.hide(app as never);
+    panes.show(ORIGIN, "hw-1", PANE, BOX, app as never);
+    expect(view.webContents.focused).toBe(false);
+    // Typing in the pane; an overlay comes and goes: the keys go back to the pane.
+    view.webContents.focused = true;
+    app.focused = false;
+    panes.hide(app as never);
+    expect(app.focused).toBe(true);
+    view.webContents.focused = false;
+    panes.show(ORIGIN, "hw-1", PANE, BOX, app as never);
+    expect(view.webContents.focused).toBe(true);
   });
 
   it("keeps one view per window: another workspace takes its place", async () => {

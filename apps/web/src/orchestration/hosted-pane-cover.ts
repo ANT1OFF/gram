@@ -12,6 +12,7 @@ export const PANE_OVERLAYS = [
   '[role="listbox"]',
   '[role="dialog"]',
   '[role="alertdialog"]',
+  "dialog[open]",
   '[data-testid="toast-dock"] > *',
   '[data-testid="nav-auto-hide"]',
   '[data-testid="nav-dock-sheet"]',

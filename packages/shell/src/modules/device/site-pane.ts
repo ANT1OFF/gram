@@ -15,6 +15,7 @@ interface Pane {
   readonly view: WebContentsView;
   wanted: boolean;
   panePageLoaded: boolean;
+  focusOnShow: boolean;
   readonly stopFollowingAppPage: () => void;
 }
 
@@ -23,8 +24,11 @@ interface Pane {
  * (`docs/design/hosted-orchestrators-in-sidebar.md`, O1): a `WebContentsView` main lays over the
  * main pane's bounds, with the site window's partition, preload, rules and one-time sign-in, so
  * one sign-in serves both. The app's page only says where the pane is and which workspace it
- * shows; it never sees the view's content and gets no bridge to it. One view per window: another
- * workspace takes its place, and hiding it keeps it for a return.
+ * shows; it never sees the view's content and gets no bridge to it. Unlike a window, whose title
+ * names another host, the pane keeps to the server's origin: any other page goes through the
+ * link-trust prompt. It takes the keys when it first shows, and after an overlay only if it had
+ * them. One view per window: another workspace takes its place, and hiding it keeps it for a
+ * return.
  */
 export const makeSitePanes = (shared: SiteShared) => {
   const panes = new Map<BrowserWindow, Pane>();
@@ -39,9 +43,10 @@ export const makeSitePanes = (shared: SiteShared) => {
   const showIfReady = (win: BrowserWindow, pane: Pane) => {
     const shown = pane.wanted && pane.panePageLoaded;
     if (pane.view.getVisible() === shown) return;
+    if (!shown) pane.focusOnShow = pane.view.webContents.isFocused();
     pane.view.setVisible(shown);
-    if (shown) pane.view.webContents.focus();
-    else if (pane.view.webContents.isFocused() && !win.isDestroyed()) win.webContents.focus();
+    if (shown && pane.focusOnShow) pane.view.webContents.focus();
+    else if (!shown && pane.focusOnShow && !win.isDestroyed()) win.webContents.focus();
   };
 
   const make = (
@@ -71,6 +76,7 @@ export const makeSitePanes = (shared: SiteShared) => {
       view,
       wanted: true,
       panePageLoaded: false,
+      focusOnShow: true,
       stopFollowingAppPage: () => {
         from.removeListener("did-start-navigation", navigated);
         from.removeListener("render-process-gone", hideAsAppPageGoes);
@@ -83,10 +89,14 @@ export const makeSitePanes = (shared: SiteShared) => {
       step = "pane page";
       void contents.loadURL(page).catch(() => undefined);
     };
-    guardSite(contents, origin, win, shared, {
-      handingOff: () => step === "handoff",
-      refused: load,
-    });
+    guardSite(
+      contents,
+      origin,
+      win,
+      shared,
+      { handingOff: () => step === "handoff", refused: load },
+      (url) => onOrigin(url, origin),
+    );
     const landed = () => {
       if (step === "handoff") return load();
       step = "loaded";

@@ -71,9 +71,9 @@ export const watchSiteGestures = (contents: WebContents): SiteGestures => {
 };
 
 /**
- * Keeps `contents`, `origin`'s site, where a site may be: `https:` pages stay, anything else and
- * every new window goes through the app's link-trust prompt for `owner`, one prompt in three
- * seconds. While `handingOff()` says the one-time sign-in's request is under way, a redirect off the
+ * Keeps `contents`, `origin`'s site, where a site may be: what `stays` keeps (in a window, any
+ * `https:` page, since its title names another host) stays, anything else and every new window
+ * goes through the app's link-trust prompt for `owner`, one prompt in three seconds. While `handingOff()` says the one-time sign-in's request is under way, a redirect off the
  * origin is refused and `refused()` loads the page instead, so its headers go nowhere else.
  */
 export const guardSite = (
@@ -82,6 +82,7 @@ export const guardSite = (
   owner: BrowserWindow,
   shared: Pick<SiteShared, "openLink">,
   handoff: { readonly handingOff: () => boolean; readonly refused: () => void },
+  stays: (url: string) => boolean = (url) => staysIn(url, origin),
 ): void => {
   markDecisionWindow(contents);
   let offered = -Infinity;
@@ -101,7 +102,7 @@ export const guardSite = (
       handoff.refused();
       return;
     }
-    if (staysIn(event.url, origin)) return;
+    if (stays(event.url)) return;
     event.preventDefault();
     offer(event.url);
   };
