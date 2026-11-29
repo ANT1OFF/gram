@@ -1,6 +1,8 @@
 import type { Checkout } from "./domain.ts";
 
 const SEGMENT = /^[A-Za-z0-9._-]+$/;
+const HASH = /^[0-9a-f]{16}$/;
+const HASH_SUFFIX = "+".length + 16;
 
 const parsed = (text: string): unknown => {
   try {
@@ -23,15 +25,12 @@ export const checkoutRepoOf = (checkout: Pick<Checkout, "cloneIdentity">): strin
   if (!Array.isArray(parts) || parts.length !== 5) return undefined;
   const path: unknown = parts[4];
   if (typeof path !== "string") return undefined;
-  const segments = path
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split("/")
-    .filter((segment) => segment !== "");
-  if (segments.length !== 2 || !segments.every((segment) => SEGMENT.test(segment))) {
-    return undefined;
-  }
-  return `${segments[0]}/${segments[1]}`;
+  const segments = path.split("/").filter((segment) => segment !== "");
+  if (segments.length !== 2) return undefined;
+  const [owner = "", named = ""] = segments;
+  const name = named.endsWith(".git") ? named.slice(0, -".git".length) : named;
+  if (!SEGMENT.test(owner) || !SEGMENT.test(name)) return undefined;
+  return `${owner}/${name}`;
 };
 
 /** `owner/name` compared as GitHub does, without regard to case. */
@@ -49,8 +48,9 @@ export const checkoutRepoName = (checkout: Pick<Checkout, "cloneIdentity" | "rep
 export const folderRepoName = (path: string): string => {
   const base =
     path
-      .replace(/[\\/]+$/, "")
       .split(/[\\/]/)
-      .pop() ?? path;
-  return base.replace(/\+[0-9a-f]{16}$/, "") || base;
+      .filter((segment) => segment !== "")
+      .at(-1) ?? path;
+  const cut = base.length - HASH_SUFFIX;
+  return cut > 0 && base[cut] === "+" && HASH.test(base.slice(cut + 1)) ? base.slice(0, cut) : base;
 };
