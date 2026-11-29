@@ -145,7 +145,16 @@ export const GitCheckoutLive = Layer.effect(
                       : provide(removalError(error, root)),
                 ),
               );
-            const checkout = yield* withOrigin(created.checkout, created.checkout.repoRoot ?? root);
+            const placed = yield* withOrigin(created.checkout, created.checkout.repoRoot ?? root);
+            const asked =
+              placed.branchMade === true
+                ? yield* provide(originIdentityAt(placed.path))
+                : undefined;
+            const { branchMade: _unproven, ...unmade } = placed;
+            const checkout: Checkout =
+              placed.branchMade === true && (asked === undefined || asked !== placed.cloneIdentity)
+                ? unmade
+                : placed;
             return created.reused || checkout.kind !== "worktree"
               ? checkout
               : { ...checkout, worktreeSetup: yield* provide(markNewWorktree(checkout.path)) };

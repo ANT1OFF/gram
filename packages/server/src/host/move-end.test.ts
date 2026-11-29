@@ -3,6 +3,7 @@
 // that was there before), so the provider never grants a branch on Gram's word that isn't the
 // worker's.
 import { execFileSync } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import type { Checkout } from "@gram/contracts";
@@ -58,6 +59,14 @@ const sh = (cwd: string, ...args: string[]) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" },
   }).trim();
 
+const SHOP = "https://github.com/acme/shop.git";
+
+/** A clone whose origin reads as the GitHub repository it stands for, served from `bare`. */
+const asShop = (clone: string, bare: string) => {
+  sh(clone, "remote", "set-url", "origin", SHOP);
+  sh(clone, "config", `url.${bare}.insteadOf`, SHOP);
+};
+
 const identify = (cwd: string) => {
   sh(cwd, "config", "user.email", "t@t");
   sh(cwd, "config", "user.name", "t");
@@ -86,6 +95,7 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
         sh(seed, "push", "--quiet", "origin", "grace/pr");
         const clone = join(dir, "clone");
         sh(dir, "clone", "--quiet", bare, clone);
+        asShop(clone, bare);
         const end = localMoveEnd({
           proc: yield* Proc,
           worktrees: { remove: () => Effect.void },
@@ -177,6 +187,19 @@ describe.skipIf(!hasGit)("the branch a move up names, with real git", () => {
   );
 });
 
+/** Names what a move up from a clone would name, as GitHub's acme/shop. */
+const namer = Effect.gen(function* () {
+  const end = localMoveEnd({
+    proc: yield* Proc,
+    worktrees: { remove: () => Effect.void },
+    projects: Effect.succeed([]),
+    dataDir: tempDir(),
+  });
+  const identity = cloneIdentityOf("https://github.com/acme/shop.git")!;
+  return (checkout: Checkout) =>
+    upHandOverOf(end, { ...checkout, cloneIdentity: identity }, "this computer");
+});
+
 /** A remote with main, and a colleague's grace/pr pushed after this computer cloned it. */
 const staleWorld = (dir: string) => {
   const bare = join(dir, "shop.git");
@@ -191,6 +214,7 @@ const staleWorld = (dir: string) => {
   // This computer cloned before the colleague pushed grace/pr.
   const clone = join(dir, "clone");
   sh(dir, "clone", "--quiet", bare, clone);
+  asShop(clone, bare);
   identify(clone);
   sh(seed, "checkout", "--quiet", "-b", "grace/pr");
   write(join(seed, "grace.txt"), "grace\n");
@@ -208,18 +232,6 @@ const staleWorld = (dir: string) => {
 describe.skipIf(!hasGit)(
   "the branch a move up names, when a fetch or a stale clone brought someone's commits",
   () => {
-    const namer = Effect.gen(function* () {
-      const end = localMoveEnd({
-        proc: yield* Proc,
-        worktrees: { remove: () => Effect.void },
-        projects: Effect.succeed([]),
-        dataDir: tempDir(),
-      });
-      const identity = cloneIdentityOf("https://github.com/acme/shop.git")!;
-      return (checkout: Checkout) =>
-        upHandOverOf(end, { ...checkout, cloneIdentity: identity }, "this computer");
-    });
-
     it.live(
       "a clone that hadn't fetched the colleague's branch: the branch isn't made, nor named",
       () =>
@@ -307,3 +319,107 @@ describe.skipIf(!hasGit)(
     );
   },
 );
+
+/** A clone with a branch Gram made and this computer pushed: `feat/cart`. */
+const madeAndPushed = (dir: string) =>
+  Effect.gen(function* () {
+    const { clone, commit } = staleWorld(dir);
+    const own = yield* createWorktree({
+      repoPath: clone,
+      branch: "feat/cart",
+      base: "main",
+      openCheckouts: [],
+    });
+    expect(own.checkout.branchMade).toBe(true);
+    identify(own.checkout.path);
+    commit(own.checkout.path, "cart.txt");
+    sh(own.checkout.path, "push", "--quiet", "origin", "feat/cart");
+    return { clone, own };
+  });
+
+describe.skipIf(!hasGit)("the branch a move up names, where origin isn't what it was", () => {
+  it.live("a fork set up as origin: the repository named isn't the one asked, so nothing", () =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      const { bare, clone, commit, grace } = staleWorld(dir);
+      const named = yield* namer;
+      // As `gh repo fork --remote` leaves it: the project's origin is now upstream, a fork origin.
+      const fork = join(dir, "fork.git");
+      sh(dir, "clone", "--quiet", "--bare", bare, fork);
+      sh(fork, "branch", "-D", "grace/pr");
+      const FORK = "https://github.com/grace-fork/shop.git";
+      sh(clone, "remote", "rename", "origin", "upstream");
+      sh(clone, "remote", "add", "origin", FORK);
+      sh(clone, "config", `url.${fork}.insteadOf`, FORK);
+      sh(clone, "fetch", "--quiet", "upstream");
+      const at = yield* createWorktree({
+        repoPath: clone,
+        branch: "grace/pr",
+        base: "upstream/grace/pr",
+        openCheckouts: [],
+      });
+      identify(at.checkout.path);
+      commit(at.checkout.path, "fix.txt");
+      sh(at.checkout.path, "push", "--quiet", "upstream", "grace/pr");
+      sh(at.checkout.path, "push", "--quiet", "origin", "grace/pr");
+      expect(sh(at.checkout.path, "merge-base", "--is-ancestor", grace, "HEAD")).toBe("");
+      // The project recorded acme/shop; origin is the fork now: never named in acme/shop.
+      expect(yield* named({ ...at.checkout, branchMade: true })).toBeUndefined();
+      removeDir(dir);
+    }).pipe(Effect.provide(ProcLive)),
+  );
+
+  it.live("no origin when the branch is made, or no answer from it: the branch isn't made", () =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      const { clone } = staleWorld(dir);
+      sh(clone, "remote", "remove", "origin");
+      const bare = yield* createWorktree({
+        repoPath: clone,
+        branch: "feat/no-origin",
+        base: "main",
+        openCheckouts: [],
+      });
+      expect(bare.checkout.branchMade).toBeUndefined();
+      // An origin that can't be reached: no answer counts as the branch being there.
+      const GONE = "https://github.com/acme/gone.git";
+      sh(clone, "remote", "add", "origin", GONE);
+      sh(clone, "config", `url.${join(dir, "no-such.git")}.insteadOf`, GONE);
+      const unanswered = yield* createWorktree({
+        repoPath: clone,
+        branch: "feat/unanswered",
+        base: "main",
+        openCheckouts: [],
+      });
+      expect(unanswered.checkout.branchMade).toBeUndefined();
+      removeDir(dir);
+    }).pipe(Effect.provide(ProcLive)),
+  );
+
+  it.live("a tracking ref with no reflog, or one that no longer reaches back to its making", () =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      const { own } = yield* madeAndPushed(dir);
+      const named = yield* namer;
+      const wt = own.checkout.path;
+      expect(yield* named(own.checkout)).toBeDefined();
+      const logFile = sh(
+        wt,
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "logs/refs/remotes/origin/feat/cart",
+      );
+      // Its older entries expired, a fetch among them: what is left is pushes, but not from the start.
+      const lines = readFileSync(logFile, "utf8")
+        .split("\n")
+        .filter((line) => line !== "");
+      writeFileSync(logFile, `${"1".repeat(40)}${lines[0]!.slice(40)}\n`);
+      expect(yield* named(own.checkout)).toBeUndefined();
+      // No reflog at all.
+      rmSync(logFile);
+      expect(yield* named(own.checkout)).toBeUndefined();
+      removeDir(dir);
+    }).pipe(Effect.provide(ProcLive)),
+  );
+});

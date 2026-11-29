@@ -40,7 +40,7 @@ import * as Effect from "effect/Effect";
 import { makeAdmission } from "./admission.ts";
 import { HOST_FEATURES, HOST_SERVES, type HostConnection, type HostWorktrees } from "./protocol.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
-import { cloneIdentityOf, repositoryOfIdentity } from "./repos.ts";
+import { cloneIdentityOf, originIdentityAt, repositoryOfIdentity } from "./repos.ts";
 import { sessionCarryOn, sessionCarryRootsFrom, type SessionCarryRoots } from "./session-carry.ts";
 import { stopOn } from "./stop.ts";
 import { carriedRefOf, heldOf, inWorktreesOf } from "./moved-folders.ts";
@@ -73,11 +73,16 @@ export interface MoveEnd {
   readonly markUntrusted?: (cwd: string) => Effect.Effect<void, InvalidState>;
   /**
    * The commit `branch` was at the remote as the folder `cwd` last knew it (its remote-tracking
-   * branch), or undefined when it never was there, when that ref was ever moved by anything but
-   * this computer's own pushes there (a fetch brings someone else's commits), or when that commit
-   * isn't in this computer's own branch of that name. This computer's alone.
+   * branch), or undefined when `origin` is no longer `identity` (the repository named), when that
+   * ref was ever moved by anything but this computer's own pushes there (a fetch brings someone
+   * else's commits) or its reflog doesn't reach back to its creation, or when that commit isn't
+   * in this computer's own branch of that name. This computer's alone.
    */
-  readonly remoteTip?: (cwd: string, branch: string) => Effect.Effect<string | undefined>;
+  readonly remoteTip?: (
+    cwd: string,
+    branch: string,
+    identity: string,
+  ) => Effect.Effect<string | undefined>;
 }
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
@@ -121,6 +126,14 @@ const notCloned = () =>
       "This computer has no project that is a clone of that repository. Add the repository as a project here first.",
     dirty: false,
   });
+
+const readFirstLine = (file: string): string | undefined => {
+  try {
+    return fs.readFileSync(file, "utf8").split("\n")[0];
+  } catch {
+    return undefined;
+  }
+};
 
 const refused = (message: string) => new HostFailed({ message });
 const rootOf = (project: Project) => project.repoRoot ?? project.root;
@@ -326,8 +339,9 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
     repos: { ensure },
     worktrees: { remove: deps.worktrees.remove },
     stop: { keep: stop.keep, ...(guarded === undefined ? {} : { restore: guarded }) },
-    remoteTip: (cwd, branch) =>
+    remoteTip: (cwd, branch, identity) =>
       Effect.gen(function* () {
+        if ((yield* originIdentityAt(cwd)) !== identity) return undefined;
         const tip = yield* git(
           cwd,
           ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`],
@@ -346,10 +360,17 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
           .map((line) => line.split("\0"));
         const pushedOnly =
           log.status === 0 &&
-          entries.length > 0 &&
           entries[0]?.[1] === head &&
           entries.every(([said]) => said?.startsWith("update by push") === true);
         if (!pushedOnly) return undefined;
+        const logFile = yield* git(cwd, [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-path",
+          `logs/refs/remotes/origin/${branch}`,
+        ]);
+        const first = readFirstLine(logFile.stdout.trim());
+        if (first === undefined || !/^0{40}\s/.test(first)) return undefined;
         const ours = yield* git(
           cwd,
           ["merge-base", "--is-ancestor", head, `refs/heads/${branch}`],
@@ -463,12 +484,13 @@ export const upHandOverOf = (
       folder.kind === "worktree" && folder.untrusted !== true && folder.branchMade === true;
     if (
       !made ||
+      folder.cloneIdentity === undefined ||
       repository === undefined ||
       folder.branch === undefined ||
       source.remoteTip === undefined
     )
       return undefined;
-    const head = yield* source.remoteTip(folder.path, folder.branch);
+    const head = yield* source.remoteTip(folder.path, folder.branch, folder.cloneIdentity);
     if (head === undefined) return undefined;
     return { machine: from, up: true, branches: [{ repository, branch: folder.branch, head }] };
   });

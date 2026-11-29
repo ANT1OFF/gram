@@ -367,7 +367,12 @@ export const addWorktree = (
       startPoint = safeBranch;
     } else {
       args.push("--no-track", "-b", safeBranch);
+      const hasOrigin = yield* git(repoTop, ["remote", "get-url", "origin"]).pipe(
+        Effect.map((out) => out.status === 0 && out.stdout.trim() !== ""),
+        Effect.orElseSucceed(() => false),
+      );
       fresh =
+        hasOrigin &&
         !(yield* branchExists(repoTop, `refs/remotes/origin/${safeBranch}`)) &&
         (yield* originBranch(repoTop, safeBranch).pipe(
           Effect.map((at) => at === "absent"),
