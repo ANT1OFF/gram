@@ -8,6 +8,7 @@ import {
   ThreadId,
   type WorkerPlacement,
 } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -155,6 +156,8 @@ const pushNote = (thread: Thread): string | undefined => {
  * debt written any other way (another server on the same store, a record put back).
  */
 export const RESCAN_OWED_MS = 30 * 60_000;
+/** How often a thread that still owes is looked at again. */
+export const SETTLE_OWED_MS = 2 * 60_000;
 
 export const makeMoveWorker = (deps: MoveWorkerDeps) => {
   const { orchestration, store, joined, planner } = deps;
@@ -299,6 +302,22 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     }
   }).pipe(Effect.catchCause(() => Effect.void));
 
+  let wake = Deferred.makeUnsafe<void>();
+  const lookNow = () => {
+    Deferred.doneUnsafe(wake, Effect.void);
+    wake = Deferred.makeUnsafe<void>();
+  };
+  const settleLoop: Effect.Effect<never> = Effect.forever(
+    Effect.gen(function* () {
+      const woken = wake;
+      yield* settleOwed;
+      yield* Effect.raceFirst(
+        Effect.sleep(owing.size > 0 ? SETTLE_OWED_MS : RESCAN_OWED_MS),
+        Deferred.await(woken),
+      );
+    }),
+  );
+
   const move = (callerId: ThreadId, target: MoveWorkerTarget) =>
     Effect.gen(function* () {
       const { caller, worker, to } = yield* targetOf(callerId, target);
@@ -328,6 +347,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         })
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);
+      lookNow();
       const push = pushNote(
         yield* store.getThread(worker.id).pipe(Effect.orElseSucceed(() => worker)),
       );
@@ -405,5 +425,5 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       }).pipe(Effect.scoped),
   });
 
-  return { tool, move, needsApproval, describe, settleOwed };
+  return { tool, move, needsApproval, describe, settleOwed, settleLoop };
 };

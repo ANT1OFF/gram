@@ -10,7 +10,6 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { defineAppTool } from "../app-tools/definition.ts";
@@ -31,8 +30,6 @@ import {
 import { requestWorkerResize } from "./worker-resize.ts";
 import { charterOf, placedThreads } from "./worker-placed.ts";
 import { type WorkerSandboxDeps, workerMachineSourceFor } from "./worker-sandbox.ts";
-
-const SETTLE_MOVES_EVERY = "2 minutes";
 
 const failWith = (tool: string) => (message: string) => new AppToolError({ tool, message });
 
@@ -365,8 +362,6 @@ export const makeWorkerMachineTools = ({
       headless: sandbox.workerHosts?.headless !== undefined,
       planner: workerSandbox,
     });
-    yield* Effect.forkScoped(
-      moveWorker.settleOwed.pipe(Effect.repeat(Schedule.spaced(SETTLE_MOVES_EVERY))),
-    );
+    yield* Effect.forkScoped(moveWorker.settleLoop);
     return [requestResources, workerMachines, heavySteps, moveWorker.tool];
   });
