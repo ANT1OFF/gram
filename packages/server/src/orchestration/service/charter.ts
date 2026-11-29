@@ -353,12 +353,6 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       }
     });
 
-  /**
-   * A charter write, once asked, finishes: what it waits on (the workspace's startup lock, a task
-   * starting there) doesn't let an interruption drop it. A window reloaded or closed just after a
-   * setting changed interrupts the requests its socket had open, and the setting the person saw
-   * turned on would otherwise not be saved, with what reads it next (`send_worker`) refused.
-   */
   const writeCharter = (
     workspaceId: WorkspaceId,
     compute: (standing: OrchestratorCharter) => OrchestratorCharter | undefined,
