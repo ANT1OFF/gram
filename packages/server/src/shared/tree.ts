@@ -12,15 +12,33 @@ import {
   type SharedPart,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, utimes } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  rmdir,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isStrictlyInside } from "@gram/git";
+import { DAY_MS } from "../zone-time.ts";
 import { bytesOf } from "./bytes.ts";
 import { withFolderLock } from "./folder-lock.ts";
 
 const INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
+const MIRROR_MARKER = `${SHARED_RESERVED_PREFIX}mirror`;
+const MIRROR_ID = /^[0-9a-f-]{16,64}$/;
+const TRASH_BY_DELETE_TIME = `${SHARED_RESERVED_PREFIX}trash`;
+/** How long a file a sync deleted stays in the folder's trash before it is gone. */
+export const SHARED_TRASH_KEEP_MS = 7 * DAY_MS;
+const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
 const MAX_DEPTH = 32;
 const MAX_HELD = 1_000;
 
@@ -90,6 +108,7 @@ const bytesUnder = async (folder: string): Promise<number> => {
   const walk = async (at: string, depth: number): Promise<void> => {
     const names = await readdir(at, { withFileTypes: true }).catch(() => []);
     for (const entry of names) {
+      if (entry.name === MIRROR_MARKER) continue;
       const absolute = join(at, entry.name);
       if (entry.isDirectory()) {
         if (depth < MAX_DEPTH + 1) await walk(absolute, depth + 1);
@@ -106,9 +125,74 @@ const bytesUnder = async (folder: string): Promise<number> => {
 export const sharedTree = (
   root: string,
   maxBytes: number = SHARED_FOLDER_MAX_BYTES,
+  options: { readonly now?: () => number } = {},
 ): SharedTree => {
   const base = resolve(root);
   const known = new Map<string, Known>();
+  const now = options.now ?? Date.now;
+
+  const readMirror = async (): Promise<string | undefined> => {
+    const text = await readFile(join(base, MIRROR_MARKER), "utf8").catch((error: unknown) => {
+      if (codeOf(error) === "ENOENT" || codeOf(error) === "EISDIR") return undefined;
+      throw error;
+    });
+    const id = text?.trim();
+    return id !== undefined && MIRROR_ID.test(id) ? id : undefined;
+  };
+
+  const mirrorNameMadeIfLost = async (): Promise<string> => {
+    const found = await readMirror();
+    if (found !== undefined) return found;
+    await mkdir(base, { recursive: true, mode: 0o700 });
+    const marker = join(base, MIRROR_MARKER);
+    const notAMarker = await lstat(marker).then(
+      () => true,
+      () => false,
+    );
+    if (notAMarker) await rm(marker, { recursive: true, force: true });
+    const id = randomUUID();
+    const made = await writeFile(marker, id, { flag: "wx", mode: 0o600 }).then(
+      () => true,
+      (error: unknown) => {
+        if (codeOf(error) === "EEXIST") return false;
+        throw error;
+      },
+    );
+    if (made) return id;
+    const other = await readMirror();
+    if (other === undefined) throw invalid(`Couldn't name the shared folder at ${base}`);
+    return other;
+  };
+
+  const trashFolderNeverALink = async (make: boolean): Promise<string | undefined> => {
+    const trash = join(base, TRASH_BY_DELETE_TIME);
+    if (make)
+      await mkdir(trash, { mode: 0o700 }).catch((error: unknown) => {
+        if (codeOf(error) !== "EEXIST") throw error;
+      });
+    const info = await lstat(trash).catch(() => undefined);
+    if (info === undefined) return undefined;
+    if (!info.isDirectory()) throw invalid(`${trash} isn't a folder`);
+    return trash;
+  };
+
+  const emptyTrashOlderThan = async (keepMs: number) => {
+    const trash = await trashFolderNeverALink(false);
+    if (trash === undefined) return;
+    const at = now();
+    for (const name of await readdir(trash)) {
+      const made = Number.parseInt(name, 10);
+      if (Number.isFinite(made) && at - made < keepMs) continue;
+      await rm(join(trash, name), { recursive: true, force: true });
+    }
+  };
+
+  let prunedAt = Number.NEGATIVE_INFINITY;
+  const pruneTrash = async () => {
+    if (now() - prunedAt < TRASH_PRUNE_EVERY_MS) return;
+    prunedAt = now();
+    await emptyTrashOlderThan(SHARED_TRASH_KEEP_MS).catch(() => undefined);
+  };
 
   const resolveIn = async (path: string): Promise<string> => {
     if (!isSharedPath(path)) throw invalid(`Not a path in a shared folder: ${path}`);
@@ -149,6 +233,7 @@ export const sharedTree = (
   });
 
   const list = attempt("Couldn't list the shared folder", async () => {
+    const mirror = await mirrorNameMadeIfLost();
     const entries: SharedEntry[] = [];
     const held: string[] = [];
     const seen = new Set<string>();
@@ -195,7 +280,10 @@ export const sharedTree = (
     };
     await walk(base, "", 0);
     for (const path of known.keys()) if (!seen.has(path)) known.delete(path);
-    return { entries, held, complete };
+    const swappedWhileWalked = (await readMirror()) !== mirror;
+    if (swappedWhileWalked) complete = false;
+    await pruneTrash();
+    return { entries, held, complete, mirror };
   });
 
   const read = (path: string, offset: number, length: number) =>
@@ -257,7 +345,11 @@ export const sharedTree = (
         throw invalid(`A part of ${path} that doesn't fit it`);
       if (offset === 0) {
         const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
-        if ((await bytesUnder(base)) - replaced + size > maxBytes) throw full(path);
+        const fits = async () => (await bytesUnder(base)) - replaced + size <= maxBytes;
+        if (!(await fits())) {
+          await emptyTrashOlderThan(0);
+          if (!(await fits())) throw full(path);
+        }
       }
       await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
       const incoming = incomingOf(path, sha256);
@@ -303,10 +395,15 @@ export const sharedTree = (
   const remove = (path: string, ifMatch: string) =>
     attempt(`Couldn't delete ${path}`, async () => {
       const absolute = await resolveIn(path);
-      const now = await hashOf(absolute, path);
-      if (now === SHARED_ABSENT) return { removed: true };
-      if (now !== ifMatch) return { removed: false };
-      await unlink(absolute);
+      const there = await hashOf(absolute, path);
+      if (there === SHARED_ABSENT) return { removed: true };
+      if (there !== ifMatch) return { removed: false };
+      const trash = (await trashFolderNeverALink(true))!;
+      const bin = join(trash, `${now()}-${randomBytes(4).toString("hex")}`);
+      await mkdir(bin, { mode: 0o700 });
+      const kept = join(bin, ...path.split("/"));
+      await mkdir(dirname(kept), { recursive: true, mode: 0o700 });
+      await rename(absolute, kept);
       known.delete(path);
       let folder = dirname(absolute);
       while (isStrictlyInside(base, folder)) {

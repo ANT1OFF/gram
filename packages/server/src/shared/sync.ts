@@ -23,8 +23,30 @@ export interface SharedSide {
   ) => Effect.Effect<{ readonly removed: boolean }, unknown>;
 }
 
-/** What the two sides last agreed on: each file's hash. */
-export type SharedBase = Readonly<Record<string, string>>;
+/**
+ * What the two sides last agreed on: each file's hash, and the copies of the folder they agreed it
+ * with, by each listing's `mirror`. Agreed with another copy, it says nothing about this one.
+ */
+export interface SharedBase {
+  readonly files: Readonly<Record<string, string>>;
+  readonly server?: string | undefined;
+  readonly host?: string | undefined;
+}
+
+/** Two sides that have never agreed on anything: a first copy, which deletes nothing. */
+export const NO_BASE: SharedBase = { files: {} };
+
+/** A round may always delete this many files on a side. */
+export const SHARED_DELETE_FREE = 20;
+/** Past `SHARED_DELETE_FREE`, the most of what was agreed a round deletes on a side at once. */
+export const SHARED_DELETE_SHARE = 0.1;
+
+/** Deletes a round wouldn't make, and why: the files were copied back instead. */
+export interface SharedRefusal {
+  readonly on: "server" | "host";
+  readonly paths: ReadonlyArray<string>;
+  readonly why: string;
+}
 
 export type SharedStep =
   | {
@@ -44,16 +66,80 @@ export interface SharedPlan {
   readonly steps: ReadonlyArray<SharedStep>;
   /** The base for paths the round leaves as they are: the same on both sides, or held. */
   readonly settled: Record<string, string>;
+  readonly refused: ReadonlyArray<SharedRefusal>;
+  /** The base the steps were planned from: none for other copies, less what was refused. */
+  readonly agreed: Readonly<Record<string, string>>;
 }
 
 const byPath = (listing: SharedListing) => new Map(listing.entries.map((e) => [e.path, e]));
 
-/** What a round should do, from both listings and the base. */
+const topOf = (path: string) => {
+  const slash = path.indexOf("/");
+  return slash === -1 ? undefined : path.slice(0, slash);
+};
+
+/**
+ * Why deleting `paths` on a side is too much for one round, or `undefined` when it isn't: more
+ * than `SHARED_DELETE_FREE` files and more than `SHARED_DELETE_SHARE` of what was agreed, or every
+ * file of a top-level folder that held more than `SHARED_DELETE_FREE`. A copy of the folder that
+ * lost its files reads as deletes like these, whatever made it lose them.
+ */
+export const tooManyDeletes = (
+  paths: ReadonlyArray<string>,
+  agreed: Readonly<Record<string, string>>,
+): string | undefined => {
+  if (paths.length <= SHARED_DELETE_FREE) return undefined;
+  const total = Object.keys(agreed).length;
+  if (paths.length > total * SHARED_DELETE_SHARE)
+    return `${paths.length} of the ${total} files agreed at once`;
+  const held = new Map<string, number>();
+  for (const path of Object.keys(agreed)) {
+    const top = topOf(path);
+    if (top !== undefined) held.set(top, (held.get(top) ?? 0) + 1);
+  }
+  const gone = new Map<string, number>();
+  for (const path of paths) {
+    const top = topOf(path);
+    if (top !== undefined) gone.set(top, (gone.get(top) ?? 0) + 1);
+  }
+  for (const [top, count] of gone)
+    if (count > SHARED_DELETE_FREE && count === held.get(top))
+      return `every one of the ${count} files in ${top}/ at once`;
+  return undefined;
+};
+
+/**
+ * What a round should do, from both listings and the base. A base agreed with other copies of the
+ * folder than these is no base: the round is a first copy, which carries files both ways and
+ * deletes nothing. Deletes on a side that `tooManyDeletes` refuses become copies back to it.
+ */
 export const planRound = (
   server: SharedListing,
   host: SharedListing,
   base: SharedBase,
 ): SharedPlan => {
+  const sameCopies = base.server === server.mirror && base.host === host.mirror;
+  const agreed = sameCopies ? base.files : {};
+  const first = planFiles(server, host, agreed);
+  const refused: SharedRefusal[] = [];
+  for (const on of ["server", "host"] as const) {
+    const paths = first.steps.flatMap((step) =>
+      step.kind === "delete" && step.on === on ? [step.path] : [],
+    );
+    const why = tooManyDeletes(paths, agreed);
+    if (why !== undefined) refused.push({ on, paths, why });
+  }
+  if (refused.length === 0) return { ...first, refused, agreed };
+  const unagreed = new Set(refused.flatMap((r) => r.paths));
+  const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
+  return { ...planFiles(server, host, kept), refused, agreed: kept };
+};
+
+const planFiles = (
+  server: SharedListing,
+  host: SharedListing,
+  base: Readonly<Record<string, string>>,
+): Pick<SharedPlan, "steps" | "settled"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
   const held = new Set([...server.held, ...host.held]);
@@ -130,11 +216,12 @@ const copy = (
   });
 
 export interface SharedRound {
-  readonly base: Record<string, string>;
+  readonly base: SharedBase;
   readonly copied: number;
   readonly deleted: number;
   /** Steps refused because a side changed meanwhile, or that failed; the next round tries again. */
   readonly deferred: number;
+  readonly refused: ReadonlyArray<SharedRefusal>;
 }
 
 const removalsThenSmallestCopies = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
@@ -164,7 +251,7 @@ export const syncRound = (
     let deleted = 0;
     let deferred = 0;
     const keepBase = (path: string) => {
-      const was = base[path];
+      const was = plan.agreed[path];
       if (was !== undefined) next[path] = was;
     };
     for (const step of removalsThenSmallestCopies(plan.steps)) {
@@ -192,5 +279,11 @@ export const syncRound = (
         }
       }
     }
-    return { base: next, copied, deleted, deferred };
+    return {
+      base: { files: next, server: onServer.mirror, host: onHost.mirror },
+      copied,
+      deleted,
+      deferred,
+      refused: plan.refused,
+    };
   });
