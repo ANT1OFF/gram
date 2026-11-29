@@ -1313,11 +1313,18 @@ threads, which have no workspace, and memory updates get no shared folder.
 - **Threads on other machines.** A thread on a joined or provisioned machine is given a mirror on
   that machine, under the host's own folder (`shared/<workspace>/`, or `GRAM_HOST_SHARED`). While
   the machine is connected, Gram brings the mirror and its own folder in step every five seconds,
-  in both directions. A session's open waits up to 30 seconds for the mirror to be in step, and once
-  more when the machine is readied to stop. On a machine that has never held the folder, the open
-  waits 3 seconds at most: the first copy carries on in the background, smallest files first, so
-  notes are there at once and large files follow while the session runs. A file changed on one side goes to the other, and a file deleted on
-  one side is deleted on the other. When a file changed on both sides, the later write wins, and an
+  in both directions. A session's open waits up to 30 seconds for the mirror to be in step. On a
+  machine that has never held the folder, the open waits 3 seconds at most and the first copy
+  carries on in the background. A round does at most 200 steps, or about 20 seconds of them after it has listed both sides (always at least one), then the next
+  starts at once and lists both sides again, so a first copy is many short rounds: in each, deletes
+  go first, then every file the machine wrote, then what it is owed, newest first among files up to
+  64 KB, then up to 1 MB, then larger. A file a thread writes during a first copy leaves its
+  machine within a round, and notes and recent files arrive before old and large ones. When the
+  machine is readied to stop, the round under way ends at its next step and one last round only
+  sends the machine's files up, starting none 10 seconds after it was asked and giving up at 13,
+  inside the stop's 15; it logs a warning with how many files it couldn't send, or that it can't
+  tell. A file changed on one side goes
+  to the other, and a file deleted on one side is deleted on the other. When a file changed on both sides, the later write wins, and an
   edit beats a delete. Every write and delete names the version it replaces, so a file that changed
   again since it was listed waits for the next round instead of being overwritten. What the two
   sides last agreed on is kept in `<data>/shared-sync/`, so deletes still carry after a restart.
@@ -1325,7 +1332,8 @@ threads, which have no workspace, and memory updates get no shared folder.
   with it. A copy that comes back with another name, or none (a machine back under its old id on
   a new or wiped disk, a folder made again), is a first copy: files go both ways and nothing is
   deleted. One round deletes at most 20 files on a side, or more only when they are under a tenth
-  of the folder and don't empty a top-level folder of more than 20: past that, Gram takes the
+  of the folder and don't empty a top-level folder of more than 20, judged on the round's whole
+  plan before its budget cuts it: past that, Gram takes the
   files as lost there, copies them back and logs a warning. Delete a large folder a little at a
   time. A file a sync deletes goes to `.gram-trash/` in that copy, kept 7 days, or until a file
   coming in needs the room.

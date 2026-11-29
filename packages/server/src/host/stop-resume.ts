@@ -37,8 +37,8 @@ export interface StopResumeDeps {
   readonly store: Pick<ThreadStore["Service"], "listThreads">;
   readonly runtimes: Pick<ThreadRuntimesShape, "restSession" | "startSession"> &
     Partial<Pick<ThreadRuntimesShape, "snapshot">>;
-  /** Brings the machine's shared-folder mirrors in step one last time, where there are any. */
-  readonly sharedFlush?: (id: HostId) => Effect.Effect<void>;
+  /** Sends the machine's shared-folder files up one last time; how many it couldn't, if known. */
+  readonly sharedFlush?: (id: HostId) => Effect.Effect<number | undefined>;
 }
 
 const checkoutsOf = (thread: Thread): ReadonlyArray<Checkout> => [
