@@ -114,6 +114,14 @@ origin. The server's site then holds a session of the same person as the app's s
 browser would after they signed in there, so the scope is asked for only of a server that names
 the endpoint, and the person grants it there as any other.
 
+Where it also names `workspace_pane_pages`, a workspace opens in a pane of the main window
+rather than a window of its own: a view main lays over the main pane, with the window's partition,
+preload, rules and one-time sign-in, so one sign-in serves both. The app's own page only says where
+the pane is and which workspace it shows; it never sees the view's content, gets no bridge to it,
+and the view's calls to the app's bridge are refused as a decision window's are. A page the server
+draws sits beside the app's own controls there, so a decision still goes only to a window main
+draws. While an overlay of the app's own crosses the pane, the view is hidden.
+
 A server that fronts Gram cells with such a session marks the person's statement as a window's
 sign-in ([Docker](DOCKER.md), `crit` `window`). The cell then refuses them what would outlast the
 sign-in (shared memory, the orchestrator's charter and standing, project scripts, lasting

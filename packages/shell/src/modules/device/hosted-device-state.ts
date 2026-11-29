@@ -37,6 +37,8 @@ export interface HostedServerState {
   readonly workspaces: ReadonlyArray<HostedWorkspaceState>;
   /** Whether its workspaces show in the sidebar: on unless the person turned it off. */
   readonly sidebar: boolean;
+  /** It shows its workspaces in a pane of the main window (`workspace_pane_pages`). */
+  readonly panes?: boolean;
   /** Its workspaces' names as last listed, which the sidebar keeps while a listing fails. */
   readonly listed: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** The last call that failed, in words. */

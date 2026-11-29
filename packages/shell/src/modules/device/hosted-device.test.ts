@@ -269,6 +269,7 @@ describe("this machine as a personal device", () => {
           runsWork: true,
           takesAsks: false,
           sidebar: true,
+          panes: false,
           listed: [{ id: "w1", name: "Platform" }],
           workspaces: [
             {

@@ -5,7 +5,10 @@
 
 Status: design decided on 29 November 2026. Johan picked **A Mixed** and **On** for the sidebar
 switch ([decisions 1 and 2](#9-decisions)); [mock v2](mocks/hosted-in-sidebar/v2.html) draws A alone.
-The build follows the order in [section 8](#8-recommendation).
+The build follows the order in [section 8](#8-recommendation): step 1 (the rows, opening the
+site window) is built, and steps 2 and 3 (the pane presentation, `chrome: "pane"` and
+`workspace_pane_pages`, and the pane in the main window) are [as built](#the-pane-as-built). The
+status read and inward navigation are still to come.
 
 A person signed in to a hosted server in the desktop app can open that server's workspaces only
 from Settings → Machines → Hosted servers → **Open**. Each opens in a window of its own (the site
@@ -244,3 +247,28 @@ Still open, each with the default the build takes:
    from the server, the reverse of what the desktop's asks send.
 5. **The pane's look.** The app's palette passed to the server's view, or the server's own.
    Recommended: the app's, so the pane matches the window around it.
+
+## The pane, as built
+
+- **The server's page.** `workspace_pane_pages` in discovery, on the server's origin; the page is
+  it plus the workspace's id, and mounts Gram's web app with `chrome: "pane"`, which draws no
+  navigation or title bar of its own ([EMBEDDED_WEB_APP.md](../EMBEDDED_WEB_APP.md#inside-another-apps-window)).
+- **The view** (`site-pane.ts`). One `WebContentsView` per main window, made on the first
+  `showPane` and kept while hidden; another workspace takes its place. It has the site window's
+  partition, web preferences, preload, navigation rules and turn grant, and its contents are marked
+  as a decision window's, so the app's bridge refuses them. A new view asks for the one-time sign-in
+  only after the person's own click or Enter in the app's page, as a window does; once that
+  sign-in lands on the server's own page, main loads the pane page, and the view shows only once
+  the pane page has loaded.
+- **Bounds.** The local page's `/hosted` route draws an empty box under the title bar and sends
+  its box in CSS pixels as it moves (a `ResizeObserver`, the window's size). Main scales it by the
+  page's zoom and holds it inside the window's content (`site-pane-bounds.ts`).
+- **Overlays.** While a menu, listbox, dialog, toast, the auto-hiding sidebar or the dock's sheet of
+  the local page crosses the box (`hosted-pane-cover.ts`), the page asks main to hide the view, and
+  shows the workspace's name and the server's mark beneath. No still is drawn: a still would be the
+  server's content in the local page.
+- **The title bar** names the workspace and shows the server's mark, with none of a local
+  workspace's controls. The local right panel stays the local one; the pane shrinks beside it.
+- **Not yet.** Keys the pane has focus for go to the server's view, so ⌘B, ⌘K and the other app
+  shortcuts act there until a click on the local page; there is no inward navigation (the Workers
+  tab), and the pane keeps the server's look (decision 5).
