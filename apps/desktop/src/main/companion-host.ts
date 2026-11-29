@@ -1,0 +1,174 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { APP_ICONS } from "@gram/contracts/desktop-bridge";
+import { app, type BrowserWindow } from "electron";
+
+import { appWindows } from "@gram/shell/electron";
+import { Channels } from "@gram/shell/channels";
+import type { ShellIpc } from "@gram/shell/modules/ipc";
+
+import { appIconDir } from "./app-icon.ts";
+import {
+  COMPANION_LAUNCH_FLAG,
+  companionDesktopEntry,
+  relaunchCommand,
+} from "./companion-launcher.ts";
+import { lines, readFromCompanion, type ToCompanion } from "./companion-protocol.ts";
+
+const debugPort = (): readonly string[] => {
+  const port = Number(process.env["REMOTE_DEBUGGING_PORT"]);
+  return !app.isPackaged && Number.isInteger(port) && port > 0
+    ? [`--remote-debugging-port=${port + 1}`]
+    : [];
+};
+
+/** The switch that makes a launch of the app's binary the companion's own process. */
+export const COMPANION_PROCESS_FLAG = "--gram-companion-process";
+
+const openAtLastQuit = (path: string): boolean => {
+  try {
+    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return typeof value === "object" && value !== null && "open" in value && value.open === true;
+  } catch {
+    return false;
+  }
+};
+const installDesktopEntry = (log: (message: string, error?: unknown) => void) => {
+  if (process.platform !== "linux") return;
+  const dir = join(
+    process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"),
+    "applications",
+  );
+  const path = join(dir, "gram-companion.desktop");
+  const entry = companionDesktopEntry(
+    relaunchCommand({
+      execPath: process.execPath,
+      argv: process.argv,
+      packaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      appImage: process.env["APPIMAGE"],
+      userData: app.getPath("userData"),
+    }),
+    join(appIconDir(), `${APP_ICONS[0]}.png`),
+  );
+  try {
+    if (readFileSync(path, "utf8") === entry) return;
+  } catch {}
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path, entry);
+  } catch (error) {
+    log("companion: launcher entry", error);
+  }
+};
+
+const tellClosed = () => {
+  for (const each of appWindows()) {
+    if (!each.webContents.isDestroyed()) each.webContents.send(Channels.companionClosed);
+  }
+};
+
+/**
+ * The companion as an app of its own: a second process of this binary (`companion-process.ts`)
+ * with its own app id, taskbar entry, tray icon and profile. The app starts it, hands it the boot
+ * URL over its stdin, and does what it asks over its stdout: bring the app forward, open a link,
+ * quit. Its window is its own; the app's windows stay as they are.
+ */
+export function installCompanionHost(
+  ipc: ShellIpc,
+  options: {
+    readonly appUrl: () => Promise<string>;
+    readonly openAppWindow: () => void;
+    readonly openLink: (url: string, window: BrowserWindow | undefined) => void;
+    readonly log: (message: string, error?: unknown) => void;
+  },
+) {
+  const storePath = join(app.getPath("userData"), "companion.json");
+  let child: ChildProcess | undefined;
+  let quitting = false;
+
+  const tell = (message: ToCompanion) => child?.stdin?.write(`${JSON.stringify(message)}\n`);
+  const showApp = (threadId?: string) => {
+    const target = appWindows().find((each) => !each.isDestroyed());
+    if (target === undefined) {
+      options.openAppWindow();
+      return;
+    }
+    target.show();
+    target.focus();
+    if (threadId !== undefined) target.webContents.send(Channels.companionOpenThread, threadId);
+  };
+
+  const open = async () => {
+    if (child !== undefined) {
+      tell({ type: "show" });
+      return;
+    }
+    const url = await options.appUrl();
+    if (child !== undefined || quitting) return;
+    const env = { ...process.env };
+    delete env["ELECTRON_RUN_AS_NODE"];
+    const started = spawn(
+      process.execPath,
+      [
+        ...(app.isPackaged ? [] : [app.getAppPath()]),
+        COMPANION_PROCESS_FLAG,
+        `--user-data-dir=${join(app.getPath("userData"), "companion")}`,
+        ...process.argv.filter((arg) => arg.startsWith("--ozone-platform")),
+        ...debugPort(),
+      ],
+      { env, stdio: ["pipe", "pipe", "inherit"] },
+    );
+    child = started;
+    started.stdout?.on(
+      "data",
+      lines((line) => {
+        const message = readFromCompanion(line);
+        if (message === undefined) return;
+        if (message.type === "showApp") showApp(message.threadId);
+        else if (message.type === "openLink") options.openLink(message.url, appWindows()[0]);
+        else if (message.type === "quitApp") app.quit();
+        else if (message.type === "closed") tellClosed();
+      }),
+    );
+    started.on("exit", () => {
+      if (child === started) child = undefined;
+      if (!quitting) tellClosed();
+    });
+    started.on("error", (error) => options.log("companion: process", error));
+    tell({ type: "boot", url, storePath });
+    installDesktopEntry(options.log);
+  };
+
+  const close = () => {
+    if (child === undefined) {
+      tellClosed();
+      return;
+    }
+    tell({ type: "close" });
+  };
+
+  app.on("before-quit", () => {
+    quitting = true;
+    child?.stdin?.end();
+  });
+
+  ipc.handle(Channels.companionOpen, () => open());
+  ipc.handle(Channels.companionClose, () => close());
+
+  void options.appUrl().then(() => {
+    if (process.argv.includes(COMPANION_LAUNCH_FLAG) || openAtLastQuit(storePath)) void open();
+  });
+
+  return {
+    /** A second launch asked for the companion (`gram --companion`): show it. */
+    openFor: (argv: readonly string[]): boolean => {
+      if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;
+      void open();
+      return true;
+    },
+  };
+}

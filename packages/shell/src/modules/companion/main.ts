@@ -33,6 +33,11 @@ export interface CompanionDeps {
   readonly title: string;
   /** Opens the app's window when the companion asks for it and there is none. */
   readonly openAppWindow?: () => void;
+  /**
+   * Brings the app forward when the companion runs in a process of its own, where the app's
+   * windows are another process's; absent, the app's windows here are shown.
+   */
+  readonly showApp?: (threadId?: string) => void;
   /** Told when the companion window opens or closes, as a tray icon follows it. */
   readonly onChange?: (open: boolean) => void;
   readonly log?: (message: string, error?: unknown) => void;
@@ -281,14 +286,14 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     if (live()) remember(true);
   });
 
+  const toApp = (threadId?: string) =>
+    deps.showApp === undefined
+      ? showApp(deps.title, deps.openAppWindow ?? (() => undefined), threadId)
+      : deps.showApp(threadId);
   ipc.handle(Channels.companionOpen, () => open());
   ipc.handle(Channels.companionShowApp, (threadId, event) => {
     if (!own(event.sender)) return;
-    showApp(
-      deps.title,
-      deps.openAppWindow ?? (() => undefined),
-      typeof threadId === "string" ? threadId : undefined,
-    );
+    toApp(typeof threadId === "string" ? threadId : undefined);
   });
   ipc.handle(Channels.companionClose, () => close());
   ipc.handle(Channels.companionPlacement, async (_input, event) => {
@@ -382,7 +387,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       else open();
     },
     /** Brings the app's window forward. */
-    showApp: () => showApp(deps.title, deps.openAppWindow ?? (() => undefined)),
+    showApp: () => toApp(),
     /** Opens the companion again when it was open as Gram last quit. */
     reopen: () => {
       if (readStored(deps.storePath).openAtLastQuit) open();

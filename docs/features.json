@@ -1109,7 +1109,7 @@
         "apps/web/src/companion/**",
         "apps/web/src/styles/companion.css",
         "packages/shell/src/modules/companion/**",
-        "apps/desktop/src/main/companion-window.ts",
+        "apps/desktop/src/main/companion-*.ts",
         "packages/contracts/src/companion-skin.ts",
         "packages/contracts/src/companion-kit*.ts",
         "packages/server/src/helper/companion-skin.ts"

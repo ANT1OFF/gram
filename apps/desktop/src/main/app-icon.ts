@@ -29,7 +29,7 @@ const decodeStoredAppIcon = Schema.decodeUnknownOption(
 export const appIconDir = () =>
   app.isPackaged
     ? join(process.resourcesPath, "web", "app-icons")
-    : join(__dirname, "../../../web/public/app-icons");
+    : join(app.getAppPath(), "../web/public/app-icons");
 
 /**
  * The user's choice of Dock or taskbar icon. macOS swaps the Dock icon; Windows and Linux set every

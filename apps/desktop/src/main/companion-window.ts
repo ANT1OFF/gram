@@ -10,15 +10,14 @@ import type { ShellIpc } from "@gram/shell/modules/ipc";
 import { COMPANION_ARG } from "@gram/shell/preload";
 
 import { appIconDir } from "./app-icon.ts";
+import { installCompanionHost } from "./companion-host.ts";
+import { COMPANION_LAUNCH_FLAG } from "./companion-launcher.ts";
 import { createCompanionTray } from "./companion-tray.ts";
 
 const trayIcon = () => {
   const image = nativeImage.createFromPath(join(appIconDir(), `${APP_ICONS[0]}.png`));
   return image.isEmpty() ? image : image.resize({ width: 32, height: 32 });
 };
-
-/** The launch flag a "Gram companion" launcher entry passes: open the companion window. */
-export const COMPANION_LAUNCH_FLAG = "--companion";
 
 async function urlOnceServerAnswers(appUrl: () => string | undefined): Promise<string> {
   for (;;) {
@@ -32,6 +31,62 @@ async function urlOnceServerAnswers(appUrl: () => string | undefined): Promise<s
 export const TITLE = "Gram companion";
 
 /**
+ * The companion's frameless, transparent window, above other windows, loading `url` once it is
+ * known. Links leave it through `openLink`, as they leave the app's windows.
+ */
+export function createCompanionBrowserWindow(
+  bounds: Rectangle,
+  options: {
+    readonly preloadPath: string;
+    readonly openLink: (url: string, win: BrowserWindow) => void;
+    readonly url: Promise<string>;
+  },
+): BrowserWindow {
+  const win = new BrowserWindow({
+    ...bounds,
+    title: TITLE,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    hasShadow: false,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      preload: options.preloadPath,
+      additionalArguments: [COMPANION_ARG],
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+    },
+  });
+  win.setAlwaysOnTop(true, "floating");
+  win.on("page-title-updated", (event) => event.preventDefault());
+  if (process.platform === "darwin") {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    options.openLink(url, win);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, target) => {
+    const from = win.webContents.getURL();
+    if (from !== "" && new URL(target).origin === new URL(from).origin) return;
+    event.preventDefault();
+    options.openLink(target, win);
+  });
+  void options.url.then((url) => {
+    if (!win.isDestroyed()) void win.loadURL(url);
+  });
+  return win;
+}
+
+/**
  * Companion mode's own window: small, frameless, transparent and above other windows, loading the
  * companion page on the app's origin, which the main window's boot already signed in. Links leave
  * it through `openLink` as they leave the main window.
@@ -43,50 +98,21 @@ export function installCompanionWindow(
   log: { warn(details: object, message: string): void },
   openAppWindow: () => void,
 ) {
-  const create = (bounds: Rectangle): BrowserWindow => {
-    const win = new BrowserWindow({
-      ...bounds,
-      title: TITLE,
-      frame: false,
-      transparent: true,
-      backgroundColor: "#00000000",
-      hasShadow: false,
-      resizable: false,
-      maximizable: false,
-      minimizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      show: false,
-      webPreferences: {
-        preload: context.preloadPath,
-        additionalArguments: [COMPANION_ARG],
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-        webviewTag: false,
+  if (process.platform === "linux")
+    return installCompanionHost(ipc, {
+      appUrl: () => urlOnceServerAnswers(appUrl),
+      openAppWindow,
+      openLink: (url, win) => {
+        if (win !== undefined) void context.openLink(url, win);
       },
+      log: (message, error) => log.warn({ err: error }, message),
     });
-    win.setAlwaysOnTop(true, "floating");
-    win.on("page-title-updated", (event) => event.preventDefault());
-    if (process.platform === "darwin") {
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    }
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      void context.openLink(url, win);
-      return { action: "deny" };
+  const create = (bounds: Rectangle): BrowserWindow =>
+    createCompanionBrowserWindow(bounds, {
+      preloadPath: context.preloadPath,
+      openLink: (url, win) => void context.openLink(url, win),
+      url: urlOnceServerAnswers(appUrl).then((url) => `${new URL(url).origin}/?surface=companion`),
     });
-    win.webContents.on("will-navigate", (event, target) => {
-      const from = win.webContents.getURL();
-      if (from !== "" && new URL(target).origin === new URL(from).origin) return;
-      event.preventDefault();
-      void context.openLink(target, win);
-    });
-    void urlOnceServerAnswers(appUrl).then((url) => {
-      if (!win.isDestroyed()) void win.loadURL(`${new URL(url).origin}/?surface=companion`);
-    });
-    return win;
-  };
   let tray: ReturnType<typeof createCompanionTray> | undefined;
   const companion = installCompanion(ipc, {
     create,

@@ -26,7 +26,9 @@ const relaunchWithSwitches = (): never => {
 };
 
 const target = shippedTarget(process.argv[1], shipped("gram-host.js"), shipped("native-probe.js"));
-if (target === undefined) {
+if (process.argv.includes("--gram-companion-process")) {
+  require(join(__dirname, "companion-process.js"));
+} else if (target === undefined) {
   require(join(__dirname, "index.js"));
 } else {
   if (
