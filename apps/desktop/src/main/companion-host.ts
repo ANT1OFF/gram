@@ -98,6 +98,7 @@ export function installCompanionHost(
       return;
     }
     target.show();
+    if (target.isMinimized()) target.restore();
     target.focus();
     if (threadId !== undefined) target.webContents.send(Channels.companionOpenThread, threadId);
   };

@@ -22,6 +22,7 @@ import {
 import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
 import { projectNameOf } from "@/settings/workspace-settings-model";
 import { useServerSettings } from "@/settings-sync/store";
+import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
 import { DialogShell, SHEET_WIDE } from "@/thread/dialog-shell";
 import { useViewWorkspace } from "@/views/view-workspace";
 
@@ -59,6 +60,7 @@ export function CompanionSetup() {
 }
 
 function SetupDialog() {
+  const companionKeys = useShortcutHint("view.companion");
   const api = useApi();
   const queryClient = useQueryClient();
   const linked = useCompanion((s) => s.workspaceId);
@@ -203,7 +205,7 @@ function SetupDialog() {
         {issue !== undefined && <FormError message={issue} />}
         <p className="text-meta text-subtle">
           The companion opens in its own window beside Gram. Double-click its icon to bring Gram
-          forward; Ctrl+Alt+6 opens or closes it.
+          forward{companionKeys === "" ? "." : `; ${companionKeys} opens or closes it.`}
         </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={close}>

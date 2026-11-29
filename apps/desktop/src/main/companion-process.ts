@@ -1,13 +1,11 @@
 import { join } from "node:path";
 
-import { APP_ICONS } from "@gram/contracts/desktop-bridge";
-import { app, ipcMain, nativeImage, session, type BrowserWindow } from "electron";
+import { app, ipcMain, session, type BrowserWindow } from "electron";
 
 import { isTrustedSenderUrl } from "@gram/shell/core";
 import { installCompanion } from "@gram/shell/modules/companion";
 import { createShellIpc } from "@gram/shell/modules/ipc";
 
-import { appIconDir } from "./app-icon.ts";
 import {
   lines,
   readToCompanion,
@@ -15,7 +13,7 @@ import {
   type ToCompanion,
 } from "./companion-protocol.ts";
 import { createCompanionTray } from "./companion-tray.ts";
-import { createCompanionBrowserWindow, TITLE } from "./companion-window.ts";
+import { companionTrayIcon, createCompanionBrowserWindow, TITLE } from "./companion-window.ts";
 
 const send = (message: FromCompanion) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
@@ -43,11 +41,6 @@ const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
     for (const message of pending.splice(0)) next(message);
   };
 });
-
-const trayIcon = () => {
-  const image = nativeImage.createFromPath(join(appIconDir(), `${APP_ICONS[0]}.png`));
-  return image.isEmpty() ? image : image.resize({ width: 32, height: 32 });
-};
 
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
@@ -86,7 +79,7 @@ void app.whenReady().then(async () => {
     },
   });
   tray = createCompanionTray({
-    icon: trayIcon,
+    icon: companionTrayIcon,
     toggleShown: () => companion.toggleShown(),
     showApp: () => send({ type: "showApp" }),
     close: () => void companion.close(),

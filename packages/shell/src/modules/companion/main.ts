@@ -153,6 +153,7 @@ const showApp = (companionTitle: string, openWindow: () => void, threadId?: stri
         if (!target.isDestroyed()) target.setResizable(resizable);
       });
   } else target.show();
+  if (target.isMinimized()) target.restore();
   target.focus();
   if (threadId !== undefined && !target.webContents.isDestroyed())
     target.webContents.send(Channels.companionOpenThread, threadId);

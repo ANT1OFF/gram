@@ -12,11 +12,18 @@ import { COMPANION_ARG } from "@gram/shell/preload";
 import { appIconDir } from "./app-icon.ts";
 import { installCompanionHost } from "./companion-host.ts";
 import { COMPANION_LAUNCH_FLAG } from "./companion-launcher.ts";
+import { companionPlatform } from "./companion-platform.ts";
 import { createCompanionTray } from "./companion-tray.ts";
 
-const trayIcon = () => {
-  const image = nativeImage.createFromPath(join(appIconDir(), `${APP_ICONS[0]}.png`));
-  return image.isEmpty() ? image : image.resize({ width: 32, height: 32 });
+const PLATFORM = companionPlatform(process.platform);
+
+const iconPath = () => join(appIconDir(), `${APP_ICONS[0]}.png`);
+
+/** The companion's tray icon, sized for where it shows (macOS's menu bar takes a small one). */
+export const companionTrayIcon = () => {
+  const image = nativeImage.createFromPath(iconPath());
+  const size = PLATFORM.trayIconSize;
+  return image.isEmpty() ? image : image.resize({ width: size, height: size });
 };
 
 async function urlOnceServerAnswers(appUrl: () => string | undefined): Promise<string> {
@@ -53,7 +60,7 @@ export function createCompanionBrowserWindow(
     maximizable: false,
     minimizable: false,
     fullscreenable: false,
-    skipTaskbar: true,
+    skipTaskbar: !PLATFORM.taskbar,
     alwaysOnTop: true,
     show: false,
     webPreferences: {
@@ -67,9 +74,14 @@ export function createCompanionBrowserWindow(
   });
   win.setAlwaysOnTop(true, "floating");
   win.on("page-title-updated", (event) => event.preventDefault());
-  if (process.platform === "darwin") {
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  }
+  if (PLATFORM.allSpaces !== undefined) win.setVisibleOnAllWorkspaces(true, PLATFORM.allSpaces);
+  if (PLATFORM.appId !== undefined)
+    win.setAppDetails({
+      appId: PLATFORM.appId,
+      appIconPath: process.execPath,
+      relaunchCommand: `"${process.execPath}" ${COMPANION_LAUNCH_FLAG}`,
+      relaunchDisplayName: TITLE,
+    });
   win.webContents.setWindowOpenHandler(({ url }) => {
     options.openLink(url, win);
     return { action: "deny" };
@@ -98,7 +110,7 @@ export function installCompanionWindow(
   log: { warn(details: object, message: string): void },
   openAppWindow: () => void,
 ) {
-  if (process.platform === "linux")
+  if (PLATFORM.ownProcess)
     return installCompanionHost(ipc, {
       appUrl: () => urlOnceServerAnswers(appUrl),
       openAppWindow,
@@ -123,7 +135,7 @@ export function installCompanionWindow(
     onChange: (open) => (open ? tray?.show() : tray?.hide()),
   });
   tray = createCompanionTray({
-    icon: trayIcon,
+    icon: companionTrayIcon,
     toggleShown: () => companion.toggleShown(),
     showApp: () => companion.showApp(),
     close: () => void companion.close(),

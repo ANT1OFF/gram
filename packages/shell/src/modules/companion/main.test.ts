@@ -33,6 +33,8 @@ const appWindow = () => {
       visible = true;
     },
     focus: () => undefined,
+    isMinimized: () => false,
+    restore: () => undefined,
     isResizable: () => true,
     setResizable: () => undefined,
     shown: () => visible,
