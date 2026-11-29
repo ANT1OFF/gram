@@ -9,6 +9,7 @@ import * as nodePath from "node:path";
 import { hasGit, run } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
+import { cutAtBootRecordAt } from "../runtime/cut-at-boot.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { encodeOutbox } from "./outbox.ts";
 import { IN_ERROR_DETAIL, Orchestration } from "./service.ts";
@@ -430,6 +431,49 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "still says which worker it cut off when an update's brief relaunch closed the turn",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const first = yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { session, thread } = yield* openOrchestrator(world);
+            const cut = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
+            yield* stopSilently(cut.session);
+            yield* TestClock.adjust("60 seconds");
+            yield* waitSent(thread.id, 2);
+            yield* completeTurn(session);
+            yield* settle;
+            yield* store.startTurn(cut.thread.id, "turn-cut" as TurnId, 1);
+            // An update whose first stop is refused relaunches the old server for a second: its boot
+            // closes the open turn and records it, and it is stopped before it tells anyone.
+            const now = yield* Clock.currentTimeMillis;
+            const closed = yield* store.closeOpenTurns(now);
+            cutAtBootRecordAt(nodePath.join(world.dir, "cut-at-boot.json")).merge(closed, now);
+            return { threadId: thread.id, cut: cut.thread.id };
+          }),
+        );
+
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            yield* settle;
+            yield* TestClock.adjust("60 seconds");
+            const session = yield* waitSent(first.threadId, 1);
+            expect(session.sent[0]?.text).toContain(
+              `“Mail trigger” [thread ${first.cut}] is idle until messaged`,
+            );
+            yield* completeTurn(session);
+          }),
+        );
+        // That boot told of it, so the record is gone.
+        expect(fs.existsSync(nodePath.join(world.dir, "cut-at-boot.json"))).toBe(false);
+      }),
   );
 
   it.effect(

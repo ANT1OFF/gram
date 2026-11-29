@@ -68,6 +68,7 @@ import { TranscriptSearchAppToolsLive } from "./transcript-search-tool.ts";
 import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
+import { CutAtBootRecord } from "../runtime/cut-at-boot.ts";
 import type { CiState } from "../wakes/ci-stuck.ts";
 import type { DiskSpace } from "../wakes/machine.ts";
 import { wakeConditionsLayer } from "../wakes/condition-sources.ts";
@@ -563,7 +564,12 @@ export const serverLayer = (
           }),
         }),
       ),
-      Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir })),
+      Layer.provideMerge(
+        Layer.merge(
+          ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir }),
+          CutAtBootRecord.layer(world.dir),
+        ),
+      ),
       Layer.orDie,
     )
     .pipe(Layer.provide(Layer.succeed(ServerWork)(true)));

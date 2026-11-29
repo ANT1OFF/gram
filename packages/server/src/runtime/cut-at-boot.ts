@@ -1,0 +1,87 @@
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ThreadId, TurnId } from "@gram/contracts";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+import type { TurnRecord } from "../persistence/thread-store.ts";
+
+/**
+ * How long a turn a boot closed waits in the record for a boot that gets to tell of it. Past this,
+ * a later boot leaves it out: its worker was dealt with some other way, or long since stale.
+ */
+export const CUT_AT_BOOT_KEEP_MS = 60 * 60_000;
+
+export interface CutAtBootRecordShape {
+  /**
+   * The turns this boot closed, `closed`, with those an earlier boot closed and recorded but
+   * stopped before telling of (`settle` never ran), within `CUT_AT_BOOT_KEEP_MS` of `now`; all of
+   * them recorded until `settle`. An update whose first stop is refused relaunches the old server
+   * for a moment, and that boot closes the open turns: without the record the next one sees none.
+   */
+  readonly merge: (closed: ReadonlyArray<TurnRecord>, now: number) => ReadonlyArray<TurnRecord>;
+  /** Forgets the record, once a boot has told of every turn in it. */
+  readonly settle: () => void;
+}
+
+const off: CutAtBootRecordShape = { merge: (closed) => closed, settle: () => {} };
+
+const isRecord = (value: unknown): value is TurnRecord =>
+  Predicate.isObject(value) &&
+  typeof value["id"] === "string" &&
+  typeof value["threadId"] === "string" &&
+  typeof value["startedAt"] === "number" &&
+  typeof value["endedAt"] === "number";
+
+const read = (file: string): ReadonlyArray<TurnRecord> => {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(value)) return [];
+    return value.filter(isRecord).map((turn) => ({
+      id: TurnId.make(turn.id),
+      threadId: ThreadId.make(turn.threadId),
+      startedAt: turn.startedAt,
+      endedAt: turn.endedAt,
+      reason: "interrupted" as const,
+    }));
+  } catch {
+    return [];
+  }
+};
+
+/** The record kept in `file`. */
+export const cutAtBootRecordAt = (file: string): CutAtBootRecordShape => ({
+  merge: (closed, now) => {
+    const ids = new Set(closed.map((turn) => turn.id));
+    const earlier = read(file).filter(
+      (turn) => !ids.has(turn.id) && now - (turn.endedAt ?? now) < CUT_AT_BOOT_KEEP_MS,
+    );
+    const all = [...earlier, ...closed];
+    try {
+      if (all.length === 0) rmSync(file, { force: true });
+      else {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        writeFileSync(`${file}.tmp`, JSON.stringify(all), { mode: 0o600 });
+        renameSync(`${file}.tmp`, file);
+      }
+    } catch (_unwritableTheNextBootSeesOnlyItsOwn) {}
+    return all;
+  },
+  settle: () => {
+    try {
+      rmSync(file, { force: true });
+    } catch (_leftForTheKeepWindowToDrop) {}
+  },
+});
+
+export class CutAtBootRecord extends Context.Service<CutAtBootRecord, CutAtBootRecordShape>()(
+  "@gram/server/CutAtBootRecord",
+) {
+  /** No record: a boot tells only of the turns it closed itself. */
+  static readonly off: CutAtBootRecordShape = off;
+
+  /** The record in Gram's data folder. */
+  static layer(dataDir: string): Layer.Layer<CutAtBootRecord> {
+    return Layer.succeed(CutAtBootRecord, cutAtBootRecordAt(join(dataDir, "cut-at-boot.json")));
+  }
+}

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import { LocalHostProcess } from "../host/local-process.ts";
+import { CutAtBootRecord } from "./cut-at-boot.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import type { KeepHooks, KeptSession } from "./host-agent-sessions.ts";
 
@@ -152,6 +153,22 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
    * The kept sessions of this machine's host when it is the one kept running after Gram quits
    * (`LocalHostProcess.keptRunning`), recorded in Gram's data folder; nothing kept otherwise.
    */
+  /**
+   * What one boot leaves for the next in `dataDir`: the kept sessions (`layer`) and the turns a
+   * boot closed (`CutAtBootRecord`); neither without a data folder, as a headless or in-memory
+   * Gram has none.
+   */
+  static acrossBoots(
+    dataDir: string | undefined,
+  ): Layer.Layer<KeptSessions | CutAtBootRecord, never, LocalHostProcess> {
+    return dataDir === undefined
+      ? Layer.merge(
+          Layer.succeed(KeptSessions, off),
+          Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
+        )
+      : Layer.merge(KeptSessions.layer(dataDir), CutAtBootRecord.layer(dataDir));
+  }
+
   static layer(dataDir: string): Layer.Layer<KeptSessions, never, LocalHostProcess> {
     return Layer.effect(
       KeptSessions,
