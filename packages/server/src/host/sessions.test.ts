@@ -9,6 +9,7 @@ import {
   HostSessionOpen,
   HostUnavailable,
   LOCAL_HOST_ID,
+  type MachineComputeIncident,
   type ProfileId,
   type RequestId,
   type ThreadId,
@@ -42,6 +43,7 @@ import { basename, join } from "node:path";
 import { reposOn } from "./repos.ts";
 import { gitOn } from "./git.ts";
 import { followingSessions } from "./following-sessions.ts";
+import { makeComputeIncidents } from "./compute-incidents.ts";
 import {
   connectHost,
   HOST_CAPABILITIES,
@@ -822,9 +824,18 @@ const redialling = Effect.gen(function* () {
   const first = yield* dial;
   /** Why an open mustn't go out now, as the machine's restore gate would say. */
   let refusing: string | undefined;
-  const agent = (reattachMs: number, callMs = 2_000) =>
+  const agent = (
+    reattachMs: number,
+    callMs = 2_000,
+    computeIncident?: (departed: HostConnection) => MachineComputeIncident | undefined,
+  ) =>
     agentHostOnMachine(
-      followingSessions(current, { reattachMs, callMs, admit: () => refusing }),
+      followingSessions(current, {
+        reattachMs,
+        callMs,
+        admit: () => refusing,
+        ...(computeIncident === undefined ? {} : { computeIncident }),
+      }),
       () => false,
       inServer.host,
       "box",
@@ -978,6 +989,43 @@ describe("a joined machine's sessions across a dropped connection", () => {
       expect(said(events)).toEqual(["before", "ended"]);
       // Named, and no restart to resume after: the machine never came back.
       expect(events.at(-1)).toEqual(machineAwayEnded("box"));
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("carries a corroborated compute loss into a late same-disk reconnect", () =>
+    Effect.gen(function* () {
+      const { onHost, first, agent, restarted, dial } = yield* redialling;
+      const now = 110_000;
+      const incidents = makeComputeIncidents(() => now);
+      const onMachine = agent(300, 2_000, (departed) => incidents.of(MACHINE, departed));
+      const session = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const opened = yield* onMachine.open({ threadId: THREAD, cwd: "/work" });
+          const seen = yield* Deferred.make<void>();
+          const collected = yield* Effect.forkScoped(
+            Stream.runCollect(
+              opened.events.pipe(Stream.tap(() => Deferred.succeed(seen, undefined))),
+            ),
+          );
+          yield* Queue.offer(onHost.events, notice("before"));
+          yield* Deferred.await(seen);
+          incidents.lost(MACHINE, first.connection, 100_000);
+          first.hostEnd.destroy();
+          yield* Fiber.join(collected);
+          return opened;
+        }),
+      );
+      const incident = { kind: "oom-killed", at: 109_000, generation: 1 } as const;
+      incidents.said(MACHINE, { ...incident, at: 99_999 });
+      expect(incidents.of(MACHINE, first.connection)).toBeUndefined();
+      incidents.said(MACHINE, incident);
+      yield* restarted;
+      const returned = yield* dial;
+      expect(incidents.of(MACHINE, returned.connection)).toBeUndefined();
+      const recovered = yield* session.lateReconnect ?? Effect.succeed(undefined);
+      expect(recovered?.hostId).toBe(MACHINE);
+      expect(recovered?.computeIncident).toEqual(incident);
+      expect(yield* recovered?.closeOldSession ?? Effect.succeed(false)).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

@@ -395,6 +395,28 @@ export type IdleCompactKind = typeof IdleCompactKind.Type;
 export const WorkerPackingDefault = Schema.Literals(["orchestrator", "shared", "own"]);
 export type WorkerPackingDefault = typeof WorkerPackingDefault.Type;
 
+/**
+ * What heavy steps (a full check, a big build, a long test run) do on a machine several workers
+ * share, when more of them ask for room at once than it holds:
+ *
+ * - `takeTurns`: the rest wait their turn and are told when it comes;
+ * - `grow`: the machine is asked to hold the next size up while they run, and they take turns
+ *   only if it can't.
+ */
+export const HeavySteps = Schema.Literals(["takeTurns", "grow"]);
+export type HeavySteps = typeof HeavySteps.Type;
+
+/** Who last set `heavySteps`, when, and why: shown beside the setting, so a person sees it. */
+export const HeavyStepsSet = Schema.Struct({
+  /** The value it was set to; the record says nothing once the setting no longer has it. */
+  value: HeavySteps,
+  by: Schema.Literals(["user", "orchestrator"]),
+  /** Epoch ms. */
+  at: Schema.Number,
+  reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type HeavyStepsSet = typeof HeavyStepsSet.Type;
+
 /** How many workers a workspace lets one machine carry: 1 to `WORKERS_PER_MACHINE_MAX`. */
 export const WorkersPerMachine = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: WORKERS_PER_MACHINE_MAX }),
@@ -435,6 +457,13 @@ export const OrchestratorCharter = Schema.Struct({
   workerPacking: Schema.optionalKey(WorkerPackingDefault),
   /** The most workers on one machine here; it only lowers what the machine's provider allows. */
   workersPerMachine: Schema.optionalKey(WorkersPerMachine),
+  /**
+   * What heavy steps do on a shared machine when more ask for room than it holds. Absent is
+   * `takeTurns`. The user sets it in Settings or on a proposal's card; the orchestrator may set it
+   * itself (`heavy_steps`), which `heavyStepsSet` records. Read it through `heavyStepsOf`.
+   */
+  heavySteps: Schema.optionalKey(HeavySteps),
+  heavyStepsSet: Schema.optionalKey(HeavyStepsSet),
   /**
    * When a subscription limit a new worker would run against reaches this share, `spawn_worker`
    * asks the user once whether to pause new workers until it resets. Absent never pauses.
@@ -525,6 +554,27 @@ export type OrchestratorCharter = typeof OrchestratorCharter.Type;
 export const workerPackingOf = (
   charter: Pick<OrchestratorCharter, "workerPacking"> | undefined,
 ): WorkerPackingDefault => charter?.workerPacking ?? "orchestrator";
+
+/**
+ * What heavy steps do on a shared machine here: the workspace's choice, `takeTurns` when it made
+ * none. `allowed` is the most a rule above the workspace (an organisation's) lets it choose; a
+ * choice past it reads as the rule's.
+ */
+export const heavyStepsOf = (
+  charter: Pick<OrchestratorCharter, "heavySteps"> | undefined,
+  allowed: HeavySteps = "grow",
+): HeavySteps => {
+  const chosen = charter?.heavySteps ?? "takeTurns";
+  return allowed === "takeTurns" ? "takeTurns" : chosen;
+};
+
+/** Who set `heavySteps` as it stands, when that was recorded: none once it was changed since. */
+export const heavyStepsSetOf = (
+  charter: Pick<OrchestratorCharter, "heavySteps" | "heavyStepsSet"> | undefined,
+): HeavyStepsSet | undefined => {
+  const set = charter?.heavyStepsSet;
+  return set !== undefined && set.value === (charter?.heavySteps ?? "takeTurns") ? set : undefined;
+};
 
 /**
  * How many workers one machine carries here: what its provider says a machine of that size is for

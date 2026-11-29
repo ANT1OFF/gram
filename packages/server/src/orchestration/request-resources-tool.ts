@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
 import type { WorkerMachineResize } from "../embedding/worker-machines.ts";
+import type { HeavyAnswer } from "./heavy-turns-coordinator.ts";
 
 /** The longest one ask may hold a larger size for, in minutes. */
 export const MAX_HOLD_MINUTES = 120;
@@ -52,6 +53,16 @@ export const resizeAnswer = (
   };
 };
 
+interface RequestResourcesAnswer {
+  readonly machine: string;
+  readonly state: string;
+  readonly said: string;
+  readonly position?: number;
+  readonly askAgainAt?: string;
+  readonly size?: string;
+  readonly until?: string;
+}
+
 /** The `request_resources` tool, over the sandbox planner's `resize` (`worker-sandbox.ts`). */
 export const makeRequestResources = (
   resize: (
@@ -61,7 +72,7 @@ export const makeRequestResources = (
       readonly minutes?: number | undefined;
       readonly reason?: string | undefined;
     },
-  ) => Effect.Effect<WorkerMachineResize & { readonly machine: string }, AppToolError>,
+  ) => Effect.Effect<HeavyAnswer, AppToolError>,
 ) =>
   defineAppTool({
     descriptor: {
@@ -79,19 +90,34 @@ export const makeRequestResources = (
     }),
     handle: (caller, input) =>
       resize(caller, input).pipe(
-        Effect.flatMap((answered) =>
-          answered.kind === "refused"
-            ? Effect.fail(
-                new AppToolError({ tool: "request_resources", message: answered.message }),
-              )
-            : Effect.succeed({
+        Effect.flatMap((answered): Effect.Effect<RequestResourcesAnswer, AppToolError> =>
+          answered.kind === "queued"
+            ? Effect.succeed({
                 machine: answered.machine,
-                ...resizeAnswer(answered, input.size.trim() === "default"),
-                ...(answered.size === undefined ? {} : { size: answered.size }),
-                ...(answered.until === undefined
-                  ? {}
-                  : { until: new Date(answered.until).toISOString() }),
-              }),
+                state: "queued",
+                position: answered.position,
+                said: answered.said,
+                askAgainAt: new Date(answered.askAgainAt).toISOString(),
+              })
+            : answered.kind === "notExtended"
+              ? Effect.succeed({
+                  machine: answered.machine,
+                  state: "notExtended",
+                  said: answered.said,
+                  until: new Date(answered.until).toISOString(),
+                })
+              : answered.kind === "refused"
+                ? Effect.fail(
+                    new AppToolError({ tool: "request_resources", message: answered.message }),
+                  )
+                : Effect.succeed({
+                    machine: answered.machine,
+                    ...resizeAnswer(answered, input.size.trim() === "default"),
+                    ...(answered.size === undefined ? {} : { size: answered.size }),
+                    ...(answered.until === undefined
+                      ? {}
+                      : { until: new Date(answered.until).toISOString() }),
+                  }),
         ),
       ),
   });

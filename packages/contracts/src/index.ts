@@ -88,6 +88,7 @@ export * from "./app-windows.ts";
 export * from "./checkout-use.ts";
 export * from "./hosts.ts";
 export * from "./machines.ts";
+export * from "./machine-compute-incident.ts";
 export * from "./device.ts";
 export * from "./desktop-asks.ts";
 export * from "./worker-machine-calls.ts";

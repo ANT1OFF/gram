@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+  parseComputeIncident,
   RelayDialFrame,
   WORKER_MACHINE_CALLS,
   WORKER_MACHINE_NAME,
@@ -413,6 +414,7 @@ const ANSWER_FIELDS: Readonly<Record<WorkerMachineCall, ReadonlyArray<string>>> 
     "sandboxId",
     "generation",
     "moveRequested",
+    "cause",
   ],
   release: ["code", "known", "released", "applied", "message", "workers"],
   stop: ["code", "stopped", "message", "workers"],
@@ -425,9 +427,14 @@ const ANSWER_FIELDS: Readonly<Record<WorkerMachineCall, ReadonlyArray<string>>> 
 const answerFields = (call: WorkerMachineCall, body: unknown): unknown => {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
   const fields: ReadonlyArray<string> = ANSWER_FIELDS[call];
-  return Object.fromEntries(
+  const answer = Object.fromEntries(
     Object.entries(body).filter(([field]: [string, unknown]) => fields.includes(field)),
   );
+  if (call !== "status") return answer;
+  const computeIncident = parseComputeIncident(
+    "computeIncident" in body ? body.computeIncident : undefined,
+  );
+  return computeIncident === undefined ? answer : { ...answer, computeIncident };
 };
 
 /** Answers one request from the server, or undefined for any other message. */

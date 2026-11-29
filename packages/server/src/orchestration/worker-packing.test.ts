@@ -34,6 +34,11 @@ import {
   worker,
 } from "./worker-packing-harness.ts";
 
+const NO_WAKES = {
+  set: () => Effect.die("no wake is set here"),
+  cancel: () => Effect.void,
+};
+
 describe("which workers count against a machine", () => {
   it("counts every open worker there, finished or at work, and never a parked one", () => {
     const threads = [
@@ -701,7 +706,11 @@ describe("packing machines tightly", () => {
       seated.set(shown, ["sa", "sq", "sp", "s-unknown"]);
       const tools = yield* makeWorkerMachineTools({
         sandbox: { ...deps, claims },
-        runtimes: { status: () => Effect.succeed("idle" as const) },
+        runtimes: {
+          status: () => Effect.succeed("idle" as const),
+          sendNotice: () => Effect.die("no notice is sent here"),
+        },
+        fallbackWake: NO_WAKES,
       });
       const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
       const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {
@@ -755,7 +764,11 @@ describe("what worker_machines lists, and what it says of each", () => {
               joinedWorkerMachine(empty, offline),
             ] as never,
         },
-        runtimes: { status: () => Effect.succeed("idle" as const) },
+        runtimes: {
+          status: () => Effect.succeed("idle" as const),
+          sendNotice: () => Effect.die("no notice is sent here"),
+        },
+        fallbackWake: NO_WAKES,
         setAside: (id) => id === `m-${aside}`,
       });
       const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
@@ -803,7 +816,11 @@ describe("what worker_machines lists, and what it says of each", () => {
       }
       const tools = yield* makeWorkerMachineTools({
         sandbox: deps,
-        runtimes: { status: () => Effect.succeed("idle" as const) },
+        runtimes: {
+          status: () => Effect.succeed("idle" as const),
+          sendNotice: () => Effect.die("no notice is sent here"),
+        },
+        fallbackWake: NO_WAKES,
       });
       const view = tools.find((each) => each.descriptor.name === "worker_machines")!;
       const seen = (yield* view.handle(CALLER, {}, { carded: false })) as {

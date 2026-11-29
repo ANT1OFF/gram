@@ -4,6 +4,7 @@ import {
   HostId,
   type HostUnavailable,
   MachineStopCause,
+  parseComputeIncident,
   ThreadId,
 } from "@gram/contracts";
 import { isPushRemote } from "@gram/git";
@@ -55,6 +56,8 @@ export const MACHINES_STOP_EXPECT_PATH = "/machines/stop/expect";
  * went: a session that already gave up isn't brought back.
  */
 export const MACHINES_STOP_MOVING_PATH = "/machines/stop/moving";
+/** Reports a provider-observed compute loss for a recent disconnected machine. */
+export const MACHINES_COMPUTE_INCIDENT_PATH = "/machines/compute-incident";
 /** The shortest and longest `withinMs` a move may be waited for. */
 export const MOVING_WITHIN_MIN_MS = 60_000;
 export const MOVING_WITHIN_MAX_MS = 4 * 60 * 60_000;
@@ -77,6 +80,7 @@ export const HOST_STOP_PATHS: ReadonlySet<string> = new Set([
   MACHINES_STOP_RESUME_PATH,
   MACHINES_STOP_EXPECT_PATH,
   MACHINES_STOP_MOVING_PATH,
+  MACHINES_COMPUTE_INCIDENT_PATH,
   MACHINES_STOP_RESUME_START_PATH,
   MACHINES_STOP_PREPARE_START_PATH,
   MACHINES_JOBS_GET_PATH,
@@ -172,7 +176,7 @@ const answerOf = (job: MachineJob | undefined) =>
  */
 export const hostStopRoute = (
   deps: StopResumeDeps & {
-    readonly hosts: Pick<RemoteHostsShape, "providerSaid" | "moves">;
+    readonly hosts: Pick<RemoteHostsShape, "providerSaid" | "moves" | "computeIncidentSaid">;
     readonly settings: Pick<ThreadStore["Service"], "getSettings">;
     readonly jobs: MachineJobs;
   },
@@ -248,6 +252,12 @@ export const hostStopRoute = (
     const fromBranchOfBody = () =>
       body["fromBranch"] === undefined ? undefined : (threadIds(body["fromBranch"]) ?? null);
     switch (path) {
+      case MACHINES_COMPUTE_INCIDENT_PATH: {
+        const incident = parseComputeIncident(body["computeIncident"]);
+        if (incident === undefined) return refuse("bad request", 400);
+        deps.hosts.computeIncidentSaid?.(hostId, incident);
+        return json({ ok: true });
+      }
       case MACHINES_STOP_PREPARE_PATH: {
         tellProviderCause("stopped");
         const { job, joined } = yield* prepareJob();
