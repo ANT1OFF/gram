@@ -1,5 +1,6 @@
-import { AppToolError, type MergeIntent, type Thread } from "@gram/contracts";
+import { AppToolError, type MergeIntent, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import { bindingOf, type PrRef } from "../git/extra-prs.ts";
 import { prName } from "../git/merge-when-ready.ts";
 
 /** Refuses `set_auto_merge` on a thread in babysit mode, where the user merges. */
@@ -25,6 +26,19 @@ export const heldMessage = (intent: MergeIntent) =>
     ...(intent.after ?? []).map((pr) => `after ${pr.repo}#${pr.number}`),
     ...(intent.hold === undefined ? [] : [intent.hold]),
   ].join("; ")}); only it can lift the hold.`;
+
+/** Refuses a worker's own call on a merge intent its orchestrator holds. */
+export const refuseOverHold = (
+  tool: string,
+  caller: ThreadId,
+  thread: Thread,
+  pr: PrRef | undefined = thread.boundPr,
+) => {
+  const intent = pr === undefined ? undefined : bindingOf(thread, pr)?.mergeWhenReady;
+  return intent?.heldBy === "orchestrator" && caller === thread.id
+    ? Effect.fail(new AppToolError({ tool, message: heldMessage(intent) }))
+    : Effect.void;
+};
 
 /** Why Gram doesn't merge while Watch PR is on: the user merges then. */
 export const watchingMergeRefusal = (thread: Thread): string => {
