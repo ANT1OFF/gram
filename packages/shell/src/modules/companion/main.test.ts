@@ -1,6 +1,7 @@
 /* oxlint-disable anti-slop/no-module-mocking -- Electron runs only inside its own binary, so the test stands in for it */
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +18,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-const { installCompanion, zoomed } = await import("./main.ts");
+const { installCompanion, scaled } = await import("./main.ts");
 const { Channels } = await import("../../channels.ts");
 
 const appWindow = () => {
@@ -54,7 +55,7 @@ const companionWindow = () => {
     emit: (name: string) => events.emit(name),
     isDestroyed: () => destroyed,
     showInactive: () => undefined,
-    setResizable: () => undefined,
+    setResizable: vi.fn(),
     getBounds: () => bounds,
     getSize: () => [bounds.width, bounds.height],
     isVisible: () => !destroyed,
@@ -147,11 +148,81 @@ describe("installCompanion", () => {
   });
 });
 
-describe("zoomed", () => {
+/** A stand-in for Hyprland's request socket holding one companion window, recording dispatches. */
+const fakeHyprland = async (title: string) => {
+  const runtime = mkdtempSync(join(tmpdir(), "gram-hypr-"));
+  mkdirSync(join(runtime, "hypr", "test"), { recursive: true });
+  const window = { at: [100, 100], size: [64, 64] };
+  const dispatches: string[] = [];
+  const answer = (command: string): string => {
+    if (command === "j/clients")
+      return JSON.stringify([{ address: "0xc", pid: process.pid, title, ...window }]);
+    if (command === "j/monitors")
+      return JSON.stringify([{ x: 0, y: 0, width: 1920, height: 1080, scale: 1 }]);
+    if (command === "j/cursorpos") return JSON.stringify({ x: 0, y: 0 });
+    dispatches.push(command);
+    const resize = /window\.resize\(\{ x = (\d+), y = (\d+)/.exec(command);
+    if (resize !== null) window.size = [Number(resize[1]), Number(resize[2])];
+    const move = /window\.move\(\{ x = (\d+), y = (\d+)/.exec(command);
+    if (move !== null) window.at = [Number(move[1]), Number(move[2])];
+    return "ok";
+  };
+  const server = createServer((socket) => {
+    let command = "";
+    socket.on("data", (chunk) => (command += String(chunk)));
+    socket.on("end", () => socket.end(answer(command)));
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(join(runtime, "hypr", "test", ".socket.sock"), resolve),
+  );
+  const env = { ...process.env };
+  Object.assign(process.env, {
+    XDG_SESSION_TYPE: "wayland",
+    HYPRLAND_INSTANCE_SIGNATURE: "test",
+    XDG_RUNTIME_DIR: runtime,
+  });
+  return {
+    window,
+    dispatches,
+    close: () => {
+      process.env = env;
+      server.close();
+    },
+  };
+};
+
+describe("installCompanion under Hyprland", () => {
+  it("sizes the window in the compositor's pixels under a text scale, and locks it there itself", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { on, companion, companionApi } = setUp();
+      companionApi.open();
+      companion.emit("ready-to-show");
+      await vi.waitFor(() => expect(companion.setResizable).toHaveBeenCalledWith(true));
+
+      on.get(Channels.companionFit)?.(
+        { sender: companion.webContents },
+        { width: 300, height: 200, corner: "top-left", scale: 1.1875 },
+      );
+      await vi.waitFor(() => expect(hyprland.window.size).toEqual([357, 238]));
+      expect(hyprland.dispatches).toContainEqual(
+        expect.stringContaining('prop = "max_size", value = "357 238"'),
+      );
+      expect(hyprland.dispatches).toContainEqual(
+        expect.stringContaining('prop = "min_size", value = "357 238"'),
+      );
+      expect(companion.setResizable).not.toHaveBeenCalledWith(false);
+    } finally {
+      hyprland.close();
+    }
+  });
+});
+
+describe("scaled", () => {
   it("sizes the window for the page as it is drawn, whatever zoom the page carries", () => {
     const size = { width: 64, height: 64, corner: "top-left" as const };
-    expect(zoomed(size, 1.2)).toEqual({ width: 77, height: 77, corner: "top-left" });
-    expect(zoomed(size, 1)).toBe(size);
-    expect(zoomed(size, Number.NaN)).toBe(size);
+    expect(scaled(size, 1.2)).toEqual({ width: 77, height: 77, corner: "top-left" });
+    expect(scaled(size, 1)).toBe(size);
+    expect(scaled(size, Number.NaN)).toBe(size);
   });
 });

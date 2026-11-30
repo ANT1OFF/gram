@@ -50,6 +50,12 @@ interface Placer {
   bounds(): Promise<Box | undefined>;
   areas(): Promise<readonly Box[]>;
   set(box: Box): Promise<void>;
+  perCssPixel(at: Box, page: PageScale): Promise<number>;
+}
+
+interface PageScale {
+  readonly ratio: number | undefined;
+  readonly zoom: number;
 }
 
 const electronPlacer = (win: BrowserWindow): Placer => ({
@@ -66,6 +72,7 @@ const electronPlacer = (win: BrowserWindow): Placer => ({
     if (!win.isDestroyed()) win.setBounds(box);
     return Promise.resolve();
   },
+  perCssPixel: (_at, page) => Promise.resolve(page.zoom),
 });
 
 const waylandHyprland = (): string | undefined =>
@@ -83,7 +90,11 @@ const compositorOrElectronPlacer = (
   const hyprland = hyprlandPlacer(socket, process.pid, title);
   const fallback = electronPlacer(win);
   return {
-    mapped: () => hyprland.mapped(),
+    mapped: async () => {
+      const mapped = await hyprland.mapped();
+      if (mapped && !win.isDestroyed()) win.setResizable(true);
+      return mapped;
+    },
     cursor: async () => (await hyprland.cursor()) ?? fallback.cursor(),
     dragMover: async () => (await hyprland.dragMover()) ?? fallback.dragMover(),
     bounds: async () => {
@@ -96,19 +107,13 @@ const compositorOrElectronPlacer = (
     },
     set: async (box) => {
       if (win.isDestroyed()) return;
-      win.setResizable(true);
-      try {
-        if (!(await hyprland.resizeTo(box, !pressed()))) {
-          await fallback.set(box);
-          await hyprland.moveTo(box, !pressed());
-        }
-      } finally {
-        if (!win.isDestroyed()) {
-          win.setSize(box.width, box.height);
-          win.setResizable(false);
-        }
+      if (!(await hyprland.resizeTo(box, !pressed()))) {
+        await fallback.set(box);
+        await hyprland.moveTo(box, !pressed());
       }
     },
+    perCssPixel: async (at, page) =>
+      page.ratio === undefined ? page.zoom : page.ratio / (await hyprland.scaleAt(at)),
   };
 };
 
@@ -133,16 +138,20 @@ const readStored = (path: string): Stored => {
 };
 
 /**
- * A fit the page asked for in its own CSS pixels, in the window's: a page zoom other than 1 draws
- * the page larger or smaller than the size it measures, and a window sized from the CSS pixels
- * alone would clip it.
+ * A fit the page asked for in its own CSS pixels, in the window's, at `perCssPixel` of the window's
+ * pixels to one of the page's: a page zoom or a desktop text scale draws the page larger or smaller
+ * than the size it measures, and a window sized from the CSS pixels alone would clip it.
  */
-export const zoomed = <T extends { readonly width: number; readonly height: number }>(
+export const scaled = <T extends { readonly width: number; readonly height: number }>(
   size: T,
-  zoom: number,
+  perCssPixel: number,
 ): T =>
-  Number.isFinite(zoom) && zoom > 0 && zoom !== 1
-    ? { ...size, width: Math.ceil(size.width * zoom), height: Math.ceil(size.height * zoom) }
+  Number.isFinite(perCssPixel) && perCssPixel > 0 && perCssPixel !== 1
+    ? {
+        ...size,
+        width: Math.ceil(size.width * perCssPixel - 0.01),
+        height: Math.ceil(size.height * perCssPixel - 0.01),
+      }
     : size;
 
 const tellClosed = () => {
@@ -318,19 +327,23 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     if (at !== undefined) corner = cornerIn(at.box, at.area);
     return corner;
   });
-  const fit = latestOnly<NonNullable<ReturnType<typeof readFit>>>(
+  const fit = latestOnly<{
+    readonly size: NonNullable<ReturnType<typeof readFit>>;
+    readonly page: PageScale;
+  }>(
     (run) => void serial(run),
-    async (size) => {
+    async ({ size, page }) => {
       const at = await where();
-      if (at === undefined) return;
-      await put(fitBox(at.box, size, at.area), at.area);
+      if (at === undefined || placer === undefined) return;
+      const perCssPixel = await placer.perCssPixel(at.box, page);
+      await put(fitBox(at.box, scaled(size, perCssPixel), at.area), at.area);
     },
   );
   ipc.on(Channels.companionFit, (event, input) => {
     const size = readFit(input);
     if (size === undefined || !own(event.sender)) return;
     corner = size.corner;
-    fit(zoomed(size, event.sender.getZoomFactor()));
+    fit({ size, page: { ratio: size.scale, zoom: event.sender.getZoomFactor() } });
   });
   ipc.on(Channels.companionDragStart, (event, input) => {
     const grip = readPoint(input);

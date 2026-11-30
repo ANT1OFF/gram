@@ -77,6 +77,10 @@ void app.whenReady().then(async () => {
       }),
     title: TITLE,
     storePath,
+    log: (message, error) =>
+      process.stderr.write(
+        `${message}: ${error instanceof Error ? error.message : String(error ?? "")}\n`,
+      ),
     showApp: (threadId) =>
       send(threadId === undefined ? { type: "showApp" } : { type: "showApp", threadId }),
     onChange: (open) => {

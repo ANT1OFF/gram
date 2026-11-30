@@ -32,19 +32,29 @@ const isCorner = (value: unknown): value is CompanionCorner =>
   value === "bottom-left" ||
   value === "bottom-right";
 
-/** A fit request as the page sent it, or `undefined` when it isn't one. */
-export function readFit(
-  input: unknown,
-):
-  | { readonly width: number; readonly height: number; readonly corner: CompanionCorner }
+/**
+ * A fit request as the page sent it, or `undefined` when it isn't one. Its size is in the page's
+ * CSS pixels; `scale` is the page's device pixel ratio, when the preload added it.
+ */
+export function readFit(input: unknown):
+  | {
+      readonly width: number;
+      readonly height: number;
+      readonly corner: CompanionCorner;
+      readonly scale?: number;
+    }
   | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const corner = "corner" in input ? input.corner : undefined;
   if (!isCorner(corner)) return undefined;
+  const scale = "scale" in input ? input.scale : undefined;
   return {
     width: sizeOf("width" in input ? input.width : undefined),
     height: sizeOf("height" in input ? input.height : undefined),
     corner,
+    ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
+      ? { scale }
+      : {}),
   };
 }
 

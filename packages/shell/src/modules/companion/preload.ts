@@ -15,7 +15,7 @@ export const companionPreload = (
     isWindow: argv.includes(COMPANION_ARG),
     open: () => ipc.invoke(Channels.companionOpen),
     close: () => ipc.invoke(Channels.companionClose),
-    fit: (size) => ipc.send(Channels.companionFit, size),
+    fit: (size) => ipc.send(Channels.companionFit, { ...size, scale: globalThis.devicePixelRatio }),
     moveBy: (delta) => ipc.invoke(Channels.companionMoveBy, delta),
     placement: () => ipc.invoke(Channels.companionPlacement),
     dragStart: (grip) => ipc.send(Channels.companionDragStart, grip),

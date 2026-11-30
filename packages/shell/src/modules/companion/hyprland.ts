@@ -88,8 +88,14 @@ export function readClients(json: string): readonly HyprClient[] {
 const isQuad = (value: unknown): value is readonly [number, number, number, number] =>
   Array.isArray(value) && value.length === 4 && value.every((n) => typeof n === "number");
 
-/** Each monitor's work area in layout coordinates: its box less what bars reserve. */
-export function readWorkAreas(json: string): readonly Box[] {
+/** A monitor as placing a window needs it: its work area in layout pixels and its scale. */
+export interface Monitor {
+  readonly area: Box;
+  readonly scale: number;
+}
+
+/** Each monitor's work area in layout coordinates, less what bars reserve, and its scale. */
+export function readMonitors(json: string): readonly Monitor[] {
   const value: unknown = JSON.parse(json);
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry: unknown) => {
@@ -112,14 +118,21 @@ export function readWorkAreas(json: string): readonly Box[] {
     const [left, top, right, bottom] = isQuad(reserved) ? reserved : [0, 0, 0, 0];
     return [
       {
-        x: x + left,
-        y: y + top,
-        width: Math.round(width / factor) - left - right,
-        height: Math.round(height / factor) - top - bottom,
+        area: {
+          x: x + left,
+          y: y + top,
+          width: Math.round(width / factor) - left - right,
+          height: Math.round(height / factor) - top - bottom,
+        },
+        scale: factor,
       },
     ];
   });
 }
+
+/** Each monitor's work area in layout coordinates: its box less what bars reserve. */
+export const readWorkAreas = (json: string): readonly Box[] =>
+  readMonitors(json).map((monitor) => monitor.area);
 
 /** The work area holding most of `box`, or the first one. */
 export function areaFor(box: Box, areas: readonly Box[]): Box | undefined {
@@ -219,6 +232,19 @@ export const companionDispatches = (address: string): readonly string[] => [
   `dispatch hl.dsp.window.pin({ action = "enable", window = "address:${address}" })`,
 ];
 
+/**
+ * The dispatches that hold the window at `address` to `box`'s size, in layout pixels, which also
+ * resizes it there. Electron's own lock can't: Chromium sends it in its own pixels, which differ
+ * from the compositor's under a desktop text scale, and the window shrinks by that ratio.
+ */
+export const sizeLockDispatches = (address: string, box: Box): readonly string[] => {
+  const size = `${Math.round(box.width)} ${Math.round(box.height)}`;
+  return ["max_size", "min_size"].map(
+    (prop) =>
+      `dispatch hl.dsp.window.set_prop({ prop = "${prop}", value = "${size}", window = "address:${address}" })`,
+  );
+};
+
 /** Where the pointer is, in layout coordinates. */
 export function readCursor(json: string): { readonly x: number; readonly y: number } | undefined {
   const value: unknown = JSON.parse(json);
@@ -267,15 +293,28 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     async areas(): Promise<readonly Box[]> {
       return readWorkAreas(await hyprlandRequest(socket, "j/monitors"));
     },
+    /** The scale of the monitor holding most of `box`, 1 when none is known. */
+    async scaleAt(box: Box): Promise<number> {
+      const monitors = readMonitors(await hyprlandRequest(socket, "j/monitors"));
+      const area = areaFor(
+        box,
+        monitors.map((monitor) => monitor.area),
+      );
+      return monitors.find((monitor) => monitor.area === area)?.scale ?? 1;
+    },
     /**
      * Resolves once Hyprland has mapped the window, or after `timeoutMs` without it, and gives it
-     * the companion's properties then.
+     * the companion's properties and holds its size then.
      */
     async mapped(timeoutMs = 4000): Promise<boolean> {
       for (let waited = 0; waited < timeoutMs; waited += 100) {
         const found = await client();
         if (found !== undefined) {
-          for (const command of companionDispatches(found.address))
+          const size = { x: 0, y: 0, width: found.size[0], height: found.size[1] };
+          for (const command of [
+            ...companionDispatches(found.address),
+            ...sizeLockDispatches(found.address, size),
+          ])
             await hyprlandRequest(socket, command);
           return true;
         }
@@ -305,14 +344,17 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
       if (resend) await resendPointer(socket, box);
     },
     /**
-     * Gives the window `box`'s size and place from the compositor's side. Hyprland keeps a window's
-     * top-left corner when it resizes it, so a change of height alone moves nothing; a move follows
-     * only when the place differs too. `false` when the window is gone.
+     * Gives the window `box`'s size and place from the compositor's side, and holds it at that size
+     * so pressing near its edge can't resize it. Hyprland keeps a window's top-left corner when it
+     * resizes it, so a change of height alone moves nothing; a move follows only when the place
+     * differs too. `false` when the window is gone.
      */
     async resizeTo(box: Box, resend = true): Promise<boolean> {
       const found = await client();
       if (found === undefined) return false;
       if (found.size[0] !== box.width || found.size[1] !== box.height) {
+        for (const command of sizeLockDispatches(found.address, box))
+          if (!dispatched(await hyprlandRequest(socket, command))) return false;
         if (!dispatched(await hyprlandRequest(socket, dispatchResize(found.address, box))))
           return false;
         for (let waited = 0; waited < 600; waited += 15) {
