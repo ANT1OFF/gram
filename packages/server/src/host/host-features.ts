@@ -28,4 +28,5 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "repository-check-setup",
   "memory-events",
   "session-carry",
+  "stop-detached",
 ];

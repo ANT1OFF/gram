@@ -171,6 +171,11 @@ export interface StopDeps {
   /** What runs on the host now, as its update reads it. */
   readonly busy: Effect.Effect<HostBusy>;
   /**
+   * Work no session, check or terminal's foreground says is there (`detachedWork`), which only an
+   * unforced stop waits for: `undefined` when it couldn't be told. None when left out.
+   */
+  readonly detached?: Effect.Effect<number | undefined>;
+  /**
    * The host's gate for new work: what was let in and hasn't answered, and an update's hold. The
    * commits and pushes run as work let in, so an update doesn't restart the host under them.
    */
@@ -196,6 +201,9 @@ export interface StopDeps {
   readonly now?: () => number;
   readonly holdMs?: number;
 }
+
+const DETACHED_NOTE =
+  "Work runs on it in the background, or listens on a port, or that couldn't be told.";
 
 const isBusy = (busy: HostBusy) => busy.turns + busy.terminals + busy.clones + busy.checks > 0;
 
@@ -375,7 +383,9 @@ export const stopOn = (deps: StopDeps): HostStop => {
       const busy = yield* deps.busy;
       const updating = deps.admission.closed();
       const inflight = deps.admission.inflight();
-      const idle = !isBusy(busy) && inflight === 0 && !updating;
+      const quiet = !isBusy(busy) && inflight === 0 && !updating;
+      const loose = force || !quiet || deps.detached === undefined ? 0 : yield* deps.detached;
+      const idle = quiet && loose === 0;
       if (!idle && !force) {
         if (cancels === cancelled) heldUntil = was;
         return {
@@ -384,9 +394,11 @@ export const stopOn = (deps: StopDeps): HostStop => {
           kept: [],
           ...(updating
             ? { note: "It is updating Gram." }
-            : !isBusy(busy)
-              ? { note: "It is starting work." }
-              : {}),
+            : quiet
+              ? { note: DETACHED_NOTE }
+              : !isBusy(busy)
+                ? { note: "It is starting work." }
+                : {}),
         };
       }
       const byThread = new Map<string, Array<HostStopCheckout>>();

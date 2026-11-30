@@ -1,5 +1,4 @@
 import {
-  type Checkout,
   effectiveCheckout,
   embeddingOn,
   type HostId,
@@ -12,8 +11,7 @@ import {
   type ThreadId,
   ThreadNotFound,
 } from "@gram/contracts";
-import { HostFailed, type HostBusy, type HostStopKept, hostServes } from "@gram/contracts/host";
-import { isWipRefOf } from "@gram/git";
+import { HostFailed, hostServes } from "@gram/contracts/host";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -25,231 +23,30 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { cloneUrlOf } from "./repos.ts";
-import { HOST_RESTORE_MS, REOPEN_MS, SHARED_FLUSH_MS, STOP_CANCEL_MS } from "./budgets.ts";
+import { HOST_RESTORE_MS, REOPEN_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { JobReport } from "./machine-jobs.ts";
 import { cutHostText, FOLDER_THERE, KEPT_WORK_GONE_REASON, keptWorkGone } from "./stop.ts";
+import {
+  checkoutsOf,
+  type KeptBefore,
+  type KeptWork,
+  keptOf,
+  OID,
+  placedOn,
+  prepareStop,
+  remember,
+  type StopResumeDeps,
+} from "./stop-prepare.ts";
 
-export interface StopResumeDeps {
-  readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops">;
-  readonly store: Pick<ThreadStore["Service"], "listThreads">;
-  readonly runtimes: Pick<ThreadRuntimesShape, "restSession" | "startSession"> &
-    Partial<Pick<ThreadRuntimesShape, "snapshot">>;
-  /** Sends the machine's shared-folder files up one last time; how many it couldn't, if known. */
-  readonly sharedFlush?: (id: HostId) => Effect.Effect<number | undefined>;
-}
-
-const checkoutsOf = (thread: Thread): ReadonlyArray<Checkout> => [
-  thread.checkout,
-  ...(thread.currentCheckout === undefined ? [] : [thread.currentCheckout]),
-  ...(thread.extraCheckouts ?? []),
-];
-
-const placedOn = (threads: ReadonlyArray<Thread>, id: HostId) =>
-  threads.flatMap((thread) => {
-    const cwds = [
-      ...new Set(
-        checkoutsOf(thread)
-          .filter((checkout) => hostOf(checkout) === id)
-          .map((checkout) => checkout.path),
-      ),
-    ];
-    if (thread.dreamHost === id && !thread.parked) return [{ thread, cwds: [], session: true }];
-    return cwds.length === 0
-      ? []
-      : [
-          {
-            thread,
-            cwds,
-            session: !thread.parked && hostOf(effectiveCheckout(thread)) === id,
-          },
-        ];
-  });
-
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-/** The most folders one stop is asked to keep (`host.stop.prepare`'s limit). */
-export const STOP_FOLDERS_MAX = 512;
-const SHARED_FLUSH_WITHIN = SHARED_FLUSH_MS;
-const CANCEL_WITHIN = STOP_CANCEL_MS;
-
-const NOT_BACK_KEPT =
-  "Its folder wasn't put back at the machine's last resume, so nothing of it was kept over what the remote has.";
-
-/** What a stop kept of one folder, as this Gram vouches for it. */
-export interface KeptWork {
-  readonly threadId: ThreadId;
-  readonly cwd: string;
-  readonly ref?: string;
-  readonly commit?: string;
-  readonly pushed: boolean;
-  /** The branch at the remote already held all of it, so no ref is kept there. */
-  readonly caughtUp?: boolean;
-  /** The branch the folder was on, when the machine said. */
-  readonly branch?: string;
-  /** Where it was pushed, when the stop named a remote: where a resume fetches it from. */
-  readonly remote?: string;
-  readonly note?: string;
-}
-
-/** What a resume's caller says a stop kept of a folder: the stop's own answer, given back. */
-export type KeptBefore = Pick<KeptWork, "threadId" | "cwd" | "commit" | "caughtUp" | "branch"> & {
-  readonly remote?: string | undefined;
-};
-
-export interface StopPrepared {
-  /** Whether the machine can be stopped now with nothing cut off. */
-  readonly idle: boolean;
-  readonly busy: HostBusy;
-  readonly kept: ReadonlyArray<KeptWork>;
-  readonly note?: string;
-  /** The threads at work on it that a stop now would cut off, and that go on once it is back. */
-  readonly working: ReadonlyArray<ThreadId>;
-}
-
-/** What a host's keep (`host.stop.keep`) said of each folder asked, as a stop records it. */
-export const keptOf = (
-  asked: ReadonlyArray<{ readonly threadId: ThreadId; readonly cwd: string }>,
-  said: ReadonlyArray<HostStopKept>,
-  remote?: string,
-): ReadonlyArray<KeptWork> =>
-  asked.map(({ threadId, cwd }) => {
-    const answer = said.find((kept) => kept.threadId === threadId && kept.cwd === cwd);
-    if (answer === undefined)
-      return { threadId, cwd, pushed: false, note: "The machine didn't say." };
-    const commit = answer.commit !== undefined && OID.test(answer.commit);
-    const where = {
-      ...(answer.branch === undefined || answer.branch === "" ? {} : { branch: answer.branch }),
-      ...(remote === undefined ? {} : { remote }),
-    };
-    if (commit && answer.caughtUp === true && answer.ref === undefined)
-      return {
-        threadId,
-        cwd,
-        commit: answer.commit,
-        pushed: answer.pushed,
-        caughtUp: true,
-        ...where,
-        ...(answer.note === undefined ? {} : { note: answer.note }),
-      };
-    const sound = answer.ref !== undefined && isWipRefOf(answer.ref, threadId) && commit;
-    return {
-      threadId,
-      cwd,
-      ...(sound ? { ref: answer.ref, commit: answer.commit, ...where } : {}),
-      pushed: sound && answer.pushed,
-      ...(answer.note === undefined ? {} : { note: answer.note }),
-    };
-  });
-
-const remember = (
-  deps: Pick<StopResumeDeps, "hosts">,
-  id: HostId,
-  kept: ReadonlyArray<KeptWork>,
-  said: ReadonlyArray<HostStopKept>,
-  at: number,
-) => {
-  for (const work of kept) {
-    if (!work.pushed || work.commit === undefined) continue;
-    const saved = said.find(
-      (answer) => answer.threadId === work.threadId && answer.cwd === work.cwd,
-    )?.saved;
-    deps.hosts.stops.keep(id, work.threadId, work.cwd, {
-      commit: work.commit,
-      caughtUp: work.caughtUp === true,
-      at,
-      ...(work.remote === undefined ? {} : { remote: work.remote }),
-      ...(work.branch === undefined ? {} : { branch: work.branch }),
-      ...(work.ref === undefined || work.caughtUp === true ? {} : { ref: work.ref }),
-      ...(saved === undefined ? {} : { saved }),
-    });
-  }
-};
-
-/**
- * Readies the machine to stop (`host.stop.prepare`), with every folder its threads hold there to
- * keep. When it says it is idle, the threads' sessions there are put to rest, so each opens again
- * on its conversation with its next message. Forced, whatever runs there is cut off by the stop:
- * those threads wait for the machine and go on once a host on its disk dials in.
- */
-export const prepareStop = (
-  deps: StopResumeDeps,
-  id: HostId,
-  options: { readonly force?: boolean | undefined; readonly remote?: string | undefined } = {},
-): Effect.Effect<StopPrepared, HostFailed | HostUnavailable> =>
-  Effect.gen(function* () {
-    const connection = yield* deps.hosts.connection(id);
-    const placed = placedOn(yield* deps.store.listThreads, id);
-    const rank = (entry: (typeof placed)[number]) =>
-      entry.session ? 0 : entry.thread.parked ? 2 : 1;
-    const all = placed
-      .toSorted((a, b) => rank(a) - rank(b))
-      .flatMap(({ thread, cwds }) => cwds.map((cwd) => ({ threadId: thread.id, cwd })));
-    const notBack = all.filter(
-      ({ threadId }) => deps.hosts.stops.blocked(id, threadId) !== undefined,
-    );
-    const folders = all.filter(
-      ({ threadId }) => deps.hosts.stops.blocked(id, threadId) === undefined,
-    );
-    const asked = folders.slice(0, STOP_FOLDERS_MAX);
-    const cancels = deps.hosts.stops.cancels(id);
-    const takeBack = connection.stop.cancel.pipe(
-      Effect.timeout(CANCEL_WITHIN),
-      Effect.ignore,
-      Effect.ensuring(Effect.sync(() => deps.hosts.stops.back(id))),
-    );
-    const prepared = yield* connection.stop
-      .prepare({
-        checkouts: asked,
-        ...(options.force === undefined ? {} : { force: options.force }),
-        ...(options.remote === undefined ? {} : { remote: options.remote }),
-      })
-      .pipe(
-        Effect.tapError((error) => (error._tag === "HostFailed" ? takeBack : Effect.void)),
-        Effect.onInterrupt(() => takeBack),
-      );
-    const kept = [
-      ...keptOf(asked, prepared.kept, options.remote),
-      ...notBack.map((folder) => ({ ...folder, pushed: false, note: NOT_BACK_KEPT })),
-    ];
-    remember(deps, id, kept, prepared.kept, yield* Clock.currentTimeMillis);
-    const left = folders.length - asked.length;
-    const note =
-      prepared.note ??
-      (left > 0 ? `${left} more folders than one stop keeps were left as they are.` : undefined);
-    const answer = { busy: prepared.busy, kept, ...(note === undefined ? {} : { note }) };
-    if (prepared.released === true || (!prepared.idle && options.force !== true)) {
-      if (prepared.released === true) deps.hosts.stops.back(id);
-      return { ...answer, kept: prepared.kept.length === 0 ? [] : kept, idle: false, working: [] };
-    }
-    const rested: Array<ThreadId> = [];
-    const working: Array<ThreadId> = [];
-    for (const { thread, session } of placed) {
-      if (!session) continue;
-      const state = yield* deps.runtimes.restSession(thread.id);
-      if (state === "rested") rested.push(thread.id);
-      else if (state === "working") working.push(thread.id);
-    }
-    if (working.length > 0 && options.force !== true) {
-      yield* takeBack;
-      return {
-        ...answer,
-        idle: false,
-        working,
-        note: "A thread on it is at work or has something waiting to go.",
-      };
-    }
-    if (deps.hosts.stops.cancels(id) !== cancels) {
-      yield* takeBack;
-      return { ...answer, idle: false, working, note: "The stop was taken back meanwhile." };
-    }
-    if (deps.sharedFlush !== undefined)
-      yield* deps.sharedFlush(id).pipe(Effect.timeoutOption(SHARED_FLUSH_WITHIN), Effect.asVoid);
-    deps.hosts.stops.stopped(id, rested);
-    yield* Effect.logInfo("a machine was readied to stop").pipe(
-      Effect.annotateLogs({ hostId: id, idle: prepared.idle, rested: rested.length }),
-    );
-    return { ...answer, idle: prepared.idle && working.length === 0, working };
-  });
+export {
+  type KeptBefore,
+  type KeptWork,
+  keptOf,
+  prepareStop,
+  STOP_FOLDERS_MAX,
+  type StopPrepared,
+  type StopResumeDeps,
+} from "./stop-prepare.ts";
 
 /**
  * What runs when a machine's host says it is about to be taken away (`host.stop.going`, a
@@ -339,7 +136,7 @@ export const cancelStop = (
     deps.hosts.stops.cancel(id);
     yield* connection.stop.cancel.pipe(
       Effect.timeoutOrElse({
-        duration: CANCEL_WITHIN,
+        duration: STOP_CANCEL_MS,
         orElse: () => Effect.fail(new HostFailed({ message: "The machine didn't answer." })),
       }),
     );

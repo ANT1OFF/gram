@@ -66,6 +66,7 @@ import { KEPT_TERMINALS_ENV, keptTerminalsIn } from "../terminal/kept.ts";
 import { serveLocal } from "./local-service.ts";
 import { LOCAL_SECRET_ENV } from "./local-service-unit.ts";
 import { type HostStop, stopOn } from "./stop.ts";
+import { detachedOn, sweepForDetached } from "./detached-work.ts";
 import { GOING_WITHIN_MS, holdingTerm } from "./term-hold.ts";
 import {
   HOST_FEATURES,
@@ -264,6 +265,11 @@ const hostService = (
     const stop = stopOn({
       proc,
       busy,
+      detached: detachedOn(sweepForDetached(proc), () => ({
+        pid: process.pid,
+        ageSeconds: process.uptime(),
+        shells: terminals.shells(),
+      })),
       admission,
       ...(hostId === LOCAL_HOST_ID ? {} : { admit: (cwd) => folders.gate.admit(cwd, "session") }),
       ensure: (url) =>
