@@ -522,6 +522,18 @@ export type CompanionCorner = "top-left" | "top-right" | "bottom-left" | "bottom
  * The companion as a window of its own beside the app's: a small frameless, transparent window over
  * the desktop holding the companion's icon and its dropdown. The app's windows stay as they are.
  */
+/** A workspace the companion can talk to, as its tray menu lists it. */
+export interface CompanionWorkspace {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The workspaces the companion can talk to, and the one it talks to now. */
+export interface CompanionWorkspaces {
+  readonly workspaces: readonly CompanionWorkspace[];
+  readonly current: string | undefined;
+}
+
 export interface DesktopCompanion {
   /** This window is the companion window. */
   readonly isWindow: boolean;
@@ -558,6 +570,13 @@ export interface DesktopCompanion {
   dragEnd?(): void;
   /** Called in the app's windows when the companion window closed, by `close` or otherwise. */
   onClosed(callback: () => void): () => void;
+  /**
+   * From the companion window: the workspaces it can talk to and the current one, for the tray's
+   * Workspace menu. Absent from shells that predate it.
+   */
+  setWorkspaces?(list: CompanionWorkspaces): void;
+  /** In the companion window: the person picked `workspaceId` in the tray's Workspace menu. */
+  onPickWorkspace?(callback: (workspaceId: string) => void): () => void;
 }
 
 export interface DesktopBridge extends DesktopWindows {

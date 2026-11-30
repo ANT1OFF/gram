@@ -382,3 +382,65 @@ test("a right-click on the icon opens Customize; the background opacity applies 
   await expect.poll(backdrop).toBe("");
   await expect(page.getByTestId("companion-reset-backdrop")).toBeDisabled();
 });
+
+test("Customize switches the orchestrator the companion talks to, and the switch is kept", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const setup = page.getByTestId("companion-setup");
+  await page.getByTestId("companion-enter").click();
+  await setup.getByTestId("companion-setup-new").click();
+  await setup.getByTestId("companion-setup-name").fill("Companion one");
+  await setup.getByTestId("companion-setup-on").click();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByRole("button", { name: /^More/ }).first().click();
+  await page.getByTestId("menu-view").click();
+  await page.getByTestId("menu-companion").click();
+  await setup.getByTestId("companion-setup-new").click();
+  await setup.getByTestId("companion-setup-name").fill("Companion two");
+  await setup.getByTestId("companion-setup-on").click();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+
+  const avatar = page.getByTestId("companion-avatar");
+  const bubble = page.getByTestId("companion-bubble");
+  await avatar.click();
+  const first = await bubble.getAttribute("data-thread-id");
+  expect(first).toBeTruthy();
+  await page.keyboard.press("Escape");
+
+  await avatar.click({ button: "right" });
+  await expect(
+    page.locator("[data-testid=companion-workspace][aria-checked=true]"),
+  ).toHaveAttribute("data-orchestrator-id", first!);
+  const other = page
+    .locator("[data-testid=companion-workspace][aria-checked=false][data-orchestrator-id]")
+    .first();
+  const second = await other.getAttribute("data-orchestrator-id");
+  const picked = await other.getAttribute("data-workspace-id");
+  expect(second).toBeTruthy();
+  expect(second).not.toBe(first);
+  await other.click();
+  await expect(
+    page.locator(`[data-testid=companion-workspace][data-orchestrator-id="${second}"]`),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+
+  await avatar.click();
+  await expect(bubble).toHaveAttribute("data-thread-id", second!);
+
+  // The mock API forgets workspaces made in the test when the page reloads; the choice is kept.
+  await page.reload();
+  const kept = await page.evaluate(
+    () =>
+      (
+        JSON.parse(localStorage.getItem("gram.companion") ?? "{}") as {
+          state?: { workspaceId?: string };
+        }
+      ).state?.workspaceId,
+  );
+  expect(kept).toBe(picked);
+});

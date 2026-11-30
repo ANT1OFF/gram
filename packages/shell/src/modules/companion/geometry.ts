@@ -1,4 +1,4 @@
-import type { CompanionCorner } from "@gram/contracts/desktop-bridge";
+import type { CompanionCorner, CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
 
 export interface Box {
   readonly x: number;
@@ -55,6 +55,40 @@ export function readFit(input: unknown):
     ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
       ? { scale }
       : {}),
+  };
+}
+
+const MAX_WORKSPACES = 50;
+const MAX_NAME = 120;
+
+const plainText = (value: unknown, max: number): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= max &&
+  ![...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
+
+/**
+ * The workspaces list as the page sent it, for a native menu: at most 50, each with a short id and
+ * name and no control characters, and a current one only when it is listed. `undefined` when it
+ * isn't one.
+ */
+export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const list = "workspaces" in input ? input.workspaces : undefined;
+  if (!Array.isArray(list)) return undefined;
+  const workspaces = list.slice(0, MAX_WORKSPACES).flatMap((entry: unknown) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const id = "id" in entry ? entry.id : undefined;
+    const name = "name" in entry ? entry.name : undefined;
+    return plainText(id, MAX_NAME) && plainText(name, MAX_NAME) ? [{ id, name }] : [];
+  });
+  const current = "current" in input ? input.current : undefined;
+  return {
+    workspaces,
+    current:
+      typeof current === "string" && workspaces.some((each) => each.id === current)
+        ? current
+        : undefined,
   };
 }
 

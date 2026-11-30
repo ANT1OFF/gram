@@ -54,3 +54,18 @@ describe("customize", () => {
     expect(useCompanion.getState().sizes).toEqual({});
   });
 });
+
+describe("switching workspace", () => {
+  it("talks to the picked workspace from now on, closes a sheet of the old one, and keeps it", () => {
+    useCompanion.setState({
+      workspaceId: "ws-a",
+      sheet: { kind: "task", threadId: "t-1" as never, title: "A task" },
+    });
+    useCompanion.getState().setWorkspace("ws-b");
+    expect(useCompanion.getState()).toMatchObject({ workspaceId: "ws-b", sheet: undefined });
+    const saved = JSON.parse(localStorage.getItem("gram.companion") ?? "{}") as {
+      state: Record<string, unknown>;
+    };
+    expect(saved.state["workspaceId"]).toBe("ws-b");
+  });
+});

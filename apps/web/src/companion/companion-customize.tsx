@@ -1,12 +1,16 @@
 import type { ThreadId } from "@gram/contracts";
+import { Check } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/api/context";
 import { useSubscription } from "@/lib/effects";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
+import { useCompanionWorkspace } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
 
@@ -26,6 +30,52 @@ export const defaultBackdrop = (windowed: boolean): number =>
 /** The custom property the glass reads the person's opacity from, or nothing to keep the skin's. */
 export const backdropStyle = (backdrop: number | undefined): string | undefined =>
   backdrop === undefined ? undefined : `${Math.round(backdrop * 100)}%`;
+
+function WorkspacePicker() {
+  const workspaces = useWorkspaces();
+  const current = useCompanionWorkspace()?.workspace.id;
+  const setWorkspace = useCompanion((s) => s.setWorkspace);
+  if (workspaces.length < 2) return null;
+  return (
+    <div className="flex flex-col gap-1 text-meta">
+      <span id="companion-workspace-label">Workspace</span>
+      <div
+        role="radiogroup"
+        aria-labelledby="companion-workspace-label"
+        className="flex max-h-40 flex-col overflow-y-auto"
+      >
+        {workspaces.map(({ workspace }) => {
+          const on = workspace.id === current;
+          return (
+            <button
+              key={workspace.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              data-testid="companion-workspace"
+              data-workspace-id={workspace.id}
+              data-orchestrator-id={workspace.orchestratorThreadId}
+              onClick={() => setWorkspace(workspace.id)}
+              className={cn(
+                "flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2",
+                on && "font-medium",
+              )}
+            >
+              <Check
+                aria-hidden
+                className={cn("size-icon-chip shrink-0", on ? "text-primary" : "invisible")}
+              />
+              <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+              {workspace.orchestratorThreadId === undefined && (
+                <span className="shrink-0 text-subtle">no orchestrator</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /**
  * The small popover a right-click on the icon opens: how see-through the glass is, applied as it
@@ -84,6 +134,7 @@ export function Customize({
           className="w-full accent-primary"
         />
       </label>
+      <WorkspacePicker />
       <div className="flex flex-col gap-1.5 text-meta">
         <span>Look</span>
         <SkinPicker value={skin} onChange={setSkin} compact />

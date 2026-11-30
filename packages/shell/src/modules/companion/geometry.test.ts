@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { cornerIn, fitBox, iconOf, readFit, readStep, startBox, within } from "./geometry.ts";
+import {
+  cornerIn,
+  fitBox,
+  iconOf,
+  readFit,
+  readStep,
+  readWorkspaces,
+  startBox,
+  within,
+} from "./geometry.ts";
 
 const area = { x: 0, y: 0, width: 1920, height: 1080 };
 
@@ -66,5 +75,28 @@ describe("placement by the icon", () => {
     const corner = cornerIn(resting, area);
     const open = fitBox(resting, { width: 360, height: 480, corner }, area);
     expect(iconOf(open, corner)).toEqual(resting);
+  });
+});
+
+describe("readWorkspaces", () => {
+  it("keeps what a native menu can show safely, and a current one only when it is listed", () => {
+    expect(
+      readWorkspaces({
+        workspaces: [
+          { id: "ws-1", name: "gram" },
+          { id: "ws-2", name: "bad\nname" },
+          { id: 3, name: "not a string id" },
+          { id: "ws-4", name: "x".repeat(500) },
+        ],
+        current: "ws-2",
+      }),
+    ).toEqual({ workspaces: [{ id: "ws-1", name: "gram" }], current: undefined });
+    expect(
+      readWorkspaces({
+        workspaces: Array.from({ length: 80 }, (_, i) => ({ id: `w${i}`, name: `W${i}` })),
+        current: "w1",
+      })?.workspaces,
+    ).toHaveLength(50);
+    expect(readWorkspaces({ workspaces: "nope" })).toBeUndefined();
   });
 });

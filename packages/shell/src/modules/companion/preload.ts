@@ -22,6 +22,11 @@ export const companionPreload = (
     dragEnd: () => ipc.send(Channels.companionDragEnd),
     onClosed: (callback) => ipc.subscribe<void>(Channels.companionClosed, () => callback()),
     showApp: (threadId) => ipc.invoke(Channels.companionShowApp, threadId),
+    setWorkspaces: (list) => ipc.send(Channels.companionWorkspaces, list),
+    onPickWorkspace: (callback) =>
+      ipc.subscribe<string>(Channels.companionPickWorkspace, (workspaceId) => {
+        if (typeof workspaceId === "string") callback(workspaceId);
+      }),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
         if (typeof threadId === "string") callback(threadId);

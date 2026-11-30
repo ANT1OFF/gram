@@ -85,6 +85,7 @@ void app.whenReady().then(async () => {
       ),
     showApp: (threadId) =>
       send(threadId === undefined ? { type: "showApp" } : { type: "showApp", threadId }),
+    onWorkspaces: (list) => tray?.setWorkspaces(list),
     onChange: (open) => {
       if (open) {
         tray?.show();
@@ -102,6 +103,7 @@ void app.whenReady().then(async () => {
     showApp: () => send({ type: "showApp" }),
     close: () => void companion.close(),
     quit: () => send({ type: "quitApp" }),
+    pickWorkspace: (workspaceId) => companion.pickWorkspace(workspaceId),
   });
   app.on("before-quit", () => {
     quitting = true;

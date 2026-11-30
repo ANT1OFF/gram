@@ -131,4 +131,6 @@ export const Channels = {
   companionDragEnd: "gram:companion-drag-end",
   companionShowApp: "gram:companion-show-app",
   companionOpenThread: "gram:companion-open-thread",
+  companionWorkspaces: "gram:companion-workspaces",
+  companionPickWorkspace: "gram:companion-pick-workspace",
 } as const;

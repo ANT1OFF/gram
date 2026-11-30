@@ -105,6 +105,8 @@ export interface CompanionState {
   setSetupOpen(open: boolean): void;
   /** Wears the skin with this id; kept across launches and followed by every window. */
   setSkin(skin: string): void;
+  /** Talks to `workspaceId`'s orchestrator from now on, kept across launches like the setup's link. */
+  setWorkspace(workspaceId: string): void;
   /** Saves the setup: which orchestrator, which skin, and whether it pings. */
   link(setup: { workspaceId: string; skin: string; pings: boolean }): void;
   setListening(listening: boolean): void;
@@ -150,6 +152,7 @@ export const useCompanion = create<CompanionState>()(
       setDock: (dock) => set({ dock }),
       setSetupOpen: (setupOpen) => set({ setupOpen }),
       setSkin: (skin) => set({ skin }),
+      setWorkspace: (workspaceId) => set({ workspaceId, sheet: undefined }),
       link: ({ workspaceId, skin, pings }) => set({ workspaceId, skin, pings }),
       listening: false,
       setListening: (listening) => set({ listening }),

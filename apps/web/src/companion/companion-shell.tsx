@@ -20,10 +20,9 @@ import { useAttachments } from "@/composer/use-attachments";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { StatusDot } from "@/orchestration/status-dot";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
-import { useOrchestratorLedger, useWorkspaces } from "@/orchestration/use-orchestration";
+import { useOrchestratorLedger } from "@/orchestration/use-orchestration";
 import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
-import { useViewWorkspace } from "@/views/view-workspace";
 
 import { CompanionPresence } from "./companion-avatar";
 import { SharedCard, sharedIn } from "./companion-cards";
@@ -57,16 +56,7 @@ import {
 import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
-
-function useCompanionWorkspace(): WorkspaceState | undefined {
-  const viewed = useViewWorkspace();
-  const workspaces = useWorkspaces();
-  const linkedId = useCompanion((s) => s.workspaceId);
-  const linked = workspaces.find((w) => w.workspace.id === linkedId);
-  if (linked !== undefined) return linked;
-  if (viewed?.workspace.orchestratorThreadId !== undefined) return viewed;
-  return workspaces.find((w) => w.workspace.orchestratorThreadId !== undefined) ?? viewed;
-}
+import { useCompanionWorkspace, useTrayWorkspaces } from "./companion-workspace";
 
 /**
  * Companion mode: the whole window is a round avatar in its corner, and a small bubble with one
@@ -139,6 +129,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const settled =
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
+  useTrayWorkspaces(windowed, workspace?.workspace.id);
   useSubscription(() => followStoredCompanion(), []);
   useSubscription(() => followStoredSkins(), []);
 
@@ -242,6 +233,7 @@ function Bubble({
   return (
     <section
       data-testid="companion-bubble"
+      data-thread-id={target?.thread.id}
       data-pointer-inside={inside || undefined}
       aria-label="Gram companion"
       onPointerEnter={(event) => {

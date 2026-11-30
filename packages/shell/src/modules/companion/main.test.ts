@@ -50,6 +50,7 @@ const companionWindow = () => {
     webContents: Object.assign(new EventEmitter(), {
       isDestroyed: () => destroyed,
       getZoomFactor: () => 1.2,
+      send: vi.fn(),
     }),
     once: (name: string, listener: () => void) => events.once(name, listener),
     emit: (name: string) => events.emit(name),
@@ -76,7 +77,7 @@ const companionWindow = () => {
   };
 };
 
-const setUp = (fresh = false) => {
+const setUp = (fresh = false, onWorkspaces?: (list: unknown) => void) => {
   const on = new Map<string, (event: { sender: object }, arg: unknown) => void>();
   const handle = new Map<string, (arg: unknown, event: { sender: object }) => unknown>();
   const ipc = {
@@ -95,6 +96,7 @@ const setUp = (fresh = false) => {
     },
     storePath: join(mkdtempSync(join(tmpdir(), "gram-companion-")), "companion.json"),
     title: "Gram companion",
+    ...(onWorkspaces === undefined ? {} : { onWorkspaces }),
   });
   return { on, handle, companion, companionApi, created };
 };
@@ -143,6 +145,23 @@ describe("installCompanion", () => {
     await handle.get(Channels.companionShowApp)?.("t-1", { sender: companion.webContents });
     expect(main.shown()).toBe(true);
     expect(main.webContents.send).toHaveBeenCalledWith(Channels.companionOpenThread, "t-1");
+  });
+
+  it("lists only its own page's workspaces in the tray, and sends a tray pick to that page", () => {
+    const listed: unknown[] = [];
+    const { on, companion, companionApi } = setUp(false, (list) => listed.push(list));
+    companionApi.open();
+    const list = { workspaces: [{ id: "ws-1", name: "gram" }], current: "ws-1" };
+    on.get(Channels.companionWorkspaces)?.({ sender: {} }, list);
+    expect(listed).toEqual([]);
+    on.get(Channels.companionWorkspaces)?.({ sender: companion.webContents }, list);
+    expect(listed).toEqual([list]);
+
+    companionApi.pickWorkspace("ws-1");
+    expect(companion.webContents.send).toHaveBeenCalledWith(
+      Channels.companionPickWorkspace,
+      "ws-1",
+    );
   });
 
   it("closing the companion leaves the app's windows and tells their pages", async () => {

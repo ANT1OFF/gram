@@ -1,4 +1,4 @@
-import type { CompanionCorner } from "@gram/contracts/desktop-bridge";
+import type { CompanionCorner, CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { app, screen, type BrowserWindow, type WebContents } from "electron";
@@ -12,6 +12,7 @@ import {
   readFit,
   readPoint,
   readStep,
+  readWorkspaces,
   RESTING_SIZE,
   startBox,
   within,
@@ -49,6 +50,8 @@ export interface CompanionDeps {
   readonly showApp?: (threadId?: string) => void;
   /** Told when the companion window opens or closes, as a tray icon follows it. */
   readonly onChange?: (open: boolean) => void;
+  /** Told the workspaces the companion's page can talk to, and the current one, for the tray. */
+  readonly onWorkspaces?: (list: CompanionWorkspaces) => void;
   readonly log?: (message: string, error?: unknown) => void;
 }
 
@@ -438,6 +441,10 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     corner = cornerIn(landed, area);
     remember(true);
   };
+  ipc.on(Channels.companionWorkspaces, (event, input) => {
+    const list = readWorkspaces(input);
+    if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
+  });
   ipc.on(Channels.companionDragEnd, (event) => {
     if (own(event.sender)) void endDrag();
   });
@@ -465,6 +472,11 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     },
     /** Brings the app's window forward. */
     showApp: () => toApp(),
+    /** Tells the companion's page the person picked `workspaceId` from the tray. */
+    pickWorkspace: (workspaceId: string) => {
+      if (live() && win !== undefined && !win.webContents.isDestroyed())
+        win.webContents.send(Channels.companionPickWorkspace, workspaceId);
+    },
     /** Opens the companion again when it was open as Gram last quit. */
     reopen: () => {
       if (readStored(deps.storePath).openAtLastQuit) open();
