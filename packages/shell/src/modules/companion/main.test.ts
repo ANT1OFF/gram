@@ -1,7 +1,7 @@
 /* oxlint-disable anti-slop/no-module-mocking -- Electron runs only inside its own binary, so the test stands in for it */
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync } from "node:fs";
-import { createServer } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,10 +69,14 @@ const companionWindow = () => {
       destroyed = true;
       events.emit("closed");
     },
+    destroy: () => {
+      destroyed = true;
+      events.emit("closed");
+    },
   };
 };
 
-const setUp = () => {
+const setUp = (fresh = false) => {
   const on = new Map<string, (event: { sender: object }, arg: unknown) => void>();
   const handle = new Map<string, (arg: unknown, event: { sender: object }) => unknown>();
   const ipc = {
@@ -82,12 +86,17 @@ const setUp = () => {
       handle.set(channel, handler as never),
   };
   const companion = companionWindow();
+  const created: ReturnType<typeof companionWindow>[] = [];
   const companionApi = installCompanion(ipc, {
-    create: () => companion as never,
+    create: () => {
+      const next = fresh && created.length > 0 ? companionWindow() : companion;
+      created.push(next);
+      return next as never;
+    },
     storePath: join(mkdtempSync(join(tmpdir(), "gram-companion-")), "companion.json"),
     title: "Gram companion",
   });
-  return { on, handle, companion, companionApi };
+  return { on, handle, companion, companionApi, created };
 };
 
 describe("installCompanion", () => {
@@ -152,9 +161,11 @@ describe("installCompanion", () => {
 const fakeHyprland = async (title: string) => {
   const runtime = mkdtempSync(join(tmpdir(), "gh-"));
   mkdirSync(join(runtime, "hypr", "test"), { recursive: true });
-  const window = { at: [100, 100], size: [64, 64] };
+  const window = { at: [100, 100], size: [64, 64], monitor: 0 };
   const dispatches: string[] = [];
+  const reads = { clients: 0 };
   const answer = (command: string): string => {
+    if (command === "j/clients") reads.clients += 1;
     if (command === "j/clients")
       return JSON.stringify([{ address: "0xc", pid: process.pid, title, ...window }]);
     if (command === "j/monitors")
@@ -175,6 +186,11 @@ const fakeHyprland = async (title: string) => {
   await new Promise<void>((resolve) =>
     server.listen(join(runtime, "hypr", "test", ".socket.sock"), resolve),
   );
+  const listeners: Socket[] = [];
+  const events = createServer((socket) => listeners.push(socket));
+  await new Promise<void>((resolve) =>
+    events.listen(join(runtime, "hypr", "test", ".socket2.sock"), resolve),
+  );
   const env = { ...process.env };
   const platform = Object.getOwnPropertyDescriptor(process, "platform");
   Object.defineProperty(process, "platform", { value: "linux" });
@@ -186,9 +202,16 @@ const fakeHyprland = async (title: string) => {
   return {
     window,
     dispatches,
+    reads,
+    listening: () => listeners.length > 0,
+    emit: (line: string) => {
+      for (const socket of listeners) socket.write(`${line}\n`);
+    },
     close: () => {
       process.env = env;
       if (platform !== undefined) Object.defineProperty(process, "platform", platform);
+      for (const socket of listeners) socket.destroy();
+      events.close();
       server.close();
     },
   };
@@ -215,6 +238,34 @@ describe("installCompanion under Hyprland", () => {
         expect.stringContaining('prop = "min_size", value = "357 238"'),
       );
       expect(companion.setResizable).not.toHaveBeenCalledWith(false);
+    } finally {
+      hyprland.close();
+    }
+  });
+});
+
+describe("installCompanion when Hyprland strands its window", () => {
+  it("opens the window again once a monitor comes back and the window is on none", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { companion, companionApi, created } = setUp(true);
+      companionApi.open();
+      companion.emit("ready-to-show");
+      await vi.waitFor(() => expect(hyprland.listening()).toBe(true));
+
+      const before = hyprland.reads.clients;
+      hyprland.emit("monitoradded>>HDMI-A-1");
+      await vi.waitFor(() => expect(hyprland.reads.clients).toBeGreaterThan(before), {
+        timeout: 3000,
+      });
+      expect(created).toHaveLength(1);
+
+      hyprland.window.monitor = -1;
+      hyprland.emit("monitorremoved>>HDMI-A-1");
+      hyprland.emit("monitoradded>>HDMI-A-1");
+      await vi.waitFor(() => expect(created).toHaveLength(2), { timeout: 3000 });
+      expect(companion.isDestroyed()).toBe(true);
+      expect(companionApi.isOpen()).toBe(true);
     } finally {
       hyprland.close();
     }

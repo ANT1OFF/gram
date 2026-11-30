@@ -19,10 +19,19 @@ import {
 } from "./geometry.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
-import { areaFor, floatAppWindows, hyprlandPlacer, hyprlandSocket } from "./hyprland.ts";
+import {
+  areaFor,
+  floatAppWindows,
+  hyprlandEventSocket,
+  hyprlandPlacer,
+  hyprlandSocket,
+  isMonitorChange,
+  watchHyprlandEvents,
+} from "./hyprland.ts";
 
 const DRAG_LIMIT_MS = 10_000;
 const DRAG_STILL_MS = 3_000;
+const MONITOR_SETTLE_MS = 1_000;
 
 export interface CompanionDeps {
   /** A frameless, transparent window at `bounds` loading the companion page; not yet shown. */
@@ -49,6 +58,7 @@ interface Placer {
   dragMover(): Promise<((box: Box) => Promise<void>) | undefined>;
   bounds(): Promise<Box | undefined>;
   areas(): Promise<readonly Box[]>;
+  attached(): Promise<boolean>;
   set(box: Box): Promise<void>;
   perCssPixel(at: Box, page: PageScale): Promise<number>;
 }
@@ -68,6 +78,7 @@ const electronPlacer = (win: BrowserWindow): Placer => ({
     }),
   bounds: () => Promise.resolve(win.isDestroyed() ? undefined : win.getBounds()),
   areas: () => Promise.resolve(screen.getAllDisplays().map((display) => display.workArea)),
+  attached: () => Promise.resolve(true),
   set: (box) => {
     if (!win.isDestroyed()) win.setBounds(box);
     return Promise.resolve();
@@ -105,6 +116,7 @@ const compositorOrElectronPlacer = (
       const areas = await hyprland.areas();
       return areas.length > 0 ? areas : fallback.areas();
     },
+    attached: () => hyprland.attached(),
     set: async (box) => {
       if (win.isDestroyed()) return;
       if (!(await hyprland.resizeTo(box, !pressed()))) {
@@ -197,6 +209,9 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let queue: Promise<unknown> = Promise.resolve();
   let known: { box: Box; area: Box } | undefined;
   let quitting = false;
+  let replacing: BrowserWindow | undefined;
+  let stopWatching: (() => void) | undefined;
+  let settle: ReturnType<typeof setTimeout> | undefined;
   let drag:
     | Promise<{ readonly stop: () => Promise<Box>; readonly area: Box } | undefined>
     | undefined;
@@ -274,6 +289,17 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     corner = "top-right";
     known = undefined;
     markCompanionWindow(created.webContents);
+    const socket = waylandHyprland();
+    if (socket !== undefined && stopWatching === undefined)
+      stopWatching = watchHyprlandEvents(hyprlandEventSocket(socket), (line) => {
+        if (!isMonitorChange(line)) return;
+        log(`companion: ${line.slice(0, line.indexOf(">>"))}`);
+        if (settle !== undefined) clearTimeout(settle);
+        settle = setTimeout(() => {
+          settle = undefined;
+          void reopenIfLost();
+        }, MONITOR_SETTLE_MS);
+      });
     created.once("ready-to-show", () => {
       if (created.isDestroyed()) return;
       created.showInactive();
@@ -289,12 +315,31 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
         win = undefined;
         placer = undefined;
       }
+      if (replacing === created) {
+        replacing = undefined;
+        if (!quitting) open();
+        return;
+      }
+      stopWatching?.();
+      stopWatching = undefined;
       if (quitting) return;
       remember(false);
       tellClosed();
       deps.onChange?.(false);
     });
   };
+
+  const reopenIfLost = () =>
+    serial(async () => {
+      const old = win;
+      if (old === undefined || old.isDestroyed() || placer === undefined || quitting) return;
+      if (await placer.attached()) return;
+      if ((await placer.areas()).length === 0) return;
+      log("companion: its window lost its monitor; opening it again");
+      remember(true);
+      replacing = old;
+      old.destroy();
+    });
 
   const close = async () => {
     if (!live()) {
@@ -333,6 +378,10 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   }>(
     (run) => void serial(run),
     async ({ size, page }) => {
+      if (placer !== undefined && !(await placer.attached())) {
+        void reopenIfLost();
+        return;
+      }
       const at = await where();
       if (at === undefined || placer === undefined) return;
       const perCssPixel = await placer.perCssPixel(at.box, page);

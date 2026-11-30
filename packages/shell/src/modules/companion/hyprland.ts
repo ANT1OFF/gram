@@ -1,5 +1,5 @@
-import { connect } from "node:net";
-import { join } from "node:path";
+import { connect, type Socket } from "node:net";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { Box } from "./geometry.ts";
@@ -14,6 +14,50 @@ export const hyprlandSocket = (
   const runtime = env["XDG_RUNTIME_DIR"];
   return signature && runtime ? join(runtime, "hypr", signature, ".socket.sock") : undefined;
 };
+
+/** Hyprland's event socket for this session, next to its request socket. */
+export const hyprlandEventSocket = (requestSocket: string): string =>
+  join(dirname(requestSocket), ".socket2.sock");
+
+/** The monitor events after which a window may have lost its monitor. */
+export const isMonitorChange = (line: string): boolean =>
+  /^monitor(added|removed)(v2)?>>/.test(line);
+
+/**
+ * Calls `onLine` with each line Hyprland writes to its event socket until the returned stop is
+ * called, connecting again after `retryMs` when the socket closes.
+ */
+export function watchHyprlandEvents(
+  socket: string,
+  onLine: (line: string) => void,
+  retryMs = 2000,
+): () => void {
+  let stopped = false;
+  let client: Socket | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const start = () => {
+    if (stopped) return;
+    let rest = "";
+    const next = connect(socket);
+    client = next;
+    next.on("data", (chunk: Buffer | string) => {
+      const lines = (rest + String(chunk)).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) if (line !== "") onLine(line);
+    });
+    next.on("error", () => undefined);
+    next.on("close", () => {
+      if (stopped || client !== next) return;
+      timer = setTimeout(start, retryMs);
+    });
+  };
+  start();
+  return () => {
+    stopped = true;
+    if (timer !== undefined) clearTimeout(timer);
+    client?.destroy();
+  };
+}
 
 /** One request to Hyprland's socket, answered or refused within `TIMEOUT_MS`. */
 export function hyprlandRequest(socket: string, command: string): Promise<string> {
@@ -47,6 +91,7 @@ interface HyprClient {
   readonly size: readonly [number, number];
   readonly floating?: boolean;
   readonly mapped?: boolean;
+  readonly monitor?: number;
 }
 
 const isNumberPair = (value: unknown): value is readonly [number, number] =>
@@ -65,6 +110,7 @@ export function readClients(json: string): readonly HyprClient[] {
     const size = "size" in entry ? entry.size : undefined;
     const floating = "floating" in entry ? entry.floating : undefined;
     const mapped = "mapped" in entry ? entry.mapped : undefined;
+    const monitor = "monitor" in entry ? entry.monitor : undefined;
     return typeof address === "string" &&
       typeof pid === "number" &&
       typeof title === "string" &&
@@ -79,6 +125,7 @@ export function readClients(json: string): readonly HyprClient[] {
             size,
             ...(typeof floating === "boolean" ? { floating } : {}),
             ...(typeof mapped === "boolean" ? { mapped } : {}),
+            ...(typeof monitor === "number" ? { monitor } : {}),
           },
         ]
       : [];
@@ -292,6 +339,14 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     },
     async areas(): Promise<readonly Box[]> {
       return readWorkAreas(await hyprlandRequest(socket, "j/monitors"));
+    },
+    /**
+     * `false` when Hyprland lists the window on no monitor: a window whose monitor went away stays
+     * so after the monitor comes back, and Hyprland neither scales nor reliably sizes it then.
+     */
+    async attached(): Promise<boolean> {
+      const found = await client();
+      return found === undefined || found.monitor === undefined || found.monitor >= 0;
     },
     /** The scale of the monitor holding most of `box`, 1 when none is known. */
     async scaleAt(box: Box): Promise<number> {
