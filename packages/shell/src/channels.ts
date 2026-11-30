@@ -40,6 +40,8 @@ export const Channels = {
   hostedDeviceActivity: "gram:hosted-device-activity",
   hostedDeviceChanged: "gram:hosted-device-changed",
   hostedDeviceOpenSite: "gram:hosted-device-open-site",
+  hostedDeviceShowPane: "gram:hosted-device-show-pane",
+  hostedDeviceHidePane: "gram:hosted-device-hide-pane",
   hostedDeviceShowInSidebar: "gram:hosted-device-show-in-sidebar",
   copyText: "gram:copy-text",
   showItemInFolder: "gram:show-item-in-folder",

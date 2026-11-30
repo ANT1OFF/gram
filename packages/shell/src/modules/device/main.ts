@@ -10,14 +10,20 @@ import type {
 import { BrowserWindow, dialog, type MessageBoxOptions, type WebContents } from "electron";
 
 import { Channels } from "../../channels.ts";
-import { appWindows, isDecisionWindow } from "../../electron/decision-windows.ts";
+import {
+  appWindows,
+  isDecisionContents,
+  isDecisionWindow,
+} from "../../electron/decision-windows.ts";
 import type { ShellIpc } from "../ipc.ts";
 import type { HostedDevice, HostedDeviceState, LendChoice } from "./hosted-device.ts";
+import type { SitePanes } from "./site-pane.ts";
 import { hostedThreadIdOf, workMessageOf, workToSendOf, workWaitOf } from "./work-input.ts";
 
 export { isDecisionWindow, makeAskWindow } from "./ask-window.ts";
 export { workToSendOf, workWaitOf, workMessageOf } from "./work-input.ts";
 export { makeSiteWindows, type SiteWindows } from "./site-window.ts";
+export type { SitePanes } from "./site-pane.ts";
 
 /**
  * A server's own words on one line, as a dialog the shell draws shows them: codes nobody could
@@ -352,6 +358,7 @@ export const deviceDecisionsFor = (
 const ACTIVITY_MOST = 200;
 
 const fromApp = (sender: WebContents) => {
+  if (isDecisionContents(sender)) return false;
   const win = BrowserWindow.fromWebContents(sender);
   return win === null || !isDecisionWindow(win);
 };
@@ -396,6 +403,8 @@ export interface HostedDeviceIpcOptions {
   ) => void) & {
     /** Closes `origin`'s windows and clears what they kept, once the person signed out there. */
     readonly forget?: (origin: string) => Promise<void>;
+    /** The site in the main window's pane, with the window's partition and rules (`site-pane.ts`). */
+    readonly pane?: Pick<SitePanes, "show" | "hide">;
   };
 }
 
@@ -642,6 +651,22 @@ export const installHostedDeviceIpc = (ipc: ShellIpc, options: HostedDeviceIpcOp
       return { ok: true };
     }),
   );
+  serve(
+    Channels.hostedDeviceShowPane,
+    withDevice((device, arg, sender) => {
+      const { origin, workspace } = target(arg);
+      const page =
+        origin === undefined || workspace === undefined
+          ? undefined
+          : device.sitePage(origin, workspace, "pane");
+      if (origin === undefined || workspace === undefined || page === undefined)
+        return { ok: false, why: "The server shows no pane for that workspace." };
+      const pane = options.openSite?.pane;
+      if (pane === undefined) return { ok: false, why: "This app can't show the server's site." };
+      return pane.show(origin, workspace, page, fieldsOf(arg).get("bounds"), sender);
+    }),
+  );
+  serve(Channels.hostedDeviceHidePane, (_arg, sender) => options.openSite?.pane?.hide(sender));
   serve(
     Channels.hostedDeviceShowInSidebar,
     withDevice((device, arg) => {

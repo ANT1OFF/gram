@@ -31,6 +31,7 @@ import { expandHome, fromGitPath, isDir, mtimeMs, samePathKey, tryRealPathSync }
 import { Proc } from "./proc.ts";
 import { listBaseRefs, localBaseRef, originBaseRef } from "./refs.ts";
 import { isValidGitRefCharset, sanitizeBranch } from "./ref-format.ts";
+import { originBranch } from "./origin-branch.ts";
 import { remoteGit } from "./remote-git.ts";
 import { copyWorktreeIncludes } from "./worktree-include.ts";
 import {
@@ -361,10 +362,22 @@ export const addWorktree = (
   Effect.gen(function* () {
     const args = ["-c", "core.longpaths=true", "worktree", "add"];
     let startPoint: string | undefined;
+    let fresh = false;
     if (yield* branchExists(repoTop, safeBranch)) {
       startPoint = safeBranch;
     } else {
       args.push("--no-track", "-b", safeBranch);
+      const hasOrigin = yield* git(repoTop, ["remote", "get-url", "origin"]).pipe(
+        Effect.map((out) => out.status === 0 && out.stdout.trim() !== ""),
+        Effect.orElseSucceed(() => false),
+      );
+      fresh =
+        hasOrigin &&
+        !(yield* branchExists(repoTop, `refs/remotes/origin/${safeBranch}`)) &&
+        (yield* originBranch(repoTop, safeBranch).pipe(
+          Effect.map((at) => at === "absent"),
+          Effect.orElseSucceed(() => false),
+        ));
       startPoint = baseOverride ?? (yield* originBaseRef(repoTop));
     }
     args.push(worktreeDir);
@@ -384,11 +397,11 @@ export const addWorktree = (
       yield* markUntrustedHead(repoTop, worktreeDir, safeBranch).pipe(
         Effect.tapError(() => Effect.ignore(removeWorktreeDir(repoTop, worktreeDir, true))),
       );
-      return { copiedIncludes: 0, startPoint, untrusted: true };
+      return { copiedIncludes: 0, startPoint, untrusted: true, made: false };
     }
     const copiedIncludes = yield* copyWorktreeIncludes(repoTop, worktreeDir);
     yield* seedWorktreePermissions(repoTop, worktreeDir);
-    return { copiedIncludes, startPoint, untrusted: false };
+    return { copiedIncludes, startPoint, untrusted: false, made: fresh };
   });
 
 export interface CreateWorktreeRequest {
@@ -468,7 +481,7 @@ export const createWorktree = (request: CreateWorktreeRequest) =>
       );
     }
     const added = plan.reuse
-      ? { copiedIncludes: 0, startPoint: undefined, untrusted: false }
+      ? { copiedIncludes: 0, startPoint: undefined, untrusted: false, made: false }
       : yield* addWorktree(
           repoTop,
           safeBranch,
@@ -496,6 +509,7 @@ export const createWorktree = (request: CreateWorktreeRequest) =>
       ...(base === undefined || base === branch ? {} : { base }),
       ...(plan.isMainCheckout ? {} : { repoRoot: repoTop }),
       ...(untrusted ? { untrusted: true } : {}),
+      ...(added.made && !untrusted && !plan.isMainCheckout ? { branchMade: true as const } : {}),
     };
     return {
       repoTop,
@@ -503,32 +517,6 @@ export const createWorktree = (request: CreateWorktreeRequest) =>
       reused: plan.reuse,
       copiedIncludes: added.copiedIncludes,
     } satisfies CreatedWorktree;
-  });
-
-const originBranch = (repoTop: string, branch: string) =>
-  Effect.gen(function* () {
-    const url = yield* git(repoTop, ["remote", "get-url", "origin"]).pipe(
-      Effect.mapError(toFailed),
-    );
-    if (url.status !== 0) return "absent" as const;
-    const out = yield* remoteGit(
-      repoTop,
-      [
-        "-c",
-        "credential.interactive=false",
-        "ls-remote",
-        "--exit-code",
-        "--end-of-options",
-        "origin",
-        `refs/heads/${branch}`,
-      ],
-      { tier: "network" },
-    ).pipe(Effect.mapError(toFailed));
-    if (out.status === 0) return "present" as const;
-    if (out.status === 2) return "absent" as const;
-    return yield* Effect.fail(
-      failed(`couldn't ask origin for ${branch}: ${gitFailMsg(out, "git ls-remote failed")}`),
-    );
   });
 
 export interface RestoreWorktreeRequest {

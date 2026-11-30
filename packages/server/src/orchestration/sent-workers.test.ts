@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { HostedThreadWaited, SentWorkTarget, ThreadId } from "@gram/contracts";
 import { Proc } from "@gram/git";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -286,6 +288,51 @@ describe("a worker sent to a server", () => {
           }),
         );
       }),
+  );
+
+  it.effect("goes once the setting is turned on, though the window closed while it saved", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      run(world.repo, "remote", "add", "origin", "https://github.com/acme/shop.git");
+      const app = yield* fakeApp;
+      world.sentWork = app.port;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const orchestration = yield* Orchestration;
+          const store = yield* ThreadStore;
+          const { charter } = yield* store.getWorkspace(workspaceId);
+
+          // A task starting in the workspace holds its lock, so the save waits behind it.
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const task = yield* orchestration
+            .withTaskStartup({ target: { workspaceId } }, undefined, () =>
+              Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
+            )
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(entered);
+          const save = yield* orchestration
+            .setCharter(workspaceId, { ...charter, sendWork: true })
+            .pipe(Effect.forkScoped);
+          yield* settle;
+          expect((yield* store.getWorkspace(workspaceId)).charter.sendWork).toBeUndefined();
+
+          // The window reloads: the RPC server interrupts the requests its socket still had open.
+          const closed = yield* Fiber.interrupt(save).pipe(Effect.forkScoped);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(task);
+          yield* Fiber.join(closed);
+
+          const sent = (yield* session.callTool("send_worker", {
+            ...BRIEF,
+            clientRequestId: "refunds-closed",
+          })) as { readonly runsOn: string };
+          expect(sent.runsOn).toBe("Platform · gram.example.com");
+        }),
+      );
+    }),
   );
 });
 

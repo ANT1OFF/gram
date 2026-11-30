@@ -11,6 +11,12 @@ export const isDecisionWindow = (win: { readonly webContents: WebContents }): bo
 
 const companionWindows = new WeakSet<WebContents>();
 
+/**
+ * Whether `contents` is a decision window's, or a hosted site's drawn inside an app window (its
+ * pane), which `BrowserWindow.fromWebContents` answers with that app window.
+ */
+export const isDecisionContents = (contents: WebContents): boolean => decisionWindows.has(contents);
+
 /** The companion window: the app's own page, but never reloaded, hidden or themed with the rest. */
 export const markCompanionWindow = (contents: WebContents): void => {
   companionWindows.add(contents);

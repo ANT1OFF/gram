@@ -55,7 +55,11 @@ export const mergeBlocker = (
     return policy === "bot"
       ? "not approved on its head, green and clean yet"
       : declaredCi === true
-        ? "not fresh, its base's declared CI not passing on its head, or not allowed by GitHub yet"
+        ? badge.mergeCiDeclared === true &&
+          badge.mergeChecks !== undefined &&
+          badge.mergeChecks !== "passing"
+          ? `the CI its base declares (.gram/merge-ci.json) reads ${badge.mergeChecks} on its head`
+          : "not fresh, its base's declared CI not passing on its head, or not allowed by GitHub yet"
         : localCheckOnHead(badge, localCheck)
           ? badge.mergeChecks === "pending"
             ? "locally checked, waiting on the CI jobs its merge policy always requires"

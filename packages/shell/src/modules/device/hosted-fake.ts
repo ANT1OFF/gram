@@ -100,6 +100,8 @@ export const fakeServer = () => {
     startsMachines: true,
     /** Names where its own site shows a workspace. */
     namesPages: true,
+    /** Names where its own site shows a workspace in the main window's pane. */
+    namesPanes: false,
     /** Names where the app asks for its site's one-time sign-in, and grants `site:session`. */
     siteSessions: false,
     /** How the end of the windows' sessions is answered, and how often it was asked. */
@@ -129,6 +131,7 @@ export const fakeServer = () => {
         devices_endpoint: `${origin}/api/devices`,
         device_connect: `${origin.replace("http:", "ws:")}/device/connect`,
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
+        ...(state.namesPanes ? { workspace_pane_pages: `${origin}/pane/w/` } : {}),
         ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
         ...(state.takesThreads ? { thread_import_endpoint: `${origin}/api/threads/import` } : {}),
         ...(state.givesThreads

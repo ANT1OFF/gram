@@ -1097,6 +1097,10 @@ discovery names it, else the server's origin. The window:
 - has a preload of its own (`hosted-site.js`) that gives the page one call,
   `window.gramHostedSite.turnGrant(threadId)`.
 
+Where the server names `workspace_pane_pages`, a sidebar row shows the workspace in a pane of the
+main window instead, with all of the above unchanged and the same partition, so one sign-in serves
+the window and the pane ([the pane, as built](hosted-orchestrators-in-sidebar.md#the-pane-as-built)).
+
 A window opens signed in as the app is, where the server names `site_session_endpoint`
 (`hosted-site-sign-in.ts`). The site's own sign-in often can't be done there: Electron serves no
 platform authenticator unless the app sets one up, and then only a device-bound one, so a synced

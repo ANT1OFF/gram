@@ -123,6 +123,7 @@ export const viewOf = (
       ...(server.asks === undefined ? {} : { asks: server.asks }),
       ...(server.problem === undefined ? {} : { problem: server.problem }),
       sidebar: server.sidebar,
+      panes: server.discovery.workspace_pane_pages !== undefined,
       listed: server.listed,
       workspaces: server.workspaces.map((workspace) => {
         const lent = server.lent.get(workspace.id);

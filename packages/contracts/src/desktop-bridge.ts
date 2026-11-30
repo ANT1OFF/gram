@@ -356,6 +356,11 @@ export interface HostedDeviceView {
      */
     readonly sidebar?: boolean;
     /**
+     * It shows its workspaces in a pane of the main window (`workspace_pane_pages`), so a
+     * workspace opens there rather than in a window of its own. Absent from shells older than it.
+     */
+    readonly panes?: boolean;
+    /**
      * Its workspaces' names as last listed, kept while the server can't be listed now (signed
      * out, or not answering), so the sidebar still names them. Absent from shells older than it.
      */
@@ -733,6 +738,25 @@ export interface DesktopBridge extends DesktopWindows {
      * machine signs (`HostedSiteBridge`). Absent from shells older than it.
      */
     openSite?(origin: string, workspace: string): Promise<HostedDeviceDone>;
+    /**
+     * Shows the server's own site for a workspace in a pane of this window, over `bounds` (this
+     * page's CSS pixels): the site window's partition, preload and rules, drawn by main over the
+     * page, which never sees what it shows. Called again as the box moves; the first call after
+     * the person's own click or Enter signs it in as the window is. Not ok where the server names
+     * no pane page (`panes`). Absent from shells older than it.
+     */
+    showPane?(
+      origin: string,
+      workspace: string,
+      bounds: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+    ): Promise<HostedDeviceDone>;
+    /** Hides this window's pane, kept for a return: another page, or an overlay over it. */
+    hidePane?(): Promise<void>;
     /**
      * Shows a server's workspaces in the sidebar, or stops showing them, and keeps the choice.
      * Absent from shells older than it.

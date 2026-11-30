@@ -6,7 +6,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -89,5 +89,46 @@ describe("hosted workspaces in the sidebar", () => {
     await userEvent.click(buttons[2]!);
     expect(openSite).toHaveBeenCalledTimes(1);
     expect(history.location.pathname).toBe("/settings/hosted-servers");
+  });
+
+  it("opens a row in the main pane where the server shows one, and its own window from the menu", async () => {
+    const openSite = vi.fn(async () => ({ ok: true as const }));
+    const showPane = vi.fn(async () => ({ ok: true as const }));
+    (window as { gram?: unknown }).gram = { hostedDevice: { openSite, showPane } };
+    const rows = hostedRowsOf(view(server({ panes: true })));
+    const history = createMemoryHistory({ initialEntries: ["/"] });
+    const router = createRouter({
+      routeTree: createRootRoute({ component: () => <HostedWorkspaceRows rows={rows} /> }),
+      history,
+    });
+    render(<RouterProvider router={router} />);
+    const buttons = await screen.findAllByTestId("overview-hosted-workspace-row");
+    await userEvent.click(buttons[0]!);
+    expect(openSite).not.toHaveBeenCalled();
+    expect(history.location.pathname).toBe("/hosted");
+    expect(router.state.location.search).toEqual({
+      origin: "https://gram.example.com",
+      workspace: "w1",
+    });
+    await vi.waitFor(() => expect(buttons[0]?.getAttribute("aria-current")).toBe("page"));
+    expect(buttons[1]?.getAttribute("aria-current")).toBeNull();
+    fireEvent.contextMenu(buttons[1]!);
+    await userEvent.click(await screen.findByTestId("overview-hosted-own-window"));
+    expect(openSite).toHaveBeenCalledWith("https://gram.example.com", "w2");
+  });
+
+  it("opens its own window where the server shows no pane, or the shell can't draw one", async () => {
+    const openSite = vi.fn(async () => ({ ok: true as const }));
+    (window as { gram?: unknown }).gram = { hostedDevice: { openSite } };
+    const rows = hostedRowsOf(view(server({ panes: true })));
+    const history = createMemoryHistory({ initialEntries: ["/"] });
+    const router = createRouter({
+      routeTree: createRootRoute({ component: () => <HostedWorkspaceRows rows={rows} /> }),
+      history,
+    });
+    render(<RouterProvider router={router} />);
+    await userEvent.click((await screen.findAllByTestId("overview-hosted-workspace-row"))[0]!);
+    expect(openSite).toHaveBeenCalledWith("https://gram.example.com", "w1");
+    expect(history.location.pathname).toBe("/");
   });
 });

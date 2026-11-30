@@ -41,6 +41,9 @@ export const hostedDevicePreload = (ipc: PreloadIpc): Pick<DesktopBridge, "hoste
     activity: () => ipc.invoke(Channels.hostedDeviceActivity),
     openSite: (origin, workspace) =>
       ipc.invoke(Channels.hostedDeviceOpenSite, { origin, workspace }),
+    showPane: (origin, workspace, bounds) =>
+      ipc.invoke(Channels.hostedDeviceShowPane, { origin, workspace, bounds }),
+    hidePane: () => ipc.invoke(Channels.hostedDeviceHidePane),
     showInSidebar: (origin, shown) =>
       ipc.invoke(Channels.hostedDeviceShowInSidebar, { origin, shown }),
     onChange: (callback) => ipc.subscribe<null>(Channels.hostedDeviceChanged, () => callback()),
