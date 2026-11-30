@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { WorkerMachineRelayMessage } from "@gram/contracts";
+import { RELAY_STOPPING_CLOSE_CODE } from "@gram/contracts/host";
 
 import type { HostedDevice } from "./hosted-device.ts";
 import {
@@ -258,6 +259,40 @@ describe("the relays the app keeps", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(dials).toEqual([{ origin: ORIGIN, name: NAME }]);
     expect(opened).toHaveLength(1);
+    relays.close();
+  });
+
+  it("dials again at once, its wait reset, when the relay server closes it as it stops", async () => {
+    vi.useFakeTimers();
+    const dials: Array<{ origin: string; name: string }> = [];
+    const { relays, opened } = harness(() => deviceFor(dials));
+    relays.relay(ORIGIN, NAME);
+    await vi.advanceTimersByTimeAsync(0);
+    // Three dials that never open: the wait has grown to 8 seconds.
+    for (const wait of [2_000, 4_000, 8_000]) {
+      opened.at(-1)!.fire("close", { code: 1006 });
+      await vi.advanceTimersByTimeAsync(wait);
+    }
+    expect(dials).toHaveLength(4);
+    // One that carries a host's dial, which the relay server closes as it stops.
+    opened.at(-1)!.fire("open", {});
+    opened.at(-1)!.fire("message", { data: JSON.stringify({ dial: { headers: HEADERS } }) });
+    opened.at(-1)!.fire("close", { code: RELAY_STOPPING_CLOSE_CODE });
+    await vi.advanceTimersByTimeAsync(0);
+    // Before, it waited 16 seconds here.
+    expect(dials).toHaveLength(5);
+    opened.at(-1)!.fire("close", { code: 1006 });
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(dials).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dials).toHaveLength(6);
+    // One that never carried a dial waits as any other, so a stopping relay server isn't hammered.
+    opened.at(-1)!.fire("open", {});
+    opened.at(-1)!.fire("close", { code: RELAY_STOPPING_CLOSE_CODE });
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(dials).toHaveLength(6);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(dials).toHaveLength(7);
     relays.close();
   });
 

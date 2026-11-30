@@ -8,6 +8,7 @@ import {
 } from "@gram/contracts";
 import {
   parseComputeIncident,
+  RELAY_STOPPING_CLOSE_CODE,
   WORKER_MACHINE_CALLS,
   WORKER_MACHINE_NAME,
   type WorkerMachineCall,
@@ -23,6 +24,7 @@ const MALFORMED: WorkerMachineResult = { ok: false, why: "The request isn't one 
 
 const RETRY_FIRST_MS = 2_000;
 const RETRY_MOST_MS = 60_000;
+const WAIT_UNSET_MS = RETRY_FIRST_MS / 2;
 const STEADY_MS = 60_000;
 const FIRST_FRAME_MS = 30_000;
 const FRAME_MOST_BYTES = 16 * 1024 * 1024;
@@ -157,7 +159,9 @@ interface Wanted {
 
 /**
  * The relays the app carries. Each dials again whenever it ends, after a wait that grows while
- * dials keep failing, until the server says to stop or the app quits.
+ * dials keep failing, until the server says to stop or the app quits. One that carried a host's
+ * dial and that the relay server closed as it stopped (`RELAY_STOPPING_CLOSE_CODE`) dials again at
+ * once, its wait back to its first.
  */
 export const makeWorkerMachineRelays = (options: {
   readonly device: () => HostedDevice | undefined;
@@ -181,6 +185,12 @@ export const makeWorkerMachineRelays = (options: {
         ? RETRY_FIRST_MS
         : Math.min(entry.waitMs * 2, RETRY_MOST_MS);
     entry.timer = setTimeout(() => void dial(name, entry), entry.waitMs);
+  };
+
+  const redialAtOnce = (name: string, entry: Wanted) => {
+    if (entry.stopped || wanted.get(name) !== entry) return;
+    entry.waitMs = WAIT_UNSET_MS;
+    void dial(name, entry);
   };
 
   const covered = (entry: Wanted) =>
@@ -253,8 +263,9 @@ export const makeWorkerMachineRelays = (options: {
         headers: decoded.value.dial.headers,
       });
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event: { readonly code?: number }) => {
       clearTimeout(firstFrame);
+      const paired = conn !== undefined;
       if (conn !== undefined) {
         byConn.delete(conn);
         options.post({ type: "machines.relay.end", conn });
@@ -263,7 +274,8 @@ export const makeWorkerMachineRelays = (options: {
         delete entry.socket;
         delete entry.conn;
       }
-      again(name, entry, opened);
+      if (paired && event.code === RELAY_STOPPING_CLOSE_CODE) redialAtOnce(name, entry);
+      else again(name, entry, opened);
     });
     socket.addEventListener("error", () => undefined);
   };
@@ -284,7 +296,7 @@ export const makeWorkerMachineRelays = (options: {
       origin,
       ...(account === undefined ? {} : { account }),
       stopped: false,
-      waitMs: RETRY_FIRST_MS / 2,
+      waitMs: WAIT_UNSET_MS,
     };
     wanted.set(name, entry);
     void dial(name, entry);
