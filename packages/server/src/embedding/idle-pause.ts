@@ -5,6 +5,7 @@ import {
   percentile,
   resumeSegments,
   type ResumeTiming,
+  SPAN_GAP_MS,
   type WaitTrigger,
 } from "./idle-measure.ts";
 
@@ -21,7 +22,10 @@ import {
  * paused. Each pause is followed until its wake's first turn, for the hourly measurement.
  */
 
-/** How long a machine is eligible in a row before it is asked paused. */
+/**
+ * How long a machine passes every gate of the pilot in a row, in one run of it, before it is asked
+ * paused: a failed gate, a missed sample or another run starts the count again (`streakAfter`).
+ */
 export const PAUSE_AFTER_MS = 10 * 60_000;
 /** What its worker may wait on: only what this server receives with the machine away. */
 export const PAUSE_TRIGGERS: ReadonlySet<WaitTrigger> = new Set(["ciReview", "scheduleWake"]);
@@ -36,13 +40,17 @@ export const PAUSE_SETTLE_MS = 15 * 60_000;
 /** How long a paused machine may owe work no one asked it back for before that wake is lost. */
 export const LOST_WAKE_MS = 2 * 60_000;
 
-/** One machine's look, for whether to ask it paused now. */
+/** One machine's look at a sample, for whether to ask it paused now. */
 export interface PauseLook {
   readonly kind: MachineKind;
-  /** Its span at this sample: what it read, and since when it has been eligible. */
+  /** Which run of the machine it is (its id and since when it is online): a new one starts afresh. */
+  readonly incarnation: string;
+  /** Its host readies a stop unforced with what runs detached on it too (`stop-detached`). */
+  readonly hostPauses: boolean;
+  /** Its span at this sample: what it read. */
   readonly span: IdleSpan | undefined;
-  /** Its threads still at work, and whether each is a worker. */
-  readonly atWork: ReadonlyArray<{ readonly worker: boolean }>;
+  /** Its threads still at work: whether each is a worker, and placed to be shared. */
+  readonly atWork: ReadonlyArray<{ readonly worker: boolean; readonly shared?: boolean }>;
   /** A spawn is on its way to it (`reservedSeats`). */
   readonly reserved: boolean;
   /** Its stop marks: wanted by a session, readied to stop, owed a resume, or said to be moving. */
@@ -53,35 +61,72 @@ export interface PauseLook {
   readonly againAt?: number | undefined;
 }
 
+export type PauseHeld =
+  | "relayed"
+  | "oldHost"
+  | "notEligible"
+  | "trigger"
+  | "shared"
+  | "marked"
+  | "wakeSoon";
+
 export type PauseDecision =
   | { readonly pause: true }
-  | {
-      readonly pause: false;
-      readonly why:
-        | "relayed"
-        | "notEligible"
-        | "trigger"
-        | "tooSoon"
-        | "shared"
-        | "marked"
-        | "wakeSoon"
-        | "askedLately";
-    };
+  | { readonly pause: false; readonly why: PauseHeld | "tooSoon" | "askedLately" };
 
-/** Whether to ask a machine paused now, or why not. */
-export const pauseDecision = (look: PauseLook, now: number): PauseDecision => {
+/** The pilot's gate a machine fails at this sample, if it fails one: none but time is left. */
+export const pauseHeld = (look: PauseLook, now: number): PauseHeld | undefined => {
   const { span } = look;
-  if (look.kind !== "hosted") return { pause: false, why: "relayed" };
-  if (span === undefined || span.state !== "eligible") return { pause: false, why: "notEligible" };
+  if (look.kind !== "hosted") return "relayed";
+  if (!look.hostPauses) return "oldHost";
+  if (span === undefined || span.state !== "eligible") return "notEligible";
   if (span.triggers.length === 0 || span.triggers.some((each) => !PAUSE_TRIGGERS.has(each)))
-    return { pause: false, why: "trigger" };
-  if (now - (span.eligibleSince ?? span.from) < PAUSE_AFTER_MS)
-    return { pause: false, why: "tooSoon" };
-  if (look.atWork.length !== 1 || look.atWork[0]?.worker !== true || look.reserved)
-    return { pause: false, why: "shared" };
-  if (look.marked) return { pause: false, why: "marked" };
+    return "trigger";
+  const [only, ...more] = look.atWork;
+  if (only?.worker !== true || only.shared === true || more.length > 0 || look.reserved)
+    return "shared";
+  if (look.marked) return "marked";
   if (look.nextWakeAt !== undefined && look.nextWakeAt - now < PAUSE_WAKE_SOON_MS)
-    return { pause: false, why: "wakeSoon" };
+    return "wakeSoon";
+  return undefined;
+};
+
+/** Since when a machine has passed every gate of the pilot, sample after sample, in one run. */
+export interface PauseStreak {
+  readonly incarnation: string;
+  readonly since: number;
+  readonly last: number;
+}
+
+/**
+ * A machine's streak after a look at `now`: none once it fails a gate (`pauseHeld`); begun afresh
+ * when it is another run of the machine, or the last sample is too long ago to vouch for the time
+ * between (`SPAN_GAP_MS`); else the same streak, seen again.
+ */
+export const streakAfter = (
+  before: PauseStreak | undefined,
+  look: PauseLook,
+  now: number,
+): PauseStreak | undefined => {
+  if (pauseHeld(look, now) !== undefined) return undefined;
+  return before !== undefined &&
+    before.incarnation === look.incarnation &&
+    now >= before.last &&
+    now - before.last <= SPAN_GAP_MS
+    ? { ...before, last: now }
+    : { incarnation: look.incarnation, since: now, last: now };
+};
+
+/** Whether to ask a machine paused now, its streak being `streak` (`streakAfter`), or why not. */
+export const pauseDecision = (
+  look: PauseLook,
+  streak: PauseStreak | undefined,
+  now: number,
+): PauseDecision => {
+  const held = pauseHeld(look, now);
+  if (held !== undefined) return { pause: false, why: held };
+  if (streak === undefined || now - streak.since < PAUSE_AFTER_MS)
+    return { pause: false, why: "tooSoon" };
   if (look.againAt !== undefined && now < look.againAt) return { pause: false, why: "askedLately" };
   return { pause: true };
 };
@@ -120,12 +165,14 @@ export interface PauseRecord {
   readonly code?: string;
   readonly pausedAt?: number;
   readonly keptAt?: number;
+  /** It was seen online again after it was paused: the pause is over, its wake or no wake. */
+  readonly backAt?: number;
   readonly wake?: ResumeTiming;
   readonly lost?: "abandoned" | "unasked";
   readonly restoreErrors?: number;
 }
 
-/** The pause of `machine` still followed: accepted, and neither kept nor woken from. */
+/** The pause of `machine` still followed: accepted, and neither kept nor back nor woken from. */
 export const openPause = (
   pauses: ReadonlyArray<PauseRecord>,
   machine: string,
@@ -135,13 +182,34 @@ export const openPause = (
       each.machine === machine &&
       each.answer === "accepted" &&
       each.keptAt === undefined &&
+      each.backAt === undefined &&
       each.wake === undefined,
+  );
+
+/**
+ * The pause a cold wake of `machine` (`wake`) was the wake of: the latest that took it away and
+ * has no wake yet, asked before the wake was wanted (a wake wanted while it was stopping is its
+ * own), and not back before it was wanted.
+ */
+export const pauseWokenBy = (
+  pauses: ReadonlyArray<PauseRecord>,
+  wake: ResumeTiming,
+): PauseRecord | undefined =>
+  pauses.findLast(
+    (each) =>
+      each.machine === wake.machine &&
+      each.pausedAt !== undefined &&
+      each.wake === undefined &&
+      each.askedAt <= wake.wakeAt &&
+      (each.backAt === undefined || wake.wakeAt <= each.backAt),
   );
 
 /**
  * What a machine's look says of its open pause, once a second; undefined when nothing changed. It
  * is paused once it is away after its stop handshake readied it (`readied`, at or after the ask):
- * a connection that drops and dials again, as a relay's drain asks, is no pause.
+ * a connection that drops and dials again, as a relay's drain asks, is no pause. Paused, it is
+ * back once it is online again, and its wake lost (`unasked`) once work has waited on it for
+ * `LOST_WAKE_MS` with nothing wanting it.
  */
 export const followPause = (
   pause: PauseRecord,
@@ -150,7 +218,7 @@ export const followPause = (
     /** Readied to stop since the pause was asked (`StopMarks.stoppedAt`). */
     readonly readied: boolean;
     readonly wanted: boolean;
-    /** Its threads owe it work (a queued message, a wake past due) since then, epoch ms. */
+    /** Its threads have owed it work (a queued message, a wake past due) since then, epoch ms. */
     readonly owedSince?: number | undefined;
   },
   now: number,
@@ -159,6 +227,7 @@ export const followPause = (
     if (!look.online && look.readied) return { ...pause, pausedAt: now };
     return now - pause.askedAt >= PAUSE_SETTLE_MS ? { ...pause, keptAt: now } : undefined;
   }
+  if (look.online) return { ...pause, backAt: now };
   if (
     pause.lost === undefined &&
     !look.online &&

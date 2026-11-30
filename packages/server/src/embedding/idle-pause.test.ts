@@ -1,11 +1,16 @@
-import { HostId } from "@gram/contracts";
+import { HostId, type Thread, ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { describe, expect, it } from "vitest";
 import { makeStopMarks } from "../host/stop-marks.ts";
-import type { IdleSpan, ResumeTiming } from "./idle-measure.ts";
-import { makeIdlePauser, type PauseCandidate } from "./idle-pause-live.ts";
+import { makeSeatHolds } from "../orchestration/worker-packing.ts";
+import { type IdleSpan, type ResumeTiming, SPAN_GAP_MS } from "./idle-measure.ts";
+import {
+  type CandidateThread,
+  makeIdlePauser,
+  type PauseCandidate,
+  pauseCandidateOf,
+} from "./idle-pause-live.ts";
 import {
   LOST_WAKE_MS,
   PAUSE_AFTER_MS,
@@ -17,6 +22,8 @@ import {
   pauseDecision,
   type PauseLook,
   type PauseRecord,
+  type PauseStreak,
+  streakAfter,
   summarizePauses,
 } from "./idle-pause.ts";
 import { makeOnDemandHosts } from "./on-demand.ts";
@@ -37,6 +44,8 @@ const eligible = (since: number, triggers: IdleSpan["triggers"] = ["ciReview"]):
 
 const look = (extra: Partial<PauseLook> = {}): PauseLook => ({
   kind: "hosted",
+  incarnation: "m-worker@1",
+  hostPauses: true,
   span: eligible(T0),
   atWork: [{ worker: true }],
   reserved: false,
@@ -45,41 +54,165 @@ const look = (extra: Partial<PauseLook> = {}): PauseLook => ({
 });
 
 const at = T0 + PAUSE_AFTER_MS;
+const streakSince = (since: number): PauseStreak => ({
+  incarnation: "m-worker@1",
+  since,
+  last: at - MIN,
+});
 
 describe("pauseDecision", () => {
-  it("pauses a dedicated worker's machine eligible for ten minutes, waiting on CI or a wake", () => {
-    expect(pauseDecision(look(), at)).toEqual({ pause: true });
-    expect(pauseDecision(look({ span: eligible(T0, ["scheduleWake"]) }), at)).toEqual({
-      pause: true,
-    });
+  it("pauses a dedicated worker's machine that passed every gate for ten minutes", () => {
+    expect(pauseDecision(look(), streakSince(T0), at)).toEqual({ pause: true });
+    expect(
+      pauseDecision(look({ span: eligible(T0, ["scheduleWake"]) }), streakSince(T0), at),
+    ).toEqual({ pause: true });
   });
 
-  it.each<[string, Partial<PauseLook>, number, string]>([
-    ["a relayed machine", { kind: "relayed" }, at, "relayed"],
+  it.each<[string, Partial<PauseLook>, string]>([
+    ["a relayed machine", { kind: "relayed" }, "relayed"],
+    ["one whose host can't tell what runs detached on it", { hostPauses: false }, "oldHost"],
     [
       "one blocked",
       { span: { ...eligible(T0), state: "blocked", blockers: ["turn"] } },
-      at,
       "notEligible",
     ],
     [
       "one waiting on its orchestrator too",
       { span: eligible(T0, ["ciReview", "orchestrator"]) },
-      at,
       "trigger",
     ],
-    ["one waiting on a person", { span: eligible(T0, ["user"]) }, at, "trigger"],
-    ["one eligible under ten minutes", {}, at - 1, "tooSoon"],
-    ["one with two workers", { atWork: [{ worker: true }, { worker: true }] }, at, "shared"],
-    ["a plain thread's", { atWork: [{ worker: false }] }, at, "shared"],
-    ["one a spawn is on its way to", { reserved: true }, at, "shared"],
-    ["one wanted, stopping, owed a resume or moving", { marked: true }, at, "marked"],
-    ["one with a wake due soon", { nextWakeAt: at + 5 * MIN }, at, "wakeSoon"],
-    ["one asked lately", { againAt: at + 1 }, at, "askedLately"],
-  ])("leaves up %s", (_name, extra, now, why) => {
-    expect(pauseDecision(look(extra), now)).toEqual({ pause: false, why });
+    ["one waiting on a person", { span: eligible(T0, ["user"]) }, "trigger"],
+    ["one with two workers", { atWork: [{ worker: true }, { worker: true }] }, "shared"],
+    [
+      "one whose worker was placed to share it",
+      { atWork: [{ worker: true, shared: true }] },
+      "shared",
+    ],
+    ["a plain thread's", { atWork: [{ worker: false }] }, "shared"],
+    ["one a spawn is on its way to", { reserved: true }, "shared"],
+    ["one wanted, stopping, owed a resume or moving", { marked: true }, "marked"],
+    ["one with a wake due soon", { nextWakeAt: at + 5 * MIN }, "wakeSoon"],
+    ["one asked lately", { againAt: at + 1 }, "askedLately"],
+  ])("leaves up %s", (_name, extra, why) => {
+    expect(pauseDecision(look(extra), streakSince(T0), at)).toEqual({ pause: false, why });
+  });
+
+  it("leaves up one whose streak is under ten minutes, or that has none", () => {
+    expect(pauseDecision(look(), streakSince(T0 + 1), at)).toEqual({
+      pause: false,
+      why: "tooSoon",
+    });
+    expect(pauseDecision(look(), undefined, at)).toEqual({ pause: false, why: "tooSoon" });
   });
 });
+
+/** The streak after one sample a minute from `from`, `looks` being each sample's look. */
+const streakOver = (looks: ReadonlyArray<PauseLook>, from = T0) => {
+  let streak: PauseStreak | undefined;
+  looks.forEach((each, index) => {
+    streak = streakAfter(streak, each, from + index * MIN);
+  });
+  return streak;
+};
+
+describe("streakAfter", () => {
+  it("counts ten minutes from the first sample that passed every gate", () => {
+    expect(streakOver(Array.from({ length: 11 }, () => look()))).toEqual({
+      incarnation: "m-worker@1",
+      since: T0,
+      last: T0 + 10 * MIN,
+    });
+  });
+
+  it("starts again once a gate fails, though the machine reads eligible throughout", () => {
+    const asked = look({ span: eligible(T0, ["ciReview", "orchestrator"]) });
+    const looks = [...Array.from({ length: 9 }, () => look()), asked, look()];
+    const streak = streakOver(looks);
+    expect(streak?.since).toBe(T0 + 10 * MIN);
+    expect(pauseDecision(look(), streak, T0 + 10 * MIN).pause).toBe(false);
+  });
+
+  it("starts again on another run of the machine, or after a gap no sample vouches for", () => {
+    const before: PauseStreak = { incarnation: "m-worker@1", since: T0, last: T0 + 9 * MIN };
+    expect(streakAfter(before, look({ incarnation: "m-worker@2" }), T0 + 10 * MIN)?.since).toBe(
+      T0 + 10 * MIN,
+    );
+    expect(streakAfter(before, look(), T0 + 9 * MIN + SPAN_GAP_MS + 1)?.since).toBe(
+      T0 + 9 * MIN + SPAN_GAP_MS + 1,
+    );
+    expect(streakAfter(before, look(), T0 + 10 * MIN)?.since).toBe(T0);
+  });
+});
+
+const threadOf = (id: string, spawnedBy?: Partial<NonNullable<Thread["spawnedBy"]>>) =>
+  ({ id: ThreadId.make(id), ...(spawnedBy === undefined ? {} : { spawnedBy }) }) as Pick<
+    Thread,
+    "id" | "spawnedBy"
+  >;
+const MACHINE = { id: "m-worker", name: "worker-0123456789", owner: "person_ada", onlineSince: 5 };
+
+const of = (threads: ReadonlyArray<CandidateThread>, firstQueued = (_item: string) => T0) =>
+  pauseCandidateOf(MACHINE, "hosted", true, eligible(T0), threads, firstQueued, at);
+
+describe("pauseCandidateOf", () => {
+  it("says which of its threads are workers, and one placed to share the machine", () => {
+    const candidate = of([
+      { thread: threadOf("t1", {}), wakesAt: [], queued: [] },
+      { thread: threadOf("t2"), wakesAt: [], queued: [] },
+      {
+        thread: threadOf("t3", { placement: { machine: MACHINE.name, packing: "shared" } }),
+        wakesAt: [],
+        queued: [],
+      },
+    ]);
+    expect(candidate.atWork).toEqual([
+      { worker: true, shared: false },
+      { worker: false, shared: false },
+      { worker: true, shared: true },
+    ]);
+    expect(pauseHeldOf(candidate)).toBe("shared");
+  });
+
+  it("reads its soonest wake, and its run of the machine", () => {
+    const candidate = of([
+      { thread: threadOf("t1", {}), wakesAt: [at + 30 * MIN, at + 5 * MIN], queued: [] },
+    ]);
+    expect(candidate.nextWakeAt).toBe(at + 5 * MIN);
+    expect(candidate.incarnation).toBe("m-worker@5");
+    expect(pauseHeldOf(candidate)).toBe("wakeSoon");
+  });
+
+  it("says since when it is owed work: a wake past due, or a queued item since first seen", () => {
+    expect(of([{ thread: threadOf("t1", {}), wakesAt: [], queued: [] }]).owedSince).toBeUndefined();
+    const owed = of(
+      [
+        { thread: threadOf("t1", {}), wakesAt: [at - 3 * MIN], queued: [] },
+        { thread: threadOf("t2", {}), wakesAt: [], queued: ["q1"] },
+      ],
+      (item) => (item === "q1" ? at - 5 * MIN : at),
+    );
+    expect(owed.owedSince).toBe(at - 5 * MIN);
+    expect(owed.owing).toEqual(["t1", "t2"]);
+  });
+});
+
+const pauseHeldOf = (candidate: PauseCandidate) => {
+  const decided = pauseDecision(
+    {
+      kind: candidate.kind,
+      incarnation: candidate.incarnation,
+      hostPauses: candidate.hostPauses,
+      span: candidate.span,
+      atWork: candidate.atWork,
+      reserved: false,
+      marked: false,
+      nextWakeAt: candidate.nextWakeAt,
+    },
+    { incarnation: candidate.incarnation, since: T0, last: at },
+    at,
+  );
+  return decided.pause ? undefined : decided.why;
+};
 
 describe("pauseAnswerOf", () => {
   it("reads the provider's answer", () => {
@@ -102,11 +235,12 @@ const ID = "m-worker";
 
 /** A synthetic worker machine, its stop marks, a provider that answers each pause as told. */
 const world = (answers: PauseAnswer[] = []) => {
-  let now = at;
+  let now = T0;
   let online = true;
   const stops = makeStopMarks(() => now);
   let pauses: ReadonlyArray<PauseRecord> = [];
   const asked: string[] = [];
+  const askedBack: string[] = [];
   const pauser = makeIdlePauser({
     hosts: makeOnDemandHosts({ url: "http://provider.test" }),
     remote: {
@@ -132,6 +266,7 @@ const world = (answers: PauseAnswer[] = []) => {
         asked.push(machine.name);
         return answers.shift() ?? { kind: "accepted" };
       }),
+    askBack: (id, owing) => Effect.sync(() => void askedBack.push(`${id} ${owing.join(",")}`)),
     now: () => now,
   });
   const candidate = (extra: Partial<PauseCandidate> = {}): PauseCandidate => ({
@@ -140,17 +275,30 @@ const world = (answers: PauseAnswer[] = []) => {
     owner: "person_ada",
     kind: "hosted",
     online,
+    incarnation: `${ID}@1`,
+    hostPauses: true,
     span: eligible(T0),
     atWork: [{ worker: true }],
     nextWakeAt: undefined,
     owedSince: undefined,
+    owing: [],
     ...extra,
   });
+  /** One sample a minute for `minutes`, ending at the last: `extra` is each sample's candidate. */
+  const sampled = (minutes: number, extra: Partial<PauseCandidate> = {}) =>
+    Effect.gen(function* () {
+      for (let minute = 0; minute <= minutes; minute += 1) {
+        if (minute > 0) now += MIN;
+        yield* pauser.consider([candidate(extra)]);
+      }
+    });
   return {
     pauser,
     stops,
     asked,
+    askedBack,
     candidate,
+    sampled,
     pauses: () => pauses,
     advance: (ms: number) => (now += ms),
     now: () => now,
@@ -172,48 +320,80 @@ const timing = (wakeAt: number, outcome: ResumeTiming["outcome"] = "turn"): Resu
   outcome,
 });
 
+/** Asks the synthetic worker paused, after ten minutes of samples, and sees it go away. */
+const pausedAway = async (w: ReturnType<typeof world>) => {
+  await Effect.runPromise(w.sampled(10));
+  w.away();
+  await Effect.runPromise(w.pauser.follow);
+};
+
 describe("the idle pauser, with a synthetic worker", () => {
-  it("asks once for a machine whatever the samples in between, and follows it away", async () => {
+  it("asks after ten minutes of samples, once, however long its pause stays open", async () => {
     const w = world();
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
-    w.advance(MIN);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(9));
+    expect(w.asked).toEqual([]);
+    await Effect.runPromise(w.sampled(1));
     expect(w.asked).toEqual([NAME]);
-    w.away();
-    await Effect.runPromise(w.pauser.follow);
-    expect(w.pauses()).toEqual([
-      expect.objectContaining({ machine: NAME, answer: "accepted", pausedAt: w.now() }),
-    ]);
-    // Away and paused: nothing more is asked of it.
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    // Still open, and eligible long past the time a pause is asked again: no second ask of it.
+    await Effect.runPromise(w.sampled(PAUSE_AGAIN_MS / MIN + 10));
     expect(w.asked).toEqual([NAME]);
   });
 
-  it("asks nothing of a machine a session wants, or one being stopped", async () => {
+  it("asks nothing of a machine that is offline, however long it reads eligible", async () => {
+    const w = world();
+    await Effect.runPromise(w.sampled(20, { online: false }));
+    expect(w.asked).toEqual([]);
+  });
+
+  it("asks nothing of a machine a spawn is on its way to", async () => {
+    const w = world();
+    const holds = makeSeatHolds(() => w.now());
+    holds.hold(NAME, "seat-2", 60 * MIN);
+    await Effect.runPromise(w.sampled(20));
+    expect(w.asked).toEqual([]);
+    holds.release(NAME, "seat-2");
+  });
+
+  it("asks nothing of a machine being stopped, and counts its ten minutes from when it isn't", async () => {
+    const w = world();
+    w.stops.stopped(HostId.make(ID), []);
+    await Effect.runPromise(w.sampled(15));
+    expect(w.asked).toEqual([]);
+    await Effect.runPromise(w.sampled(5));
+    expect(w.asked).toEqual([NAME]);
+  });
+
+  it("asks nothing of a machine a session waits on", async () => {
     const w = world();
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const wanted = yield* Deferred.make<void>();
-          const fiber = yield* Effect.forkScoped(
-            w.stops.wanting(HostId.make(ID), Deferred.await(wanted)),
-          );
+          yield* Effect.forkScoped(w.stops.wanting(HostId.make(ID), Deferred.await(wanted)));
           yield* Effect.yieldNow;
-          yield* w.pauser.consider([w.candidate()]);
+          yield* w.sampled(15);
           yield* Deferred.succeed(wanted, undefined);
-          yield* Fiber.join(fiber);
         }),
       ),
     );
     expect(w.asked).toEqual([]);
-    w.stops.stopped(HostId.make(ID), []);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
-    expect(w.asked).toEqual([]);
+  });
+
+  it("follows a pause away, and closes it once its machine is back", async () => {
+    const w = world();
+    await pausedAway(w);
+    expect(w.pauses()).toEqual([
+      expect.objectContaining({ machine: NAME, answer: "accepted", pausedAt: w.now() }),
+    ]);
+    w.redial(true);
+    w.advance(MIN);
+    await Effect.runPromise(w.pauser.follow);
+    expect(w.pauses()[0]).toMatchObject({ backAt: w.now() });
   });
 
   it("takes no dropped connection for a pause: only one away after its handshake readied it", async () => {
     const w = world();
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(10));
     w.redial(false);
     await Effect.runPromise(w.pauser.follow);
     w.redial(true);
@@ -223,31 +403,27 @@ describe("the idle pauser, with a synthetic worker", () => {
     expect(w.pauses()[0]).toMatchObject({ answer: "accepted", keptAt: w.now() });
   });
 
-  it("counts a pause its flush kept the machine for, and asks again only later", async () => {
+  it("counts a pause its flush kept the machine for, and asks again only after ten more minutes", async () => {
     const w = world();
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(10));
     w.advance(PAUSE_SETTLE_MS);
     await Effect.runPromise(w.pauser.follow);
     expect(w.pauses()[0]).toMatchObject({ answer: "accepted", keptAt: w.now() });
-    expect(w.pauses()[0]?.pausedAt).toBeUndefined();
-    w.advance(PAUSE_AGAIN_MS - PAUSE_SETTLE_MS - 1);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(9));
     expect(w.asked).toHaveLength(1);
-    w.advance(1);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(1));
     expect(w.asked).toHaveLength(2);
   });
 
   it("records a refusal, and stops asking for an hour once the provider pauses none", async () => {
     const w = world([{ kind: "refused", code: "released" }, { kind: "notOffered" }]);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
-    w.advance(PAUSE_AGAIN_MS);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
-    w.advance(PAUSE_AGAIN_MS);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(10));
+    await Effect.runPromise(w.sampled(10));
+    expect(w.asked).toHaveLength(2);
+    await Effect.runPromise(w.sampled(30));
     expect(w.asked).toHaveLength(2);
     w.advance(PAUSE_NOT_OFFERED_MS);
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    await Effect.runPromise(w.sampled(10));
     expect(w.asked).toHaveLength(3);
     expect(w.pauses().map((each) => [each.answer, each.code])).toEqual([
       ["refused", "released"],
@@ -256,26 +432,39 @@ describe("the idle pauser, with a synthetic worker", () => {
     ]);
   });
 
-  it("calls a wake lost when work waits on the paused machine and no one asks it back", async () => {
+  it("asks a paused machine back for work owed it, and calls its wake lost if nothing wants it", async () => {
     const w = world();
-    await Effect.runPromise(w.pauser.consider([w.candidate()]));
-    w.away();
-    await Effect.runPromise(w.pauser.follow);
+    await pausedAway(w);
+    const owing = [ThreadId.make("t1")];
     const owedSince = w.now();
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
+    expect(w.askedBack).toEqual([`${ID} t1`]);
     w.advance(LOST_WAKE_MS - 1);
-    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince })]));
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
     expect(w.pauses()[0]?.lost).toBeUndefined();
     w.advance(1);
-    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince })]));
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
     expect(w.pauses()[0]?.lost).toBe("unasked");
+  });
+
+  it("takes a wake wanted while its machine was stopping as the pause's own", async () => {
+    const w = world();
+    await Effect.runPromise(w.sampled(10));
+    const wantedAt = w.now() + 5_000;
+    w.advance(30_000);
+    w.away();
+    await Effect.runPromise(w.pauser.follow);
+    w.redial(true);
+    w.advance(MIN);
+    await Effect.runPromise(w.pauser.follow);
+    await Effect.runPromise(w.pauser.woke(ID, timing(wantedAt)));
+    expect(w.pauses()[0]).toMatchObject({ wake: { wakeAt: wantedAt, outcome: "turn" } });
   });
 
   it("takes its wake, with what its resume couldn't put back; an abandoned one is lost", async () => {
     for (const outcome of ["turn", "abandoned"] as const) {
       const w = world();
-      await Effect.runPromise(w.pauser.consider([w.candidate()]));
-      w.away();
-      await Effect.runPromise(w.pauser.follow);
+      await pausedAway(w);
       w.stops.block(HostId.make(ID), "thread_1" as never, "Its folder wasn't there.");
       w.advance(30 * MIN);
       await Effect.runPromise(w.pauser.woke(ID, timing(w.now(), outcome)));

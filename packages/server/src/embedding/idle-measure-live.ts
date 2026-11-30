@@ -42,7 +42,14 @@ import {
 import { releasableWorkers } from "./worker-machine-release.ts";
 import { OnDemand } from "./on-demand.ts";
 import { openPause, type PauseRecord, summarizePauses } from "./idle-pause.ts";
-import { makeIdlePauser, type PauseCandidate } from "./idle-pause-live.ts";
+import {
+  type CandidateThread,
+  makeIdlePauser,
+  type PauseCandidate,
+  pauseCandidateOf,
+} from "./idle-pause-live.ts";
+import { hostServes } from "@gram/contracts/host";
+import * as FiberMap from "effect/FiberMap";
 
 const FILE = "idle-measure.json";
 const FILE_MOST = 8 * 1024 * 1024;
@@ -52,6 +59,7 @@ const PAUSES_MOST = 5_000;
 const LOOK_EVERY = "1 second";
 const SUMMARY_EVERY = "1 hour";
 const WEEK_MS = 7 * DAY_MS;
+const ASK_BACK_MS = 10 * 60_000;
 
 interface Kept {
   spans: ReadonlyArray<IdleSpan>;
@@ -174,6 +182,29 @@ export const IdleMeasureLive = Layer.effectDiscard(
     const kept = keptMeasurements(
       config === undefined || config.databaseFile === ":memory:" ? undefined : config.dataDir,
     );
+    const queuedAt = new Map<string, number>();
+    const queuedSince = (item: string, now: number) => {
+      const at = queuedAt.get(item) ?? now;
+      queuedAt.set(item, at);
+      return at;
+    };
+    const hostPausesOn = (id: string) =>
+      remote.connection(HostId.make(id)).pipe(
+        Effect.map((connection) => hostServes(connection.hello, "stop-detached")),
+        Effect.orElseSucceed(() => false),
+      );
+    const askedBack = yield* FiberMap.make<HostId>();
+    const backWithin = (id: HostId, until: number): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        while (Date.now() < until) {
+          const back = yield* remote.connection(id).pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+          if (back) return;
+          yield* Effect.sleep("1 second");
+        }
+      });
     const pauser = makeIdlePauser({
       hosts,
       remote,
@@ -181,6 +212,21 @@ export const IdleMeasureLive = Layer.effectDiscard(
         get: () => kept.get().pauses,
         set: (pauses) => kept.set({ ...kept.get(), pauses }, Date.now()),
       },
+      askBack: (id, owing) =>
+        Effect.logInfo("a paused worker machine is asked back for work owed it").pipe(
+          Effect.annotateLogs({ hostId: id, threads: owing.join(",") }),
+          Effect.andThen(
+            FiberMap.run(
+              askedBack,
+              id,
+              remote.stops.wanting(id, backWithin(id, Date.now() + ASK_BACK_MS)),
+              {
+                onlyIfMissing: true,
+              },
+            ),
+          ),
+          Effect.asVoid,
+        ),
     });
     const measured = () =>
       remote.list().flatMap((machine) => {
@@ -225,45 +271,50 @@ export const IdleMeasureLive = Layer.effectDiscard(
       const plainWakes = yield* store.listThreadWakes;
       let spans = kept.get().spans;
       const candidates: PauseCandidate[] = [];
+      const seenQueued = new Set<string>();
       for (const { machine, kind } of machines) {
         const up = online.has(machine.id);
         const atWork = threads.filter(
           (thread) => hostOf(effectiveCheckout(thread)) === machine.id && !finished.has(thread.id),
         );
         const each: IdleThreadFacts[] = [];
-        const due: number[] = [];
-        let owed = false;
+        const read: CandidateThread[] = [];
         for (const thread of followed.has(machine.id) ? atWork : []) {
           const summary = yield* runtimes.summaryOf(thread.id);
           if (summary === undefined) continue;
           const terminalBusy =
             !up || ports === undefined ? undefined : yield* ports.terminalBusyNow(thread.id);
-          const read = facts(
+          const fact = facts(
             thread,
             summary,
             entries.get(thread.id),
             plainWakes.filter((wake) => wake.threadId === thread.id),
             terminalBusy,
           );
-          for (const wake of read.wakes) if (wake.at !== undefined) due.push(wake.at);
-          if (read.queued > 0) owed = true;
-          if (up) each.push(read);
+          read.push({
+            thread,
+            wakesAt: fact.wakes.flatMap((wake) => (wake.at === undefined ? [] : [wake.at])),
+            queued: summary.queue.map((item) => item.id),
+          });
+          if (up) each.push(fact);
         }
         spans = addSample(spans, { name: machine.name, kind }, classifyMachine(up, each), now);
-        const nextWakeAt = due.length === 0 ? undefined : Math.min(...due);
-        const pastDue = due.filter((at) => at <= now);
-        candidates.push({
-          id: machine.id,
-          name: machine.name,
-          owner: machine.owner,
-          kind,
-          online: up,
-          span: spans.findLast((span) => span.machine === machine.name),
-          atWork: atWork.map((thread) => ({ worker: thread.spawnedBy !== undefined })),
-          nextWakeAt,
-          owedSince: pastDue.length > 0 ? Math.min(...pastDue) : owed ? now : undefined,
-        });
+        for (const item of read.flatMap((thread) => thread.queued)) seenQueued.add(item);
+        candidates.push(
+          pauseCandidateOf(
+            machine,
+            kind,
+            up && (yield* hostPausesOn(machine.id)),
+            spans.findLast((span) => span.machine === machine.name),
+            followed.has(machine.id)
+              ? read
+              : atWork.map((thread) => ({ thread, wakesAt: [], queued: [] })),
+            (item) => queuedSince(item, now),
+            now,
+          ),
+        );
       }
+      for (const item of queuedAt.keys()) if (!seenQueued.has(item)) queuedAt.delete(item);
       yield* kept.set({ ...kept.get(), spans }, now);
       yield* pauser.consider(candidates);
     });

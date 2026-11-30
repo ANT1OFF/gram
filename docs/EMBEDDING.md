@@ -438,35 +438,46 @@ blocker, and the resume latency's p50 and p95. Desktop-relayed hosts are measure
 desktop runs.
 
 **Idle pause** (`embedding/idle-pause.ts`). A worker host this server was given on demand is asked
-paused when all of these hold:
+paused once it has passed every gate below at each sample for 10 minutes in a row, in one run of
+the host. A failed gate, a missed sample or a host that came back as another run starts the count
+again.
 
-- it has been eligible for 10 minutes in a row;
-- it carries one worker alone, with no spawn on its way to it;
-- that worker waits only on CI, a review or a `schedule_wake`, with no timed wake due within 10
-  minutes;
-- it is not wanted, readied to stop, owed a resume or moving.
+- It is eligible: every thread on it at rest, with no queued send, open question, background task,
+  busy terminal, local wake or unsaved work.
+- It carries one worker alone, not placed to share the machine, with no spawn on its way to it.
+- That worker waits only on CI, a review or a `schedule_wake`, with no timed wake due within 10
+  minutes.
+- It is not wanted, readied to stop, owed a resume or moving.
+- Its host names `stop-detached`: its unforced stop also waits for work no session or terminal's
+  foreground shows (a job left in a terminal's background, a process listening on a port that
+  isn't the host or one of its agents). A host from before is never paused.
 
 The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason: "idle" }`.
 
 - **Accepted** (`2xx`): the provider readies the host to stop with the stop handshake
-  (`/machines/stop/prepare`), not forced. It takes the stop back (`/machines/stop/cancel`) when a
-  thread there is at work or a folder's work isn't safe off the machine. Otherwise it stops the
-  compute and keeps the disk.
-- **Refused** (`409` with a `code`, such as `released`, `not_running` or `shared`): it is asked
-  again 10 minutes later at the earliest.
-- **Pauses none** (any other `404`, as from a provider without the route): nothing is asked for
-  an hour. A `404` with `code: "no_machine"` is a refusal for that machine alone.
+  (`/machines/stop/prepare`), not forced, and stops its compute only on an answer that it is idle
+  with every folder safe; otherwise it takes the stop back (`/machines/stop/cancel`). From before
+  the host is asked until the stop is answered or taken back, the host is held as stopping, so a
+  session that wants it meanwhile waits for it and asks for it once it is stopped. Not forced, a
+  shared folder whose last flush left a file unsent, couldn't say or ran out of time is not idle,
+  and neither is a stop taken back before it is answered.
+- **Refused** (`409` with a `code`, such as `released`, `not_running`, `shared` or `untracked`): it
+  is asked again after another 10 minutes passing every gate.
+- **Pauses none** (any other `404`, as from a provider without the route): nothing is asked for an
+  hour. A `404` with `code: "no_machine"` is a refusal for that machine alone.
 
 The host comes back as any stopped host does: a session that wants it waits for it, and the
-provider starts it again on its disk. Relayed hosts are never paused.
+provider starts it again on its disk. A paused host whose threads owe it work (a queued message, a
+wake past due) that nothing wants is asked for at once. Relayed hosts are never paused.
 
-Each pause is followed to its wake's first turn. A host counts as paused only once it is away after
-its stop handshake readied it, so a connection that drops and dials again is no pause. A pause
-counts as lost when its wake is given up on, or when work waits on the paused host for two minutes
-with no one asking it back. The hourly line's `pause` section says how many were asked, answered,
-paused or kept, the paused minutes, the wakes (those with no work waiting, `noWork`, apart), lost
-wakes, restore errors, and the woken hosts' resume segments (`session` is ready to the first turn of
-the work that waited).
+Each pause is followed until its host is back, and its wake to the first turn. A host counts as
+paused only once it is away after its stop handshake readied it, so a connection that drops and
+dials again is no pause. A pause counts as lost when its wake is given up on, or when work has
+waited on the paused host, counted from when it was first seen queued, for two minutes with
+nothing wanting it. The hourly line's `pause` section says how many were asked, answered, paused
+or kept, the paused minutes, the wakes (those with no work waiting, `noWork`, apart), lost wakes,
+restore errors, and the woken hosts' resume segments (`session` is ready to the first turn of the
+work that waited).
 
 ### Several workers on one machine
 

@@ -1,4 +1,4 @@
-import { HostId } from "@gram/contracts";
+import { HostId, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { reservedSeats } from "../orchestration/worker-packing.ts";
@@ -6,6 +6,10 @@ import type { IdleSpan, MachineKind, ResumeTiming } from "./idle-measure.ts";
 import {
   followPause,
   openPause,
+  type PauseLook,
+  type PauseStreak,
+  pauseWokenBy,
+  streakAfter,
   PAUSE_AGAIN_MS,
   PAUSE_NOT_OFFERED_MS,
   type PauseAnswer,
@@ -40,19 +44,88 @@ export const askPause = (
     Effect.catch(() => Effect.succeed<PauseAnswer>({ kind: "failed" })),
   );
 
-/** One worker machine at a sample, as the pauser reads it (`IdleMeasureLive`). */
+/** One worker machine at a sample, as the pauser reads it (`pauseCandidateOf`). */
 export interface PauseCandidate {
   readonly id: string;
   readonly name: string;
   readonly owner: string | undefined;
   readonly kind: MachineKind;
   readonly online: boolean;
+  /** Its id and since when it is online: another run of the machine is another incarnation. */
+  readonly incarnation: string;
+  /** Its host readies an unforced stop with what runs detached on it too (`stop-detached`). */
+  readonly hostPauses: boolean;
   readonly span: IdleSpan | undefined;
-  readonly atWork: ReadonlyArray<{ readonly worker: boolean }>;
+  readonly atWork: ReadonlyArray<{ readonly worker: boolean; readonly shared?: boolean }>;
   readonly nextWakeAt: number | undefined;
-  /** Work its threads owe it now (a queued message, a wake past due), and since when at the least. */
+  /** Work its threads owe it (a queued message, a wake past due), and since when, epoch ms. */
   readonly owedSince: number | undefined;
+  /** The threads that owe it that work. */
+  readonly owing: ReadonlyArray<ThreadId>;
 }
+
+/** What `pauseCandidateOf` reads of one thread on the machine, still at work. */
+export interface CandidateThread {
+  readonly thread: Pick<Thread, "id" | "spawnedBy">;
+  /** Its armed wakes' due times. */
+  readonly wakesAt: ReadonlyArray<number>;
+  /** Its queued items' ids, and when each was first seen queued (`queuedSince`). */
+  readonly queued: ReadonlyArray<string>;
+}
+
+/**
+ * A machine's candidate at a sample from its threads still at work: whether each is a worker, and
+ * one placed to be shared; its soonest wake; and the work it is owed, a wake past due or a queued
+ * item, since the earliest of them (`firstQueued`, when each queued item was first seen).
+ */
+export const pauseCandidateOf = (
+  machine: {
+    readonly id: string;
+    readonly name: string;
+    readonly owner?: string | undefined;
+    readonly onlineSince?: number | undefined;
+  },
+  kind: MachineKind,
+  hostPauses: boolean,
+  span: IdleSpan | undefined,
+  threads: ReadonlyArray<CandidateThread>,
+  firstQueued: (item: string) => number,
+  now: number,
+): PauseCandidate => {
+  const due = threads.flatMap((each) => each.wakesAt);
+  const owedAt: number[] = [];
+  const owing: ThreadId[] = [];
+  for (const each of threads) {
+    const at = [
+      ...each.wakesAt.filter((wake) => wake <= now),
+      ...each.queued.map((item) => firstQueued(item)),
+    ];
+    if (at.length === 0) continue;
+    owedAt.push(Math.min(...at));
+    owing.push(each.thread.id);
+  }
+  const placement = (thread: CandidateThread["thread"]) => thread.spawnedBy?.placement;
+  return {
+    id: machine.id,
+    name: machine.name,
+    owner: machine.owner,
+    kind,
+    online: machine.onlineSince !== undefined,
+    incarnation: `${machine.id}@${machine.onlineSince ?? "away"}`,
+    hostPauses,
+    span,
+    atWork: threads.map(({ thread }) => ({
+      worker: thread.spawnedBy !== undefined,
+      shared:
+        placement(thread)?.shared === true ||
+        placement(thread)?.packing === "shared" ||
+        placement(thread)?.packing === "named",
+    })),
+    nextWakeAt: due.length === 0 ? undefined : Math.min(...due),
+    owedSince: owedAt.length === 0 ? undefined : Math.min(...owedAt),
+    owing,
+  };
+};
 
 /** Where the pauser keeps its pauses: the measurement file's (`IdleMeasureLive`). */
 export interface PauseStore {
@@ -62,28 +135,36 @@ export interface PauseStore {
 
 /**
  * Asks each candidate paused that `pauseDecision` lets go, one at a time (`consider`, at each
- * sample), and follows each pause asked: whether its machine went away or stayed past its settling
- * time (`follow`, every second), whether work it owed went unasked for, and its wake (`woke`, a
- * cold wake from the measurement's own records, taken only once the machine was paused before
- * it). With no provider, it asks nothing.
+ * sample), its streak of samples passing every gate kept per machine (`streakAfter`), and follows
+ * each pause asked: whether its machine went away or stayed past its settling time (`follow`,
+ * every second), whether it came back, and its wake (`woke`, a cold wake from the measurement's
+ * own records, `pauseWokenBy`). A paused machine its threads owe work and nothing wants is asked
+ * back at once (`askBack`), and its wake counted lost if nothing wants it `LOST_WAKE_MS` on. With
+ * no provider, it asks nothing.
  */
 export const makeIdlePauser = (deps: {
   readonly hosts: OnDemandHosts | undefined;
   readonly remote: Pick<RemoteHostsShape, "stops" | "moves" | "list">;
   readonly store: PauseStore;
   readonly ask?: typeof askPause;
+  /** Wants a paused machine back, for work owed it that wants it no other way. */
+  readonly askBack?: (id: HostId, owing: ReadonlyArray<ThreadId>) => Effect.Effect<void>;
   readonly now?: () => number;
 }) => {
   const now = deps.now ?? Date.now;
   const ask = deps.ask ?? askPause;
   const againAt = new Map<string, number>();
+  const streaks = new Map<string, PauseStreak>();
   let notOfferedUntil = 0;
-  const update = (machine: string, change: (pause: PauseRecord) => PauseRecord | undefined) => {
+  const update = (
+    find: (pauses: ReadonlyArray<PauseRecord>) => PauseRecord | undefined,
+    change: (pause: PauseRecord) => PauseRecord | undefined,
+  ) => {
     const pauses = deps.store.get();
-    const open = openPause(pauses, machine);
-    const next = open === undefined ? undefined : change(open);
-    if (open === undefined || next === undefined) return Effect.void;
-    return deps.store.set(pauses.map((each) => (each === open ? next : each)));
+    const found = find(pauses);
+    const next = found === undefined ? undefined : change(found);
+    if (found === undefined || next === undefined) return Effect.void;
+    return deps.store.set(pauses.map((each) => (each === found ? next : each)));
   };
   const marked = (id: string) => {
     const hostId = HostId.make(id);
@@ -99,38 +180,48 @@ export const makeIdlePauser = (deps: {
   const consider = (candidates: ReadonlyArray<PauseCandidate>) =>
     Effect.gen(function* () {
       const hosts = deps.hosts;
+      for (const each of streaks.keys())
+        if (!candidates.some((candidate) => candidate.id === each)) streaks.delete(each);
       for (const candidate of candidates) {
         const at = now();
+        const id = HostId.make(candidate.id);
         const open = openPause(deps.store.get(), candidate.name);
-        if (open !== undefined && open.pausedAt !== undefined)
-          yield* update(candidate.name, (pause) =>
-            followPause(
-              pause,
-              {
-                online: candidate.online,
-                readied: true,
-                wanted: deps.remote.stops.wanted(HostId.make(candidate.id)),
-                owedSince: candidate.owedSince,
-              },
-              at,
-            ),
+        if (open?.pausedAt !== undefined) {
+          const wanted = deps.remote.stops.wanted(id);
+          yield* update(
+            (pauses) => openPause(pauses, candidate.name),
+            (pause) =>
+              followPause(
+                pause,
+                { online: candidate.online, readied: true, wanted, owedSince: candidate.owedSince },
+                at,
+              ),
           );
-        if (hosts === undefined || candidate.owner === undefined || !candidate.online) continue;
-        if (open !== undefined || at < notOfferedUntil) continue;
-        const decision = pauseDecision(
-          {
-            kind: candidate.kind,
-            span: candidate.span,
-            atWork: candidate.atWork,
-            reserved: reservedSeats(candidate.name).length > 0,
-            marked: marked(candidate.id),
-            nextWakeAt: candidate.nextWakeAt,
-            againAt: againAt.get(candidate.id),
-          },
-          at,
-        );
-        if (!decision.pause) continue;
+          if (!candidate.online && !wanted && candidate.owing.length > 0)
+            yield* deps.askBack?.(id, candidate.owing) ?? Effect.void;
+        }
+        const look: PauseLook = {
+          kind: candidate.kind,
+          incarnation: candidate.incarnation,
+          hostPauses: candidate.hostPauses,
+          span: candidate.span,
+          atWork: candidate.atWork,
+          reserved: reservedSeats(candidate.name).length > 0,
+          marked: marked(candidate.id),
+          nextWakeAt: candidate.nextWakeAt,
+          againAt: againAt.get(candidate.id),
+        };
+        const streak = candidate.online
+          ? streakAfter(streaks.get(candidate.id), look, at)
+          : undefined;
+        if (streak === undefined) streaks.delete(candidate.id);
+        else streaks.set(candidate.id, streak);
+        if (hosts === undefined || candidate.owner === undefined) continue;
+        if (openPause(deps.store.get(), candidate.name) !== undefined || at < notOfferedUntil)
+          continue;
+        if (!pauseDecision(look, streak, at).pause) continue;
         againAt.set(candidate.id, at + PAUSE_AGAIN_MS);
+        streaks.delete(candidate.id);
         const answer = yield* ask(hosts, { owner: candidate.owner, name: candidate.name });
         if (answer.kind === "notOffered") notOfferedUntil = now() + PAUSE_NOT_OFFERED_MS;
         yield* deps.store.set([
@@ -156,36 +247,35 @@ export const makeIdlePauser = (deps: {
     const at = now();
     return Effect.forEach(
       deps.remote.list(),
-      (machine) => {
-        const open = openPause(deps.store.get(), machine.name);
-        if (open === undefined || open.pausedAt !== undefined) return Effect.void;
-        return update(machine.name, (pause) =>
-          followPause(
-            pause,
-            {
-              online: machine.onlineSince !== undefined,
-              readied:
-                (deps.remote.stops.stoppedAt(HostId.make(machine.id)) ?? -1) >= pause.askedAt,
-              wanted: false,
-              owedSince: undefined,
-            },
-            at,
-          ),
-        );
-      },
+      (machine) =>
+        update(
+          (pauses) => openPause(pauses, machine.name),
+          (pause) =>
+            followPause(
+              pause,
+              {
+                online: machine.onlineSince !== undefined,
+                readied:
+                  (deps.remote.stops.stoppedAt(HostId.make(machine.id)) ?? -1) >= pause.askedAt,
+                wanted: true,
+                owedSince: undefined,
+              },
+              at,
+            ),
+        ),
       { discard: true },
     );
   });
 
   const woke = (machineId: string, timing: ResumeTiming) =>
-    update(timing.machine, (pause) =>
-      pause.pausedAt === undefined || timing.wakeAt < pause.pausedAt
-        ? undefined
-        : wokeFromPause(
-            pause,
-            timing,
-            Object.keys(deps.remote.stops.blocks(HostId.make(machineId))).length,
-          ),
+    update(
+      (pauses) => pauseWokenBy(pauses, timing),
+      (pause) =>
+        wokeFromPause(
+          pause,
+          timing,
+          Object.keys(deps.remote.stops.blocks(HostId.make(machineId))).length,
+        ),
     );
 
   return { consider, follow, woke };
