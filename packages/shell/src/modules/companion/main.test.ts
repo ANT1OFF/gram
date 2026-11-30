@@ -17,7 +17,7 @@ vi.mock("electron", () => ({
   },
 }));
 
-const { installCompanion } = await import("./main.ts");
+const { installCompanion, zoomed } = await import("./main.ts");
 const { Channels } = await import("../../channels.ts");
 
 const appWindow = () => {
@@ -46,7 +46,10 @@ const companionWindow = () => {
   let bounds = { x: 100, y: 100, width: 64, height: 64 };
   let destroyed = false;
   return {
-    webContents: Object.assign(new EventEmitter(), { isDestroyed: () => destroyed }),
+    webContents: Object.assign(new EventEmitter(), {
+      isDestroyed: () => destroyed,
+      getZoomFactor: () => 1.2,
+    }),
     once: (name: string, listener: () => void) => events.once(name, listener),
     emit: (name: string) => events.emit(name),
     isDestroyed: () => destroyed,
@@ -108,7 +111,7 @@ describe("installCompanion", () => {
     on.get(Channels.companionFit)?.(own, { width: 400, height: 300, corner: "top-left" });
     await vi.waitFor(() =>
       expect(companion.setBounds).toHaveBeenCalledWith(
-        expect.objectContaining({ width: 400, height: 300 }),
+        expect.objectContaining({ width: 480, height: 360 }),
       ),
     );
     expect(companion.setBounds).toHaveBeenCalledTimes(1);
@@ -141,5 +144,14 @@ describe("installCompanion", () => {
     await companionApi.close();
     expect(main.shown()).toBe(true);
     expect(main.webContents.send).toHaveBeenCalledWith(Channels.companionClosed);
+  });
+});
+
+describe("zoomed", () => {
+  it("sizes the window for the page as it is drawn, whatever zoom the page carries", () => {
+    const size = { width: 64, height: 64, corner: "top-left" as const };
+    expect(zoomed(size, 1.2)).toEqual({ width: 77, height: 77, corner: "top-left" });
+    expect(zoomed(size, 1)).toBe(size);
+    expect(zoomed(size, Number.NaN)).toBe(size);
   });
 });

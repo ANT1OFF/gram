@@ -132,6 +132,19 @@ const readStored = (path: string): Stored => {
   }
 };
 
+/**
+ * A fit the page asked for in its own CSS pixels, in the window's: a page zoom other than 1 draws
+ * the page larger or smaller than the size it measures, and a window sized from the CSS pixels
+ * alone would clip it.
+ */
+export const zoomed = <T extends { readonly width: number; readonly height: number }>(
+  size: T,
+  zoom: number,
+): T =>
+  Number.isFinite(zoom) && zoom > 0 && zoom !== 1
+    ? { ...size, width: Math.ceil(size.width * zoom), height: Math.ceil(size.height * zoom) }
+    : size;
+
 const tellClosed = () => {
   for (const each of appWindows()) {
     if (!each.webContents.isDestroyed()) each.webContents.send(Channels.companionClosed);
@@ -317,7 +330,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const size = readFit(input);
     if (size === undefined || !own(event.sender)) return;
     corner = size.corner;
-    fit(size);
+    fit(zoomed(size, event.sender.getZoomFactor()));
   });
   ipc.on(Channels.companionDragStart, (event, input) => {
     const grip = readPoint(input);

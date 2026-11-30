@@ -99,6 +99,18 @@ export function createCompanionBrowserWindow(
     options.openLink(url, win);
     return { action: "deny" };
   });
+  const unzoom = () => {
+    if (win.isDestroyed()) return;
+    win.webContents.setZoomFactor(1);
+    void win.webContents.setVisualZoomLevelLimits(1, 1);
+  };
+  win.webContents.on("did-finish-load", unzoom);
+  win.webContents.on("did-navigate", unzoom);
+  win.webContents.on("did-navigate-in-page", unzoom);
+  win.webContents.on("before-input-event", (event, input) => {
+    if ((input.control || input.meta) && ["+", "=", "-", "0"].includes(input.key))
+      event.preventDefault();
+  });
   win.webContents.on("will-navigate", (event, target) => {
     const from = win.webContents.getURL();
     if (from !== "" && new URL(target).origin === new URL(from).origin) return;
