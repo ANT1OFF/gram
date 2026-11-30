@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.49.0](https://github.com/ANT1OFF/gram/compare/v1.48.0...v1.49.0) (2026-11-30)
+
+
+### Features
+
+* **embedding:** an idle worker host is asked paused, and its wake is measured ([#1180](https://github.com/ANT1OFF/gram/issues/1180)) ([969bc54](https://github.com/ANT1OFF/gram/commit/969bc542b9d9fee0b6c1d72757f67e5a2cd37c5f))
+
+
+### Bug Fixes
+
+* **machines:** dial again at once when the relay server closes as it stops ([#1178](https://github.com/ANT1OFF/gram/issues/1178)) ([d184f4f](https://github.com/ANT1OFF/gram/commit/d184f4f67b1af5ac7e4e7be48040e887d7d950cf))
+* **machines:** time a cold wake to the first turn of work that waited on it ([#1177](https://github.com/ANT1OFF/gram/issues/1177)) ([e934006](https://github.com/ANT1OFF/gram/commit/e93400605976e5e5ce5917ae3dbdb97ea68a17d5))
+
 ## [1.48.0](https://github.com/ANT1OFF/gram/compare/v1.47.0...v1.48.0) (2026-11-30)
 
 
