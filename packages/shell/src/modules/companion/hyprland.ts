@@ -279,18 +279,32 @@ export const companionDispatches = (address: string): readonly string[] => [
   `dispatch hl.dsp.window.pin({ action = "enable", window = "address:${address}" })`,
 ];
 
+const setSizeProp = (address: string, prop: string, width: number, height: number): string =>
+  `dispatch hl.dsp.window.set_prop({ prop = "${prop}", value = "${Math.round(width)} ${Math.round(height)}", window = "address:${address}" })`;
+
 /**
- * The dispatches that hold the window at `address` to `box`'s size, in layout pixels, which also
- * resizes it there. Electron's own lock can't: Chromium sends it in its own pixels, which differ
- * from the compositor's under a desktop text scale, and the window shrinks by that ratio.
+ * The dispatches that hold the window at `address` to `box`'s size, in layout pixels, once it has
+ * that size. Electron's own lock can't: Chromium sends it in its own pixels, which differ from the
+ * compositor's under a desktop text scale, and the window shrinks by that ratio. Hyprland fits a
+ * window to new limits around its centre, so the limits only ever pin the size it already has.
  */
-export const sizeLockDispatches = (address: string, box: Box): readonly string[] => {
-  const size = `${Math.round(box.width)} ${Math.round(box.height)}`;
-  return ["max_size", "min_size"].map(
-    (prop) =>
-      `dispatch hl.dsp.window.set_prop({ prop = "${prop}", value = "${size}", window = "address:${address}" })`,
-  );
-};
+export const sizeLockDispatches = (address: string, box: Box): readonly string[] => [
+  setSizeProp(address, "max_size", box.width, box.height),
+  setSizeProp(address, "min_size", box.width, box.height),
+];
+
+/**
+ * The dispatches that widen the window's limits to take both its size now and `box`'s, so a
+ * resize to `box` can follow without Hyprland moving the window to fit them.
+ */
+export const sizeRoomDispatches = (
+  address: string,
+  now: readonly [number, number],
+  box: Box,
+): readonly string[] => [
+  setSizeProp(address, "max_size", Math.max(now[0], box.width), Math.max(now[1], box.height)),
+  setSizeProp(address, "min_size", Math.min(now[0], box.width), Math.min(now[1], box.height)),
+];
 
 /** Where the pointer is, in layout coordinates. */
 export function readCursor(json: string): { readonly x: number; readonly y: number } | undefined {
@@ -408,7 +422,7 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
       const found = await client();
       if (found === undefined) return false;
       if (found.size[0] !== box.width || found.size[1] !== box.height) {
-        for (const command of sizeLockDispatches(found.address, box))
+        for (const command of sizeRoomDispatches(found.address, found.size, box))
           if (!dispatched(await hyprlandRequest(socket, command))) return false;
         if (!dispatched(await hyprlandRequest(socket, dispatchResize(found.address, box))))
           return false;
@@ -418,6 +432,8 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
           if (now.size[0] === box.width && now.size[1] === box.height) break;
           await sleep(15);
         }
+        for (const command of sizeLockDispatches(found.address, box))
+          await hyprlandRequest(socket, command);
       }
       const now = await client();
       if (now === undefined) return false;

@@ -162,6 +162,22 @@ const fakeHyprland = async (title: string) => {
   const runtime = mkdtempSync(join(tmpdir(), "gh-"));
   mkdirSync(join(runtime, "hypr", "test"), { recursive: true });
   const window = { at: [100, 100], size: [64, 64], monitor: 0 };
+  const limits = { min: [1, 1], max: [Infinity, Infinity] };
+  const places: number[][] = [];
+  const clamp = (size: readonly number[]): [number, number] => [
+    Math.min(Math.max(size[0] ?? 0, limits.min[0] ?? 1), limits.max[0] ?? Infinity),
+    Math.min(Math.max(size[1] ?? 0, limits.min[1] ?? 1), limits.max[1] ?? Infinity),
+  ];
+  const place = (size: readonly number[]) => {
+    const next = clamp(size);
+    if (next[0] === size[0] && next[1] === size[1]) return;
+    window.at = [
+      (window.at[0] ?? 0) + ((size[0] ?? 0) - next[0]) / 2,
+      (window.at[1] ?? 0) + ((size[1] ?? 0) - next[1]) / 2,
+    ];
+    window.size = next;
+    places.push([...window.at]);
+  };
   const dispatches: string[] = [];
   const reads = { clients: 0 };
   const answer = (command: string): string => {
@@ -172,10 +188,22 @@ const fakeHyprland = async (title: string) => {
       return JSON.stringify([{ x: 0, y: 0, width: 1920, height: 1080, scale: 1 }]);
     if (command === "j/cursorpos") return JSON.stringify({ x: 0, y: 0 });
     dispatches.push(command);
+    const limit = /prop = "(min|max)_size", value = "(\d+) (\d+)"/.exec(command);
+    if (limit !== null) {
+      limits[limit[1] === "min" ? "min" : "max"] = [Number(limit[2]), Number(limit[3])];
+      place(window.size);
+    }
     const resize = /window\.resize\(\{ x = (\d+), y = (\d+)/.exec(command);
-    if (resize !== null) window.size = [Number(resize[1]), Number(resize[2])];
+    if (resize !== null) {
+      const [width, height] = clamp([Number(resize[1]), Number(resize[2])]);
+      window.size = [width, height];
+      places.push([...window.at]);
+    }
     const move = /window\.move\(\{ x = (\d+), y = (\d+)/.exec(command);
-    if (move !== null) window.at = [Number(move[1]), Number(move[2])];
+    if (move !== null) {
+      window.at = [Number(move[1]), Number(move[2])];
+      places.push([...window.at]);
+    }
     return "ok";
   };
   const server = createServer((socket) => {
@@ -203,6 +231,7 @@ const fakeHyprland = async (title: string) => {
     window,
     dispatches,
     reads,
+    places,
     listening: () => listeners.length > 0,
     emit: (line: string) => {
       for (const socket of listeners) socket.write(`${line}\n`);
@@ -238,6 +267,34 @@ describe("installCompanion under Hyprland", () => {
         expect.stringContaining('prop = "min_size", value = "357 238"'),
       );
       expect(companion.setResizable).not.toHaveBeenCalledWith(false);
+    } finally {
+      hyprland.close();
+    }
+  });
+});
+
+describe("installCompanion resizing under Hyprland", () => {
+  it("grows and shrinks the window from its corner without it ever leaving that corner", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { on, companion, companionApi } = setUp();
+      companionApi.open();
+      companion.emit("ready-to-show");
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1840, 16]));
+      hyprland.window.at = [100, 100];
+      hyprland.places.length = 0;
+      const fit = (width: number, height: number) =>
+        on.get(Channels.companionFit)?.(
+          { sender: companion.webContents },
+          { width, height, corner: "top-left", scale: 1 },
+        );
+
+      fit(284, 88);
+      await vi.waitFor(() => expect(hyprland.window.size).toEqual([284, 88]));
+      fit(64, 64);
+      await vi.waitFor(() => expect(hyprland.window.size).toEqual([64, 64]));
+      expect(hyprland.places).toEqual(hyprland.places.map(() => [100, 100]));
+      expect(hyprland.window.at).toEqual([100, 100]);
     } finally {
       hyprland.close();
     }
