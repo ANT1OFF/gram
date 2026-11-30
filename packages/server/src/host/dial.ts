@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import * as NodeWS from "@effect/platform-node/NodeWS";
+import { RELAY_STOPPING_CLOSE_CODE } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -54,22 +55,23 @@ export const HOST_DIAL_TOKEN_HEADER = "x-gram-host-dial-token";
 export const connectUrl = (origin: string) =>
   `${origin.replace(/^https:/, "wss:").replace(/^http:/, "ws:")}${HOST_CONNECT_PATH}`;
 
-/**
- * One dial: a WebSocket to the main Gram, signed afresh, serving the host until the socket closes,
- * the dial is refused, or the main Gram has said nothing for `idleMs`. What `service` builds in the dial's scope ends with it; `dialForever`
- * hands it one it keeps across dials. It comes back with why it ended, in a few words for the log.
- */
-export const dialOnce = <R>(
+interface DialEnd {
+  readonly why: string;
+  readonly relayStopping: boolean;
+}
+
+const dialEnding = <R>(
   options: DialOptions,
   service: Effect.Effect<HostService, never, Scope.Scope | R>,
   served: Effect.Effect<void> = Effect.void,
   idleMs: number = READ_IDLE_MS,
-): Effect.Effect<string, never, R> =>
+): Effect.Effect<DialEnd, never, R> =>
   Effect.gen(function* () {
     const now = options.now ?? Date.now;
     const ended = yield* Deferred.make<void>();
     let why: string | undefined;
     let socketEnded = false;
+    let relayStopping = false;
     let heard = now();
     let messages = 0;
     const received = Effect.suspend(() => {
@@ -115,6 +117,10 @@ export const dialOnce = <R>(
             Effect.andThen(
               Effect.sync(() => {
                 socketEnded = true;
+                relayStopping ||=
+                  messages > 1 &&
+                  error.reason._tag === "SocketCloseError" &&
+                  error.reason.code === RELAY_STOPPING_CLOSE_CODE;
                 why ??= socketEndText(error);
               }),
               Deferred.succeed(ended, undefined),
@@ -131,8 +137,21 @@ export const dialOnce = <R>(
       ),
       Deferred.await(ended),
     );
-    return why ?? "the main Gram ended the connection";
+    return { why: why ?? "the main Gram ended the connection", relayStopping };
   }).pipe(Effect.scoped, Effect.provide(NodeWS.layerWebSocketConstructor));
+
+/**
+ * One dial: a WebSocket to the main Gram, signed afresh, serving the host until the socket closes,
+ * the dial is refused, or the main Gram has said nothing for `idleMs`. What `service` builds in the dial's scope ends with it; `dialForever`
+ * hands it one it keeps across dials. It comes back with why it ended, in a few words for the log.
+ */
+export const dialOnce = <R>(
+  options: DialOptions,
+  service: Effect.Effect<HostService, never, Scope.Scope | R>,
+  served: Effect.Effect<void> = Effect.void,
+  idleMs: number = READ_IDLE_MS,
+): Effect.Effect<string, never, R> =>
+  Effect.map(dialEnding(options, service, served, idleMs), (end) => end.why);
 
 /**
  * How long the host keeps its sessions and terminals with no connection to the main Gram: a blip
@@ -144,7 +163,9 @@ export const DETACHED_GRACE_MS = 3 * 60_000;
 /**
  * Dials the main Gram for as long as the machine stays joined: each time a connection ends or a dial is refused (the machine
  * isn't confirmed yet, the main Gram is closed, the tailnet is down) the host waits and dials
- * again, longer each time up to half a minute. What it serves is built once and kept across dials,
+ * again, longer each time up to half a minute; a dial that got through and that its relay server
+ * closed as it stopped (`RELAY_STOPPING_CLOSE_CODE`) is made again at once, the wait back to its
+ * first. What it serves is built once and kept across dials,
  * so a session keeps running through a dropped connection and the next one picks it up; only
  * `DETACHED_GRACE_MS` without a dial getting through ends it, checked between dials so a dial
  * never serves what was ended under it.
@@ -207,9 +228,16 @@ export const dialForever = <R>(
         detachedSince = undefined;
       }
       const started = now();
-      const why = yield* dialOnce(options, keptService, served, timing.idleMs);
+      const { why, relayStopping } = yield* dialEnding(options, keptService, served, timing.idleMs);
       detachedSince ??= now();
       if (!joined()) continue;
+      if (relayStopping) {
+        wait = retryFirstMs;
+        yield* Effect.logInfo("gram-host: the relay server is stopping; dialling again now").pipe(
+          Effect.annotateLogs({ why }),
+        );
+        continue;
+      }
       if (servedOnce) wait = Math.max(wait, retryFirstMs);
       if (now() - started >= STEADY_MS) wait = retryFirstMs;
       yield* Effect.logInfo("gram-host: not connected; dialling again").pipe(

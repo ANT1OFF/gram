@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import { HOST_PROTOCOL_VERSION, HostId } from "@gram/contracts";
+import { RELAY_STOPPING_CLOSE_CODE } from "@gram/contracts/host";
 import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -448,5 +449,44 @@ describe("dialForever before any dial got through", () => {
       expect(refusing.dials()).toBe(1);
       yield* Fiber.interrupt(served);
     }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+  );
+});
+
+describe("dialForever when its relay server stops", () => {
+  it.live(
+    "dials again at once after a dial that got through, and waits after one that didn't",
+    () =>
+      Effect.gen(function* () {
+        const key = generateHostKey();
+        const hostId = hostIdOf(key.publicKey);
+        const options = (port: number) => ({
+          origin: `http://127.0.0.1:${port}`,
+          hostId,
+          key: privateKeyFrom(key.privateKeyPem),
+          url: `ws://127.0.0.1:${port}/host/connect`,
+        });
+        const timing = { detachedMs: 60_000, retryFirstMs: 5_000, retryUnservedFirstMs: 5_000 };
+
+        // Served, then closed as the relay server stops: dialled again at once, each time.
+        const stopping = yield* mainGram(undefined, RELAY_STOPPING_CLOSE_CODE, 2);
+        const served = yield* Effect.forkScoped(
+          dialForever(options(stopping.port), servedHost(hostId), timing),
+        );
+        yield* Effect.gen(function* () {
+          while (stopping.dials() < 3) yield* Effect.sleep("20 millis");
+        }).pipe(Effect.timeout("2 seconds"), Effect.ignore);
+        // Before, it waited five seconds after the first.
+        expect(stopping.dials()).toBeGreaterThanOrEqual(3);
+        yield* Fiber.interrupt(served);
+
+        // Closed so before its hello was answered: it waits, so a stopping relay isn't hammered.
+        const early = yield* mainGram(undefined, RELAY_STOPPING_CLOSE_CODE, 1);
+        const unserved = yield* Effect.forkScoped(
+          dialForever(options(early.port), servedHost(hostId), timing),
+        );
+        yield* Effect.sleep("1 second");
+        expect(early.dials()).toBe(1);
+        yield* Fiber.interrupt(unserved);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
   );
 });
