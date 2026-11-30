@@ -41,14 +41,15 @@ import {
 } from "./idle-measure.ts";
 import { releasableWorkers } from "./worker-machine-release.ts";
 import { OnDemand } from "./on-demand.ts";
-import { openPause, type PauseRecord, summarizePauses } from "./idle-pause.ts";
+import { type PauseRecord, summarizePauses } from "./idle-pause.ts";
 import {
   type CandidateThread,
+  hostPausesOn,
+  makeFirstSeen,
   makeIdlePauser,
   type PauseCandidate,
   pauseCandidateOf,
 } from "./idle-pause-live.ts";
-import { hostServes } from "@gram/contracts/host";
 import * as FiberMap from "effect/FiberMap";
 
 const FILE = "idle-measure.json";
@@ -182,17 +183,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
     const kept = keptMeasurements(
       config === undefined || config.databaseFile === ":memory:" ? undefined : config.dataDir,
     );
-    const queuedAt = new Map<string, number>();
-    const queuedSince = (item: string, now: number) => {
-      const at = queuedAt.get(item) ?? now;
-      queuedAt.set(item, at);
-      return at;
-    };
-    const hostPausesOn = (id: string) =>
-      remote.connection(HostId.make(id)).pipe(
-        Effect.map((connection) => hostServes(connection.hello, "stop-detached")),
-        Effect.orElseSucceed(() => false),
-      );
+    const queued = makeFirstSeen();
     const askedBack = yield* FiberMap.make<HostId>();
     const backWithin = (id: HostId, until: number): Effect.Effect<void> =>
       Effect.gen(function* () {
@@ -241,25 +232,13 @@ export const IdleMeasureLive = Layer.effectDiscard(
       const online = new Set(
         machines.flatMap(({ machine }) => (machine.onlineSince === undefined ? [] : [machine.id])),
       );
-      const followed = new Set(
-        machines.flatMap(({ machine }) =>
-          online.has(machine.id) ||
-          openPause(kept.get().pauses, machine.name)?.pausedAt !== undefined
-            ? [machine.id]
-            : [],
-        ),
-      );
       const threads = (yield* store.listThreads).filter(
         (thread) => !(thread.spawnedBy === undefined && thread.parked === true),
       );
       const entries = new Map<ThreadId, WorkerLedgerEntry>();
       const finished = new Set<ThreadId>();
       const workspaces = new Set(
-        threads.flatMap((thread) =>
-          thread.workspaceId !== undefined && followed.has(hostOf(effectiveCheckout(thread)))
-            ? [thread.workspaceId]
-            : [],
-        ),
+        threads.flatMap((thread) => (thread.workspaceId !== undefined ? [thread.workspaceId] : [])),
       );
       for (const workspace of workspaces) {
         const ledger = yield* orchestration.ledger(workspace).pipe(Effect.option);
@@ -271,7 +250,6 @@ export const IdleMeasureLive = Layer.effectDiscard(
       const plainWakes = yield* store.listThreadWakes;
       let spans = kept.get().spans;
       const candidates: PauseCandidate[] = [];
-      const seenQueued = new Set<string>();
       for (const { machine, kind } of machines) {
         const up = online.has(machine.id);
         const atWork = threads.filter(
@@ -279,7 +257,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
         );
         const each: IdleThreadFacts[] = [];
         const read: CandidateThread[] = [];
-        for (const thread of followed.has(machine.id) ? atWork : []) {
+        for (const thread of atWork) {
           const summary = yield* runtimes.summaryOf(thread.id);
           if (summary === undefined) continue;
           const terminalBusy =
@@ -299,22 +277,19 @@ export const IdleMeasureLive = Layer.effectDiscard(
           if (up) each.push(fact);
         }
         spans = addSample(spans, { name: machine.name, kind }, classifyMachine(up, each), now);
-        for (const item of read.flatMap((thread) => thread.queued)) seenQueued.add(item);
         candidates.push(
           pauseCandidateOf(
             machine,
             kind,
-            up && (yield* hostPausesOn(machine.id)),
+            up && (yield* hostPausesOn(remote, machine.id)),
             spans.findLast((span) => span.machine === machine.name),
-            followed.has(machine.id)
-              ? read
-              : atWork.map((thread) => ({ thread, wakesAt: [], queued: [] })),
-            (item) => queuedSince(item, now),
+            read,
+            (item) => queued.since(item, now),
             now,
           ),
         );
       }
-      for (const item of queuedAt.keys()) if (!seenQueued.has(item)) queuedAt.delete(item);
+      queued.endPass();
       yield* kept.set({ ...kept.get(), spans }, now);
       yield* pauser.consider(candidates);
     });

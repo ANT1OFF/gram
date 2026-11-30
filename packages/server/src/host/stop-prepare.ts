@@ -7,7 +7,12 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import type { HostBusy, HostFailed, HostStopKept } from "@gram/contracts/host";
+import {
+  type HostBusy,
+  type HostFailed,
+  type HostStopKept,
+  hostServes,
+} from "@gram/contracts/host";
 import { isWipRefOf } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -94,6 +99,11 @@ export interface StopPrepared {
   readonly note?: string;
   /** The threads at work on it that a stop now would cut off, and that go on once it is back. */
   readonly working: ReadonlyArray<ThreadId>;
+  /**
+   * Idle, judged with every check a stop not forced makes: its sessions, what runs detached on it
+   * and its shared folder's last flush. Absent from a forced stop, and from a host from before.
+   */
+  readonly idleChecked?: true;
 }
 
 /** What a host's keep (`host.stop.keep`) said of each folder asked, as a stop records it. */
@@ -161,12 +171,15 @@ export const remember = (
  * on its conversation with its next message. Forced, whatever runs there is cut off by the stop:
  * those threads wait for the machine and go on once a host on its disk dials in.
  *
- * The machine is held as readied to stop (`StopMarks.stopped`) from before the host is asked, so a
- * session that wants it meanwhile waits for it (`StopMarks.wanting`) rather than open on a host
- * that refuses new work, and so whoever runs it knows it is wanted once it is stopped. Every way
- * out but a stop takes that back. Not forced, nothing short of a confirmed idle lets it go: a
+ * The machine is held as being readied (`StopMarks.readying`) from before the host is asked until
+ * this ends, however it ends, so a session that wants it meanwhile waits for it
+ * (`StopMarks.wanting`) rather than open on a host that refuses new work, and so whoever runs it
+ * knows it is wanted once it is stopped. That hold is no stop: a connection lost and made
+ * meanwhile owes the machine nothing. Not forced, nothing short of a confirmed idle lets it go: a
  * shared-folder flush that left a file unsent, couldn't say, or ran out of time is not idle, and
- * neither is a stop taken back at any point before it is answered.
+ * neither is a stop taken back at any point before it is answered. An idle answer says
+ * `idleChecked` only when it was not forced and its host counts what runs detached on it too
+ * (`stop-detached`): what an idle pause stops on, and nothing less.
  */
 export const prepareStop = (
   deps: StopResumeDeps,
@@ -194,7 +207,6 @@ export const prepareStop = (
       Effect.ignore,
       Effect.ensuring(Effect.sync(() => deps.hosts.stops.back(id))),
     );
-    deps.hosts.stops.stopped(id, []);
     const prepared = yield* connection.stop
       .prepare({
         checkouts: asked,
@@ -202,9 +214,7 @@ export const prepareStop = (
         ...(options.remote === undefined ? {} : { remote: options.remote }),
       })
       .pipe(
-        Effect.tapError((error) =>
-          error._tag === "HostFailed" ? takeBack : Effect.sync(() => deps.hosts.stops.back(id)),
-        ),
+        Effect.tapError((error) => (error._tag === "HostFailed" ? takeBack : Effect.void)),
         Effect.onInterrupt(() => takeBack),
       );
     const kept = [
@@ -218,7 +228,7 @@ export const prepareStop = (
       (left > 0 ? `${left} more folders than one stop keeps were left as they are.` : undefined);
     const answer = { busy: prepared.busy, kept, ...(note === undefined ? {} : { note }) };
     if (prepared.released === true || (!prepared.idle && options.force !== true)) {
-      deps.hosts.stops.back(id);
+      if (prepared.released === true) deps.hosts.stops.back(id);
       return { ...answer, kept: prepared.kept.length === 0 ? [] : kept, idle: false, working: [] };
     }
     const rested: Array<ThreadId> = [];
@@ -261,5 +271,13 @@ export const prepareStop = (
     yield* Effect.logInfo("a machine was readied to stop").pipe(
       Effect.annotateLogs({ hostId: id, idle: prepared.idle, rested: rested.length }),
     );
-    return { ...answer, idle: prepared.idle && working.length === 0, working };
-  });
+    const idle = prepared.idle && working.length === 0;
+    const checked = idle && options.force !== true && hostServes(connection.hello, "stop-detached");
+    return { ...answer, idle, working, ...(checked ? { idleChecked: true as const } : {}) };
+  }).pipe((prepare) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => deps.hosts.stops.readying(id)),
+      () => prepare,
+      (release) => Effect.sync(release),
+    ),
+  );

@@ -449,16 +449,20 @@ again.
   minutes.
 - It is not wanted, readied to stop, owed a resume or moving.
 - Its host names `stop-detached`: its unforced stop also waits for work no session or terminal's
-  foreground shows (a job left in a terminal's background, a process listening on a port that
-  isn't the host or one of its agents). A host from before is never paused.
+  foreground shows. That is a job left in a terminal's background, a process listening on a port
+  that isn't the host, one of its agents or one of the host's own ancestors, and a process started
+  after the host and left behind (taken up by init or by an ancestor of the host). A sweep that
+  fails or can't be read whole is not idle. A host from before is never paused.
 
 The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason: "idle" }`.
 
 - **Accepted** (`2xx`): the provider readies the host to stop with the stop handshake
-  (`/machines/stop/prepare`), not forced, and stops its compute only on an answer that it is idle
-  with every folder safe; otherwise it takes the stop back (`/machines/stop/cancel`). From before
-  the host is asked until the stop is answered or taken back, the host is held as stopping, so a
-  session that wants it meanwhile waits for it and asks for it once it is stopped. Not forced, a
+  (`/machines/stop/prepare`), not forced. It stops the host's compute only on an answer that says
+  `idleChecked`, with every folder safe; otherwise it takes the stop back (`/machines/stop/cancel`).
+  The server says `idleChecked` only for an idle answer to a stop not forced, from a host that
+  names `stop-detached`. While the stop is being readied, the host is held as being readied: a
+  session that wants it meanwhile waits for it and asks for it once it is stopped. That hold is
+  no stop, so a connection lost and made meanwhile owes the host no resume. Not forced, a
   shared folder whose last flush left a file unsent, couldn't say or ran out of time is not idle,
   and neither is a stop taken back before it is answered.
 - **Refused** (`409` with a `code`, such as `released`, `not_running`, `shared` or `untracked`): it
@@ -467,8 +471,9 @@ The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason:
   hour. A `404` with `code: "no_machine"` is a refusal for that machine alone.
 
 The host comes back as any stopped host does: a session that wants it waits for it, and the
-provider starts it again on its disk. A paused host whose threads owe it work (a queued message, a
-wake past due) that nothing wants is asked for at once. Relayed hosts are never paused.
+provider starts it again on its disk. A hosted worker host that is away, whose threads have owed
+it work (a queued message, a wake past due) for 30 seconds with nothing wanting it, is asked for,
+however it went away and whatever its pause's record says. Relayed hosts are never paused.
 
 Each pause is followed until its host is back, and its wake to the first turn. A host counts as
 paused only once it is away after its stop handshake readied it, so a connection that drops and

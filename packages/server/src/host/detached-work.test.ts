@@ -1,75 +1,153 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Proc, ProcLive } from "@gram/git";
+import { Proc, ProcLive, type ProcOutput } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { childrenOf, type ProcessRow } from "../ports/pure.ts";
-import type { PortScan } from "../ports/scan.ts";
 import { makeAdmission } from "./admission.ts";
-import { detachedWork } from "./detached-work.ts";
+import {
+  type DetachedSweep,
+  detachedOn,
+  detachedWork,
+  elapsedSeconds,
+  parseSweptProcesses,
+  sweepForDetached,
+  type SweptProcess,
+} from "./detached-work.ts";
 import { stopOn } from "./stop.ts";
 
-const HOST = 100;
+const INIT = 1;
+const LAUNCHER = 7;
+const HOST = 39;
 const AGENT = 110;
 const SHELL = 200;
+const HOST_AGE = 3_600;
 
-const row = (pid: number, ppid: number, command: string, pgid = pid): ProcessRow => ({
+const at = (pid: number, ppid: number, ageSeconds = HOST_AGE): SweptProcess => ({
   pid,
   ppid,
-  pgid,
-  tpgid: SHELL,
-  command,
+  ageSeconds,
 });
 
-/** A sweep of a host with an agent and one terminal shell at its prompt, and `more` beside them. */
+/**
+ * A machine as a hosted worker's: init, the process that started the host and serves it on
+ * loopback, the host, an agent and a terminal shell at its prompt, with `more` beside them.
+ */
 const sweep = (
-  more: ReadonlyArray<ProcessRow> = [],
+  more: ReadonlyArray<SweptProcess> = [],
   listening: ReadonlyArray<readonly [number, ReadonlyArray<number>]> = [],
-): PortScan => {
-  const rows = new Map(
+): DetachedSweep => ({
+  processes: new Map(
     [
-      row(1, 0, "/sbin/init"),
-      row(HOST, 1, "node gram-host.js run"),
-      row(AGENT, HOST, "opencode serve --port 0"),
-      row(SHELL, HOST, "bash"),
+      at(INIT, 0, HOST_AGE + 20),
+      at(LAUNCHER, INIT, HOST_AGE + 10),
+      at(HOST, LAUNCHER),
+      at(AGENT, HOST, 600),
+      at(SHELL, HOST, 600),
       ...more,
     ].map((each) => [each.pid, each]),
-  );
-  return { processes: rows, children: childrenOf(rows), listening: new Map(listening) };
-};
+  ),
+  listening: new Map(listening),
+});
+
+const host = { pid: HOST, ageSeconds: HOST_AGE, shells: [SHELL] };
 
 describe("detachedWork", () => {
-  it("finds nothing on a host whose terminal is at its prompt and whose agents listen alone", () => {
-    expect(detachedWork(sweep([], [[AGENT, [41_000]]]), HOST, [SHELL])).toBe(0);
-  });
-
-  it("counts a job a terminal left running in the background", () => {
-    const build = row(300, SHELL, "npm run build", 300);
-    expect(detachedWork(sweep([build]), HOST, [SHELL])).toBe(1);
-  });
-
-  it("counts a server that listens under an agent's tool, or left behind with its parent gone", () => {
-    const underTool = row(310, AGENT, "vite --port 5173");
-    const orphan = row(320, 1, "python -m http.server 8000");
+  it("finds nothing where only the host's agents and what started it listen", () => {
+    // The process that started the host serves it on loopback (an egress forwarder, a helper):
+    // it is the host's own, and never work left on the machine.
     expect(
       detachedWork(
         sweep(
-          [underTool, orphan],
+          [],
           [
-            [310, [5173]],
-            [320, [8000]],
+            [AGENT, [41_000]],
+            [LAUNCHER, [3128, 8765]],
           ],
         ),
-        HOST,
-        [SHELL],
+        host,
       ),
-    ).toBe(2);
+    ).toBe(0);
   });
 
-  it("can't tell when the machine couldn't be swept", () => {
-    expect(detachedWork(undefined, HOST, [SHELL])).toBeUndefined();
-    expect(detachedWork({ listening: new Map(), children: new Map() }, HOST, [SHELL])).toBe(
-      undefined,
-    );
+  it("finds nothing the machine started before the host, under what started the host", () => {
+    expect(detachedWork(sweep([at(60, LAUNCHER, HOST_AGE + 2)]), host)).toBe(0);
   });
+
+  it("counts a job a terminal left running in the background", () => {
+    expect(detachedWork(sweep([at(300, SHELL, 120)]), host)).toBe(1);
+  });
+
+  it("counts a server listening under an agent's tool", () => {
+    expect(detachedWork(sweep([at(310, AGENT, 300)], [[310, [5173]]]), host)).toBe(1);
+  });
+
+  it("counts work left behind after the host started, listening or not", () => {
+    // A build its shell or tool left running as it ended, taken up by init or by what started the
+    // host, or whose parent is gone.
+    const left = [at(320, INIT, 900), at(330, LAUNCHER, 900), at(340, 9_999, 900)];
+    expect(detachedWork(sweep(left), host)).toBe(3);
+    expect(detachedWork(sweep([at(320, INIT, 900)], [[320, [8000]]]), host)).toBe(1);
+  });
+
+  it("counts nothing entered from outside the machine's processes", () => {
+    expect(detachedWork(sweep([at(350, 0, 5)]), host)).toBe(0);
+  });
+
+  it("can't tell when there was no sweep, or the host isn't in it", () => {
+    expect(detachedWork(undefined, host)).toBeUndefined();
+    expect(detachedWork(sweep(), { ...host, pid: 4_242 })).toBeUndefined();
+  });
+});
+
+const output = (status: number, stdout: string, extra: Partial<ProcOutput> = {}): ProcOutput => ({
+  status,
+  stdout,
+  stderr: "",
+  truncated: false,
+  ...extra,
+});
+const proc = (ps: ProcOutput, lsof: ProcOutput) => ({
+  run: (file: string) => Effect.succeed(file === "ps" ? ps : lsof),
+});
+
+describe("sweeping the machine for detached work", () => {
+  it("reads ps's elapsed times", () => {
+    expect(elapsedSeconds("05:02")).toBe(302);
+    expect(elapsedSeconds("01:00:00")).toBe(3_600);
+    expect(elapsedSeconds("2-03:04:05")).toBe(2 * 86_400 + 3 * 3_600 + 4 * 60 + 5);
+    expect(elapsedSeconds("soon")).toBeUndefined();
+    expect(parseSweptProcesses("    1     0  01:00\n   39     1  00:30\n")?.get(39)).toEqual({
+      pid: 39,
+      ppid: 1,
+      ageSeconds: 30,
+    });
+    expect(parseSweptProcesses("    1     0  01:00\n   39     1  ?\n")).toBeUndefined();
+    expect(parseSweptProcesses("")).toBeUndefined();
+  });
+
+  const PS = "    1     0  01:00\n   39     1  00:30\n";
+
+  it.effect("is unknown unless ps and lsof both ran to the end and were read whole", () =>
+    Effect.gen(function* () {
+      const quiet = output(1, "");
+      expect(yield* sweepForDetached(proc(output(0, PS), quiet) as never, "linux")).toMatchObject({
+        listening: new Map(),
+      });
+      for (const [ps, lsof] of [
+        [output(1, ""), quiet],
+        [output(0, PS, { truncated: true }), quiet],
+        [output(0, PS), output(1, "", { stderr: "lsof: no permission" })],
+        [output(0, PS), output(2, "")],
+      ] as const)
+        expect(yield* sweepForDetached(proc(ps, lsof) as never, "linux")).toBeUndefined();
+      expect(yield* sweepForDetached(proc(output(0, PS), quiet) as never, "win32")).toBeUndefined();
+    }),
+  );
+
+  it.effect("is unknown when the sweep itself fails, never none", () =>
+    Effect.gen(function* () {
+      const failed = detachedOn(Effect.fail(new Error("ps went away")), () => host);
+      expect(yield* failed).toBeUndefined();
+    }),
+  );
 });
 
 const IDLE = { turns: 0, terminals: 0, clones: 0, checks: 0 };

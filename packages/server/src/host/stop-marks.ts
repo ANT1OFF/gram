@@ -204,8 +204,17 @@ export interface StopMarks {
    * back, and once its hold ran out with its connection never lost: it wasn't stopped after all.
    */
   readonly stoppedAt: (id: HostId) => number | undefined;
-  /** Readied, still connected and within its hold: it is there but takes no work. */
+  /**
+   * Readied, still connected and within its hold, or being readied (`readying`): it is there but
+   * takes no work.
+   */
   readonly holding: (id: HostId) => boolean;
+  /**
+   * Holds the machine as being readied to stop, in this process only, until the release it returns
+   * is called: it takes no work meanwhile (`holding`). Nothing confirmed a stop, so a connection
+   * lost and made in that time owes it nothing, and it is never `stoppedAt`.
+   */
+  readonly readying: (id: HostId) => () => void;
   /** Readied within its hold and `STOPPED_RECENTLY_MS`, a connection lost or made since or not. */
   readonly recently: (id: HostId) => boolean;
   /** The machine's connection was lost: kept as when it was last there (`lastThere`). */
@@ -378,6 +387,7 @@ export const makeStopMarks = (
   const savedDiffs = new Map<HostId, Map<string, SavedDiff>>();
   const waiting = new Map<HostId, number>();
   const waitingSince = new Map<HostId, number>();
+  const readied = new Map<HostId, number>();
   const cancels = new Map<HostId, number>();
   const refused = new Map<HostId, string>();
   const threadsAwaiting = new Map<HostId, Set<ThreadId>>();
@@ -550,7 +560,18 @@ export const makeStopMarks = (
       });
     },
     stoppedAt: (id) => stopOf(get(id))?.at,
-    holding: (id) => stopOf(get(id))?.left === false,
+    holding: (id) => stopOf(get(id))?.left === false || (readied.get(id) ?? 0) > 0,
+    readying: (id) => {
+      readied.set(id, (readied.get(id) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (readied.get(id) ?? 1) - 1;
+        if (left > 0) readied.set(id, left);
+        else readied.delete(id);
+      };
+    },
     recently: (id) => {
       const at = get(id).last;
       return at !== undefined && now() - at < holdMs + STOPPED_RECENTLY_MS;

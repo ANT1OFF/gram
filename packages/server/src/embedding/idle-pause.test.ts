@@ -1,4 +1,4 @@
-import { HostId, type Thread, ThreadId } from "@gram/contracts";
+import { HostId, HostUnavailable, type Thread, ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
@@ -6,7 +6,11 @@ import { makeStopMarks } from "../host/stop-marks.ts";
 import { makeSeatHolds } from "../orchestration/worker-packing.ts";
 import { type IdleSpan, type ResumeTiming, SPAN_GAP_MS } from "./idle-measure.ts";
 import {
+  ASK_BACK_AFTER_MS,
+  asksBack,
   type CandidateThread,
+  hostPausesOn,
+  makeFirstSeen,
   makeIdlePauser,
   type PauseCandidate,
   pauseCandidateOf,
@@ -179,6 +183,12 @@ describe("pauseCandidateOf", () => {
     ]);
     expect(candidate.nextWakeAt).toBe(at + 5 * MIN);
     expect(candidate.incarnation).toBe("m-worker@5");
+    expect(candidate.online).toBe(true);
+    const { onlineSince: _away, ...away } = MACHINE;
+    expect(pauseCandidateOf(away, "hosted", false, eligible(T0), [], () => T0, at)).toMatchObject({
+      online: false,
+      incarnation: "m-worker@away",
+    });
     expect(pauseHeldOf(candidate)).toBe("wakeSoon");
   });
 
@@ -193,6 +203,30 @@ describe("pauseCandidateOf", () => {
     );
     expect(owed.owedSince).toBe(at - 5 * MIN);
     expect(owed.owing).toEqual(["t1", "t2"]);
+  });
+});
+
+describe("what the sampler reads for a candidate", () => {
+  it("counts a queued item from the first pass that saw it, and forgets one no pass sees", () => {
+    const queued = makeFirstSeen();
+    expect(queued.since("q1", T0)).toBe(T0);
+    queued.endPass();
+    expect(queued.since("q1", T0 + MIN)).toBe(T0);
+    queued.endPass();
+    queued.endPass();
+    expect(queued.since("q1", T0 + 2 * MIN)).toBe(T0 + 2 * MIN);
+  });
+
+  it("reads whether the host connected now counts what runs detached on it", async () => {
+    const remote = (features: ReadonlyArray<string> | undefined) => ({
+      connection: () =>
+        features === undefined
+          ? Effect.fail(new HostUnavailable({ hostId: HostId.make(ID), message: "away" }))
+          : Effect.succeed({ hello: { capabilities: [], features } } as never),
+    });
+    expect(await Effect.runPromise(hostPausesOn(remote(["stop-detached"]), ID))).toBe(true);
+    expect(await Effect.runPromise(hostPausesOn(remote([]), ID))).toBe(false);
+    expect(await Effect.runPromise(hostPausesOn(remote(undefined), ID))).toBe(false);
   });
 });
 
@@ -438,13 +472,50 @@ describe("the idle pauser, with a synthetic worker", () => {
     const owing = [ThreadId.make("t1")];
     const owedSince = w.now();
     await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
+    expect(w.askedBack).toEqual([]);
+    w.advance(ASK_BACK_AFTER_MS);
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
     expect(w.askedBack).toEqual([`${ID} t1`]);
-    w.advance(LOST_WAKE_MS - 1);
+    w.advance(LOST_WAKE_MS - ASK_BACK_AFTER_MS - 1);
     await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
     expect(w.pauses()[0]?.lost).toBeUndefined();
     w.advance(1);
     await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
     expect(w.pauses()[0]?.lost).toBe("unasked");
+  });
+
+  it("asks a machine back for work owed it whatever its pause's record says, or with none", async () => {
+    const owing = [ThreadId.make("t1")];
+    // Its pause answered as failed, as when the answer was lost after the provider took it.
+    const lost = world([{ kind: "failed" }]);
+    await pausedAway(lost);
+    expect(lost.pauses()[0]?.answer).toBe("failed");
+    // Its pause's wake given up on, and the machine still away.
+    const abandoned = world();
+    await pausedAway(abandoned);
+    await Effect.runPromise(abandoned.pauser.woke(ID, timing(abandoned.now(), "abandoned")));
+    for (const w of [lost, abandoned]) {
+      const owedSince = w.now() - ASK_BACK_AFTER_MS;
+      await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
+      expect(w.askedBack).toEqual([`${ID} t1`]);
+    }
+  });
+
+  it("asks back no machine that is there, relayed, wanted, or owed too shortly", async () => {
+    const owing = [ThreadId.make("t1")];
+    const w = world();
+    const owedSince = w.now() - ASK_BACK_AFTER_MS;
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
+    w.away();
+    await Effect.runPromise(
+      w.pauser.consider([
+        w.candidate({ owedSince, owing, kind: "relayed" }),
+        w.candidate({ owedSince: w.now(), owing }),
+      ]),
+    );
+    expect(w.askedBack).toEqual([]);
+    expect(asksBack(w.candidate({ owedSince, owing }), true, w.now())).toBe(false);
+    expect(asksBack(w.candidate({ owedSince, owing }), false, w.now())).toBe(true);
   });
 
   it("takes a wake wanted while its machine was stopping as the pause's own", async () => {

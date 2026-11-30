@@ -19,6 +19,8 @@ const IDLE = { turns: 0, terminals: 0, clones: 0, checks: 0 };
 const world = (options: {
   readonly answer?: Effect.Effect<{ idle: boolean }, HostFailed | HostUnavailable>;
   readonly flush?: Effect.Effect<number | undefined>;
+  /** What its host names in its hello; one that counts what runs detached on it when left out. */
+  readonly features?: ReadonlyArray<string>;
 }) => {
   const stops = makeStopMarks();
   const cancelled: string[] = [];
@@ -26,6 +28,7 @@ const world = (options: {
     hosts: {
       connection: () =>
         Effect.succeed({
+          hello: { capabilities: [], features: options.features ?? ["stop-detached"] },
           stop: {
             cancel: Effect.sync(() => void cancelled.push("cancel")),
             prepare: () =>
@@ -88,11 +91,22 @@ describe("readying a machine to stop, not forced", () => {
     ),
   );
 
-  it.effect("is idle, and held stopped, once its host and its shared folder are both done", () =>
+  it.effect(
+    "is idle, checked, and held stopped, once its host and its shared folder are done",
+    () =>
+      Effect.gen(function* () {
+        const { deps, stops } = world({ flush: Effect.succeed(0) });
+        expect(yield* prepareStop(deps, MACHINE)).toMatchObject({ idle: true, idleChecked: true });
+        expect(stops.holding(MACHINE)).toBe(true);
+      }),
+  );
+
+  it.effect("says nothing checked of a host that can't count what runs detached on it", () =>
     Effect.gen(function* () {
-      const { deps, stops } = world({ flush: Effect.succeed(0) });
-      expect((yield* prepareStop(deps, MACHINE)).idle).toBe(true);
-      expect(stops.holding(MACHINE)).toBe(true);
+      const { deps } = world({ flush: Effect.succeed(0), features: [] });
+      const prepared = yield* prepareStop(deps, MACHINE);
+      expect(prepared.idle).toBe(true);
+      expect(prepared.idleChecked).toBeUndefined();
     }),
   );
 });
@@ -127,11 +141,42 @@ describe("readying a machine to stop", () => {
     }),
   );
 
-  it.effect("still stops a forced one whose shared folder left a file unsent", () =>
+  it.effect("still stops a forced one whose shared folder left a file unsent, unchecked", () =>
     Effect.gen(function* () {
       const { deps, stops } = world({ flush: Effect.succeed(2) });
-      expect((yield* prepareStop(deps, MACHINE, { force: true })).idle).toBe(true);
+      const prepared = yield* prepareStop(deps, MACHINE, { force: true });
+      expect(prepared.idle).toBe(true);
+      expect(prepared.idleChecked).toBeUndefined();
       expect(stops.holding(MACHINE)).toBe(true);
+    }),
+  );
+
+  it.effect("owes nothing for a connection lost and made while it was only being readied", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // A relay that redials mid-prepare, as a drain asks, while the host turns out to be at
+        // work: the machine was never stopped, so nothing waits on a resume of it.
+        const answer = yield* Deferred.make<{ idle: boolean }>();
+        const { deps, stops } = world({ answer: Deferred.await(answer) });
+        const fiber = yield* Effect.forkScoped(prepareStop(deps, MACHINE));
+        yield* Effect.yieldNow;
+        stops.away(MACHINE);
+        stops.arrive(MACHINE, {});
+        yield* Deferred.succeed(answer, { idle: false });
+        expect((yield* Fiber.join(fiber)).idle).toBe(false);
+        expect(stops.owes(MACHINE)).toBe(false);
+        expect(stops.resuming(MACHINE)).toBe(false);
+        expect(stops.holding(MACHINE)).toBe(false);
+        expect(stops.stoppedAt(MACHINE)).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("lets go of its hold however it ends, a defect too", () =>
+    Effect.gen(function* () {
+      const { deps, stops } = world({ answer: Effect.die(new Error("a bug")) });
+      yield* prepareStop(deps, MACHINE).pipe(Effect.exit);
+      expect(stops.holding(MACHINE)).toBe(false);
     }),
   );
 });

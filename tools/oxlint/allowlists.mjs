@@ -504,7 +504,7 @@ export const MAX_LINES = {
     "packages/server/src/host/protocol.ts": 1542,
     "packages/server/src/host/self-update.test.ts": 1314,
     "packages/server/src/host/self-update.ts": 786,
-    "packages/server/src/host/stop-resume.test.ts": 1797,
+    "packages/server/src/host/stop-resume.test.ts": 1754,
     "packages/server/src/host/stop-resume.ts": 753,
     "packages/server/src/host/stop.test.ts": 1261,
     "packages/server/src/http/fronted-sign-in.test.ts": 1406,

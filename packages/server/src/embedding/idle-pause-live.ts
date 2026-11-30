@@ -1,4 +1,5 @@
 import { HostId, type Thread, type ThreadId } from "@gram/contracts";
+import { hostServes } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { reservedSeats } from "../orchestration/worker-packing.ts";
@@ -127,6 +128,53 @@ export const pauseCandidateOf = (
   };
 };
 
+/**
+ * When each queued item was first seen, across samples (this server keeps no time an item was
+ * queued at): `since` reads an item seen in this pass, `endPass` forgets those no pass saw since.
+ */
+export const makeFirstSeen = () => {
+  const first = new Map<string, number>();
+  const seen = new Set<string>();
+  return {
+    since: (item: string, now: number): number => {
+      seen.add(item);
+      const at = first.get(item) ?? now;
+      first.set(item, at);
+      return at;
+    },
+    endPass: (): void => {
+      for (const item of first.keys()) if (!seen.has(item)) first.delete(item);
+      seen.clear();
+    },
+  };
+};
+
+/** Whether a machine's host, connected now, counts what runs detached on it (`stop-detached`). */
+export const hostPausesOn = (
+  remote: Pick<RemoteHostsShape, "connection">,
+  id: string,
+): Effect.Effect<boolean> =>
+  remote.connection(HostId.make(id)).pipe(
+    Effect.map((connection) => hostServes(connection.hello, "stop-detached")),
+    Effect.orElseSucceed(() => false),
+  );
+
+/** How long work may wait on an offline machine with nothing wanting it before it is asked back. */
+export const ASK_BACK_AFTER_MS = 30_000;
+
+/**
+ * Whether to want a machine back for the work its threads owe it: a hosted one that is away, that
+ * nothing wants, and that has owed it for `ASK_BACK_AFTER_MS`. Whatever took it away, a pause
+ * answered or not, a wake that gave up or a record long gone, work owed it is what asks.
+ */
+export const asksBack = (candidate: PauseCandidate, wanted: boolean, now: number): boolean =>
+  candidate.kind === "hosted" &&
+  !candidate.online &&
+  !wanted &&
+  candidate.owing.length > 0 &&
+  candidate.owedSince !== undefined &&
+  now - candidate.owedSince >= ASK_BACK_AFTER_MS;
+
 /** Where the pauser keeps its pauses: the measurement file's (`IdleMeasureLive`). */
 export interface PauseStore {
   readonly get: () => ReadonlyArray<PauseRecord>;
@@ -138,9 +186,9 @@ export interface PauseStore {
  * sample), its streak of samples passing every gate kept per machine (`streakAfter`), and follows
  * each pause asked: whether its machine went away or stayed past its settling time (`follow`,
  * every second), whether it came back, and its wake (`woke`, a cold wake from the measurement's
- * own records, `pauseWokenBy`). A paused machine its threads owe work and nothing wants is asked
- * back at once (`askBack`), and its wake counted lost if nothing wants it `LOST_WAKE_MS` on. With
- * no provider, it asks nothing.
+ * own records, `pauseWokenBy`). A hosted machine away that its threads owe work and nothing wants
+ * is asked back (`askBack`, `asksBack`), paused by it or not, and a pause's wake is counted lost if
+ * nothing wants it `LOST_WAKE_MS` on. With no provider, it asks no pause.
  */
 export const makeIdlePauser = (deps: {
   readonly hosts: OnDemandHosts | undefined;
@@ -197,9 +245,9 @@ export const makeIdlePauser = (deps: {
                 at,
               ),
           );
-          if (!candidate.online && !wanted && candidate.owing.length > 0)
-            yield* deps.askBack?.(id, candidate.owing) ?? Effect.void;
         }
+        if (asksBack(candidate, deps.remote.stops.wanted(id), at))
+          yield* deps.askBack?.(id, candidate.owing) ?? Effect.void;
         const look: PauseLook = {
           kind: candidate.kind,
           incarnation: candidate.incarnation,

@@ -289,6 +289,7 @@ describe("resuming a machine on another disk", () => {
         hosts: {
           connection: () =>
             Effect.succeed({
+              hello: { capabilities: [], features: [] },
               stop: {
                 cancel: Effect.void,
                 prepare: () =>
@@ -1831,6 +1832,7 @@ describe("resuming a machine on another disk", () => {
             connection: () =>
               Effect.succeed({
                 git: { present: (at: string) => Effect.sync(() => disk.has(at)) },
+                hello: { capabilities: [], features: [] },
                 stop: {
                   restore,
                   cancel: Effect.void,
