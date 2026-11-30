@@ -26,17 +26,18 @@ import {
   closeWake,
   type IdleSpan,
   type IdleThreadFacts,
+  isWakeTurn,
   KEEP_MS,
   limitOnWake,
   lookAtWake,
   type MachineKind,
   type OpenWake,
   pruneSpans,
-  RESUME_GIVE_UP_MS,
   resumeSegments,
   type ResumeTiming,
   SAMPLE_EVERY_MS,
   summarize,
+  wakeEnd,
 } from "./idle-measure.ts";
 import { releasableWorkers } from "./worker-machine-release.ts";
 import { OnDemand } from "./on-demand.ts";
@@ -282,35 +283,58 @@ export const IdleMeasureLive = Layer.effectDiscard(
           }),
         );
       });
+    const workWaitingOn = (threads: ReadonlyArray<Thread>, machine: Machine) =>
+      Effect.gen(function* () {
+        const sessionsWaitingWhileAway =
+          machine.onlineSince === undefined ? remote.stops.awaited(HostId.make(machine.id)) : [];
+        const waiting = new Set<string>(sessionsWaitingWhileAway);
+        for (const thread of threads)
+          if (
+            !thread.parked &&
+            hostOf(effectiveCheckout(thread)) === machine.id &&
+            (yield* store.listQueue(thread.id)).length > 0
+          )
+            waiting.add(thread.id);
+        return [...waiting];
+      });
     const look = Effect.gen(function* () {
       const now = Date.now();
+      let threads: ReadonlyArray<Thread> | undefined;
       for (const { machine, kind } of measured()) {
         const id = HostId.make(machine.id);
         const before = open.get(machine.id);
+        const wanted = remote.stops.wantedSince(id);
+        const tracking =
+          before === undefined
+            ? machine.onlineSince === undefined && wanted !== undefined
+            : before.readyAt === undefined;
+        if (tracking) threads ??= yield* store.listThreads;
+        const waiting =
+          tracking && threads !== undefined ? yield* workWaitingOn(threads, machine) : [];
         const after = lookAtWake(
           before,
           {
             name: machine.name,
             kind,
             ...(machine.onlineSince === undefined ? {} : { onlineSince: machine.onlineSince }),
-            ...(remote.stops.wantedSince(id) === undefined
-              ? {}
-              : { wantedSince: remote.stops.wantedSince(id)! }),
+            ...(wanted === undefined ? {} : { wantedSince: wanted }),
             settled: !remote.stops.owes(id) && !remote.stops.holding(id),
+            waiting,
           },
           now,
         );
         if (after === undefined) continue;
-        if (now - after.wakeAt > RESUME_GIVE_UP_MS) {
+        const end = wakeEnd(after, now);
+        if (end !== undefined) {
           open.delete(machine.id);
-          yield* record(machine.id, closeWake(after, now, "abandoned"));
+          yield* record(machine.id, closeWake(after, now, end));
         } else open.set(machine.id, after);
       }
     });
     const onWakeOf = (thread: Thread, act: (wake: OpenWake) => Effect.Effect<void>) =>
       Effect.suspend(() => {
         const wake = open.get(hostOf(effectiveCheckout(thread)));
-        return wake === undefined ? Effect.void : act(wake);
+        return wake === undefined || !isWakeTurn(wake, thread.id) ? Effect.void : act(wake);
       });
     const scope = yield* Effect.scope;
     const later = (effect: Effect.Effect<void>) => Effect.asVoid(Effect.forkIn(effect, scope));
