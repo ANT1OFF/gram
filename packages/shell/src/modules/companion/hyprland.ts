@@ -252,6 +252,18 @@ const dispatchResize = (address: string, box: Box): string =>
 export const dispatched = (reply: string): boolean => reply.trim() === "ok";
 
 /**
+ * `commands` as one request, which Hyprland carries out in a single pass with no frame drawn
+ * between them, so a window it resizes and then moves is never seen in between.
+ */
+export const batch = (commands: readonly string[]): string => `[[BATCH]]${commands.join(";")}`;
+
+/** Whether Hyprland carried out every one of a batch's `count` dispatches. */
+export const allDispatched = (reply: string, count: number): boolean => {
+  const replies = reply.split("\n\n\n");
+  return replies.length === count && replies.every(dispatched);
+};
+
+/**
  * What the companion's window must be on Hyprland, whatever window rules the person has: a bare
  * icon with no frame, shadow, blur, dim or animation, pinned over every workspace, that takes focus
  * only when clicked. Without these Hyprland draws a square around the round icon, and with
@@ -414,17 +426,21 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     },
     /**
      * Gives the window `box`'s size and place from the compositor's side, and holds it at that size
-     * so pressing near its edge can't resize it. Hyprland keeps a window's top-left corner when it
-     * resizes it, so a change of height alone moves nothing; a move follows only when the place
-     * differs too. `false` when the window is gone.
+     * so pressing near its edge can't resize it. Hyprland resizes a floating window around its
+     * centre, so the resize and the move that puts it back in place go as one batch. `false` when
+     * the window is gone.
      */
     async resizeTo(box: Box, resend = true): Promise<boolean> {
       const found = await client();
       if (found === undefined) return false;
       if (found.size[0] !== box.width || found.size[1] !== box.height) {
-        for (const command of sizeRoomDispatches(found.address, found.size, box))
-          if (!dispatched(await hyprlandRequest(socket, command))) return false;
-        if (!dispatched(await hyprlandRequest(socket, dispatchResize(found.address, box))))
+        const commands = [
+          ...sizeRoomDispatches(found.address, found.size, box),
+          dispatchResize(found.address, box),
+          dispatchMove(found.address, box),
+          ...sizeLockDispatches(found.address, box),
+        ];
+        if (!allDispatched(await hyprlandRequest(socket, batch(commands)), commands.length))
           return false;
         for (let waited = 0; waited < 600; waited += 15) {
           const now = await client();
@@ -432,8 +448,6 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
           if (now.size[0] === box.width && now.size[1] === box.height) break;
           await sleep(15);
         }
-        for (const command of sizeLockDispatches(found.address, box))
-          await hyprlandRequest(socket, command);
       }
       const now = await client();
       if (now === undefined) return false;

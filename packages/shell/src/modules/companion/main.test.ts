@@ -176,7 +176,6 @@ const fakeHyprland = async (title: string) => {
       (window.at[1] ?? 0) + ((size[1] ?? 0) - next[1]) / 2,
     ];
     window.size = next;
-    places.push([...window.at]);
   };
   const dispatches: string[] = [];
   const reads = { clients: 0 };
@@ -187,6 +186,8 @@ const fakeHyprland = async (title: string) => {
     if (command === "j/monitors")
       return JSON.stringify([{ x: 0, y: 0, width: 1920, height: 1080, scale: 1 }]);
     if (command === "j/cursorpos") return JSON.stringify({ x: 0, y: 0 });
+    if (command.startsWith("[[BATCH]]"))
+      return command.slice(9).split(";").map(answer).join("\n\n\n");
     dispatches.push(command);
     const limit = /prop = "(min|max)_size", value = "(\d+) (\d+)"/.exec(command);
     if (limit !== null) {
@@ -196,20 +197,24 @@ const fakeHyprland = async (title: string) => {
     const resize = /window\.resize\(\{ x = (\d+), y = (\d+)/.exec(command);
     if (resize !== null) {
       const [width, height] = clamp([Number(resize[1]), Number(resize[2])]);
+      window.at = [
+        (window.at[0] ?? 0) - (width - (window.size[0] ?? 0)) / 2,
+        (window.at[1] ?? 0) - (height - (window.size[1] ?? 0)) / 2,
+      ];
       window.size = [width, height];
-      places.push([...window.at]);
     }
     const move = /window\.move\(\{ x = (\d+), y = (\d+)/.exec(command);
-    if (move !== null) {
-      window.at = [Number(move[1]), Number(move[2])];
-      places.push([...window.at]);
-    }
+    if (move !== null) window.at = [Number(move[1]), Number(move[2])];
     return "ok";
   };
   const server = createServer((socket) => {
     let command = "";
     socket.on("data", (chunk) => (command += String(chunk)));
-    socket.on("end", () => socket.end(answer(command)));
+    socket.on("end", () => {
+      const reply = answer(command);
+      places.push([...window.at]);
+      socket.end(reply);
+    });
   });
   await new Promise<void>((resolve) =>
     server.listen(join(runtime, "hypr", "test", ".socket.sock"), resolve),
