@@ -75,8 +75,14 @@ describe("detachedWork", () => {
     expect(detachedWork(sweep([at(300, SHELL, 120)]), host)).toBe(1);
   });
 
-  it("counts a server listening under an agent's tool", () => {
-    expect(detachedWork(sweep([at(310, AGENT, 300)], [[310, [5173]]]), host)).toBe(1);
+  it("counts anything running under an agent or a tool, listening or not", () => {
+    // A build a tool started and returned from, still the agent's child, which no session says.
+    expect(detachedWork(sweep([at(360, AGENT, 300)]), host)).toBe(1);
+    expect(detachedWork(sweep([at(360, AGENT, 300), at(361, 360, 290)]), host)).toBe(1);
+  });
+
+  it("counts a server listening under an agent's tool, as a listener and as the agent's work", () => {
+    expect(detachedWork(sweep([at(310, AGENT, 300)], [[310, [5173]]]), host)).toBe(2);
   });
 
   it("counts work left behind after the host started, listening or not", () => {

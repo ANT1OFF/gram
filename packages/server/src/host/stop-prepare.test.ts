@@ -172,6 +172,43 @@ describe("readying a machine to stop", () => {
     ),
   );
 
+  it.effect(
+    "owes nothing for a redial from the same boot, and a take-back leaves nothing owed",
+    () =>
+      Effect.gen(function* () {
+        // Readied, idle and checked, and the relay redials on the same boot before the provider
+        // decides; it then keeps the machine and takes the stop back.
+        const { deps, stops } = world({ flush: Effect.succeed(0) });
+        stops.arrive(MACHINE, { diskId: "disk-1", bootId: "boot-1" });
+        expect((yield* prepareStop(deps, MACHINE)).idle).toBe(true);
+        stops.away(MACHINE);
+        expect(stops.arrive(MACHINE, { diskId: "disk-1", bootId: "boot-1" })).toEqual({
+          kind: "redial",
+        });
+        expect(stops.owes(MACHINE)).toBe(false);
+        expect(stops.holding(MACHINE)).toBe(true);
+        stops.cancel(MACHINE);
+        expect(stops.owes(MACHINE)).toBe(false);
+        expect(stops.resuming(MACHINE)).toBe(false);
+        expect(stops.holding(MACHINE)).toBe(false);
+      }),
+  );
+
+  it.effect("owes a resume once the readied machine really stopped and a new boot dials in", () =>
+    Effect.gen(function* () {
+      const { deps, stops } = world({ flush: Effect.succeed(0) });
+      stops.arrive(MACHINE, { diskId: "disk-1", bootId: "boot-1" });
+      yield* prepareStop(deps, MACHINE);
+      stops.away(MACHINE);
+      stops.arrive(MACHINE, { diskId: "disk-1", bootId: "boot-1" });
+      stops.away(MACHINE);
+      expect(stops.arrive(MACHINE, { diskId: "disk-1", bootId: "boot-2" })).toEqual({
+        kind: "restarted",
+      });
+      expect(stops.owes(MACHINE)).toBe(true);
+    }),
+  );
+
   it.effect("lets go of its hold however it ends, a defect too", () =>
     Effect.gen(function* () {
       const { deps, stops } = world({ answer: Effect.die(new Error("a bug")) });

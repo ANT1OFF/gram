@@ -39,6 +39,9 @@ const ancestorsOf = (processes: ReadonlyMap<number, SweptProcess>, pid: number) 
  * unforced stop, which a pause asks:
  *
  * - each terminal shell with anything left running in its background;
+ * - each agent or tool the host runs (its direct children) with anything running under it: a
+ *   build a tool started and returned from, which no session says, among them. An agent at rest
+ *   runs nothing under it, so any child is work, or can't be told from it;
  * - each process listening on a port that isn't the host, one of its agents (its direct children)
  *   or one of the host's own ancestors (whatever started it, which may serve it on loopback);
  * - each process that started after the host (by more than `STARTED_WITH_HOST_SECONDS`, which
@@ -47,8 +50,7 @@ const ancestorsOf = (processes: ReadonlyMap<number, SweptProcess>, pid: number) 
  *   ended), listening or not.
  *
  * `undefined`: the sweep couldn't be had, or couldn't be read whole, which is unknown, and so not
- * idle. Not seen: work the host's agents run as their own children, which their sessions say
- * (background tasks, a turn), processes another service on the machine started for itself, and
+ * idle. Not seen: processes another service on the machine started for itself, and
  * ones entered from outside the machine's process namespace (parent 0: a probe, an exec).
  */
 export const detachedWork = (
@@ -68,6 +70,11 @@ export const detachedWork = (
     const tree = descendants(children, [shell]);
     tree.delete(shell);
     if (tree.size > 0) found += 1;
+  }
+  const shells = new Set(host.shells);
+  for (const agent of children.get(host.pid) ?? []) {
+    if (shells.has(agent)) continue;
+    if ((children.get(agent) ?? []).some((pid) => processes.has(pid))) found += 1;
   }
   for (const [pid, ports] of listening) if (ports.length > 0 && !own.has(pid)) found += 1;
   for (const each of processes.values()) {

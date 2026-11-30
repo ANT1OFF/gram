@@ -1,19 +1,10 @@
-import {
-  effectiveCheckout,
-  fieldsOf,
-  HostId,
-  hostOf,
-  type Thread,
-  type ThreadId,
-  type ThreadWake,
-  type WorkerLedgerEntry,
-} from "@gram/contracts";
+import { effectiveCheckout, fieldsOf, HostId, hostOf, type Thread } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import { ServerConfig } from "../config.ts";
-import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { privateJsonFile } from "../http/remote-sessions.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -21,16 +12,12 @@ import { ThreadPorts } from "../ports/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { DAY_MS } from "../zone-time.ts";
 import {
-  addSample,
-  classifyMachine,
   closeWake,
   type IdleSpan,
-  type IdleThreadFacts,
   isWakeTurn,
   KEEP_MS,
   limitOnWake,
   lookAtWake,
-  type MachineKind,
   type OpenWake,
   pruneSpans,
   resumeSegments,
@@ -39,17 +26,10 @@ import {
   summarize,
   wakeEnd,
 } from "./idle-measure.ts";
-import { releasableWorkers } from "./worker-machine-release.ts";
+import { type Machine, makeSampler, onDemandWorkerKind } from "./idle-sampler.ts";
 import { OnDemand } from "./on-demand.ts";
 import { type PauseRecord, summarizePauses } from "./idle-pause.ts";
-import {
-  type CandidateThread,
-  hostPausesOn,
-  makeFirstSeen,
-  makeIdlePauser,
-  type PauseCandidate,
-  pauseCandidateOf,
-} from "./idle-pause-live.ts";
+import { makeFirstSeen, makeIdlePauser } from "./idle-pause-live.ts";
 import * as FiberMap from "effect/FiberMap";
 
 const FILE = "idle-measure.json";
@@ -109,56 +89,6 @@ const keptMeasurements = (dataDir: string | undefined) => {
 
 const quietly = (what: string) =>
   Effect.catchCause((cause) => Effect.logWarning(`the idle machine ${what} failed`, cause));
-
-type Machine = ReturnType<RemoteHostsShape["list"]>[number];
-
-const onDemandWorkerKind = (machine: Machine): MachineKind | undefined =>
-  machine.onDemand !== "worker"
-    ? undefined
-    : machine.via !== undefined
-      ? "relayed"
-      : machine.owner !== undefined
-        ? "hosted"
-        : undefined;
-
-const facts = (
-  thread: Thread,
-  summary: NonNullable<Effect.Success<ReturnType<ThreadRuntimes["Service"]["summaryOf"]>>>,
-  entry: WorkerLedgerEntry | undefined,
-  plainWakes: ReadonlyArray<ThreadWake>,
-  terminalBusy: boolean | undefined,
-): IdleThreadFacts => {
-  const atRest = summary.status !== "running" && summary.status !== "starting";
-  const wakes = entry === undefined ? plainWakes : (entry.wakes ?? []);
-  const prs = [
-    ...(thread.boundPr === undefined ? [] : [thread.boundPr]),
-    ...(thread.extraPrs ?? []),
-  ];
-  return {
-    status: summary.status,
-    compacting: summary.compaction !== undefined,
-    subagents: atRest && summary.activity !== undefined,
-    queued: summary.queue.length,
-    pendingRequests: summary.pendingRequests.length,
-    background: summary.background?.length ?? 0,
-    terminalBusy,
-    wakes: wakes.map((wake) => ({
-      at: wake.at,
-      ...(wake.onPr === undefined ? {} : { onPr: wake.onPr }),
-      ...(wake.condition === undefined ? {} : { condition: wake.condition.kind }),
-    })),
-    runWatches: thread.runWatches?.length ?? 0,
-    prMonitored:
-      entry?.pr?.monitored === true ||
-      (entry?.morePrs ?? []).some((pr) => pr.monitored === true) ||
-      prs.some((pr) => pr.monitor || pr.reviewMonitor === true),
-    limitWait: thread.limitWait !== undefined && thread.limitWait.cancelled !== true,
-    reportStands: entry?.reportStands === true,
-    reported: entry?.lastReport !== undefined,
-    worker: thread.spawnedBy !== undefined,
-    saveFailed: thread.savedWork?.lastFailure !== undefined,
-  };
-};
 
 /**
  * Measures worker machines started on demand, observe only (`idle-measure.ts`): once a minute
@@ -225,73 +155,19 @@ export const IdleMeasureLive = Layer.effectDiscard(
         return kind === undefined ? [] : [{ machine, kind }];
       });
 
-    const sample = Effect.gen(function* () {
-      const machines = measured();
-      if (machines.length === 0) return;
-      const now = Date.now();
-      const online = new Set(
-        machines.flatMap(({ machine }) => (machine.onlineSince === undefined ? [] : [machine.id])),
-      );
-      const threads = (yield* store.listThreads).filter(
-        (thread) => !(thread.spawnedBy === undefined && thread.parked === true),
-      );
-      const entries = new Map<ThreadId, WorkerLedgerEntry>();
-      const finished = new Set<ThreadId>();
-      const workspaces = new Set(
-        threads.flatMap((thread) => (thread.workspaceId !== undefined ? [thread.workspaceId] : [])),
-      );
-      for (const workspace of workspaces) {
-        const ledger = yield* orchestration.ledger(workspace).pipe(Effect.option);
-        if (Option.isNone(ledger)) continue;
-        for (const id of releasableWorkers(ledger.value.features)) finished.add(id);
-        for (const feature of ledger.value.features)
-          for (const worker of feature.workers) entries.set(worker.threadId, worker);
-      }
-      const plainWakes = yield* store.listThreadWakes;
-      let spans = kept.get().spans;
-      const candidates: PauseCandidate[] = [];
-      for (const { machine, kind } of machines) {
-        const up = online.has(machine.id);
-        const atWork = threads.filter(
-          (thread) => hostOf(effectiveCheckout(thread)) === machine.id && !finished.has(thread.id),
-        );
-        const each: IdleThreadFacts[] = [];
-        const read: CandidateThread[] = [];
-        for (const thread of atWork) {
-          const summary = yield* runtimes.summaryOf(thread.id);
-          if (summary === undefined) continue;
-          const terminalBusy =
-            !up || ports === undefined ? undefined : yield* ports.terminalBusyNow(thread.id);
-          const fact = facts(
-            thread,
-            summary,
-            entries.get(thread.id),
-            plainWakes.filter((wake) => wake.threadId === thread.id),
-            terminalBusy,
-          );
-          read.push({
-            thread,
-            wakesAt: fact.wakes.flatMap((wake) => (wake.at === undefined ? [] : [wake.at])),
-            queued: summary.queue.map((item) => item.id),
-          });
-          if (up) each.push(fact);
-        }
-        spans = addSample(spans, { name: machine.name, kind }, classifyMachine(up, each), now);
-        candidates.push(
-          pauseCandidateOf(
-            machine,
-            kind,
-            up && (yield* hostPausesOn(remote, machine.id)),
-            spans.findLast((span) => span.machine === machine.name),
-            read,
-            (item) => queued.since(item, now),
-            now,
-          ),
-        );
-      }
-      queued.endPass();
-      yield* kept.set({ ...kept.get(), spans }, now);
-      yield* pauser.consider(candidates);
+    const sample = makeSampler({
+      remote,
+      store,
+      orchestration,
+      runtimes,
+      ports,
+      spans: {
+        get: () => kept.get().spans,
+        set: (spans, now) => kept.set({ ...kept.get(), spans }, now),
+      },
+      queued,
+      pauser,
+      measured,
     });
 
     const open = new Map<string, OpenWake>();

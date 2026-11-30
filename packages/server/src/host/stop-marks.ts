@@ -179,7 +179,9 @@ export interface StopMarks {
   /**
    * A host of the machine dialled in and said this of its disk: what that makes it, and the
    * machine is no longer stopped (`back`), in one write. Owes it a resume on another disk, or
-   * after it left while readied to stop, or when told it comes back on another disk. Throws
+   * after it left while readied to stop, or when told it comes back on another disk. A host that
+   * dials again from the same boot (`redial`) never stopped: a stop it was readied for still
+   * holds, as the host itself still holds it, and nothing is owed until a stop really comes. Throws
    * `MarksNotKept` when the record can't be written: the host is then not to come online. Nor is
    * one it says is `fenced`, which changes nothing.
    */
@@ -527,7 +529,13 @@ export const makeStopMarks = (
         if (said.diskUnknown === true && verdict.kind !== "redial" && record.owed === undefined)
           record = oweOnOtherDisk(record);
       }
-      commit(id, backOf(record));
+      const stop = stopOf(record);
+      commit(
+        id,
+        verdict.kind === "redial" && stop !== undefined
+          ? { ...record, stop: { ...stop, left: false } }
+          : backOf(record),
+      );
       return verdict;
     },
     disk: (id) => get(id).disk?.id,
