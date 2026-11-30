@@ -93,11 +93,14 @@ export type PauseAnswer =
   | { readonly kind: "notOffered" }
   | { readonly kind: "failed" };
 
-/** The provider's answer to `POST /hosts/pause`, by its status and `code`. */
+/**
+ * The provider's answer to `POST /hosts/pause`, by its status and `code`. A `404` is a provider
+ * that pauses nothing, unless its `code` is `no_machine`: it holds no such machine to pause.
+ */
 export const pauseAnswerOf = (status: number, body: unknown): PauseAnswer => {
   const code = fieldsOf(body).get("code");
   if (status >= 200 && status < 300) return { kind: "accepted" };
-  if (status === 404 && code !== "not_found") return { kind: "notOffered" };
+  if (status === 404 && code !== "no_machine") return { kind: "notOffered" };
   if (status >= 400 && status < 500 && status !== 429)
     return { kind: "refused", code: typeof code === "string" ? code.slice(0, 40) : `${status}` };
   return { kind: "failed" };

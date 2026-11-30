@@ -86,9 +86,10 @@ describe("pauseAnswerOf", () => {
     expect(pauseAnswerOf(202, { pausing: true })).toEqual({ kind: "accepted" });
     expect(pauseAnswerOf(404, { code: "not_offered" })).toEqual({ kind: "notOffered" });
     expect(pauseAnswerOf(404, undefined)).toEqual({ kind: "notOffered" });
-    expect(pauseAnswerOf(404, { code: "not_found" })).toEqual({
+    expect(pauseAnswerOf(404, { code: "not_found" })).toEqual({ kind: "notOffered" });
+    expect(pauseAnswerOf(404, { code: "no_machine" })).toEqual({
       kind: "refused",
-      code: "not_found",
+      code: "no_machine",
     });
     expect(pauseAnswerOf(409, { code: "released" })).toEqual({ kind: "refused", code: "released" });
     expect(pauseAnswerOf(503, { code: "busy" })).toEqual({ kind: "failed" });

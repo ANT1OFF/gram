@@ -451,7 +451,8 @@ The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason:
   compute and keeps the disk.
 - **Refused** (`409` with a `code`, such as `released`, `not_running` or `shared`): it is asked
   again 10 minutes later at the earliest.
-- **Pauses none** (`404` without `code: "not_found"`): nothing is asked for an hour.
+- **Pauses none** (any other `404`, as from a provider without the route): nothing is asked for
+  an hour. A `404` with `code: "no_machine"` is a refusal for that machine alone.
 
 The host comes back as any stopped host does: a session that wants it waits for it, and the
 provider starts it again on its disk. Relayed hosts are never paused.
