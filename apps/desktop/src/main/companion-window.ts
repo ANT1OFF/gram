@@ -1,8 +1,8 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { APP_ICONS } from "@gram/contracts/desktop-bridge";
-import { app, BrowserWindow, nativeImage, type Rectangle } from "electron";
+import { app, BrowserWindow, type Rectangle } from "electron";
 
 import type { WindowContext } from "@gram/shell/electron";
 import { installCompanion } from "@gram/shell/modules/companion";
@@ -11,6 +11,7 @@ import { COMPANION_ARG } from "@gram/shell/preload";
 
 import { appIconDir } from "./app-icon.ts";
 import { installCompanionHost } from "./companion-host.ts";
+import { companionIconFiles, companionIconPath, companionTrayImage } from "./companion-icon.ts";
 import {
   COMPANION_LAUNCH_FLAG,
   relaunchCommand,
@@ -21,14 +22,9 @@ import { createCompanionTray } from "./companion-tray.ts";
 
 const PLATFORM = companionPlatform(process.platform);
 
-const iconPath = () => join(appIconDir(), `${APP_ICONS[0]}.png`);
-
-/** The companion's tray icon, sized for where it shows (macOS's menu bar takes a small one). */
-export const companionTrayIcon = () => {
-  const image = nativeImage.createFromPath(iconPath());
-  const size = PLATFORM.trayIconSize;
-  return image.isEmpty() ? image : image.resize({ width: size, height: size });
-};
+/** The companion's tray icon, sized for where it shows (macOS's menu bar takes a template). */
+export const companionTrayIcon = () =>
+  companionTrayImage(process.platform, appIconDir(), PLATFORM.trayIconSize);
 
 async function urlOnceServerAnswers(appUrl: () => string | undefined): Promise<string> {
   for (;;) {
@@ -67,6 +63,7 @@ export function createCompanionBrowserWindow(
     skipTaskbar: !PLATFORM.taskbar,
     alwaysOnTop: true,
     show: false,
+    ...(process.platform === "darwin" ? {} : { icon: companionIconPath(appIconDir()) }),
     webPreferences: {
       preload: options.preloadPath,
       additionalArguments: [COMPANION_ARG],
@@ -79,10 +76,12 @@ export function createCompanionBrowserWindow(
   win.setAlwaysOnTop(true, "floating");
   win.on("page-title-updated", (event) => event.preventDefault());
   if (PLATFORM.allSpaces !== undefined) win.setVisibleOnAllWorkspaces(true, PLATFORM.allSpaces);
-  if (PLATFORM.appId !== undefined)
+  if (PLATFORM.appId !== undefined) {
+    const ico = companionIconFiles(appIconDir()).ico;
     win.setAppDetails({
       appId: PLATFORM.appId,
-      appIconPath: process.execPath,
+      appIconPath: existsSync(ico) ? ico : process.execPath,
+      appIconIndex: 0,
       relaunchCommand: windowsCommandLine(
         relaunchCommand({
           execPath: process.execPath,
@@ -95,6 +94,7 @@ export function createCompanionBrowserWindow(
       ),
       relaunchDisplayName: TITLE,
     });
+  }
   win.webContents.setWindowOpenHandler(({ url }) => {
     options.openLink(url, win);
     return { action: "deny" };

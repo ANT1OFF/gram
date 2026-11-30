@@ -3,7 +3,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { APP_ICONS } from "@gram/contracts/desktop-bridge";
 import { app, type BrowserWindow } from "electron";
 
 import { appWindows } from "@gram/shell/electron";
@@ -11,6 +10,7 @@ import { Channels } from "@gram/shell/channels";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 
 import { appIconDir } from "./app-icon.ts";
+import { companionIconPath } from "./companion-icon.ts";
 import { redactBoot } from "./boot-redaction.ts";
 import {
   COMPANION_LAUNCH_FLAG,
@@ -58,7 +58,7 @@ const installDesktopEntry = (log: (message: string, error?: unknown) => void) =>
         appImage: ownAppImage(process.env, process.execPath),
         userData: app.getPath("userData"),
       }),
-      join(appIconDir(), `${APP_ICONS[0]}.png`),
+      companionIconPath(appIconDir()),
     );
   } catch (error) {
     log("companion: launcher entry", error);
