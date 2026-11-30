@@ -1,4 +1,4 @@
-import type { ThreadId } from "@gram/contracts";
+import { COMPANION_ALL_WORKSPACES, type ThreadId } from "@gram/contracts";
 import { Check } from "lucide-react";
 import { useState } from "react";
 
@@ -10,7 +10,7 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
-import { useCompanionWorkspace } from "./companion-workspace";
+import { currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
 
@@ -33,29 +33,41 @@ export const backdropStyle = (backdrop: number | undefined): string | undefined 
 
 function WorkspacePicker() {
   const workspaces = useWorkspaces();
-  const current = useCompanionWorkspace()?.workspace.id;
+  const current = currentChoice(useCompanionScope());
   const setWorkspace = useCompanion((s) => s.setWorkspace);
+  const setAll = useCompanion((s) => s.setAll);
   if (workspaces.length < 2) return null;
+  const choices = [
+    { id: COMPANION_ALL_WORKSPACES, name: "All workspaces", orchestrator: undefined, lone: false },
+    ...workspaces.map(({ workspace }) => ({
+      id: workspace.id as string,
+      name: workspace.name,
+      orchestrator: workspace.orchestratorThreadId,
+      lone: workspace.orchestratorThreadId === undefined,
+    })),
+  ];
   return (
     <div className="flex flex-col gap-1 text-meta">
       <span id="companion-workspace-label">Workspace</span>
       <div
         role="radiogroup"
         aria-labelledby="companion-workspace-label"
-        className="flex max-h-40 flex-col overflow-y-auto"
+        className="flex max-h-44 flex-col overflow-y-auto"
       >
-        {workspaces.map(({ workspace }) => {
-          const on = workspace.id === current;
+        {choices.map((choice) => {
+          const on = choice.id === current;
           return (
             <button
-              key={workspace.id}
+              key={choice.id}
               type="button"
               role="radio"
               aria-checked={on}
               data-testid="companion-workspace"
-              data-workspace-id={workspace.id}
-              data-orchestrator-id={workspace.orchestratorThreadId}
-              onClick={() => setWorkspace(workspace.id)}
+              data-workspace-id={choice.id}
+              data-orchestrator-id={choice.orchestrator}
+              onClick={() =>
+                choice.id === COMPANION_ALL_WORKSPACES ? setAll() : setWorkspace(choice.id)
+              }
               className={cn(
                 "flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2",
                 on && "font-medium",
@@ -65,10 +77,8 @@ function WorkspacePicker() {
                 aria-hidden
                 className={cn("size-icon-chip shrink-0", on ? "text-primary" : "invisible")}
               />
-              <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-              {workspace.orchestratorThreadId === undefined && (
-                <span className="shrink-0 text-subtle">no orchestrator</span>
-              )}
+              <span className="min-w-0 flex-1 truncate">{choice.name}</span>
+              {choice.lone && <span className="shrink-0 text-subtle">no orchestrator</span>}
             </button>
           );
         })}

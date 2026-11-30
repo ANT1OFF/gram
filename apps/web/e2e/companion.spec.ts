@@ -415,9 +415,11 @@ test("Customize switches the orchestrator the companion talks to, and the switch
   await avatar.click({ button: "right" });
   await expect(
     page.locator("[data-testid=companion-workspace][aria-checked=true]"),
-  ).toHaveAttribute("data-orchestrator-id", first!);
+  ).toHaveAttribute("data-workspace-id", "*");
   const other = page
-    .locator("[data-testid=companion-workspace][aria-checked=false][data-orchestrator-id]")
+    .locator(
+      `[data-testid=companion-workspace][aria-checked=false][data-orchestrator-id]:not([data-orchestrator-id="${first}"])`,
+    )
     .first();
   const second = await other.getAttribute("data-orchestrator-id");
   const picked = await other.getAttribute("data-workspace-id");
@@ -443,4 +445,122 @@ test("Customize switches the orchestrator the companion talks to, and the switch
       ).state?.workspaceId,
   );
   expect(kept).toBe(picked);
+});
+
+test("All workspaces gathers both orchestrators' asks, each answer goes home, and typing picks one", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const setup = page.getByTestId("companion-setup");
+  for (const [index, name] of ["Layer one", "Layer two"].entries()) {
+    if (index === 0) await page.getByTestId("companion-enter").click();
+    else {
+      await page.keyboard.press("ControlOrMeta+Alt+6");
+      await expect(page.getByTestId("app-shell")).toBeVisible();
+      await page.getByRole("button", { name: /^More/ }).first().click();
+      await page.getByTestId("menu-view").click();
+      await page.getByTestId("menu-companion").click();
+    }
+    await setup.getByTestId("companion-setup-new").click();
+    await setup.getByTestId("companion-setup-name").fill(name);
+    await setup.getByTestId("companion-setup-on").click();
+    await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  }
+
+  const avatar = page.getByTestId("companion-avatar");
+  await avatar.click({ button: "right" });
+  const choice = (name: string) =>
+    page.locator("[data-testid=companion-workspace]").filter({ hasText: name });
+  await expect(choice("All workspaces")).toHaveAttribute("aria-checked", "true");
+  const one = (await choice("Layer one").getAttribute("data-workspace-id"))!;
+  const two = (await choice("Layer two").getAttribute("data-workspace-id"))!;
+  const oneOrchestrator = (await choice("Layer one").getAttribute("data-orchestrator-id"))!;
+  const twoOrchestrator = (await choice("Layer two").getAttribute("data-orchestrator-id"))!;
+  await page.keyboard.press("Escape");
+
+  const count = page.getByTestId("companion-count");
+  const before = (await count.count()) === 0 ? 0 : Number(await count.textContent());
+  await page.evaluate(
+    ([first, second]) => {
+      const mock = window.gramMock!;
+      const record = window as unknown as {
+        answers: { question: string; workspaceId: string }[];
+        sends: string[];
+      };
+      record.answers = [];
+      record.sends = [];
+      const answerQuestion = mock.answerQuestion.bind(mock);
+      mock.answerQuestion = (input) => {
+        record.answers.push({ question: input.question, workspaceId: input.workspaceId });
+        return answerQuestion(input);
+      };
+      const send = mock.send.bind(mock);
+      mock.send = (threadId, input) => {
+        record.sends.push(`${threadId}: ${input.text}`);
+        return send(threadId, input);
+      };
+      mock.simulateAskUser(first as never, {
+        question: "Ship layer one?",
+        options: [{ label: "Ship one" }, { label: "Hold one" }],
+      });
+      mock.simulateAskUser(second as never, {
+        question: "Ship layer two?",
+        options: [{ label: "Ship two" }, { label: "Hold two" }],
+      });
+    },
+    [one, two] as const,
+  );
+
+  await page.mouse.move(800, 450);
+  await expect(count).toHaveText(String(Math.min(before + 2, 9)));
+  await expect(page.getByTestId("companion-drop-heading")).toContainText(
+    /Needs you · Layer (one|two)/,
+  );
+
+  await avatar.click();
+  await page.getByTestId("companion-asks").click();
+  const decide = page.getByTestId("companion-decide");
+  const answered = new Set<string>();
+  for (let step = 0; step < 12 && answered.size < 2; step++) {
+    await expect(decide).toBeVisible();
+    const title = (await decide.getByTestId("companion-decide-title").textContent()) ?? "";
+    const word = /Ship layer (one|two)\?/.exec(title)?.[1];
+    if (word === undefined || answered.has(word)) {
+      await decide.getByRole("button", { name: "Next" }).click();
+      continue;
+    }
+    await expect(decide.getByTestId("companion-decide-where")).toContainText(`Layer ${word}`);
+    await decide.getByRole("button", { name: `Ship ${word}` }).click();
+    answered.add(word);
+  }
+  expect([...answered].toSorted()).toEqual(["one", "two"]);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { answers: { question: string; workspaceId: string }[] }).answers
+          .map((each) => `${each.question}=${each.workspaceId}`)
+          .toSorted(),
+      ),
+    )
+    .toEqual([`Ship layer one?=${one}`, `Ship layer two?=${two}`].toSorted());
+  const sends = () => page.evaluate(() => (window as unknown as { sends: string[] }).sends);
+  const sent = await sends();
+  expect(sent.filter((each) => each.includes("Ship one"))).toEqual([
+    expect.stringMatching(new RegExp(`^${oneOrchestrator}: `)),
+  ]);
+  expect(sent.filter((each) => each.includes("Ship two"))).toEqual([
+    expect.stringMatching(new RegExp(`^${twoOrchestrator}: `)),
+  ]);
+
+  if (await decide.isVisible())
+    await decide.getByRole("button", { name: "Back to the chat" }).click();
+  if (!(await page.getByTestId("companion-bubble").isVisible())) await avatar.click();
+  const bubble = page.getByTestId("companion-bubble");
+  await bubble.getByTestId("companion-send-to").selectOption(one);
+  await expect(bubble).toHaveAttribute("data-thread-id", oneOrchestrator);
+  await bubble.getByLabel("Message the orchestrator").fill("For layer one");
+  await bubble.getByLabel("Message the orchestrator").press("Enter");
+  await expect.poll(async () => (await sends()).at(-1)).toBe(`${oneOrchestrator}: For layer one`);
 });

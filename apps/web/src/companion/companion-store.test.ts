@@ -56,6 +56,14 @@ describe("customize", () => {
 });
 
 describe("switching workspace", () => {
+  it("follows every workspace by default, and back to all after picking one", () => {
+    expect(useCompanion.getInitialState().all).toBe(true);
+    useCompanion.getState().setWorkspace("ws-a");
+    expect(useCompanion.getState().all).toBe(false);
+    useCompanion.getState().setAll();
+    expect(useCompanion.getState()).toMatchObject({ all: true, workspaceId: "ws-a" });
+  });
+
   it("talks to the picked workspace from now on, closes a sheet of the old one, and keeps it", () => {
     useCompanion.setState({
       workspaceId: "ws-a",

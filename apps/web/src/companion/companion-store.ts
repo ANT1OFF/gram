@@ -73,6 +73,16 @@ export interface CompanionState {
   readonly dock: Dock;
   /** The workspace whose orchestrator it talks to, as linked in its setup; absent picks one. */
   readonly workspaceId: string | undefined;
+  /**
+   * It follows every workspace's orchestrator at once (the default), not only `workspaceId`'s:
+   * their asks, replies and ended work, each labelled with its workspace.
+   */
+  readonly all: boolean;
+  /**
+   * In "All workspaces": the workspace a typed message goes to, the one whose item was last opened
+   * or last written to.
+   */
+  readonly sendTo: string | undefined;
   /** The skin it wears, by id: one Gram ships, an embedder's, or one the person made. */
   readonly skin: string;
   /** A desktop notification when a task it follows ends. */
@@ -107,6 +117,10 @@ export interface CompanionState {
   setSkin(skin: string): void;
   /** Talks to `workspaceId`'s orchestrator from now on, kept across launches like the setup's link. */
   setWorkspace(workspaceId: string): void;
+  /** Follows every workspace's orchestrator at once. */
+  setAll(): void;
+  /** In "All workspaces": where a typed message goes from now on. */
+  setSendTo(workspaceId: string): void;
   /** Saves the setup: which orchestrator, which skin, and whether it pings. */
   link(setup: { workspaceId: string; skin: string; pings: boolean }): void;
   setListening(listening: boolean): void;
@@ -123,6 +137,8 @@ export const useCompanion = create<CompanionState>()(
       open: false,
       dock: DEFAULT_DOCK,
       workspaceId: undefined,
+      all: true,
+      sendTo: undefined,
       skin: "pebble",
       pings: true,
       setupOpen: false,
@@ -152,7 +168,9 @@ export const useCompanion = create<CompanionState>()(
       setDock: (dock) => set({ dock }),
       setSetupOpen: (setupOpen) => set({ setupOpen }),
       setSkin: (skin) => set({ skin }),
-      setWorkspace: (workspaceId) => set({ workspaceId, sheet: undefined }),
+      setWorkspace: (workspaceId) => set({ workspaceId, all: false, sheet: undefined }),
+      setAll: () => set({ all: true, sheet: undefined }),
+      setSendTo: (sendTo) => set({ sendTo }),
       link: ({ workspaceId, skin, pings }) => set({ workspaceId, skin, pings }),
       listening: false,
       setListening: (listening) => set({ listening }),
@@ -161,7 +179,20 @@ export const useCompanion = create<CompanionState>()(
       name: "gram.companion",
       version: 1,
       storage: createJSONStorage(() => globalThis.localStorage),
-      partialize: ({ on, dock, workspaceId, skin, pings, sizes, dismissed, backdrop }) => ({
+      partialize: ({
+        on,
+        dock,
+        workspaceId,
+        all,
+        sendTo,
+        skin,
+        pings,
+        sizes,
+        dismissed,
+        backdrop,
+      }) => ({
+        all,
+        sendTo,
         backdrop,
         dismissed,
         on,
@@ -172,17 +203,19 @@ export const useCompanion = create<CompanionState>()(
         sizes,
       }),
       merge: (stored, current) => {
-        const { on, dock, workspaceId, skin, pings, sizes, dismissed, backdrop } = (stored ??
-          {}) as {
-          backdrop?: unknown;
-          dismissed?: unknown;
-          on?: unknown;
-          dock?: unknown;
-          workspaceId?: unknown;
-          skin?: unknown;
-          pings?: unknown;
-          sizes?: { chat?: unknown; sheet?: unknown };
-        };
+        const { on, dock, workspaceId, all, sendTo, skin, pings, sizes, dismissed, backdrop } =
+          (stored ?? {}) as {
+            all?: unknown;
+            sendTo?: unknown;
+            backdrop?: unknown;
+            dismissed?: unknown;
+            on?: unknown;
+            dock?: unknown;
+            workspaceId?: unknown;
+            skin?: unknown;
+            pings?: unknown;
+            sizes?: { chat?: unknown; sheet?: unknown };
+          };
         const chat = readSize(sizes?.chat);
         const sheet = readSize(sizes?.sheet);
         return {
@@ -190,6 +223,8 @@ export const useCompanion = create<CompanionState>()(
           on: on === true,
           dock: readDock(dock),
           ...(typeof workspaceId === "string" ? { workspaceId } : {}),
+          all: all !== false,
+          ...(typeof sendTo === "string" ? { sendTo } : {}),
           skin: typeof skin === "string" ? skin : current.skin,
           pings: pings !== false,
           backdrop: readBackdrop(backdrop),

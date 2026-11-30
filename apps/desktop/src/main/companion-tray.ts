@@ -1,4 +1,4 @@
-import type { CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
+import { COMPANION_ALL_WORKSPACES, type CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
 import { Menu, Tray, type MenuItemConstructorOptions, type NativeImage } from "electron";
 
 interface TrayActions {
@@ -24,12 +24,21 @@ export function trayMenu(
       : [
           {
             label: "Workspace",
-            submenu: list.workspaces.map((workspace) => ({
-              label: workspace.name,
-              type: "radio" as const,
-              checked: workspace.id === list.current,
-              click: () => pick(workspace.id),
-            })),
+            submenu: [
+              {
+                label: "All workspaces",
+                type: "radio" as const,
+                checked: list.current === COMPANION_ALL_WORKSPACES,
+                click: () => pick(COMPANION_ALL_WORKSPACES),
+              },
+              { type: "separator" as const },
+              ...list.workspaces.map((workspace) => ({
+                label: workspace.name,
+                type: "radio" as const,
+                checked: workspace.id === list.current,
+                click: () => pick(workspace.id),
+              })),
+            ],
           },
         ];
   return [

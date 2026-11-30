@@ -283,6 +283,9 @@ export interface Drop {
   readonly title?: string;
   /** The heading's word when it isn't the tone's own: "Blocked" for a task that stopped short. */
   readonly word?: string;
+  /** The workspace it came from, named when the companion follows every workspace. */
+  readonly workspace?: string;
+  readonly workspaceId?: string;
 }
 
 /** A reply as the drops see it: its message, so the same reply never speaks twice. */
@@ -290,6 +293,22 @@ export interface SeenReply {
   readonly id: string;
   readonly text: string;
 }
+
+/** One orchestrator's latest reply, for a companion that follows several. */
+export interface FollowedReply extends SeenReply {
+  /** The turn that wrote it is over: nothing runs and nothing streams. */
+  readonly settled: boolean;
+  readonly workspace?: string;
+  readonly workspaceId?: string;
+}
+
+const fromWorkspace = (source: {
+  readonly workspace?: string | undefined;
+  readonly workspaceId?: string | undefined;
+}) => ({
+  ...(source.workspace === undefined ? {} : { workspace: source.workspace }),
+  ...(source.workspaceId === undefined ? {} : { workspaceId: source.workspaceId }),
+});
 
 /** What the drops have already noticed, so only something new speaks. */
 export interface DropSeen {
@@ -320,7 +339,14 @@ export function noticeDrops(
     readonly reply: SeenReply | undefined;
     /** The turn that wrote `reply` is over: nothing runs and nothing streams. */
     readonly settled: boolean;
-    readonly needs: readonly { readonly key: string; readonly title: string }[];
+    /** Every followed orchestrator's latest reply, in place of `reply` when it follows several. */
+    readonly replies?: readonly FollowedReply[];
+    readonly needs: readonly {
+      readonly key: string;
+      readonly title: string;
+      readonly workspace?: string | undefined;
+      readonly workspaceId?: string | undefined;
+    }[];
     readonly endings: readonly CompanionTask[];
     /** The tasks are in; until they are, every ending is history. */
     readonly tasksLoaded: boolean;
@@ -338,7 +364,12 @@ export function noticeDrops(
   const fresh = now.needs.find((item) => !seen.keys.includes(item.key));
   const ask: Drop | undefined =
     speaks && fresh !== undefined
-      ? { key: fresh.key, tone: "needs", text: excerpt(fresh.title, 90) }
+      ? {
+          key: fresh.key,
+          tone: "needs",
+          text: excerpt(fresh.title, 90),
+          ...fromWorkspace(fresh),
+        }
       : undefined;
   const newEnding = now.endings.find((task) => !seen.endings.includes(endingKey(task)));
   const ended: Drop | undefined =
@@ -349,21 +380,25 @@ export function noticeDrops(
           title: newEnding.title,
           ...(newEnding.blocked === true ? { word: "Blocked" } : {}),
           text: excerpt(newEnding.line ?? newEnding.title, 140),
+          ...fromWorkspace(newEnding),
         }
       : undefined;
-  const replyNew =
-    now.reply !== undefined && now.settled && !seen.replies.includes(now.reply.id)
-      ? now.reply
-      : undefined;
+  const followed: readonly FollowedReply[] =
+    now.replies ?? (now.reply === undefined ? [] : [{ ...now.reply, settled: now.settled }]);
+  const replyNew = followed.find((each) => each.settled && !seen.replies.includes(each.id));
   const reply: Drop | undefined =
     speaks && ask === undefined && replyNew !== undefined
-      ? { key: `reply:${replyNew.id}`, tone: "reply", text: excerpt(replyNew.text, 160) }
+      ? {
+          key: `reply:${replyNew.id}`,
+          tone: "reply",
+          text: excerpt(replyNew.text, 160),
+          ...fromWorkspace(replyNew),
+        }
       : undefined;
   const quiet = !speaks;
-  const replies =
-    quiet && now.reply !== undefined
-      ? keep(seen.replies, now.reply.id)
-      : keep(seen.replies, reply === undefined ? undefined : replyNew?.id);
+  const replies = quiet
+    ? followed.map((each) => each.id).reduce(keep, seen.replies)
+    : keep(seen.replies, reply === undefined ? undefined : replyNew?.id);
   const endings = now.endings
     .map(endingKey)
     .filter(() => quiet || !seen.tasksLoaded || ended !== undefined)
@@ -391,6 +426,9 @@ export interface CompanionTask {
   /** Plan progress while it works, as `2/4`. */
   readonly progress?: string;
   readonly at: number;
+  /** The workspace it is in, named when the companion follows every workspace. */
+  readonly workspace?: string;
+  readonly workspaceId?: string;
 }
 
 const PHASE_OF: Record<WorkerLedgerEntry["state"], TaskPhase | undefined> = {

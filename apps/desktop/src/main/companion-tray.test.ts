@@ -28,11 +28,15 @@ describe("the companion's tray menu", () => {
     const submenu = menu.find((item) => item.label === "Workspace")?.submenu;
     if (!Array.isArray(submenu)) throw new Error("no Workspace submenu");
     expect(submenu.map((item) => [item.label, item.type, item.checked])).toEqual([
+      ["All workspaces", "radio", false],
+      [undefined, "separator", undefined],
       ["gram", "radio", false],
       ["mmz", "radio", true],
     ]);
-    submenu[0]?.click?.(undefined as never, undefined, undefined as never);
+    submenu[2]?.click?.(undefined as never, undefined, undefined as never);
     expect(pickWorkspace).toHaveBeenCalledWith("ws-1");
+    submenu[0]?.click?.(undefined as never, undefined, undefined as never);
+    expect(pickWorkspace).toHaveBeenCalledWith("*");
   });
 
   it("has no Workspace menu until the page has listed some", () => {

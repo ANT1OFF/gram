@@ -36,10 +36,13 @@ export function Decide({
   needs,
   start,
   onOpen,
+  namesWorkspace = false,
 }: {
   needs: readonly NeedsYouItem[];
   start: string | undefined;
   onOpen: (threadId?: ThreadId) => void;
+  /** Each ask says which workspace it is in, as when the companion follows them all. */
+  namesWorkspace?: boolean;
 }) {
   const sheetSize = useCompanion((s) => s.sizes.sheet);
   const [at, setAt] = useState(() =>
@@ -67,8 +70,13 @@ export function Decide({
         <Button size="icon-sm" variant="ghost" aria-label="Back to the chat" onClick={close}>
           <ArrowLeft />
         </Button>
-        <span className="min-w-0 flex-1 truncate text-meta text-status-needs">
-          {KIND_WORD[item.kind]} · {item.where}
+        <span
+          data-testid="companion-decide-where"
+          className="min-w-0 flex-1 truncate text-meta text-status-needs"
+        >
+          {[KIND_WORD[item.kind], namesWorkspace ? item.workspace : undefined, item.where]
+            .filter((part) => part !== undefined)
+            .join(" · ")}
         </span>
         {needs.length > 1 && (
           <span className="flex items-center gap-1 text-meta text-muted-foreground">

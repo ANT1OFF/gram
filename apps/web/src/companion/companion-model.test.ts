@@ -131,6 +131,59 @@ describe("excerpt", () => {
   });
 });
 
+const reply = (id: string, workspace: string, settled = true) => ({
+  id,
+  text: `from ${workspace}`,
+  settled,
+  workspace,
+  workspaceId: `ws-${workspace}`,
+});
+
+describe("noticeDrops across workspaces", () => {
+  const start = { replies: [], keys: [], endings: [], loaded: false, tasksLoaded: true };
+  const quiet = {
+    reply: undefined,
+    settled: true,
+    needs: [],
+    endings: [],
+    tasksLoaded: true,
+    open: false,
+  };
+  it("takes every orchestrator's reply on load as history, then drops the next new one, named", () => {
+    const loaded = noticeDrops(start, {
+      ...quiet,
+      loaded: true,
+      replies: [reply("g1", "gram"), reply("m1", "mmz")],
+    });
+    expect(loaded.reply).toBeUndefined();
+    const next = noticeDrops(loaded.seen, {
+      ...quiet,
+      loaded: true,
+      replies: [reply("g1", "gram"), reply("m2", "mmz")],
+    });
+    expect(next.reply).toMatchObject({ tone: "reply", workspace: "mmz", workspaceId: "ws-mmz" });
+    const again = noticeDrops(next.seen, {
+      ...quiet,
+      loaded: true,
+      replies: [reply("g1", "gram"), reply("m2", "mmz")],
+    });
+    expect(again.reply).toBeUndefined();
+  });
+
+  it("waits for that orchestrator's own turn to settle, and names an ask's workspace", () => {
+    const seen = { ...start, loaded: true };
+    expect(
+      noticeDrops(seen, { ...quiet, loaded: true, replies: [reply("g2", "gram", false)] }).reply,
+    ).toBeUndefined();
+    const asked = noticeDrops(seen, {
+      ...quiet,
+      loaded: true,
+      needs: [{ key: "q", title: "Pick one", workspace: "mmz", workspaceId: "ws-mmz" }],
+    });
+    expect(asked.ask).toMatchObject({ tone: "needs", workspace: "mmz", workspaceId: "ws-mmz" });
+  });
+});
+
 describe("noticeDrops", () => {
   const seen = { replies: ["m1"], keys: [], endings: [], loaded: true, tasksLoaded: true };
   const now = {

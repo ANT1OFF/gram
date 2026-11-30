@@ -20,7 +20,7 @@ import { useAttachments } from "@/composer/use-attachments";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { StatusDot } from "@/orchestration/status-dot";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
-import { useOrchestratorLedger } from "@/orchestration/use-orchestration";
+import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orchestration";
 import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -42,7 +42,6 @@ import {
   planHint,
   plansOf,
   shownPlan,
-  tasksOf,
   openTasks,
   threadPlanOf,
   workersLine,
@@ -56,7 +55,14 @@ import {
 import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
-import { useCompanionWorkspace, useTrayWorkspaces } from "./companion-workspace";
+import {
+  currentChoice,
+  orchestratorFor,
+  scopedNeeds,
+  scopedTasks,
+  useCompanionScope,
+  useTrayWorkspaces,
+} from "./companion-workspace";
 
 /**
  * Companion mode: the whole window is a round avatar in its corner, and a small bubble with one
@@ -64,7 +70,8 @@ import { useCompanionWorkspace, useTrayWorkspaces } from "./companion-workspace"
  * ever; asks, approvals and threads an embedding host started show as compact cards.
  */
 export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
-  const workspace = useCompanionWorkspace();
+  const scope = useCompanionScope();
+  const workspace = scope.target;
   const all = useThreadsStore((s) => s.byId);
   const params: { threadId?: ThreadId } = useParams({ strict: false });
   const routeThread = params.threadId;
@@ -77,40 +84,57 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
         : latestThread(summaries)
       : undefined);
   const allNeeds = useNeedsYouList().items;
-  const needs = useMemo(
-    () =>
-      workspace === undefined
-        ? allNeeds
-        : allNeeds.filter((item) => item.workspaceId === workspace.workspace.id),
-    [allNeeds, workspace],
-  );
+  const needs = useMemo(() => scopedNeeds(allNeeds, scope), [allNeeds, scope]);
   const target = threadId === undefined ? undefined : all[threadId];
+  const followedIds = useMemo(() => scope.followed.map((w) => w.workspace.id), [scope.followed]);
   const watched = useMemo(
     () =>
       summaries.filter(
         (s) =>
           s.thread.id === threadId ||
-          (workspace !== undefined && s.thread.workspaceId === workspace.workspace.id) ||
+          (s.thread.workspaceId !== undefined && followedIds.includes(s.thread.workspaceId)) ||
           (s.thread.conversations?.length ?? 0) > 0,
       ),
-    [summaries, threadId, workspace],
+    [summaries, threadId, followedIds],
   );
   const state = avatarState(target, watched);
-  const ledger = useOrchestratorLedger(workspace?.workspace.id).data;
+  const ledgers = useOrchestratorLedgers(followedIds);
+  const ledger = workspace === undefined ? undefined : ledgers.get(workspace.workspace.id);
   const dismissed = useCompanion((s) => s.dismissed);
-  const tasks = useMemo(() => tasksOf(ledger), [ledger]);
+  const tasks = useMemo(() => scopedTasks(ledgers, scope), [ledgers, scope]);
+  const others = useMemo(
+    () =>
+      scope.all
+        ? scope.followed.flatMap(({ workspace: each }) => {
+            const orchestrator = each.orchestratorThreadId;
+            if (orchestrator === undefined) return [];
+            const status = all[orchestrator]?.status;
+            return [
+              {
+                threadId: orchestrator,
+                settled: status !== "running" && status !== "starting",
+                workspace: each.name,
+                workspaceId: each.id,
+              },
+            ];
+          })
+        : undefined,
+    [scope, all],
+  );
   const open = useMemo(() => openTasks(tasks, dismissed), [tasks, dismissed]);
   const asks = needsPerson(watched, needs.length) || open.some((task) => task.phase === "needs");
   const asksHere = needs.some((item) => item.threadId !== undefined && item.threadId === threadId);
 
-  const ledgerIn = workspace === undefined || ledger !== undefined;
+  const ledgerIn = followedIds.every((id) => ledgers.has(id));
   const plans = useMemo(() => plansOf(ledger), [ledger]);
   const plan = workspace === undefined ? threadPlanOf(target?.plan) : shownPlan(plans, tasks);
   const where = planHint(plan);
   const workers = workersLine(
     workspace === undefined
       ? watched
-      : watched.filter((s) => s.thread.workspaceId === workspace.workspace.id),
+      : watched.filter(
+          (s) => s.thread.workspaceId !== undefined && followedIds.includes(s.thread.workspaceId),
+        ),
     threadId,
   );
   const busy =
@@ -129,7 +153,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const settled =
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
-  useTrayWorkspaces(windowed, workspace?.workspace.id);
+  useTrayWorkspaces(windowed, currentChoice(scope));
   useSubscription(() => followStoredCompanion(), []);
   useSubscription(() => followStoredSkins(), []);
 
@@ -164,9 +188,16 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
         tasks={ledgerIn ? tasks : undefined}
         settled={settled}
         windowed={windowed}
+        others={others}
+        workspace={
+          scope.all && workspace !== undefined
+            ? { name: workspace.workspace.name, id: workspace.workspace.id }
+            : undefined
+        }
         panel={
           <Bubble
             workspace={workspace}
+            all={scope.all}
             target={target}
             needs={needs}
             hosts={hostThreads(summaries)}
@@ -183,6 +214,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
 
 function Bubble({
   workspace,
+  all,
   target,
   needs,
   hosts,
@@ -193,6 +225,7 @@ function Bubble({
 }: {
   open: readonly CompanionTask[];
   workspace: WorkspaceState | undefined;
+  all: boolean;
   target: ThreadSummary | undefined;
   needs: readonly NeedsYouItem[];
   hosts: readonly ThreadSummary[];
@@ -210,6 +243,8 @@ function Bubble({
   if (shrink && expanded && !inside && atNewest) setExpanded(false);
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
+  const byId = useThreadsStore((s) => s.byId);
+  const workspaces = useWorkspaces();
   const openFull = (threadId?: ThreadId) => {
     if (isCompanionWindow()) {
       leaveCompanion(threadId);
@@ -227,9 +262,21 @@ function Bubble({
       .finally(() => setStarting(false));
   };
   if (sheet?.kind === "decide" && needs.length > 0)
-    return <Decide needs={needs} start={sheet.start} onOpen={openFull} />;
+    return <Decide needs={needs} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
   if (sheet !== undefined && sheet.kind !== "decide")
-    return <Sheet sheet={sheet} talkTo={target?.thread.id} tasks={tasks} onOpen={openFull} />;
+    return (
+      <Sheet
+        sheet={sheet}
+        talkTo={orchestratorFor(
+          "threadId" in sheet ? sheet.threadId : undefined,
+          byId,
+          workspaces,
+          target?.thread.id,
+        )}
+        tasks={tasks}
+        onOpen={openFull}
+      />
+    );
   return (
     <section
       data-testid="companion-bubble"
@@ -283,7 +330,22 @@ function Bubble({
           </span>
         )}
       </div>
-      {target !== undefined && <Say summary={target} />}
+      {target !== undefined && (
+        <Say
+          key={target.thread.id}
+          summary={target}
+          to={
+            all && workspace !== undefined
+              ? {
+                  current: workspace.workspace.id,
+                  choices: workspaces
+                    .filter((w) => w.workspace.orchestratorThreadId !== undefined)
+                    .map((w) => ({ id: w.workspace.id, name: w.workspace.name })),
+                }
+              : undefined
+          }
+        />
+      )}
     </section>
   );
 }
@@ -501,8 +563,14 @@ function EndingLine({ task }: { task: CompanionTask }) {
   );
 }
 
-function Say({ summary }: { summary: ThreadSummary }) {
+interface SayTo {
+  readonly current: string;
+  readonly choices: readonly { readonly id: string; readonly name: string }[];
+}
+
+function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | undefined }) {
   const api = useApi();
+  const setSendTo = useCompanion((s) => s.setSendTo);
   const [text, setText] = useState("");
   const setListening = useCompanion((s) => s.setListening);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -522,6 +590,7 @@ function Say({ summary }: { summary: ThreadSummary }) {
     setText("");
     setListening(false);
     attachments.clear();
+    if (to !== undefined) setSendTo(to.current);
     const going =
       summary.status === "running"
         ? api.steer(summary.thread.id, sent)
@@ -546,6 +615,23 @@ function Say({ summary }: { summary: ThreadSummary }) {
       onDrop={onDrop}
       className="companion-inset flex flex-col gap-1.5 rounded-xl p-1"
     >
+      {to !== undefined && (
+        <label className="flex items-center gap-1.5 px-2 pt-1 text-meta text-muted-foreground">
+          <span>To</span>
+          <select
+            data-testid="companion-send-to"
+            value={to.current}
+            onChange={(event) => setSendTo(event.target.value)}
+            className="min-w-0 truncate rounded-xs bg-transparent font-medium text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {to.choices.map((choice) => (
+              <option key={choice.id} value={choice.id}>
+                {choice.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <AttachmentChips
         items={attachments.items}
         onRemove={attachments.remove}

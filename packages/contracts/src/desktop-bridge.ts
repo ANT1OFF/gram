@@ -528,7 +528,13 @@ export interface CompanionWorkspace {
   readonly name: string;
 }
 
-/** The workspaces the companion can talk to, and the one it talks to now. */
+/** `CompanionWorkspaces.current` when the companion follows every workspace's orchestrator. */
+export const COMPANION_ALL_WORKSPACES = "*";
+
+/**
+ * The workspaces the companion can talk to, and the one it talks to now:
+ * `COMPANION_ALL_WORKSPACES` when it follows them all.
+ */
 export interface CompanionWorkspaces {
   readonly workspaces: readonly CompanionWorkspace[];
   readonly current: string | undefined;

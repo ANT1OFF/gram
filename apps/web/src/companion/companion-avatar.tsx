@@ -10,7 +10,7 @@ import {
 
 import { useAttachments } from "@/composer/use-attachments";
 import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
-import { useDebounced, useFlash } from "@/lib/timers";
+import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
@@ -18,19 +18,16 @@ import { useThreadFeed } from "@/stores/feeds";
 import { CompanionFigure } from "./companion-figure";
 import {
   activeTool,
-  endingsOf,
   companionState,
   lastExchange,
   tasksLine,
   openTasks,
-  noticeDrops,
   type ActiveTool,
   type AvatarMood,
   type AvatarSignals,
   type AvatarState,
   type CompanionTask,
-  type Drop,
-  type DropSeen,
+  type FollowedReply,
   type SeenReply,
 } from "./companion-model";
 import {
@@ -49,6 +46,14 @@ import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./compani
 import { useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
+import {
+  DropHeading,
+  ReplyWatch,
+  sameHeard,
+  useDrop,
+  type FollowedThread,
+  type Heard,
+} from "./companion-drops";
 
 const STATE_WORDS: Record<AvatarState, string> = {
   idle: "Gram",
@@ -58,7 +63,6 @@ const STATE_WORDS: Record<AvatarState, string> = {
   error: "Gram: something failed",
 };
 
-const DROP_MS = 9000;
 const HINT_DWELL_MS = 600;
 
 /**
@@ -76,8 +80,14 @@ export function CompanionPresence({
   settled,
   panel,
   windowed = false,
+  others,
+  workspace,
 }: {
   threadId: ThreadId | undefined;
+  /** In "All workspaces": every orchestrator it follows, whose replies drop out. */
+  others?: readonly FollowedThread[] | undefined;
+  /** In "All workspaces": the workspace `threadId` is in. */
+  workspace?: { readonly name: string; readonly id: string } | undefined;
   /** What the threads say: failed, working or at rest. Asks and replies are laid over it. */
   state: AvatarMood;
   /** Something waits on the person: the amber mark. */
@@ -109,6 +119,8 @@ export function CompanionPresence({
   ) : (
     <ThreadPresence
       threadId={threadId}
+      others={others}
+      workspace={workspace}
       state={state}
       asks={asks}
       busy={busy}
@@ -131,8 +143,12 @@ function ThreadPresence({
   settled,
   panel,
   windowed,
+  others,
+  workspace,
 }: {
   threadId: ThreadId;
+  others: readonly FollowedThread[] | undefined;
+  workspace: { readonly name: string; readonly id: string } | undefined;
   state: AvatarMood;
   asks: boolean;
   busy: ActiveTool | undefined;
@@ -148,23 +164,60 @@ function ThreadPresence({
   const { reply, replyId } = lastExchange(messages);
   const loaded = useThreadFeed(threadId, (s) => s.phase === "live");
   const attachments = useAttachments({ threadId });
+  const [heard, setHeard] = useState<Readonly<Record<string, Heard>>>({});
+  const report = useLatest((id: string, next: Heard) =>
+    setHeard((before) => (sameHeard(before[id], next) ? before : { ...before, [id]: next })),
+  );
+  const ownReply =
+    reply === undefined || replyId === undefined
+      ? undefined
+      : {
+          id: replyId,
+          text: reply,
+          settled: settled && own === undefined,
+          ...(workspace === undefined
+            ? {}
+            : { workspace: workspace.name, workspaceId: workspace.id }),
+        };
+  const followed = others?.filter((each) => each.threadId !== threadId) ?? [];
+  const replies =
+    others === undefined
+      ? undefined
+      : [
+          ...(ownReply === undefined ? [] : [ownReply]),
+          ...followed.flatMap((each) => {
+            const got = heard[each.threadId]?.reply;
+            return got === undefined ? [] : [got];
+          }),
+        ];
+  const allLoaded = loaded && followed.every((each) => heard[each.threadId]?.loaded === true);
   return (
-    <Presence
-      threadId={threadId}
-      onFiles={(files) => attachments.add(files)}
-      state={tool !== undefined && state === "idle" ? "working" : state}
-      asks={asks}
-      needs={needs}
-      tasks={tasks}
-      tool={tool}
-      reply={
-        reply === undefined || replyId === undefined ? undefined : { id: replyId, text: reply }
-      }
-      settled={settled && own === undefined}
-      loaded={loaded}
-      panel={panel}
-      windowed={windowed}
-    />
+    <>
+      {followed.map((each) => (
+        <ReplyWatch
+          key={each.threadId}
+          thread={each}
+          onReport={(next) => report.current(each.threadId, next)}
+        />
+      ))}
+      <Presence
+        threadId={threadId}
+        onFiles={(files) => attachments.add(files)}
+        state={tool !== undefined && state === "idle" ? "working" : state}
+        asks={asks}
+        needs={needs}
+        tasks={tasks}
+        tool={tool}
+        reply={
+          reply === undefined || replyId === undefined ? undefined : { id: replyId, text: reply }
+        }
+        replies={replies}
+        settled={settled && own === undefined}
+        loaded={others === undefined ? loaded : allLoaded}
+        panel={panel}
+        windowed={windowed}
+      />
+    </>
   );
 }
 
@@ -198,6 +251,7 @@ function Presence({
   tasks,
   tool,
   reply,
+  replies,
   settled,
   loaded,
   panel,
@@ -212,6 +266,7 @@ function Presence({
   tasks: readonly CompanionTask[] | undefined;
   tool: ActiveTool | undefined;
   reply: SeenReply | undefined;
+  replies?: readonly FollowedReply[] | undefined;
   settled: boolean;
   loaded: boolean;
   panel: ReactNode;
@@ -222,7 +277,7 @@ function Presence({
   const setOpen = useCompanion((s) => s.setOpen);
   const dock = useCompanion((s) => s.dock);
   const setDock = useCompanion((s) => s.setDock);
-  const drop = useDrop({ open, loaded, reply, settled, needs, tasks });
+  const drop = useDrop({ open, loaded, reply, replies, settled, needs, tasks });
   const [hovered, setHovered] = useState(false);
   const [pressedSinceEnter, setPressedSinceEnter] = useState(false);
   const dwelt = useDebounced(hovered, hovered ? HINT_DWELL_MS : 0);
@@ -500,6 +555,8 @@ function Presence({
                 onClick={() => {
                   const shown = drop.shown;
                   drop.dismiss();
+                  if (shown?.workspaceId !== undefined)
+                    useCompanion.getState().setSendTo(shown.workspaceId);
                   if (shown?.tone === "needs")
                     useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
                   else setOpen(true);
@@ -518,112 +575,6 @@ function Presence({
       )}
     </div>
   );
-}
-
-function useDrop({
-  open,
-  loaded,
-  reply,
-  settled,
-  needs,
-  tasks,
-}: {
-  open: boolean;
-  loaded: boolean;
-  reply: SeenReply | undefined;
-  settled: boolean;
-  needs: readonly NeedsYouItem[];
-  tasks: readonly CompanionTask[] | undefined;
-}) {
-  const endings = endingsOf(tasks ?? []);
-  const tasksLoaded = tasks !== undefined;
-  const signature = [
-    open,
-    loaded,
-    tasksLoaded,
-    settled,
-    reply?.id ?? "",
-    ...needs.map((item) => item.key),
-    "|",
-    ...endings.map((task) => `${task.id}:${task.phase}`),
-  ].join("\n");
-  const [seen, setSeen] = useState<{ signature: string; drops: DropSeen }>(() => ({
-    signature: "",
-    drops: {
-      replies: [],
-      keys: needs.map((item) => item.key),
-      endings: [],
-      loaded: false,
-      tasksLoaded: false,
-    },
-  }));
-  const [ask, setAsk] = useState<Drop | undefined>(undefined);
-  const [replied, flash] = useFlash<Drop>(DROP_MS);
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
-  if (seen.signature !== signature) {
-    const noticed = noticeDrops(seen.drops, {
-      reply,
-      settled,
-      needs,
-      endings,
-      tasksLoaded,
-      loaded,
-      open,
-    });
-    setSeen({ signature, drops: noticed.seen });
-    if (noticed.ask !== undefined) setAsk(noticed.ask);
-    const said = noticed.reply ?? noticed.ended;
-    if (said !== undefined) flash(said);
-    if (noticed.ended !== undefined) pingEnding(noticed.ended);
-  }
-  const askStands =
-    ask !== undefined && !dismissed.has(ask.key) && needs.some((item) => item.key === ask.key);
-  const shown = open
-    ? undefined
-    : askStands
-      ? ask
-      : replied !== undefined && !dismissed.has(replied.key)
-        ? replied
-        : undefined;
-  return {
-    shown,
-    dismiss: () => {
-      if (shown !== undefined) setDismissed((before) => new Set(before).add(shown.key));
-    },
-  };
-}
-
-const HEADING: Record<
-  Drop["tone"],
-  { readonly words: string; readonly className: string } | undefined
-> = {
-  needs: { words: "Needs you", className: "text-status-needs" },
-  done: { words: "Done", className: "text-muted-foreground" },
-  failed: { words: "Failed", className: "text-destructive" },
-  reply: undefined,
-};
-
-function DropHeading({ drop }: { drop: Drop }) {
-  const heading = HEADING[drop.tone];
-  if (heading === undefined) return null;
-  return (
-    <span className={cn("mb-0.5 block truncate text-meta font-semibold", heading.className)}>
-      {drop.title === undefined
-        ? (drop.word ?? heading.words)
-        : `${drop.word ?? heading.words} · ${drop.title}`}
-    </span>
-  );
-}
-
-function pingEnding(drop: Drop): void {
-  if (!useCompanion.getState().pings) return;
-  const bridge = typeof window === "undefined" ? undefined : window.gram;
-  if (bridge === undefined || !(bridge.companion?.isWindow ?? false)) return;
-  bridge.notify({
-    id: `companion:${drop.key}`,
-    title: `${drop.word ?? (drop.tone === "failed" ? "Failed" : "Done")}: ${drop.title ?? "task"}`,
-    body: drop.text,
-  });
 }
 
 function Avatar({

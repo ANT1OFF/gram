@@ -97,6 +97,9 @@ describe("readWorkspaces", () => {
         current: "w1",
       })?.workspaces,
     ).toHaveLength(50);
+    expect(
+      readWorkspaces({ workspaces: [{ id: "ws-1", name: "gram" }], current: "*" })?.current,
+    ).toBe("*");
     expect(readWorkspaces({ workspaces: "nope" })).toBeUndefined();
   });
 });

@@ -1,4 +1,8 @@
-import type { CompanionCorner, CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
+import {
+  COMPANION_ALL_WORKSPACES,
+  type CompanionCorner,
+  type CompanionWorkspaces,
+} from "@gram/contracts/desktop-bridge";
 
 export interface Box {
   readonly x: number;
@@ -86,7 +90,8 @@ export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined 
   return {
     workspaces,
     current:
-      typeof current === "string" && workspaces.some((each) => each.id === current)
+      current === COMPANION_ALL_WORKSPACES ||
+      (typeof current === "string" && workspaces.some((each) => each.id === current))
         ? current
         : undefined,
   };
