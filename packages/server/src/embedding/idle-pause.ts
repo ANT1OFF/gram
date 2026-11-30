@@ -138,11 +138,17 @@ export const openPause = (
       each.wake === undefined,
   );
 
-/** What a machine's look says of its open pause, once a second; undefined when nothing changed. */
+/**
+ * What a machine's look says of its open pause, once a second; undefined when nothing changed. It
+ * is paused once it is away after its stop handshake readied it (`readied`, at or after the ask):
+ * a connection that drops and dials again, as a relay's drain asks, is no pause.
+ */
 export const followPause = (
   pause: PauseRecord,
   look: {
     readonly online: boolean;
+    /** Readied to stop since the pause was asked (`StopMarks.stoppedAt`). */
+    readonly readied: boolean;
     readonly wanted: boolean;
     /** Its threads owe it work (a queued message, a wake past due) since then, epoch ms. */
     readonly owedSince?: number | undefined;
@@ -150,7 +156,7 @@ export const followPause = (
   now: number,
 ): PauseRecord | undefined => {
   if (pause.pausedAt === undefined) {
-    if (!look.online) return { ...pause, pausedAt: now };
+    if (!look.online && look.readied) return { ...pause, pausedAt: now };
     return now - pause.askedAt >= PAUSE_SETTLE_MS ? { ...pause, keptAt: now } : undefined;
   }
   if (
@@ -190,8 +196,9 @@ const spread = (values: ReadonlyArray<number>) => ({
 /**
  * What the pauses asked between `from` and `to` came to: how many were asked and how each was
  * answered, how many took their machine away and how many it kept, the paused machine-minutes,
- * the wakes, the lost wakes and the restore errors, and the wakes' segments, `session` being the
- * time from ready to the first turn.
+ * the wakes (those asked for ahead of work, `noWork`, apart), the lost wakes and the restore
+ * errors, and the wakes' segments, `session` being the time from ready to the first turn of the
+ * work that waited on the machine (`idle-measure.ts`).
  */
 export const summarizePauses = (pauses: ReadonlyArray<PauseRecord>, from: number, to: number) => {
   const asked = pauses.filter((each) => each.askedAt >= from && each.askedAt < to);
@@ -220,6 +227,7 @@ export const summarizePauses = (pauses: ReadonlyArray<PauseRecord>, from: number
     notOffered: asked.filter((each) => each.answer === "notOffered").length,
     failed: asked.filter((each) => each.answer === "failed").length,
     paused: asked.filter((each) => each.pausedAt !== undefined).length,
+    noWorkWakes: wakes.filter((wake) => wake.outcome === "noWork").length,
     kept: asked.filter((each) => each.keptAt !== undefined).length,
     pausedMinutes: Math.round((pausedMs / 60_000) * 10) / 10,
     wakes: wakes.length,

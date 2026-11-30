@@ -154,7 +154,11 @@ const world = (answers: PauseAnswer[] = []) => {
     pauses: () => pauses,
     advance: (ms: number) => (now += ms),
     now: () => now,
-    away: () => (online = false),
+    redial: (up: boolean) => (online = up),
+    away: () => {
+      stops.stopped(HostId.make(ID), []);
+      online = false;
+    },
   };
 };
 
@@ -205,6 +209,18 @@ describe("the idle pauser, with a synthetic worker", () => {
     w.stops.stopped(HostId.make(ID), []);
     await Effect.runPromise(w.pauser.consider([w.candidate()]));
     expect(w.asked).toEqual([]);
+  });
+
+  it("takes no dropped connection for a pause: only one away after its handshake readied it", async () => {
+    const w = world();
+    await Effect.runPromise(w.pauser.consider([w.candidate()]));
+    w.redial(false);
+    await Effect.runPromise(w.pauser.follow);
+    w.redial(true);
+    expect(w.pauses()[0]?.pausedAt).toBeUndefined();
+    w.advance(PAUSE_SETTLE_MS);
+    await Effect.runPromise(w.pauser.follow);
+    expect(w.pauses()[0]).toMatchObject({ answer: "accepted", keptAt: w.now() });
   });
 
   it("counts a pause its flush kept the machine for, and asks again only later", async () => {
@@ -294,15 +310,23 @@ describe("summarizePauses", () => {
         lost: "abandoned",
         restoreErrors: 2,
       },
+      {
+        machine: "e",
+        askedAt: T0 + 49 * MIN,
+        answer: "accepted",
+        pausedAt: T0 + 50 * MIN,
+        wake: timing(T0 + 55 * MIN, "noWork"),
+      },
     ];
     expect(summarizePauses(pauses, T0, T0 + 60 * MIN)).toMatchObject({
-      asked: 4,
-      accepted: 3,
+      asked: 5,
+      accepted: 4,
       refused: { released: 1 },
-      paused: 2,
+      paused: 3,
+      noWorkWakes: 1,
       kept: 1,
-      pausedMinutes: 40,
-      wakes: 2,
+      pausedMinutes: 45,
+      wakes: 3,
       lostWakes: 1,
       restoreErrors: 2,
       resume: { total: { count: 1, p50Ms: 25_000 }, session: { count: 1, p50Ms: 4_000 } },

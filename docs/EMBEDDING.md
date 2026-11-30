@@ -460,10 +460,13 @@ The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason:
 The host comes back as any stopped host does: a session that wants it waits for it, and the
 provider starts it again on its disk. Relayed hosts are never paused.
 
-Each pause is followed to its wake's first turn. It counts as lost when the wake is given up on,
-or when work waits on the paused host for two minutes with no one asking it back. The hourly line's
-`pause` section says how many were asked, answered, paused or kept, the paused minutes, wakes, lost
-wakes, restore errors, and the woken hosts' resume segments (`session` is ready to first turn).
+Each pause is followed to its wake's first turn. A host counts as paused only once it is away after
+its stop handshake readied it, so a connection that drops and dials again is no pause. A pause
+counts as lost when its wake is given up on, or when work waits on the paused host for two minutes
+with no one asking it back. The hourly line's `pause` section says how many were asked, answered,
+paused or kept, the paused minutes, the wakes (those with no work waiting, `noWork`, apart), lost
+wakes, restore errors, and the woken hosts' resume segments (`session` is ready to the first turn of
+the work that waited).
 
 ### Several workers on one machine
 

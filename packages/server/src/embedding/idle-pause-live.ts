@@ -108,6 +108,7 @@ export const makeIdlePauser = (deps: {
               pause,
               {
                 online: candidate.online,
+                readied: true,
                 wanted: deps.remote.stops.wanted(HostId.make(candidate.id)),
                 owedSince: candidate.owedSince,
               },
@@ -161,7 +162,13 @@ export const makeIdlePauser = (deps: {
         return update(machine.name, (pause) =>
           followPause(
             pause,
-            { online: machine.onlineSince !== undefined, wanted: false, owedSince: undefined },
+            {
+              online: machine.onlineSince !== undefined,
+              readied:
+                (deps.remote.stops.stoppedAt(HostId.make(machine.id)) ?? -1) >= pause.askedAt,
+              wanted: false,
+              owedSince: undefined,
+            },
             at,
           ),
         );
