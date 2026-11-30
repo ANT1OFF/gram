@@ -55,8 +55,12 @@ export interface IdleThreadFacts {
   readonly background: number;
   /** Whether a terminal of it runs a command now; undefined when that couldn't be told. */
   readonly terminalBusy: boolean | undefined;
-  /** Its armed wakes: on a PR's events, on a condition (by kind), or on a time alone. */
-  readonly wakes: ReadonlyArray<{ readonly onPr?: unknown; readonly condition?: string }>;
+  /** Its armed wakes: on a PR's events, on a condition (by kind), or on a time alone; when due. */
+  readonly wakes: ReadonlyArray<{
+    readonly onPr?: unknown;
+    readonly condition?: string;
+    readonly at?: number;
+  }>;
   readonly runWatches: number;
   readonly prMonitored: boolean;
   readonly limitWait: boolean;

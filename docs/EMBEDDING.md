@@ -431,8 +431,35 @@ host's return, its folders being ready and the first turn, with a provider limit
 apart. The measurements are kept for two weeks in `remote-access/idle-measure.json`, each wake is
 logged as `machine resume timing`, and an hourly `idle machine measurement` log line sums up the
 last week and hour: eligible machine-minutes after a warm minute, minutes blocked by gate and
-blocker, and the resume latency's p50 and p95. Nothing here stops or starts a host. Desktop-relayed
-hosts are measured only while the desktop runs.
+blocker, and the resume latency's p50 and p95. Desktop-relayed hosts are measured only while the
+desktop runs.
+
+**Idle pause** (`embedding/idle-pause.ts`). A worker host this server was given on demand is asked
+paused when all of these hold:
+
+- it has been eligible for 10 minutes in a row;
+- it carries one worker alone, with no spawn on its way to it;
+- that worker waits only on CI, a review or a `schedule_wake`, with no timed wake due within 10
+  minutes;
+- it is not wanted, readied to stop, owed a resume or moving.
+
+The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason: "idle" }`.
+
+- **Accepted** (`2xx`): the provider readies the host to stop with the stop handshake
+  (`/machines/stop/prepare`), not forced. It takes the stop back (`/machines/stop/cancel`) when a
+  thread there is at work or a folder's work isn't safe off the machine. Otherwise it stops the
+  compute and keeps the disk.
+- **Refused** (`409` with a `code`, such as `released`, `not_running` or `shared`): it is asked
+  again 10 minutes later at the earliest.
+- **Pauses none** (`404` without `code: "not_found"`): nothing is asked for an hour.
+
+The host comes back as any stopped host does: a session that wants it waits for it, and the
+provider starts it again on its disk. Relayed hosts are never paused.
+
+Each pause is followed to its wake's first turn. It counts as lost when the wake is given up on,
+or when work waits on the paused host for two minutes with no one asking it back. The hourly line's
+`pause` section says how many were asked, answered, paused or kept, the paused minutes, wakes, lost
+wakes, restore errors, and the woken hosts' resume segments (`session` is ready to first turn).
 
 ### Several workers on one machine
 

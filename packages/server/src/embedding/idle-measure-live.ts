@@ -39,11 +39,15 @@ import {
   summarize,
 } from "./idle-measure.ts";
 import { releasableWorkers } from "./worker-machine-release.ts";
+import { OnDemand } from "./on-demand.ts";
+import { openPause, type PauseRecord, summarizePauses } from "./idle-pause.ts";
+import { makeIdlePauser, type PauseCandidate } from "./idle-pause-live.ts";
 
 const FILE = "idle-measure.json";
 const FILE_MOST = 8 * 1024 * 1024;
 const SPANS_MOST = 20_000;
 const WAKES_MOST = 5_000;
+const PAUSES_MOST = 5_000;
 const LOOK_EVERY = "1 second";
 const SUMMARY_EVERY = "1 hour";
 const WEEK_MS = 7 * DAY_MS;
@@ -51,20 +55,28 @@ const WEEK_MS = 7 * DAY_MS;
 interface Kept {
   spans: ReadonlyArray<IdleSpan>;
   wakes: ReadonlyArray<ResumeTiming>;
+  pauses: ReadonlyArray<PauseRecord>;
 }
 
 const keptMeasurements = (dataDir: string | undefined) => {
   const file = dataDir === undefined ? undefined : privateJsonFile(dataDir, FILE, FILE_MOST);
-  let kept: Kept = { spans: [], wakes: [] };
+  let kept: Kept = { spans: [], wakes: [], pauses: [] };
   try {
     const read = fieldsOf(file?.read());
     const spans = read.get("spans");
     const wakes = read.get("wakes");
+    const pauses = read.get("pauses");
     if (read.get("version") === 1 && Array.isArray(spans) && Array.isArray(wakes))
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the measurements file is the one this module writes and keeps private
-      kept = { spans: spans as IdleSpan[], wakes: wakes as ResumeTiming[] };
+      kept = {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the measurements file is the one this module writes and keeps private
+        spans: spans as IdleSpan[],
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+        wakes: wakes as ResumeTiming[],
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as above
+        pauses: Array.isArray(pauses) ? (pauses as PauseRecord[]) : [],
+      };
   } catch {
-    kept = { spans: [], wakes: [] };
+    kept = { spans: [], wakes: [], pauses: [] };
   }
   return {
     get: () => kept,
@@ -72,6 +84,7 @@ const keptMeasurements = (dataDir: string | undefined) => {
       kept = {
         spans: pruneSpans(next.spans, now - KEEP_MS).slice(-SPANS_MOST),
         wakes: next.wakes.filter((wake) => wake.wakeAt >= now - KEEP_MS).slice(-WAKES_MOST),
+        pauses: next.pauses.filter((pause) => pause.askedAt >= now - KEEP_MS).slice(-PAUSES_MOST),
       };
       return Effect.try(() => file?.write({ version: 1, ...kept })).pipe(
         Effect.catch((error) =>
@@ -120,6 +133,7 @@ const facts = (
     background: summary.background?.length ?? 0,
     terminalBusy,
     wakes: wakes.map((wake) => ({
+      at: wake.at,
       ...(wake.onPr === undefined ? {} : { onPr: wake.onPr }),
       ...(wake.condition === undefined ? {} : { condition: wake.condition.kind }),
     })),
@@ -141,8 +155,10 @@ const facts = (
  * whether each could have been away and what held it, and each cold wake's timeline from the
  * session that wanted it to the first turn on it. Kept in `remote-access/idle-measure.json` for
  * two weeks; an hourly log line `idle machine measurement` says what the last week and hour came
- * to, and each wake's timeline is logged as `machine resume timing`. With no such machines it
- * does nothing; it never stops, starts or holds anything.
+ * to, and each wake's timeline is logged as `machine resume timing`. At each sample a machine
+ * that has been idle long enough is asked paused at its provider (`idle-pause.ts`), and each
+ * pause is followed to its wake. With no such machines it does nothing; it never starts or holds
+ * anything.
  */
 export const IdleMeasureLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -150,12 +166,21 @@ export const IdleMeasureLive = Layer.effectDiscard(
     if (remote === undefined) return;
     const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
     const ports = Option.getOrUndefined(yield* Effect.serviceOption(ThreadPorts));
+    const hosts = Option.getOrUndefined(yield* Effect.serviceOption(OnDemand));
     const orchestration = yield* Orchestration;
     const store = yield* ThreadStore;
     const runtimes = yield* ThreadRuntimes;
     const kept = keptMeasurements(
       config === undefined || config.databaseFile === ":memory:" ? undefined : config.dataDir,
     );
+    const pauser = makeIdlePauser({
+      hosts,
+      remote,
+      store: {
+        get: () => kept.get().pauses,
+        set: (pauses) => kept.set({ ...kept.get(), pauses }, Date.now()),
+      },
+    });
     const measured = () =>
       remote.list().flatMap((machine) => {
         const kind = onDemandWorkerKind(machine);
@@ -169,6 +194,14 @@ export const IdleMeasureLive = Layer.effectDiscard(
       const online = new Set(
         machines.flatMap(({ machine }) => (machine.onlineSince === undefined ? [] : [machine.id])),
       );
+      const followed = new Set(
+        machines.flatMap(({ machine }) =>
+          online.has(machine.id) ||
+          openPause(kept.get().pauses, machine.name)?.pausedAt !== undefined
+            ? [machine.id]
+            : [],
+        ),
+      );
       const threads = (yield* store.listThreads).filter(
         (thread) => !(thread.spawnedBy === undefined && thread.parked === true),
       );
@@ -176,7 +209,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
       const finished = new Set<ThreadId>();
       const workspaces = new Set(
         threads.flatMap((thread) =>
-          thread.workspaceId !== undefined && online.has(hostOf(effectiveCheckout(thread)))
+          thread.workspaceId !== undefined && followed.has(hostOf(effectiveCheckout(thread)))
             ? [thread.workspaceId]
             : [],
         ),
@@ -190,37 +223,55 @@ export const IdleMeasureLive = Layer.effectDiscard(
       }
       const plainWakes = yield* store.listThreadWakes;
       let spans = kept.get().spans;
+      const candidates: PauseCandidate[] = [];
       for (const { machine, kind } of machines) {
         const up = online.has(machine.id);
         const atWork = threads.filter(
           (thread) => hostOf(effectiveCheckout(thread)) === machine.id && !finished.has(thread.id),
         );
         const each: IdleThreadFacts[] = [];
-        if (up)
-          for (const thread of atWork) {
-            const summary = yield* runtimes.summaryOf(thread.id);
-            if (summary === undefined) continue;
-            const terminalBusy =
-              ports === undefined ? undefined : yield* ports.terminalBusyNow(thread.id);
-            each.push(
-              facts(
-                thread,
-                summary,
-                entries.get(thread.id),
-                plainWakes.filter((wake) => wake.threadId === thread.id),
-                terminalBusy,
-              ),
-            );
-          }
+        const due: number[] = [];
+        let owed = false;
+        for (const thread of followed.has(machine.id) ? atWork : []) {
+          const summary = yield* runtimes.summaryOf(thread.id);
+          if (summary === undefined) continue;
+          const terminalBusy =
+            !up || ports === undefined ? undefined : yield* ports.terminalBusyNow(thread.id);
+          const read = facts(
+            thread,
+            summary,
+            entries.get(thread.id),
+            plainWakes.filter((wake) => wake.threadId === thread.id),
+            terminalBusy,
+          );
+          for (const wake of read.wakes) if (wake.at !== undefined) due.push(wake.at);
+          if (read.queued > 0) owed = true;
+          if (up) each.push(read);
+        }
         spans = addSample(spans, { name: machine.name, kind }, classifyMachine(up, each), now);
+        const nextWakeAt = due.length === 0 ? undefined : Math.min(...due);
+        const pastDue = due.filter((at) => at <= now);
+        candidates.push({
+          id: machine.id,
+          name: machine.name,
+          owner: machine.owner,
+          kind,
+          online: up,
+          span: spans.findLast((span) => span.machine === machine.name),
+          atWork: atWork.map((thread) => ({ worker: thread.spawnedBy !== undefined })),
+          nextWakeAt,
+          owedSince: pastDue.length > 0 ? Math.min(...pastDue) : owed ? now : undefined,
+        });
       }
       yield* kept.set({ ...kept.get(), spans }, now);
+      yield* pauser.consider(candidates);
     });
 
     const open = new Map<string, OpenWake>();
-    const record = (timing: ResumeTiming) =>
+    const record = (machineId: string, timing: ResumeTiming) =>
       Effect.gen(function* () {
         yield* kept.set({ ...kept.get(), wakes: [...kept.get().wakes, timing] }, Date.now());
+        yield* pauser.woke(machineId, timing);
         yield* Effect.logInfo("machine resume timing").pipe(
           Effect.annotateLogs({
             machine: timing.machine,
@@ -252,7 +303,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
         if (after === undefined) continue;
         if (now - after.wakeAt > RESUME_GIVE_UP_MS) {
           open.delete(machine.id);
-          yield* record(closeWake(after, now, "abandoned"));
+          yield* record(machine.id, closeWake(after, now, "abandoned"));
         } else open.set(machine.id, after);
       }
     });
@@ -281,7 +332,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
               },
               now,
             )!;
-            return later(record(closeWake(ready, now, "turn")));
+            return later(record(id, closeWake(ready, now, "turn")));
           }),
         ),
       onLimitWait: (thread, _wait, ended) =>
@@ -296,14 +347,16 @@ export const IdleMeasureLive = Layer.effectDiscard(
     });
 
     const summary = Effect.gen(function* () {
-      const { spans, wakes } = kept.get();
+      const { spans, wakes, pauses } = kept.get();
       if (spans.length === 0 && wakes.length === 0) return;
       const now = Date.now();
+      const over = (from: number) =>
+        JSON.stringify({
+          ...summarize(spans, wakes, from, now),
+          pause: summarizePauses(pauses, from, now),
+        });
       yield* Effect.logInfo("idle machine measurement").pipe(
-        Effect.annotateLogs({
-          week: JSON.stringify(summarize(spans, wakes, now - WEEK_MS, now)),
-          hour: JSON.stringify(summarize(spans, wakes, now - 60 * 60_000, now)),
-        }),
+        Effect.annotateLogs({ week: over(now - WEEK_MS), hour: over(now - 60 * 60_000) }),
       );
     });
 
@@ -313,6 +366,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
       Effect.forkScoped,
     );
     yield* look.pipe(
+      Effect.andThen(pauser.follow),
       quietly("wake look"),
       Effect.repeat(Schedule.spaced(LOOK_EVERY)),
       Effect.forkScoped,
