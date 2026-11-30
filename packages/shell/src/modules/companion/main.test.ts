@@ -150,7 +150,7 @@ describe("installCompanion", () => {
 
 /** A stand-in for Hyprland's request socket holding one companion window, recording dispatches. */
 const fakeHyprland = async (title: string) => {
-  const runtime = mkdtempSync(join(tmpdir(), "gram-hypr-"));
+  const runtime = mkdtempSync(join(tmpdir(), "gh-"));
   mkdirSync(join(runtime, "hypr", "test"), { recursive: true });
   const window = { at: [100, 100], size: [64, 64] };
   const dispatches: string[] = [];
@@ -176,6 +176,8 @@ const fakeHyprland = async (title: string) => {
     server.listen(join(runtime, "hypr", "test", ".socket.sock"), resolve),
   );
   const env = { ...process.env };
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
   Object.assign(process.env, {
     XDG_SESSION_TYPE: "wayland",
     HYPRLAND_INSTANCE_SIGNATURE: "test",
@@ -186,6 +188,7 @@ const fakeHyprland = async (title: string) => {
     dispatches,
     close: () => {
       process.env = env;
+      if (platform !== undefined) Object.defineProperty(process, "platform", platform);
       server.close();
     },
   };
