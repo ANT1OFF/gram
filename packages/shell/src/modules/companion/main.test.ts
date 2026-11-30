@@ -310,10 +310,11 @@ describe("installCompanion when Hyprland strands its window", () => {
   it("opens the window again once a monitor comes back and the window is on none", async () => {
     const hyprland = await fakeHyprland("Gram companion");
     try {
-      const { companion, companionApi, created } = setUp(true);
+      const { handle, companion, companionApi, created } = setUp(true);
       companionApi.open();
       companion.emit("ready-to-show");
       await vi.waitFor(() => expect(hyprland.listening()).toBe(true));
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1840, 16]));
 
       const before = hyprland.reads.clients;
       hyprland.emit("monitoradded>>HDMI-A-1");
@@ -323,11 +324,17 @@ describe("installCompanion when Hyprland strands its window", () => {
       expect(created).toHaveLength(1);
 
       hyprland.window.monitor = -1;
+      hyprland.window.at = [5000, 5000];
+      await handle.get(Channels.companionPlacement)?.(undefined, { sender: companion.webContents });
       hyprland.emit("monitorremoved>>HDMI-A-1");
       hyprland.emit("monitoradded>>HDMI-A-1");
       await vi.waitFor(() => expect(created).toHaveLength(2), { timeout: 3000 });
       expect(companion.isDestroyed()).toBe(true);
       expect(companionApi.isOpen()).toBe(true);
+
+      hyprland.window.monitor = 0;
+      created[1]?.emit("ready-to-show");
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1840, 16]));
     } finally {
       hyprland.close();
     }

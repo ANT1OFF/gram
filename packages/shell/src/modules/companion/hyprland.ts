@@ -181,10 +181,13 @@ export function readMonitors(json: string): readonly Monitor[] {
 export const readWorkAreas = (json: string): readonly Box[] =>
   readMonitors(json).map((monitor) => monitor.area);
 
-/** The work area holding most of `box`, or the first one. */
+/**
+ * The work area holding most of `box`, or, when it is on none (its monitor went away), the one
+ * nearest it.
+ */
 export function areaFor(box: Box, areas: readonly Box[]): Box | undefined {
   let best: Box | undefined;
-  let bestOverlap = -1;
+  let bestOverlap = 0;
   for (const area of areas) {
     const w = Math.min(box.x + box.width, area.x + area.width) - Math.max(box.x, area.x);
     const h = Math.min(box.y + box.height, area.y + area.height) - Math.max(box.y, area.y);
@@ -192,6 +195,19 @@ export function areaFor(box: Box, areas: readonly Box[]): Box | undefined {
     if (overlap > bestOverlap) {
       best = area;
       bestOverlap = overlap;
+    }
+  }
+  if (best !== undefined) return best;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const area of areas) {
+    const dx = Math.max(area.x - x, 0, x - (area.x + area.width));
+    const dy = Math.max(area.y - y, 0, y - (area.y + area.height));
+    const distance = dx * dx + dy * dy;
+    if (distance < nearest) {
+      best = area;
+      nearest = distance;
     }
   }
   return best;

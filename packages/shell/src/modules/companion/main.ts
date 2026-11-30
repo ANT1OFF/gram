@@ -336,7 +336,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       if (await placer.attached()) return;
       if ((await placer.areas()).length === 0) return;
       log("companion: its window lost its monitor; opening it again");
-      remember(true);
       replacing = old;
       old.destroy();
     });

@@ -30,6 +30,9 @@ describe("areaFor", () => {
     const areas = readWorkAreas(monitors);
     expect(areaFor({ x: 4000, y: 100, width: 64, height: 64 }, areas)).toEqual(areas[1]);
     expect(areaFor({ x: -9000, y: -9000, width: 64, height: 64 }, areas)).toEqual(areas[0]);
+    expect(areaFor({ x: -500, y: 100, width: 64, height: 64 }, areas.toReversed())).toEqual(
+      areas[0],
+    );
   });
 });
 
