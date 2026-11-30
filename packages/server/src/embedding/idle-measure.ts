@@ -6,7 +6,7 @@ import { DAY_MS } from "../zone-time.ts";
  * (a hosted server's own, or one relayed to this desktop through a signed-in server), whether its
  * compute could have been given back while its threads waited, which gate held it when not, what
  * each wait waited for, and how long a cold machine took from the wake that wanted it to the first
- * turn on it. Nothing here stops, pauses or starts anything: it is the measurement a decision to
+ * turn of the work that waited on it. Nothing here stops, pauses or starts anything: it is the measurement a decision to
  * pause idle machines would be made on. The gates are the safety conditions of such a pause:
  *
  * - `activity`: no turn, queued send, active tool, subagent or open approval or question;
@@ -220,9 +220,10 @@ export const pruneSpans = (spans: ReadonlyArray<IdleSpan>, before: number) =>
   spans.filter((span) => span.to >= before);
 
 /**
- * One cold wake of a machine: wanted while away, then back, its folders ready, and its first turn.
- * Each is epoch ms; one not reached is absent. `limitMs` is how long the first turn waited out a
- * provider limit after the machine was ready, counted apart from the session's start.
+ * One cold wake of a machine: wanted while away, then back, its folders ready, and the first turn
+ * of work that waited on it. Each is epoch ms; one not reached is absent. `limitMs` is how long
+ * that turn waited out a provider limit after the machine was ready, counted apart from the
+ * session's start.
  */
 export interface ResumeTiming {
   readonly machine: string;
@@ -232,8 +233,12 @@ export interface ResumeTiming {
   readonly readyAt?: number;
   readonly firstTurnAt?: number;
   readonly limitMs?: number;
-  /** `turn`: it reached its first turn; `abandoned`: given up on before (`RESUME_GIVE_UP_MS`). */
-  readonly outcome: "turn" | "abandoned";
+  /**
+   * `turn`: work that waited on it reached its first turn; `noWork`: it was ready with no work
+   * waiting on it, asked for ahead of work (a draft, a wake's lead) or for something that needs no
+   * turn there (a move), so no turn is its own; `abandoned`: given up on (`RESUME_GIVE_UP_MS`).
+   */
+  readonly outcome: "turn" | "noWork" | "abandoned";
 }
 
 /** A wake not at its first turn this long after is recorded as abandoned. */
@@ -261,6 +266,8 @@ export interface OpenWake {
   readonly wakeAt: number;
   readonly onlineAt?: number;
   readonly readyAt?: number;
+  /** The threads whose work waited on it while it wasn't ready: only their turns are its own. */
+  readonly for?: ReadonlyArray<string>;
   /** A provider limit the first turn waits out, since when; and what was waited out before. */
   readonly limitSince?: number;
   readonly limitMs?: number;
@@ -275,11 +282,23 @@ export interface WakeLook {
   readonly wantedSince?: number;
   /** Its threads' folders are back, or nothing is owed: a session may open on it. */
   readonly settled: boolean;
+  /**
+   * Its threads with work waiting to start on it: something queued (a send, or one being sent),
+   * or, while it is away, a session waiting on it, as a delivery to a thread at rest opens one.
+   * Not a session once it is back: its resume reopens the threads it put to rest, with no work.
+   */
+  readonly waiting?: ReadonlyArray<string>;
 }
 
+const withWaiting = (open: OpenWake, waiting: ReadonlyArray<string> | undefined): OpenWake => {
+  const added = (waiting ?? []).filter((thread) => !(open.for ?? []).includes(thread));
+  return added.length === 0 ? open : { ...open, for: [...(open.for ?? []), ...added] };
+};
+
 /**
- * The open wake of a machine after a look at it: one opens when a session waits on it while it is
- * away; it learns when the machine came back and when it settled. `undefined`: none open.
+ * The open wake of a machine after a look at it: one opens when something wants it while it is
+ * away; it learns when the machine came back and when it settled, and, until it settled, which
+ * threads' work waited on it. `undefined`: none open.
  */
 export const lookAtWake = (
   open: OpenWake | undefined,
@@ -288,9 +307,12 @@ export const lookAtWake = (
 ): OpenWake | undefined => {
   if (open === undefined) {
     if (look.onlineSince !== undefined || look.wantedSince === undefined) return undefined;
-    return { machine: look.name, kind: look.kind, wakeAt: look.wantedSince };
+    return withWaiting(
+      { machine: look.name, kind: look.kind, wakeAt: look.wantedSince },
+      look.waiting,
+    );
   }
-  let next = open;
+  let next = open.readyAt === undefined ? withWaiting(open, look.waiting) : open;
   if (
     next.onlineAt === undefined &&
     look.onlineSince !== undefined &&
@@ -305,6 +327,25 @@ export const lookAtWake = (
     next = { ...next, readyAt: Math.max(now, next.onlineAt) };
   return next;
 };
+
+/**
+ * Whether a turn of `thread` starting now is the wake's first turn: one of a thread whose work
+ * waited on it, or any turn while it isn't seen ready yet, which waited on it all the same. Any
+ * other turn on the machine came after it was ready, and isn't the wake's to time.
+ */
+export const isWakeTurn = (open: OpenWake, thread: string) =>
+  open.readyAt === undefined || (open.for ?? []).includes(thread);
+
+/**
+ * How a wake ends at a look, if it does now: `noWork` once it is ready with no work having waited
+ * on it, `abandoned` once it is older than `RESUME_GIVE_UP_MS`; `undefined` while it stays open.
+ */
+export const wakeEnd = (open: OpenWake, now: number): ResumeTiming["outcome"] | undefined =>
+  open.readyAt !== undefined && (open.for ?? []).length === 0
+    ? "noWork"
+    : now - open.wakeAt > RESUME_GIVE_UP_MS
+      ? "abandoned"
+      : undefined;
 
 /** The wake with a limit wait begun (`since`) or ended at `now`. */
 export const limitOnWake = (open: OpenWake, waiting: boolean, now: number): OpenWake => {
@@ -405,7 +446,8 @@ export const summarize = (
     );
   const online = byState.blocked + byState.eligible + byState.finished;
   const cold = wakes.filter((wake) => wake.wakeAt >= from && wake.wakeAt < to);
-  const reached = cold.filter((wake) => wake.outcome === "turn");
+  const ended = (outcome: ResumeTiming["outcome"]) =>
+    cold.filter((wake) => wake.outcome === outcome).length;
   const segment = (name: keyof ReturnType<typeof resumeSegments>) =>
     distribution(
       cold.flatMap((wake) => {
@@ -436,7 +478,9 @@ export const summarize = (
     eligibleWaitingOn: asMinutes(eligibleWaitingOn),
     resume: {
       wakes: cold.length,
-      abandoned: cold.length - reached.length,
+      /** Ready with no work waiting on them: asked for ahead, so no turn is theirs to time. */
+      noWork: ended("noWork"),
+      abandoned: ended("abandoned"),
       total: segment("total"),
       machine: segment("machine"),
       worktree: segment("worktree"),

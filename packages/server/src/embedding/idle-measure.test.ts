@@ -7,6 +7,7 @@ import {
   IDLE_GRACE_MS,
   type IdleSpan,
   type IdleThreadFacts,
+  isWakeTurn,
   limitOnWake,
   lookAtWake,
   percentile,
@@ -14,6 +15,7 @@ import {
   SAMPLE_EVERY_MS,
   summarize,
   type WakeLook,
+  wakeEnd,
 } from "./idle-measure.ts";
 
 /** A worker at rest that reported, with nothing armed and nothing running. */
@@ -186,6 +188,45 @@ describe("cold wake timings", () => {
       limit: 60_000,
       total: 94_000,
     });
+  });
+
+  it("ends a wake no work waited on once it is ready, timing no later turn as its own", () => {
+    // A draft's ask ahead starts the machine; nothing is sent on it while it comes back.
+    let wake = lookAtWake(undefined, look({ wantedSince: 0 }), 100);
+    wake = lookAtWake(wake, look({ onlineSince: 60_000 }), 60_500);
+    expect(wakeEnd(wake!, 60_500)).toBeUndefined();
+    wake = lookAtWake(wake, look({ onlineSince: 60_000, settled: true }), 61_000);
+    // Before, it stayed open, and the next turn on the machine, 20 minutes on, was its first.
+    expect(wakeEnd(wake!, 61_000)).toBe("noWork");
+    const timing = closeWake(wake!, 61_000, "noWork");
+    expect(resumeSegments(timing)).toEqual({ machine: 60_000, worktree: 1_000 });
+    expect(summarize([], [timing], 0, 120_000).resume).toMatchObject({
+      wakes: 1,
+      noWork: 1,
+      abandoned: 0,
+      session: { count: 0 },
+      total: { count: 0 },
+    });
+  });
+
+  it("times the first turn of the work that waited on it, not another thread's", () => {
+    let wake = lookAtWake(undefined, look({ wantedSince: 0, waiting: ["t-sent"] }), 100);
+    wake = lookAtWake(wake, look({ onlineSince: 30_000, waiting: ["t-sent"] }), 30_500);
+    wake = lookAtWake(wake, look({ onlineSince: 30_000, settled: true }), 31_000);
+    // Work queued once it is ready didn't wait on it.
+    wake = lookAtWake(
+      wake,
+      look({ onlineSince: 30_000, settled: true, waiting: ["t-later"] }),
+      32_000,
+    );
+    expect(wake?.for).toEqual(["t-sent"]);
+    expect(wakeEnd(wake!, 32_000)).toBeUndefined();
+    expect(isWakeTurn(wake!, "t-later")).toBe(false);
+    expect(isWakeTurn(wake!, "t-sent")).toBe(true);
+    // A turn that starts before a look saw it ready waited on it, whoever's it is.
+    expect(isWakeTurn({ ...W, wakeAt: 0, onlineAt: 1 }, "t-any")).toBe(true);
+    // Work that waits and never starts is given up on, as before.
+    expect(wakeEnd(wake!, 31 * 60_000)).toBe("abandoned");
   });
 
   it("opens no wake for a machine wanted while it is up, and forgets a reconnect it lost", () => {

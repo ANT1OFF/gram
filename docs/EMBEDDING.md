@@ -426,9 +426,12 @@ have been paused (`embedding/idle-measure.ts`): every minute, whether each threa
 with no queued send, open question, background task or busy terminal, no wake that reads the machine
 itself, and a last save that reached the remote; which of those held it when not; and what each
 wait waited for (the user, the orchestrator, CI or review, a run monitor, `schedule_wake`, a
-provider limit, or unknown). Each cold wake is timed from the session that wanted the host to the
-host's return, its folders being ready and the first turn, with a provider limit's wait counted
-apart. The measurements are kept for two weeks in `remote-access/idle-measure.json`, each wake is
+provider limit, or unknown). Each cold wake is timed from what wanted the host to the host's
+return, its folders being ready and the first turn of the work that waited on it (a send or
+delivery queued, or a session waiting, while the host wasn't ready), with a provider limit's wait
+counted apart. A wake that is ready with no work waiting on it, such as one a draft or a wake's
+lead asked for ahead, is recorded as `noWork`: no later turn on the host is timed as its first.
+The measurements are kept for two weeks in `remote-access/idle-measure.json`, each wake is
 logged as `machine resume timing`, and an hourly `idle machine measurement` log line sums up the
 last week and hour: eligible machine-minutes after a warm minute, minutes blocked by gate and
 blocker, and the resume latency's p50 and p95. Nothing here stops or starts a host. Desktop-relayed
