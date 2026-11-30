@@ -30,8 +30,13 @@ See [the design](design/desktop-worker-machines.md).
 
 Signed in to a hosted server (Settings → Machines → Hosted servers), its workspaces are listed
 under Orchestrators beside this computer's, and as tiles on the compact sidebar. Each row is the
-workspace's name with the server's mark, its first letter, at its edge. Opening one opens it in
-the server's own window, as **Open** on the Settings page does. A row says "signed out" when the
+workspace's name with the server's mark, its first letter, at its edge. Opening one shows it in
+the main window, beside the sidebar and under the title bar, where the server has a page for that
+(`workspace_pane_pages`): the server's own view, signed in as the app is, with no second sign-in.
+Elsewhere it opens in the server's own window, as **Open** on the Settings page does, and the
+row's menu always has **Open in its own window**. While a menu, a dialog, the palette, the Inbox
+or a toast of the app's own is over the pane, the server's view steps out of sight beneath it.
+Going to a local workspace or thread hides it. A row says "signed out" when the
 sign-in on this computer has ended, and shows the struck server glyph and "unreachable" when the
 server doesn't answer. It keeps the names the server gave last, and opening it goes to Settings
 to sign in again. Its menu also opens the server in Settings, or hides it from the sidebar.

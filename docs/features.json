@@ -795,17 +795,20 @@
     },
     {
       "name": "Hosted servers",
-      "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the server's own window), and lending this computer to them.",
+      "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the main window's pane where the server shows one, else in the server's own window), and lending this computer to them.",
       "code": [
         "apps/web/src/settings/hosted-*",
         "apps/web/src/routes/settings.hosted-servers.tsx",
         "apps/web/src/orchestration/hosted-workspace-rows.tsx",
+        "apps/web/src/orchestration/hosted-pane*.ts*",
+        "apps/web/src/routes/hosted.tsx",
         "apps/web/src/desktop/use-hosted-device.ts",
         "packages/shell/src/modules/device/**"
       ],
       "tests": [
         "apps/web/src/settings/hosted-*.test.tsx",
         "apps/web/src/orchestration/hosted-workspace-rows.test.tsx",
+        "apps/web/src/orchestration/hosted-pane.test.tsx",
         "packages/shell/src/modules/device/**/*.test.ts"
       ],
       "docs": [

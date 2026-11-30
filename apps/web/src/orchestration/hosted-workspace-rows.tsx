@@ -1,6 +1,6 @@
 import type { HostedDeviceView } from "@gram/contracts";
-import { useNavigate } from "@tanstack/react-router";
-import { AppWindow, EyeOff, ServerOff, Settings2 } from "lucide-react";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { AppWindow, EyeOff, PanelTop, ServerOff, Settings2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
 
 import {
@@ -32,9 +32,11 @@ export interface HostedRow {
   readonly state?: "signed out" | "unreachable";
   /** The server's words for what failed last, for the row's hover. */
   readonly problem?: string;
+  /** The server shows it in the main window's pane; else it opens in a window of its own. */
+  readonly panes?: true;
 }
 
-const hostOf = (origin: string): string => {
+export const hostOf = (origin: string): string => {
   try {
     return new URL(origin).host;
   } catch {
@@ -60,6 +62,7 @@ export const hostedRowsOf = (view: HostedDeviceView | null | undefined): HostedR
       name: workspace.name,
       ...(state === undefined ? {} : { state }),
       ...(server.problem === undefined ? {} : { problem: server.problem }),
+      ...(server.panes === true ? { panes: true as const } : {}),
     }));
   });
 
@@ -76,25 +79,26 @@ export const hostedRowHover = (row: HostedRow): string =>
       ? "Signed out on this computer: sign in again in Settings"
       : row.state === "unreachable"
         ? `Can't reach the server${row.problem === undefined ? "" : `: ${row.problem}`}`
-        : "Opens in its own window",
+        : row.panes === true
+          ? "Opens here, in the server's own view"
+          : "Opens in its own window",
   ].join("\n");
 
 /**
- * A hosted server's workspaces among this computer's, under Orchestrators: each row its name, and
- * at its edge the server's mark (its first letter), with "signed out" or the struck server glyph
- * and "unreachable" when it can't be shown. A row opens the workspace in the server's own window;
- * one that can't be shown opens Settings → Hosted servers, where it is signed in to again.
+ * Opens a hosted row: in the main pane where the server shows one, else in the server's own
+ * window, while it can be shown; else in Settings → Hosted servers, where it is signed in to
+ * again, as is a row the window refuses. `place: "window"` asks for its own window whatever the
+ * server shows.
  */
-/**
- * Opens a hosted row: in the server's own window while it can be shown, else in Settings → Hosted
- * servers, where it is signed in to again, as is a row the window refuses.
- */
-export function useOpenHostedRow(): (row: HostedRow) => void {
+export function useOpenHostedRow(): (row: HostedRow, place?: "window") => void {
   const navigate = useNavigate();
   const bridge = hostedDeviceBridge();
   const toSettings = () => void navigate({ to: "/settings/hosted-servers" });
-  return (row) => {
-    if (row.state !== undefined || bridge?.openSite === undefined) return toSettings();
+  return (row, place) => {
+    if (row.state !== undefined) return toSettings();
+    if (place === undefined && row.panes === true && bridge?.showPane !== undefined)
+      return void navigate({ to: "/hosted", search: { origin: row.origin, workspace: row.id } });
+    if (bridge?.openSite === undefined) return toSettings();
     void bridge.openSite(row.origin, row.id).then(
       (done) => {
         if (!done.ok) toSettings();
@@ -104,11 +108,38 @@ export function useOpenHostedRow(): (row: HostedRow) => void {
   };
 }
 
+/** The hosted row the main pane shows now, as `origin workspace`, if any. */
+export const useHostedRowHere = (): string | undefined =>
+  useRouterState({
+    select: (state) => {
+      if (state.location.pathname !== "/hosted") return undefined;
+      const { origin, workspace } = state.location.search as Record<string, unknown>;
+      return typeof origin === "string" && typeof workspace === "string"
+        ? `${origin} ${workspace}`
+        : undefined;
+    },
+  });
+
+/** The hosted row the main pane shows now, for the title bar to name it. */
+export function useHostedRowShown(): HostedRow | undefined {
+  const here = useHostedRowHere();
+  const rows = useHostedRows();
+  return here === undefined ? undefined : rows.find((row) => `${row.origin} ${row.id}` === here);
+}
+
+/**
+ * A hosted server's workspaces among this computer's, under Orchestrators: each row its name, and
+ * at its edge the server's mark (its first letter), with "signed out" or the struck server glyph
+ * and "unreachable" when it can't be shown. A row opens the workspace in the main pane where the
+ * server shows one, else in the server's own window; one that can't be shown opens Settings →
+ * Hosted servers, where it is signed in to again.
+ */
 export function HostedWorkspaceRows({ rows }: { rows: readonly HostedRow[] }) {
   const navigate = useNavigate();
   const bridge = hostedDeviceBridge();
   const toSettings = () => void navigate({ to: "/settings/hosted-servers" });
   const open = useOpenHostedRow();
+  const here = useHostedRowHere();
   const hide = (row: HostedRow) => void bridge?.showInSidebar?.(row.origin, false);
   return rows.map((row) => (
     <ContextMenu key={`${row.origin} ${row.id}`}>
@@ -128,11 +159,12 @@ export function HostedWorkspaceRows({ rows }: { rows: readonly HostedRow[] }) {
           {...{ [STOP]: "" }}
           data-testid="overview-hosted-workspace-row"
           aria-keyshortcuts="Shift+F10"
+          aria-current={here === `${row.origin} ${row.id}` ? "page" : undefined}
           aria-label={hostedRowHover(row).replaceAll("\n", ", ")}
           title={hostedRowHover(row)}
           onClick={() => open(row)}
           onKeyDown={(event: KeyboardEvent<HTMLElement>) => rowMenuKeys(event)}
-          className={cn(ROW, "min-w-0 flex-1")}
+          className={cn(ROW, "min-w-0 flex-1 aria-[current=page]:bg-sidebar-row-active")}
         >
           <span aria-hidden className={cn(DOT, "rounded-full bg-status-idle")} />
           <span className={cn(ROW_TITLE, "font-medium")}>{row.name}</span>
@@ -153,7 +185,16 @@ export function HostedWorkspaceRows({ rows }: { rows: readonly HostedRow[] }) {
         {SPACE_OF_A_FOLD}
       </ContextMenuTrigger>
       <ContextMenuContent data-testid="overview-hosted-workspace-menu">
-        <ContextMenuItem onClick={() => open(row)}>
+        {row.panes === true && bridge?.showPane !== undefined && (
+          <ContextMenuItem data-testid="overview-hosted-open" onClick={() => open(row)}>
+            <PanelTop aria-hidden className="size-icon-row" />
+            Open
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem
+          data-testid="overview-hosted-own-window"
+          onClick={() => open(row, "window")}
+        >
           <AppWindow aria-hidden className="size-icon-row" />
           Open in its own window
         </ContextMenuItem>

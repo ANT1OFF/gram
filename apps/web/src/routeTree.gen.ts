@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as HostedRouteImport } from './routes/hosted'
 import { Route as NewRouteImport } from './routes/new'
 import { Route as NewTaskRouteImport } from './routes/new-task'
 import { Route as NewWorkspaceRouteImport } from './routes/new-workspace'
@@ -50,6 +51,11 @@ import { Route as WWorkspaceIdMemoryRouteImport } from './routes/w/$workspaceId.
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HostedRoute = HostedRouteImport.update({
+  id: '/hosted',
+  path: '/hosted',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NewRoute = NewRouteImport.update({
@@ -236,6 +242,7 @@ const WWorkspaceIdMemoryRoute = WWorkspaceIdMemoryRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/hosted': typeof HostedRoute
   '/new': typeof NewRoute
   '/new-task': typeof NewTaskRoute
   '/new-workspace': typeof NewWorkspaceRoute
@@ -275,6 +282,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/hosted': typeof HostedRoute
   '/new': typeof NewRoute
   '/new-task': typeof NewTaskRoute
   '/new-workspace': typeof NewWorkspaceRoute
@@ -314,6 +322,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/hosted': typeof HostedRoute
   '/new': typeof NewRoute
   '/new-task': typeof NewTaskRoute
   '/new-workspace': typeof NewWorkspaceRoute
@@ -355,6 +364,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/hosted'
     | '/new'
     | '/new-task'
     | '/new-workspace'
@@ -394,6 +404,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/hosted'
     | '/new'
     | '/new-task'
     | '/new-workspace'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/hosted'
     | '/new'
     | '/new-task'
     | '/new-workspace'
@@ -472,6 +484,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  HostedRoute: typeof HostedRoute
   NewRoute: typeof NewRoute
   NewTaskRoute: typeof NewTaskRoute
   NewWorkspaceRoute: typeof NewWorkspaceRoute
@@ -490,6 +503,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hosted': {
+      id: '/hosted'
+      path: '/hosted'
+      fullPath: '/hosted'
+      preLoaderRoute: typeof HostedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/new': {
@@ -822,6 +842,7 @@ const SettingsRouteWithChildren = SettingsRoute._addFileChildren(
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  HostedRoute: HostedRoute,
   NewRoute: NewRoute,
   NewTaskRoute: NewTaskRoute,
   NewWorkspaceRoute: NewWorkspaceRoute,

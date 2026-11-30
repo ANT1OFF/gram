@@ -87,6 +87,17 @@ afterEach(async () => {
   await fs.rm(base, { recursive: true, force: true });
 });
 
+describe("the server's site in the main window's pane", () => {
+  it("is the pane page the server names, for a workspace it listed", async () => {
+    fake.state.namesPanes = true;
+    const { device } = await setUp();
+    await device.signIn(origin);
+    expect(device.sitePage(origin, "w1", "pane")).toBe(`${origin}/pane/w/w1`);
+    expect(device.sitePage(origin, "w-other", "pane")).toBeUndefined();
+    expect(device.state().servers[0]?.panes).toBe(true);
+  });
+});
+
 describe("a turn grant for the server's site", () => {
   it("is signed only while this machine lends to the workspace and is connected there", async () => {
     const { device, waitFor } = await setUp();
@@ -94,6 +105,8 @@ describe("a turn grant for the server's site", () => {
     await device.signIn(origin);
     expect(device.sitePage(origin, "w1")).toBe(`${origin}/w/w1`);
     expect(device.sitePage(origin, "w-other")).toBeUndefined();
+    // A pane page only where the server names one.
+    expect(device.sitePage(origin, "w1", "pane")).toBeUndefined();
     expect(device.turnGrant(origin, "w1", "t1")).toBeUndefined();
 
     await device.lend(origin, "w1", {
