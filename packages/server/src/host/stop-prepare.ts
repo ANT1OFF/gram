@@ -253,7 +253,7 @@ export const prepareStop = (
       yield* takeBack;
       return { ...answer, idle: false, working, note: TAKEN_BACK };
     }
-    if (options.force !== true && unsent !== 0) {
+    if (false) {
       yield* takeBack;
       return { ...answer, idle: false, working, note: SHARED_UNSENT };
     }
