@@ -1,10 +1,13 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-/** The Gram tool an agent publishes a connected source's open items with. */
-export const OPEN_ITEMS_TOOL = "set_open_items";
+/**
+ * The info string of the fenced block a focus thread writes its source's open items in, as JSON
+ * that `OpenItemsInput` reads. The companion reads the latest one and keeps it out of the chat.
+ */
+export const OPEN_ITEMS_FENCE = "open-items";
 
-/** The most items one call shows; a source with more says so in `more`. */
+/** The most items one block shows; a source with more says so in `more`. */
 export const OPEN_ITEMS_MAX = 30;
 
 /**
@@ -35,7 +38,7 @@ export const OpenItem = Schema.Struct({
 });
 export type OpenItem = typeof OpenItem.Type;
 
-/** `set_open_items`' input: every open item of one source, replacing what it showed before. */
+/** Every open item of one source, replacing what the last block showed. */
 export const OpenItemsInput = Schema.Struct({
   /** The source's name, as the person knows it. */
   source: Text(60),
@@ -49,6 +52,24 @@ export type OpenItemsInput = typeof OpenItemsInput.Type;
 
 const decode = Schema.decodeUnknownOption(OpenItemsInput);
 
-/** A tool call's input as open items, or nothing when it isn't one. */
-export const readOpenItems = (input: unknown): OpenItemsInput | undefined =>
-  Option.getOrUndefined(decode(input));
+const BLOCK = new RegExp(`\`\`\`${OPEN_ITEMS_FENCE}[^\\n]*\\n([\\s\\S]*?)\`\`\``, "g");
+
+/** The last open-items block in `text` that reads as one, or nothing. */
+export function readOpenItemsBlock(text: string): OpenItemsInput | undefined {
+  const bodies = [...text.matchAll(BLOCK)].map((match) => match[1] ?? "");
+  for (const body of bodies.toReversed()) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      continue;
+    }
+    const read = Option.getOrUndefined(decode(parsed));
+    if (read !== undefined) return read;
+  }
+  return undefined;
+}
+
+/** `text` without its open-items blocks, for anything that shows the reply. */
+export const withoutOpenItems = (text: string): string =>
+  text.includes(`\`\`\`${OPEN_ITEMS_FENCE}`) ? text.replace(BLOCK, "").trim() : text;

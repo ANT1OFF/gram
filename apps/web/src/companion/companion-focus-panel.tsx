@@ -1,4 +1,4 @@
-import type { OpenItem, ThreadId } from "@gram/contracts";
+import type { ThreadId } from "@gram/contracts";
 import { Globe, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
@@ -8,9 +8,11 @@ import { Button } from "@/components/ui/button";
 import { useLatest, useSubscription } from "@/lib/effects";
 import { notificationTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { Spinner } from "@/motion";
 
 import { askAbout, itemSections, type ShownItems } from "./companion-focus";
 import { isStale, useFocusItems, type FocusThread } from "./companion-focus-thread";
+import type { OpenItem } from "./open-items";
 
 const itemTime = (at: string | undefined): string | undefined => {
   if (at === undefined) return undefined;
@@ -194,7 +196,7 @@ function FocusHead({ focus, readAt }: { focus: FocusThread; readAt: number | und
         disabled={focus.busy}
         onClick={focus.refresh}
       >
-        <RefreshCw aria-hidden className={cn(focus.busy && "animate-spin")} />
+        {focus.busy ? <Spinner aria-hidden /> : <RefreshCw aria-hidden />}
       </Button>
     </div>
   );

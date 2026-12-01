@@ -13,17 +13,13 @@ import {
   withoutFocusControl,
 } from "./companion-focus";
 import { isStale } from "./companion-focus-thread";
+import { textOf } from "./companion-model";
 import { applyChoice, currentChoice, workspaceChoices } from "./companion-workspace";
 
-const call = (input: unknown, state = "output-available") =>
-  ({
-    type: "dynamic-tool",
-    toolName: "mcp__gram__set_open_items",
-    toolCallId: `c-${Math.random()}`,
-    state,
-    input,
-    ...(state === "output-available" ? { output: {} } : {}),
-  }) as unknown as GramUIMessage["parts"][number];
+const call = (input: unknown, body = JSON.stringify(input)): GramUIMessage["parts"][number] => ({
+  type: "text",
+  text: `Done.\n\n\`\`\`open-items\n${body}\n\`\`\``,
+});
 
 const said = (id: string, role: "user" | "assistant", text: string) =>
   ({ id, role, parts: [{ type: "text", text }] }) as GramUIMessage;
@@ -66,7 +62,7 @@ describe("a focus's settings", () => {
     expect(text).toContain("`src` MCP server");
     expect(text).toContain("Read only.");
     expect(text).toContain("Never approve anything for them.");
-    expect(text).toContain("set_open_items");
+    expect(text).toContain("`open-items` block");
     expect(text.endsWith("Mine only.")).toBe(true);
   });
 });
@@ -117,13 +113,14 @@ describe("a focus among the companion's choices", () => {
 });
 
 describe("a focus's open items", () => {
-  it("are the latest call that went through, read as open items", () => {
+  it("are the latest block that reads as open items, and stay out of the reply's text", () => {
     const messages = [
       message("m1", [call(items("Older"))]),
       message("m2", [call(items("Newest"))]),
-      message("m3", [call(items("Still running"), "input-available")]),
+      message("m3", [call(items("Cut off"), '{"source": ')]),
       message("m4", [call({ source: "Source", items: [{ kind: "nope", title: "Bad" }] })]),
     ];
+    expect(textOf(messages[1]!)).toBe("Done.");
     expect(latestOpenItems(messages)?.items.map((i) => i.title)).toEqual(["Newest"]);
     expect(latestOpenItems(messages)?.messageId).toBe("m2");
     expect(latestOpenItems([])).toBeUndefined();

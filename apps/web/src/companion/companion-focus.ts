@@ -1,21 +1,18 @@
-import {
-  OPEN_ITEMS_TOOL,
-  readOpenItems,
-  type GramUIMessage,
-  type OpenItem,
-  type OpenItemsInput,
-  ThreadId,
-} from "@gram/contracts";
-
+import { ThreadId, type GramUIMessage } from "@gram/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { isToolPart, toolNameOf } from "@/thread/parts";
+import {
+  OPEN_ITEMS_FENCE,
+  readOpenItemsBlock,
+  type OpenItem,
+  type OpenItemsInput,
+} from "./open-items";
 
 /**
  * A focus: the companion turned toward one connected source, read through the MCP server the
  * person's agent already has. Its own thread holds the standing instructions, answers questions
- * about the source and keeps its open items with `set_open_items`. Configured by the person, kept
+ * about the source and writes its open items in an `open-items` block. Configured by the person, kept
  * on this machine; Gram names no source of its own.
  */
 export interface FocusSource {
@@ -93,7 +90,7 @@ export function readFocuses(stored: unknown): readonly FocusSource[] {
   });
 }
 
-/** The first words of a refresh, which the standing instructions answer with `set_open_items`. */
+/** The first words of a refresh, which the standing instructions answer with an `open-items` block. */
 export const REFRESH_WORDS = "Refresh open items";
 
 /**
@@ -108,7 +105,7 @@ export function focusInstructions(source: FocusSource): string {
     "Standing instructions:",
     `- Answer and summarise the person's ${source.name} work: what waits on them, approvals, runs and why they stopped, flows, agents, and the Gram threads ${source.name} started (Gram's \`list_threads\` shows who started each).`,
     `- Read only. Don't call a tool that starts, stops, decides, approves, edits, sends or changes access in ${source.name}. If the person asks for one, say what you would call; they confirm it, and the call asks them through Gram's approval as any tool does. Never approve anything for them.`,
-    `- When a message starts "${REFRESH_WORDS}", read what is open now with read tools only, then call Gram's \`${OPEN_ITEMS_TOOL}\` once with source "${source.name}": what waits on the person, pending approvals, runs that failed in the last day and runs still going, newest first, each with its link and the source's id as \`ref\`. Call it on every refresh, even when nothing changed, since the call is what the person sees. Put what you couldn't read in \`notChecked\`. Then reply in one line.`,
+    `- When a message starts "${REFRESH_WORDS}", read what is open now with read tools only, then reply in one line followed by a fenced \`${OPEN_ITEMS_FENCE}\` block of JSON, which the companion shows as a list and hides from the chat: {"source": "${source.name}", "items": [{"kind": "waiting" | "approval" | "failed" | "running" | "info", "title", "detail"?, "at"? (ISO time), "link"? (https), "ref"? (the source's id)}], "notChecked"?: [what you couldn't read]}. List what waits on the person, pending approvals, runs that failed in the last day and runs still going, newest first, at most 30. Write the block on every refresh, even when nothing changed.`,
     "- Keep replies short and lead with what needs the person.",
     ...(source.notes === undefined ? [] : ["", "The person adds:", source.notes]),
   ].join("\n");
@@ -127,25 +124,22 @@ export const withoutFocusControl = (history: readonly GramUIMessage[]): readonly
 
 /** A refresh, short enough to sit in the thread unnoticed. */
 export const refreshAsk = (source: FocusSource): string =>
-  `${REFRESH_WORDS} for ${source.name}: read only, then \`${OPEN_ITEMS_TOOL}\` even if nothing changed.`;
+  `${REFRESH_WORDS} for ${source.name}: read only, then the \`${OPEN_ITEMS_FENCE}\` block even if nothing changed.`;
 
 /** The latest open items a thread showed, and the message that showed them. */
 export interface ShownItems extends OpenItemsInput {
   readonly messageId: string;
 }
 
-const isOpenItemsCall = (name: string): boolean =>
-  name === OPEN_ITEMS_TOOL || name.endsWith(`__${OPEN_ITEMS_TOOL}`);
-
-/** The open items of the thread's latest `set_open_items` call that went through, or none yet. */
+/** The open items of the thread's latest reply that wrote a block, or none yet. */
 export function latestOpenItems(messages: readonly GramUIMessage[]): ShownItems | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i]!;
+    if (message.role !== "assistant") continue;
     for (let j = message.parts.length - 1; j >= 0; j--) {
       const part = message.parts[j]!;
-      if (!isToolPart(part) || !isOpenItemsCall(toolNameOf(part))) continue;
-      if (part.state !== "output-available") continue;
-      const read = readOpenItems(part.input);
+      if (part.type !== "text" || !part.text.includes(OPEN_ITEMS_FENCE)) continue;
+      const read = readOpenItemsBlock(part.text);
       if (read !== undefined) return { ...read, messageId: message.id };
     }
   }

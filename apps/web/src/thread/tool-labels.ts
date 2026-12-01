@@ -45,7 +45,6 @@ const GRAM_TOOLS: Readonly<Record<string, Verbs>> = {
   cancel_wake: ["Cancelling a wake", "Cancelled a wake"],
   set_title: ["Naming the thread", "Named the thread"],
   set_plan: ["Updating the plan", "Updated the plan"],
-  set_open_items: ["Listing open items", "Listed open items"],
   mark_chapter: ["Marking a chapter", "Marked a chapter"],
   mark_completed: ["Marking it done", "Marked it done"],
   set_unread: ["Marking it unread", "Marked it unread"],

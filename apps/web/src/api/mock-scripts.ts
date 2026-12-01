@@ -1029,7 +1029,7 @@ export const echoScript: Script = (input, ids) => {
   const workspaceMatch = /\b(create|change)\b.*\bworkspace\b/i.exec(input.text);
   const workspaceId = workspaceMatch === null ? "" : ids();
   const longWriteId = /\bwrite\b.*\blong file\b/i.test(input.text) ? ids() : "";
-  const itemsId = /\bRefresh open items\b/.test(input.text) ? ids() : "";
+  const refreshing = /\bRefresh open items\b/.test(input.text);
   const { base64: _, ...stored } = MOCK_TOOL_IMAGE;
   return [
     status("running", "Thinking…"),
@@ -1054,12 +1054,13 @@ export const echoScript: Script = (input, ids) => {
       ? []
       : workspaceSteps(m, workspaceId, workspaceMatch?.[1]?.toLowerCase() === "create")),
     ...(chart ? [chartWidgetStep(m)] : []),
-    ...(itemsId === ""
-      ? []
-      : [
-          ...toolCall(m, itemsId, "mcp__gram__set_open_items", MOCK_OPEN_ITEMS, 100),
-          toolResult(m, itemsId, { shown: MOCK_OPEN_ITEMS.items.length }),
-        ]),
+    ...(refreshing
+      ? text(
+          m,
+          "t-items",
+          `Two items open.\n\n\`\`\`open-items\n${JSON.stringify(MOCK_OPEN_ITEMS)}\n\`\`\``,
+        )
+      : []),
     ...finish(m),
   ];
 };
