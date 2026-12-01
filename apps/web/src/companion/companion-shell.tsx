@@ -29,7 +29,7 @@ import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
 import { withoutFocusControl } from "./companion-focus";
-import { FocusFoot, FocusPanel } from "./companion-focus-panel";
+import { FocusBottom, FocusTop } from "./companion-focus-slot";
 import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
@@ -297,7 +297,7 @@ function Bubble({
         plan={plan}
         busy={busy}
       />
-      {focus !== undefined && <FocusPanel focus={focus} />}
+      {focus !== undefined && <FocusTop focus={focus} />}
       <div
         className={cn(
           "flex min-h-0 flex-col gap-2 overflow-y-auto",
@@ -347,7 +347,7 @@ function Bubble({
           }
         />
       )}
-      {focus !== undefined && <FocusFoot name={focus.source.name} />}
+      {focus !== undefined && <FocusBottom focus={focus} />}
     </section>
   );
 }

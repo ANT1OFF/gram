@@ -1,6 +1,6 @@
 import { COMPANION_ALL_WORKSPACES, type ThreadId } from "@gram/contracts";
 import { Check, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { useLayoutSync, useSubscription } from "@/lib/effects";
@@ -10,7 +10,7 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
-import { focusChoice, readFocusSource } from "./companion-focus";
+import { focusChoice } from "./companion-focus";
 import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
@@ -51,57 +51,7 @@ export function useCompanionDocument(windowed: boolean): void {
   }, [windowed]);
 }
 
-function AddFocus({ onDone }: { onDone: () => void }) {
-  const saveFocus = useCompanion((s) => s.saveFocus);
-  const setFocus = useCompanion((s) => s.setFocus);
-  const [server, setServer] = useState("");
-  const [name, setName] = useState("");
-  const [why, setWhy] = useState<string | undefined>(undefined);
-  return (
-    <form
-      data-testid="companion-add-focus"
-      className="flex flex-col gap-1.5 px-1.5 pt-1"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const read = readFocusSource({ server, name });
-        if (!read.ok) return setWhy(read.why);
-        saveFocus(read.source);
-        setFocus(read.source.id);
-        onDone();
-      }}
-    >
-      <label className="flex flex-col gap-0.5">
-        <span className="text-subtle">MCP server</span>
-        <input
-          data-testid="companion-focus-server"
-          value={server}
-          onChange={(event) => setServer(event.target.value)}
-          placeholder="as your agent's config names it"
-          className="h-7 rounded-xs border border-edge bg-transparent px-1.5 outline-none focus-visible:border-primary"
-        />
-      </label>
-      <label className="flex flex-col gap-0.5">
-        <span className="text-subtle">Name</span>
-        <input
-          data-testid="companion-focus-name"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="the server's name when empty"
-          className="h-7 rounded-xs border border-edge bg-transparent px-1.5 outline-none focus-visible:border-primary"
-        />
-      </label>
-      {why !== undefined && <span className="text-destructive">{why}</span>}
-      <div className="flex justify-end gap-1">
-        <Button type="button" size="xs" variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button type="submit" size="xs" data-testid="companion-focus-save">
-          Focus
-        </Button>
-      </div>
-    </form>
-  );
-}
+const AddFocus = lazy(() => import("./companion-focus-add"));
 
 function WorkspacePicker() {
   const workspaces = useWorkspaces();
@@ -212,7 +162,9 @@ function WorkspacePicker() {
           );
         })}
         {adding ? (
-          <AddFocus onDone={() => setAdding(false)} />
+          <Suspense>
+            <AddFocus onDone={() => setAdding(false)} />
+          </Suspense>
         ) : (
           <button
             type="button"
