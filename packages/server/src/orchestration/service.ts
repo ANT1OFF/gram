@@ -10,7 +10,8 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { withOwnedBranch } from "../git/worker-pr.ts";
 import { contextPct, workerErrorOf } from "./ledger.ts";
-import { makeIdleCompactor } from "./idle-compact.ts";
+import { wakesOf } from "./outbox.ts";
+import { makeIdleCompactor, workerAwaitsOf } from "./idle-compact.ts";
 import { contextNote, rosterOf, userHoldLapsesAt } from "./rules.ts";
 import { sameTaskModel } from "./task-selection.ts";
 import type { OrchestrationShape } from "./service/shape.ts";
@@ -260,12 +261,10 @@ export const OrchestrationLive = Layer.effect(
           const state = own ?? (yield* listeningWorkspace(thread));
           if (state === undefined) return undefined;
           const { enabled, kinds } = idleCompactOf(state.charter);
-          return {
-            workspaceId: state.workspace.id,
-            enabled,
-            kinds,
-            kind: own === undefined ? ("worker" as const) : ("orchestrator" as const),
-          };
+          const workspaceId = state.workspace.id;
+          if (own !== undefined) return { workspaceId, enabled, kinds, kind: "orchestrator" };
+          const awaits = workerAwaitsOf(thread, wakesOf(yield* readOutbox(workspaceId), thread.id));
+          return { workspaceId, enabled, kinds, kind: "worker", awaits };
         }),
       held: (thread) =>
         Effect.gen(function* () {

@@ -1,18 +1,27 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_CHARTER, type AgentEvent, type UserInput } from "@gram/contracts";
+import {
+  DEFAULT_CHARTER,
+  type AgentEvent,
+  type IdleCompactKind,
+  type UserInput,
+  type WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { ComposerPresence } from "../runtime/composer-presence.ts";
-import { FakeAgentControl } from "../runtime/fake-agent.ts";
+import { hasGit } from "../git/test-repo.ts";
+import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { Orchestration } from "./service.ts";
 import {
   completeTurn,
+  GIT_HEAVY,
   makeWorld,
   openOrchestrator,
   outboxOf,
   settle,
+  spawn,
   waitReal,
   withServer,
   type Server,
@@ -200,5 +209,110 @@ describe("idle compaction in a workspace", () => {
         }),
       );
     }),
+  );
+});
+
+/** The workspace's charter with `idleAutoCompactKinds` set as given, or left to the default. */
+const coverKinds = (workspaceId: WorkspaceId, kinds: ReadonlyArray<IdleCompactKind> | undefined) =>
+  Effect.gen(function* () {
+    const orchestration = yield* Orchestration;
+    const state = (yield* orchestration.listWorkspaces).find(
+      (each) => each.workspace.id === workspaceId,
+    );
+    const { idleAutoCompactKinds: _, ...charter } = state?.charter ?? DEFAULT_CHARTER;
+    yield* orchestration.setCharter(
+      workspaceId,
+      kinds === undefined ? charter : { ...charter, idleAutoCompactKinds: kinds },
+    );
+    yield* settle;
+  });
+
+/** A worker after a large turn that ends with `last` (a wake set, a report), idle from then. */
+const workerAfterLargeTurn = (
+  orchestrator: FakeSession,
+  feature: string,
+  last: (worker: FakeSession) => Effect.Effect<unknown, unknown>,
+) =>
+  Effect.gen(function* () {
+    const fake = yield* FakeAgentControl;
+    const worker = yield* spawn(orchestrator, { feature });
+    yield* worker.session.emit(large);
+    yield* last(worker.session);
+    yield* completeTurn(worker.session);
+    yield* settle;
+    const sent = () =>
+      fake.sessions.filter((s) => s.options.threadId === worker.thread.id).flatMap((s) => s.sent);
+    return { ...worker, sent };
+  });
+
+const wakeIn = (inMinutes: number) => (worker: FakeSession) =>
+  worker.callTool("schedule_wake", { inMinutes, note: "look at the checks again" });
+
+describe.skipIf(!hasGit)("idle compaction of a worker", () => {
+  it.effect(
+    "compacts a worker that waits on a wake due after its cache expires, by default",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const worker = yield* workerAfterLargeTurn(session, "waits", wakeIn(120));
+          yield* pass(54 * MIN);
+          expect(worker.sent().filter(isIdleCompact)).toEqual([]);
+          yield* pass(2 * MIN);
+          expect(worker.sent().filter(isIdleCompact)).toEqual([
+            {
+              text: "/compact",
+              notice: { kind: "idleCompact", contextTokens: 403_004, workspaceId },
+            },
+          ]);
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "doesn't compact a worker with nothing armed to bring it back",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          yield* coverKinds(workspaceId, ["orchestrator", "worker"]);
+          const worker = yield* workerAfterLargeTurn(session, "finished", (agent) =>
+            agent.callTool("report", { state: "done", summary: "Merged." }),
+          );
+          yield* pass(62 * MIN);
+          expect(worker.sent().filter(isIdleCompact)).toEqual([]);
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "doesn't compact a worker whose wake comes before its cache expires",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session } = yield* openOrchestrator(world);
+          const worker = yield* workerAfterLargeTurn(session, "soon", wakeIn(58));
+          yield* pass(57 * MIN);
+          expect(worker.sent().filter(isIdleCompact)).toEqual([]);
+        }),
+      ),
+    GIT_HEAVY,
+  );
+
+  it.effect(
+    "leaves a waiting worker alone where the workspace covers the orchestrator only",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          yield* coverKinds(workspaceId, ["orchestrator"]);
+          const worker = yield* workerAfterLargeTurn(session, "opted-out", wakeIn(120));
+          yield* pass(62 * MIN);
+          expect(worker.sent().filter(isIdleCompact)).toEqual([]);
+        }),
+      ),
+    GIT_HEAVY,
   );
 });

@@ -33,5 +33,6 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "repository-check-setup",
   "memory-events",
   "session-carry",
+  "stop-detached",
 ]);
 export type HostFeature = typeof HostFeature.Type;

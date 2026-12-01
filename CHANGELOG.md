@@ -1,5 +1,59 @@
 # Changelog
 
+## [1.50.0](https://github.com/ANT1OFF/gram/compare/v1.49.0...v1.50.0) (2026-12-01)
+
+
+### Features
+
+* **orchestration:** compact idle workers that wait on a wake or monitor ([#1183](https://github.com/ANT1OFF/gram/issues/1183)) ([bce842f](https://github.com/ANT1OFF/gram/commit/bce842f7873e32e5534a6ffcafcdb06daa40e51e))
+
+## [1.49.0](https://github.com/ANT1OFF/gram/compare/v1.48.0...v1.49.0) (2026-11-30)
+
+
+### Features
+
+* **embedding:** an idle worker host is asked paused, and its wake is measured ([#1180](https://github.com/ANT1OFF/gram/issues/1180)) ([969bc54](https://github.com/ANT1OFF/gram/commit/969bc542b9d9fee0b6c1d72757f67e5a2cd37c5f))
+
+
+### Bug Fixes
+
+* **machines:** dial again at once when the relay server closes as it stops ([#1178](https://github.com/ANT1OFF/gram/issues/1178)) ([d184f4f](https://github.com/ANT1OFF/gram/commit/d184f4f67b1af5ac7e4e7be48040e887d7d950cf))
+* **machines:** time a cold wake to the first turn of work that waited on it ([#1177](https://github.com/ANT1OFF/gram/issues/1177)) ([e934006](https://github.com/ANT1OFF/gram/commit/e93400605976e5e5ce5917ae3dbdb97ea68a17d5))
+
+## [1.48.0](https://github.com/ANT1OFF/gram/compare/v1.47.0...v1.48.0) (2026-11-30)
+
+
+### Features
+
+* **device:** a hosted workspace opens in the main window's pane ([#1172](https://github.com/ANT1OFF/gram/issues/1172)) ([0a2503c](https://github.com/ANT1OFF/gram/commit/0a2503c207ba8baa1182b56db12c8c012f83b99f))
+* **embed:** a pane presentation without the app's own sidebar and title bar ([#1171](https://github.com/ANT1OFF/gram/issues/1171)) ([77be92a](https://github.com/ANT1OFF/gram/commit/77be92a60e55e58043e8920b86937b86291a8940))
+* hosted worker machines tell their provider when a turn runs ([#1166](https://github.com/ANT1OFF/gram/issues/1166)) ([073faa6](https://github.com/ANT1OFF/gram/commit/073faa63d8ee9f1765278fa85ebd071810fce9b5))
+* **machines:** a worker moved up from this computer keeps its one branch ([#1169](https://github.com/ANT1OFF/gram/issues/1169)) ([7c5ac27](https://github.com/ANT1OFF/gram/commit/7c5ac2767785aa0f3dfcc35e0a56df25a4f79845))
+* **machines:** move a worker to another machine with its work and its conversation ([#1150](https://github.com/ANT1OFF/gram/issues/1150)) ([e24b6aa](https://github.com/ANT1OFF/gram/commit/e24b6aab0a9072cc7e89a985503d9a409c8b4250))
+* **machines:** move a worker to or from this computer ([#1168](https://github.com/ANT1OFF/gram/issues/1168)) ([ffec589](https://github.com/ANT1OFF/gram/commit/ffec5895c7bd539b61958213dd3d536fdc85a069))
+* report worker machine memory kills ([#1147](https://github.com/ANT1OFF/gram/issues/1147)) ([e04f520](https://github.com/ANT1OFF/gram/commit/e04f520cafa11c99b423185e3140aeb79f09f09c))
+* **shared:** a numbered log of changes, and earlier versions kept by hash ([#1140](https://github.com/ANT1OFF/gram/issues/1140)) ([f18814b](https://github.com/ANT1OFF/gram/commit/f18814b956c58fb3eff3511262515c88b2006040))
+* tell the orchestrator of a worker idle with open work ([#1163](https://github.com/ANT1OFF/gram/issues/1163)) ([6e32b12](https://github.com/ANT1OFF/gram/commit/6e32b120f62b8cb4d8e5df610f7f95f1dc78bda9))
+* the orchestrator reruns a worker's failed CI jobs ([#1161](https://github.com/ANT1OFF/gram/issues/1161)) ([db727f3](https://github.com/ANT1OFF/gram/commit/db727f3044924f67f83cf60fb0e9496af6cdbd79))
+* the user's Done or Dismiss on Waiting on you wakes the thread that raised it ([#1162](https://github.com/ANT1OFF/gram/issues/1162)) ([de605ef](https://github.com/ANT1OFF/gram/commit/de605effce63413f5b183429ec921400a139355a))
+
+
+### Bug Fixes
+
+* a charter save finishes though the window closes while it waits ([#1175](https://github.com/ANT1OFF/gram/issues/1175)) ([6f21f0e](https://github.com/ANT1OFF/gram/commit/6f21f0e054efa00cd0145b9603c31d56e284dcee))
+* a multi-repo worker's PR pane names each repository once ([#1155](https://github.com/ANT1OFF/gram/issues/1155)) ([e47296a](https://github.com/ANT1OFF/gram/commit/e47296a99dae2f2ff4e6bc58eff4ddc189852d30))
+* a restart's resume keeps the same budget and card hold as a machine restart's ([#1165](https://github.com/ANT1OFF/gram/issues/1165)) ([72fb402](https://github.com/ANT1OFF/gram/commit/72fb4024839d7b081a1d9fa60cd0f8511b315a42))
+* an armed merge from another machine diffs its lanes in this machine's clone ([#1174](https://github.com/ANT1OFF/gram/issues/1174)) ([f9fc47e](https://github.com/ANT1OFF/gram/commit/f9fc47edc40030ca671103c498be98f6f98cbd74))
+* an update's brief relaunch no longer hides the workers it cut from the next boot ([#1160](https://github.com/ANT1OFF/gram/issues/1160)) ([14ed537](https://github.com/ANT1OFF/gram/commit/14ed537d0326ba7c6b4527afb7427c771f7bc547))
+* archive_thread holds a thread with a pending wake ([#1157](https://github.com/ANT1OFF/gram/issues/1157)) ([74148b1](https://github.com/ANT1OFF/gram/commit/74148b130055fbf081fdb6bf7fda14a5eb8f3ec7))
+* **machines:** a moved worker's source machine is woken, not taken as lost; a second move owes on ([#1167](https://github.com/ANT1OFF/gram/issues/1167)) ([952e2d6](https://github.com/ANT1OFF/gram/commit/952e2d6c2220c789f3523f0b28104123818b8efd))
+* send_message says when its message waits behind the user's card ([#1158](https://github.com/ANT1OFF/gram/issues/1158)) ([1538e33](https://github.com/ANT1OFF/gram/commit/1538e33d3f4741acb459017379d03d7f30f26f0b))
+
+
+### Performance Improvements
+
+* **web:** keep host-only and server-only contracts out of the first paint ([#1156](https://github.com/ANT1OFF/gram/issues/1156)) ([4dd1697](https://github.com/ANT1OFF/gram/commit/4dd1697b0d1625784b4d9ef280538920d683575b))
+
 ## [1.47.0](https://github.com/ANT1OFF/gram/compare/v1.46.0...v1.47.0) (2026-11-29)
 
 

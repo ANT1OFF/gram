@@ -1486,12 +1486,19 @@ Source: [handoff](../packages/server/src/orchestration/service/handoff.ts).
 
 A large Claude thread left idle is compacted with its own `/compact` just before its one-hour
 prompt cache expires, so the next wake starts from a summary instead of writing the whole
-conversation into the cache again. It is on by default for each workspace's orchestrator;
-Settings → Workspaces (`idleAutoCompact`, `idleAutoCompactKinds`) turns it off or adds workers,
-and settings by chat can change both with the usual approval card.
+conversation into the cache again. It is on by default for each workspace's orchestrator and
+for its workers while they wait on something armed; Settings → Workspaces (`idleAutoCompact`,
+`idleAutoCompactKinds`) turns it off or leaves workers out (`["orchestrator"]`), and settings by
+chat can change both with the usual approval card.
 
 - **Which threads.** Claude only, with at least 150K tokens of context, when the last turn's
   cache writes were all one-hour writes. Codex reports no cache lifetime, so it never qualifies.
+- **Which workers.** Only one waiting on armed automation, as the ledger says it: a pending
+  `schedule_wake`, a run or PR monitor, or an auto-merge. One that finished, or waits on a person,
+  isn't compacted: no next turn is expected to use the summary. Nor is one whose soonest wake is
+  due before the compaction's deadline, since that wake's turn reads the warm cache itself. Both
+  are looked at again when it falls due. The wake or monitor itself holds nothing: it is Gram's,
+  not the agent's work, and what it delivers waits behind the compaction's turn.
 - **When.** 55 minutes after the start of the thread's last request, and at least 10 minutes
   after its turn ended. It must start within 59 minutes of that request; past that it is
   skipped.

@@ -978,7 +978,7 @@ export const planSettingsChanges = (
         const decoded = decodeWith(Schema.NonEmptyArray(IdleCompactKind), value);
         if (Result.isFailure(decoded)) {
           errors.push(
-            `${key}: expected a non-empty list of ${IdleCompactKind.literals.join(", ")}, or null for the orchestrator only.`,
+            `${key}: expected a non-empty list of ${IdleCompactKind.literals.join(", ")}, or null for the default (the orchestrator, and workers waiting on a wake or monitor).`,
           );
         } else into[field] = [...new Set(decoded.success)];
         break;

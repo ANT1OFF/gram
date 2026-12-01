@@ -89,7 +89,17 @@
     "typescript/consistent-return": "off",
     // Gram's stores, bridges and services are closures typed with method signatures, so passing
     // `connection.get` or destructuring `getState()` never drops a `this` they would read.
-    "typescript/unbound-method": "off"
+    "typescript/unbound-method": "off",
+    // Turned on by oxlint 1.95's categories, measured and left off. no-unsafe-class-instance-
+    // assignment flags Effect Schema classes built as plain values and Electron windows that
+    // `BrowserWindow.fromWebContents` returns; react/refs flags handlers that read refs when they
+    // run, because they are passed to a section builder during render. Neither found a bug.
+    // exhaustive-effect-dependencies and memo-dependencies repeat react/exhaustive-deps, which
+    // stays on and whose disable directives carry their reasons.
+    "typescript/no-unsafe-class-instance-assignment": "off",
+    "react/refs": "off",
+    "react/exhaustive-effect-dependencies": "off",
+    "react/memo-dependencies": "off"
   },
   "overrides": [
     {

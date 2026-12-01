@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 import { withIdleCompact, withIdleCompactWorkers } from "./idle-compact-field";
 
 describe("idle compaction setting", () => {
-  it("is on for the orchestrator in a workspace that never set it", () => {
-    expect(idleCompactOf(DEFAULT_CHARTER)).toEqual({ enabled: true, kinds: ["orchestrator"] });
+  it("is on for the orchestrator and waiting workers in a workspace that never set it", () => {
+    expect(idleCompactOf(DEFAULT_CHARTER)).toEqual({
+      enabled: true,
+      kinds: ["orchestrator", "worker"],
+    });
   });
 
   it("stores off explicitly and on as the default", () => {
@@ -14,9 +17,9 @@ describe("idle compaction setting", () => {
     expect(withIdleCompact(off, true)).not.toHaveProperty("idleAutoCompact");
   });
 
-  it("adds workers alongside the orchestrator, and goes back to the default without them", () => {
-    const both = withIdleCompactWorkers(DEFAULT_CHARTER, true);
-    expect(idleCompactOf(both).kinds).toEqual(["orchestrator", "worker"]);
-    expect(withIdleCompactWorkers(both, false)).not.toHaveProperty("idleAutoCompactKinds");
+  it("leaves workers out explicitly, and goes back to the default with them", () => {
+    const alone = withIdleCompactWorkers(DEFAULT_CHARTER, false);
+    expect(idleCompactOf(alone).kinds).toEqual(["orchestrator"]);
+    expect(withIdleCompactWorkers(alone, true)).not.toHaveProperty("idleAutoCompactKinds");
   });
 });
