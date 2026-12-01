@@ -257,7 +257,7 @@ export const ALLOWLISTS = {
       "apps/web/src/components/theme-root.tsx": 1,
       "apps/web/src/composer/agent-fields.tsx": 1,
       "apps/web/src/composer/choices.tsx": 2,
-      "apps/web/src/composer/composer.tsx": 4,
+      "apps/web/src/composer/composer.tsx": 3,
       "apps/web/src/composer/draft-presence.ts": 1,
       "apps/web/src/composer/history.ts": 1,
       "apps/web/src/composer/mention-menu.tsx": 1,
