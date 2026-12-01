@@ -545,7 +545,11 @@ export const OrchestratorCharter = Schema.Struct({
    * decision; read it through `idleCompactOf`.
    */
   idleAutoCompact: Schema.optionalKey(Schema.Boolean),
-  /** The thread kinds it covers; absent is the orchestrator only. Read through `idleCompactOf`. */
+  /**
+   * The thread kinds it covers; absent is both, by the user's decision: the orchestrator, and a
+   * worker while it waits on a wake or monitor. `["orchestrator"]` leaves workers out. Read through
+   * `idleCompactOf`.
+   */
   idleAutoCompactKinds: Schema.optionalKey(Schema.Array(IdleCompactKind)),
   /**
    * Briefs the user approved, each started as a fresh worker on its schedule
@@ -605,12 +609,21 @@ export const briefFooterOf = (
   return footer === undefined || footer === "" ? undefined : footer;
 };
 
-/** Idle compaction as a workspace has it: on for its orchestrator unless the user says otherwise. */
+/** The kinds idle compaction covers where a workspace never chose: a worker only while it waits. */
+export const IDLE_COMPACT_DEFAULT_KINDS: ReadonlyArray<IdleCompactKind> = [
+  "orchestrator",
+  "worker",
+];
+
+/**
+ * Idle compaction as a workspace has it: on for its orchestrator, and its workers waiting on a wake
+ * or monitor, unless the user says otherwise.
+ */
 export const idleCompactOf = (
   charter: Pick<OrchestratorCharter, "idleAutoCompact" | "idleAutoCompactKinds"> | undefined,
 ): { readonly enabled: boolean; readonly kinds: ReadonlyArray<IdleCompactKind> } => ({
   enabled: charter?.idleAutoCompact ?? true,
-  kinds: charter?.idleAutoCompactKinds ?? ["orchestrator"],
+  kinds: charter?.idleAutoCompactKinds ?? IDLE_COMPACT_DEFAULT_KINDS,
 });
 /**
  * The charter's limits for a new workspace: nothing asks, and branch protection is what stands. A
