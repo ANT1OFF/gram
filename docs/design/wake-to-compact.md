@@ -13,8 +13,8 @@ and the smallest change that closes the gap.
 - **Idle compaction** (`orchestration/idle-compact.ts`). On a Claude thread with at least 150K
   tokens of context whose last turn wrote only one-hour cache entries, `/compact` is sent 55
   minutes after the last request's input (and at least 10 minutes after the turn ended), unless
-  something holds it. It is on for orchestrators by default; the workspace settings turn it off
-  or add workers. The signal is idle time from the last request, the context's size and the
+  something holds it. It is on by default for orchestrators, and for workers while they wait on
+  a wake or monitor; the workspace settings turn it off or leave workers out. The signal is idle time from the last request, the context's size and the
   cache lifetime the writes asked for, all read from the turn's stored usage
   (`UsageSummary.contextTokens`, `cacheWrites`, `lastRequestAt`).
 - **Its timer lived in the server process only.** A stopped server, or a restarted one, lost the

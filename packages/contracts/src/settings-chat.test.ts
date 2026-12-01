@@ -846,17 +846,20 @@ describe("settings by chat: the worker brief footer and routing at a limit", () 
 });
 
 describe("settings by chat: idle compaction", () => {
-  it("reads as on for the orchestrator when the workspace never set it", () => {
+  it("reads as on for the orchestrator and workers when the workspace never set it", () => {
     const rows = readSettingsRows(world, "workspace");
     expect(rows).toContainEqual(
       expect.objectContaining({ key: "workspace.idleAutoCompact", value: true }),
     );
     expect(rows).toContainEqual(
-      expect.objectContaining({ key: "workspace.idleAutoCompactKinds", value: ["orchestrator"] }),
+      expect.objectContaining({
+        key: "workspace.idleAutoCompactKinds",
+        value: ["orchestrator", "worker"],
+      }),
     );
   });
 
-  it("turns off, back to the default, and covers workers when asked", () => {
+  it("turns off, back to the default, and leaves workers out when asked", () => {
     expect(
       charterAfter(plan([{ op: "set", key: "workspace.idleAutoCompact", value: false }])),
     ).toMatchObject({ idleAutoCompact: false });
@@ -873,11 +876,11 @@ describe("settings by chat: idle compaction", () => {
           {
             op: "set",
             key: "workspace.idleAutoCompactKinds",
-            value: ["orchestrator", "worker", "worker"],
+            value: ["orchestrator", "orchestrator"],
           },
         ]),
       ),
-    ).toMatchObject({ idleAutoCompactKinds: ["orchestrator", "worker"] });
+    ).toMatchObject({ idleAutoCompactKinds: ["orchestrator"] });
   });
 
   it("refuses values that aren't a switch or a list of kinds", () => {

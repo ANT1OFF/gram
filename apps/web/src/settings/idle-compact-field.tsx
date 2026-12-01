@@ -14,20 +14,20 @@ export const withIdleCompact = (
   return enabled ? rest : { ...rest, idleAutoCompact: false };
 };
 
-/** The charter with workers covered or not; the orchestrator alone is the default. */
+/** The charter with waiting workers covered or not; covered is the default, so it leaves the key out. */
 export const withIdleCompactWorkers = (
   charter: OrchestratorCharter,
   workers: boolean,
 ): OrchestratorCharter => {
   const { idleAutoCompactKinds: _, ...rest } = charter;
-  const kinds: IdleCompactKind[] = ["orchestrator", "worker"];
-  return workers ? { ...rest, idleAutoCompactKinds: kinds } : rest;
+  const kinds: IdleCompactKind[] = ["orchestrator"];
+  return workers ? rest : { ...rest, idleAutoCompactKinds: kinds };
 };
 
 /**
  * Per workspace: compact a large idle Claude thread just before its prompt cache expires, so its
  * next wake starts from a summary rather than rewriting the whole conversation. On by default for
- * the orchestrator; workers when the user adds them.
+ * the orchestrator, and for a worker while it waits on a wake or monitor.
  */
 export function IdleCompactField({
   charter,
@@ -74,8 +74,8 @@ export function IdleCompactField({
       </div>
       <div data-testid="idle-compact-workers">
         <Toggle
-          label="Compact idle workers too"
-          description="Off, only the orchestrator's own thread is compacted."
+          label="Compact waiting workers too"
+          description="A worker waiting on a wake or monitor. Off, only the orchestrator is compacted."
           keywords={["compact", "workers"]}
           checked={workers}
           disabled={disabled || !enabled}
@@ -84,7 +84,7 @@ export function IdleCompactField({
             onChange(
               withIdleCompactWorkers(charter, next),
               next
-                ? "Idle compaction covers workers"
+                ? "Idle compaction covers waiting workers"
                 : "Idle compaction covers the orchestrator only",
             )
           }

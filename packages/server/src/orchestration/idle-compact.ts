@@ -1,6 +1,7 @@
 import type {
   CacheWriteSplit,
   IdleCompactKind,
+  PendingWake,
   Thread,
   ThreadId,
   TurnId,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import type * as Scope from "effect/Scope";
 import { Timers } from "../embedding/timers.ts";
+import { waitingOnAutomation } from "./ledger-attention.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ComposerHold, ComposerPresenceShape } from "../runtime/composer-presence.ts";
 import type {
@@ -104,14 +106,64 @@ export type IdleCompactSkip =
   | "ttl"
   | "tooLate"
   | "idleCompaction"
-  | "attempted";
+  | "attempted"
+  | WorkerAwaitSkip;
+
+/**
+ * Why a worker's compaction isn't worth it: nothing armed to bring it back (`notWaiting`: it
+ * finished, or waits on a person, who may never come back within the hour), or a wake due while its
+ * cache is still warm (`wakeFirst`), whose own turn reads the cache instead.
+ */
+export type WorkerAwaitSkip = "notWaiting" | "wakeFirst";
+
+/**
+ * What a worker has armed that will bring it back (`waitingOnAutomation`: a wake, a run or PR
+ * monitor, an auto-merge), and when the soonest of its wakes is due at the latest.
+ */
+export interface WorkerAwaits {
+  readonly armed: boolean;
+  /** Epoch ms; absent with no wake. A wake on a PR or a condition may fire sooner. */
+  readonly nextWakeAt?: number | undefined;
+}
 
 export interface IdleCompactScope {
   readonly workspaceId: WorkspaceId;
   readonly enabled: boolean;
   readonly kind: IdleCompactKind;
   readonly kinds: ReadonlyArray<IdleCompactKind>;
+  /** For a worker: what it waits on. Read only for `kind: "worker"`; absent is nothing. */
+  readonly awaits?: WorkerAwaits | undefined;
 }
+
+/**
+ * What a worker waits on, from its thread and the wakes it set: nothing once it is archived or
+ * marked completed, whatever is still armed.
+ */
+export const workerAwaitsOf = (
+  thread: Thread,
+  wakes: ReadonlyArray<PendingWake>,
+): WorkerAwaits => ({
+  armed:
+    thread.parked !== true &&
+    thread.completedAt === undefined &&
+    waitingOnAutomation(thread, wakes),
+  nextWakeAt: wakes.length === 0 ? undefined : Math.min(...wakes.map((wake) => wake.at)),
+});
+
+/**
+ * A worker is compacted only while it waits on something armed, which makes another turn likely:
+ * one that finished would pay for a summary nobody reads. A wake due by `deadline` keeps the cache
+ * warm itself. An orchestrator always expects its next digest, so this holds nothing for it.
+ */
+export const workerAwaitSkip = (
+  scope: Pick<IdleCompactScope, "kind" | "awaits">,
+  deadline: number,
+): WorkerAwaitSkip | undefined => {
+  if (scope.kind !== "worker") return undefined;
+  if (scope.awaits?.armed !== true) return "notWaiting";
+  const wakeAt = scope.awaits.nextWakeAt;
+  return wakeAt !== undefined && wakeAt <= deadline ? "wakeFirst" : undefined;
+};
 
 export interface IdleCompactPlan {
   /** Epoch ms to compact. */
@@ -151,13 +203,30 @@ export const planIdleCompact = (input: {
   const at = Math.max(anchor + IDLE_COMPACT_AFTER_MS, endedAt + IDLE_COMPACT_MIN_IDLE_MS);
   const deadline = anchor + IDLE_COMPACT_LATEST_MS;
   if (at > deadline) return { skip: "tooLate" };
+  const awaitSkip = workerAwaitSkip(scope, deadline);
+  if (awaitSkip !== undefined) return { skip: awaitSkip };
   return { at, deadline, contextTokens: context };
 };
 
 /** Why a due compaction doesn't go now; `undefined` when nothing holds it. */
-export type IdleCompactHold = ComposerHold | "notAtRest" | "user" | "question" | "turn";
+export type IdleCompactHold =
+  | ComposerHold
+  | "notAtRest"
+  | "user"
+  | "question"
+  | "turn"
+  | WorkerAwaitSkip;
 
-/** The runtime's word at the moment it can send: a thread wholly at rest, or what isn't. */
+const waitingWontLift = (hold: IdleCompactHold) =>
+  hold === "turn" || hold === "user" || hold === "notWaiting" || hold === "wakeFirst";
+
+/**
+ * The runtime's word at the moment it can send: a thread wholly at rest, or what isn't. A running
+ * turn, subagent or background task of the agent's own (a shell, its own monitor) holds it, as does
+ * another delivery waiting (a wake firing now). A wake or a PR or run monitor Gram keeps for the
+ * thread is not the agent's work and holds nothing here: what it delivers waits behind the
+ * compaction's turn, which nothing steers into.
+ */
 export const restHold = (rest: DeliveryRest): IdleCompactHold | undefined =>
   rest.status !== "idle" || rest.background > 0 || rest.subagentsRunning || rest.waiting > 0
     ? "notAtRest"
@@ -215,7 +284,7 @@ export const makeIdleCompactor = (
     >();
     const asked = new Map<ThreadId, number>();
 
-    const holdNow = (threadId: ThreadId, after: TurnId) =>
+    const holdNow = (threadId: ThreadId, after: TurnId, deadline: number) =>
       Effect.gen(function* () {
         if (planned.get(threadId) !== after) return "turn" as const;
         const thread = yield* deps.store.getThread(threadId).pipe(Effect.option);
@@ -224,7 +293,11 @@ export const makeIdleCompactor = (
         if (scope === undefined || !scope.enabled || !scope.kinds.includes(scope.kind)) {
           return "user" as const;
         }
-        return (yield* deps.presence.holdOf(threadId)) ?? (yield* deps.held(thread.value));
+        return (
+          workerAwaitSkip(scope, deadline) ??
+          (yield* deps.presence.holdOf(threadId)) ??
+          (yield* deps.held(thread.value))
+        );
       });
 
     const dispatch = (
@@ -249,7 +322,7 @@ export const makeIdleCompactor = (
                   const hold =
                     now > plan.deadline
                       ? "late"
-                      : (restHold(rest) ?? (yield* holdNow(thread.id, after)));
+                      : (restHold(rest) ?? (yield* holdNow(thread.id, after, plan.deadline)));
                   if (hold !== undefined) {
                     yield* log("idle compaction dropped at send", thread.id, { hold });
                     planned.delete(thread.id);
@@ -293,9 +366,9 @@ export const makeIdleCompactor = (
           yield* Effect.sleep(Math.max(0, plan.at - now));
         }
         for (;;) {
-          const hold = yield* holdNow(thread.id, after);
+          const hold = yield* holdNow(thread.id, after, plan.deadline);
           if (hold === undefined) return yield* dispatch(thread, scope, plan, after);
-          if (hold === "turn" || hold === "user") {
+          if (waitingWontLift(hold)) {
             yield* log("idle compaction skipped", thread.id, { hold });
             waiting.delete(thread.id);
             return;
@@ -354,9 +427,9 @@ export const makeIdleCompactor = (
             waiting.delete(threadId);
             continue;
           }
-          const hold = yield* holdNow(threadId, entry.after);
+          const hold = yield* holdNow(threadId, entry.after, entry.plan.deadline);
           if (hold !== undefined) {
-            if (hold !== "turn" && hold !== "user") {
+            if (!waitingWontLift(hold)) {
               yield* FiberMap.run(
                 timers,
                 threadId,

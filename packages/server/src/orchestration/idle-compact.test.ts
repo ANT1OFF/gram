@@ -44,6 +44,13 @@ const scope: IdleCompactScope = {
   kind: "orchestrator",
   kinds: ["orchestrator"],
 };
+/** A worker in a workspace covering workers, waiting on a monitor with no wake set. */
+const waitingWorker: IdleCompactScope = {
+  ...scope,
+  kind: "worker",
+  kinds: ["orchestrator", "worker"],
+  awaits: { armed: true },
+};
 const MIN = 60_000;
 const usageAt = (anchor: number, overrides: Partial<UsageSummary> = {}): UsageSummary => ({
   tokens: { inputTokens: 4, outputTokens: 900, cacheReadTokens: 400_000, cacheWriteTokens: 3_000 },
@@ -89,10 +96,40 @@ describe("planIdleCompact", () => {
   it("is off when the workspace turned it off, or for a kind it doesn't cover", () => {
     expect(plan({ scope: { ...scope, enabled: false } })).toEqual({ skip: "disabled" });
     expect(plan({ scope: undefined })).toEqual({ skip: "disabled" });
-    expect(plan({ scope: { ...scope, kind: "worker" } })).toEqual({ skip: "kind" });
+    expect(plan({ scope: { ...waitingWorker, kinds: ["orchestrator"] } })).toEqual({
+      skip: "kind",
+    });
+    expect(plan({ scope: waitingWorker })).toEqual(
+      expect.objectContaining({ contextTokens: 400_000 }),
+    );
+  });
+
+  it("compacts a worker only while something armed will bring it back", () => {
+    expect(plan({ scope: { ...waitingWorker, awaits: { armed: false } } })).toEqual({
+      skip: "notWaiting",
+    });
+    expect(plan({ scope: { ...waitingWorker, awaits: undefined } })).toEqual({
+      skip: "notWaiting",
+    });
+    // A wake after the cache expires: the compaction saves its turn the cold write.
     expect(
-      plan({ scope: { ...scope, kind: "worker", kinds: ["orchestrator", "worker"] } }),
-    ).toEqual(expect.objectContaining({ contextTokens: 400_000 }));
+      plan({
+        scope: {
+          ...waitingWorker,
+          awaits: { armed: true, nextWakeAt: IDLE_COMPACT_LATEST_MS + 1 },
+        },
+      }),
+    ).toEqual(expect.objectContaining({ at: IDLE_COMPACT_AFTER_MS }));
+    // One due while the cache is warm reads it itself.
+    expect(
+      plan({
+        scope: { ...waitingWorker, awaits: { armed: true, nextWakeAt: IDLE_COMPACT_LATEST_MS } },
+      }),
+    ).toEqual({ skip: "wakeFirst" });
+    // An orchestrator's own wakes change nothing for it.
+    expect(plan({ scope: { ...scope, awaits: { armed: false, nextWakeAt: MIN } } })).toEqual(
+      expect.objectContaining({ at: IDLE_COMPACT_AFTER_MS }),
+    );
   });
 
   it("runs for Claude only", () => {
@@ -313,6 +350,25 @@ describe("makeIdleCompactor", () => {
       h.state.held = undefined;
       yield* TestClock.adjust(IDLE_COMPACT_RETRY_MS);
       expect(h.requests).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops a worker's compaction whose monitor went, or whose wake moved early", () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      h.state.scope = waitingWorker;
+      yield* h.compactor.onTurnEnd(thread, ended(MIN));
+      h.state.scope = { ...waitingWorker, awaits: { armed: false } };
+      yield* TestClock.adjust(IDLE_COMPACT_AFTER_MS);
+      expect(h.requests).toHaveLength(0);
+      // Planned again, then a wake set due before the deadline: it drops at send.
+      h.state.scope = waitingWorker;
+      h.state.usage = usageAt(IDLE_COMPACT_AFTER_MS);
+      yield* h.compactor.onTurnEnd(thread, ended(IDLE_COMPACT_AFTER_MS + MIN, "turn-2"));
+      yield* TestClock.adjust(IDLE_COMPACT_AFTER_MS);
+      expect(h.requests).toHaveLength(1);
+      h.state.scope = { ...waitingWorker, awaits: { armed: true, nextWakeAt: 0 } };
+      expect(yield* h.build()).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
