@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.50.0](https://github.com/ANT1OFF/gram/compare/v1.49.0...v1.50.0) (2026-12-01)
+
+
+### Features
+
+* **orchestration:** compact idle workers that wait on a wake or monitor ([#1183](https://github.com/ANT1OFF/gram/issues/1183)) ([bce842f](https://github.com/ANT1OFF/gram/commit/bce842f7873e32e5534a6ffcafcdb06daa40e51e))
+
 ## [1.49.0](https://github.com/ANT1OFF/gram/compare/v1.48.0...v1.49.0) (2026-11-30)
 
 
