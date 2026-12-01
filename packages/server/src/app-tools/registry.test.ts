@@ -749,6 +749,7 @@ describe("M1 core app tools", () => {
         ["resolve_wait", "self"],
         ["send_file", "self"],
         ["set_connector_enabled", "self"],
+        ["set_open_items", "self"],
         ["set_plan", "self"],
         ["set_title", "self"],
         ["set_unread", "self"],

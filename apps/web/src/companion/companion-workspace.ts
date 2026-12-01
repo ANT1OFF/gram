@@ -14,6 +14,7 @@ import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useViewWorkspace } from "@/views/view-workspace";
 
+import { focusChoice, focusOfChoice, type FocusSource } from "./companion-focus";
 import { tasksOf, type CompanionTask } from "./companion-model";
 import { useCompanion } from "./companion-store";
 import { desktopCompanion } from "./desktop-companion";
@@ -46,8 +47,12 @@ export const pickWorkspace = (
 export const workspaceChoices = (
   workspaces: readonly WorkspaceState[],
   current: string | undefined,
+  focuses: readonly FocusSource[] = [],
 ): CompanionWorkspaces => ({
   workspaces: workspaces.map((w) => ({ id: w.workspace.id, name: w.workspace.name })),
+  ...(focuses.length === 0
+    ? {}
+    : { focuses: focuses.map((f) => ({ id: focusChoice(f.id), name: f.name })) }),
   current,
 });
 
@@ -136,9 +141,33 @@ export function orchestratorFor(
   return workspaces.find((w) => w.workspace.id === workspaceId)?.workspace.orchestratorThreadId;
 }
 
-/** The tray's and Customize's current choice: every workspace, or the one followed. */
-export const currentChoice = (scope: CompanionScope): string | undefined =>
-  scope.all ? COMPANION_ALL_WORKSPACES : scope.target?.workspace.id;
+/** The tray's and Customize's current choice: the focus, every workspace, or the one followed. */
+export const currentChoice = (scope: CompanionScope, focus?: string): string | undefined =>
+  focus !== undefined
+    ? focusChoice(focus)
+    : scope.all
+      ? COMPANION_ALL_WORKSPACES
+      : scope.target?.workspace.id;
+
+/** What a pick from the tray or Customize does: turn to a focus, follow all, or one workspace. */
+export function applyChoice(
+  choice: string,
+  known: {
+    readonly workspaces: readonly WorkspaceState[];
+    readonly focuses: readonly FocusSource[];
+  },
+  act: {
+    readonly focus: (id: string) => void;
+    readonly all: () => void;
+    readonly workspace: (id: string) => void;
+  },
+): void {
+  const focus = focusOfChoice(choice);
+  if (focus !== undefined) {
+    if (known.focuses.some((f) => f.id === focus)) act.focus(focus);
+  } else if (choice === COMPANION_ALL_WORKSPACES) act.all();
+  else if (known.workspaces.some((w) => w.workspace.id === choice)) act.workspace(choice);
+}
 
 /**
  * In the companion's own window: keeps the tray's Workspace menu in step with the workspaces and
@@ -146,18 +175,19 @@ export const currentChoice = (scope: CompanionScope): string | undefined =>
  */
 export function useTrayWorkspaces(windowed: boolean, current: string | undefined): void {
   const workspaces = useWorkspaces();
+  const focuses = useCompanion((s) => s.focuses);
   const switchTo = useCompanion((s) => s.setWorkspace);
   const all = useCompanion((s) => s.setAll);
+  const focus = useCompanion((s) => s.setFocus);
   useSubscription(() => {
     const bridge = windowed ? desktopCompanion() : undefined;
-    bridge?.setWorkspaces?.(workspaceChoices(workspaces, current));
+    bridge?.setWorkspaces?.(workspaceChoices(workspaces, current, focuses));
     return undefined;
-  }, [windowed, workspaces, current]);
+  }, [windowed, workspaces, current, focuses]);
   useSubscription(() => {
     const bridge = windowed ? desktopCompanion() : undefined;
-    return bridge?.onPickWorkspace?.((id) => {
-      if (id === COMPANION_ALL_WORKSPACES) all();
-      else if (workspaces.some((w) => w.workspace.id === id)) switchTo(id);
-    });
-  }, [windowed, workspaces, switchTo, all]);
+    return bridge?.onPickWorkspace?.((id) =>
+      applyChoice(id, { workspaces, focuses }, { focus, all, workspace: switchTo }),
+    );
+  }, [windowed, workspaces, focuses, switchTo, all, focus]);
 }

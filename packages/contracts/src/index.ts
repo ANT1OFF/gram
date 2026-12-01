@@ -11,6 +11,7 @@ export * from "./companion-skin.ts";
 export * from "./companion-kit.ts";
 export * from "./companion-kit-geometry.ts";
 export * from "./companion-kit-rules.ts";
+export * from "./open-items.ts";
 export * from "./wrap-up.ts";
 export * from "./depth.ts";
 export * from "./desktop-bridge.ts";

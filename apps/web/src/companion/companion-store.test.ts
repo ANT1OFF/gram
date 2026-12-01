@@ -77,3 +77,40 @@ describe("switching workspace", () => {
     expect(saved.state["workspaceId"]).toBe("ws-b");
   });
 });
+
+describe("focus", () => {
+  beforeEach(() => {
+    useCompanion.setState({ focuses: [], focus: undefined, all: true });
+  });
+
+  it("turns only to a focus it has, and a workspace pick turns it back", () => {
+    const companion = useCompanion.getState();
+    companion.setFocus("src");
+    expect(useCompanion.getState().focus).toBeUndefined();
+    companion.saveFocus({ id: "src", name: "Source", server: "src" });
+    companion.setFocus("src");
+    expect(useCompanion.getState().focus).toBe("src");
+    companion.setAll();
+    expect(useCompanion.getState().focus).toBeUndefined();
+    companion.setFocus("src");
+    companion.removeFocus("src");
+    expect(useCompanion.getState()).toMatchObject({ focuses: [], focus: undefined });
+  });
+
+  it("keeps the focuses and the one turned to across a restart", async () => {
+    const companion = useCompanion.getState();
+    companion.saveFocus({ id: "src", name: "Source", server: "src" });
+    companion.saveFocus({ id: "src", name: "Source", server: "src", threadId: "t-1" as never });
+    companion.setFocus("src");
+    const saved = localStorage.getItem("gram.companion") ?? "{}";
+    useCompanion.setState({ focuses: [], focus: undefined });
+    const stored = JSON.parse(saved) as { state: Record<string, unknown> };
+    stored.state["focuses"] = [...(stored.state["focuses"] as unknown[]), { server: "bad name" }];
+    localStorage.setItem("gram.companion", JSON.stringify(stored));
+    await useCompanion.persist.rehydrate();
+    expect(useCompanion.getState()).toMatchObject({
+      focuses: [{ id: "src", name: "Source", server: "src", threadId: "t-1" }],
+      focus: "src",
+    });
+  });
+});

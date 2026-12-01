@@ -9,6 +9,23 @@ interface TrayActions {
   readonly pickWorkspace?: (workspaceId: string) => void;
 }
 
+const focusItems = (
+  list: CompanionWorkspaces,
+  pick: (id: string) => void,
+): MenuItemConstructorOptions[] =>
+  (list.focuses ?? []).length === 0
+    ? []
+    : [
+        { type: "separator" as const },
+        { label: "Focus", enabled: false },
+        ...(list.focuses ?? []).map((focus) => ({
+          label: focus.name,
+          type: "radio" as const,
+          checked: focus.id === list.current,
+          click: () => pick(focus.id),
+        })),
+      ];
+
 /**
  * The tray menu: show or hide, the workspace whose orchestrator the companion talks to (marked,
  * once the page has listed them), Open Gram, close and quit.
@@ -38,6 +55,7 @@ export function trayMenu(
                 checked: workspace.id === list.current,
                 click: () => pick(workspace.id),
               })),
+              ...focusItems(list, pick),
             ],
           },
         ];

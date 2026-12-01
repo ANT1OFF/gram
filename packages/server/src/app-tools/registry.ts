@@ -61,6 +61,7 @@ import { showMockTool } from "./show-mock.ts";
 import { showPanelTool } from "./show-panel.ts";
 import { waitAppTools } from "./wait-tools.ts";
 import { showWidgetTool } from "./widget-tool.ts";
+import { openItemsTool } from "./open-items-tool.ts";
 import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
@@ -755,6 +756,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         ...sessionAppTools(runtimes, store),
         moveToWorktreeTool(runtimes, store, checkouts),
         showWidgetTool(runtimes),
+        openItemsTool,
         ...waitAppTools(waits, runtimes, store),
       ];
       const gate = makeApprovalGate(runtimes, store);
