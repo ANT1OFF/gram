@@ -231,9 +231,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         ? "This thread's folder is gone, so its turn takes nothing more"
         : "This agent can't take a message mid-turn, so it waits for the turn to end";
   const [picked, setPicked] = useState<Delivery>("steer");
-  useEffect(() => {
-    if (!steerable) setPicked("steer");
-  }, [steerable]);
+  if (!steerable && picked !== "steer") setPicked("steer");
   const agent = summary?.thread.model?.agent ?? "claude";
   const canFork = summary?.capabilities?.fork === true;
   const reported = identity?.commands;
