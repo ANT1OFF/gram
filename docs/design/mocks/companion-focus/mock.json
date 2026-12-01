@@ -1,10 +1,10 @@
 {
   "title": "Companion focus mode",
   "slug": "companion-focus",
-  "status": "draft",
+  "status": "approved",
   "template": "options",
   "current": 1,
-  "approved": null,
+  "approved": 1,
   "versions": [
     {
       "n": 1,
