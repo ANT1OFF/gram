@@ -1,0 +1,33 @@
+{
+  "title": "Companion focus mode",
+  "slug": "companion-focus",
+  "status": "draft",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-01"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Focus in the Workspace menu",
+      "board": "a-focus-in-the-workspace-menu",
+      "shots": {
+        "dark": "shots/a-dark.png",
+        "light": "shots/a-light.png"
+      }
+    },
+    {
+      "name": "B Switch on the dropdown",
+      "board": "b-switch-on-the-dropdown",
+      "shots": {
+        "dark": "shots/b-dark.png",
+        "light": "shots/b-light.png"
+      }
+    }
+  ]
+}

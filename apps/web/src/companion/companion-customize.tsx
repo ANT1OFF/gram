@@ -1,16 +1,17 @@
 import { COMPANION_ALL_WORKSPACES, type ThreadId } from "@gram/contracts";
-import { Check } from "lucide-react";
+import { Check, Plus, X } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/api/context";
-import { useSubscription } from "@/lib/effects";
+import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
-import { currentChoice, useCompanionScope } from "./companion-workspace";
+import { focusChoice, readFocusSource } from "./companion-focus";
+import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
 
@@ -31,21 +32,112 @@ export const defaultBackdrop = (windowed: boolean): number =>
 export const backdropStyle = (backdrop: number | undefined): string | undefined =>
   backdrop === undefined ? undefined : `${Math.round(backdrop * 100)}%`;
 
+/** The page's root follows the person's glass opacity, and is marked when it is the companion's own window. */
+export function useCompanionDocument(windowed: boolean): void {
+  const backdrop = backdropStyle(useCompanion((s) => s.backdrop));
+  useLayoutSync(() => {
+    if (backdrop === undefined) return undefined;
+    const root = document.documentElement;
+    root.style.setProperty("--companion-backdrop", backdrop);
+    return () => root.style.removeProperty("--companion-backdrop");
+  }, [backdrop]);
+
+  useLayoutSync(() => {
+    if (!windowed) return undefined;
+    document.documentElement.dataset["companionWindow"] = "";
+    return () => {
+      delete document.documentElement.dataset["companionWindow"];
+    };
+  }, [windowed]);
+}
+
+function AddFocus({ onDone }: { onDone: () => void }) {
+  const saveFocus = useCompanion((s) => s.saveFocus);
+  const setFocus = useCompanion((s) => s.setFocus);
+  const [server, setServer] = useState("");
+  const [name, setName] = useState("");
+  const [why, setWhy] = useState<string | undefined>(undefined);
+  return (
+    <form
+      data-testid="companion-add-focus"
+      className="flex flex-col gap-1.5 px-1.5 pt-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const read = readFocusSource({ server, name });
+        if (!read.ok) return setWhy(read.why);
+        saveFocus(read.source);
+        setFocus(read.source.id);
+        onDone();
+      }}
+    >
+      <label className="flex flex-col gap-0.5">
+        <span className="text-subtle">MCP server</span>
+        <input
+          data-testid="companion-focus-server"
+          value={server}
+          onChange={(event) => setServer(event.target.value)}
+          placeholder="as your agent's config names it"
+          className="h-7 rounded-xs border border-edge bg-transparent px-1.5 outline-none focus-visible:border-primary"
+        />
+      </label>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-subtle">Name</span>
+        <input
+          data-testid="companion-focus-name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="the server's name when empty"
+          className="h-7 rounded-xs border border-edge bg-transparent px-1.5 outline-none focus-visible:border-primary"
+        />
+      </label>
+      {why !== undefined && <span className="text-destructive">{why}</span>}
+      <div className="flex justify-end gap-1">
+        <Button type="button" size="xs" variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" size="xs" data-testid="companion-focus-save">
+          Focus
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 function WorkspacePicker() {
   const workspaces = useWorkspaces();
-  const current = currentChoice(useCompanionScope());
+  const focuses = useCompanion((s) => s.focuses);
+  const current = currentChoice(
+    useCompanionScope(),
+    useCompanion((s) => s.focus),
+  );
   const setWorkspace = useCompanion((s) => s.setWorkspace);
   const setAll = useCompanion((s) => s.setAll);
-  if (workspaces.length < 2) return null;
-  const choices = [
-    { id: COMPANION_ALL_WORKSPACES, name: "All workspaces", orchestrator: undefined, lone: false },
-    ...workspaces.map(({ workspace }) => ({
-      id: workspace.id as string,
-      name: workspace.name,
-      orchestrator: workspace.orchestratorThreadId,
-      lone: workspace.orchestratorThreadId === undefined,
-    })),
-  ];
+  const setFocus = useCompanion((s) => s.setFocus);
+  const removeFocus = useCompanion((s) => s.removeFocus);
+  const [adding, setAdding] = useState(false);
+  const pick = (id: string) =>
+    applyChoice(
+      id,
+      { workspaces, focuses },
+      { focus: setFocus, all: setAll, workspace: setWorkspace },
+    );
+  const choices =
+    workspaces.length < 2
+      ? []
+      : [
+          {
+            id: COMPANION_ALL_WORKSPACES,
+            name: "All workspaces",
+            orchestrator: undefined,
+            lone: false,
+          },
+          ...workspaces.map(({ workspace }) => ({
+            id: workspace.id as string,
+            name: workspace.name,
+            orchestrator: workspace.orchestratorThreadId,
+            lone: workspace.orchestratorThreadId === undefined,
+          })),
+        ];
   return (
     <div className="flex flex-col gap-1 text-meta">
       <span id="companion-workspace-label">Workspace</span>
@@ -65,9 +157,7 @@ function WorkspacePicker() {
               data-testid="companion-workspace"
               data-workspace-id={choice.id}
               data-orchestrator-id={choice.orchestrator}
-              onClick={() =>
-                choice.id === COMPANION_ALL_WORKSPACES ? setAll() : setWorkspace(choice.id)
-              }
+              onClick={() => pick(choice.id)}
               className={cn(
                 "flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2",
                 on && "font-medium",
@@ -82,6 +172,58 @@ function WorkspacePicker() {
             </button>
           );
         })}
+        <span className="px-1.5 pt-1 text-subtle">Focus</span>
+        {focuses.map((focus) => {
+          const id = focusChoice(focus.id);
+          const on = id === current;
+          return (
+            <div key={id} className="group flex items-center">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={on}
+                data-testid="companion-workspace"
+                data-workspace-id={id}
+                onClick={() => (on ? setAll() : pick(id))}
+                className={cn(
+                  "flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2",
+                  on && "font-medium",
+                )}
+              >
+                <Check
+                  aria-hidden
+                  className={cn("size-icon-chip shrink-0", on ? "text-primary" : "invisible")}
+                />
+                <span className="min-w-0 flex-1 truncate">{focus.name}</span>
+                <span className="shrink-0 text-subtle">read-only</span>
+              </button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Remove the ${focus.name} focus`}
+                data-testid="companion-focus-remove"
+                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => removeFocus(focus.id)}
+              >
+                <X aria-hidden />
+              </Button>
+            </div>
+          );
+        })}
+        {adding ? (
+          <AddFocus onDone={() => setAdding(false)} />
+        ) : (
+          <button
+            type="button"
+            data-testid="companion-focus-add"
+            onClick={() => setAdding(true)}
+            className="flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left text-muted-foreground hover:bg-surface-2"
+          >
+            <Plus aria-hidden className="size-icon-chip shrink-0" />
+            Focus on a connected tool…
+          </button>
+        )}
       </div>
     </div>
   );

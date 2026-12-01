@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion focus mode directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        display: flex;
+        gap: 20px;
+        align-items: flex-start;
+        padding: 20px;
+        min-height: 100%;
+        background: var(--surface-1);
+        flex-wrap: wrap;
+      }
+      .glass {
+        background: var(--surface-3);
+        border-radius: var(--radius-xl);
+        border: 1px solid var(--border-subtle);
+        box-shadow: 0 10px 28px rgb(0 0 0 / 0.25);
+        font-size: 13px;
+      }
+      .pop {
+        width: 240px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .pop h4 {
+        margin: 0;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .label {
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .radio {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 28px;
+        padding: 0 6px;
+        border-radius: var(--radius-xs);
+        background: none;
+        border: 0;
+        color: var(--fg);
+        font: inherit;
+        text-align: left;
+        width: 100%;
+      }
+      .radio .icon {
+        width: 14px;
+        height: 14px;
+        visibility: hidden;
+        color: var(--accent);
+      }
+      .radio[aria-checked="true"] {
+        font-weight: 600;
+      }
+      .radio[aria-checked="true"] .icon {
+        visibility: visible;
+      }
+      .radio .hint {
+        margin-left: auto;
+        color: var(--fg-subtle);
+        font-weight: 400;
+        font-size: 12px;
+      }
+      .rule {
+        border-top: 1px solid var(--border-subtle);
+        margin: 4px 0;
+      }
+      .group {
+        font-size: 11px;
+        color: var(--fg-subtle);
+        padding: 4px 6px 0;
+      }
+      .tray {
+        width: 220px;
+        padding: 6px 0;
+        border-radius: var(--radius-md);
+        font-size: 13px;
+      }
+      .tray div {
+        padding: 4px 14px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .tray .sel::before {
+        content: "●";
+        font-size: 9px;
+        color: var(--fg);
+      }
+      .tray .unsel::before {
+        content: "●";
+        font-size: 9px;
+        visibility: hidden;
+      }
+      .tray .sub {
+        color: var(--fg-subtle);
+        font-size: 11px;
+      }
+      .drop {
+        width: 320px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .head .spacer {
+        flex: 1;
+      }
+      .tag {
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--border-subtle);
+        color: var(--fg-subtle);
+      }
+      .section {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .section > .label {
+        display: flex;
+        justify-content: space-between;
+        padding: 0 4px;
+      }
+      .item {
+        display: grid;
+        grid-template-columns: 8px 1fr auto;
+        gap: 8px;
+        align-items: start;
+        padding: 6px;
+        border-radius: var(--radius-sm);
+        background: none;
+        border: 0;
+        color: var(--fg);
+        font: inherit;
+        text-align: left;
+      }
+      .item:hover {
+        background: var(--surface-hover);
+      }
+      .item .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-top: 5px;
+        background: var(--status-needs-mark);
+      }
+      .item .dot.fail {
+        background: var(--danger);
+      }
+      .item .dot.idle {
+        background: var(--fg-subtle);
+      }
+      .item .t {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+      .item .t span {
+        font-size: 12px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .item .when {
+        font-size: 11px;
+        color: var(--fg-subtle);
+        font-family: var(--font-mono);
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        padding-left: 22px;
+      }
+      .mini {
+        font: inherit;
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        color: var(--fg);
+      }
+      .collapsed {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-2);
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .input {
+        height: 32px;
+        border-radius: 999px;
+        background: var(--surface-1);
+        border: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        padding: 0 12px;
+        color: var(--fg-subtle);
+        font-size: 12px;
+      }
+      .foot {
+        font-size: 11px;
+        color: var(--fg-subtle);
+        display: flex;
+        justify-content: space-between;
+      }
+      .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: var(--surface-1);
+        border-radius: 999px;
+        padding: 2px;
+        gap: 2px;
+      }
+      .seg button {
+        border: 0;
+        border-radius: 999px;
+        font: inherit;
+        font-size: 12px;
+        padding: 3px 0;
+        background: none;
+        color: var(--fg-muted);
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--surface-3);
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .count {
+        font-size: 11px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--status-needs-mark);
+        color: var(--on-accent);
+        margin-left: 4px;
+      }
+      .tabs {
+        display: flex;
+        gap: 12px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 4px;
+      }
+      .tabs span {
+        padding-bottom: 4px;
+      }
+      .tabs .on {
+        color: var(--fg);
+        border-bottom: 2px solid var(--accent);
+      }
+      .pebble {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: var(--fg);
+        display: grid;
+        place-items: center;
+        align-self: flex-end;
+      }
+      .pebble i {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--status-needs-mark);
+      }
+      .cap {
+        font-size: 12px;
+        color: var(--fg-subtle);
+        max-width: 240px;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        How the companion switches to a focus on one connected source (an MCP server set in local
+        settings) and what its dropdown shows then. Items are made up. Everything is read-only: "Open" goes to Ops desk's page, "Ask" puts a question in
+        the chat; approving stays in Ops desk. Pick one by name.
+      </p>
+
+      <section class="board" data-name="A Focus in the Workspace menu" data-size="900x560">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="col">
+              <div class="glass pop">
+                <h4>Customize</h4>
+                <div class="label">Workspace</div>
+                <div>
+                  <button class="radio" role="radio" aria-checked="false" type="button">
+                    <i data-icon="check"></i>All workspaces
+                  </button>
+                  <button class="radio" role="radio" aria-checked="false" type="button">
+                    <i data-icon="check"></i>gram
+                  </button>
+                  <button class="radio" role="radio" aria-checked="false" type="button">
+                    <i data-icon="check"></i>mmz
+                  </button>
+                  <div class="rule"></div>
+                  <div class="group">Focus</div>
+                  <button class="radio" role="radio" aria-checked="true" type="button">
+                    <i data-icon="check"></i>Ops desk<span class="hint">read-only</span>
+                  </button>
+                </div>
+                <div class="label">Look · Background · Reconnect tools</div>
+              </div>
+              <div class="glass tray">
+                <div>Show or hide companion</div>
+                <div>Workspace ▸</div>
+                <div class="unsel">All workspaces</div>
+                <div class="unsel">gram</div>
+                <div class="unsel">mmz</div>
+                <div class="sub">Focus</div>
+                <div class="sel">Ops desk</div>
+                <div>Open Gram</div>
+              </div>
+              <p class="cap">Tray: a Focus group under the same Workspace submenu.</p>
+            </div>
+            <div class="col">
+              <div class="glass drop">
+                <div class="head">
+                  <i data-icon="globe"></i><strong>Ops desk</strong>
+                  <span class="tag">read-only</span><span class="spacer"></span>
+                  <span class="when">07:42</span>
+                  <button class="mini" type="button" aria-label="Refresh">
+                    <i data-icon="refresh"></i>
+                  </button>
+                </div>
+                <div class="section">
+                  <div class="label"><span>Waiting on you</span><span>3</span></div>
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Approve a purchase order for 3 pump seals, USD 7,200<span
+                        >Approval · over USD 5,000 · needed in 4 days</span
+                      ></span
+                    >
+                    <span class="when">01:10</span>
+                  </button>
+                  <div class="actions">
+                    <button class="mini" type="button">Open in Ops desk</button>
+                    <button class="mini" type="button">Ask about it</button>
+                  </div>
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Approve a purchase order for 4 valve gaskets, USD 1,940<span
+                        >Approval · supplier delivers in 6 days</span
+                      ></span
+                    >
+                    <span class="when">12:08</span>
+                  </button>
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Create the work order for generator 4<span
+                        >Approval · service window closes in 21 days</span
+                      ></span
+                    >
+                    <span class="when">16:09</span>
+                  </button>
+                </div>
+                <div class="section">
+                  <div class="label"><span>Failed runs, last day</span><span>0</span></div>
+                </div>
+                <div class="collapsed">
+                  <i data-icon="inbox"></i>Gram · 1 ask, 2 tasks running
+                  <span class="spacer" style="flex: 1"></span><i data-icon="down"></i>
+                </div>
+                <div class="input">Ask about your Ops desk work…</div>
+                <div class="foot">
+                  <span>Starts, approvals and edits ask you first</span><span>ops MCP</span>
+                </div>
+              </div>
+              <div class="pebble"><i></i></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="B Switch on the dropdown" data-size="900x560">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="col">
+              <div class="glass pop">
+                <h4>Customize</h4>
+                <div class="label">Workspace</div>
+                <div>
+                  <button class="radio" role="radio" aria-checked="true" type="button">
+                    <i data-icon="check"></i>All workspaces
+                  </button>
+                  <button class="radio" role="radio" aria-checked="false" type="button">
+                    <i data-icon="check"></i>gram
+                  </button>
+                </div>
+                <div class="label">Focus source</div>
+                <div class="input" style="color: var(--fg)">Ops desk ▾</div>
+                <p class="cap">Picks which source the switch on the dropdown shows.</p>
+              </div>
+            </div>
+            <div class="col">
+              <div class="glass drop">
+                <div class="seg">
+                  <button type="button" aria-pressed="false">Gram<span class="count">1</span></button>
+                  <button type="button" aria-pressed="true">Ops desk<span class="count">3</span></button>
+                </div>
+                <div class="tabs">
+                  <span class="on">Waiting 3</span><span>Runs</span><span>Flows</span
+                  ><span>Agents</span>
+                </div>
+                <div class="section">
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Approve a purchase order for 3 pump seals, USD 7,200<span
+                        >Approval · over USD 5,000</span
+                      ></span
+                    >
+                    <span class="when">01:10</span>
+                  </button>
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Approve a purchase order for 4 valve gaskets, USD 1,940<span
+                        >Approval · supplier delivers in 6 days</span
+                      ></span
+                    >
+                    <span class="when">12:08</span>
+                  </button>
+                  <button class="item" type="button">
+                    <i class="dot"></i>
+                    <span class="t"
+                      >Create the work order for generator 4<span
+                        >Approval · service window closes in 21 days</span
+                      ></span
+                    >
+                    <span class="when">16:09</span>
+                  </button>
+                </div>
+                <div class="input">Ask about your Ops desk work…</div>
+                <div class="foot"><span>Read-only · updated 07:42</span></div>
+              </div>
+              <div class="pebble"><i></i></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
