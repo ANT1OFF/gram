@@ -1,0 +1,24 @@
+import * as Schema from "effect/Schema";
+
+/**
+ * A background behind the app: a picture (`SCENES` in `@gram/themes`), a gradient (`GRADIENTS`),
+ * the person's own gradient (`custom`), or none.
+ */
+export const BackdropId = Schema.Literals([
+  "off",
+  "fjord",
+  "dunes",
+  "pines",
+  "coast",
+  "peaks",
+  "waves",
+  "snow-country",
+  "lantern-dusk",
+  "harbor-dawn",
+  "tottori",
+  "deep-blue",
+  "ink-blue",
+  "midnight-harbor",
+  "custom",
+]);
+export type BackdropId = typeof BackdropId.Type;

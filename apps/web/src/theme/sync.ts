@@ -20,7 +20,7 @@ export function startThemeSync(
     const palettes = [...PRESET_PALETTES, ...state.customPalettes, ...hostPalettes(host)];
     const attrs = themeAttributes(effectivePrefs(state, host), system.get(), palettes);
     applyAttributes(root, attrs);
-    if (doc) syncLookStyle(doc, attrs, palettes);
+    if (doc) syncLookStyle(doc, attrs, palettes, effectivePrefs(state, host));
   };
   apply();
   const unsubscribeStore = store.subscribe(apply);

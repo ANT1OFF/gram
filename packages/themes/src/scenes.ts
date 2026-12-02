@@ -86,19 +86,41 @@ function least(from: number, ok: (value: number) => boolean) {
  * palette's page text and card text need to hold `target` over every pixel of the scene.
  */
 export function backdropLevels(
-  colors: Readonly<
-    Record<"surface-1" | "surface-2" | "surface-3" | (typeof CARD_TEXT)[number], string>
-  >,
+  colors: BackdropColors,
   mode: Mode,
   scene: SceneId,
   surfaces: SurfacesId,
   target = 4.5,
 ): { readonly scrim: number; readonly alpha: number } {
-  const pixels = scenePixels(sceneSvg(scene, mode === "dark"));
+  return pixelLevels(
+    colors,
+    scenePixels(sceneSvg(scene, mode === "dark")),
+    SCENE_SCRIM[mode],
+    surfaces,
+    target,
+  );
+}
+
+/** The palette colours {@link pixelLevels} checks text against. */
+export type BackdropColors = Readonly<
+  Record<"surface-1" | "surface-2" | "surface-3" | (typeof CARD_TEXT)[number], string>
+>;
+
+/**
+ * The wash over a background's `pixels` and the surfaces' opacity over it: at least `floor` and
+ * the surfaces' own opacity, raised as far as page text and card text need to hold `target`.
+ */
+export function pixelLevels(
+  colors: BackdropColors,
+  pixels: readonly string[],
+  floor: number,
+  surfaces: SurfacesId,
+  target = 4.5,
+): { readonly scrim: number; readonly alpha: number } {
   const washed = (scrim: number) =>
     pixels.map((pixel) => composite(colors["surface-2"], scrim, pixel));
   const text = (keys: readonly (typeof CARD_TEXT)[number][]) => keys.map((key) => colors[key]);
-  const scrim = least(SCENE_SCRIM[mode], (value) => holds(text(PAGE_TEXT), washed(value), target));
+  const scrim = least(floor, (value) => holds(text(PAGE_TEXT), washed(value), target));
   const under = washed(scrim);
   const alpha = least(SURFACE_OPACITY[surfaces], (value) =>
     holds(

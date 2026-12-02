@@ -433,6 +433,32 @@ describe("sanitizePrefs", () => {
     });
     expect(sanitizePrefs({ look: "other", density: "auto", motion: "full" })).toEqual({});
   });
+
+  it("keeps gradient and chart choices only in their stored shapes", () => {
+    expect(
+      sanitizePrefs({
+        backdrop: "tottori",
+        gradientDepth: 140,
+        gradientMatch: false,
+        gradientColors: "#AABBCC,#000000,#ffffff,#123456",
+        chartColors: "#FF0000,nope,,#00ff00",
+      }),
+    ).toEqual({
+      backdrop: "tottori",
+      gradientDepth: 100,
+      gradientMatch: false,
+      gradientColors: "#aabbcc,#000000,#ffffff,#123456",
+      chartColors: "#ff0000,,,#00ff00,,,,",
+    });
+    expect(
+      sanitizePrefs({
+        backdrop: "custom",
+        gradientDepth: Number.NaN,
+        gradientColors: "#aabbcc,red;}",
+        chartColors: "x",
+      }),
+    ).toEqual({ backdrop: "custom", chartColors: "" });
+  });
 });
 
 describe("store ↔ attribute sync", () => {

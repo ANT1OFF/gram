@@ -342,7 +342,7 @@ export const SETTINGS_CATALOGUE: ReadonlyArray<Entry> = [
   pref("appearance.contrast", "Contrast"),
   pref("appearance.motion", "Motion"),
   pref("appearance.accent", "Accent", (s) => s.appearance.accent ?? "palette"),
-  pref("appearance.backdrop", "Background picture", (s) => s.appearance.backdrop ?? "off"),
+  pref("appearance.backdrop", "Background", (s) => s.appearance.backdrop ?? "off"),
   pref("appearance.surfaces", "Surfaces over a picture", (s) => s.appearance.surfaces ?? "solid"),
   pref("appearance.sidebar", "Sidebar", (s) => s.appearance.sidebar ?? "flush"),
   pref("appearance.sidebarIcons", "Sidebar icons", (s) => s.appearance.sidebarIcons ?? "plain"),

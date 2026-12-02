@@ -1,3 +1,4 @@
+import { chartColors } from "./charts.ts";
 import {
   DEFAULT_LOOK_ID,
   LOOK_IDS,
@@ -124,6 +125,9 @@ export function paletteVariables(resolved: ResolvedPalette): CssVariables {
   const vars: CssVariables = {};
   for (const key of SEED_TOKEN_KEYS) vars[`--p-${key}`] = resolved.palette.seeds[key];
   for (const key of SEMANTIC_COLOR_KEYS) vars[`--${key}`] = resolved.colors[key];
+  chartColors(resolved.palette.mode, resolved.colors.accent).forEach((color, i) => {
+    vars[`--chart-${i + 1}`] = color;
+  });
   for (const key of ANSI_KEYS) {
     vars[`--ansi-${key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`] = resolved.ansi[key];
   }
@@ -187,10 +191,16 @@ export function generateThemeCss(
 export const SAFE_PALETTE_ID = /^[A-Za-z0-9_.:~-]{1,200}$/;
 
 /** The `[data-palette]` blocks for a palette at standard and more contrast. */
-export function paletteCss(palette: Palette, { isDefault = false } = {}): string {
+export function paletteCss(
+  palette: Palette,
+  { isDefault = false, within }: { isDefault?: boolean; within?: { backdrop: string } } = {},
+): string {
   if (!SAFE_PALETTE_ID.test(palette.id))
     throw new Error(`Not a palette id: ${JSON.stringify(palette.id)}`);
-  const selector = `[data-palette="${palette.id}"]`;
+  if (within && !SAFE_PALETTE_ID.test(within.backdrop))
+    throw new Error(`Not a backdrop id: ${JSON.stringify(within.backdrop)}`);
+  const scope = within ? `[data-backdrop="${within.backdrop}"]` : "";
+  const selector = `${scope}[data-palette="${palette.id}"]`;
   return (
     cssBlock(
       isDefault ? [":where(:root)", selector] : [selector],
