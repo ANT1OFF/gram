@@ -1,12 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 
-/**
- * A Wayland client that asks the compositor, through `ext-idle-notify-v1`, to say when the seat
- * has been idle for a while and when it is used again. Electron can't tell idle time under Wayland
- * (it reads 0), and a compositor without the protocol is told apart by `onUnsupported`.
- */
-
 const DISPLAY = 1;
 const REGISTRY = 2;
 const SYNC = 3;

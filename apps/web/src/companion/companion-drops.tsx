@@ -88,7 +88,6 @@ export function ReplyWatch({
   return null;
 }
 
-/** How finely it dates what it first sees, for the away summary. */
 const SEEN_TICK_MS = 10_000;
 
 /** What the companion says on its own: the urgent drop, what waits, what's new, and the away card. */

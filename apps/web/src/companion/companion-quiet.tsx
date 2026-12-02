@@ -16,6 +16,7 @@ import {
   type DoNotDisturb,
   type QuietReason,
 } from "./companion-nudges";
+import { useQuietStore } from "./companion-quiet-store";
 import { useCompanion } from "./companion-store";
 import { desktopCompanion } from "./desktop-companion";
 
@@ -33,28 +34,27 @@ export function useSurroundings(windowed: boolean): CompanionSurroundings {
 
 const DND_TICK_MS = 15_000;
 
-/** The time, re-read while a timed do not disturb runs, so the quiet ends on time. */
 function useDndClock(dnd: DoNotDisturb): number {
   return useNow(dnd !== undefined && dnd.until !== "off", undefined, DND_TICK_MS);
 }
 
 /** The hint's words for do not disturb while it is on: "until 15:32". */
 export function useDndWords(): string | undefined {
-  const dnd = useCompanion((s) => s.dnd);
+  const dnd = useQuietStore((s) => s.dnd);
   return dndWords(dnd, useDndClock(dnd));
 }
 
 /** Why the companion keeps its drops to itself now, or nothing. */
 export function useQuiet(around: CompanionSurroundings): QuietReason | undefined {
-  const dnd = useCompanion((s) => s.dnd);
-  const meetingApps = useCompanion((s) => s.meetingApps);
+  const dnd = useQuietStore((s) => s.dnd);
+  const meetingApps = useQuietStore((s) => s.meetingApps);
   const now = useDndClock(dnd);
   return quietReason(around, dnd, meetingApps, now);
 }
 
 /** Tells the tray the companion's quiet, and takes the tray's do-not-disturb picks. */
 export function useTrayQuiet(windowed: boolean, waiting: number): void {
-  const dnd = useCompanion((s) => s.dnd);
+  const dnd = useQuietStore((s) => s.dnd);
   const now = useDndClock(dnd);
   const on = dndOn(dnd, now);
   const until = on ? dnd?.until : undefined;
@@ -70,7 +70,7 @@ export function useTrayQuiet(windowed: boolean, waiting: number): void {
 }
 
 export const pickDnd = (choice: DndChoice): void =>
-  useCompanion.getState().setDnd(dndFor(choice, Date.now()));
+  useQuietStore.getState().setDnd(dndFor(choice, Date.now()));
 
 /**
  * The icon steps back while the pointer passes near it and nothing is urgent or open: it fades and
@@ -115,11 +115,10 @@ export function dndWords(dnd: DoNotDisturb, now: number): string | undefined {
 
 /** Do not disturb and notifications, at the top of the menu a right-click opens. */
 export function QuietControls({ waiting }: { waiting: number }) {
-  const dnd = useCompanion((s) => s.dnd);
+  const dnd = useQuietStore((s) => s.dnd);
   const pings = useCompanion((s) => s.pings);
-  const setPings = useCompanion((s) => s.setPings);
-  const meetingApps = useCompanion((s) => s.meetingApps);
-  const setMeetingApps = useCompanion((s) => s.setMeetingApps);
+  const meetingApps = useQuietStore((s) => s.meetingApps);
+  const setMeetingApps = useQuietStore((s) => s.setMeetingApps);
   const now = useDndClock(dnd);
   const words = dndWords(dnd, now);
   return (
@@ -162,7 +161,7 @@ export function QuietControls({ waiting }: { waiting: number }) {
         role="switch"
         aria-checked={pings}
         data-testid="companion-pings"
-        onClick={() => setPings(!pings)}
+        onClick={() => useCompanion.setState({ pings: !pings })}
         className="flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2"
       >
         <Check

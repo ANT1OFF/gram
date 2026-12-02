@@ -2,7 +2,6 @@ import type { DocId, MockCardData, QuestionChoice, ThreadId, WorkspaceId } from 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
-import { DEFAULT_MEETING_APPS, readDnd, type DoNotDisturb } from "./companion-nudges";
 import { DEFAULT_DOCK, readDock, type Dock } from "./companion-position";
 
 /** What the companion's sheet holds: a doc to read, a mock to look at and pick from, or a question's pictures. */
@@ -88,13 +87,6 @@ export interface CompanionState {
   readonly skin: string;
   /** A desktop notification when something urgent comes: an ask, or work that failed. */
   readonly pings: boolean;
-  /** Do not disturb: no drops and no notifications until it ends; urgent items wait. */
-  readonly dnd: DoNotDisturb;
-  /** The window classes of the meeting apps it keeps quiet for, lower-cased. */
-  readonly meetingApps: readonly string[];
-  setDnd(dnd: DoNotDisturb): void;
-  setMeetingApps(apps: readonly string[]): void;
-  setPings(pings: boolean): void;
   /** The setup dialog is open in full Gram. */
   readonly setupOpen: boolean;
   /** The sheet grown out of the companion's corner, over its dropdown. */
@@ -149,11 +141,6 @@ export const useCompanion = create<CompanionState>()(
       sendTo: undefined,
       skin: "pebble",
       pings: true,
-      dnd: undefined,
-      meetingApps: DEFAULT_MEETING_APPS,
-      setDnd: (dnd) => set({ dnd }),
-      setMeetingApps: (apps) => set({ meetingApps: readMeetingApps(apps) }),
-      setPings: (pings) => set({ pings }),
       setupOpen: false,
       sheet: undefined,
       sizes: {},
@@ -203,11 +190,7 @@ export const useCompanion = create<CompanionState>()(
         sizes,
         dismissed,
         backdrop,
-        dnd,
-        meetingApps,
       }) => ({
-        dnd,
-        meetingApps,
         all,
         sendTo,
         backdrop,
@@ -220,33 +203,19 @@ export const useCompanion = create<CompanionState>()(
         sizes,
       }),
       merge: (stored, current) => {
-        const {
-          on,
-          dock,
-          workspaceId,
-          all,
-          sendTo,
-          skin,
-          pings,
-          sizes,
-          dismissed,
-          backdrop,
-          dnd,
-          meetingApps,
-        } = (stored ?? {}) as {
-          dnd?: unknown;
-          meetingApps?: unknown;
-          all?: unknown;
-          sendTo?: unknown;
-          backdrop?: unknown;
-          dismissed?: unknown;
-          on?: unknown;
-          dock?: unknown;
-          workspaceId?: unknown;
-          skin?: unknown;
-          pings?: unknown;
-          sizes?: { chat?: unknown; sheet?: unknown };
-        };
+        const { on, dock, workspaceId, all, sendTo, skin, pings, sizes, dismissed, backdrop } =
+          (stored ?? {}) as {
+            all?: unknown;
+            sendTo?: unknown;
+            backdrop?: unknown;
+            dismissed?: unknown;
+            on?: unknown;
+            dock?: unknown;
+            workspaceId?: unknown;
+            skin?: unknown;
+            pings?: unknown;
+            sizes?: { chat?: unknown; sheet?: unknown };
+          };
         const chat = readSize(sizes?.chat);
         const sheet = readSize(sizes?.sheet);
         return {
@@ -258,10 +227,6 @@ export const useCompanion = create<CompanionState>()(
           ...(typeof sendTo === "string" ? { sendTo } : {}),
           skin: typeof skin === "string" ? skin : current.skin,
           pings: pings !== false,
-          dnd: readDnd(dnd),
-          meetingApps: Array.isArray(meetingApps)
-            ? readMeetingApps(meetingApps)
-            : current.meetingApps,
           backdrop: readBackdrop(backdrop),
           dismissed: Array.isArray(dismissed)
             ? dismissed.filter((each): each is string => typeof each === "string")
@@ -275,15 +240,6 @@ export const useCompanion = create<CompanionState>()(
     },
   ),
 );
-
-/** A meeting-app list as kept: trimmed, lower-cased, each once, at most 30. */
-export function readMeetingApps(apps: readonly unknown[]): readonly string[] {
-  const kept = apps
-    .filter((each): each is string => typeof each === "string")
-    .map((each) => each.trim().toLowerCase())
-    .filter((each) => each !== "" && each.length <= 80);
-  return [...new Set(kept)].slice(0, 30);
-}
 
 /** A task's own sheet, where it stands and what it said last, without leaving the companion. */
 export const openTask = (task: { readonly id: ThreadId; readonly title: string }): void =>

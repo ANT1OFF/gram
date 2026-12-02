@@ -229,7 +229,6 @@ const showApp = (companionTitle: string, openWindow: () => void, threadId?: stri
 
 type IdleHandlers = { readonly onIdle: (since: number) => void; readonly onActive: () => void };
 
-/** Idle from the system's idle time, polled: macOS, Windows and X11 report it. */
 const polledIdle = (afterMs: number, handlers: IdleHandlers): (() => void) => {
   let since: number | undefined;
   const timer = setInterval(() => {
@@ -247,10 +246,6 @@ const polledIdle = (afterMs: number, handlers: IdleHandlers): (() => void) => {
   return () => clearInterval(timer);
 };
 
-/**
- * Idle from the compositor under Wayland, where the system's idle time reads 0, through
- * ext-idle-notify; the polled system idle elsewhere or when the compositor lacks it.
- */
 const idleSource =
   (afterMs: number, log: (message: string, error?: unknown) => void) =>
   (handlers: IdleHandlers): (() => void) => {
@@ -308,7 +303,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let hiddenForFullscreen = false;
   let aside: { readonly home: Box; readonly from: string } | undefined;
   let lastLook: { readonly address: string; readonly box: Box } | undefined;
-  /** The floating window seen moving, until it stops: only a window dragged onto the icon moves it. */
   let dragged: string | undefined;
   let drag:
     | Promise<{ readonly stop: () => Promise<Box>; readonly area: Box } | undefined>
@@ -456,10 +450,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     }
   };
 
-  /**
-   * Steps the resting icon aside from a floating window dragged onto it, once that window has
-   * stopped moving (one that was already there, or only got focus, leaves it be), and back to where the person put it once the window is off that place again.
-   */
   const onActive = (socket: string, active: ActiveWindow | undefined) =>
     serial(async () => {
       if (drag !== undefined || placer === undefined || known === undefined) return;
