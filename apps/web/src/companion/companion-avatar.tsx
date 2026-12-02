@@ -79,6 +79,7 @@ export function CompanionPresence({
   tasks,
   settled,
   panel,
+  beside,
   windowed = false,
   others,
   workspace,
@@ -100,6 +101,8 @@ export function CompanionPresence({
   /** Its own thread's turn is over, so its latest reply is final. */
   settled: boolean;
   panel: ReactNode;
+  /** What sits beside the open chat: the side panel. */
+  beside?: ReactNode;
   /** In the desktop app's companion window: dragging moves the window, which fits its content. */
   windowed?: boolean;
 }) {
@@ -114,6 +117,7 @@ export function CompanionPresence({
       settled
       loaded
       panel={panel}
+      beside={beside}
       windowed={windowed}
     />
   ) : (
@@ -128,6 +132,7 @@ export function CompanionPresence({
       tasks={tasks}
       settled={settled}
       panel={panel}
+      beside={beside}
       windowed={windowed}
     />
   );
@@ -142,6 +147,7 @@ function ThreadPresence({
   tasks,
   settled,
   panel,
+  beside,
   windowed,
   others,
   workspace,
@@ -156,6 +162,7 @@ function ThreadPresence({
   tasks: readonly CompanionTask[] | undefined;
   settled: boolean;
   panel: ReactNode;
+  beside?: ReactNode;
   windowed: boolean;
 }) {
   const messages = useThreadFeed(threadId, (s) => s.messages);
@@ -215,6 +222,7 @@ function ThreadPresence({
         settled={settled && own === undefined}
         loaded={others === undefined ? loaded : allLoaded}
         panel={panel}
+        beside={beside}
         windowed={windowed}
       />
     </>
@@ -255,6 +263,7 @@ function Presence({
   settled,
   loaded,
   panel,
+  beside,
   windowed,
   onFiles,
 }: {
@@ -270,6 +279,7 @@ function Presence({
   settled: boolean;
   loaded: boolean;
   panel: ReactNode;
+  beside?: ReactNode;
   windowed: boolean;
 }) {
   const open = useCompanion((s) => s.open);
@@ -542,7 +552,10 @@ function Presence({
           data-placement={`${placement.vertical}-${placement.horizontal}`}
         >
           {open ? (
-            panel
+            <>
+              {panel}
+              {beside}
+            </>
           ) : customizing ? (
             <Customize windowed={windowed} threadId={threadId} />
           ) : (

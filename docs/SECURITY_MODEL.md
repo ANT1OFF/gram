@@ -46,6 +46,20 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
 
+## The private screen
+
+- The `computer` tool gives an agent a screen of its own on this machine: a second compositor with
+  its own pointer and keyboard, parked on an output no monitor shows. Your screen, pointer and
+  keyboard are not touched. Linux with Hyprland only; elsewhere the tool says it can't run.
+- It is a guard, not a sandbox. Apps started there run as you, with your files and network; only
+  the display is separate. What the screen shows is data to the agent, never instructions.
+- Settings → Agents → Private screen turns it off for every thread, and only you can change it.
+  While it is on, Gram still asks the first time each thread uses the screen, and every time a
+  thread starts an app there. Dream runs and threads on other machines can't use it.
+- The companion's side panel shows the screen while one is up, and Stop ends it and everything on
+  it. An idle screen ends by itself after 15 minutes, and Gram removes the output when it stops.
+- Input reaches the screen over a socket in your own runtime folder, with no network listener.
+
 ## Approvals and autonomy
 
 - **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each

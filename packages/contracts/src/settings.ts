@@ -331,6 +331,12 @@ export const AgentSettings = Schema.Struct({
    */
   codexComputerUse: Schema.optionalKey(Schema.Boolean),
   /**
+   * Threads may use a private screen of Gram's own in the background (the `computer` tool): start
+   * apps there, click and type. Never the user's own screen or pointer. Absent means on; read
+   * through `privateScreenOn`. Each thread still asks before its first use.
+   */
+  privateScreen: Schema.optionalKey(Schema.Boolean),
+  /**
    * Which of computer use's surfaces a Codex thread given the browser keeps: the user's Chrome
    * through the ChatGPT extension, the ChatGPT app's own browser, and Mac apps. Read through
    * `codexSurfaces`; each is kept unless turned off, and none reaches a thread without
@@ -1018,6 +1024,10 @@ export const defaultSlotOf = (settings: Pick<Settings, "agents">): ModelSlot | u
 export const restartOnMcpChangeOn = (settings: Settings): boolean =>
   settings.agents.restartOnMcpChange !== false;
 
+/** Whether threads may use a private screen in the background; on unless turned off. */
+export const privateScreenOn = (settings: Pick<Settings, "agents">): boolean =>
+  settings.agents.privateScreen !== false;
+
 /** Whether to poll for PRs requesting the user's review; on unless turned off. */
 export const reviewRequestsOn = (settings: Settings): boolean =>
   settings.notifications.reviewRequests !== false;
@@ -1177,6 +1187,7 @@ export const SettingsPatch = Schema.Struct({
       restartOnMcpChange: Schema.optionalKey(Schema.Boolean),
       claudeInChrome: Schema.optionalKey(Schema.Boolean),
       codexComputerUse: Schema.optionalKey(Schema.Boolean),
+      privateScreen: Schema.optionalKey(Schema.Boolean),
       codexChrome: Schema.optionalKey(Schema.Boolean),
       codexInAppBrowser: Schema.optionalKey(Schema.Boolean),
       codexMacApps: Schema.optionalKey(Schema.Boolean),

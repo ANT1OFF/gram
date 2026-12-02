@@ -45,6 +45,41 @@
   max-width: 20rem;
 }
 
+/* The side panel sits beside the chat, on the side away from the icon's edge, and the two line up
+   on the edge nearest the icon. */
+.companion-beside:has(> .companion-side) {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  max-width: calc(100vw - 2rem);
+}
+.companion-beside[data-placement$="-start"]:has(> .companion-side) {
+  flex-direction: row;
+}
+.companion-beside[data-placement^="above"]:has(> .companion-side) {
+  align-items: flex-end;
+}
+.companion-side {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+:root[data-companion-window] .companion-side {
+  width: 35rem;
+  max-width: none;
+}
+/* A screen is shared: the icon says so whether or not the chat is open. */
+:root[data-companion-sharing] .companion-anchor::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--status-working);
+  box-shadow: 0 0 0 2px var(--surface-3);
+  pointer-events: none;
+}
+
 /* A ring around the icon the window manager moves the window by, where an app may not move its
    own window (Wayland). The icon itself stays a button. */
 .companion-grip {
