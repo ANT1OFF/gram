@@ -8,7 +8,7 @@ import {
   isCompanionWindow,
   useDesktopCompanionSync,
 } from "@/companion/desktop-companion";
-import { useCompanionGlobalKeys } from "@/companion/companion-keys";
+import { useCompanionGlobalKeys } from "@/companion/companion-global-keys";
 import { ThemeRoot } from "@/components/theme-root";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NeedsYouSource } from "@/orchestration/use-needs-you";

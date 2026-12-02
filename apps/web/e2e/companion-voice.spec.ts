@@ -58,11 +58,8 @@ const SAID = "Open the pull request as a draft.";
 const withVoice = (page: Page) =>
   page.addInitScript(
     ([bindings, settings]) => {
-      sessionStorage.setItem(
-        bindings as string,
-        JSON.stringify({ "composer.dictate": "mod+shift+space" }),
-      );
-      sessionStorage.setItem(settings as string, JSON.stringify({ voice: { enabled: true } }));
+      sessionStorage.setItem(bindings, JSON.stringify({ "composer.dictate": "mod+shift+space" }));
+      sessionStorage.setItem(settings, JSON.stringify({ voice: { enabled: true } }));
     },
     ["gram.mock.keybindings", "gram.mock.settings"] as const,
   );
