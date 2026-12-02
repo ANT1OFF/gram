@@ -76,7 +76,7 @@ test("an agent starts an app on its own screen and types there, and the companio
   await expect(side).toHaveAttribute("data-tab", "screen", { timeout: 60_000 });
   const frame = side.getByTestId("companion-side-frame");
   await expect(frame).toHaveAttribute("src", /^data:image\/jpeg;base64,/, { timeout: 30_000 });
-  await expect(side.getByTestId("companion-side-status")).toContainText("Started foot");
+  await expect(side.getByTestId("companion-side-status")).toContainText("Started an app");
   await expect(page.getByText(/echo: computer → /).first()).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ path: testInfo.outputPath("started.png") });
 
@@ -93,6 +93,14 @@ test("an agent starts an app on its own screen and types there, and the companio
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(page.getByTestId("companion-side-chip")).toContainText("Screen · live");
   await page.getByTestId("companion-side-chip").click();
-  await side.getByRole("button", { name: "Stop" }).click();
-  await expect(side).toHaveCount(0, { timeout: 30_000 });
+  await expect(side).toBeVisible();
+
+  // Outside the companion the main window still says a screen is live, and turning the setting
+  // off ends it.
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("private-screen-chip")).toBeVisible();
+  await page.goto(`${h.origin_url()}/settings/agents`);
+  await expect(page.getByTestId("private-screen-chip")).toBeVisible();
+  await page.getByTestId("private-screen-settings").getByRole("switch").click();
+  await expect(page.getByTestId("private-screen-chip")).toHaveCount(0, { timeout: 30_000 });
 });

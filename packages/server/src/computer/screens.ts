@@ -11,18 +11,29 @@ type FrameEvent = Extract<ComputerViewEvent, { type: "frame" }>;
 export interface ComputerScreensShape {
   /** Why this server can run no private screen; `undefined` when it can. */
   unavailable(): string | undefined;
-  /** Whether `threadId` already uses the screen that is up. */
+  /** The thread whose screen is up or starting. A screen is one thread's, never shared. */
+  owner(): ThreadId | undefined;
+  /** Whether the screen that is up or starting is `threadId`'s own. */
   uses(threadId: ThreadId): boolean;
-  /** The screen, started if none is up, with `threadId` as the one using it. */
+  /**
+   * `threadId`'s screen, started if it has none. Another thread's screen is ended first, with
+   * everything on it, so no thread ever sees or drives what another started.
+   */
   screenFor(threadId: ThreadId): Promise<LiveScreen>;
   /** Says what was just done on the screen, to whoever watches. */
   acted(threadId: ThreadId, summary: string): void;
   /** The screen now and its newest picture, to whoever watches; the JPEG is returned. */
   look(): Promise<Buffer | undefined>;
-  /** Watches the screen: what it is now at once, then each change and frame. Returns the end. */
-  watch(listener: (event: ComputerViewEvent) => void): () => void;
-  /** Ends the screen and everything on it. */
-  stop(): Promise<void>;
+  /**
+   * Watches the screen: what it is now at once, then each change and, unless `frames` is false,
+   * each frame. The screen is captured only while someone watches its frames. Returns the end.
+   */
+  watch(listener: (event: ComputerViewEvent) => void, frames?: boolean): () => void;
+  /**
+   * Ends the screen and everything on it. With `threadId`, only when the screen is that thread's;
+   * says whether it ended one.
+   */
+  stop(threadId?: ThreadId): Promise<boolean>;
 }
 
 const FRAME_MS = 400;
@@ -39,7 +50,9 @@ export const createComputerScreens = (
   const frameMs = options.frameMs ?? FRAME_MS;
   const idleStopMs = options.idleStopMs ?? IDLE_STOP_MS;
   const listeners = new Set<(event: ComputerViewEvent) => void>();
+  const viewers = new Set<(event: ComputerViewEvent) => void>();
   let live: LiveScreen | undefined;
+  let owner: ThreadId | undefined;
   let starting: Promise<LiveScreen> | undefined;
   let state: ScreenEvent = NO_SCREEN;
   let frame: FrameEvent | undefined;
@@ -49,7 +62,8 @@ export const createComputerScreens = (
   let looking = false;
 
   const tell = (event: ComputerViewEvent) => {
-    for (const listener of Array.from(listeners)) listener(event);
+    for (const listener of Array.from(event.type === "frame" ? viewers : listeners))
+      listener(event);
   };
   const say = (next: ScreenEvent) => {
     state = next;
@@ -57,6 +71,7 @@ export const createComputerScreens = (
   };
   const forget = () => {
     live = undefined;
+    owner = undefined;
     starting = undefined;
     frame = undefined;
     lastJpeg = undefined;
@@ -83,7 +98,7 @@ export const createComputerScreens = (
     return jpeg;
   };
   const tick = () => {
-    if (looking || listeners.size === 0) return;
+    if (looking || viewers.size === 0) return;
     looking = true;
     void look()
       .catch(() => undefined)
@@ -91,11 +106,14 @@ export const createComputerScreens = (
         looking = false;
       });
   };
-  const stop = async () => {
+  const stop = async (threadId?: ThreadId) => {
+    if (threadId !== undefined && owner !== threadId) return false;
+    const had = owner !== undefined;
     const screen = live ?? (await starting?.catch(() => undefined));
     forget();
     say(NO_SCREEN);
     await screen?.stop();
+    return had;
   };
   const restIdle = () => {
     clearTimeout(idle);
@@ -105,10 +123,13 @@ export const createComputerScreens = (
 
   return {
     unavailable: () => driver.unavailable(),
-    uses: (threadId) => live !== undefined && state.screen?.threadId === threadId,
+    owner: () => owner,
+    uses: (threadId) => owner === threadId,
     screenFor: async (threadId) => {
+      if (owner !== undefined && owner !== threadId) await stop();
       if (live === undefined) {
         if (starting === undefined) {
+          owner = threadId;
           say({ type: "screen", screen: null, status: { kind: "starting" } });
           starting = driver.start().then(
             (screen) => {
@@ -125,6 +146,7 @@ export const createComputerScreens = (
             },
             (error: unknown) => {
               starting = undefined;
+              owner = undefined;
               say({
                 type: "screen",
                 screen: null,
@@ -140,7 +162,8 @@ export const createComputerScreens = (
         await starting;
       }
       const screen = live;
-      if (screen === undefined) throw new Error("The private screen was stopped.");
+      if (screen === undefined || owner !== threadId)
+        throw new Error("The private screen was stopped.");
       if (state.screen?.threadId !== threadId)
         say({
           type: "screen",
@@ -151,7 +174,7 @@ export const createComputerScreens = (
     },
     acted: (threadId, summary) => {
       const screen = live;
-      if (screen === undefined) return;
+      if (screen === undefined || owner !== threadId) return;
       restIdle();
       say({
         type: "screen",
@@ -164,25 +187,35 @@ export const createComputerScreens = (
       });
     },
     look,
-    watch: (listener) => {
+    watch: (listener, withFrames = true) => {
       listeners.add(listener);
       listener(state);
-      if (frame !== undefined) listener(frame);
-      tick();
-      return () => void listeners.delete(listener);
+      if (withFrames) {
+        viewers.add(listener);
+        if (frame !== undefined) listener(frame);
+        tick();
+      }
+      return () => {
+        listeners.delete(listener);
+        viewers.delete(listener);
+      };
     },
     stop,
   };
 };
 
-/** The one private screen this server runs for its agents, and who watches it. */
+/** The private screen this server runs for one thread at a time, and who watches it. */
 export class ComputerScreens extends Context.Service<ComputerScreens, ComputerScreensShape>()(
   "@gram/server/ComputerScreens",
 ) {
   static readonly layer: Layer.Layer<ComputerScreens> = Layer.effect(
     ComputerScreens,
     Effect.acquireRelease(
-      Effect.sync(() => createComputerScreens(hyprlandScreenDriver())),
+      Effect.sync(() => {
+        const driver = hyprlandScreenDriver();
+        void driver.reap().catch(() => undefined);
+        return createComputerScreens(driver);
+      }),
       (screens) => Effect.promise(() => screens.stop().catch(() => undefined)),
     ),
   );

@@ -128,14 +128,23 @@ export const computerTools = ({
         const unavailable = screens.unavailable();
         if (unavailable !== undefined) return yield* fail(unavailable);
         if (action === "stop") {
-          yield* Effect.promise(() => screens.stop());
-          return "The private screen is stopped.";
-        }
-        if (!screens.uses(threadId)) {
+          if (!screens.uses(threadId)) return yield* fail("This thread has no private screen.");
           const answer = yield* card(
             threadId,
             { action },
-            "Let this thread use a private screen in the background? It can start apps there (asking each time), and click and type in them. Your own screen, pointer and keyboard are not touched. You can watch it and stop it at any time.",
+            "End this thread's private screen? Everything running on it stops, and unsaved work there is lost.",
+          );
+          if (answer.decision !== "allow")
+            return yield* fail("The user declined stopping the screen.", true);
+          yield* Effect.promise(() => screens.stop(threadId));
+          return "The private screen is stopped.";
+        }
+        if (!screens.uses(threadId)) {
+          const taken = screens.owner() !== undefined;
+          const answer = yield* card(
+            threadId,
+            { action },
+            `Let this thread use a private screen in the background? It can start apps there (asking each time), and click and type in them. Your own screen, pointer and keyboard are not touched. You can watch it and stop it at any time.${taken ? " Another thread is using the private screen now: allowing this ends that screen and everything on it." : ""}`,
           );
           if (answer.decision !== "allow")
             return yield* fail("The user declined the private screen.", true);
@@ -146,7 +155,7 @@ export const computerTools = ({
           const answer = yield* card(
             threadId,
             { action, command },
-            `Start this on the agent's private screen? ${command}`,
+            `Start this on the agent's private screen? Once started it needs no further asking: a terminal or shell there runs any command as you, and an app can start others. ${command}`,
           );
           if (answer.decision !== "allow")
             return yield* fail("The user declined starting that.", true);
@@ -172,7 +181,7 @@ export const computerTools = ({
             break;
           case "open":
             screen.open(command ?? "");
-            did = `Started ${(command ?? "").slice(0, 80)}`;
+            did = "Started an app";
             settle = OPEN_SETTLE_MS;
             break;
           case "mouse_move": {
@@ -224,7 +233,7 @@ export const computerTools = ({
         screens.acted(threadId, did);
         if (settle > 0) yield* pause(settle);
         const jpeg = yield* Effect.tryPromise({
-          try: () => screens.look(),
+          try: () => (screens.uses(threadId) ? screens.look() : Promise.resolve(undefined)),
           catch: () => fail("The screen gave no picture."),
         });
         return appToolContent([

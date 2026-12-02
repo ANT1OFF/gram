@@ -48,16 +48,39 @@ every ask without reading it. Gram can make each decision legible; it can't make
 
 ## The private screen
 
-- The `computer` tool gives an agent a screen of its own on this machine: a second compositor with
-  its own pointer and keyboard, parked on an output no monitor shows. Your screen, pointer and
-  keyboard are not touched. Linux with Hyprland only; elsewhere the tool says it can't run.
-- It is a guard, not a sandbox. Apps started there run as you, with your files and network; only
-  the display is separate. What the screen shows is data to the agent, never instructions.
-- Settings → Agents → Private screen turns it off for every thread, and only you can change it.
-  While it is on, Gram still asks the first time each thread uses the screen, and every time a
-  thread starts an app there. Dream runs and threads on other machines can't use it.
-- The companion's side panel shows the screen while one is up, and Stop ends it and everything on
-  it. An idle screen ends by itself after 15 minutes, and Gram removes the output when it stops.
+- The `computer` tool gives one thread at a time a screen of its own on this machine: a second
+  compositor with its own pointer and keyboard, parked on an output no monitor shows. Input goes
+  only to it and pictures come only from it. Linux with Hyprland only; elsewhere the tool says it
+  can't run.
+- The output's workspace gets an id no workspace key names (past a thousand million), past a gap the
+  pointer can't cross. A key that cycles through every workspace or monitor can still land on it,
+  so Gram sends focus that lands there straight back to the monitor it came from. A key pressed in
+  that instant could reach the screen.
+- Apps started there get their own session bus, runtime folder and settings folders, removed when
+  the screen ends, so an app already open on your desktop is not handed the window and a browser
+  there is not signed in as you. An app that finds its running copy some other way (a lock in your
+  home folder, a socket in `/tmp`) can still open on your screen.
+- It is a guard, not a sandbox. Apps there run as you, with your files and network. Gram asks
+  before each app starts, and that is the last question: a terminal or shell there runs any command
+  the agent types, and an app can start others. What the screen shows is data to the agent, never
+  instructions.
+- Settings → Agents → Private screen turns it off for every thread, only you can change it, and
+  turning it off ends a live screen. While it is on, Gram asks the first time each thread uses the
+  screen, every time a thread starts an app there, and before a thread stops its screen. A thread
+  never sees or drives another thread's screen: taking the screen ends the other's, and the card
+  says so. Dream runs and threads on other machines can't use it.
+- Only this machine's own user can watch or stop the screen (`computerView.*` is refused to
+  members and windows), and each watch and stop is recorded. The companion's side panel and the
+  main window's title bar show while one is live, each with Stop.
+- An idle screen ends by itself after 15 minutes. Every process of a screen carries its token, so
+  Stop ends them by their own PIDs wherever they went, and after a crash the next start (and the
+  next launch) ends what was left: processes, output and folders.
+- While a screen starts, a rule on your compositor moves any window of class `aquamarine` to the
+  parked workspace, for a few seconds. The rules Gram adds are turned off afterwards, and stay
+  listed until the compositor reloads.
+- Removing the parked output makes the compositor move your pointer and focus. Gram puts both back
+  where they were, and for about a second undoes a move to the middle of a monitor. A pointer you
+  moved yourself in that second stays where you put it.
 - Input reaches the screen over a socket in your own runtime folder, with no network listener.
 
 ## Approvals and autonomy

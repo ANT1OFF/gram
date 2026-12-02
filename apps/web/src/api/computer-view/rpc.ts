@@ -9,14 +9,14 @@ const unavailable = (error: unknown) => !(error instanceof RpcClientError);
 
 /** `ComputerViewApi` over the RPC client. */
 export const computerViewRpc = ({ client, connection }: RpcContext): ComputerViewApi => ({
-  computerViewFeed: (signal) =>
+  computerViewFeed: (signal, frames = true) =>
     resubscribing(
-      (s) => dropping(iterate(client["computerView.subscribe"](), s), s),
+      (s) => dropping(iterate(client["computerView.subscribe"]({ frames }), s), s),
       connection,
       signal,
       { final: unavailable },
     ),
-  computerViewStop: () => run(client["computerView.stop"]()),
+  computerViewStop: (threadId) => run(client["computerView.stop"]({ threadId })),
 });
 
 async function* dropping(

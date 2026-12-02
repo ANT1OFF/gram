@@ -50,13 +50,15 @@ export const createComputerViewMock = (): ComputerViewApi & ComputerViewMockCont
     for (const channel of watchers) for (const event of eventsOf(scene)) channel.push(event);
   };
   return {
-    computerViewFeed: (signal) => {
+    computerViewFeed: (signal, frames = true) => {
       const channel = createChannel<ComputerViewFeedEvent>(signal, () => watchers.delete(channel));
       watchers.add(channel);
-      for (const event of eventsOf(scene)) channel.push(event);
+      for (const event of eventsOf(scene))
+        if (frames || event.type !== "frame") channel.push(event);
       return channel;
     },
-    computerViewStop: async () => {
+    computerViewStop: async (threadId) => {
+      if (scene.threadId !== threadId) return;
       computerScreenStops.count += 1;
       stage({});
     },

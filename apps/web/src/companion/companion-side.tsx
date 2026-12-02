@@ -214,10 +214,12 @@ export function SidePanel({
   const tab = side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
   if (side.minimised || tab === undefined || sheet !== undefined) return null;
   const live = screen?.screen != null;
+  const owner = screen?.screen?.threadId;
   const stop = () => {
+    if (owner === undefined) return;
     setStopping(true);
     void api
-      .computerViewStop()
+      .computerViewStop(owner)
       .catch((error: unknown) => console.error("companion: stop screen", error))
       .finally(() => setStopping(false));
   };
@@ -249,7 +251,7 @@ export function SidePanel({
         <Button size="xs" variant="ghost" onClick={minimise}>
           Minimise
         </Button>
-        {screen !== undefined && (live || screen.status?.kind === "starting") && (
+        {screen !== undefined && live && (
           <Button size="xs" variant="outline" disabled={stopping} onClick={stop}>
             Stop
           </Button>

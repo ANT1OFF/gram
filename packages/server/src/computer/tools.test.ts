@@ -9,7 +9,9 @@ import { createComputerScreens } from "./screens.ts";
 import { computerTools } from "./tools.ts";
 
 const THREAD = "t-computer" as ThreadId;
+const OTHER = "t-other" as ThreadId;
 const ALLOW: ApprovalAnswer = { kind: "approval", decision: "allow", scope: "once" };
+const DENY: ApprovalAnswer = { kind: "approval", decision: "deny", scope: "once" };
 
 const harness = (options: {
   readonly answers?: ReadonlyArray<ApprovalAnswer>;
@@ -29,6 +31,7 @@ const harness = (options: {
   const answers = [...(options.answers ?? [])];
   const driver: ScreenDriver = {
     unavailable: () => options.unavailable,
+    reap: async () => {},
     start: async () => {
       world.started += 1;
       const screen: LiveScreen = {
@@ -63,12 +66,13 @@ const harness = (options: {
     },
   });
   if (tool === undefined) throw new Error("no tool");
-  const call = (input: Record<string, unknown>) =>
+  const callAs = (threadId: ThreadId, input: Record<string, unknown>) =>
     Schema.decodeUnknownEffect(tool.input)(input).pipe(
       Effect.orDie,
-      Effect.flatMap((decoded) => tool.handle(THREAD, decoded, {})),
+      Effect.flatMap((decoded) => tool.handle(threadId, decoded, {})),
     );
-  return { world, call, screens };
+  const call = (input: Record<string, unknown>) => callAs(THREAD, input);
+  return { world, call, callAs, screens };
 };
 
 describe("the computer tool's approval boundaries", () => {
@@ -160,14 +164,48 @@ describe("the computer tool's actions", () => {
     }),
   );
 
-  it.effect("stop ends the screen, and the next use asks again", () =>
+  it.effect("stop asks first, ends the screen when allowed, and the next use asks again", () =>
     Effect.gen(function* () {
-      const { world, call } = harness({ answers: [ALLOW] });
+      const { world, call } = harness({ answers: [ALLOW, DENY, ALLOW] });
       yield* call({ action: "screenshot" });
+      const kept = yield* Effect.flip(call({ action: "stop" }));
+      expect(kept.approvalRequired).toBe(true);
+      expect(world.stopped).toBe(0);
       yield* call({ action: "stop" });
       expect(world.stopped).toBe(1);
       yield* Effect.flip(call({ action: "screenshot" }));
-      expect(world.cards).toHaveLength(2);
+      expect(world.cards).toHaveLength(4);
+    }),
+  );
+
+  it.effect("a thread can't stop, see or drive another thread's screen", () =>
+    Effect.gen(function* () {
+      const { world, call, callAs } = harness({ answers: [ALLOW, ALLOW, ALLOW] });
+      yield* call({ action: "open", command: "foot" });
+      const noScreen = yield* Effect.flip(callAs(OTHER, { action: "stop" }));
+      expect(noScreen.message).toContain("no private screen");
+      expect([world.cards.length, world.stopped]).toEqual([2, 0]);
+
+      yield* callAs(OTHER, { action: "screenshot" });
+      expect(world.cards[2]?.description).toContain("ends that screen and everything on it");
+      expect([world.started, world.stopped]).toEqual([2, 1]);
+
+      yield* Effect.flip(call({ action: "left_click", coordinate: [1, 1] }));
+      expect(world.cards).toHaveLength(4);
+      expect(world.pointer).toEqual([]);
+    }),
+  );
+
+  it.effect("what watchers are told of an app start leaves the command out", () =>
+    Effect.gen(function* () {
+      const { call, screens } = harness({ answers: [ALLOW, ALLOW] });
+      const told: string[] = [];
+      screens.watch((event) => {
+        if (event.type === "screen" && event.screen?.action !== undefined)
+          told.push(event.screen.action.summary);
+      }, false);
+      yield* call({ action: "open", command: "env API_KEY=hunter2 foot" });
+      expect(told).toEqual(["Started an app"]);
     }),
   );
 });

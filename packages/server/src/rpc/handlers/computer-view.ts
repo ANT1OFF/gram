@@ -19,14 +19,19 @@ const computerViewHandlers = Effect.gen(function* () {
       : Effect.succeed(screens);
   });
   return {
-    "computerView.subscribe": () =>
+    "computerView.subscribe": ({ frames }) =>
       Stream.unwrap(
         live.pipe(
           Effect.map((watched) =>
             Stream.callback<ComputerViewEvent>(
               (queue) =>
                 Effect.acquireRelease(
-                  Effect.sync(() => watched.watch((event) => void Queue.offerUnsafe(queue, event))),
+                  Effect.sync(() =>
+                    watched.watch(
+                      (event) => void Queue.offerUnsafe(queue, event),
+                      frames !== false,
+                    ),
+                  ),
                   (end) => Effect.sync(end),
                 ),
               { bufferSize: BUFFERED, strategy: "sliding" },
@@ -34,8 +39,11 @@ const computerViewHandlers = Effect.gen(function* () {
           ),
         ),
       ),
-    "computerView.stop": () =>
-      live.pipe(Effect.flatMap((watched) => Effect.promise(() => watched.stop()))),
+    "computerView.stop": ({ threadId }) =>
+      live.pipe(
+        Effect.flatMap((watched) => Effect.promise(() => watched.stop(threadId))),
+        Effect.asVoid,
+      ),
   } satisfies Partial<Handlers>;
 });
 

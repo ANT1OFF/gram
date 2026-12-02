@@ -251,6 +251,23 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
   expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
 });
 
+test("the main window says a private screen is live and can stop it, with the companion closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const chip = page.getByTestId("private-screen-chip");
+  await expect(chip).toHaveCount(0);
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Typed" }),
+  );
+  await expect(chip).toContainText("Private screen live");
+  await chip.getByRole("button", { name: "Stop" }).click();
+  await expect(chip).toHaveCount(0);
+  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
+});
+
 const bashStep = (id: string, state: string) => ({
   type: "dynamic-tool",
   toolName: "Bash",

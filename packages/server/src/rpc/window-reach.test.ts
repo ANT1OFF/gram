@@ -22,8 +22,6 @@ const WINDOW_OPEN = new Set([
   "browserView.subscribe",
   "companion.describeSkin",
   "composer.drafts",
-  "computerView.stop",
-  "computerView.subscribe",
   "connectors.catalogue",
   "connectors.configured",
   "connectors.list",

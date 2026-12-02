@@ -36,15 +36,20 @@ export type ComputerViewEvent = typeof ComputerViewEvent.Type;
 
 /**
  * The private screen an agent uses in the background, for a person to watch and stop: what it is
- * now, then each change and frame. `InvalidState` where this server can run no such screen.
+ * now, then each change and frame. Only the machine's own user reaches either call, and each is
+ * recorded. Stop names the thread whose screen the caller saw, and ends no other's. `InvalidState`
+ * where this server can run no such screen.
  */
 export const ComputerViewRpcs = RpcGroup.make(
   Rpc.make("computerView.subscribe", {
+    /** `frames: false` asks for the screen's state alone, which costs the server no captures. */
+    payload: Schema.Struct({ frames: Schema.optionalKey(Schema.Boolean) }),
     success: ComputerViewEvent,
     error: errors(InvalidState),
     stream: true,
   }),
   Rpc.make("computerView.stop", {
+    payload: Schema.Struct({ threadId: ThreadId }),
     error: errors(InvalidState),
   }),
 );

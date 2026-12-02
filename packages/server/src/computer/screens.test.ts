@@ -10,6 +10,7 @@ const fakeDriver = () => {
   const world = { started: 0, stopped: 0, picture: "one", end: () => {} };
   const driver: ScreenDriver = {
     unavailable: () => undefined,
+    reap: async () => {},
     start: async () => {
       world.started += 1;
       const screen: LiveScreen = {
@@ -99,5 +100,47 @@ describe("the private screen's feed", () => {
     const screens = createComputerScreens(driver, { frameMs: 60_000, idleStopMs: 20 });
     await screens.screenFor(THREAD);
     await vi.waitFor(() => expect(world.stopped).toBe(1));
+  });
+
+  it("is one thread's: another thread gets a new screen, and the first one's is ended", async () => {
+    const { world, driver } = fakeDriver();
+    const screens = createComputerScreens(driver, { frameMs: 60_000 });
+    const other = "t-other" as ThreadId;
+    await screens.screenFor(THREAD);
+    expect(await screens.stop(other)).toBe(false);
+    expect(world.stopped).toBe(0);
+    await screens.screenFor(other);
+    expect([world.started, world.stopped]).toEqual([2, 1]);
+    expect(screens.uses(THREAD)).toBe(false);
+    expect(screens.owner()).toBe(other);
+    expect(await screens.stop(other)).toBe(true);
+  });
+
+  it("a watcher that asks for no frames gets the screen's state and costs no captures", async () => {
+    const { world, driver } = fakeDriver();
+    let captures = 0;
+    const screens = createComputerScreens(
+      {
+        ...driver,
+        start: async () => {
+          const screen = await driver.start();
+          return {
+            ...screen,
+            capture: async () => {
+              captures += 1;
+              return Buffer.from(world.picture);
+            },
+          };
+        },
+      },
+      { frameMs: 5 },
+    );
+    const seen: ComputerViewEvent[] = [];
+    screens.watch((event) => seen.push(event), false);
+    await screens.screenFor(THREAD);
+    screens.acted(THREAD, "Clicked");
+    await vi.waitFor(() => expect(kinds(seen).at(-1)).toBe("Clicked"));
+    expect(kinds(seen)).not.toContain("frame");
+    expect(captures).toBe(0);
   });
 });
