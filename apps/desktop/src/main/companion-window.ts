@@ -159,6 +159,7 @@ export function installCompanionWindow(
     openAppWindow,
     onChange: (open) => (open ? tray?.show() : tray?.hide()),
     onWorkspaces: (list) => tray?.setWorkspaces(list),
+    onQuiet: (quiet) => tray?.setQuiet(quiet),
   });
   tray = createCompanionTray({
     icon: companionTrayIcon,
@@ -167,6 +168,7 @@ export function installCompanionWindow(
     close: () => void companion.close(),
     quit: () => app.quit(),
     pickWorkspace: (workspaceId) => companion.pickWorkspace(workspaceId),
+    doNotDisturb: (choice) => companion.doNotDisturb(choice),
   });
   const launchedFor = process.argv.includes(COMPANION_LAUNCH_FLAG);
   void urlOnceServerAnswers(appUrl).then(() => {

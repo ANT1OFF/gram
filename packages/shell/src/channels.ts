@@ -133,4 +133,9 @@ export const Channels = {
   companionOpenThread: "gram:companion-open-thread",
   companionWorkspaces: "gram:companion-workspaces",
   companionPickWorkspace: "gram:companion-pick-workspace",
+  companionSurroundings: "gram:companion-surroundings",
+  companionPointer: "gram:companion-pointer",
+  companionPassThrough: "gram:companion-pass-through",
+  companionQuiet: "gram:companion-quiet",
+  companionDoNotDisturb: "gram:companion-do-not-disturb",
 } as const;
