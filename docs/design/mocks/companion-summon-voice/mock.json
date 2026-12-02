@@ -1,0 +1,41 @@
+{
+  "title": "Companion summon and voice",
+  "slug": "companion-summon-voice",
+  "status": "draft",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Level ring",
+      "board": "a-level-ring",
+      "shots": {
+        "dark": "shots/a-level-ring-dark.png",
+        "light": "shots/a-level-ring-light.png"
+      }
+    },
+    {
+      "name": "B Level bars",
+      "board": "b-level-bars",
+      "shots": {
+        "dark": "shots/b-level-bars-dark.png",
+        "light": "shots/b-level-bars-light.png"
+      }
+    },
+    {
+      "name": "Summon flow",
+      "board": "summon-flow",
+      "shots": {
+        "dark": "shots/summon-flow-dark.png",
+        "light": "shots/summon-flow-light.png"
+      }
+    }
+  ]
+}
