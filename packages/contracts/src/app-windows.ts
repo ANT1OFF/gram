@@ -27,6 +27,12 @@ export const ReportWindowPayload = {
   /** The window has the user's attention. Absent means "assume so". */
   focused: Schema.optionalKey(Schema.Boolean),
   /**
+   * With `focused: false` for a window that still has focus (the person went idle in front of it, or
+   * the machine locked): how many ms ago they last touched it, so the threads they left are dated
+   * from then. Absent keeps the last reported value, like the fields above; 0 otherwise.
+   */
+  idleMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /**
    * The thread in the window's focused pane, `null` when that pane is empty. It is what the user is
    * looking at, so its GitHub state is refreshed when it changes and kept freshest after. Absent
    * keeps the last reported value, like the fields above.

@@ -14,8 +14,13 @@ export interface WindowView {
   readonly sidebarCollapsed: boolean;
   /** On screen rather than minimised or hidden; assumed so when not said. */
   readonly visible?: boolean;
-  /** Has the user's attention; assumed so when not said. */
+  /** The person is in the window (not just its focus: see the web app's `isPresent`); assumed so when not said. */
   readonly focused?: boolean;
+  /**
+   * With `focused: false` for a window still in front: how long ago the person last touched it.
+   * The threads they leave this way are dated from then rather than from when it was noticed.
+   */
+  readonly idleMs?: number;
   /** The thread in the window's focused pane. */
   readonly focusedThreadId?: ThreadId;
 }
@@ -52,6 +57,23 @@ const focusedThreads = (windows: ReadonlyArray<WindowView>): ReadonlySet<ThreadI
         : [],
     ),
   );
+
+/**
+ * When the person left `threadId`, given the views after they did: `now`, less the idle time of a
+ * window still in front of it. Of two such windows, the one touched last.
+ */
+export const leftAt = (
+  after: ReadonlyArray<WindowView>,
+  threadId: ThreadId,
+  now: number,
+): number => {
+  const idle = after.flatMap((w) =>
+    w.focusedThreadId === threadId && w.focused === false && w.idleMs !== undefined
+      ? [w.idleMs]
+      : [],
+  );
+  return idle.length === 0 ? now : now - Math.max(0, Math.min(...idle));
+};
 
 /**
  * How closely `threadId` is being looked at. With no window registered (headless, tests) every
@@ -92,7 +114,7 @@ export class ThreadVisibility extends Context.Service<
         readonly threadId: ThreadId;
         readonly at: number;
       }>();
-      const leftAt = new Map<ThreadId, number>();
+      const leftAts = new Map<ThreadId, number>();
       const removed = new Set<ThreadId>();
       const hub = yield* Effect.serviceOption(EventHub);
       if (Option.isSome(hub)) {
@@ -100,7 +122,7 @@ export class ThreadVisibility extends Context.Service<
           Stream.runForEach((event) =>
             Effect.sync(() => {
               removed.add(event.threadId);
-              leftAt.delete(event.threadId);
+              leftAts.delete(event.threadId);
             }),
           ),
           Effect.forkScoped,
@@ -118,8 +140,9 @@ export class ThreadVisibility extends Context.Service<
             windows = next;
             for (const id of before) {
               if (after.has(id)) continue;
-              leftAt.set(id, now);
-              yield* PubSub.publish(leaves, { threadId: id, at: now });
+              const at = leftAt(next, id, now);
+              leftAts.set(id, at);
+              yield* PubSub.publish(leaves, { threadId: id, at });
             }
             if (revealed === "all" || revealed.length > 0) yield* PubSub.publish(reveals, revealed);
             for (const id of after) if (!before.has(id)) yield* PubSub.publish(focuses, id);
@@ -129,7 +152,7 @@ export class ThreadVisibility extends Context.Service<
         attention: (threadId) => Effect.sync(() => attentionOf(windows, threadId)),
         lastFocusedAt: (threadId) =>
           Effect.map(Clock.currentTimeMillis, (now) =>
-            focusedLive(windows).has(threadId) ? now : leftAt.get(threadId),
+            focusedLive(windows).has(threadId) ? now : leftAts.get(threadId),
           ),
         focusChanges: Stream.fromPubSub(focuses),
         focusLeaves: Stream.fromPubSub(leaves),

@@ -16,6 +16,7 @@ export const appRpc = ({ client, connection }: RpcContext): AppApi => ({
         ...(state.visible === undefined ? {} : { visible: state.visible }),
         ...(state.focusedThreadId === undefined ? {} : { focusedThreadId: state.focusedThreadId }),
         ...(state.focused === undefined ? {} : { focused: state.focused }),
+        ...(state.idleMs === undefined ? {} : { idleMs: state.idleMs }),
       }),
     ),
   diagnostics: () => run(client["app.diagnostics"](undefined)),

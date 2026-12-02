@@ -1,5 +1,7 @@
 import type { DeliveredDigest, Thread } from "@gram/contracts";
 
+import { useReturns } from "@/desktop/presence";
+
 import { SinceYouLeft } from "./since-you-left";
 
 /**
@@ -17,6 +19,7 @@ export function StatusHeader({
   /** The digests the orchestrator was given, which "Since you left" folds; none before they load. */
   digests?: readonly DeliveredDigest[] | undefined;
 }) {
+  const returns = useReturns();
   if (thread.role !== "orchestrator" || thread.workspaceId === undefined) return null;
   return (
     <div
@@ -24,7 +27,11 @@ export function StatusHeader({
       className="flex min-w-0 shrink-0 items-center border-b border-edge px-2 py-0.5 empty:hidden"
     >
       {digests !== undefined && (
-        <SinceYouLeft key={`since-you-left:${thread.id}`} thread={thread} digests={digests} />
+        <SinceYouLeft
+          key={`since-you-left:${thread.id}:${returns}`}
+          thread={thread}
+          digests={digests}
+        />
       )}
     </div>
   );

@@ -36,7 +36,7 @@ const summary = (checks: "failing" | "passing"): ThreadSummary =>
 
 const input = (overrides: Partial<Parameters<typeof focusedAttention>[0]> = {}) => ({
   gridShown: true,
-  hasFocus: true,
+  present: true,
   loaded: true,
   focusedThread: THREAD,
   byId: { [THREAD]: summary("failing") },
@@ -44,14 +44,14 @@ const input = (overrides: Partial<Parameters<typeof focusedAttention>[0]> = {}) 
 });
 
 describe("focusedAttention", () => {
-  it("is the focused thread's attention while its pane is on screen in a focused window", () => {
+  it("is the focused thread's attention while its pane is on screen and the person is present", () => {
     expect(focusedAttention(input())).toEqual({ threadId: THREAD, key: "ci:1:abc" });
   });
 
-  it("acknowledges nothing off the thread grid, unfocused, unloaded or without attention", () => {
+  it("acknowledges nothing off the thread grid, with the person away, unloaded or without attention", () => {
     // /new, /settings and / replace the grid, so the focused pane isn't what the user sees.
     expect(focusedAttention(input({ gridShown: false }))).toBeUndefined();
-    expect(focusedAttention(input({ hasFocus: false }))).toBeUndefined();
+    expect(focusedAttention(input({ present: false }))).toBeUndefined();
     expect(focusedAttention(input({ loaded: false }))).toBeUndefined();
     expect(focusedAttention(input({ focusedThread: undefined }))).toBeUndefined();
     expect(focusedAttention(input({ byId: { [THREAD]: summary("passing") } }))).toBeUndefined();
