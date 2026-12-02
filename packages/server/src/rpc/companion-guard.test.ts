@@ -31,7 +31,12 @@ describe("the companion's reach", () => {
     expect(companionMay("thread.send", { ...base, input: { text: "hi", attachments: [] } })).toBe(
       true,
     );
-    for (const extra of [{ author: "server" }, { origin: {} }, { notice: {} }, { conversation: {} }])
+    for (const extra of [
+      { author: "server" },
+      { origin: {} },
+      { notice: {} },
+      { conversation: {} },
+    ])
       expect(companionMay("thread.send", { ...base, input: { text: "hi", ...extra } })).toBe(false);
     expect(companionMay("thread.send", { ...base, input: { text: "hi" }, deviceGrant: {} })).toBe(
       false,
@@ -45,7 +50,9 @@ describe("the companion's reach", () => {
     expect(companionMay("thread.respond", { answer: approval("once") })).toBe(true);
     expect(companionMay("thread.respond", { answer: approval("session") })).toBe(false);
     expect(companionMay("thread.respond", { answer: approval("always") })).toBe(false);
-    expect(companionMay("thread.respond", { answer: { kind: "question", answers: {} } })).toBe(true);
+    expect(companionMay("thread.respond", { answer: { kind: "question", answers: {} } })).toBe(
+      true,
+    );
     expect(
       companionMay("thread.respondMany", {
         answers: [{ answer: approval("once") }, { answer: approval("always") }],

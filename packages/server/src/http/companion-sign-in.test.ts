@@ -104,9 +104,9 @@ describe("the companion's sign-in", () => {
         kind: "reject",
         status: 403,
       });
-    expect(
-      authorize(options(signIn), withKey(key, { url: "/remote/status" })),
-    ).toEqual({ kind: "shell" });
+    expect(authorize(options(signIn), withKey(key, { url: "/remote/status" }))).toEqual({
+      kind: "shell",
+    });
   });
 
   it("is never the launch's: its key doesn't pass where the launch key does", () => {
@@ -132,9 +132,9 @@ describe("the companion's sign-in", () => {
     signIn.revoke();
     expect(ended).toEqual(["first"]);
     expect(signIn.keyMatches(key)).toBe(false);
-    expect(authorize(options(signIn), withKey(key, { url: COMPANION_SOCKET_PATH }))).toMatchObject(
-      { kind: "reject" },
-    );
+    expect(authorize(options(signIn), withKey(key, { url: COMPANION_SOCKET_PATH }))).toMatchObject({
+      kind: "reject",
+    });
 
     const next = signIn.redeem(signIn.mint());
     signIn.onEnd(() => ended.push("second"));

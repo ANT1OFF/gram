@@ -21,9 +21,9 @@ describe("the companion's sign-in, from main", () => {
     const url = signIn.signIn();
     const asked = posted[0];
     expect(asked).toMatchObject({ type: "companion.signIn" });
-    expect(signIn.accept({ type: "companion.signedIn", id: asked?.["id"], token: "companion" })).toBe(
-      true,
-    );
+    expect(
+      signIn.accept({ type: "companion.signedIn", id: asked?.["id"], token: "companion" }),
+    ).toBe(true);
     const booted = new URL((await url) ?? "");
     expect(booted.origin).toBe("http://127.0.0.1:4100");
     expect(booted.searchParams.get("boot")).toBe("companion");

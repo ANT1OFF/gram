@@ -757,8 +757,13 @@ async function runApp() {
   });
   if (pagesOrigin !== undefined) pages.setOrigin(pagesOrigin);
   installTray(ipc, trayMode);
-  const companion = installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, companionSignIn, log, () =>
-    showWindow(),
+  const companion = installCompanionWindow(
+    ipc,
+    WINDOW_CONTEXT,
+    windowUrl,
+    companionSignIn,
+    log,
+    () => showWindow(),
   );
   server.onBoot(() => companion.serverRestarted());
   const openModels = () =>

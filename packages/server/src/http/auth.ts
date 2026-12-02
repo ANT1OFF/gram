@@ -187,7 +187,8 @@ export const authorize = (options: AuthOptions, request: AuthRequest): AuthDecis
   const boot = target.searchParams.get("boot");
   if (boot !== null && request.method === "GET" && target.path === "/") {
     if (tokensEqual(boot, options.token)) return { kind: "boot" };
-    if (options.companion?.bootMatches(boot) === true) return { kind: "companionBoot", token: boot };
+    if (options.companion?.bootMatches(boot) === true)
+      return { kind: "companionBoot", token: boot };
   }
 
   const cookie = request.cookies[tokenCookieName(options.port)];

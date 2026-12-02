@@ -115,14 +115,22 @@ describe("the companion's sign-in", () => {
         expect(yield* outcome(rpc["settings.set"]({ patch: { layout: { grid: null } } }))).toBe(
           "refused",
         );
-        expect(yield* outcome(rpc["connectors.list"]({ threadId: THREAD }, forged))).toBe("refused");
-        expect(yield* outcome(rpc["memory.write"]({ workspaceId: WorkspaceId.make("w-1"), path: "a.md", content: "x" }))).toBe(
+        expect(yield* outcome(rpc["connectors.list"]({ threadId: THREAD }, forged))).toBe(
           "refused",
         );
-        expect(yield* outcome(rpc["thread.setMode"]({ threadId: THREAD, mode: "acceptEdits" }))).toBe(
-          "refused",
-        );
-        expect(yield* outcome(rpc["workspace.list"]({}, forged))).toBe("not refused");
+        expect(
+          yield* outcome(
+            rpc["memory.write"]({
+              workspaceId: WorkspaceId.make("w-1"),
+              path: "a.md",
+              content: "x",
+            }),
+          ),
+        ).toBe("refused");
+        expect(
+          yield* outcome(rpc["thread.setMode"]({ threadId: THREAD, mode: "acceptEdits" })),
+        ).toBe("refused");
+        expect(yield* outcome(rpc["workspace.list"](undefined, forged))).toBe("not refused");
         expect(
           yield* outcome(
             rpc["thread.send"]({
