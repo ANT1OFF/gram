@@ -591,7 +591,7 @@ test("do not disturb holds a new ask back with a count, and it drops when turned
   await expect(page.getByTestId("companion-dnd-mark")).toBeVisible();
 
   await page.evaluate((id) => {
-    window.gramMock!.simulateAskUser(id as never, {
+    window.gramMock!.simulateAskUser(id, {
       question: "Hold or ship?",
       options: [{ label: "Ship" }, { label: "Hold" }],
     });
