@@ -366,6 +366,25 @@ describe("what the review of #1202 found", () => {
     );
   });
 
+  it("5. never calls a listing complete while a logged file is held back from it", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        const file = join(s.own, "grows.bin");
+        yield* promised(() => writeFile(file, "small at first"));
+        yield* s.logged("grows.bin", "small at first");
+        // Past the sharing limit, so the listing holds it back and its log entry goes stale.
+        yield* promised(() => truncate(file, 65 * 2 ** 20));
+        const answer = (yield* eventually(
+          s.call("shared_ls", ORCHESTRATOR, {}),
+          (listed) => (listed as { incomplete?: string }).incomplete !== undefined,
+          3_000,
+        )) as { incomplete?: string };
+        expect(answer.incomplete).toBeDefined();
+      }),
+    );
+  });
+
   it("4. keeps every answer within its bytes, ids of any length notwithstanding", async () => {
     await run(
       Effect.gen(function* () {

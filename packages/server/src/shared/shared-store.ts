@@ -320,7 +320,9 @@ export const makeSharedStore = (
           return true;
         }
         const there = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
+        const held = new Set(listing.held);
         for (const [path, was] of state.latest) {
+          if (was.sha256 !== undefined && held.has(path)) left += 1;
           if (was.sha256 === undefined || there.has(path) || !carried(path)) continue;
           const gone = yield* Effect.promise(() => goneByName(tree.root, path));
           if (marked(workspaceId, path) || !gone) left += 1;
