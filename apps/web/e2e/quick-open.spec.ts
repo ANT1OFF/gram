@@ -96,7 +96,7 @@ test("a ⌘K jump to a solo thread says Solo in the header, opens Solo threads a
 
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByTestId("command-palette").getByRole("combobox").fill("Bump dependencies");
-  await page.getByRole("option", { name: /Bump dependencies/ }).click();
+  await page.getByRole("option", { name: /^Bump dependencies/ }).click();
   await expect(page).toHaveURL(/\/t\/t-deps$/);
 
   // Where it landed: the header names Solo, its section opens, and its row is the marked one.
