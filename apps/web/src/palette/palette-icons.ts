@@ -1,6 +1,7 @@
 import {
   Brain,
   ChartNoAxesCombined,
+  CircleDot,
   Columns3,
   FileText,
   Folder,
@@ -8,6 +9,7 @@ import {
   History,
   Inbox,
   Layers,
+  type LucideIcon,
   MessageSquare,
   Moon,
   Network,
@@ -15,7 +17,6 @@ import {
   SquareChevronRight,
   TextSearch,
   Workflow,
-  type LucideIcon,
 } from "lucide-react";
 
 /** What a palette row is, which its glyph says: the same glyph each kind has elsewhere in Gram. */
@@ -35,7 +36,8 @@ export type PaletteIcon =
   | "board"
   | "memory"
   | "quiet"
-  | "usage";
+  | "usage"
+  | "issue";
 
 const ICONS: Readonly<Record<PaletteIcon, LucideIcon>> = {
   thread: MessageSquare,
@@ -54,6 +56,7 @@ const ICONS: Readonly<Record<PaletteIcon, LucideIcon>> = {
   memory: Brain,
   quiet: Moon,
   usage: ChartNoAxesCombined,
+  issue: CircleDot,
 };
 
 const DESTINATIONS: Readonly<Record<string, PaletteIcon>> = {
@@ -72,6 +75,7 @@ const BY_PREFIX: readonly (readonly [string, PaletteIcon])[] = [
   ["worker:", "worker"],
   ["feature:", "feature"],
   ["pr:", "pr"],
+  ["issue:", "issue"],
   ["project:", "project"],
   ["message:", "message"],
   ["doc:", "doc"],

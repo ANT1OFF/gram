@@ -48,6 +48,7 @@ export * from "./repo-facts.ts";
 export * from "./review-actions.ts";
 export * from "./review-bots.ts";
 export * from "./review-requests.ts";
+export * from "./issues.ts";
 export * from "./review.ts";
 export * from "./tools.ts";
 export * from "./upstream-sync.ts";
