@@ -11,7 +11,10 @@ import {
   EMPTY_QUEUE,
   enqueue,
   fades,
+  knownBefore,
   meetingIn,
+  noteSeen,
+  seenKeys,
   prune,
   quietReason,
   readDnd,
@@ -170,5 +173,37 @@ describe("fades", () => {
     expect(fades({ ...calm, urgent: true })).toBe(false);
     expect(fades({ ...calm, open: true })).toBe(false);
     expect(fades({ ...calm, restedMs: WAKE_DWELL_MS })).toBe(false);
+  });
+});
+
+describe("what came while away, by when it was first seen", () => {
+  it("counts what loaded at start as known, and dates what came after", () => {
+    let seen = noteSeen({}, ["ask-1", "t1:doing"], 100, false);
+    seen = noteSeen(seen, ["ask-1", "t1:failed", "reply:r2"], 500, true);
+    expect(seen).toEqual({ "ask-1": 0, "t1:doing": 0, "t1:failed": 500, "reply:r2": 500 });
+    const before = knownBefore(seen, 300);
+    const summary = awaySummary(
+      before,
+      {
+        needs: [{ key: "ask-1", title: "Old ask" }],
+        tasks: [task("t1", "failed")],
+        replies: [{ id: "r2", text: "Back", settled: true }],
+      },
+      300,
+      600,
+    );
+    expect(summary?.lines.map((line) => line.key)).toEqual(["t1:failed", "reply:r2"]);
+  });
+  it("follows settled replies only", () => {
+    expect(
+      seenKeys({
+        needs: [{ key: "a" }],
+        tasks: [task("t", "done")],
+        replies: [
+          { id: "r1", settled: true },
+          { id: "r2", settled: false },
+        ],
+      }),
+    ).toEqual(["a", "t:done", "reply:r1"]);
   });
 });

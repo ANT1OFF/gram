@@ -231,3 +231,46 @@ export const fades = (state: {
   readonly urgent: boolean;
   readonly open: boolean;
 }): boolean => state.near && !state.urgent && !state.open && state.restedMs < WAKE_DWELL_MS;
+
+/** When each item was first seen (epoch ms), 0 for what was there when the companion started. */
+export type FirstSeen = Readonly<Record<string, number>>;
+
+const SEEN_KEEP = 400;
+
+/** Notes the keys not seen before at `now`, or at 0 while the items are still loading. */
+export function noteSeen(
+  seen: FirstSeen,
+  keys: readonly string[],
+  now: number,
+  loaded: boolean,
+): FirstSeen {
+  const fresh = keys.filter((key) => !(key in seen));
+  if (fresh.length === 0) return seen;
+  const next = { ...seen };
+  for (const key of fresh) next[key] = loaded ? now : 0;
+  const all = Object.keys(next);
+  if (all.length <= SEEN_KEEP) return next;
+  const kept = all.toSorted((a, b) => (next[b] ?? 0) - (next[a] ?? 0)).slice(0, SEEN_KEEP);
+  return Object.fromEntries(kept.map((key) => [key, next[key] ?? 0]));
+}
+
+/** The keys of what the companion already knew before `since`, as an away summary's `before`. */
+export function knownBefore(seen: FirstSeen, since: number): Snapshot {
+  const keys = Object.keys(seen).filter((key) => (seen[key] ?? 0) < since);
+  return {
+    needs: keys,
+    tasks: keys,
+    replies: keys.flatMap((key) => (key.startsWith("reply:") ? [key.slice(6)] : [])),
+  };
+}
+
+/** The keys `noteSeen` follows: asks, each task's phase, and replies. */
+export const seenKeys = (now: {
+  readonly needs: readonly { readonly key: string }[];
+  readonly tasks: readonly Pick<CompanionTask, "id" | "phase">[];
+  readonly replies: readonly Pick<FollowedReply, "id" | "settled">[];
+}): readonly string[] => [
+  ...now.needs.map((item) => item.key),
+  ...now.tasks.map((task) => `${task.id}:${task.phase}`),
+  ...now.replies.filter((reply) => reply.settled).map((reply) => `reply:${reply.id}`),
+];

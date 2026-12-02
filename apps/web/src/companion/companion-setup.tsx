@@ -199,7 +199,7 @@ function SetupDialog() {
           <SkinCustomizer value={skin} onWear={setSkin} />
         </fieldset>
         <label className="flex items-center justify-between gap-3 text-body">
-          <span>Ping me when work finishes or needs me</span>
+          <span>Notify me when something needs me or fails</span>
           <Switch checked={pings} onCheckedChange={setPings} data-testid="companion-setup-pings" />
         </label>
         {issue !== undefined && <FormError message={issue} />}

@@ -564,3 +564,45 @@ test("All workspaces gathers both orchestrators' asks, each answer goes home, an
   await bubble.getByLabel("Message the orchestrator").press("Enter");
   await expect.poll(async () => (await sends()).at(-1)).toBe(`${oneOrchestrator}: For layer one`);
 });
+
+test("do not disturb holds a new ask back with a count, and it drops when turned off", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.getByTestId("companion-enter").click();
+  const setup = page.getByTestId("companion-setup");
+  await setup.getByTestId("companion-setup-new").click();
+  await setup.getByTestId("companion-setup-name").fill("Quiet layer");
+  await setup.getByTestId("companion-setup-on").click();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+
+  const avatar = page.getByTestId("companion-avatar");
+  await avatar.click({ button: "right" });
+  const workspace = await page
+    .locator("[data-testid=companion-workspace]")
+    .filter({ hasText: "Quiet layer" })
+    .getAttribute("data-workspace-id");
+  await page.locator("[data-testid=companion-dnd-choice][data-choice='1h']").click();
+  await expect(page.getByTestId("companion-dnd-until")).toContainText(/until \d\d:\d\d/);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("companion-dnd-mark")).toBeVisible();
+
+  await page.evaluate((id) => {
+    window.gramMock!.simulateAskUser(id as never, {
+      question: "Hold or ship?",
+      options: [{ label: "Ship" }, { label: "Hold" }],
+    });
+  }, workspace);
+  await page.mouse.move(640, 400);
+  const count = page.getByTestId("companion-count");
+  await expect(count).toBeVisible();
+  await expect(page.getByTestId("companion-drop")).toHaveCount(0);
+
+  await avatar.click({ button: "right" });
+  await page.getByTestId("companion-dnd-end").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("companion-dnd-mark")).toHaveCount(0);
+  await expect(page.getByTestId("companion-drop-heading")).toContainText("Needs you");
+});

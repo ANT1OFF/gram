@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 import { useSubscription } from "@/lib/effects";
-import { useFlash } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
@@ -18,9 +17,21 @@ import {
   type FollowedReply,
   type SeenReply,
 } from "./companion-model";
+import {
+  awaySummary,
+  EMPTY_QUEUE,
+  enqueue,
+  knownBefore,
+  noteSeen,
+  prune,
+  release,
+  seenKeys,
+  urgencyOf,
+  type AwaySummary,
+  type FirstSeen,
+  type NudgeQueue,
+} from "./companion-nudges";
 import { useCompanion } from "./companion-store";
-
-const DROP_MS = 9000;
 
 /** An orchestrator the companion follows in "All workspaces", for its replies. */
 export interface FollowedThread {
@@ -76,9 +87,25 @@ export function ReplyWatch({
   return null;
 }
 
+/** What the companion says on its own: the urgent drop, what waits, what's new, and the away card. */
+export interface Nudges {
+  /** The urgent drop showing now: an ask or a failure, until answered or put away. */
+  readonly shown: Drop | undefined;
+  dismiss(): void;
+  /** Urgent items held back while it is quiet. */
+  readonly waiting: number;
+  /** Finished work and replies since the dropdown was last opened, newest last. */
+  readonly unseen: readonly Drop[];
+  /** What changed while the person was away, until they look at it or put it away. */
+  readonly away: AwaySummary | undefined;
+  dismissAway(): void;
+}
+
 /**
- * What drops out of the icon now: a new ask first, then a task that ended, then a settled reply,
- * from whichever followed orchestrator said it; each speaks once.
+ * What the companion says now. An ask or a failure drops out of the icon and stays until it is
+ * answered or put away; while it is quiet (`quiet`) it waits, oldest first, and drops when the
+ * quiet ends. Finished work and replies only count on the badge and name themselves in the hint.
+ * When the person comes back from idle (`idleSince` cleared), what came meanwhile is one card.
  */
 export function useDrop({
   open,
@@ -88,6 +115,8 @@ export function useDrop({
   settled,
   needs,
   tasks,
+  quiet = false,
+  idleSince,
 }: {
   open: boolean;
   loaded: boolean;
@@ -96,9 +125,13 @@ export function useDrop({
   settled: boolean;
   needs: readonly NeedsYouItem[];
   tasks: readonly CompanionTask[] | undefined;
-}) {
+  quiet?: boolean;
+  idleSince?: number | undefined;
+}): Nudges {
   const endings = endingsOf(tasks ?? []);
   const tasksLoaded = tasks !== undefined;
+  const followed: readonly FollowedReply[] =
+    replies ?? (reply === undefined ? [] : [{ ...reply, settled }]);
   const signature = [
     open,
     loaded,
@@ -108,21 +141,43 @@ export function useDrop({
     ...(replies ?? []).map((each) => `${each.id}:${each.settled}`),
     ...needs.map((item) => item.key),
     "|",
-    ...endings.map((task) => `${task.id}:${task.phase}`),
+    ...(tasks ?? []).map((task) => `${task.id}:${task.phase}`),
   ].join("\n");
-  const [seen, setSeen] = useState<{ signature: string; drops: DropSeen }>(() => ({
-    signature: "",
-    drops: {
-      replies: [],
-      keys: needs.map((item) => item.key),
-      endings: [],
-      loaded: false,
-      tasksLoaded: false,
-    },
-  }));
-  const [ask, setAsk] = useState<Drop | undefined>(undefined);
-  const [replied, flash] = useFlash<Drop>(DROP_MS);
+  const [seen, setSeen] = useState<{ signature: string; drops: DropSeen; first: FirstSeen }>(
+    () => ({
+      signature: "",
+      drops: {
+        replies: [],
+        keys: needs.map((item) => item.key),
+        endings: [],
+        loaded: false,
+        tasksLoaded: false,
+      },
+      first: {},
+    }),
+  );
+  const [standing, setStanding] = useState<Drop | undefined>(undefined);
+  const [queue, setQueue] = useState<NudgeQueue>(EMPTY_QUEUE);
+  const [unseen, setUnseen] = useState<readonly Drop[]>([]);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const [away, setAway] = useState<AwaySummary | undefined>(undefined);
+  const [idle, setIdle] = useState<number | undefined>(idleSince);
+  const putAway = useCompanion((s) => s.dismissed);
+
+  const stands = (drop: Drop): boolean =>
+    !dismissed.has(drop.key) &&
+    (drop.tone === "needs"
+      ? needs.some((item) => item.key === drop.key)
+      : !putAway.includes(drop.key.replace(/^end:/u, "")));
+
+  const speak = (drop: Drop) => {
+    if (quiet) setQueue((before) => enqueue(before, drop));
+    else {
+      setStanding(drop);
+      ping(drop);
+    }
+  };
+
   if (seen.signature !== signature) {
     const noticed = noticeDrops(seen.drops, {
       reply,
@@ -132,28 +187,61 @@ export function useDrop({
       endings,
       tasksLoaded,
       loaded,
-      open,
+      open: false,
     });
-    setSeen({ signature, drops: noticed.seen });
-    if (noticed.ask !== undefined) setAsk(noticed.ask);
-    const said = noticed.reply ?? noticed.ended;
-    if (said !== undefined) flash(said);
-    if (noticed.ended !== undefined) pingEnding(noticed.ended);
+    const first = noteSeen(
+      seen.first,
+      seenKeys({ needs, tasks: tasks ?? [], replies: followed }),
+      Date.now(),
+      loaded && tasksLoaded,
+    );
+    setSeen({ signature, drops: noticed.seen, first });
+    for (const drop of [noticed.ask, noticed.ended, noticed.reply]) {
+      if (drop === undefined) continue;
+      if (urgencyOf(drop) === "urgent") {
+        if (!open) speak(drop);
+      } else if (!open)
+        setUnseen((before) => [...before.filter((d) => d.key !== drop.key), drop].slice(-20));
+    }
   }
-  const askStands =
-    ask !== undefined && !dismissed.has(ask.key) && needs.some((item) => item.key === ask.key);
-  const shown = open
-    ? undefined
-    : askStands
-      ? ask
-      : replied !== undefined && !dismissed.has(replied.key)
-        ? replied
-        : undefined;
+
+  if (open && unseen.length > 0) setUnseen([]);
+
+  if (idle !== idleSince) {
+    setIdle(idleSince);
+    if (idle !== undefined && idleSince === undefined) {
+      const summary = awaySummary(
+        knownBefore(seen.first, idle),
+        { needs, tasks: tasks ?? [], replies: followed },
+        idle,
+        Date.now(),
+      );
+      if (summary !== undefined) setAway(summary);
+    }
+  }
+
+  const pruned = prune(queue, stands);
+  if (pruned !== queue) setQueue(pruned);
+  const standingNow = standing !== undefined && stands(standing) ? standing : undefined;
+  if (!quiet && standingNow === undefined && pruned.waiting.length > 0) {
+    const { next, queue: rest } = release(pruned);
+    setQueue(rest);
+    if (next !== undefined) {
+      setStanding(next);
+      ping(next);
+    }
+  }
+
+  const shown = open || quiet ? undefined : standingNow;
   return {
     shown,
     dismiss: () => {
       if (shown !== undefined) setDismissed((before) => new Set(before).add(shown.key));
     },
+    waiting: pruned.waiting.length + (quiet && standingNow !== undefined ? 1 : 0),
+    unseen,
+    away: open ? undefined : away,
+    dismissAway: () => setAway(undefined),
   };
 }
 
@@ -186,13 +274,14 @@ export function DropHeading({ drop }: { drop: Drop }) {
   );
 }
 
-function pingEnding(drop: Drop): void {
+function ping(drop: Drop): void {
   if (!useCompanion.getState().pings) return;
   const bridge = typeof window === "undefined" ? undefined : window.gram;
   if (bridge === undefined || !(bridge.companion?.isWindow ?? false)) return;
+  const word = drop.word ?? (drop.tone === "failed" ? "Failed" : "Needs you");
   bridge.notify({
     id: `companion:${drop.key}`,
-    title: `${drop.word ?? (drop.tone === "failed" ? "Failed" : "Done")}: ${drop.title ?? "task"}`,
+    title: drop.title === undefined ? word : `${word}: ${drop.title}`,
     body: drop.text,
   });
 }

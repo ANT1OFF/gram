@@ -366,6 +366,45 @@
   color: var(--danger-text);
   box-shadow: inset 0 0 0 1.5px var(--danger);
 }
+.companion-count[data-tone="unseen"] {
+  color: var(--muted-foreground);
+}
+
+/* Do not disturb: a small clock on the icon's lower corner. */
+.companion-dnd-mark {
+  background: var(--surface-2);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The icon steps back while the pointer passes near it: faint, and clicks go through. */
+.companion-anchor {
+  transition: opacity 160ms ease-out;
+}
+.companion-anchor[data-faded] {
+  opacity: 0.18;
+}
+.companion-anchor[data-faded] * {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-anchor {
+    transition: none;
+  }
+}
+
+.companion-away-dot {
+  background: var(--muted-foreground);
+}
+.companion-away-dot[data-tone="needs"] {
+  background: var(--status-needs-mark);
+}
+.companion-away-dot[data-tone="failed"] {
+  background: var(--danger);
+}
+.companion-away-dot[data-tone="done"] {
+  background: var(--success);
+}
 
 /* A doc in the sheet reads like a page: a measured line, room between blocks, quiet headings. */
 .companion-reader {

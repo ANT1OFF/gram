@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 
+import { QuietControls } from "./companion-quiet";
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { currentChoice, useCompanionScope } from "./companion-workspace";
@@ -95,8 +96,11 @@ function WorkspacePicker() {
 export function Customize({
   windowed,
   threadId,
+  waiting = 0,
 }: {
   windowed: boolean;
+  /** Urgent items waiting for the quiet to end. */
+  waiting?: number;
   /** The thread it talks to, whose session "Reconnect tools" opens again. */
   threadId?: ThreadId | undefined;
 }) {
@@ -126,7 +130,10 @@ export function Customize({
       aria-label="Customize the companion"
       className="companion-glass companion-customize flex w-60 flex-col gap-3 p-3"
     >
-      <h2 className="text-meta font-semibold text-muted-foreground">Customize</h2>
+      <QuietControls waiting={waiting} />
+      <h2 className="border-t border-edge pt-2 text-meta font-semibold text-muted-foreground">
+        Customize
+      </h2>
       <label className="flex flex-col gap-1.5 text-meta">
         <span className="flex items-baseline justify-between gap-2">
           <span>Background</span>

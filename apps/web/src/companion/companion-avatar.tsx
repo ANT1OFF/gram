@@ -1,4 +1,5 @@
 import type { ThreadId } from "@gram/contracts";
+import { Clock } from "lucide-react";
 import {
   useRef,
   useState,
@@ -15,7 +16,9 @@ import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
 
+import { AwayCard } from "./companion-away";
 import { CompanionFigure } from "./companion-figure";
+import { dndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
 import {
   activeTool,
   companionState,
@@ -277,7 +280,22 @@ function Presence({
   const setOpen = useCompanion((s) => s.setOpen);
   const dock = useCompanion((s) => s.dock);
   const setDock = useCompanion((s) => s.setDock);
-  const drop = useDrop({ open, loaded, reply, replies, settled, needs, tasks });
+  const around = useSurroundings(windowed);
+  const quiet = useQuiet(around);
+  const dndOnNow = quiet === "dnd";
+  const dnd = useCompanion((s) => s.dnd);
+  const drop = useDrop({
+    open,
+    loaded,
+    reply,
+    replies,
+    settled,
+    needs,
+    tasks,
+    quiet: quiet !== undefined,
+    idleSince: around.idleSince,
+  });
+  useTrayQuiet(windowed, drop.waiting);
   const [hovered, setHovered] = useState(false);
   const [pressedSinceEnter, setPressedSinceEnter] = useState(false);
   const dwelt = useDebounced(hovered, hovered ? HINT_DWELL_MS : 0);
@@ -315,8 +333,15 @@ function Presence({
   const moving = useRef(false);
   const hinting =
     (windowed ? hovered && dwelt && !pressedSinceEnter : hovered) && !open && !customizing;
-  const dropShown = hinting ? undefined : drop.shown;
-  const resting = !open && !customizing && dropShown === undefined && !hinting;
+  const away = quiet === undefined && !hinting ? drop.away : undefined;
+  const dropShown = hinting || away !== undefined ? undefined : drop.shown;
+  const resting =
+    !open && !customizing && dropShown === undefined && away === undefined && !hinting;
+  const faded = useFade(
+    windowed,
+    drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
+    open || customizing || dragging !== undefined,
+  );
   if (resting && placed) setPlaced(false);
   const findPlace = () => findPlacement(windowed, setOnScreen);
   useExternalSync(() => {
@@ -449,12 +474,17 @@ function Presence({
     setOpen(!open);
   };
 
+  const latest = drop.unseen.at(-1);
   const hint = fileOver
     ? "Drop to attach"
-    : (tool?.label ??
-      (state === "error"
-        ? "Something failed"
-        : (tasksLine(shownTasks) ?? "Gram · nothing running")));
+    : dndOnNow
+      ? `Do not disturb ${dndWords(dnd, Date.now()) ?? ""}${drop.waiting > 0 ? ` · ${drop.waiting} waiting` : ""}`
+      : latest !== undefined
+        ? `${latest.tone === "done" ? "Done" : "Replied"}${latest.workspace === undefined ? "" : ` · ${latest.workspace}`}: ${latest.title ?? latest.text}`
+        : (tool?.label ??
+          (state === "error"
+            ? "Something failed"
+            : (tasksLine(shownTasks) ?? "Gram · nothing running")));
   const files = {
     onDragEnter: (event: DragEvent<HTMLButtonElement>) => {
       if (onFiles === undefined || !event.dataTransfer.types.includes("Files")) return;
@@ -484,6 +514,8 @@ function Presence({
       data-edge={windowed ? undefined : dock.edge}
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
+      data-faded={faded || undefined}
+      data-quiet={quiet}
       className="companion-anchor absolute"
       style={{
         ...skinStyle(skin),
@@ -495,6 +527,26 @@ function Presence({
       }}
     >
       {windowed && <span aria-hidden className="companion-grip" />}
+      {asking === 0 && stuck === 0 && (drop.waiting > 0 || drop.unseen.length > 0) && (
+        <span
+          aria-hidden
+          data-testid="companion-count"
+          data-tone={drop.waiting > 0 ? "needs" : "unseen"}
+          className="companion-count pointer-events-none absolute -top-1 -right-1 z-10 grid h-4.5 min-w-4.5 place-items-center rounded-full px-1 font-mono text-meta leading-none font-semibold"
+        >
+          {Math.min(drop.waiting > 0 ? drop.waiting : drop.unseen.length, 9)}
+          {(drop.waiting > 0 ? drop.waiting : drop.unseen.length) > 9 ? "+" : ""}
+        </span>
+      )}
+      {dndOnNow && (
+        <span
+          aria-hidden
+          data-testid="companion-dnd-mark"
+          className="companion-dnd-mark pointer-events-none absolute -right-1 -bottom-1 z-10 grid size-4.5 place-items-center rounded-full"
+        >
+          <Clock className="size-2.5" />
+        </span>
+      )}
       {(asking > 0 || stuck > 0) && (
         <span
           aria-hidden
@@ -536,43 +588,57 @@ function Presence({
           {hint}
         </span>
       )}
-      {dragging === undefined && (open || customizing || dropShown !== undefined) && (
-        <div
-          className={besideStyle(placement)}
-          data-placement={`${placement.vertical}-${placement.horizontal}`}
-        >
-          {open ? (
-            panel
-          ) : customizing ? (
-            <Customize windowed={windowed} threadId={threadId} />
-          ) : (
-            drop.shown !== undefined && (
-              <button
-                type="button"
-                key={drop.shown.key}
-                data-testid="companion-drop"
-                data-tone={drop.shown.tone}
-                onClick={() => {
-                  const shown = drop.shown;
-                  drop.dismiss();
-                  if (shown?.workspaceId !== undefined)
-                    useCompanion.getState().setSendTo(shown.workspaceId);
-                  if (shown?.tone === "needs")
-                    useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
-                  else setOpen(true);
+      {dragging === undefined &&
+        (open || customizing || dropShown !== undefined || away !== undefined) && (
+          <div
+            className={besideStyle(placement)}
+            data-placement={`${placement.vertical}-${placement.horizontal}`}
+          >
+            {open ? (
+              panel
+            ) : customizing ? (
+              <Customize windowed={windowed} threadId={threadId} waiting={drop.waiting} />
+            ) : away !== undefined ? (
+              <AwayCard
+                away={away}
+                onDismiss={drop.dismissAway}
+                onAnswer={(key) => {
+                  drop.dismissAway();
+                  useCompanion.getState().showSheet({ kind: "decide", start: key });
                 }}
-                className={cn(
-                  "companion-glass companion-drop max-w-64 px-3 py-2 text-left text-body leading-snug text-foreground",
-                  placement.vertical === "below" ? "origin-top" : "origin-bottom",
-                )}
-              >
-                <DropHeading drop={drop.shown} />
-                {drop.shown.text}
-              </button>
-            )
-          )}
-        </div>
-      )}
+                onOpen={() => {
+                  drop.dismissAway();
+                  setOpen(true);
+                }}
+              />
+            ) : (
+              drop.shown !== undefined && (
+                <button
+                  type="button"
+                  key={drop.shown.key}
+                  data-testid="companion-drop"
+                  data-tone={drop.shown.tone}
+                  onClick={() => {
+                    const shown = drop.shown;
+                    drop.dismiss();
+                    if (shown?.workspaceId !== undefined)
+                      useCompanion.getState().setSendTo(shown.workspaceId);
+                    if (shown?.tone === "needs")
+                      useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
+                    else setOpen(true);
+                  }}
+                  className={cn(
+                    "companion-glass companion-drop max-w-64 px-3 py-2 text-left text-body leading-snug text-foreground",
+                    placement.vertical === "below" ? "origin-top" : "origin-bottom",
+                  )}
+                >
+                  <DropHeading drop={drop.shown} />
+                  {drop.shown.text}
+                </button>
+              )
+            )}
+          </div>
+        )}
     </div>
   );
 }
