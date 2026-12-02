@@ -110,6 +110,7 @@ import { ConversationOnlyButton } from "./conversation-only-toggle";
 import { ThreadMenu } from "./thread-menu";
 import { useTraceViewStore } from "./trace-view-store";
 import { Transcript, transcriptScroller, type JumpRequest, type ScrollRestore } from "./transcript";
+import { ReplyNote } from "./reply-note";
 import { turnUndos } from "./turn-undo-marker";
 import { useUnseenFrom } from "./unread";
 import { SnoozeChip } from "./snooze-chip";
@@ -637,6 +638,7 @@ export function ThreadView({
         data-focused={focused}
       >
         {inTitlebar ? createPortal(header, titlebarSlot) : header}
+        <ReplyNote threadId={threadId} />
         {status === "starting" && detail && (
           <p
             role="status"

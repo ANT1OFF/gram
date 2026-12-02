@@ -7,6 +7,7 @@ import { shikiLanguage } from "@/lib/code-highlighting";
 import { useApi } from "@/api/context";
 import { CodeBlockContent } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
+import { SelectionNote } from "@/composer/selection-note";
 import {
   revealLabel,
   useOpenInEditor,
@@ -264,6 +265,11 @@ export function FilePreview({
       <div ref={scroller} className="min-h-0 flex-1 overflow-auto text-meta">
         {body}
       </div>
+      <SelectionNote
+        threadId={threadId}
+        container={scroller}
+        source={{ kind: "file", label: relative }}
+      />
     </div>
   );
 }

@@ -1,0 +1,41 @@
+{
+  "title": "Note on selected text",
+  "slug": "selection-note",
+  "status": "approved",
+  "template": "options",
+  "current": 1,
+  "approved": 1,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Popover",
+      "board": "a-popover",
+      "shots": {
+        "dark": "shots/a-popover-dark.png",
+        "light": "shots/a-popover-light.png"
+      }
+    },
+    {
+      "name": "B Straight to the composer",
+      "board": "b-straight-to-the-composer",
+      "shots": {
+        "dark": "shots/b-straight-to-the-composer-dark.png",
+        "light": "shots/b-straight-to-the-composer-light.png"
+      }
+    },
+    {
+      "name": "C In place",
+      "board": "c-in-place",
+      "shots": {
+        "dark": "shots/c-in-place-dark.png",
+        "light": "shots/c-in-place-light.png"
+      }
+    }
+  ]
+}

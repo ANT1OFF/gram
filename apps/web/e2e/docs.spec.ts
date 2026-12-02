@@ -116,6 +116,12 @@ test("a published doc shows as a card and a chip, and reads and saves in the Doc
   await expect(body).toContainText("await publishDoc");
   await shoot(page, "after-doc-pane");
 
+  // A passage of the doc goes to the thread's composer as a note for the agent.
+  await body.getByText("Docs stay in Gram's state").click({ clickCount: 3 });
+  await page.getByTestId("selection-note").click();
+  await page.getByRole("textbox", { name: "Note for the agent" }).press("Enter");
+  await expect(page.getByTestId("text-note-chip")).toContainText("Docs stay in Gram's state");
+
   await view.getByTestId("doc-edit").click();
   const editor = view.getByTestId("doc-editor");
   await expect(editor).toHaveValue(CONTENT);

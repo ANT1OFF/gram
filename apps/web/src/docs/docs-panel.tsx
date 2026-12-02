@@ -22,7 +22,14 @@ import { DocRow } from "./docs-strip";
  * and its archived docs folded below; or the one a card, the chip above the composer or a row
  * opened. Docs live in Gram's own state on this machine.
  */
-export function DocsPanel({ workspaceId }: { workspaceId: WorkspaceId | undefined }) {
+export function DocsPanel({
+  workspaceId,
+  threadId,
+}: {
+  workspaceId: WorkspaceId | undefined;
+  /** The thread the panel serves, whose composer notes on a doc's passages go to. */
+  threadId?: ThreadId | undefined;
+}) {
   const open = useDocPane((s) => (workspaceId === undefined ? undefined : s.open[workspaceId]));
   const setOpen = useDocPane((s) => s.setOpen);
   if (workspaceId === undefined) {
@@ -38,6 +45,7 @@ export function DocsPanel({ workspaceId }: { workspaceId: WorkspaceId | undefine
         key={open}
         workspaceId={workspaceId}
         id={open}
+        threadId={threadId}
         onBack={() => setOpen(workspaceId, undefined)}
       />
     );

@@ -144,7 +144,7 @@ export function RightPanelTabs({
         </TabsContent>
       )}
       <TabsContent value="docs" className="flex min-h-0 flex-col">
-        <DocsPanel key={workspaceId} workspaceId={workspaceId} />
+        <DocsPanel key={workspaceId} workspaceId={workspaceId} threadId={threadId} />
       </TabsContent>
       <TabsContent value="pages" className="flex min-h-0 flex-col">
         <PagesPanel key={workspaceId} workspaceId={workspaceId} />
