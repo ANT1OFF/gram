@@ -11,7 +11,7 @@ import { waitAnswers } from "../embedding/wait-answers.ts";
 import { UsageLimitPoller } from "../usage/limit-poller.ts";
 import { PlanPrFactsLive } from "../plans/pr-facts.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { GramRpcs, RequestId } from "@gram/contracts";
+import { RequestId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
@@ -113,17 +113,17 @@ import { LoopStallLog } from "../logging/loop-stalls.ts";
 import { serverDatabaseFile } from "../persistence/database-file.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { embeddingEnabled, withEmbeddingSeed } from "../settings/embedding.ts";
-import { ActorGuard, FrontedSignIn } from "../rpc/actor-guard.ts";
+import { FrontedSignIn } from "../rpc/actor-guard.ts";
 import { DEVICE_CONNECT_PATH } from "../device/devices.ts";
 import { deviceStatement, LentDevices, NOT_A_DEVICE } from "../device/service.ts";
 import { LentDevicesLive } from "../device/tools.ts";
-import { markActor, unmarkActor } from "./actor.ts";
+import { asCaller } from "./as-caller.ts";
+import { bootRedirect } from "./boot-redirect.ts";
 import {
   IDENTITY_HEADER,
   SERVICE_ROLE,
   SOCKET_LIFETIME_MS,
   verifyIdentity,
-  type Actor,
 } from "./fronted-identity.ts";
 import { PreviewFiles } from "../preview/files.ts";
 import { PageFiles } from "../pages/page-files.ts";
@@ -135,6 +135,8 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { mayReachThread, ownersOf, ServerWork } from "../host/ownership.ts";
 import { AppShell, StaticRoutes } from "./app-shell.ts";
 import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
+import { CompanionSignIn, untilSignedOut } from "./companion-sign-in.ts";
+import { CompanionRpcRoutes, RpcRoutes } from "./rpc-routes.ts";
 import { ProcessRoots, ThreadPorts } from "../ports/service.ts";
 import {
   Headers,
@@ -142,14 +144,9 @@ import {
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-  type Rpc,
-  type RpcGroup,
-  RpcSerialization,
-  RpcServer,
 } from "../platform/unstable.ts";
 import { ThreadAssistLive } from "../helper/assist.ts";
 import { HelperScheduler } from "../helper/scheduler.ts";
-import { RpcHandlersLayer } from "../rpc/handlers/index.ts";
 import type { AgentHosts } from "../runtime/agent-hosts.ts";
 import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -205,12 +202,11 @@ import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { authTarget } from "./auth-target.ts";
 import {
   authorize,
-  ORIGIN_KEY_FRAGMENT,
+  COMPANION_SOCKET_PATH,
   contentSecurityPolicy,
   type LaunchSecrets,
   makeLaunchSecrets,
   MCP_PATH,
-  tokenCookieName,
 } from "./auth.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import {
@@ -275,7 +271,9 @@ export const AuthMiddleware = HttpRouter.middleware(
     const shell = yield* Effect.serviceOption(AppShell);
     const config = yield* ServerConfig;
     const mcpTokens = yield* McpTokens;
+    const companionSignIn = yield* CompanionSignIn;
     const port = serverPort(server);
+    const booted = (key: string) => bootRedirect(port, launchCookie, key);
     const control = yield* RemoteControl;
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -620,7 +618,7 @@ export const AuthMiddleware = HttpRouter.middleware(
             stated.actor,
           );
           return secureResponse(
-            target.path === "/ws"
+            target.path === "/ws" || target.path === COMPANION_SOCKET_PATH
               ? yield* Effect.raceFirst(
                   served,
                   Effect.as(
@@ -722,7 +720,14 @@ export const AuthMiddleware = HttpRouter.middleware(
         const decision = isRemote
           ? remote.authorize(authRequest)
           : authorize(
-              { port, token, cookie: launchCookie, originKey, extraOrigins: config.extraOrigins },
+              {
+                port,
+                token,
+                cookie: launchCookie,
+                originKey,
+                extraOrigins: config.extraOrigins,
+                companion: companionSignIn,
+              },
               {
                 method: request.method,
                 url: request.url,
@@ -751,7 +756,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                       ? isRemote || remoteHosts === undefined
                         ? HttpServerResponse.text("forbidden: local access only", { status: 403 })
                         : yield* manageMachines(remoteHosts, path)
-                      : isRemote && path === "/ws"
+                      : isRemote && (path === "/ws" || path === COMPANION_SOCKET_PATH)
                         ? yield* closedOnRevoke(
                             remote,
                             remote.sessionOf(authRequest),
@@ -772,15 +777,21 @@ export const AuthMiddleware = HttpRouter.middleware(
                 });
             break;
           case "boot":
-            response = yield* HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${originKey}`, {
-              status: 302,
-            }).pipe(
-              HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
-                httpOnly: true,
-                sameSite: "strict",
-                path: "/",
-              }),
-              Effect.orDie,
+            response = yield* booted(originKey);
+            break;
+          case "companionBoot": {
+            const companionKey = companionSignIn.redeem(decision.token);
+            response =
+              companionKey === undefined
+                ? HttpServerResponse.text("unauthorized: launch token required", { status: 401 })
+                : yield* booted(companionKey);
+            break;
+          }
+          case "companion":
+            response = yield* untilSignedOut(
+              companionSignIn,
+              decision.key,
+              asCaller(httpEffect, unmarkLocalApp(request)),
             );
             break;
           case "bearer":
@@ -810,36 +821,6 @@ export const AuthMiddleware = HttpRouter.middleware(
       }).pipe(Effect.provideService(ReadingAs, NOBODY));
   }),
   { global: true },
-);
-
-const asCaller = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  request: HttpServerRequest.HttpServerRequest,
-  actor?: Actor,
-) =>
-  Effect.provideService(
-    actor === undefined ? effect : Effect.provideService(effect, ReadingAs, { subject: actor.id }),
-    HttpServerRequest.HttpServerRequest,
-    actor === undefined ? unmarkActor(request) : markActor(request, actor),
-  );
-
-/**
- * Serves `group` as JSON over the `/ws` WebSocket. A handler's defect fails only its own request:
- * by default the RPC server sends it to the whole connection, and the client then fails every call
- * and stream on the socket, so one bad request reconnects every open thread.
- */
-export const rpcRoutes = <Rpcs extends Rpc.Any, E, R>(
-  group: RpcGroup.RpcGroup<Rpcs>,
-  handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, E, R>,
-) =>
-  RpcServer.layer(group, { disableTracing: true, disableFatalDefects: true }).pipe(
-    Layer.provide(handlers),
-    Layer.provide(RpcServer.layerProtocolWebsocket({ path: "/ws" })),
-    Layer.provide(RpcSerialization.layerJson),
-  );
-
-const RpcRoutes = rpcRoutes(GramRpcs.middleware(ActorGuard), RpcHandlersLayer).pipe(
-  Layer.provide(ActorGuard.layer),
 );
 
 /** Store, hub, runtimes, app tools and git checkouts; needs agents, hooks, git and config. */
@@ -1029,11 +1010,14 @@ const websocketOptions: NodeHttpServer.Options["websocket"] & { readonly closeTi
   },
 };
 
+export { rpcRoutes } from "./rpc-routes.ts";
+
 /** The HTTP + WebSocket server on 127.0.0.1, with the core services it serves. */
 export const ServerLayer: Layer.Layer<
   | HttpServer.HttpServer
   | ProvisionedListener
   | LaunchToken
+  | CompanionSignIn
   | McpTokens
   | ThreadRuntimes
   | ThreadStore
@@ -1053,6 +1037,7 @@ export const ServerLayer: Layer.Layer<
     return HttpRouter.serve(
       Layer.mergeAll(
         RpcRoutes,
+        CompanionRpcRoutes,
         StaticRoutes,
         McpRoute,
         WorkspaceTransferRoutes.pipe(
@@ -1075,6 +1060,7 @@ export const ServerLayer: Layer.Layer<
       Layer.provideMerge(RemoteHosts.layer),
       Layer.provideMerge(McpTokens.layer),
       Layer.provideMerge(LaunchToken.layer),
+      Layer.provideMerge(CompanionSignIn.layer),
       Layer.provideMerge(NodeHttpServer.layerHttpServices),
       Layer.provideMerge(
         listeners({

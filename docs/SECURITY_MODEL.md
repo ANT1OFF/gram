@@ -35,14 +35,45 @@ every ask without reading it. Gram can make each decision legible; it can't make
 
 ## The companion
 
-- The companion signs in with your owner session, the same reach as Gram's main window, on every
-  OS. On macOS and Windows its window lives in the app's process and shares the main window's
-  sign-in. On Linux it runs as a process of its own: the app hands it the boot URL over the
-  child's stdin, never argv, the environment or a log, and it signs in exactly as the main window
-  does, into a profile of its own. It quits when the app quits.
-- A companion-scoped sign-in, one that reaches only what the companion shows and answers, is
-  planned as a follow-up. Until then, treat a bug in what the companion renders (imported skins,
-  thread text in its cards) as you would one in the main window.
+- The companion has a sign-in of its own, narrower than the app's, on every OS. When the app
+  starts the companion, it asks the server for that sign-in over the server's parent port. The
+  server answers with a boot token that works once, within a minute, and gives the companion an
+  origin key of its own, never the launch's. The app ends the sign-in when the companion's process
+  exits (Linux) or its window closes (macOS, Windows), and the server closes the companion's
+  socket then. A restarted server has no companion sign-in until the app asks again, which it
+  does as the server comes back.
+- That key reaches one socket, `/ws/companion`, and nothing else: the app's `/ws` and every other
+  route answer 403, apart from a `GET`, which serves the app's page as it does to any signed-in
+  caller. On that socket `CompanionGuard` (`packages/server/src/rpc/companion-guard.ts`) refuses
+  every RPC the companion doesn't use, so one added later stays closed to it until it is named
+  there. A call's headers can't widen this, because the socket the call came over decides it.
+- The companion's socket is not the local app's: like a paired browser it can decline a card only
+  the local app may approve (adding an MCP server, a worktree hook), and approve neither those nor
+  cards only the local app may answer at all.
+- What the companion may do: read the workspaces, their ledgers and open questions, and the threads
+  in a workspace (orchestrators and their workers); send what you type to such a thread, attaching
+  only files uploaded to that thread's own attachment folder; answer its cards, approving a tool
+  once and never for every later session, and declining a plan but never approving one, since that
+  sets the thread's permission mode; start a workspace's orchestrator; start a focus's thread (the
+  current checkout of a project Gram knows, the default mode) and reach the threads it started;
+  watch and stop the private screen; and reconnect a thread's tools after its turn. Any other
+  thread outside every workspace, settings, connectors, git, pull
+  requests, terminals, memory beyond the open questions, other new threads, permission modes,
+  interrupts and everything a workspace is set up with stay with the app's own windows.
+- On Linux the companion runs as a process of its own, with a profile of its own, whose IPC has
+  only what the companion uses. On macOS and Windows its window lives in the app's process, in a
+  session partition of its own, so it never holds the main window's key either way; the app's IPC
+  answers that session only on the companion's own channels, notifications and dictation
+  (`apps/desktop/src/main/companion-ipc.ts`). Both refuse every
+  permission request. The boot URL only travels the child's stdin, never argv, the environment or
+  a log.
+- The companion's key lives in the companion's own storage (its profile on Linux, its partition
+  elsewhere) and works only with the launch cookie, on loopback. It has no idle expiry: it lasts
+  until the companion closes, the app asks for a new sign-in or the server exits.
+- A page the companion renders that is turned against it can still send text to any thread in a
+  workspace, and a thread already in Bypass runs what it is told: treat a bug in what the
+  companion renders (imported skins, thread text in its cards) as you would one in the main
+  window.
 - The companion's microphone is granted to the app's own origin only, audio only, as the main
   window's is. On Linux its process runs its own speech process on the models the app installed,
   and only reads them. Under Hyprland the app reads its summon and talk keys as custom events on

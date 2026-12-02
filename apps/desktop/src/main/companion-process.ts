@@ -1,15 +1,18 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { app, ipcMain, net, session, type BrowserWindow } from "electron";
+import { app, BrowserWindow, ipcMain, net, session } from "electron";
 
+import { Channels } from "@gram/shell/channels";
 import {
   grantPermission,
   isTrustedSenderUrl,
+  parseNotification,
   permissionCheckAsk,
   permissionRequestAsk,
 } from "@gram/shell/core";
 import { installCompanion } from "@gram/shell/modules/companion";
+import { notify, withdrawNotification } from "@gram/shell/electron";
 import { createShellIpc } from "@gram/shell/modules/ipc";
 
 import {
@@ -29,6 +32,7 @@ app.setDesktopName("gram-companion.desktop");
 if (process.platform === "win32") app.setAppUserModelId("dev.gram.companion");
 
 let onMessage: (handle: (message: ToCompanion) => void) => void = () => undefined;
+let booted = false;
 const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
   const pending: ToCompanion[] = [];
   let handle: ((message: ToCompanion) => void) | undefined;
@@ -37,8 +41,10 @@ const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
     lines((line) => {
       const message = readToCompanion(line);
       if (message === undefined) return;
-      if (message.type === "boot") resolve(message);
-      else if (handle === undefined) pending.push(message);
+      if (message.type === "boot" && !booted) {
+        booted = true;
+        resolve(message);
+      } else if (handle === undefined) pending.push(message);
       else handle(message);
     }),
   );
@@ -63,8 +69,9 @@ const answered = async (origin: string): Promise<void> => {
 };
 
 void app.whenReady().then(async () => {
+  send({ type: "signIn" });
   const { url, storePath } = await boot;
-  const origin = new URL(url).origin;
+  let origin = new URL(url).origin;
   const trusted = new Set([origin]);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(
@@ -77,17 +84,35 @@ void app.whenReady().then(async () => {
   const ipc = createShellIpc(ipcMain, (event) =>
     isTrustedSenderUrl(event.senderFrame?.url, trusted),
   );
+  ipc.on(Channels.notify, (event, input) => {
+    const notification = parseNotification(input);
+    if (notification) notify(notification, BrowserWindow.fromWebContents(event.sender));
+  });
+  ipc.on(Channels.notificationWithdraw, (_event, id) => {
+    if (typeof id === "string") withdrawNotification(id);
+  });
   const speech = installCompanionSpeech(ipc, (message) => process.stderr.write(`${message}\n`));
   app.on("will-quit", () => void speech.shutdown());
   let tray: ReturnType<typeof createCompanionTray> | undefined;
   let quitting = false;
+  let shown: BrowserWindow | undefined;
+  let unused: string | undefined = url;
+  let started = false;
+  const nextUrl = () => {
+    started = true;
+    const next = unused ?? `${origin}/`;
+    unused = undefined;
+    return next;
+  };
   const companion = installCompanion(ipc, {
-    create: (bounds): BrowserWindow =>
-      createCompanionBrowserWindow(bounds, {
+    create: (bounds): BrowserWindow => {
+      started = false;
+      return (shown = createCompanionBrowserWindow(bounds, {
         preloadPath: join(__dirname, "../preload/index.js"),
         openLink: (link) => send({ type: "openLink", url: link }),
-        url: answered(origin).then(() => url),
-      }),
+        url: answered(origin).then(nextUrl),
+      }));
+    },
     title: TITLE,
     storePath,
     log: (message, error) =>
@@ -128,6 +153,19 @@ void app.whenReady().then(async () => {
   onMessage((message) => {
     if (message.type === "show") companion.open();
     if (message.type === "close") void companion.close();
+    if (message.type === "boot") {
+      const next = new URL(message.url).origin;
+      if (next !== origin) {
+        trusted.clear();
+        trusted.add(next);
+        origin = next;
+      }
+      unused = message.url;
+      void answered(origin).then(() => {
+        if (started && unused !== undefined && shown !== undefined && !shown.isDestroyed())
+          void shown.loadURL(nextUrl());
+      });
+    }
     if (message.type === "command") companion.command(message.command);
   });
   companion.open();

@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +7,6 @@ import { createInterface } from "node:readline";
 import {
   APP_ICONS,
   type AppUpdateState,
-  type DesktopBridge,
   type MenuShortcuts,
   pagesOriginFromMessage,
   type UpdateProgress,
@@ -190,7 +188,10 @@ import { processStart, sparedNow, watchTree, type TreeCheckDeps } from "./update
 import { probeSignature, runGh } from "./update/process.ts";
 import { normaliseUserEnv } from "./user-env.ts";
 import { reloadOnto } from "./window-reload.ts";
-import { installCompanionWindow } from "./companion-window.ts";
+import { createCompanionSignIn } from "./companion-sign-in.ts";
+import { emulatorAsset, smokeProbe } from "./smoke-probe.ts";
+import { companionSession, installCompanionWindow } from "./companion-window.ts";
+import { companionChannelsOnly } from "./companion-ipc.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const WEB_DEV_URL = process.env["GRAM_WEB_URL"] ?? "http://localhost:5173";
@@ -359,6 +360,7 @@ const server = createServerHost({
   },
   bootFromStdout: !app.isPackaged,
   onMessage: (message, reply) => {
+    if (companionSignIn.accept(message)) return;
     keepAwake.accept(message);
     const level = logLevelFromMessage(message);
     if (level) log.level = level;
@@ -534,6 +536,11 @@ const quit = createQuit({
   ...nodeTimers(),
   now: () => Date.now(),
 });
+const companionSignIn = createCompanionSignIn({
+  post: (message) => server.post(message),
+  appUrl: () => windowUrl(),
+  setTimeout: (run, ms) => setTimeout(run, ms).unref(),
+});
 const quitWindow = createQuitWindow({ colors: themeColors, onForce: () => quit.force("user") });
 const updateWindow = createQuitWindow({
   colors: themeColors,
@@ -554,6 +561,9 @@ function trustedOrigins(): ReadonlySet<string> {
   if (!app.isPackaged) origins.add(new URL(WEB_DEV_URL).origin);
   return origins;
 }
+
+const appSender = (event: { readonly senderFrame?: { readonly url: string } | null }) =>
+  isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins());
 
 function reloadWindows() {
   const url = windowUrl();
@@ -707,9 +717,7 @@ async function runApp() {
   session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) =>
     grantPermission(permissionCheckAsk(permission, origin, details), trustedOrigins()),
   );
-  const ipc = createShellIpc(ipcMain, (event) =>
-    isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins()),
-  );
+  const ipc = createShellIpc(ipcMain, companionChannelsOnly(appSender, companionSession));
   deviceChanged = installHostedDeviceIpc(ipc, {
     openSite: siteOpener(deviceHost, openLink, join(__dirname, "../hosted-site/hosted-site.js")),
     device: () => deviceHost.device(),
@@ -752,7 +760,15 @@ async function runApp() {
   });
   if (pagesOrigin !== undefined) pages.setOrigin(pagesOrigin);
   installTray(ipc, trayMode);
-  const companion = installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, log, () => showWindow());
+  const companion = installCompanionWindow(
+    ipc,
+    WINDOW_CONTEXT,
+    windowUrl,
+    companionSignIn,
+    log,
+    () => showWindow(),
+  );
+  server.onBoot(() => companion.serverRestarted());
   const openModels = () =>
     openSpeechModelStore({
       dataDir,
@@ -1147,37 +1163,6 @@ function createDebUpdates(repo: string): NativeUpdates {
   });
 }
 
-const emulatorAsset = (): string | undefined => {
-  if (!app.isPackaged) return undefined;
-  const name = readdirSync(join(process.resourcesPath, "web", "assets")).find((file) =>
-    /^ghostty-vt-.+\.wasm$/.test(file),
-  );
-  return name === undefined ? "" : `/assets/${name}`;
-};
-
-const smokeProbe = async (asset: string | undefined): Promise<string> => {
-  if (document.getElementById("root") === null) return "the page has no #root";
-  try {
-    const bridge = (window as Window & { gram?: DesktopBridge }).gram;
-    if (bridge === undefined) return "the page has no desktop bridge";
-    const [automatic, native, tray] = await Promise.all([
-      bridge.updates.autoCheck(),
-      bridge.updates.native?.state(),
-      bridge.keepInTray?.get(),
-    ]);
-    if (automatic !== false || native !== null || tray !== false)
-      return "the smoke bridge didn't report updates and tray unavailable";
-    if (asset === undefined) return "";
-    if (asset === "") return "the web app ships no terminal emulator (ghostty-vt-*.wasm)";
-    const response = await fetch(asset);
-    if (!response.ok) return `the terminal emulator answered HTTP ${response.status}`;
-    await WebAssembly.compile(await response.arrayBuffer());
-    return "";
-  } catch (error) {
-    return `the smoke bridge or terminal emulator failed: ${String(error)}`;
-  }
-};
-
 async function runSmoke() {
   app.dock?.hide();
   const finish = (code: number, line: string) => {
@@ -1195,12 +1180,7 @@ async function runSmoke() {
   );
 
   const booting = server.start();
-  installSmokeIpc(
-    createShellIpc(ipcMain, (event) =>
-      isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins()),
-    ),
-    app.getVersion(),
-  );
+  installSmokeIpc(createShellIpc(ipcMain, appSender), app.getVersion());
   const win = createWindow({ url: undefined, show: false, context: WINDOW_CONTEXT });
   let bootUrl: string;
   try {
