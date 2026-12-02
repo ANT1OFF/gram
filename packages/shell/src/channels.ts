@@ -72,6 +72,8 @@ export const Channels = {
   windowOpenThread: "gram:window-open-thread",
   windowFullScreenGet: "gram:window-full-screen-get",
   windowFullScreenChanged: "gram:window-full-screen-changed",
+  systemPresenceGet: "gram:system-presence-get",
+  systemPresenceChanged: "gram:system-presence-changed",
   speechOpen: "gram:speech-open",
   speechPrewarm: "gram:speech-prewarm",
   speechShutdown: "gram:speech-shutdown",

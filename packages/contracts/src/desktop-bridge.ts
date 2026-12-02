@@ -796,6 +796,17 @@ export interface DesktopBridge extends DesktopWindows {
     onChange(callback: (fullScreen: boolean) => void): () => void;
   };
   /**
+   * Whether the person is at the machine, as the operating system tells it: `false` while it sleeps,
+   * its screen is locked, its session is switched away or it has had no input for minutes; `null`
+   * where it can't say. Windows count someone as present only while this isn't `false`. Absent in
+   * shells older than it.
+   */
+  readonly systemPresence?: {
+    get(): Promise<boolean | null>;
+    /** Subscribes to changes; returns the unsubscribe. */
+    onChange(callback: (present: boolean | null) => void): () => void;
+  };
+  /**
    * Opens an http(s) URL in the default browser. The shell asks first, in a native dialog, unless
    * the link is https to a host in `trustedLinks`; resolves false when nothing opened.
    */

@@ -31,6 +31,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { buildNotice, buildSummary, SUMMARY_ID, type AwayNotice } from "./away-notice";
 import { scheduleChime } from "./chime";
 import { interrupts } from "./interrupt-policy";
+import { presence as windowPresence, usePresent, type Presence } from "./presence";
 
 const STARTUP_GRACE_MS = 5_000;
 const TITLE_TIMEOUT_MS = 4_000;
@@ -68,9 +69,15 @@ const helperTitle = async (api: Api, ask: Ask, settings: Settings) => {
 /** Raises, takes back and answers asks' desktop notifications. Mounted only in the desktop shell. */
 export function AwayNotifications({
   graceMs = STARTUP_GRACE_MS,
+  presence = windowPresence(),
 }: {
   /** Asks open this long after mount are the stack's; a test can shorten it. */
   graceMs?: number;
+  /**
+   * Whether the person is in the window. Asks that come while they are wait, and are raised if
+   * they leave without touching the window again.
+   */
+  presence?: Presence;
 } = {}) {
   const all = useWorkspaceAsks();
   const settings = useServerSettings((s) => s.settings);
@@ -80,6 +87,8 @@ export function AwayNotifications({
   const latest = useRef(all);
   const mountedAt = useRef<number | undefined>(undefined);
   const seen = useRef(new Set<string>());
+  const heldSince = useRef(new Map<string, number>());
+  const present = usePresent(presence);
   const live = useRef(new Map<string, AwayNotice>());
   const gathered = useRef(new Map<string, AwayNotice>());
 
@@ -102,17 +111,25 @@ export function AwayNotifications({
       }
       if (gathered.current.size === 0) bridge.withdrawNotification?.(SUMMARY_ID);
     }
-    const quiet = performance.now() - (mountedAt.current ?? 0) < graceMs;
+    const at = performance.now();
+    const quiet = at - (mountedAt.current ?? 0) < graceMs;
+    const leftAt = presence.lastInputAt();
     for (const workspace of all) {
       for (const ask of workspace.asks) {
         const ids = scopedIds(ask, workspace.workspaceId);
         const fresh = ids.some((id) => !seen.current.has(id));
+        const missed = !present && ids.some((id) => (heldSince.current.get(id) ?? -1) >= leftAt);
         for (const id of ids) seen.current.add(id);
-        if (!fresh || quiet || document.hasFocus()) continue;
+        if (quiet || !(fresh || missed)) continue;
+        if (present) {
+          for (const id of ids) heldSince.current.set(id, at);
+          continue;
+        }
         if (!notifies(settings, workspace.workspaceId)) continue;
         void raise(ask, workspace);
       }
     }
+    if (!present) heldSince.current.clear();
     if (seen.current.size > SEEN_LIMIT) {
       const keep = new Set(
         all.flatMap((workspace) =>
@@ -120,6 +137,7 @@ export function AwayNotifications({
         ),
       );
       seen.current = new Set([...seen.current].filter((id) => keep.has(id)));
+      for (const id of heldSince.current.keys()) if (!keep.has(id)) heldSince.current.delete(id);
     }
 
     async function raise(ask: Ask, workspace: WorkspaceAsks) {
@@ -133,7 +151,7 @@ export function AwayNotifications({
       const title = await helperTitle(api, ask, before);
       const now = findShownAsk(latest.current, shown);
       const prefs = useServerSettings.getState().settings;
-      if (now === undefined || document.hasFocus() || !notifies(prefs, workspace.workspaceId))
+      if (now === undefined || presence.present() || !notifies(prefs, workspace.workspaceId))
         return;
       const notice = buildNotice({
         ask: now.ask,
@@ -175,7 +193,7 @@ export function AwayNotifications({
       });
       scheduleChime(chimeOf(prefs.notifications));
     }
-  }, [all, settings, api, graceMs]);
+  }, [all, settings, api, graceMs, present, presence]);
 
   useEffect(() => {
     const bridge = window.gram;

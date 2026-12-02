@@ -27,6 +27,7 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 import { scheduleChime } from "./chime";
 import { awayEventOf, interrupts } from "./interrupt-policy";
 import { menuShortcuts } from "./menu-shortcuts";
+import { presence } from "./presence";
 import { vibrancyAttribute } from "./vibrancy";
 import { watchWindowLights } from "./window-lights";
 import { windowZoomStep } from "./window-zoom-keys";
@@ -38,12 +39,14 @@ import { resolveMode } from "@/theme/theme";
 
 const isThreadId = Schema.is(ThreadId);
 
+type Notify = ReturnType<typeof useThreadsStore.getState>["notifications"][number];
+
 const toast = (title: string, body: string) =>
   useThreadsStore.getState().applyEvent({ type: "notify", kind: "info", title, body });
 
 /**
  * Wires the Electron preload bridge: menu commands, the needs-you badge, native notifications while
- * the window is unfocused, and the title bar / vibrancy following the theme. A no-op in a browser,
+ * the person isn't in the window (see `isPresent`), and the title bar / vibrancy following the theme. A no-op in a browser,
  * where `window.gram` is absent.
  */
 export function useDesktopBridge() {
@@ -137,15 +140,14 @@ export function useDesktopBridge() {
     const unsubscribeBadge = useDerivedAsks.subscribe((state, prev) => {
       if (state.needsYou !== prev.needsYou) syncBadge();
     });
-    const unsubscribeThreads = useThreadsStore.subscribe((state, prev) => {
-      if (state.notifications === prev.notifications || document.hasFocus()) return;
-      const known = new Set(prev.notifications);
+    let heldWhileHere: Array<{ readonly notice: Notify; readonly at: number }> = [];
+    const raise = (notices: readonly Notify[]) => {
       const prefs = useServerSettings.getState().settings?.notifications;
       const notifyAbout = prefs?.notifyAbout;
       let fresh = false;
-      const byId = state.byId;
-      for (const n of state.notifications) {
-        if (known.has(n) || !interrupts(awayEventOf(n), notifyAbout)) continue;
+      const byId = useThreadsStore.getState().byId;
+      for (const n of notices) {
+        if (!interrupts(awayEventOf(n), notifyAbout)) continue;
         if (
           n.ciFailure !== undefined &&
           n.threadId !== undefined &&
@@ -167,6 +169,27 @@ export function useDesktopBridge() {
         });
       }
       if (fresh && prefs) scheduleChime(chimeOf(prefs));
+    };
+    const unsubscribeThreads = useThreadsStore.subscribe((state, prev) => {
+      if (state.notifications === prev.notifications) return;
+      const known = new Set(prev.notifications);
+      const arrived = state.notifications.filter((n) => !known.has(n));
+      if (arrived.length === 0) return;
+      if (!presence().present()) return raise(arrived);
+      const at = performance.now();
+      const open = new Set(state.notifications);
+      heldWhileHere = [
+        ...heldWhileHere.filter((each) => open.has(each.notice)),
+        ...arrived.map((notice) => ({ notice, at })),
+      ];
+    });
+    const unsubscribePresence = presence().subscribe(() => {
+      if (presence().present()) return;
+      const leftAt = presence().lastInputAt();
+      const open = new Set(useThreadsStore.getState().notifications);
+      const missed = heldWhileHere.filter((each) => each.at >= leftAt && open.has(each.notice));
+      heldWhileHere = [];
+      raise(missed.map((each) => each.notice));
     });
 
     let chrome = "";
@@ -227,6 +250,7 @@ export function useDesktopBridge() {
     return () => {
       unsubscribeBadge();
       unsubscribeThreads();
+      unsubscribePresence();
       unsubscribeTheme();
       unsubscribeSystem();
       offMenu();
