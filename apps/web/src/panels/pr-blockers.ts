@@ -1,4 +1,9 @@
-import { actionsJobSelection, repoFromPrUrl, type PrDetail } from "@gram/contracts";
+import {
+  actionsJobSelection,
+  repoFromPrUrl,
+  type CiJobDiagnostic,
+  type PrDetail,
+} from "@gram/contracts";
 
 import {
   botAsksChanges,
@@ -20,6 +25,12 @@ export type BlockerAction =
     }
   | { readonly kind: "openReview"; readonly label: string }
   | { readonly kind: "fixConflicts"; readonly label: string }
+  | {
+      readonly kind: "fixChecks";
+      readonly label: string;
+      /** The failing checks the agent is asked about, required ones first. */
+      readonly checks: readonly FailingCheck[];
+    }
   | { readonly kind: "requestReview"; readonly label: string };
 
 export interface MergeBlocker {
@@ -29,6 +40,15 @@ export interface MergeBlocker {
   /** Its own line in the summary, naming what the word counts: "test (windows) failing". */
   readonly detail: string;
   readonly action?: BlockerAction | undefined;
+  /** Hands the blocker to the thread's agent, offered beside `action`: failing checks have one. */
+  readonly fix?: BlockerAction | undefined;
+}
+
+/** A failing check as the agent is told of it. */
+export interface FailingCheck {
+  readonly name: string;
+  readonly link: string;
+  readonly required?: boolean | undefined;
 }
 
 /** What the blockers are read from: the PR's detail, the fields a test leaves out optional. */
@@ -108,6 +128,11 @@ export function mergeBlockersOf(
       word: plural(failing.length, "failing check"),
       detail: failingText(failing.map((run) => run.name)),
       action: checkAction(worst, detail),
+      fix: {
+        kind: "fixChecks",
+        label: "Ask agent to fix",
+        checks: failing.map(({ name, link, required }) => ({ name, link, required })),
+      },
     });
   }
 
@@ -217,6 +242,10 @@ export const primaryBlockerAction = (
   blockers: readonly MergeBlocker[],
 ): BlockerAction | undefined => blockers.find((blocker) => blocker.action)?.action;
 
+/** Handing the worst blocker the agent can fix to the thread's agent, offered beside the next step. */
+export const agentFixOf = (blockers: readonly MergeBlocker[]): BlockerAction | undefined =>
+  blockers.find((blocker) => blocker.fix)?.fix;
+
 /** What the agent is asked when the user hands it a PR's conflicts. */
 export const fixConflictsMessage = (number: number, base: string): string =>
   [
@@ -224,3 +253,51 @@ export const fixConflictsMessage = (number: number, base: string): string =>
     `Fetch origin, merge origin/${base} into this branch and resolve the conflicts, keeping both sides' intent.`,
     "Run the checks that cover the files you touched, then push.",
   ].join(" ");
+
+/** What the agent is asked when the user hands it a PR's failing checks from the blockers. */
+export const fixChecksMessage = (number: number, checks: readonly FailingCheck[]): string =>
+  [
+    `PR #${number} has ${plural(checks.length, "failing check")}:`,
+    ...checks.map(
+      (check) =>
+        `- ${check.name}${check.required === false ? " (not required)" : ""}${
+          /^https?:\/\//.test(check.link) ? `: ${check.link}` : ""
+        }`,
+    ),
+    "",
+    "Read each failing job's log (for GitHub Actions, `gh run view <run> --log-failed`), find the cause and fix it.",
+    "Run the checks that cover the files you touched, then push.",
+  ].join("\n");
+
+/** An Actions job's page on GitHub, which the inspected job links to. */
+export const jobUrl = (job: Pick<CiJobDiagnostic, "repo" | "runId" | "jobId">): string =>
+  `https://github.com/${job.repo}/actions/runs/${job.runId}/job/${job.jobId}`;
+
+/** The longest evidence the agent is sent from an inspected job; the rest is on GitHub. */
+const EVIDENCE_LIMIT = 6000;
+
+/** A fence longer than any run of backticks in `text`, so the evidence can't close it early. */
+const fenceFor = (text: string): string =>
+  "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+
+/**
+ * What the agent is asked when the user hands it one inspected job: its name, failing step and
+ * the redacted evidence the panel showed, cut to a bound.
+ */
+export const fixJobMessage = (job: CiJobDiagnostic): string => {
+  const evidence = job.evidence
+    .map((e) => `${e.source === "annotation" ? "GitHub annotation" : "Log excerpt"}:\n${e.text}`)
+    .join("\n\n");
+  const cut =
+    evidence.length > EVIDENCE_LIMIT
+      ? `${evidence.slice(0, EVIDENCE_LIMIT)}\n… (cut; the full log is on GitHub)`
+      : evidence;
+  const fence = fenceFor(cut);
+  return [
+    `The check ${job.name} failed on PR #${job.number} at ${job.headOid.slice(0, 7)}: ${jobUrl(job)}`,
+    ...(job.failingStep ? [`Failing step: ${job.failingStep}`] : []),
+    ...(cut ? ["", fence, cut, fence] : []),
+    "",
+    "Find the cause and fix it. Run the checks that cover the files you touched, then push.",
+  ].join("\n");
+};
