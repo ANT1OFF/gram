@@ -384,6 +384,9 @@
 .companion-anchor[data-faded] {
   opacity: 0.18;
 }
+.companion-anchor[data-hidden] {
+  visibility: hidden;
+}
 .companion-anchor[data-faded] * {
   pointer-events: none;
 }

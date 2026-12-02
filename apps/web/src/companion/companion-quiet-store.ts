@@ -17,6 +17,9 @@ export interface QuietState {
   readonly dnd: DoNotDisturb;
   /** The window classes of the meeting apps the companion keeps quiet for, lower-cased. */
   readonly meetingApps: readonly string[];
+  /** Hold drops while the screen is shared or recorded. */
+  readonly whileSharing: boolean;
+  setWhileSharing(on: boolean): void;
   setDnd(dnd: DoNotDisturb): void;
   setMeetingApps(apps: readonly unknown[]): void;
 }
@@ -30,6 +33,8 @@ export const useQuietStore = create<QuietState>()(
     (set) => ({
       dnd: undefined,
       meetingApps: DEFAULT_MEETING_APPS,
+      whileSharing: true,
+      setWhileSharing: (whileSharing) => set({ whileSharing }),
       setDnd: (dnd) => set({ dnd }),
       setMeetingApps: (apps) => set({ meetingApps: readMeetingApps(apps) }),
     }),
@@ -37,12 +42,17 @@ export const useQuietStore = create<QuietState>()(
       name: "gram.companion.quiet",
       version: 1,
       storage: createJSONStorage(() => globalThis.localStorage),
-      partialize: ({ dnd, meetingApps }) => ({ dnd, meetingApps }),
+      partialize: ({ dnd, meetingApps, whileSharing }) => ({ dnd, meetingApps, whileSharing }),
       merge: (stored, current) => {
-        const { dnd, meetingApps } = (stored ?? {}) as { dnd?: unknown; meetingApps?: unknown };
+        const { dnd, meetingApps, whileSharing } = (stored ?? {}) as {
+          dnd?: unknown;
+          meetingApps?: unknown;
+          whileSharing?: unknown;
+        };
         return {
           ...current,
           dnd: readDnd(dnd),
+          whileSharing: whileSharing !== false,
           meetingApps: Array.isArray(meetingApps)
             ? readMeetingApps(meetingApps)
             : current.meetingApps,

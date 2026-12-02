@@ -2,7 +2,6 @@ import type {
   CompanionCorner,
   CompanionDndChoice,
   CompanionQuiet,
-  CompanionSurroundings,
   CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -300,7 +299,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let stopWatching: (() => void) | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
   let stopAmbient: (() => void) | undefined;
-  let hiddenForFullscreen = false;
   let aside: { readonly home: Box; readonly from: string } | undefined;
   let lastLook: { readonly address: string; readonly box: Box } | undefined;
   let dragged: string | undefined;
@@ -400,7 +398,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       void place(stored);
       deps.onChange?.(true);
       stopAmbient?.();
-      stopAmbient = startAmbient(created);
+      stopAmbient = startAmbient();
     });
     created.webContents.on("render-process-gone", () => {
       if (!created.isDestroyed()) created.close();
@@ -420,7 +418,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       stopWatching = undefined;
       stopAmbient?.();
       stopAmbient = undefined;
-      hiddenForFullscreen = false;
       aside = undefined;
       if (quitting) return;
       remember(false);
@@ -436,19 +433,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
   const isSelf = (active: ActiveWindow) =>
     active.pid === process.pid && active.title === deps.title;
-
-  const onSurroundings = (target: BrowserWindow, surroundings: CompanionSurroundings) => {
-    tellPage(Channels.companionSurroundings, surroundings);
-    if (target.isDestroyed()) return;
-    if (surroundings.fullscreen && target.isVisible() && drag === undefined) {
-      hiddenForFullscreen = true;
-      target.hide();
-    } else if (!surroundings.fullscreen && hiddenForFullscreen) {
-      hiddenForFullscreen = false;
-      target.showInactive();
-      void place(known?.box);
-    }
-  };
 
   const onActive = (socket: string, active: ActiveWindow | undefined) =>
     serial(async () => {
@@ -485,7 +469,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       await put(to, known.area);
     });
 
-  const startAmbient = (target: BrowserWindow) => {
+  const startAmbient = () => {
     const socket = waylandHyprland();
     return watchAmbient({
       ...(socket === undefined
@@ -501,7 +485,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       icon: () =>
         live() && win?.isVisible() === true && known !== undefined ? known.box : undefined,
       isSelf,
-      onSurroundings: (surroundings) => onSurroundings(target, surroundings),
+      onSurroundings: (surroundings) => tellPage(Channels.companionSurroundings, surroundings),
       onPointer: (pointer) => tellPage(Channels.companionPointer, pointer),
       ...(socket === undefined ? {} : { onActive: (active) => void onActive(socket, active) }),
       log,

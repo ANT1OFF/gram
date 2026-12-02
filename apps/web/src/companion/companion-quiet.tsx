@@ -48,8 +48,9 @@ export function useDndWords(): string | undefined {
 export function useQuiet(around: CompanionSurroundings): QuietReason | undefined {
   const dnd = useQuietStore((s) => s.dnd);
   const meetingApps = useQuietStore((s) => s.meetingApps);
+  const whileSharing = useQuietStore((s) => s.whileSharing);
   const now = useDndClock(dnd);
-  return quietReason(around, dnd, meetingApps, now);
+  return quietReason(whileSharing ? around : { ...around, sharing: false }, dnd, meetingApps, now);
 }
 
 /** Tells the tray the companion's quiet, and takes the tray's do-not-disturb picks. */
@@ -76,7 +77,12 @@ export const pickDnd = (choice: DndChoice): void =>
  * The icon steps back while the pointer passes near it and nothing is urgent or open: it fades and
  * lets clicks through to the window below, until the pointer rests on it.
  */
-export function useFade(windowed: boolean, urgent: boolean, open: boolean): boolean {
+export function useFade(
+  windowed: boolean,
+  urgent: boolean,
+  open: boolean,
+  hidden = false,
+): boolean {
   const [pointer, setPointer] = useState<CompanionPointer>({ near: false, rested: false });
   useSubscription(() => {
     if (!windowed) return undefined;
@@ -87,9 +93,9 @@ export function useFade(windowed: boolean, urgent: boolean, open: boolean): bool
     fades({ near: pointer.near, restedMs: pointer.rested ? Infinity : 0, urgent, open });
   useSubscription(() => {
     if (!windowed) return undefined;
-    desktopCompanion()?.passThrough?.(faded);
+    desktopCompanion()?.passThrough?.(faded || hidden);
     return undefined;
-  }, [windowed, faded]);
+  }, [windowed, faded, hidden]);
   return faded;
 }
 
@@ -118,6 +124,8 @@ export function QuietControls({ waiting }: { waiting: number }) {
   const dnd = useQuietStore((s) => s.dnd);
   const pings = useCompanion((s) => s.pings);
   const meetingApps = useQuietStore((s) => s.meetingApps);
+  const whileSharing = useQuietStore((s) => s.whileSharing);
+  const setWhileSharing = useQuietStore((s) => s.setWhileSharing);
   const setMeetingApps = useQuietStore((s) => s.setMeetingApps);
   const now = useDndClock(dnd);
   const words = dndWords(dnd, now);
@@ -169,6 +177,20 @@ export function QuietControls({ waiting }: { waiting: number }) {
           className={cn("size-icon-chip shrink-0", pings ? "text-primary" : "invisible")}
         />
         <span>Notify me when something needs me</span>
+      </button>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={whileSharing}
+        data-testid="companion-while-sharing"
+        onClick={() => setWhileSharing(!whileSharing)}
+        className="flex min-h-7 items-center gap-2 rounded-xs px-1.5 text-left hover:bg-surface-2"
+      >
+        <Check
+          aria-hidden
+          className={cn("size-icon-chip shrink-0", whileSharing ? "text-primary" : "invisible")}
+        />
+        <span>Quiet while the screen is shared</span>
       </button>
       <label className="flex flex-col gap-1 px-1.5">
         <span className="text-muted-foreground">Quiet while these apps are open</span>

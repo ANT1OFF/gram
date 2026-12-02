@@ -341,6 +341,7 @@ function Presence({
     windowed,
     drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
     open || customizing || dragging !== undefined,
+    around.fullscreen,
   );
   if (resting && placed) setPlaced(false);
   const findPlace = () => findPlacement(windowed, setOnScreen);
@@ -515,6 +516,7 @@ function Presence({
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
       data-faded={faded || undefined}
+      data-hidden={(windowed && around.fullscreen) || undefined}
       data-quiet={quiet}
       className="companion-anchor absolute"
       style={{
