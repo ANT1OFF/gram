@@ -189,7 +189,8 @@ import { normaliseUserEnv } from "./user-env.ts";
 import { reloadOnto } from "./window-reload.ts";
 import { createCompanionSignIn } from "./companion-sign-in.ts";
 import { emulatorAsset, smokeProbe } from "./smoke-probe.ts";
-import { installCompanionWindow } from "./companion-window.ts";
+import { companionSession, installCompanionWindow } from "./companion-window.ts";
+import { companionChannelsOnly } from "./companion-ipc.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const WEB_DEV_URL = process.env["GRAM_WEB_URL"] ?? "http://localhost:5173";
@@ -560,6 +561,9 @@ function trustedOrigins(): ReadonlySet<string> {
   return origins;
 }
 
+const appSender = (event: { readonly senderFrame?: { readonly url: string } | null }) =>
+  isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins());
+
 function reloadWindows() {
   const url = windowUrl();
   if (url === undefined) return;
@@ -712,9 +716,7 @@ async function runApp() {
   session.defaultSession.setPermissionCheckHandler((_contents, permission, origin, details) =>
     grantPermission(permissionCheckAsk(permission, origin, details), trustedOrigins()),
   );
-  const ipc = createShellIpc(ipcMain, (event) =>
-    isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins()),
-  );
+  const ipc = createShellIpc(ipcMain, companionChannelsOnly(appSender, companionSession));
   deviceChanged = installHostedDeviceIpc(ipc, {
     openSite: siteOpener(deviceHost, openLink, join(__dirname, "../hosted-site/hosted-site.js")),
     device: () => deviceHost.device(),
@@ -1176,12 +1178,7 @@ async function runSmoke() {
   );
 
   const booting = server.start();
-  installSmokeIpc(
-    createShellIpc(ipcMain, (event) =>
-      isTrustedSenderUrl(event.senderFrame?.url, trustedOrigins()),
-    ),
-    app.getVersion(),
-  );
+  installSmokeIpc(createShellIpc(ipcMain, appSender), app.getVersion());
   const win = createWindow({ url: undefined, show: false, context: WINDOW_CONTEXT });
   let bootUrl: string;
   try {

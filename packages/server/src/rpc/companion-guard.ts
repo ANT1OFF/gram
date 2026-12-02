@@ -1,8 +1,15 @@
+import { isAbsolute, resolve } from "node:path";
+
+import { QUESTIONS_FILE, ThreadId } from "@gram/contracts";
+import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
+import { attachmentsDir } from "../attachments/attachments.ts";
+import { ServerConfig } from "../config.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { ActorGuard } from "./actor-guard.ts";
 
 /**
@@ -50,10 +57,15 @@ const onlyTyped = (input: unknown): boolean =>
   Predicate.isObject(input) &&
   Object.keys(input).every((key) => key === "text" || key === "attachments");
 
-const answersOnce = (answer: unknown): boolean => {
+const answerAllowed = (answer: unknown): boolean => {
   const fields = fieldsOf(answer);
-  return fields["kind"] !== "approval" || fields["scope"] === "once";
+  if (fields["kind"] === "approval") return fields["scope"] === "once";
+  if (fields["kind"] === "plan") return fields["decision"] === "reject" && !("mode" in fields);
+  return true;
 };
+
+const answersOf = (fields: Record<string, unknown>): ReadonlyArray<Record<string, unknown>> =>
+  Array.isArray(fields["answers"]) ? fields["answers"].map(fieldsOf) : [];
 
 const companionRefusesPayload = (action: string, payload: unknown): boolean => {
   const fields = fieldsOf(payload);
@@ -62,29 +74,69 @@ const companionRefusesPayload = (action: string, payload: unknown): boolean => {
       return !onlyTyped(fields["input"]) || "deviceGrant" in fields;
     case "thread.steer":
       return !onlyTyped(fields["input"]) || "interrupt" in fields;
+    case "thread.restartSession":
+      return fields["midTurn"] === "interrupt";
     case "thread.respond":
-      return !answersOnce(fields["answer"]);
+      return !answerAllowed(fields["answer"]);
     case "thread.respondMany":
       return (
         !Array.isArray(fields["answers"]) ||
-        !fields["answers"].every((each: unknown) => answersOnce(fieldsOf(each)["answer"]))
+        !answersOf(fields).every((each) => answerAllowed(each["answer"]))
       );
     case "orchestrator.open":
       return "projectId" in fields || typeof fields["workspaceId"] !== "string";
+    case "memory.read":
+      return fields["path"] !== QUESTIONS_FILE;
+    case "attachment.upload":
+    case "fs.image":
+      return typeof fields["threadId"] !== "string";
     default:
       return false;
   }
 };
 
-/** Whether the companion's sign-in may make this call. */
+/** Whether the companion's sign-in may make this call, from the call alone. */
 export const companionMay = (action: string, payload: unknown): boolean =>
   COMPANION_RPCS.has(action) && !companionRefusesPayload(action, payload);
+
+/** The threads a call acts on, each of which must belong to a workspace. */
+export const threadsNamed = (action: string, payload: unknown): ReadonlyArray<string> => {
+  const fields = fieldsOf(payload);
+  if (action === "thread.respondMany")
+    return answersOf(fields).flatMap((each) =>
+      typeof each["threadId"] === "string" ? [each["threadId"]] : [],
+    );
+  return (action.startsWith("thread.") ||
+    action.startsWith("attachment.") ||
+    action === "fs.image") &&
+    typeof fields["threadId"] === "string"
+    ? [fields["threadId"]]
+    : [];
+};
+
+/** The attachment paths a message carries, each of which must be in its thread's own folder. */
+export const attachedPaths = (action: string, payload: unknown): ReadonlyArray<string> => {
+  if (action !== "thread.send" && action !== "thread.steer") return [];
+  const attachments = fieldsOf(fieldsOf(fieldsOf(payload)["input"]))["attachments"];
+  return Array.isArray(attachments)
+    ? attachments.map((each: unknown) => {
+        const path = fieldsOf(each)["path"];
+        return typeof path === "string" ? path : "";
+      })
+    : [];
+};
+
+/** Whether `path` lies inside the thread's own attachment folder under `dataDir`. */
+export const inThreadAttachments = (dataDir: string, threadId: string, path: string): boolean =>
+  isAbsolute(path) && isStrictlyInside(resolve(attachmentsDir(dataDir), threadId), path);
 
 export const COMPANION_REFUSAL = "forbidden: the companion's sign-in can't make this call";
 
 /**
- * Applied to every RPC on the companion's socket: refuses what `companionMay` doesn't allow, then
- * hands the rest to `ActorGuard`, as on the app's own socket.
+ * Applied to every RPC on the companion's socket: refuses what `companionMay` doesn't allow, a
+ * thread outside every workspace (the companion follows workspaces' orchestrators and workers),
+ * and an attachment outside its thread's own folder; then hands the rest to `ActorGuard`, as on
+ * the app's own socket.
  */
 export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
   "@gram/server/CompanionGuard",
@@ -93,11 +145,31 @@ export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
     CompanionGuard,
     Effect.gen(function* () {
       const actorGuard = yield* ActorGuard;
-      return CompanionGuard.of((call, options) =>
-        companionMay(options.rpc._tag, options.payload)
-          ? actorGuard(call, options)
-          : Effect.die(new Error(COMPANION_REFUSAL)),
-      );
+      const store = yield* ThreadStore;
+      const { dataDir } = yield* ServerConfig;
+      const inWorkspace = (threadId: string) =>
+        store.getThread(ThreadId.make(threadId)).pipe(
+          Effect.map((thread) => thread.workspaceId !== undefined),
+          Effect.orElseSucceed(() => false),
+        );
+      const refuse = Effect.die(new Error(COMPANION_REFUSAL));
+      return CompanionGuard.of((call, options) => {
+        const action = options.rpc._tag;
+        const payload = options.payload;
+        if (!companionMay(action, payload)) return refuse;
+        const threads = threadsNamed(action, payload);
+        const paths = attachedPaths(action, payload);
+        const threadId = threads[0];
+        if (
+          paths.length > 0 &&
+          (threadId === undefined ||
+            !paths.every((path) => inThreadAttachments(dataDir, threadId, path)))
+        )
+          return refuse;
+        return Effect.forEach(threads, inWorkspace).pipe(
+          Effect.flatMap((each) => (each.every(Boolean) ? actorGuard(call, options) : refuse)),
+        );
+      });
     }),
   );
 }

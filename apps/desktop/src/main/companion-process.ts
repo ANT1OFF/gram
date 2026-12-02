@@ -62,7 +62,7 @@ const answered = async (origin: string): Promise<void> => {
 void app.whenReady().then(async () => {
   send({ type: "signIn" });
   const { url, storePath } = await boot;
-  const origin = new URL(url).origin;
+  let origin = new URL(url).origin;
   const trusted = new Set([origin]);
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
     callback(false),
@@ -74,18 +74,22 @@ void app.whenReady().then(async () => {
   let quitting = false;
   let shown: BrowserWindow | undefined;
   let unused: string | undefined = url;
+  let started = false;
   const nextUrl = () => {
+    started = true;
     const next = unused ?? `${origin}/`;
     unused = undefined;
     return next;
   };
   const companion = installCompanion(ipc, {
-    create: (bounds): BrowserWindow =>
-      (shown = createCompanionBrowserWindow(bounds, {
+    create: (bounds): BrowserWindow => {
+      started = false;
+      return (shown = createCompanionBrowserWindow(bounds, {
         preloadPath: join(__dirname, "../preload/index.js"),
         openLink: (link) => send({ type: "openLink", url: link }),
         url: answered(origin).then(nextUrl),
-      })),
+      }));
+    },
     title: TITLE,
     storePath,
     log: (message, error) =>
@@ -124,10 +128,17 @@ void app.whenReady().then(async () => {
   onMessage((message) => {
     if (message.type === "show") companion.open();
     if (message.type === "close") void companion.close();
-    if (message.type === "boot" && new URL(message.url).origin === origin) {
+    if (message.type === "boot") {
+      const next = new URL(message.url).origin;
+      if (next !== origin) {
+        trusted.clear();
+        trusted.add(next);
+        origin = next;
+      }
       unused = message.url;
       void answered(origin).then(() => {
-        if (shown !== undefined && !shown.isDestroyed()) void shown.loadURL(nextUrl());
+        if (started && unused !== undefined && shown !== undefined && !shown.isDestroyed())
+          void shown.loadURL(nextUrl());
       });
     }
   });

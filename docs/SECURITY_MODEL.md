@@ -42,20 +42,31 @@ every ask without reading it. Gram can make each decision legible; it can't make
   exits (Linux) or its window closes (macOS, Windows), and the server closes the companion's
   socket then. A restarted server has no companion sign-in until the app asks again, which it
   does as the server comes back.
-- That key reaches the app's own files and one socket, `/ws/companion`, and nothing else: every
-  other route and the app's `/ws` answer 403. On that socket `CompanionGuard`
-  (`packages/server/src/rpc/companion-guard.ts`) refuses every RPC the companion doesn't use, so
-  one added later stays closed to it until it is named there. A call's headers can't widen this,
-  because the socket the call came over decides it.
-- What the companion may do: read the workspaces, their orchestrators' threads, ledgers and what
-  waits on you; send what you type, with attachments, to a thread; answer its cards, approving a
-  tool once and never for every later session; start a workspace's orchestrator; and reconnect a
-  thread's tools. Settings, connectors, git, pull requests, terminals, memory writes, new threads,
-  permission modes and everything a workspace is set up with stay with the app's own windows.
-- On Linux the companion runs as a process of its own, with a profile of its own. On macOS and
-  Windows its window lives in the app's process, in a session partition of its own, so it never
-  holds the main window's key either way. Both refuse every permission request. The boot URL only
-  travels the child's stdin, never argv, the environment or a log.
+- That key reaches one socket, `/ws/companion`, and nothing else: the app's `/ws` and every other
+  route answer 403, apart from a `GET`, which serves the app's page as it does to any signed-in
+  caller. On that socket `CompanionGuard` (`packages/server/src/rpc/companion-guard.ts`) refuses
+  every RPC the companion doesn't use, so one added later stays closed to it until it is named
+  there. A call's headers can't widen this, because the socket the call came over decides it.
+- The companion's socket is not the local app's: like a paired browser it can decline a card only
+  the local app may approve (adding an MCP server, a worktree hook), and approve neither those nor
+  cards only the local app may answer at all.
+- What the companion may do: read the workspaces, their ledgers and open questions, and the threads
+  in a workspace (orchestrators and their workers); send what you type to such a thread, attaching
+  only files uploaded to that thread's own attachment folder; answer its cards, approving a tool
+  once and never for every later session, and declining a plan but never approving one, since that
+  sets the thread's permission mode; start a workspace's orchestrator; and reconnect a thread's
+  tools after its turn. A thread outside every workspace, settings, connectors, git, pull
+  requests, terminals, memory beyond the open questions, new threads, permission modes,
+  interrupts and everything a workspace is set up with stay with the app's own windows.
+- On Linux the companion runs as a process of its own, with a profile of its own, whose IPC has
+  only the companion's channels. On macOS and Windows its window lives in the app's process, in a
+  session partition of its own, so it never holds the main window's key either way; the app's IPC
+  answers that session on the companion's own `gram:companion-*` channels only. Both refuse every
+  permission request. The boot URL only travels the child's stdin, never argv, the environment or
+  a log.
+- The companion's key lives in the companion's own storage (its profile on Linux, its partition
+  elsewhere) and works only with the launch cookie, on loopback. It has no idle expiry: it lasts
+  until the companion closes, the app asks for a new sign-in or the server exits.
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
 

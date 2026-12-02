@@ -8,19 +8,19 @@ export interface ShellIpc {
   handle(channel: string, handler: (arg: unknown, event: IpcMainInvokeEvent) => unknown): void;
 }
 
-/** `ipcMain` behind `trusted`: what `registerIpc` in each app hands its modules. */
+/** `ipcMain` behind `trusted`, asked per call and channel: what each app hands its modules. */
 export function createShellIpc(
   ipcMain: IpcMain,
-  trusted: (event: IpcMainEvent | IpcMainInvokeEvent) => boolean,
+  trusted: (event: IpcMainEvent | IpcMainInvokeEvent, channel: string) => boolean,
 ): ShellIpc {
   return {
     on: (channel, handler) =>
       ipcMain.on(channel, (event, arg: unknown) => {
-        if (trusted(event)) handler(event, arg);
+        if (trusted(event, channel)) handler(event, arg);
       }),
     handle: (channel, handler) =>
       ipcMain.handle(channel, (event, arg: unknown) => {
-        if (!trusted(event)) throw new Error("untrusted sender");
+        if (!trusted(event, channel)) throw new Error("untrusted sender");
         return handler(arg, event);
       }),
   };

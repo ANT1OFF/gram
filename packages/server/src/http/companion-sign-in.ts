@@ -25,8 +25,11 @@ export interface CompanionSignInShape {
   readonly redeem: (token: string) => string | undefined;
   /** Whether `key` is the live companion sign-in's origin key. */
   readonly keyMatches: (key: string) => boolean;
-  /** Calls `listener` once, when the sign-in live now ends; returns its removal. */
-  readonly onEnd: (listener: () => void) => () => void;
+  /**
+   * Calls `listener` once, when the sign-in whose key is `key` ends (at once when it has already);
+   * returns its removal.
+   */
+  readonly onEnd: (key: string, listener: () => void) => () => void;
 }
 
 /**
@@ -34,7 +37,9 @@ export interface CompanionSignInShape {
  * port when it starts the companion and ends it when the companion goes. It lives in memory only,
  * so a restarted server has none until the app asks again.
  */
-export const makeCompanionSignIn = (now: () => number = Date.now): CompanionSignInShape => {
+export const makeCompanionSignIn = (
+  now: () => number = () => performance.now(),
+): CompanionSignInShape => {
   let boot: { readonly token: string; readonly at: number } | undefined;
   let key: string | undefined;
   let listeners = new Set<() => void>();
@@ -62,8 +67,8 @@ export const makeCompanionSignIn = (now: () => number = Date.now): CompanionSign
       return key;
     },
     keyMatches: (given) => key !== undefined && tokensEqual(given, key),
-    onEnd: (listener) => {
-      if (key === undefined) {
+    onEnd: (given, listener) => {
+      if (key === undefined || !tokensEqual(given, key)) {
         listener();
         return () => undefined;
       }
@@ -77,13 +82,14 @@ export const makeCompanionSignIn = (now: () => number = Date.now): CompanionSign
 /** Runs the companion's socket until it ends or the companion's sign-in does. */
 export const untilSignedOut = <E, R>(
   signIn: CompanionSignInShape,
+  key: string,
   socket: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
 ) =>
   Effect.raceFirst(
     socket,
     Effect.callback<HttpServerResponse.HttpServerResponse>((resume) =>
       Effect.sync(
-        signIn.onEnd(() =>
+        signIn.onEnd(key, () =>
           resume(Effect.succeed(HttpServerResponse.text("signed out", { status: 401 }))),
         ),
       ),

@@ -133,6 +133,9 @@ export function createCompanionBrowserWindow(
  */
 export const COMPANION_PARTITION = "persist:gram-companion";
 
+/** The companion window's session in the app's process. */
+export const companionSession = () => session.fromPartition(COMPANION_PARTITION);
+
 /**
  * Companion mode's own window: small, frameless, transparent and above other windows, loading the
  * companion page on the app's origin under a sign-in of its own (`companion-sign-in.ts`), which
@@ -157,11 +160,9 @@ export function installCompanionWindow(
       },
       log: (message, error) => log.warn({ err: error }, message),
     });
-  const companionSession = session.fromPartition(COMPANION_PARTITION);
-  companionSession.setPermissionRequestHandler((_contents, _permission, callback) =>
-    callback(false),
-  );
-  companionSession.setPermissionCheckHandler(() => false);
+  const own = companionSession();
+  own.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  own.setPermissionCheckHandler(() => false);
   let shown: BrowserWindow | undefined;
   const signedIn = () =>
     urlOnceServerAnswers(appUrl).then(async () => {

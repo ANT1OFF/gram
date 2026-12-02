@@ -5,19 +5,24 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, layer } from "@effect/vitest";
-import { GramRpcs, RequestId, ThreadId, WorkspaceId } from "@gram/contracts";
+import { GramRpcs, QUESTIONS_FILE, RequestId, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import { attachmentsDir } from "../attachments/attachments.ts";
 import { ServerConfig } from "../config.ts";
 import { gitPlatformTest } from "../git/platform.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { removeDir } from "../git/test-repo.ts";
 import { RpcClient, RpcSerialization, Socket } from "../platform/unstable.ts";
 import { COMPANION_REFUSAL } from "../rpc/companion-guard.ts";
+import { APPROVE_IN_LOCAL_APP } from "../runtime/answer-reach.ts";
 import { makeFakeAgentAdapter } from "../runtime/fake-agent.ts";
 import { TurnHooks } from "../runtime/hooks.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ACTOR_HEADER } from "./actor.ts";
 import { COMPANION_SOCKET_PATH, ORIGIN_KEY_FRAGMENT, ORIGIN_KEY_HEADER } from "./auth.ts";
 import { CompanionSignIn } from "./companion-sign-in.ts";
@@ -78,7 +83,31 @@ const outcome = <A, E, R>(call: Effect.Effect<A, E, R>) =>
       : "not refused",
   );
 
-const THREAD = ThreadId.make("t-none");
+const THREAD = ThreadId.make("t-workspace");
+const SOLO = ThreadId.make("t-solo");
+const WORKSPACE = WorkspaceId.make("w-companion");
+
+/** A thread in a workspace, which the companion follows, and a solo thread, which it doesn't. */
+const seedThreads = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  if ((yield* Effect.exit(store.getThread(THREAD)))._tag === "Success") return;
+  const project = yield* store.ensureProject({ root: dataDir, name: "companion" });
+  const base = {
+    projectId: project.id,
+    userNamed: false,
+    model: { agent: "claude", model: "haiku" },
+    mode: "default",
+    checkout: { kind: "main", path: dataDir },
+    labels: [],
+    pinned: false,
+    parked: false,
+    unread: false,
+    createdAt: 1,
+    lastActivityAt: 1,
+  } as const;
+  yield* store.insertThread({ ...base, id: THREAD, title: "orchestrator", workspaceId: WORKSPACE });
+  yield* store.insertThread({ ...base, id: SOLO, title: "solo" });
+});
 
 describe("the companion's sign-in", () => {
   afterAll(() => removeDir(dataDir));
@@ -104,6 +133,7 @@ describe("the companion's sign-in", () => {
 
     it.effect("is refused every RPC it doesn't use, whatever headers the call names", () =>
       Effect.gen(function* () {
+        yield* seedThreads;
         const { port, headers } = yield* companionBoot;
         const rpc = yield* client(port, headers);
         const forged = {
@@ -164,6 +194,114 @@ describe("the companion's sign-in", () => {
           ),
         ).toBe("not refused");
       }),
+    );
+
+    it.effect("never approves a plan, so it can't set a thread's mode", () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const { port, headers } = yield* companionBoot;
+        const rpc = yield* client(port, headers);
+        const plan = (answer: Record<string, unknown>) =>
+          outcome(
+            rpc["thread.respond"]({
+              threadId: THREAD,
+              requestId: RequestId.make("r-plan"),
+              answer: { kind: "plan", ...answer } as never,
+            }),
+          );
+        expect(yield* plan({ decision: "approve" })).toBe("refused");
+        expect(yield* plan({ decision: "approve", mode: "acceptEdits" })).toBe("refused");
+        expect(yield* plan({ decision: "reject" })).toBe("not refused");
+      }),
+    );
+
+    it.effect("reaches only threads in a workspace, and sends only its thread's own uploads", () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const { port, headers } = yield* companionBoot;
+        const rpc = yield* client(port, headers);
+        const send = (threadId: ThreadId, attachments?: ReadonlyArray<string>) =>
+          outcome(
+            rpc["thread.send"]({
+              threadId,
+              clientMessageId: `m-${threadId}-${attachments?.length ?? 0}`,
+              input: {
+                text: "hi",
+                ...(attachments === undefined
+                  ? {}
+                  : { attachments: attachments.map((path) => ({ path })) }),
+              },
+            }),
+          );
+        expect(yield* send(SOLO)).toBe("refused");
+        expect(
+          yield* outcome(
+            rpc["thread.respond"]({
+              threadId: SOLO,
+              requestId: RequestId.make("r-1"),
+              answer: { kind: "approval", decision: "deny", scope: "once" },
+            }),
+          ),
+        ).toBe("refused");
+        expect(
+          yield* outcome(rpc["fs.image"]({ path: join(dataDir, "a.png"), threadId: SOLO })),
+        ).toBe("refused");
+        const own = join(attachmentsDir(dataDir), THREAD, "shot.png");
+        const other = join(attachmentsDir(dataDir), SOLO, "shot.png");
+        expect(yield* send(THREAD, [other])).toBe("refused");
+        expect(yield* send(THREAD, [join(tmpdir(), "photo.png")])).toBe("refused");
+        expect(yield* send(THREAD, [`${attachmentsDir(dataDir)}/${THREAD}/../${SOLO}/x.png`])).toBe(
+          "refused",
+        );
+        expect(yield* send(THREAD, [own])).toBe("not refused");
+        expect(
+          yield* outcome(rpc["memory.read"]({ workspaceId: WORKSPACE, path: "goals.md" })),
+        ).toBe("refused");
+        expect(
+          yield* outcome(rpc["memory.read"]({ workspaceId: WORKSPACE, path: QUESTIONS_FILE })),
+        ).toBe("not refused");
+      }),
+    );
+
+    it.effect("isn't the local app: it can decline a local-app card, never approve one", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* seedThreads;
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          const asked = yield* Effect.forkScoped(
+            runtimes.requestApproval(THREAD, "localApp", {
+              toolName: "mcp_server_propose",
+              displayName: "Add MCP server",
+              input: {},
+              suggestions: [],
+            }),
+          );
+          let requestId: RequestId | undefined;
+          while (requestId === undefined) {
+            requestId = (yield* store.listRequests(THREAD))[0]?.id;
+            if (requestId === undefined) yield* Effect.sleep("10 millis");
+          }
+          const { port, headers } = yield* companionBoot;
+          const rpc = yield* client(port, headers);
+          const allowed = yield* Effect.exit(
+            rpc["thread.respond"]({
+              threadId: THREAD,
+              requestId,
+              answer: { kind: "approval", decision: "allow", scope: "once" },
+            }),
+          );
+          expect(Exit.isFailure(allowed) && Cause.pretty(allowed.cause)).toContain(
+            APPROVE_IN_LOCAL_APP,
+          );
+          yield* rpc["thread.respond"]({
+            threadId: THREAD,
+            requestId,
+            answer: { kind: "approval", decision: "deny", scope: "once" },
+          });
+          expect((yield* Fiber.join(asked)).decision).toBe("deny");
+        }),
+      ),
     );
 
     it.effect("ends on revoke: its socket closes and its key no longer opens one", () =>

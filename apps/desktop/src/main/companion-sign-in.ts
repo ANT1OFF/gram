@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import * as Predicate from "effect/Predicate";
 
 const SIGN_IN_TIMEOUT_MS = 10_000;
+const SIGN_IN_ATTEMPTS = 3;
 
 /**
  * The companion's own sign-in, asked of the server over its parent port. The server answers with a
@@ -16,24 +17,32 @@ export function createCompanionSignIn(options: {
   readonly setTimeout: (run: () => void, ms: number) => { unref?: () => unknown } | number;
 }) {
   const pending = new Map<string, (token: string | undefined) => void>();
+  const ask = () => {
+    const id = randomUUID();
+    return new Promise<string | undefined>((resolve) => {
+      pending.set(id, resolve);
+      options.setTimeout(() => {
+        if (pending.delete(id)) resolve(undefined);
+      }, SIGN_IN_TIMEOUT_MS);
+      options.post({ type: "companion.signIn", id });
+    });
+  };
   return {
-    /** A boot URL that signs the companion in, or undefined when the server didn't give one. */
-    signIn: (): Promise<string | undefined> => {
+    /**
+     * A boot URL that signs the companion in, or undefined when the server didn't give one. Asks
+     * again when an answer is late: each ask ends the sign-in before it, so only the last counts.
+     */
+    signIn: async (): Promise<string | undefined> => {
       const appUrl = options.appUrl();
-      if (appUrl === undefined) return Promise.resolve(undefined);
-      const id = randomUUID();
-      return new Promise<string | undefined>((resolve) => {
-        pending.set(id, resolve);
-        options.setTimeout(() => {
-          if (pending.delete(id)) resolve(undefined);
-        }, SIGN_IN_TIMEOUT_MS);
-        options.post({ type: "companion.signIn", id });
-      }).then((token) => {
-        if (token === undefined) return undefined;
+      if (appUrl === undefined) return undefined;
+      for (let attempt = 0; attempt < SIGN_IN_ATTEMPTS; attempt += 1) {
+        const token = await ask();
+        if (token === undefined) continue;
         const url = new URL(appUrl);
         url.searchParams.set("boot", token);
         return url.href;
-      });
+      }
+      return undefined;
     },
     /** Ends the companion's sign-in on the server, closing its socket. */
     signOut: () => options.post({ type: "companion.signOut" }),

@@ -71,6 +71,7 @@ describe("the companion's sign-in", () => {
     const { signIn, key } = signedIn();
     expect(authorize(options(signIn), withKey(key, { url: COMPANION_SOCKET_PATH }))).toEqual({
       kind: "companion",
+      key,
     });
     expect(
       authorize(
@@ -83,7 +84,7 @@ describe("the companion's sign-in", () => {
           },
         }),
       ),
-    ).toEqual({ kind: "companion" });
+    ).toEqual({ kind: "companion", key });
   });
 
   it("is refused the app's socket and every other route, and gets only the app's files", () => {
@@ -125,10 +126,10 @@ describe("the companion's sign-in", () => {
     ).toMatchObject({ kind: "reject", status: 401 });
   });
 
-  it("ends on revoke or a new sign-in, telling the sockets open on it", () => {
+  it("ends on revoke or a new sign-in, telling the sockets open on it, even an ended key's", () => {
     const { signIn, key } = signedIn();
     const ended: string[] = [];
-    signIn.onEnd(() => ended.push("first"));
+    signIn.onEnd(key, () => ended.push("first"));
     signIn.revoke();
     expect(ended).toEqual(["first"]);
     expect(signIn.keyMatches(key)).toBe(false);
@@ -136,15 +137,21 @@ describe("the companion's sign-in", () => {
       kind: "reject",
     });
 
-    const next = signIn.redeem(signIn.mint());
-    signIn.onEnd(() => ended.push("second"));
+    const next = signIn.redeem(signIn.mint()) ?? "";
+    signIn.onEnd(next, () => ended.push("second"));
     signIn.mint();
     expect(ended).toEqual(["first", "second"]);
-    expect(next !== undefined && signIn.keyMatches(next)).toBe(false);
+    expect(signIn.keyMatches(next)).toBe(false);
+
+    const stale: string[] = [];
+    const current = signIn.redeem(signIn.mint()) ?? "";
+    signIn.onEnd(next, () => stale.push("an ended key's socket"));
+    expect(stale).toEqual(["an ended key's socket"]);
+    expect(signIn.keyMatches(current)).toBe(true);
 
     const late: string[] = [];
     signIn.revoke();
-    signIn.onEnd(() => late.push("ended already"));
+    signIn.onEnd(current, () => late.push("ended already"));
     expect(late).toEqual(["ended already"]);
   });
 

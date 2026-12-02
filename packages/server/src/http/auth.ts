@@ -49,7 +49,7 @@ export type AuthDecision =
   | { readonly kind: "shell" }
   | { readonly kind: "boot" }
   | { readonly kind: "companionBoot"; readonly token: string }
-  | { readonly kind: "companion" }
+  | { readonly kind: "companion"; readonly key: string }
   | { readonly kind: "bearer"; readonly token: string }
   | { readonly kind: "reject"; readonly status: 401 | 403; readonly message: string };
 
@@ -197,7 +197,7 @@ export const authorize = (options: AuthOptions, request: AuthRequest): AuthDecis
   const key = originKeyOf(request.headers);
   if (key !== undefined && tokensEqual(key, options.originKey)) return { kind: "pass" };
   const companion = key !== undefined && options.companion?.keyMatches(key) === true;
-  if (companion && target.path === COMPANION_SOCKET_PATH) return { kind: "companion" };
+  if (companion && target.path === COMPANION_SOCKET_PATH) return { kind: "companion", key };
   if (
     (request.method === "GET" || request.method === "HEAD") &&
     target.path !== "/ws" &&

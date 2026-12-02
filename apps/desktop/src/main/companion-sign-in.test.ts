@@ -30,11 +30,30 @@ describe("the companion's sign-in, from main", () => {
     expect(booted.href).not.toContain("launch-token");
   });
 
-  it("gives no URL when the server doesn't answer or isn't up", async () => {
-    const { signIn, timers } = setup();
+  it("asks again when an answer is late, and boots with the last answer", async () => {
+    const { signIn, posted, timers } = setup();
     const url = signIn.signIn();
-    for (const run of timers) run();
+    timers.shift()?.();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(posted).toHaveLength(2);
+    expect(
+      signIn.accept({ type: "companion.signedIn", id: posted[0]?.["id"], token: "late" }),
+    ).toBe(true);
+    signIn.accept({ type: "companion.signedIn", id: posted[1]?.["id"], token: "fresh" });
+    expect(new URL((await url) ?? "").searchParams.get("boot")).toBe("fresh");
+  });
+
+  it("gives no URL when the server never answers or isn't up", async () => {
+    const { signIn, posted, timers } = setup();
+    const url = signIn.signIn();
+    for (let tick = 0; tick < 20 && timers.length > 0; tick += 1) {
+      timers.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
     expect(await url).toBeUndefined();
+    expect(posted.length).toBeGreaterThan(1);
     expect(await setup(() => undefined).signIn.signIn()).toBeUndefined();
   });
 

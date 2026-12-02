@@ -1,9 +1,20 @@
 import { describe, expect, it } from "@effect/vitest";
-import { GramRpcs } from "@gram/contracts";
+import { GramRpcs, QUESTIONS_FILE } from "@gram/contracts";
 
-import { COMPANION_RPCS, companionMay } from "./companion-guard.ts";
+import { join } from "node:path";
+
+import {
+  attachedPaths,
+  COMPANION_RPCS,
+  companionMay,
+  inThreadAttachments,
+  threadsNamed,
+} from "./companion-guard.ts";
 
 const approval = (scope: string) => ({ kind: "approval", decision: "allow", scope });
+
+const plan = (answer: Record<string, unknown>) =>
+  companionMay("thread.respond", { answer: { kind: "plan", ...answer } });
 
 describe("the companion's reach", () => {
   it("names only RPCs that exist, and refuses every other one", () => {
@@ -64,5 +75,57 @@ describe("the companion's reach", () => {
     expect(companionMay("orchestrator.open", { workspaceId: "w" })).toBe(true);
     expect(companionMay("orchestrator.open", { projectId: "p" })).toBe(false);
     expect(companionMay("orchestrator.open", { workspaceId: "w", projectId: "p" })).toBe(false);
+  });
+
+  it("never approves a plan or interrupts a turn, so it can't change how a thread runs", () => {
+    expect(plan({ decision: "approve" })).toBe(false);
+    expect(plan({ decision: "approve", mode: "bypassPermissions" })).toBe(false);
+    expect(plan({ decision: "reject", mode: "acceptEdits" })).toBe(false);
+    expect(plan({ decision: "reject" })).toBe(true);
+    expect(
+      companionMay("thread.respondMany", {
+        answers: [{ answer: { kind: "plan", decision: "approve" } }],
+      }),
+    ).toBe(false);
+    expect(companionMay("thread.restartSession", { threadId: "t", midTurn: "interrupt" })).toBe(
+      false,
+    );
+    expect(companionMay("thread.restartSession", { threadId: "t", midTurn: "afterTurn" })).toBe(
+      true,
+    );
+  });
+
+  it("reads only the open questions of a workspace's memory, and images of a thread", () => {
+    expect(companionMay("memory.read", { workspaceId: "w", path: QUESTIONS_FILE })).toBe(true);
+    expect(companionMay("memory.read", { workspaceId: "w", path: "goals.md" })).toBe(false);
+    expect(companionMay("fs.image", { path: "/a.png" })).toBe(false);
+    expect(companionMay("attachment.upload", { draftId: "d", name: "a", data: "" })).toBe(false);
+  });
+
+  it("names every thread a call acts on, and the files a message attaches", () => {
+    expect(threadsNamed("thread.send", { threadId: "t" })).toEqual(["t"]);
+    expect(threadsNamed("attachment.read", { threadId: "t", path: "/p" })).toEqual(["t"]);
+    expect(
+      threadsNamed("thread.respondMany", { answers: [{ threadId: "a" }, { threadId: "b" }] }),
+    ).toEqual(["a", "b"]);
+    expect(threadsNamed("workspace.list", undefined)).toEqual([]);
+    expect(
+      attachedPaths("thread.send", { input: { text: "", attachments: [{ path: "/x" }, {}] } }),
+    ).toEqual(["/x", ""]);
+  });
+
+  it("attaches only files in the thread's own attachment folder", () => {
+    const data = "/data";
+    const own = join(data, "attachments", "t1");
+    expect(inThreadAttachments(data, "t1", join(own, "a.png"))).toBe(true);
+    for (const path of [
+      own,
+      join(data, "attachments", "t2", "a.png"),
+      `${own}/../t2/a.png`,
+      "/etc/passwd",
+      "a.png",
+      "",
+    ])
+      expect(inThreadAttachments(data, "t1", path)).toBe(false);
   });
 });

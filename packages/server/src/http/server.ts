@@ -798,7 +798,8 @@ export const AuthMiddleware = HttpRouter.middleware(
           case "companion":
             response = yield* untilSignedOut(
               companionSignIn,
-              asCaller(httpEffect, markLocalApp(request)),
+              decision.key,
+              asCaller(httpEffect, unmarkLocalApp(request)),
             );
             break;
           case "bearer":
