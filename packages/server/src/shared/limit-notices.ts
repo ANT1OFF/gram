@@ -122,7 +122,7 @@ export const storeNotice = (
       : "Shared folder: earlier versions not being kept",
   text:
     trouble === "full"
-      ? `The control plane's store of earlier versions of the shared folder holds ${mib(SHARED_STORE_MAX_BYTES)} MiB, its limit: changes are still logged, but what they replace isn't kept and can't be restored. The folder itself syncs as before.`
+      ? `The control plane's store of earlier versions of the shared folder holds ${mib(SHARED_STORE_MAX_BYTES)} MiB, its limit, and dropping the earlier versions it may drop didn't free enough room. Changes are still logged, but what they replace isn't kept and can't be restored. The folder itself syncs as before.`
       : "The control plane couldn't keep an earlier version of a file in the shared folder (see the log for why): what was replaced may not be restorable. The folder itself syncs as before.",
 });
 
