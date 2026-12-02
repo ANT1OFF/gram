@@ -116,10 +116,21 @@ export interface SharedLog {
   ) => Effect.Effect<Map<string, SharedVersion>, SqlError>;
   /** The workspace's latest version; 0 before any. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number, SqlError>;
-  /** How many entries with a body each path has. */
+  /** How many entries with a body each of `paths` has. */
   readonly versionCounts: (
     workspaceId: WorkspaceId,
+    paths: ReadonlyArray<string>,
   ) => Effect.Effect<Map<string, number>, SqlError>;
+  /** A path's entries, newest first, `limit` of them from `offset`, and how many it has in all. */
+  readonly historyPage: (
+    workspaceId: WorkspaceId,
+    path: string,
+    offset: number,
+    limit: number,
+  ) => Effect.Effect<
+    { readonly entries: ReadonlyArray<SharedVersion>; readonly total: number },
+    SqlError
+  >;
   /** Records that a tool read `path` at `at`. */
   readonly read: (
     workspaceId: WorkspaceId,
@@ -180,10 +191,25 @@ export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
       FROM shared_log WHERE workspace_id = ${workspaceId} GROUP BY path`.pipe(
       Effect.map((rows) => new Map(rows.map((row) => [row.path, versionOf(row)]))),
     ),
-  versionCounts: (workspaceId) =>
+  versionCounts: (workspaceId, paths) =>
     sql<{ path: string; versions: number }>`SELECT path, COUNT(sha256) AS versions
-      FROM shared_log WHERE workspace_id = ${workspaceId} GROUP BY path`.pipe(
+      FROM shared_log WHERE workspace_id = ${workspaceId}
+        AND path IN (SELECT value FROM json_each(${JSON.stringify(paths)}))
+      GROUP BY path`.pipe(
       Effect.map((rows) => new Map(rows.map((row) => [row.path, Number(row.versions)]))),
+    ),
+  historyPage: (workspaceId, path, offset, limit) =>
+    Effect.all([
+      sql<Row>`SELECT seq, path, sha256, size, at, host_id, thread_id, conflict, refused, kept
+        FROM shared_log WHERE workspace_id = ${workspaceId} AND path = ${path}
+        ORDER BY seq DESC LIMIT ${limit} OFFSET ${offset}`,
+      sql<{ total: number }>`SELECT COUNT(*) AS total FROM shared_log
+        WHERE workspace_id = ${workspaceId} AND path = ${path}`,
+    ]).pipe(
+      Effect.map(([rows, [count]]) => ({
+        entries: rows.map(versionOf),
+        total: Number(count?.total ?? 0),
+      })),
     ),
   read: (workspaceId, path, at) =>
     sql`INSERT INTO shared_reads (workspace_id, path, at)

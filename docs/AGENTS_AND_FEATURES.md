@@ -1423,14 +1423,16 @@ threads, which have no workspace, and memory updates get no shared folder.
   a round's deletes. Each is said once when it starts, not every round, and a limit again only
   after that copy has fallen back under 75% of it.
 - **Seeing the whole folder from its log.** The orchestrator and workers have two tools that
-  only read: they answer from the log as it is and change nothing, in the folder or the store.
-  The store's own listing, every few seconds, logs what the control plane's folder holds that the
-  log doesn't (a file changed outside the sync), and each answer says when that listing began
-  (`listedAt`) and, when it was cut off or failed, that the log may be behind (`incomplete`). The
-  listing notices a change by size and modification time, and each `shared_ls` answer says so; an
-  edit that keeps both shows only once the file changes again. `shared_history` reads the file's
-  bytes and says whether the disk holds the log's latest version (`onDisk`). A name that a
-  case-insensitive file system matches only by another spelling counts as gone.
+  only read: they answer from the log as it is and change nothing. They make or open no folder,
+  on the control plane or the caller's machine, start nothing, and read no file's bytes; before a
+  session has started the workspace's log they say it isn't running yet. A path is named as
+  `<shared>/…`, relative to the folder, or under the control plane's own copy. The store's own
+  listing, every few seconds, logs what the control plane's folder holds that the log doesn't (a
+  file changed outside the sync), and each answer says when that listing began (`listedAt`) and,
+  when it was cut off, failed, or left out a file it couldn't read or log, that the log may be
+  behind (`incomplete`). The listing notices a change by size and modification time, and each
+  answer says so (`seen`): an edit that keeps both shows only once the file changes again. A
+  name that a case-insensitive file system matches only by another spelling counts as gone.
   - `shared_ls {prefix, sort, writer, limit, offset}` lists every file whether or not it is on
     the caller's machine: size, writer (the thread the round put the change down to, a
     description, not a right), when written, when a tool last read it (`shared_wait` counts as a
