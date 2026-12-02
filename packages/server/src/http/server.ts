@@ -134,6 +134,8 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { mayReachThread, ownersOf, ServerWork } from "../host/ownership.ts";
 import { AppShell, StaticRoutes } from "./app-shell.ts";
 import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
+import { CompanionSignIn } from "./companion-sign-in.ts";
+import { CompanionGuard } from "../rpc/companion-guard.ts";
 import { ProcessRoots, ThreadPorts } from "../ports/service.ts";
 import {
   Headers,
@@ -204,6 +206,7 @@ import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { authTarget } from "./auth-target.ts";
 import {
   authorize,
+  COMPANION_SOCKET_PATH,
   ORIGIN_KEY_FRAGMENT,
   contentSecurityPolicy,
   type LaunchSecrets,
@@ -274,6 +277,7 @@ export const AuthMiddleware = HttpRouter.middleware(
     const shell = yield* Effect.serviceOption(AppShell);
     const config = yield* ServerConfig;
     const mcpTokens = yield* McpTokens;
+    const companionSignIn = yield* CompanionSignIn;
     const port = serverPort(server);
     const control = yield* RemoteControl;
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
@@ -619,7 +623,7 @@ export const AuthMiddleware = HttpRouter.middleware(
             stated.actor,
           );
           return secureResponse(
-            target.path === "/ws"
+            target.path === "/ws" || target.path === COMPANION_SOCKET_PATH
               ? yield* Effect.raceFirst(
                   served,
                   Effect.as(
@@ -721,7 +725,14 @@ export const AuthMiddleware = HttpRouter.middleware(
         const decision = isRemote
           ? remote.authorize(authRequest)
           : authorize(
-              { port, token, cookie: launchCookie, originKey, extraOrigins: config.extraOrigins },
+              {
+                port,
+                token,
+                cookie: launchCookie,
+                originKey,
+                extraOrigins: config.extraOrigins,
+                companion: companionSignIn,
+              },
               {
                 method: request.method,
                 url: request.url,
@@ -750,7 +761,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                       ? isRemote || remoteHosts === undefined
                         ? HttpServerResponse.text("forbidden: local access only", { status: 403 })
                         : yield* manageMachines(remoteHosts, path)
-                      : isRemote && path === "/ws"
+                      : isRemote && (path === "/ws" || path === COMPANION_SOCKET_PATH)
                         ? yield* closedOnRevoke(
                             remote,
                             remote.sessionOf(authRequest),
@@ -780,6 +791,37 @@ export const AuthMiddleware = HttpRouter.middleware(
                 path: "/",
               }),
               Effect.orDie,
+            );
+            break;
+          case "companionBoot": {
+            const companionKey = companionSignIn.redeem(decision.token);
+            response =
+              companionKey === undefined
+                ? HttpServerResponse.text("unauthorized: launch token required", { status: 401 })
+                : yield* HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${companionKey}`, {
+                    status: 302,
+                  }).pipe(
+                    HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
+                      httpOnly: true,
+                      sameSite: "strict",
+                      path: "/",
+                    }),
+                    Effect.orDie,
+                  );
+            break;
+          }
+          case "companion":
+            response = yield* Effect.raceFirst(
+              asCaller(httpEffect, markLocalApp(request)),
+              Effect.callback<HttpServerResponse.HttpServerResponse>((resume) =>
+                Effect.sync(
+                  companionSignIn.onEnd(() =>
+                    resume(
+                      Effect.succeed(HttpServerResponse.text("signed out", { status: 401 })),
+                    ),
+                  ),
+                ),
+              ),
             );
             break;
           case "bearer":
@@ -830,16 +872,28 @@ const asCaller = <A, E, R>(
 export const rpcRoutes = <Rpcs extends Rpc.Any, E, R>(
   group: RpcGroup.RpcGroup<Rpcs>,
   handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, E, R>,
+  path: HttpRouter.PathInput = "/ws",
 ) =>
   RpcServer.layer(group, { disableTracing: true, disableFatalDefects: true }).pipe(
     Layer.provide(handlers),
-    Layer.provide(RpcServer.layerProtocolWebsocket({ path: "/ws" })),
+    Layer.provide(RpcServer.layerProtocolWebsocket({ path })),
     Layer.provide(RpcSerialization.layerJson),
   );
 
 const RpcRoutes = rpcRoutes(GramRpcs.middleware(ActorGuard), RpcHandlersLayer).pipe(
   Layer.provide(ActorGuard.layer),
 );
+
+/**
+ * The same RPCs on the companion's own socket, where `CompanionGuard` refuses every one the
+ * companion doesn't need. The socket, not a header, says a call is the companion's: a caller can
+ * name any header on its own messages, but only the companion's sign-in reaches this path.
+ */
+const CompanionRpcRoutes = rpcRoutes(
+  GramRpcs.middleware(ActorGuard).middleware(CompanionGuard),
+  RpcHandlersLayer,
+  COMPANION_SOCKET_PATH,
+).pipe(Layer.provide(ActorGuard.layer), Layer.provide(CompanionGuard.layer));
 
 /** Store, hub, runtimes, app tools and git checkouts; needs agents, hooks, git and config. */
 export const ServerCore = Layer.unwrap(
@@ -1032,6 +1086,7 @@ export const ServerLayer: Layer.Layer<
   | HttpServer.HttpServer
   | ProvisionedListener
   | LaunchToken
+  | CompanionSignIn
   | McpTokens
   | ThreadRuntimes
   | ThreadStore
@@ -1051,6 +1106,7 @@ export const ServerLayer: Layer.Layer<
     return HttpRouter.serve(
       Layer.mergeAll(
         RpcRoutes,
+        CompanionRpcRoutes,
         StaticRoutes,
         McpRoute,
         WorkspaceTransferRoutes.pipe(
@@ -1073,6 +1129,7 @@ export const ServerLayer: Layer.Layer<
       Layer.provideMerge(RemoteHosts.layer),
       Layer.provideMerge(McpTokens.layer),
       Layer.provideMerge(LaunchToken.layer),
+      Layer.provideMerge(CompanionSignIn.layer),
       Layer.provideMerge(NodeHttpServer.layerHttpServices),
       Layer.provideMerge(
         listeners({

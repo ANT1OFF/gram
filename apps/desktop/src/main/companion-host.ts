@@ -20,6 +20,7 @@ import {
   writesLauncher,
 } from "./companion-launcher.ts";
 import { lines, readFromCompanion, type ToCompanion } from "./companion-protocol.ts";
+import type { CompanionSignIn } from "./companion-sign-in.ts";
 
 const debugPort = (): readonly string[] => {
   const port = Number(process.env["GRAM_COMPANION_DEBUG_PORT"]);
@@ -83,14 +84,17 @@ const tellClosed = () => {
 
 /**
  * The companion as an app of its own: a second process of this binary (`companion-process.ts`)
- * with its own app id, taskbar entry, tray icon and profile. The app starts it, hands it the boot
- * URL over its stdin, and does what it asks over its stdout: bring the app forward, open a link,
- * quit. Its window is its own; the app's windows stay as they are.
+ * with its own app id, taskbar entry, tray icon and profile. The app starts it, hands it a boot URL
+ * of its own sign-in over its stdin, and does what it asks over its stdout: bring the app forward,
+ * open a link, quit. Its window is its own; the app's windows stay as they are. The sign-in ends
+ * when the process does.
  */
 export function installCompanionHost(
   ipc: ShellIpc,
   options: {
-    readonly appUrl: () => Promise<string>;
+    /** Resolves once the server answers. */
+    readonly serverUp: () => Promise<unknown>;
+    readonly signIn: Pick<CompanionSignIn, "signIn" | "signOut">;
     readonly openAppWindow: () => void;
     readonly openLink: (url: string, window: BrowserWindow | undefined) => void;
     readonly log: (message: string, error?: unknown) => void;
@@ -115,12 +119,22 @@ export function installCompanionHost(
     if (threadId !== undefined) target.webContents.send(Channels.companionOpenThread, threadId);
   };
 
+  const signIn = async (forChild: ChildProcess) => {
+    const url = await options.signIn.signIn();
+    if (child !== forChild) return;
+    if (url === undefined) {
+      options.log("companion: the server gave no sign-in");
+      return;
+    }
+    tell({ type: "boot", url, storePath });
+  };
+
   const open = async () => {
     if (child !== undefined) {
       tell({ type: "show" });
       return;
     }
-    const url = await options.appUrl();
+    await options.serverUp();
     if (child !== undefined || quitting) return;
     const env = { ...process.env };
     delete env["ELECTRON_RUN_AS_NODE"];
@@ -146,7 +160,8 @@ export function installCompanionHost(
       lines((line) => {
         const message = readFromCompanion(line);
         if (message === undefined) return;
-        if (message.type === "showApp") showApp(message.threadId);
+        if (message.type === "signIn") void signIn(started);
+        else if (message.type === "showApp") showApp(message.threadId);
         else if (message.type === "openLink") options.openLink(message.url, appWindows()[0]);
         else if (message.type === "quitApp") app.quit();
         else if (message.type === "closed") tellClosed();
@@ -154,10 +169,10 @@ export function installCompanionHost(
     );
     started.on("exit", () => {
       if (child === started) child = undefined;
+      options.signIn.signOut();
       if (!quitting) tellClosed();
     });
     started.on("error", (error) => options.log("companion: process", error));
-    tell({ type: "boot", url, storePath });
     installDesktopEntry(options.log);
   };
 
@@ -177,11 +192,15 @@ export function installCompanionHost(
   ipc.handle(Channels.companionOpen, () => open());
   ipc.handle(Channels.companionClose, () => close());
 
-  void options.appUrl().then(() => {
+  void options.serverUp().then(() => {
     if (process.argv.includes(COMPANION_LAUNCH_FLAG) || openAtLastQuit(storePath)) void open();
   });
 
   return {
+    /** The server restarted, ending the companion's sign-in: sign it in again. */
+    serverRestarted: () => {
+      if (child !== undefined) void signIn(child);
+    },
     /** A second launch asked for the companion (`gram --companion`): show it. */
     openFor: (argv: readonly string[]): boolean => {
       if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;

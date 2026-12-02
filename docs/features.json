@@ -1138,7 +1138,9 @@
         "apps/desktop/src/main/companion-*.ts",
         "packages/contracts/src/companion-skin.ts",
         "packages/contracts/src/companion-kit*.ts",
-        "packages/server/src/helper/companion-skin.ts"
+        "packages/server/src/helper/companion-skin.ts",
+        "packages/server/src/http/companion-sign-in.ts",
+        "packages/server/src/rpc/companion-guard.ts"
       ],
       "tests": [
         "apps/web/src/companion/**/*.test.{ts,tsx}",
@@ -1146,6 +1148,9 @@
         "packages/contracts/src/companion-skin.test.ts",
         "packages/contracts/src/companion-kit.test.ts",
         "packages/server/src/helper/companion-skin.test.ts",
+        "packages/server/src/http/companion-sign-in.test.ts",
+        "packages/server/src/http/companion-socket.test.ts",
+        "packages/server/src/rpc/companion-guard.test.ts",
         "apps/web/e2e/companion.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",

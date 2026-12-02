@@ -189,6 +189,7 @@ import { processStart, sparedNow, watchTree, type TreeCheckDeps } from "./update
 import { probeSignature, runGh } from "./update/process.ts";
 import { normaliseUserEnv } from "./user-env.ts";
 import { reloadOnto } from "./window-reload.ts";
+import { createCompanionSignIn } from "./companion-sign-in.ts";
 import { installCompanionWindow } from "./companion-window.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -358,6 +359,7 @@ const server = createServerHost({
   },
   bootFromStdout: !app.isPackaged,
   onMessage: (message, reply) => {
+    if (companionSignIn.accept(message)) return;
     keepAwake.accept(message);
     const level = logLevelFromMessage(message);
     if (level) log.level = level;
@@ -532,6 +534,11 @@ const quit = createQuit({
   log,
   ...nodeTimers(),
   now: () => Date.now(),
+});
+const companionSignIn = createCompanionSignIn({
+  post: (message) => server.post(message),
+  appUrl: () => windowUrl(),
+  setTimeout: (run, ms) => setTimeout(run, ms).unref(),
 });
 const quitWindow = createQuitWindow({ colors: themeColors, onForce: () => quit.force("user") });
 const updateWindow = createQuitWindow({
@@ -751,7 +758,10 @@ async function runApp() {
   });
   if (pagesOrigin !== undefined) pages.setOrigin(pagesOrigin);
   installTray(ipc, trayMode);
-  const companion = installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, log, () => showWindow());
+  const companion = installCompanionWindow(ipc, WINDOW_CONTEXT, windowUrl, companionSignIn, log, () =>
+    showWindow(),
+  );
+  server.onBoot(() => companion.serverRestarted());
   const openModels = () =>
     openSpeechModelStore({
       dataDir,

@@ -23,6 +23,7 @@ app.setDesktopName("gram-companion.desktop");
 if (process.platform === "win32") app.setAppUserModelId("dev.gram.companion");
 
 let onMessage: (handle: (message: ToCompanion) => void) => void = () => undefined;
+let booted = false;
 const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
   const pending: ToCompanion[] = [];
   let handle: ((message: ToCompanion) => void) | undefined;
@@ -31,8 +32,10 @@ const boot = new Promise<Extract<ToCompanion, { type: "boot" }>>((resolve) => {
     lines((line) => {
       const message = readToCompanion(line);
       if (message === undefined) return;
-      if (message.type === "boot") resolve(message);
-      else if (handle === undefined) pending.push(message);
+      if (message.type === "boot" && !booted) {
+        booted = true;
+        resolve(message);
+      } else if (handle === undefined) pending.push(message);
       else handle(message);
     }),
   );
@@ -57,6 +60,7 @@ const answered = async (origin: string): Promise<void> => {
 };
 
 void app.whenReady().then(async () => {
+  send({ type: "signIn" });
   const { url, storePath } = await boot;
   const origin = new URL(url).origin;
   const trusted = new Set([origin]);
@@ -68,13 +72,20 @@ void app.whenReady().then(async () => {
   );
   let tray: ReturnType<typeof createCompanionTray> | undefined;
   let quitting = false;
+  let shown: BrowserWindow | undefined;
+  let unused: string | undefined = url;
+  const nextUrl = () => {
+    const next = unused ?? `${origin}/`;
+    unused = undefined;
+    return next;
+  };
   const companion = installCompanion(ipc, {
     create: (bounds): BrowserWindow =>
-      createCompanionBrowserWindow(bounds, {
+      (shown = createCompanionBrowserWindow(bounds, {
         preloadPath: join(__dirname, "../preload/index.js"),
         openLink: (link) => send({ type: "openLink", url: link }),
-        url: answered(origin).then(() => url),
-      }),
+        url: answered(origin).then(nextUrl),
+      })),
     title: TITLE,
     storePath,
     log: (message, error) =>
@@ -113,6 +124,12 @@ void app.whenReady().then(async () => {
   onMessage((message) => {
     if (message.type === "show") companion.open();
     if (message.type === "close") void companion.close();
+    if (message.type === "boot" && new URL(message.url).origin === origin) {
+      unused = message.url;
+      void answered(origin).then(() => {
+        if (shown !== undefined && !shown.isDestroyed()) void shown.loadURL(nextUrl());
+      });
+    }
   });
   companion.open();
 });

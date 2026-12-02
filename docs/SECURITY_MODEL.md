@@ -35,14 +35,27 @@ every ask without reading it. Gram can make each decision legible; it can't make
 
 ## The companion
 
-- The companion signs in with your owner session, the same reach as Gram's main window, on every
-  OS. On macOS and Windows its window lives in the app's process and shares the main window's
-  sign-in. On Linux it runs as a process of its own: the app hands it the boot URL over the
-  child's stdin, never argv, the environment or a log, and it signs in exactly as the main window
-  does, into a profile of its own. It quits when the app quits.
-- A companion-scoped sign-in, one that reaches only what the companion shows and answers, is
-  planned as a follow-up. Until then, treat a bug in what the companion renders (imported skins,
-  thread text in its cards) as you would one in the main window.
+- The companion has a sign-in of its own, narrower than the app's, on every OS. When the app
+  starts the companion, it asks the server for that sign-in over the server's parent port. The
+  server answers with a boot token that works once, within a minute, and gives the companion an
+  origin key of its own, never the launch's. The app ends the sign-in when the companion's process
+  exits (Linux) or its window closes (macOS, Windows), and the server closes the companion's
+  socket then. A restarted server has no companion sign-in until the app asks again, which it
+  does as the server comes back.
+- That key reaches the app's own files and one socket, `/ws/companion`, and nothing else: every
+  other route and the app's `/ws` answer 403. On that socket `CompanionGuard`
+  (`packages/server/src/rpc/companion-guard.ts`) refuses every RPC the companion doesn't use, so
+  one added later stays closed to it until it is named there. A call's headers can't widen this,
+  because the socket the call came over decides it.
+- What the companion may do: read the workspaces, their orchestrators' threads, ledgers and what
+  waits on you; send what you type, with attachments, to a thread; answer its cards, approving a
+  tool once and never for every later session; start a workspace's orchestrator; and reconnect a
+  thread's tools. Settings, connectors, git, pull requests, terminals, memory writes, new threads,
+  permission modes and everything a workspace is set up with stay with the app's own windows.
+- On Linux the companion runs as a process of its own, with a profile of its own. On macOS and
+  Windows its window lives in the app's process, in a session partition of its own, so it never
+  holds the main window's key either way. Both refuse every permission request. The boot URL only
+  travels the child's stdin, never argv, the environment or a log.
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
 

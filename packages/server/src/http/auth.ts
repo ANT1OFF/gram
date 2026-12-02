@@ -29,6 +29,11 @@ export interface AuthOptions {
   /** The per-launch key only Gram's own origin holds. */
   readonly originKey: string;
   readonly extraOrigins?: ReadonlyArray<string>;
+  /** The desktop companion's narrower sign-in (`companion-sign-in.ts`), when the server has one. */
+  readonly companion?: {
+    readonly bootMatches: (token: string) => boolean;
+    readonly keyMatches: (key: string) => boolean;
+  };
 }
 
 export interface AuthRequest {
@@ -43,6 +48,8 @@ export type AuthDecision =
   | { readonly kind: "pass" }
   | { readonly kind: "shell" }
   | { readonly kind: "boot" }
+  | { readonly kind: "companionBoot"; readonly token: string }
+  | { readonly kind: "companion" }
   | { readonly kind: "bearer"; readonly token: string }
   | { readonly kind: "reject"; readonly status: 401 | 403; readonly message: string };
 
@@ -71,6 +78,11 @@ export const originKeyOf = (
     .map((protocol) => protocol.trim())
     .find((protocol) => protocol.startsWith(ORIGIN_KEY_PROTOCOL))
     ?.slice(ORIGIN_KEY_PROTOCOL.length);
+
+/** The companion's sign-in socket; its key reaches nothing else past the app's files. */
+export const COMPANION_SOCKET_PATH = "/ws/companion";
+
+export const COMPANION_REACH_REFUSAL = "forbidden: the companion's sign-in can't reach this";
 
 /** 256 random bits, hex-encoded. */
 export const makeLaunchToken = (): string => randomBytes(32).toString("hex");
@@ -173,13 +185,9 @@ export const authorize = (options: AuthOptions, request: AuthRequest): AuthDecis
   }
 
   const boot = target.searchParams.get("boot");
-  if (
-    boot !== null &&
-    request.method === "GET" &&
-    target.path === "/" &&
-    tokensEqual(boot, options.token)
-  ) {
-    return { kind: "boot" };
+  if (boot !== null && request.method === "GET" && target.path === "/") {
+    if (tokensEqual(boot, options.token)) return { kind: "boot" };
+    if (options.companion?.bootMatches(boot) === true) return { kind: "companionBoot", token: boot };
   }
 
   const cookie = request.cookies[tokenCookieName(options.port)];
@@ -187,11 +195,15 @@ export const authorize = (options: AuthOptions, request: AuthRequest): AuthDecis
     return { kind: "reject", status: 401, message: "unauthorized: launch token required" };
   const key = originKeyOf(request.headers);
   if (key !== undefined && tokensEqual(key, options.originKey)) return { kind: "pass" };
+  const companion = key !== undefined && options.companion?.keyMatches(key) === true;
+  if (companion && target.path === COMPANION_SOCKET_PATH) return { kind: "companion" };
   if (
     (request.method === "GET" || request.method === "HEAD") &&
     target.path !== "/ws" &&
+    target.path !== COMPANION_SOCKET_PATH &&
     boot === null
   )
     return { kind: "shell" };
+  if (companion) return { kind: "reject", status: 403, message: COMPANION_REACH_REFUSAL };
   return { kind: "reject", status: 401, message: "unauthorized: this page's key is missing" };
 };

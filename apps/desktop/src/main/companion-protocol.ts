@@ -1,7 +1,9 @@
 /**
  * The companion process and the app talk in JSON lines over the child's stdin and stdout. The boot
  * URL, which signs the companion in, only ever travels this pipe: never argv, the environment or a
- * log, where other processes could read it.
+ * log, where other processes could read it. The companion asks for it (`signIn`) once it is ready
+ * to load it, since its token is good once and briefly; the app sends a new one after the server
+ * restarts.
  */
 export type ToCompanion =
   | { readonly type: "boot"; readonly url: string; readonly storePath: string }
@@ -9,6 +11,7 @@ export type ToCompanion =
   | { readonly type: "close" };
 
 export type FromCompanion =
+  | { readonly type: "signIn" }
   | { readonly type: "opened" }
   | { readonly type: "closed" }
   | { readonly type: "showApp"; readonly threadId?: string }
@@ -55,6 +58,7 @@ export function readFromCompanion(line: string): FromCompanion | undefined {
   const value = record(line);
   if (value === undefined) return undefined;
   switch (value["type"]) {
+    case "signIn":
     case "opened":
     case "closed":
     case "quitApp":

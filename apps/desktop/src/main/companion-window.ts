@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { app, BrowserWindow, type Rectangle } from "electron";
+import { app, BrowserWindow, session, type Rectangle } from "electron";
 
 import type { WindowContext } from "@gram/shell/electron";
 import { installCompanion } from "@gram/shell/modules/companion";
@@ -18,6 +18,7 @@ import {
   windowsCommandLine,
 } from "./companion-launcher.ts";
 import { companionPlatform } from "./companion-platform.ts";
+import type { CompanionSignIn } from "./companion-sign-in.ts";
 import { createCompanionTray } from "./companion-tray.ts";
 
 const PLATFORM = companionPlatform(process.platform);
@@ -46,7 +47,9 @@ export function createCompanionBrowserWindow(
   options: {
     readonly preloadPath: string;
     readonly openLink: (url: string, win: BrowserWindow) => void;
-    readonly url: Promise<string>;
+    readonly url: Promise<string | undefined>;
+    /** The session the window keeps its storage in; the default session when absent. */
+    readonly partition?: string;
   },
 ): BrowserWindow {
   const win = new BrowserWindow({
@@ -66,6 +69,7 @@ export function createCompanionBrowserWindow(
     ...(process.platform === "darwin" ? {} : { icon: companionIconPath(appIconDir()) }),
     webPreferences: {
       preload: options.preloadPath,
+      ...(options.partition === undefined ? {} : { partition: options.partition }),
       additionalArguments: [COMPANION_ARG],
       contextIsolation: true,
       sandbox: true,
@@ -118,38 +122,68 @@ export function createCompanionBrowserWindow(
     options.openLink(target, win);
   });
   void options.url.then((url) => {
-    if (!win.isDestroyed()) void win.loadURL(url);
+    if (url !== undefined && !win.isDestroyed()) void win.loadURL(url);
   });
   return win;
 }
 
 /**
+ * Where the companion window keeps its storage when it runs in the app's process: apart from the
+ * app's windows, so it holds only its own sign-in, never the launch's origin key.
+ */
+export const COMPANION_PARTITION = "persist:gram-companion";
+
+/**
  * Companion mode's own window: small, frameless, transparent and above other windows, loading the
- * companion page on the app's origin, which the main window's boot already signed in. Links leave
- * it through `openLink` as they leave the main window.
+ * companion page on the app's origin under a sign-in of its own (`companion-sign-in.ts`), which
+ * reaches only what the companion uses and ends when the window closes. Links leave it through
+ * `openLink` as they leave the main window.
  */
 export function installCompanionWindow(
   ipc: ShellIpc,
   context: WindowContext,
   appUrl: () => string | undefined,
+  signIn: Pick<CompanionSignIn, "signIn" | "signOut">,
   log: { warn(details: object, message: string): void },
   openAppWindow: () => void,
 ) {
   if (PLATFORM.ownProcess)
     return installCompanionHost(ipc, {
-      appUrl: () => urlOnceServerAnswers(appUrl),
+      serverUp: () => urlOnceServerAnswers(appUrl),
+      signIn,
       openAppWindow,
       openLink: (url, win) => {
         if (win !== undefined) void context.openLink(url, win);
       },
       log: (message, error) => log.warn({ err: error }, message),
     });
-  const create = (bounds: Rectangle): BrowserWindow =>
-    createCompanionBrowserWindow(bounds, {
-      preloadPath: context.preloadPath,
-      openLink: (url, win) => void context.openLink(url, win),
-      url: urlOnceServerAnswers(appUrl).then((url) => `${new URL(url).origin}/?surface=companion`),
+  const companionSession = session.fromPartition(COMPANION_PARTITION);
+  companionSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
+  );
+  companionSession.setPermissionCheckHandler(() => false);
+  let shown: BrowserWindow | undefined;
+  const signedIn = () =>
+    urlOnceServerAnswers(appUrl).then(async () => {
+      const url = await signIn.signIn();
+      if (url === undefined) log.warn({}, "companion: the server gave no sign-in");
+      return url;
     });
+  const create = (bounds: Rectangle): BrowserWindow => {
+    const win = createCompanionBrowserWindow(bounds, {
+      preloadPath: context.preloadPath,
+      openLink: (url, each) => void context.openLink(url, each),
+      url: signedIn(),
+      partition: COMPANION_PARTITION,
+    });
+    shown = win;
+    win.once("closed", () => {
+      if (shown !== win) return;
+      shown = undefined;
+      signIn.signOut();
+    });
+    return win;
+  };
   let tray: ReturnType<typeof createCompanionTray> | undefined;
   const companion = installCompanion(ipc, {
     create,
@@ -174,6 +208,14 @@ export function installCompanionWindow(
     else companion.reopen();
   });
   return {
+    /** The server restarted, ending the companion's sign-in: sign it in again. */
+    serverRestarted: () => {
+      const win = shown;
+      if (win === undefined) return;
+      void signedIn().then((url) => {
+        if (url !== undefined && shown === win && !win.isDestroyed()) void win.loadURL(url);
+      });
+    },
     /** A second launch asked for the companion (`gram --companion`): show it. */
     openFor: (argv: readonly string[]): boolean => {
       if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;
