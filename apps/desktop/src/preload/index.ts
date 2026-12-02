@@ -60,6 +60,10 @@ const base = {
     get: () => ipcRenderer.invoke(Channels.windowFullScreenGet),
     onChange: (callback) => subscribe<boolean>(Channels.windowFullScreenChanged, callback),
   },
+  systemPresence: {
+    get: () => ipcRenderer.invoke(Channels.systemPresenceGet),
+    onChange: (callback) => subscribe<boolean | null>(Channels.systemPresenceChanged, callback),
+  },
   setMenuShortcuts: (shortcuts) => ipcRenderer.send(Channels.setMenuShortcuts, shortcuts),
   appIcon: {
     get: () => ipcRenderer.invoke(Channels.appIconGet),

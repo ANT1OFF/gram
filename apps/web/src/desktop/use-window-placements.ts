@@ -11,6 +11,7 @@ import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { fitShell, useLayoutStore } from "@/stores/layout";
 
 import { openInNewWindow } from "./open-in-new-window";
+import { presence } from "./presence";
 import { currentWindow } from "./window-identity";
 import { useWindowPlacements } from "./window-placements";
 
@@ -55,7 +56,9 @@ export function useWindowPlacementsSync() {
     const report = (force: boolean) => {
       const threadIds = shownThreads();
       const visible = document.visibilityState !== "hidden";
-      const focused = visible && document.hasFocus();
+      const focused = presence().present();
+      const leftInFront = !focused && visible && document.hasFocus();
+      const idleMs = leftInFront ? Math.round(presence().idleMs()) : 0;
       const focusedThread = focusedThreadId() ?? null;
       const key = `${threadIds.join(",")}|${visible}|${focused}|${focusedThread}`;
       if (!force && key === reported) return;
@@ -65,6 +68,7 @@ export function useWindowPlacementsSync() {
         .reportWindow(self.id, threadIds, {
           visible,
           focused,
+          idleMs,
           focusedThreadId: focusedThread,
         })
         .catch((error: unknown) => {
@@ -75,8 +79,7 @@ export function useWindowPlacementsSync() {
     const unsubscribeBeside = useBesideStore.subscribe(() => report(false));
     const onPresence = () => report(false);
     document.addEventListener("visibilitychange", onPresence);
-    window.addEventListener("focus", onPresence);
-    window.addEventListener("blur", onPresence);
+    const unsubscribePresence = presence().subscribe(onPresence);
     void (async () => {
       try {
         const watch = api.watchWindows({ windowId: self.id, name: self.name }, abort.signal);
@@ -95,8 +98,7 @@ export function useWindowPlacementsSync() {
       unsubscribe();
       unsubscribeBeside();
       document.removeEventListener("visibilitychange", onPresence);
-      window.removeEventListener("focus", onPresence);
-      window.removeEventListener("blur", onPresence);
+      unsubscribePresence();
     };
   }, [api]);
 
