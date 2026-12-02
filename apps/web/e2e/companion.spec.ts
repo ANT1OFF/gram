@@ -295,7 +295,11 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await send([bashStep("the build", "input-available")]);
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
-  await page.getByTestId("companion-activity").click();
+  const activity = page.getByTestId("companion-activity");
+  await expect(activity).toHaveAccessibleName("Show activity");
+  await expect(activity).toHaveAttribute("data-working", "true");
+  await expect(page.getByTestId("companion-side")).toBeHidden();
+  await activity.click();
 
   const side = page.getByTestId("companion-side");
   await expect(side).toHaveAttribute("data-tab", "activity");
