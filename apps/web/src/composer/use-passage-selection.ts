@@ -9,7 +9,6 @@ export interface SelectedPassage {
   readonly rect: () => DOMRect;
 }
 
-/** The part of `node` that `range` selects, as a range of its own. */
 const selectedPart = (range: Range, node: Text): Range => {
   const part = document.createRange();
   part.setStart(node, node === range.startContainer ? range.startOffset : 0);
@@ -17,12 +16,7 @@ const selectedPart = (range: Range, node: Text): Range => {
   return part;
 };
 
-/**
- * The box of the selection's last line of text: where the selection ends, and so where what is
- * offered beside it reads as about it. A triple-click selects up to the start of the next block,
- * so the range's own end can sit in a table below the passage; only text it selects counts.
- */
-const lastLine = (range: Range): DOMRect => {
+const lastSelectedTextLine = (range: Range): DOMRect => {
   const root = range.commonAncestorContainer;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let last: Range | undefined;
@@ -58,7 +52,7 @@ export function passageIn(
   }
   const text = selection.toString();
   if (text.trim() === "") return undefined;
-  return { text, rect: () => lastLine(range) };
+  return { text, rect: () => lastSelectedTextLine(range) };
 }
 
 /**
@@ -79,7 +73,6 @@ export function usePassageSelection(
       listen(document, "selectionchange", () => {
         if (passageIn(container.current, within) === undefined) setPassage(undefined);
       }),
-      // What is placed beside the passage follows it as the view scrolls.
       listen(
         document,
         "scroll",

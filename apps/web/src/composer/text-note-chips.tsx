@@ -1,6 +1,6 @@
 import type { ThreadId } from "@gram/contracts";
 import { MessageSquareQuote, X } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { cn } from "@/lib/utils";
 import { useArrivals } from "@/motion";
@@ -76,10 +76,8 @@ function NoteChip({
   );
 }
 
-/**
- * A note's chip open for writing: where the passage came from, the passage, and the note. ⏎ keeps
- * it (⇧⏎ for a new line), Esc puts back what it said when opened, or drops a new note left empty.
- */
+const keepEditorFocused = (event: PointerEvent) => event.preventDefault();
+
 function NoteEditor({ threadId, note }: { threadId: ThreadId; note: TextNote }) {
   const [opened] = useState(note.note);
   const store = useTextNotesStore.getState;
@@ -108,8 +106,7 @@ function NoteEditor({ threadId, note }: { threadId: ThreadId; note: TextNote }) 
         <button
           type="button"
           aria-label="Remove this note"
-          // Kept from blurring the note first, which would close the editor under the pointer.
-          onPointerDown={(event) => event.preventDefault()}
+          onPointerDown={keepEditorFocused}
           className="rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => store().remove(threadId, note.id)}
         >

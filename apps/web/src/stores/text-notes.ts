@@ -22,9 +22,7 @@ export interface TextNote {
 
 interface TextNotesState {
   byThread: Readonly<Record<string, readonly TextNote[]>>;
-  /** The note whose chip is open for writing, per thread: a new one, or one clicked to edit. */
   editing: Readonly<Record<string, string | undefined>>;
-  /** Adds `note`, open for writing. */
   add(threadId: ThreadId, note: TextNote): void;
   setEditing(threadId: ThreadId, id: string | undefined): void;
   setNote(threadId: ThreadId, id: string, note: string): void;

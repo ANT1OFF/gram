@@ -1,15 +1,16 @@
 import type { ThreadId } from "@gram/contracts";
 import { MessageSquareQuote } from "lucide-react";
-import type { RefObject } from "react";
+import type { PointerEvent, RefObject } from "react";
 import { createPortal } from "react-dom";
 
 import { quoteOf, useTextNotesStore, type TextNoteSource } from "@/stores/text-notes";
 
 import { usePassageSelection } from "./use-passage-selection";
 
-/** Room kept between the pill and the selection, and from the window's edges. */
 const GAP = 6;
 const PILL_WIDTH = 160;
+
+const keepSelection = (event: PointerEvent) => event.preventDefault();
 
 /**
  * "Note for the agent" beside text selected in `container` (a doc, a reply, a file preview): it
@@ -54,8 +55,7 @@ export function SelectionNote({
         left,
         ...(below ? { top: rect.bottom + GAP } : { bottom: window.innerHeight - rect.top + GAP }),
       }}
-      // Pressing it mustn't collapse the selection it is about.
-      onPointerDown={(event) => event.preventDefault()}
+      onPointerDown={keepSelection}
       onClick={take}
       className="fixed z-50 flex h-7 items-center gap-1.5 rounded-full border border-edge bg-popover px-2.5 text-meta text-popover-foreground shadow-overlay outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
     >
