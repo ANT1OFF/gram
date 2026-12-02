@@ -1152,6 +1152,7 @@
         "packages/contracts/src/companion-kit.test.ts",
         "packages/server/src/helper/companion-skin.test.ts",
         "packages/server/src/computer/*.test.ts",
+        "apps/web/e2e-real/private-screen.spec.ts",
         "apps/web/e2e/companion.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",

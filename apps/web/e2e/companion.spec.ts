@@ -232,7 +232,10 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
   );
   const side = page.getByTestId("companion-side");
   await expect(side).toHaveAttribute("data-tab", "screen");
-  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute("src", /^data:image\/jpeg/);
+  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg/,
+  );
   await expect(side.getByTestId("companion-side-status")).toContainText("Clicked at 300, 200");
   await expect(page.getByTestId("companion-bubble")).toBeVisible();
 
