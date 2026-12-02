@@ -90,7 +90,7 @@ import { useMentions } from "./use-mentions";
 import { DefaultUnavailable } from "./default-unavailable";
 import { startFromTitle, withStartFrom } from "./start-from";
 import * as chat from "./start-from-chat";
-import { StartFromField, StartFromQuote } from "./start-from-field";
+import { StartFromField, StartFromQuote } from "./start-from-lazy";
 import { prefillStartFrom } from "./start-from-prefill";
 import { CurrentCheckoutFreshness, initialWorktreeChoice, WorktreeFields } from "./worktree-fields";
 

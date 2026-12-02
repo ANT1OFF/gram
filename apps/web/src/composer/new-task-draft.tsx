@@ -88,7 +88,7 @@ import { inOpenFence } from "./mention";
 import { MentionMenu } from "./mention-menu";
 import { OrchestratorMoveNotes } from "./orchestrator-move-notes";
 import { withStartFrom } from "./start-from";
-import { StartFromField, StartFromQuote } from "./start-from-field";
+import { StartFromField, StartFromQuote } from "./start-from-lazy";
 import { prefillStartFrom, useStartFrom } from "./start-from-prefill";
 import { enterSends } from "./send-key";
 import { useAttachments } from "./use-attachments";
