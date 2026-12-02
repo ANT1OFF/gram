@@ -73,7 +73,8 @@ export type PaletteSectionId =
   | "branch"
   | "pr"
   | "workspace"
-  | "pick";
+  | "pick"
+  | "next";
 
 export interface PaletteSection {
   id: PaletteSectionId;
@@ -102,6 +103,52 @@ export interface PaletteSources {
   actions: readonly PaletteItem[];
   /** The commands of the thread and workspace in view, matched once something is typed after `>`. */
   scoped?: readonly PaletteItem[];
+}
+
+/** What the next-step rows run: each is offered only when given. */
+export interface PaletteNextSteps {
+  /** Opens New task with `text` as its draft. */
+  readonly newTask?: ((text: string) => void) | undefined;
+  /** Lists everything for the same words, from a narrower filter. */
+  readonly searchAll?: (() => void) | undefined;
+  /** Nothing else matched the words. */
+  readonly missed?: boolean;
+}
+
+/**
+ * What the palette offers after its matches for typed words, so a miss is never a dead end: New
+ * task with the words as its draft, and, when a filter narrower than All matched nothing, a search
+ * of everything. Nothing for an empty query, and neither for a command search with `>`, whose
+ * words name a command; no New task under the Actions filter either.
+ */
+export function nextStepSection(
+  raw: string,
+  kind: PaletteKind,
+  steps: PaletteNextSteps,
+): PaletteSection | undefined {
+  const { mode, text } = parsePaletteQuery(raw);
+  if (text === "") return undefined;
+  const shown = effectiveKind(raw, kind);
+  const items: PaletteItem[] = [];
+  const { newTask, searchAll, missed = false } = steps;
+  if (newTask !== undefined && mode === "search" && shown !== "actions") {
+    items.push({
+      id: "next:newTask",
+      label: `New task: “${text}”`,
+      icon: "command",
+      run: () => newTask(text),
+    });
+  }
+  if (searchAll !== undefined && missed && mode === "search" && shown !== "all") {
+    items.push({
+      id: "next:searchAll",
+      label: `Search everything for “${text}”`,
+      icon: "message",
+      stay: true,
+      run: searchAll,
+    });
+  }
+  return items.length === 0 ? undefined : { id: "next", label: "Next step", items };
 }
 
 /** What a thread's commands are scoped to: an orchestrator stands for its workspace. */

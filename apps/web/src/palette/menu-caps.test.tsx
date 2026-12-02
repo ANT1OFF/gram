@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { carriedDraft, dropCarriedDraft } from "@/composer/draft-prefill";
 import { WorkspaceMenuItems } from "@/orchestration/workspace-menu-items";
 import { RowMenuItems, WorkerMenuItems, WorkerRowMenuItems } from "@/thread/row-menu";
 import { ThreadMenu } from "@/thread/thread-menu";
@@ -283,6 +284,16 @@ describe("palette commands", () => {
     }
     expect(keys.textContent).toContain("⇥ actions");
     expect(keys.textContent).not.toContain("its commands");
+  });
+
+  it("ends a miss with New task, which opens with the words as its draft", async () => {
+    const view = await openPalette("zebra crossing", undefined, "/");
+    await waitFor(() => expect(screen.getByText("No matches")).toBeTruthy());
+    expect(paletteSections()).toEqual({ "Next step": ["New task: “zebra crossing”"] });
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    await waitFor(() => expect(view.router.state.location.pathname).toBe("/new-task"));
+    expect(carriedDraft()?.text).toBe("zebra crossing");
+    dropCarriedDraft();
   });
 
   it("opens short on places to go, threads and workers, with commands behind >", async () => {
