@@ -74,6 +74,11 @@ export interface SharedPlan {
   readonly refused: ReadonlyArray<SharedRefusal>;
   /** The base the steps were planned from: none for other copies, less what was refused. */
   readonly agreed: Readonly<Record<string, string>>;
+  /**
+   * The machine's files the round leaves as they are because it couldn't read what the tools
+   * deleted: each is still owed, either up or a delete.
+   */
+  readonly unread: ReadonlyArray<string>;
 }
 
 const byPath = (listing: SharedListing) => new Map(listing.entries.map((e) => [e.path, e]));
@@ -118,12 +123,13 @@ export const tooManyDeletes = (
  * folder than these is no base: the round is a first copy, which carries files both ways and
  * deletes nothing. Deletes on a side that `tooManyDeletes` refuses become copies back to it.
  *
- * `intended` maps a path an agent's tool deleted on purpose to the one version it removed. The
- * machine's delete of that version, where the two agreed on it, is never refused. A machine with
- * no agreement for the path that holds exactly that version has it deleted, not copied back.
- * Anything else there is an edit and goes up as one. `"unknown"` means the tombstones couldn't
- * be read: then nothing the control plane lacks and the two never agreed on is copied up this
- * round, and the guard stays whole.
+ * `intended` maps a path an agent's tool deleted on purpose to the one version it removed. That
+ * rule comes before every other for a path the control plane lacks: a machine holding exactly that
+ * version has it deleted, whatever the two last agreed and however many such deletes there are;
+ * a machine holding anything else holds an edit, which goes up, whatever the two last agreed. So a
+ * tool's delete is only ever carried out on the hash it was decided for. `"unknown"` means the
+ * tombstones couldn't be read: then the round leaves every file the control plane lacks as it is,
+ * neither deleted nor copied up, and names them in `unread`.
  */
 export const planRound = (
   server: SharedListing,
@@ -157,13 +163,14 @@ const planFiles = (
   host: SharedListing,
   base: Readonly<Record<string, string>>,
   intended: ReadonlyMap<string, string> | "unknown",
-): Pick<SharedPlan, "steps" | "settled"> => {
+): Pick<SharedPlan, "steps" | "settled" | "unread"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
   const held = new Set([...server.held, ...host.held]);
   const paths = new Set([...onServer.keys(), ...onHost.keys(), ...Object.keys(base)]);
   const steps: SharedStep[] = [];
   const settled: Record<string, string> = {};
+  const unread: string[] = [];
   for (const path of [...paths].toSorted()) {
     const was = base[path];
     if (held.has(path) || isSharedHeldName(path)) {
@@ -180,12 +187,10 @@ const planFiles = (
       if (s !== undefined) settled[path] = s.sha256;
       continue;
     }
-    if (s === undefined && h !== undefined && was === undefined) {
-      if (intended === "unknown") continue;
-      if (intended.get(path) === h.sha256) {
-        steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256 });
-        continue;
-      }
+    if (s === undefined && h !== undefined && intended === "unknown") {
+      if (was !== undefined) settled[path] = was;
+      unread.push(path);
+      continue;
     }
     const serverChanged = s?.sha256 !== was;
     const hostChanged = h?.sha256 !== was;
@@ -206,7 +211,11 @@ const planFiles = (
         ifMatch: s?.sha256 ?? SHARED_ABSENT,
         ...both,
       });
-    if (serverChanged && !hostChanged) {
+    const removed = intended === "unknown" ? undefined : intended.get(path);
+    if (s === undefined && h !== undefined && removed !== undefined) {
+      if (removed === h.sha256) steps.push({ kind: "delete", on: "host", path, ifMatch: removed });
+      else toServer(h);
+    } else if (serverChanged && !hostChanged) {
       if (s !== undefined) toHost(s);
       else if (h !== undefined) steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256 });
     } else if (hostChanged && !serverChanged) {
@@ -222,7 +231,7 @@ const planFiles = (
       toServer(h);
     }
   }
-  return { steps, settled };
+  return { steps, settled, unread };
 };
 
 const copy = (
@@ -437,6 +446,11 @@ export const syncRound = (
           }
         }
       });
+    for (const path of plan.unread) {
+      deferred += 1;
+      unsent += 1;
+      if (unsentPaths.length < SHARED_UNSENT_NAMED) unsentPaths.push(path);
+    }
     const ordered = inRoundOrder(plan.steps);
     const groups: SharedStep[][] = [];
     for (const step of ordered) {

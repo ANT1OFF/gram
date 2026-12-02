@@ -206,12 +206,15 @@ export const makeSharedFolders = (
   },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) => ({
-      setAside: (absolute, size) =>
-        store?.setAside(WorkspaceId.make(workspaceId), absolute, size) ??
-        Promise.resolve(undefined),
-      trashed: (absolute, kept) => store?.trashed(absolute, kept),
-    }));
+    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) =>
+      versions === undefined
+        ? {}
+        : {
+            claimReplaced: (held, size) =>
+              store?.claimReplaced(WorkspaceId.make(workspaceId), held, size) ??
+              Promise.resolve(undefined),
+          },
+    );
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();
     const mirrors = yield* FiberMap.make<string>();

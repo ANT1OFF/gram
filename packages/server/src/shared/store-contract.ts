@@ -3,7 +3,7 @@ import type { SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import type { SharedRefused, SharedStoreAccess, SharedStoreChanging } from "./store-actions.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
-import type { SetAside, SharedTree } from "./tree.ts";
+import type { SharedTree } from "./tree.ts";
 
 /** What the store is short of, for a notice: it couldn't keep a body, or it is past its ceiling. */
 export type SharedStoreTrouble = "failing" | "full";
@@ -43,14 +43,15 @@ export interface SharedStore {
    * threads changed. It stops when the workspace is removed or the server stops.
    */
   readonly watch: (workspaceId: WorkspaceId, tree: SharedTree) => Effect.Effect<void>;
-  /** Moves a file a write replaces in `workspaceId`'s folder aside for the store, by a rename. */
-  readonly setAside: (
+  /**
+   * Moves the file a round's write replaced in `workspaceId`'s folder, held in its trash at
+   * `held`, into the store's staging; answers where, or `undefined` when staging has no room.
+   */
+  readonly claimReplaced: (
     workspaceId: WorkspaceId,
-    absolute: string,
+    held: string,
     size: number,
-  ) => Promise<SetAside | undefined>;
-  /** Told where the control plane's folder put a file a round deleted, for the store to copy. */
-  readonly trashed: (absolute: string, kept: string) => void;
+  ) => Promise<string | undefined>;
   /** Wraps one round's sides with `hostId`, the control plane's being `tree`; never waits on the store. */
   readonly forRound: (
     hostId: HostId,

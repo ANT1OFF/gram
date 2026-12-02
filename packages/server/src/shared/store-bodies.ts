@@ -3,10 +3,10 @@ import { SHARED_FILE_MAX_BYTES, SHARED_PART_BYTES, type SharedPart } from "@gram
 import * as Effect from "effect/Effect";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { chmod, copyFile, link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, copyFile, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { SharedSide } from "./sync.ts";
-import { hashFile, type SetAside, type SharedTree } from "./tree.ts";
+import { hashFile, type SetAside, type SharedTree, syncFolder } from "./tree.ts";
 
 /** Where the control plane keeps each workspace's bodies, by hash, under its data folder. */
 export const SHARED_STORE_DIR = "shared-store";
@@ -85,11 +85,25 @@ interface Room {
  * The bodies of one control plane's store: `objects/<sha256>` under each workspace's folder in
  * `<dataDir>/shared-store/`, at most `maxBytes` of them, and `staged/`, the replaced files set
  * aside for them, at most `SHARED_STAGING_MAX_BYTES`. Room that can't be counted is no room. A
- * body is copied privately beside the objects, hashed and only then named by its hash, so a writer
- * that still holds a file set aside never changes what the store holds.
+ * body is copied privately beside the objects, hashed, flushed to disk and only then named by its
+ * hash, and its folder is flushed before it counts as kept: so a writer that still holds a file
+ * set aside never changes what the store holds, and a body the store says it has survives a power
+ * loss. A body found already there is hashed and flushed once in this process before it is taken
+ * as kept (an earlier release named bodies it hadn't flushed), and removed if its bytes aren't
+ * its name's.
  */
 export const storeBodies = (dataDir: string, maxBytes: number) => {
   const rooms = new Map<WorkspaceId, Room>();
+  const sound = new Map<WorkspaceId, Set<string>>();
+  const soundOf = (workspaceId: WorkspaceId) => {
+    let known = sound.get(workspaceId);
+    if (known === undefined) {
+      known = new Set();
+      sound.set(workspaceId, known);
+    }
+    return known;
+  };
+  const foldersFlushed = new Set<WorkspaceId>();
   const roomOf = (workspaceId: WorkspaceId) => {
     let room = rooms.get(workspaceId);
     if (room === undefined) {
@@ -115,20 +129,62 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     return room;
   };
 
-  const setAside = async (
+  const claim = async (
     workspaceId: WorkspaceId,
-    absolute: string,
+    held: string,
     size: number,
-  ): Promise<SetAside | undefined> => {
+  ): Promise<string | undefined> => {
     if (!(await stagingFits(workspaceId, size))) return undefined;
     try {
       await mkdir(stagedOf(workspaceId), { recursive: true, mode: 0o700 });
       const path = join(stagedOf(workspaceId), unique());
-      await link(absolute, path);
-      return stagedAt(path);
+      await rename(held, path);
+      return path;
     } catch {
       return undefined;
     }
+  };
+
+  const flushFolders = async (workspaceId: WorkspaceId) => {
+    const objects = objectsOf(workspaceId);
+    await syncFolder(objects);
+    if (foldersFlushed.has(workspaceId)) return;
+    for (let folder = dirname(objects); folder !== dirname(dataDir); folder = dirname(folder)) {
+      await syncFolder(folder);
+      if (folder === dirname(folder)) break;
+    }
+    foldersFlushed.add(workspaceId);
+  };
+
+  const drop = async (workspaceId: WorkspaceId, sha256: string) => {
+    if (!isSha256(sha256)) return 0;
+    const path = join(objectsOf(workspaceId), sha256);
+    const info = await lstat(path).catch(() => undefined);
+    if (info?.isFile() !== true) return 0;
+    soundOf(workspaceId).delete(sha256);
+    await rm(path, { force: true });
+    const room = roomOf(workspaceId);
+    if (room.kept !== undefined) room.kept = Math.max(0, room.kept - info.size);
+    return info.size;
+  };
+
+  /**
+   * Whether the store holds `sha256`'s body whole and on disk: hashed and flushed the first time
+   * this process meets it, and dropped when its bytes aren't its name's.
+   */
+  const holdsSound = async (workspaceId: WorkspaceId, sha256: string): Promise<boolean> => {
+    if (!isSha256(sha256)) return false;
+    const target = join(objectsOf(workspaceId), sha256);
+    if (!(await isPlainFile(target))) return false;
+    if (soundOf(workspaceId).has(sha256)) return true;
+    if ((await hashFile(target)) !== sha256) {
+      await drop(workspaceId, sha256);
+      return false;
+    }
+    await synced(target);
+    await flushFolders(workspaceId);
+    soundOf(workspaceId).add(sha256);
+    return true;
   };
 
   const keep = (
@@ -142,7 +198,7 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     const into = join(objects, `${PARTIAL}${unique()}`);
     return Effect.gen(function* () {
       if (!isSha256(sha256)) return "changed" as const;
-      if (yield* promised(() => isPlainFile(target))) return "had" as const;
+      if (yield* promised(() => holdsSound(workspaceId, sha256))) return "had" as const;
       const room = yield* promised(() => counted(workspaceId));
       const fits = (wanted: number) => (room.kept ?? 0) + wanted <= maxBytes;
       yield* promised(() => mkdir(objects, { recursive: true, mode: 0o700 }));
@@ -168,8 +224,14 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       yield* promised(() => chmod(into, 0o600));
       yield* promised(() => synced(into));
       yield* promised(() => rename(into, target));
-      yield* promised(() => synced(objects).catch(() => undefined));
+      yield* promised(() =>
+        flushFolders(workspaceId).catch(async (error: unknown) => {
+          await rm(target, { force: true });
+          throw error;
+        }),
+      );
       room.kept = (room.kept ?? 0) + size;
+      soundOf(workspaceId).add(sha256);
       return "kept" as const;
     }).pipe(
       Effect.ensuring(
@@ -193,17 +255,6 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     const left = (await namesIn(objectsOf(workspaceId))).filter((name) => name.startsWith(PARTIAL));
     for (const name of left) await rm(join(objectsOf(workspaceId), name), { force: true });
     return left.length;
-  };
-
-  const drop = async (workspaceId: WorkspaceId, sha256: string) => {
-    if (!isSha256(sha256)) return 0;
-    const path = join(objectsOf(workspaceId), sha256);
-    const info = await lstat(path).catch(() => undefined);
-    if (info?.isFile() !== true) return 0;
-    await rm(path, { force: true });
-    const room = roomOf(workspaceId);
-    if (room.kept !== undefined) room.kept = Math.max(0, room.kept - info.size);
-    return info.size;
   };
 
   const fetch = (
@@ -268,8 +319,9 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     );
 
   return {
-    setAside,
+    claim,
     keep,
+    holdsSound,
     used,
     present,
     drop,

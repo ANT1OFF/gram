@@ -627,11 +627,35 @@ describe("the shared store", () => {
     );
   });
 
-  it("marks not kept a body the log claims but the store lacks", async () => {
+  it("keeps again the body of a current version the store has lost", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* folders({ keepFor: "200 millis" });
+        const s = yield* folders();
         yield* Effect.promise(() => writeFile(join(s.own, "plan.md"), "one"));
+        yield* s.logged("plan.md", "one");
+        yield* eventually(
+          Effect.promise(() => kept(sha("one"))),
+          (there) => there,
+        );
+        yield* Effect.promise(() => rm(join(objects(), sha("one"))));
+        const back = yield* eventually(
+          Effect.promise(() => kept(sha("one"))),
+          (there) => there,
+        );
+        expect(back).toBe(true);
+        expect((yield* s.history("plan.md")).map((v) => v.kept)).toEqual([true]);
+      }),
+    );
+  });
+
+  it("marks not kept a body the log claims but the store lacks", async () => {
+    // The file is there before the store starts and the folder isn't listed again in this test,
+    // so the body isn't kept again from the file: only the check of the log against the store runs.
+    await mkdir(join(dir, "data", "shared", WS), { recursive: true });
+    await writeFile(join(dir, "data", "shared", WS, "plan.md"), "one");
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ keepFor: "200 millis", every: "1 hour" });
         yield* s.logged("plan.md", "one");
         yield* eventually(
           Effect.promise(() => kept(sha("one"))),
@@ -802,54 +826,18 @@ describe("a copy of a file in the folder", () => {
 });
 
 describe("what a write replaces in the control plane's folder", () => {
-  it("is kept with the path there throughout, so a crash or another machine's listing loses nothing", async () => {
-    const root = join(dir, "folder");
-    await mkdir(root, { recursive: true });
-    await writeFile(join(root, "a.txt"), "old");
-    const bodies = storeBodies(join(dir, "data"), 2 ** 20);
-    const seen: Record<string, boolean> = {};
-    const tree = sharedTree(root, undefined, {
-      setAside: async (absolute, size) => {
-        const aside = await bodies.setAside(WS, absolute, size);
-        seen.there = await stat(absolute).then(
-          () => true,
-          () => false,
-        );
-        const elsewhere = await Effect.runPromise(sharedTree(root).list);
-        seen.listed = elsewhere.entries.some((entry) => entry.path === "a.txt");
-        // A crash at this point, and the store's start clearing what it had set aside.
-        await Effect.runPromise(bodies.clearStaged(WS));
-        seen.kept = (await readFile(absolute, "utf8")) === "old";
-        return aside;
-      },
-    });
-    const placed = await Effect.runPromise(
-      tree.write({
-        path: "a.txt",
-        offset: 0,
-        data: Buffer.from("new").toString("base64"),
-        size: 3,
-        mtimeMs: 1_800_000_000_000,
-        sha256: sha("new"),
-        ifMatch: sha("old"),
-      }),
-    );
-    expect(placed.placed).toBe(true);
-    expect(seen).toEqual({ there: true, listed: true, kept: true });
-    expect(await readFile(join(root, "a.txt"), "utf8")).toBe("new");
-  });
-
   it("is staged only while what is staged, counted as it is now, has room", async () => {
     const root = join(dir, "folder");
     await mkdir(root, { recursive: true });
     await writeFile(join(root, "a.txt"), "aaaa");
     await writeFile(join(root, "b.txt"), "bbbb");
     const bodies = storeBodies(join(dir, "data"), 2 ** 30);
-    const first = await bodies.setAside(WS, join(root, "a.txt"), 4);
+    const first = await bodies.claim(WS, join(root, "a.txt"), 4);
     expect(first).toBeDefined();
     // A writer that still has it open makes it grow past the staging room.
-    await truncate(first!.path, 600 * 2 ** 20);
-    expect(await bodies.setAside(WS, join(root, "b.txt"), 4)).toBeUndefined();
+    await truncate(first!, 600 * 2 ** 20);
+    expect(await bodies.claim(WS, join(root, "b.txt"), 4)).toBeUndefined();
+    expect(await readFile(join(root, "b.txt"), "utf8")).toBe("bbbb");
   });
 });
 
@@ -1149,8 +1137,8 @@ describe("a body the store is asked to keep", () => {
     await mkdir(objects(), { recursive: true });
     await writeFile(join(objects(), sha("held")), "held");
     const bodies = storeBodies(join(dir, "data"), 6);
-    const aside = await bodies.setAside(WS, join(root, "a.txt"), 4);
     const writer = await open(join(root, "a.txt"), "r+");
+    const aside = await bodies.claim(WS, join(root, "a.txt"), 4);
     try {
       const makeRoom = () =>
         Effect.promise(async () => {
@@ -1158,7 +1146,7 @@ describe("a body the store is asked to keep", () => {
           await bodies.drop(WS, sha("held"));
         });
       const done = await Effect.runPromise(
-        bodies.keep(WS, sha("abcd"), { take: aside!.path }, makeRoom),
+        bodies.keep(WS, sha("abcd"), { take: aside! }, makeRoom),
       );
       await writer.write("ijkl", 0);
       expect([done, await keptText(sha("abcd"))]).toEqual(["kept", "abcd"]);

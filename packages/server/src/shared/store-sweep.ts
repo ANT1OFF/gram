@@ -15,17 +15,31 @@ export const SHARED_ARCHIVE_KEEP_FOR = Duration.days(30);
 const AGE_SWEEP_EVERY = Duration.hours(1);
 
 /**
+ * What no sweep may drop besides the log's latest entries, asked of the store for every body
+ * before it goes: nothing at all until the folder has been listed since the store started, and
+ * never a body the last listing saw on disk or that work under way holds.
+ */
+export interface SweepGuard {
+  /** Whether the folder has been listed since the store started. */
+  readonly listed: (workspaceId: WorkspaceId) => boolean;
+  /** Whether `sha256` is on disk as last listed, or held by a job or a tool's call under way. */
+  readonly holds: (workspaceId: WorkspaceId, sha256: string) => boolean;
+}
+
+/**
  * How the store makes room and ages out what it keeps: it drops earlier versions' bodies, those
  * replaced longest ago first (what an archive took out counting as replaced as much later as it is
- * kept longer), and never a body any path's latest entry names, whatever its kept
- * mark. It marks the log before removing a body, and chooses by what is on disk, so a removal cut
- * off after the mark is finished by the next sweep; one whose mark was lost is repaired by `aged`. A sweep for room goes down to
- * `SHARED_CLEAR_SHARE` of the ceiling, so the next bodies fit without another. It runs in the
- * workspace's one store worker, so it never races a body being kept.
+ * kept longer), and never a body any path's latest entry names, whatever its kept mark, nor one
+ * `guard` holds. It marks the log before removing a body, and chooses by what is on disk, so a
+ * removal cut off after the mark is finished by the next sweep; one whose mark was lost is
+ * repaired by `aged`. A sweep for room goes down to `SHARED_CLEAR_SHARE` of the ceiling, so the
+ * next bodies fit without another. It runs in the workspace's one store worker, so it never races
+ * a body being kept.
  */
 export const storeSweep = (
   log: SharedLog,
   bodies: StoreBodies,
+  guard: SweepGuard,
   keepForInput: Duration.Input = SHARED_STORE_KEEP_FOR,
   archiveKeepForInput: Duration.Input = SHARED_ARCHIVE_KEEP_FOR,
 ) => {
@@ -39,16 +53,16 @@ export const storeSweep = (
   const sweep = (
     workspaceId: WorkspaceId,
     why: "room" | "age",
-    spare: ReadonlySet<string>,
     more: (replaced: number) => boolean,
   ) =>
     Effect.gen(function* () {
+      if (!guard.listed(workspaceId)) return;
       const earlier = yield* log.earlier(workspaceId, archivedLonger);
       const present = yield* Effect.tryPromise(() => bodies.present(workspaceId));
       let versions = 0;
       let bytes = 0;
       for (const body of earlier) {
-        if (!present.has(body.sha256) || spare.has(body.sha256)) continue;
+        if (!present.has(body.sha256) || guard.holds(workspaceId, body.sha256)) continue;
         if (!more(body.replaced)) break;
         yield* log.dropped(workspaceId, [body.sha256]);
         bytes += yield* Effect.promise(() => bodies.drop(workspaceId, body.sha256));
@@ -100,20 +114,19 @@ export const storeSweep = (
     aged: (workspaceId: WorkspaceId, now: number) =>
       repair(workspaceId).pipe(
         Effect.andThen(
-          sweep(workspaceId, "age", new Set(), (replaced) => replaced < now - keepFor),
+          sweep(workspaceId, "age", (replaced) => replaced < now - keepFor),
         ),
       ),
     /**
-     * For `keep`: room for `wanted` more bytes, down to the target, sparing `spare` (what the job
-     * keeps or logs). Nothing is dropped for a body larger than the whole store, or while the
-     * room can't be counted.
+     * For `keep`: room for `wanted` more bytes, down to the target. Nothing is dropped for a body
+     * larger than the whole store, or while the room can't be counted.
      */
     roomFor:
-      (workspaceId: WorkspaceId, spare: ReadonlyArray<string>) =>
+      (workspaceId: WorkspaceId) =>
       (wanted: number): Effect.Effect<void> =>
         wanted > bodies.maxBytes
           ? Effect.void
-          : sweep(workspaceId, "room", new Set(spare), () => {
+          : sweep(workspaceId, "room", () => {
               const used = bodies.used(workspaceId);
               return used !== undefined && used + wanted > sweptDownTo;
             }),

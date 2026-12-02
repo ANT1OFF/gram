@@ -385,7 +385,7 @@ export const sharedManage = (deps: {
     }).pipe(Effect.ignore);
 
   const writes = sharedWrites({
-    acting: changing,
+    changing,
     pathOf: sharedPathOf,
     prefixOf: (input) =>
       prefixOf(input).pipe(
@@ -397,6 +397,7 @@ export const sharedManage = (deps: {
     under,
     keepMs,
     archiveKeepMs,
+    bytesMax: SHARED_LIST_BYTES_MAX,
   });
 
   return { ls, history, noteRead: noteToolRead, ...writes };

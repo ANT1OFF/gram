@@ -309,6 +309,9 @@ const inFolder = (input: string, places: SharedPlaces) => {
 
 const SharedPathInput = Schema.NonEmptyString.check(Schema.isMaxLength(1_100));
 
+const afterIn = (after: string | undefined, places: SharedPlaces) =>
+  after === undefined ? {} : { after: inFolder(after, places) };
+
 /**
  * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
  * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
@@ -391,7 +394,7 @@ export const sharedManageTools = (
       name: "shared_restore",
       class: "self",
       description:
-        "Put back a shared-folder `path` at `version` (default: before its delete), or what is archived under `prefix`; what it replaces is kept.",
+        "Put back a shared-folder `path` at `version` (default: before its delete), or what is archived under `prefix` (`after` continues a batch); what it replaces is kept first.",
     },
     audience,
     rejectExcessProperties: true,
@@ -399,22 +402,25 @@ export const sharedManageTools = (
       path: Schema.optionalKey(SharedPathInput),
       version: Schema.optionalKey(Schema.Int),
       prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
     }),
     handle: (threadId, input) =>
       Effect.gen(function* () {
         if (
           (input.path === undefined) === (input.prefix === undefined) ||
-          (input.prefix !== undefined && input.version !== undefined)
+          (input.prefix !== undefined && input.version !== undefined) ||
+          (input.path !== undefined && input.after !== undefined)
         )
           return yield* new AppToolError({
             tool: "shared_restore",
-            message: "Name either a `path` (with an optional `version`) or a `prefix`, not both.",
+            message:
+              "Name either a `path` (with an optional `version`) or a `prefix` (with an optional `after`), not both.",
           });
         return yield* withFolder("shared_restore", threadId, (thread, places) =>
           folders!.manage.restore(
             thread,
             input.path === undefined
-              ? { prefix: inFolder(input.prefix!, places) }
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
               : {
                   path: inFolder(input.path, places),
                   ...(input.version === undefined ? {} : { version: input.version }),
@@ -429,7 +435,7 @@ export const sharedManageTools = (
       name: "shared_rm",
       class: "self",
       description:
-        "Delete shared-folder `paths` or a `prefix` on every machine, restorable for 14 days.",
+        "Delete shared-folder `paths` or a `prefix` on every machine; restorable up to 14 days, less if the store of versions fills.",
     },
     audience: ["orchestrator"],
     rejectExcessProperties: true,
@@ -438,19 +444,23 @@ export const sharedManageTools = (
         Schema.Array(SharedPathInput).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
       ),
       prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
     }),
     handle: (threadId, input) =>
       Effect.gen(function* () {
-        if ((input.paths === undefined) === (input.prefix === undefined))
+        if (
+          (input.paths === undefined) === (input.prefix === undefined) ||
+          (input.paths !== undefined && input.after !== undefined)
+        )
           return yield* new AppToolError({
             tool: "shared_rm",
-            message: "Name either `paths` or a `prefix`.",
+            message: "Name either `paths` or a `prefix` (with an optional `after`).",
           });
         return yield* withFolder("shared_rm", threadId, (thread, places) =>
           folders!.manage.remove(
             thread,
             input.paths === undefined
-              ? { prefix: inFolder(input.prefix!, places) }
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
               : { paths: input.paths.map((path) => inFolder(path, places)) },
           ),
         );
@@ -462,14 +472,17 @@ export const sharedManageTools = (
       name: "shared_archive",
       class: "self",
       description:
-        "Take a shared-folder `prefix` off every machine, restorable for 30 days with `shared_restore {prefix}`.",
+        "Take a shared-folder `prefix` off every machine; `shared_restore {prefix}` puts it back, up to 30 days, less if the store of versions fills.",
     },
     audience: ["orchestrator"],
     rejectExcessProperties: true,
-    input: Schema.Struct({ prefix: SharedPathInput }),
+    input: Schema.Struct({ prefix: SharedPathInput, after: Schema.optionalKey(SharedPathInput) }),
     handle: (threadId, input) =>
       withFolder("shared_archive", threadId, (thread, places) =>
-        folders!.manage.archive(thread, inFolder(input.prefix, places)),
+        folders!.manage.archive(thread, {
+          prefix: inFolder(input.prefix, places),
+          ...afterIn(input.after, places),
+        }),
       ),
   });
 

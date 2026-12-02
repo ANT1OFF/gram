@@ -418,7 +418,7 @@ describe("a shared folder's trash", () => {
     const tree = sharedTree(join(dir, "kept"), undefined, { now: () => clock });
     await put(tree.root, "a.txt", "a");
     const [entry] = (await run(tree.list)).entries;
-    expect(await run(tree.remove("a.txt", entry!.sha256))).toEqual({ removed: true });
+    expect(await run(tree.remove("a.txt", entry!.sha256))).toMatchObject({ removed: true });
     clock += SHARED_TRASH_KEEP_MS - 1;
     await run(tree.list);
     expect(await trashed(tree.root)).toEqual(["a.txt"]);

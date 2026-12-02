@@ -10,7 +10,7 @@ import { join } from "node:path";
 import type { SharedChange, SharedLog, SharedVersion } from "./shared-log.ts";
 import type { StoreBodies } from "./store-bodies.ts";
 import type { storeSweep } from "./store-sweep.ts";
-import { hashFile, type SharedTree } from "./tree.ts";
+import { hashFile, type SharedDisplaced, type SharedTree } from "./tree.ts";
 
 /** Why a tool's call on the shared folder wasn't answered, said to the agent that asked. */
 export class SharedRefused extends Data.TaggedError("SharedRefused")<{
@@ -48,37 +48,50 @@ export interface SharedStoreChanging extends SharedStoreAccess {
   readonly writes: SharedStoreWrites;
 }
 
-/** What a tool that writes sees besides: how to keep bodies, and to log what it did. */
+/** What became of a body a tool asked the store to keep: `kept` also when it was there already. */
+export type SharedKept = "kept" | "full" | "changed" | "failed";
+
+/**
+ * What a tool that writes sees besides: how to keep bodies, and to log what it did. Every hash it
+ * names here is held against the store's sweeps until its call ends, so nothing it has kept or is
+ * about to put back is dropped to make room meanwhile.
+ */
 export interface SharedStoreWrites {
-  /** Where the store holds `sha256`'s body, if it does. */
-  readonly bodyOf: (sha256: string) => Effect.Effect<string | undefined>;
   /**
-   * Puts the body of the file at `path`, which must hash to `sha256` now, in the store, making
-   * room without dropping `spare`; answers whether the store holds it.
+   * A file holding `sha256`'s bytes, to put back at `path`: the store's body, hashed before it is
+   * trusted; or, when the store has dropped it, a private copy of a file the folder's trash holds
+   * for that path that hashes to it, which takes no room in the store. `done` lets a copy go.
    */
-  readonly keepFrom: (
-    sha256: string,
+  readonly source: (
     path: string,
-    spare: ReadonlyArray<string>,
-  ) => Effect.Effect<boolean>;
+    sha256: string,
+  ) => Effect.Effect<{ readonly file: string; readonly done: Effect.Effect<void> } | undefined>;
   /**
-   * Puts a file in the folder's trash in the store under the hash its bytes have, read only
-   * through the tree's confined copy, making room without dropping `spare`; only if it hashes to
-   * `only`, when given. Answers its hash and size, when it could be read, and whether the store now
-   * holds it.
+   * Puts the body of the file at `path`, which must hash to `sha256` now, in the store, flushed
+   * to disk before it answers `kept`.
    */
-  readonly keepTrashed: (
-    trash: string,
-    spare: ReadonlyArray<string>,
-    only?: string,
+  readonly keepFrom: (sha256: string, path: string) => Effect.Effect<SharedKept>;
+  /**
+   * Puts a file a step left in the folder's trash in the store under the hash its bytes have,
+   * read only through the tree's confined copy. Answers that hash and size, when it could be
+   * read, and whether the store now holds it.
+   */
+  readonly keepLeft: (
+    left: SharedDisplaced,
   ) => Effect.Effect<
     { readonly sha256: string; readonly size: number; readonly kept: boolean } | undefined
   >;
-  /** Logs `change`, as the latest entry for its path; `undefined` once the workspace is gone. */
-  readonly append: (change: SharedChange) => Effect.Effect<number | undefined, unknown>;
+  /**
+   * Logs `changes`, each the latest entry for its path, in one commit that is on disk before it
+   * answers; `false`, with nothing logged, once the workspace is gone.
+   */
+  readonly append: (changes: ReadonlyArray<SharedChange>) => Effect.Effect<boolean, unknown>;
 }
 
-/** `SharedStoreWrites` for one workspace, over `latest`, which its appends keep current. */
+/**
+ * `SharedStoreWrites` for one call on one workspace, over `latest`, which its appends keep
+ * current. `hold` holds hashes against sweeps until the call ends; `durably` commits to disk.
+ */
 export const storeWrites = (deps: {
   readonly workspaceId: WorkspaceId;
   readonly tree: SharedTree;
@@ -86,62 +99,76 @@ export const storeWrites = (deps: {
   readonly log: SharedLog;
   readonly bodies: StoreBodies;
   readonly sweep: ReturnType<typeof storeSweep>;
-  readonly hasBody: (sha256: string) => Effect.Effect<boolean>;
+  readonly hold: (sha256s: ReadonlyArray<string>) => void;
+  readonly durably: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, unknown>;
 }): SharedStoreWrites => {
   const { workspaceId, log, bodies } = deps;
+  const roomFor = deps.sweep.roomFor(workspaceId);
   const markKept = (sha256: string) => (done: string) =>
     done === "kept" ? log.kept(workspaceId, sha256) : Effect.void;
+  const copyOf = (trash: string) =>
+    Effect.gen(function* () {
+      const into = yield* Effect.promise(() => bodies.stagedFor(workspaceId));
+      const drop = Effect.promise(() => rm(into, { force: true }).catch(() => undefined));
+      const copied = yield* deps.tree
+        .snapshot(trash, into, (size) => size <= SHARED_FILE_MAX_BYTES)
+        .pipe(Effect.catchCause(() => Effect.succeed("gone" as const)));
+      const sha256 =
+        typeof copied === "number"
+          ? yield* Effect.promise(() => hashFile(into).catch(() => undefined))
+          : undefined;
+      if (typeof copied !== "number" || sha256 === undefined) {
+        yield* drop;
+        return undefined;
+      }
+      return { into, sha256, size: copied, drop };
+    });
   return {
-    bodyOf: (sha256) =>
-      deps
-        .hasBody(sha256)
-        .pipe(
-          Effect.map((has) =>
-            has ? join(bodies.folderOf(workspaceId), "objects", sha256) : undefined,
-          ),
-        ),
-    keepFrom: (sha256, path, spare) =>
-      bodies
-        .keep(
-          workspaceId,
-          sha256,
-          { copy: path, tree: deps.tree },
-          deps.sweep.roomFor(workspaceId, [sha256, ...spare]),
-        )
-        .pipe(
-          Effect.tap(markKept(sha256)),
-          Effect.map((done) => done === "kept" || done === "had"),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("shared folder: the store couldn't keep a body").pipe(
-              Effect.annotateLogs({ workspaceId, path, cause: String(cause) }),
-              Effect.as(false),
-            ),
-          ),
-        ),
-    keepTrashed: (trash, spare, only) =>
+    source: (path, sha256) =>
       Effect.gen(function* () {
-        const into = yield* Effect.promise(() => bodies.stagedFor(workspaceId));
-        const copied = yield* deps.tree
-          .snapshot(trash, into, (size) => size <= SHARED_FILE_MAX_BYTES)
-          .pipe(Effect.catchCause(() => Effect.succeed("gone" as const)));
-        if (typeof copied !== "number") return undefined;
-        const sha256 = yield* Effect.tryPromise(() => hashFile(into)).pipe(
-          Effect.tapError(() => Effect.promise(() => rm(into, { force: true }))),
+        deps.hold([sha256]);
+        const sound = yield* Effect.promise(() =>
+          bodies.holdsSound(workspaceId, sha256).catch(() => false),
         );
-        if (only !== undefined && sha256 !== only) {
-          yield* Effect.promise(() => rm(into, { force: true }));
-          return { sha256, size: copied, kept: false };
+        if (sound)
+          return {
+            file: join(bodies.folderOf(workspaceId), "objects", sha256),
+            done: Effect.void,
+          };
+        const index = yield* deps.tree.trashed.pipe(
+          Effect.catchCause(() => Effect.succeed(new Map<string, ReadonlyArray<string>>())),
+        );
+        for (const trash of index.get(path) ?? []) {
+          const copy = yield* copyOf(trash);
+          if (copy?.sha256 === sha256) return { file: copy.into, done: copy.drop };
+          if (copy !== undefined) yield* copy.drop;
         }
+        return undefined;
+      }),
+    keepFrom: (sha256, path) =>
+      Effect.suspend(() => {
+        deps.hold([sha256]);
+        return bodies.keep(workspaceId, sha256, { copy: path, tree: deps.tree }, roomFor);
+      }).pipe(
+        Effect.tap(markKept(sha256)),
+        Effect.map((done): SharedKept => (done === "had" ? "kept" : done)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("shared folder: the store couldn't keep a body").pipe(
+            Effect.annotateLogs({ workspaceId, path, cause: String(cause) }),
+            Effect.as("failed" as const),
+          ),
+        ),
+      ),
+    keepLeft: (left) =>
+      Effect.gen(function* () {
+        const copy = yield* copyOf(left.at);
+        if (copy === undefined) return undefined;
+        deps.hold([copy.sha256]);
         const done = yield* bodies
-          .keep(
-            workspaceId,
-            sha256,
-            { take: into },
-            deps.sweep.roomFor(workspaceId, [sha256, ...spare]),
-          )
+          .keep(workspaceId, copy.sha256, { take: copy.into }, roomFor)
           .pipe(Effect.catchCause(() => Effect.succeed("failed" as const)));
-        yield* markKept(sha256)(done);
-        return { sha256, size: copied, kept: done === "kept" || done === "had" };
+        yield* markKept(copy.sha256)(done);
+        return { sha256: copy.sha256, size: copy.size, kept: done === "kept" || done === "had" };
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("shared folder: the store couldn't read a file in the trash").pipe(
@@ -150,14 +177,20 @@ export const storeWrites = (deps: {
           ),
         ),
       ),
-    append: (change) =>
-      log.append(workspaceId, change).pipe(
-        Effect.tap((seq) =>
-          Effect.sync(() => {
-            if (seq !== undefined) deps.latest.set(change.path, { ...change, seq });
+    append: (changes) =>
+      deps
+        .durably(
+          Effect.forEach(changes, (change) =>
+            log.append(workspaceId, change).pipe(Effect.map((seq) => ({ change, seq }))),
+          ),
+        )
+        .pipe(
+          Effect.map((logged) => {
+            for (const { change, seq } of logged)
+              if (seq !== undefined) deps.latest.set(change.path, { ...change, seq });
+            return logged.every(({ seq }) => seq !== undefined);
           }),
         ),
-      ),
   };
 };
 
@@ -199,6 +232,8 @@ export const storeActs =
       workspaceId: WorkspaceId,
       tree: SharedTree,
     ) => Effect.Effect<Access | undefined, unknown>;
+    /** Run once the call has ended, however it ended. */
+    readonly after?: (workspaceId: WorkspaceId) => void;
   }) =>
   <A>(
     workspaceId: WorkspaceId,
@@ -224,6 +259,7 @@ export const storeActs =
               Effect.andThen(Effect.fail(failed)),
             );
           }),
+          Effect.ensuring(Effect.sync(() => deps.after?.(workspaceId))),
           Effect.exit,
           Effect.flatMap((exit) => Deferred.done(done, exit)),
           Effect.ensuring(Effect.sync(giveUp)),
