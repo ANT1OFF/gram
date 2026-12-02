@@ -134,6 +134,15 @@ export const ALLOWLISTS = {
       "apps/web/src/worktrees/worktrees-dialog.tsx": 2,
     },
   },
+  // Pending words swapped by hand in a Button's label (`button-pending.mjs`). `owners` is the
+  // kit's Button; `pending` lists the files not moved onto its `pending` prop yet.
+  "button-pending": {
+    owners: ["apps/web/src/components/ui/button.tsx"],
+    pending: [
+      "apps/web/src/composer/model-select.tsx",
+      "apps/web/src/composer/worktree-fields.tsx",
+    ],
+  },
   "settings-entry": {
     owners: ["apps/web/src/settings/open-settings.ts"],
     pending: [],

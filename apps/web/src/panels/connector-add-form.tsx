@@ -356,8 +356,8 @@ export function AddConnectorForm({
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={add.isPending}>
-          {add.isPending ? "Adding…" : "Add server"}
+        <Button type="submit" size="sm" pending={add.isPending} pendingLabel="Adding…">
+          Add server
         </Button>
       </div>
     </form>

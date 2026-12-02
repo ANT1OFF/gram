@@ -649,7 +649,8 @@ it, and a test fails when it differs from what the theme's sources derive.
 
 ## Pages that look like Gram's
 
-`@gram/web/kit` exports Gram's own controls: `Button`, `ButtonGroup`, `Badge`, `Alert`, `Switch`,
+`@gram/web/kit` exports Gram's own controls: `Button` (with `pending` and `pendingLabel` for an
+action under way), `ButtonGroup`, `Badge`, `Alert`, `Switch`,
 `Tabs`, `Select`, `Collapsible`, `Tooltip`, `Hint`, `Input` (with `invalid`), `InputGroup` (a
 field with a `prefix` or `suffix` such as a unit), `Meter` (a share from 0 to 1, amber from 90%
 and red when spent, or the `tone` you give it), `Popover` (hung from a `trigger` button, as the

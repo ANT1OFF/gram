@@ -2,7 +2,14 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 
 import { Hint } from "@/components/hint";
+import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
+
+/**
+ * How long a pending action runs before its button says so. A local action is done by then and
+ * shows no flicker; one that goes over the network still gets its words in good time.
+ */
+export const PENDING_SHOWN_AFTER_MS = 200;
 
 const DISABLED_FILL =
   "disabled:border-border disabled:bg-muted data-disabled:border-border data-disabled:bg-muted data-disabled:hover:bg-muted";
@@ -42,21 +49,61 @@ const buttonVariants = cva(
   },
 );
 
+export interface ButtonPending {
+  /**
+   * The action the button started is under way: the button is disabled at once, keeps its focus,
+   * and after `PENDING_SHOWN_AFTER_MS` says `pendingLabel` in place of its label. Its width holds
+   * the wider of the two from the start, so the swap never moves what is beside it.
+   */
+  readonly pending?: boolean | undefined;
+  /** What the button says while its action is slow: "Adding…". */
+  readonly pendingLabel?: string | undefined;
+}
+
+const LABEL = "col-start-1 row-start-1 inline-flex items-center justify-center gap-[inherit]";
+
 function Button({
   className,
   variant = "default",
   size = "default",
   title,
+  pending,
+  pendingLabel,
+  disabled,
+  focusableWhenDisabled,
+  children,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & ButtonPending) {
   const tip = size?.startsWith("icon") === true && typeof title === "string" && title !== "";
+  const slow = useDelayed(pending === true, PENDING_SHOWN_AFTER_MS);
+  const label =
+    pendingLabel === undefined ? (
+      children
+    ) : (
+      <span
+        data-slot="button-labels"
+        data-pending-label={pendingLabel}
+        className="inline-grid gap-[inherit] after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-pending-label)]"
+      >
+        <span className={cn(LABEL, slow && "invisible")} aria-hidden={slow || undefined}>
+          {children}
+        </span>
+        {slow && <span className={LABEL}>{pendingLabel}</span>}
+      </span>
+    );
   const button = (
     <ButtonPrimitive
       data-slot="button"
+      data-pending={pending === true ? (slow ? "shown" : "") : undefined}
+      aria-busy={pending === true || undefined}
       className={cn(buttonVariants({ variant, size, className }))}
       title={tip ? undefined : title}
+      disabled={disabled === true || pending === true}
+      focusableWhenDisabled={pending === true || focusableWhenDisabled === true}
       {...props}
-    />
+    >
+      {label}
+    </ButtonPrimitive>
   );
   return tip ? <Hint label={title} render={button} /> : button;
 }

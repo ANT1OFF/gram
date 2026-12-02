@@ -158,8 +158,14 @@ export function UpdatesSection({
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={checking || busy} onClick={() => void runCheck()}>
-          {checking ? "Checking…" : "Check for updates"}
+        <Button
+          size="sm"
+          disabled={busy}
+          pending={checking}
+          pendingLabel="Checking…"
+          onClick={() => void runCheck()}
+        >
+          Check for updates
         </Button>
       </div>
 

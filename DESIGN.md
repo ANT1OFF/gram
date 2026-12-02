@@ -349,6 +349,13 @@ The theme stylesheet is the source of truth; this page explains it and the habit
   they keep their row.
 - **Motion is short and springy:** 220 to 320 ms with the theme's ease-out, springs for presses
   and arrivals, and none under reduced motion.
+- **Pending actions say so by how long they take.** A button whose action is under way takes
+  `Button`'s `pending`: it is disabled at once and keeps its focus, and only after 200 ms
+  (`PENDING_SHOWN_AFTER_MS`) does its label give way to its `pendingLabel` ("Adding…"), so a
+  local action that is done by then never flickers and one over the network still gets words in
+  good time. Its width holds the wider of the two labels from the start, so nothing beside it
+  moves. No spinner: only a turn under way turns. A label swapped by hand in a `Button`'s
+  children is refused by `gram/button-pending`.
 
 ## Tokens
 

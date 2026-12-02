@@ -282,8 +282,13 @@ export function ReportIssueForm({
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={pending || draft.title === ""}>
-            {pending ? "Submitting…" : "Submit"}
+          <Button
+            type="submit"
+            disabled={draft.title === ""}
+            pending={pending}
+            pendingLabel="Submitting…"
+          >
+            Submit
           </Button>
         </div>
       </form>

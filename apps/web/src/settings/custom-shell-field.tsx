@@ -76,9 +76,11 @@ export function CustomShellField({
             type="submit"
             size="sm"
             variant="outline"
-            disabled={checking || draft.trim() === ""}
+            disabled={draft.trim() === ""}
+            pending={checking}
+            pendingLabel="Checking…"
           >
-            {checking ? "Checking…" : "Use this shell"}
+            Use this shell
           </Button>
         </WhyDisabled>
       </div>

@@ -9,6 +9,7 @@ import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
+import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 
 // The screens `bun run --filter @gram/web pr:shots` can capture for a PR's before/after images.
@@ -6792,6 +6793,7 @@ export const SHOTS: readonly Shot[] = [
   ...NAVIGATION_SHOTS,
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
+  ...PENDING_BUTTON_SHOTS,
 ];
 
 /**

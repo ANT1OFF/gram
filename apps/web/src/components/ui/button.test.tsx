@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "lucide-react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "./tooltip";
-import { Button, buttonVariants } from "./button";
+import { Button, buttonVariants, PENDING_SHOWN_AFTER_MS } from "./button";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it("gives every icon button a 28 px square, a row glyph at 16 px and a toolbar glyph at 18 px", () => {
   for (const size of ["icon-xs", "icon-sm"] as const) {
@@ -47,4 +50,61 @@ it("keeps a native title on a button with words", () => {
     </Button>,
   );
   expect(screen.getByRole("button", { name: "Open" }).getAttribute("title")).toBe("Opens the PR");
+});
+
+it("disables a pending button at once and says its pending words only once the action is slow", () => {
+  vi.useFakeTimers();
+  const view = render(
+    <Button pending={false} pendingLabel="Adding…">
+      Add server
+    </Button>,
+  );
+  const button = screen.getByRole("button");
+  const shown = () =>
+    [...button.querySelectorAll("[data-slot=button-labels] > span")]
+      .filter((label) => !label.classList.contains("invisible"))
+      .map((label) => label.textContent);
+  expect(button.hasAttribute("disabled")).toBe(false);
+  expect(shown()).toEqual(["Add server"]);
+
+  view.rerender(
+    <Button pending pendingLabel="Adding…">
+      Add server
+    </Button>,
+  );
+  expect(button.getAttribute("aria-disabled") ?? button.getAttribute("disabled")).not.toBeNull();
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  act(() => {
+    vi.advanceTimersByTime(PENDING_SHOWN_AFTER_MS - 1);
+  });
+  expect(shown()).toEqual(["Add server"]);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(shown()).toEqual(["Adding…"]);
+
+  // Done: the label is back at once, and a fast action after it never shows the words.
+  view.rerender(
+    <Button pending={false} pendingLabel="Adding…">
+      Add server
+    </Button>,
+  );
+  expect(shown()).toEqual(["Add server"]);
+  view.rerender(
+    <Button pending pendingLabel="Adding…">
+      Add server
+    </Button>,
+  );
+  act(() => {
+    vi.advanceTimersByTime(PENDING_SHOWN_AFTER_MS / 2);
+  });
+  view.rerender(
+    <Button pending={false} pendingLabel="Adding…">
+      Add server
+    </Button>,
+  );
+  act(() => {
+    vi.advanceTimersByTime(PENDING_SHOWN_AFTER_MS);
+  });
+  expect(shown()).toEqual(["Add server"]);
 });

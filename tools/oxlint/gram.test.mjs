@@ -855,6 +855,43 @@ describe("link-not-button", () => {
   });
 });
 
+describe("button-pending", () => {
+  const rule = "gram/button-pending";
+
+  it("refuses pending words swapped by hand in a Button's label", () => {
+    const found = lint(
+      `const a = <Button disabled={add.isPending}>{add.isPending ? "Adding…" : "Add server"}</Button>;
+      const b = (
+        <Button size="sm">
+          {pending ? "Creating…" : needsPush ? "Push and create" : "Create PR"}
+        </Button>
+      );
+    `,
+      rule,
+      ".tsx",
+    );
+    expect(found.map((d) => d.labels[0].span.line)).toEqual([1, 4]);
+    expect(found[0].message).toContain("pendingLabel");
+  });
+
+  it("allows the pending props, and a swap of words that aren't pending", () => {
+    expect(
+      lint(
+        `const a = <Button pending={add.isPending} pendingLabel="Adding…">Add server</Button>;
+        const b = <Button>{open ? "Hide" : "Show"}</Button>;
+        const c = <p>{loading ? "Loading…" : "Done"}</p>;
+      `,
+        rule,
+        ".tsx",
+      ),
+    ).toEqual([]);
+  });
+
+  it.each(ALLOWLISTS["button-pending"].pending)("still has an unmoved site in %s", (file) => {
+    expect(lint(readFileSync(join(root, file), "utf8"), rule, ".tsx").length).toBeGreaterThan(0);
+  });
+});
+
 describe("clock-24h", () => {
   const rule = "gram/clock-24h";
 

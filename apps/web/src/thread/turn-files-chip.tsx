@@ -112,10 +112,11 @@ export function TurnFilesChip({
                 size="sm"
                 variant="outline"
                 data-testid="turn-undo-confirm"
-                disabled={undoing.isPending}
+                pending={undoing.isPending}
+                pendingLabel="Undoing…"
                 onClick={() => undoing.mutate()}
               >
-                {undoing.isPending ? "Undoing…" : "Undo edits"}
+                Undo edits
               </Button>
               <Button
                 size="sm"
