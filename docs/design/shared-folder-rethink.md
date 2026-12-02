@@ -405,9 +405,11 @@ Each step ships on its own and leaves a working folder.
      warning, and a notice unless only a listing raced a local writer. The worker stops when the
      workspace is removed (the log also refuses rows for a removed workspace) and with the
      server. Each machine has a position in the log, so `shared_status` answers "version N of M".
-   - **2B, sweeping and restoring (next).** Dropping what was replaced or deleted more than 14
-     days ago, which is what frees the store's room, and tools to list a path's history and
-     restore a version.
+   - **2B, sweeping and restoring.** Dropping what was replaced or deleted more than 14 days ago,
+     and, when a body doesn't fit, the earlier versions replaced longest ago down to 75% of the
+     ceiling, never a path's latest (built: one busy workspace filled its 4 GiB in under two days
+     with versions of one append-only file). Tools to list a path's history and restore a version
+     are next.
 3. Feature folders and their lifetime (next 1), with the view for the person (next 6). Existing
    top-level entries are matched to features by name and shown to the person once; what matches
    nothing goes under `unsorted/` with the fourteen-day rule.

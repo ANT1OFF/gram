@@ -189,7 +189,10 @@ export const makeSharedFolders = (
     firstCopy: SHARED_FIRST_COPY_WAIT,
   },
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
-  versions?: Pick<Parameters<typeof makeSharedStore>[1], "sql" | "threads" | "maxBytes"> & {
+  versions?: Pick<
+    Parameters<typeof makeSharedStore>[1],
+    "sql" | "threads" | "maxBytes" | "keepFor"
+  > & {
     readonly every?: Duration.Input;
   },
 ) =>
