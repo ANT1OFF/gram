@@ -197,7 +197,7 @@ export function useDrop({
       seen.first,
       seenKeys({ needs, tasks: tasks ?? [], replies: followed }),
       now,
-      loaded && tasksLoaded,
+      seen.drops.loaded && seen.drops.tasksLoaded,
     );
     setSeen({ signature, drops: noticed.seen, first });
     for (const drop of [noticed.ask, noticed.ended, noticed.reply]) {
@@ -215,7 +215,7 @@ export function useDrop({
     setIdle(idleSince);
     if (idle !== undefined && idleSince === undefined) {
       const summary = awaySummary(
-        knownBefore(seen.first, idle),
+        knownBefore(seen.first, idle - SEEN_TICK_MS),
         { needs, tasks: tasks ?? [], replies: followed },
         idle,
         now,
