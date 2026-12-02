@@ -1148,6 +1148,7 @@
         "packages/contracts/src/companion-kit.test.ts",
         "packages/server/src/helper/companion-skin.test.ts",
         "apps/web/e2e/companion.spec.ts",
+        "apps/web/e2e/companion-voice.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",
         "apps/web/e2e-embed/companion.spec.ts"
