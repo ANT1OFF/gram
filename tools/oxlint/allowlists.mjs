@@ -135,13 +135,14 @@ export const ALLOWLISTS = {
     },
   },
   // Pending words swapped by hand in a Button's label (`button-pending.mjs`). `owners` is the
-  // kit's Button; `pending` lists the files not moved onto its `pending` prop yet.
+  // kit's Button; `pending` maps each file not moved onto its `pending` prop yet to how many swaps
+  // it has, and the test fails when a file has more or fewer.
   "button-pending": {
     owners: ["apps/web/src/components/ui/button.tsx"],
-    pending: [
-      "apps/web/src/composer/model-select.tsx",
-      "apps/web/src/composer/worktree-fields.tsx",
-    ],
+    pending: {
+      "apps/web/src/composer/model-select.tsx": 1,
+      "apps/web/src/composer/worktree-fields.tsx": 2,
+    },
   },
   "settings-entry": {
     owners: ["apps/web/src/settings/open-settings.ts"],

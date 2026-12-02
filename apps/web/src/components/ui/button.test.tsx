@@ -108,3 +108,68 @@ it("disables a pending button at once and says its pending words only once the a
   });
   expect(shown()).toEqual(["Add server"]);
 });
+
+const visibleLabels = (button: HTMLElement) =>
+  [...button.querySelectorAll("[data-slot=button-labels] > span")]
+    .filter((label) => !label.classList.contains("invisible"))
+    .map((label) => label.textContent);
+
+it("keeps the label it had as its action starts, though the words behind it change", () => {
+  vi.useFakeTimers();
+  const view = render(
+    <Button pending={false} pendingLabel="Stopping…">
+      End 2 agent sessions
+    </Button>,
+  );
+  const button = screen.getByRole("button");
+  // The action clears its confirmation as it starts: the label would shrink to "Stop now".
+  view.rerender(
+    <Button pending pendingLabel="Stopping…">
+      Stop now
+    </Button>,
+  );
+  expect(visibleLabels(button)).toEqual(["End 2 agent sessions"]);
+  act(() => {
+    vi.advanceTimersByTime(PENDING_SHOWN_AFTER_MS);
+  });
+  expect(visibleLabels(button)).toEqual(["Stopping…"]);
+  view.rerender(
+    <Button pending={false} pendingLabel="Stopping…">
+      Stop now
+    </Button>,
+  );
+  expect(visibleLabels(button)).toEqual(["Stop now"]);
+});
+
+it("says its pending words with a render element's own label, and stays busy whatever aria-busy says", () => {
+  vi.useFakeTimers();
+  render(
+    <Button pending pendingLabel="Saving…" aria-busy={false} render={<button>Save</button>} />,
+  );
+  const button = screen.getByRole("button");
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  expect(visibleLabels(button)).toEqual(["Save"]);
+  act(() => {
+    vi.advanceTimersByTime(PENDING_SHOWN_AFTER_MS);
+  });
+  expect(visibleLabels(button)).toEqual(["Saving…"]);
+});
+
+it("runs nothing on a click while pending, and keeps its focus", async () => {
+  const onClick = vi.fn();
+  const view = render(
+    <Button pending={false} pendingLabel="Adding…" onClick={onClick}>
+      Add server
+    </Button>,
+  );
+  const button = screen.getByRole("button", { name: "Add server" });
+  button.focus();
+  view.rerender(
+    <Button pending pendingLabel="Adding…" onClick={onClick}>
+      Add server
+    </Button>,
+  );
+  expect(document.activeElement).toBe(button);
+  await userEvent.setup().click(button);
+  expect(onClick).not.toHaveBeenCalled();
+});

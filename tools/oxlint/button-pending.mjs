@@ -4,12 +4,14 @@ import { relative } from "node:path";
 import { ALLOWLISTS } from "./allowlists.mjs";
 import { REPO } from "./ast.mjs";
 
-const named = (name, wanted) => name.type === "JSXIdentifier" && name.name === wanted;
+/** Where the kit's Button comes from: the app's own module, or the kit an embedder imports. */
+const KIT_BUTTON = /(^|\/)components\/ui\/button$|^@gram\/web\/kit(-lite)?$/;
 
+/** Words that say an action is under way: they open on a verb in -ing ("Adding…", "Checking out…"). */
 const pendingWords = (node) =>
   (node.type === "Literal" || node.type === "StringLiteral") &&
   typeof node.value === "string" &&
-  node.value.trimEnd().endsWith("…");
+  /^[A-Z][a-z-]*ing\b.*…\s*$/.test(node.value);
 
 export const buttonPending = {
   meta: {
@@ -21,10 +23,20 @@ export const buttonPending = {
   create(context) {
     const file = relative(REPO, context.filename).replaceAll("\\", "/");
     const { owners, pending } = ALLOWLISTS["button-pending"];
-    if (owners.includes(file) || pending.includes(file)) return {};
+    if (owners.includes(file) || file in pending) return {};
+    const buttons = new Set();
     return {
+      ImportDeclaration(node) {
+        if (!KIT_BUTTON.test(node.source.value)) return;
+        for (const specifier of node.specifiers) {
+          if (specifier.type !== "ImportSpecifier") continue;
+          const imported = specifier.imported.name ?? specifier.imported.value;
+          if (imported === "Button") buttons.add(specifier.local.name);
+        }
+      },
       JSXElement(node) {
-        if (!named(node.openingElement.name, "Button")) return;
+        const name = node.openingElement.name;
+        if (name.type !== "JSXIdentifier" || !buttons.has(name.name)) return;
         for (const child of node.children) {
           if (child.type !== "JSXExpressionContainer") continue;
           const swap = child.expression;
@@ -32,7 +44,7 @@ export const buttonPending = {
           context.report({
             node: child,
             message:
-              'A label swapped by hand (`{pending ? "Adding…" : "Add server"}`) flashes on a fast action and changes the button\'s width. Give the Button `pending={…}` and `pendingLabel="Adding…"`, with its own label as children: it disables at once, says the words only once the action is slow, and keeps its width (DESIGN.md, Pending actions).',
+              'A label swapped by hand while an action runs (`{pending ? "Adding…" : "Add server"}`) flashes on a fast action and changes the button\'s width. Give the Button `pending={…}` and `pendingLabel="Adding…"`, with its own label as children: it disables at once, says the words only once the action is slow, and keeps its width (DESIGN.md, Pending actions).',
           });
         }
       },

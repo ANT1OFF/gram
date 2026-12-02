@@ -1,5 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
+import { cloneElement, isValidElement, useState, type ReactNode } from "react";
 
 import { Hint } from "@/components/hint";
 import { useDelayed } from "@/lib/timers";
@@ -51,9 +52,10 @@ const buttonVariants = cva(
 
 export interface ButtonPending {
   /**
-   * The action the button started is under way: the button is disabled at once, keeps its focus,
-   * and after `PENDING_SHOWN_AFTER_MS` says `pendingLabel` in place of its label. Its width holds
-   * the wider of the two from the start, so the swap never moves what is beside it.
+   * The action the button started is under way: the button is disabled at once, keeps its focus
+   * and the label it had when the action started, and after `PENDING_SHOWN_AFTER_MS` says
+   * `pendingLabel` in its place. Its width holds the wider of the two from the start, so the swap
+   * never moves what is beside it.
    */
   readonly pending?: boolean | undefined;
   /** What the button says while its action is slow: "Adding…". */
@@ -61,6 +63,17 @@ export interface ButtonPending {
 }
 
 const LABEL = "col-start-1 row-start-1 inline-flex items-center justify-center gap-[inherit]";
+
+function useLabelBeforePending(label: ReactNode, pending: boolean, held: boolean): ReactNode {
+  const [idle, setIdle] = useState({ label });
+  if (held && !pending && idle.label !== label) setIdle({ label });
+  return held && pending ? idle.label : label;
+}
+
+const labelOf = (render: ButtonPrimitive.Props["render"], children: ReactNode): ReactNode =>
+  isValidElement<{ children?: ReactNode }>(render) && render.props.children !== undefined
+    ? render.props.children
+    : children;
 
 function Button({
   className,
@@ -72,10 +85,17 @@ function Button({
   disabled,
   focusableWhenDisabled,
   children,
+  render,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & ButtonPending) {
   const tip = size?.startsWith("icon") === true && typeof title === "string" && title !== "";
-  const slow = useDelayed(pending === true, PENDING_SHOWN_AFTER_MS);
+  const busy = pending === true;
+  const slow = useDelayed(busy, PENDING_SHOWN_AFTER_MS);
+  const idleLabel = useLabelBeforePending(
+    labelOf(render, children),
+    busy,
+    pendingLabel !== undefined,
+  );
   const label =
     pendingLabel === undefined ? (
       children
@@ -86,21 +106,26 @@ function Button({
         className="inline-grid gap-[inherit] after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-pending-label)]"
       >
         <span className={cn(LABEL, slow && "invisible")} aria-hidden={slow || undefined}>
-          {children}
+          {idleLabel}
         </span>
         {slow && <span className={LABEL}>{pendingLabel}</span>}
       </span>
     );
+  const labelled =
+    pendingLabel !== undefined && isValidElement(render) && labelOf(render, undefined) !== undefined
+      ? cloneElement(render, undefined, label)
+      : render;
   const button = (
     <ButtonPrimitive
       data-slot="button"
-      data-pending={pending === true ? (slow ? "shown" : "") : undefined}
-      aria-busy={pending === true || undefined}
+      data-pending={busy ? (slow ? "shown" : "") : undefined}
       className={cn(buttonVariants({ variant, size, className }))}
       title={tip ? undefined : title}
-      disabled={disabled === true || pending === true}
-      focusableWhenDisabled={pending === true || focusableWhenDisabled === true}
       {...props}
+      {...(labelled === undefined ? {} : { render: labelled })}
+      aria-busy={busy || props["aria-busy"]}
+      disabled={disabled === true || busy}
+      focusableWhenDisabled={busy || focusableWhenDisabled === true}
     >
       {label}
     </ButtonPrimitive>
