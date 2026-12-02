@@ -86,6 +86,7 @@ import { checksHandlers } from "./checks.ts";
 import { gitRefreshHandlers } from "./git-refresh.ts";
 import { prHandlers } from "./pr.ts";
 import { prCheckoutHandlers } from "./pr-checkout.ts";
+import { startFromHandlers } from "../../github/start-from.ts";
 import { prCreateHandlers } from "./pr-create.ts";
 import { ciDiagnosticHandlers } from "./ci-diagnostics.ts";
 import { prPeopleHandlers } from "./pr-people.ts";
@@ -710,6 +711,7 @@ export const GitHandlersLive = GitRpcs.toLayer(
       ...(yield* ciDiagnosticHandlers),
       ...(yield* prCheckoutHandlers),
       ...(yield* reviewRequestsHandlers),
+      ...(yield* startFromHandlers),
       ...(yield* threadUiHandlers),
     };
     return GitRpcs.of(logDefects(GitRpcs, handlers));

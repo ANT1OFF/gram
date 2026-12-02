@@ -43,6 +43,7 @@ import { agentLabel } from "@/agents/agent-display";
 import { openInNewWindow } from "@/desktop/open-in-new-window";
 import { focusOtherWindow } from "@/desktop/open-thread";
 import { prefillDraftProject } from "@/composer/draft-prefill";
+import { prItems, useAssignedIssueItems } from "./github-items";
 import { useStashMenuStore } from "@/composer/stash-store";
 import { shortcutHint } from "@/keyboard/bindings";
 import { formatKeys, keyLabel } from "@/keyboard/registry";
@@ -412,20 +413,8 @@ export function PaletteBody({
       run: () => openFeatureSheet(workspaceId, feature),
     }),
   );
-  const prs: PaletteItem[] = recent.flatMap((summary) => {
-    const pr = summary.git?.pr;
-    if (pr === undefined) return [];
-    return [
-      {
-        id: `pr:${summary.thread.id}`,
-        label: `#${pr.number} ${pr.title}`,
-        hint: `${projectNameOf(projects, summary.thread.projectId)} · ${summary.thread.title}`,
-        keywords: `${pr.url} pull request`,
-        scope: threadScope(summary.thread),
-        run: () => goTo(summary.thread.id),
-      },
-    ];
-  });
+  const prs = prItems(recent, projects, goTo);
+  const issues = useAssignedIssueItems(recent, goTo);
 
   const openHit = (hit: ThreadSearchHit) => {
     if (focusOtherWindow(hit.threadId)) return;
@@ -1031,6 +1020,7 @@ export function PaletteBody({
                       workers,
                       features,
                       prs,
+                      issues,
                       projects: projectItems,
                       docs: docItems,
                       actions,

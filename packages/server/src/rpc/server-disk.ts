@@ -40,6 +40,8 @@ export const RUNS_IN_FOLDER: ReadonlySet<string> = new Set([
   "git.upstreamSync",
   "pr.checkout",
   "projects.folderSettings",
+  "startFrom.issue",
+  "startFrom.search",
   "worktree.cleanUp",
   "worktree.cleanupPlan",
   "worktree.list",
