@@ -10,7 +10,10 @@ import {
   type UserInput,
   type QueuedInput,
   type GramUIMessage,
+  type ScreenContext,
+  screenAllowed,
   screenLine,
+  type CompanionSettings,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { basename } from "node:path";
@@ -25,7 +28,8 @@ export const typedInput = (input: UserInput): UserInput => {
 
 /**
  * A client's input with none of what only the server sets: who wrote it (`author`), the thread
- * that sent it (`origin`), a notice card (`notice`), the note on Waiting on you (`waitNote`) and
+ * that sent it (`origin`), a notice card (`notice`), the note on Waiting on you (`waitNote`), what
+ * the person is in on their screen unless `screenedInput` let it through (`screen`), and
  * the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
  * client passes it through here first, so a person can't pass their words off as Gram's, another
  * thread's or an outside conversation's.
@@ -38,9 +42,19 @@ export const clientInput = (input: UserInput): UserInput => {
     waitNote: _waitNote,
     conversation: _conversation,
     writtenBy: _writtenBy,
+    screen: _screen,
     ...typed
   } = input;
   return typed;
+};
+
+/** A companion message's client input, its `screen` as far as the person's settings allow. */
+export const screenedInput = (
+  input: UserInput,
+  settings: { readonly companion?: CompanionSettings },
+): UserInput => {
+  const screen = screenAllowed(input.screen, settings);
+  return { ...clientInput(input), ...(screen === undefined ? {} : { screen }) };
 };
 
 /** What of `stored` only the server sets, kept on an edit of it whatever the client sent. */
@@ -51,7 +65,11 @@ export const serverSetOf = (stored: UserInput): Partial<UserInput> => ({
   ...(stored.waitNote === undefined ? {} : { waitNote: stored.waitNote }),
   ...(stored.conversation === undefined ? {} : { conversation: stored.conversation }),
   ...(stored.writtenBy === undefined ? {} : { writtenBy: stored.writtenBy }),
+  ...(stored.screen === undefined ? {} : { screen: stored.screen }),
 });
+
+const shownScreen = (screen: ScreenContext): ScreenContext =>
+  screen.hidden === true ? { app: screen.app, hidden: true } : screen;
 
 /** A queued item put back after a send that didn't go: its turn was closed, and isn't reused. */
 export const notInFlight = (item: QueuedInput): QueuedInput => {
@@ -127,7 +145,7 @@ export const userParts = (input: UserInput, messageId: string): GramUIMessage["p
     : [{ type: "data-wait-note" as const, id: messageId, data: { text: input.waitNote } }]),
   ...(input.screen === undefined
     ? []
-    : [{ type: "data-screen" as const, id: messageId, data: input.screen }]),
+    : [{ type: "data-screen" as const, id: messageId, data: shownScreen(input.screen) }]),
 ];
 
 /** The user message a turn opens with. */

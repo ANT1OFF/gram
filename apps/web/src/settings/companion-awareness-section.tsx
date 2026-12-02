@@ -1,6 +1,7 @@
 import {
   companionAmbientOn,
   companionHiddenAppsOf,
+  companionKeepsCaptures,
   companionLookModeOf,
   type CompanionLookMode,
 } from "@gram/contracts";
@@ -53,6 +54,7 @@ export function CompanionAwarenessSection() {
   };
   const ambient = companionAmbientOn(settings);
   const look = companionLookModeOf(settings);
+  const keep = companionKeepsCaptures(settings);
   return (
     <SettingsGroup
       label="Companion awareness"
@@ -61,9 +63,10 @@ export function CompanionAwarenessSection() {
       learnMore={
         <p>
           Read when you send a message or ask it to look, never in the background or on a timer. A
-          picture is attached to that one message and kept nowhere else, and the companion&apos;s
-          own window is never in it. On macOS only the app&apos;s name is sent, and a picture needs
-          Screen Recording permission.
+          picture is of the focused window alone, without the companion or anything over it, and you
+          see it before it is sent. It goes only to this thread&apos;s agent, never to its workers
+          or forks. Window titles reach the agent&apos;s own session history. On macOS a title and a
+          picture need Screen Recording permission.
         </p>
       }
       keywords={COMPANION_AWARENESS_KEYWORDS}
@@ -91,6 +94,15 @@ export function CompanionAwarenessSection() {
           onChange={(next) => apply("look", { companion: { look: next } })}
         />
       </SettingRow>
+      <Toggle
+        label="Keep pictures"
+        description="Keep pictures with their thread. Off deletes each once its turn ends."
+        keywords={["retention", "delete", "screenshot"]}
+        checked={keep}
+        onChange={(next) => apply("keep", { companion: { keepCaptures: next } })}
+        onReset={keep ? () => apply("keep", { companion: { keepCaptures: null } }) : undefined}
+        error={failed?.field === "keep" ? failed.message : undefined}
+      />
       <Field
         label="Hidden apps"
         description="Only the app's name is sent, and the companion won't take a picture of them."

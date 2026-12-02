@@ -35,11 +35,14 @@ export function LookHeader() {
 export function LookAsk({
   label,
   waiting,
+  keep,
   onAnswer,
 }: {
   label: string | undefined;
   /** A message waits on the answer. */
   waiting: boolean;
+  /** Pictures stay with the thread rather than going after their turn. */
+  keep: boolean;
   onAnswer: (answer: "thread" | "once" | "no") => void;
 }) {
   return (
@@ -52,9 +55,12 @@ export function LookAsk({
         {label === undefined ? "Look at your screen?" : `Look at ${label}?`}
       </strong>
       <p className="text-meta text-muted-foreground">
-        Takes one picture of that window for this thread
-        {waiting ? ", sent with your message" : ""}. Nothing is kept after the message, and the
-        companion is never in it.
+        Takes one picture of that window alone, for you to check before it goes
+        {waiting ? " with your message" : ""}.{" "}
+        {keep
+          ? "It stays with this thread until you delete the thread."
+          : "It's deleted once the agent's turn ends."}{" "}
+        The companion and other windows are never in it.
       </p>
       <div className="flex flex-wrap gap-1">
         <Button type="button" size="xs" onClick={() => onAnswer("thread")}>
@@ -120,11 +126,55 @@ export function ScreenNote({ screen }: { screen: ScreenContext }) {
   );
 }
 
-/** Under the composer: what the next message will carry of the person's screen. */
-export function SendsLine({ preview }: { preview: ScreenContext | undefined }) {
+/** Under the composer: what the next message will carry of the person's screen, and a way out. */
+export function SendsLine({
+  preview,
+  skipped,
+  onSkip,
+}: {
+  preview: ScreenContext | undefined;
+  skipped: boolean;
+  onSkip: () => void;
+}) {
+  const what =
+    preview === undefined
+      ? "what you're in"
+      : preview.hidden === true
+        ? `${preview.app}, title hidden`
+        : screenLabel(preview);
   return (
-    <span data-testid="companion-sends" className="px-2 pb-0.5 text-meta text-subtle">
-      {preview?.hidden === true ? `Sends ${preview.app}, title hidden` : "Sends what you're in"}
+    <span
+      data-testid="companion-sends"
+      className="flex min-w-0 items-center gap-1 px-2 pb-0.5 text-meta text-subtle"
+    >
+      <span className="min-w-0 truncate">
+        {skipped ? "Not sending what you're in this time" : `Sends ${what}`}
+      </span>
+      <Button
+        type="button"
+        size="xs"
+        variant="ghost"
+        className="h-5 shrink-0 px-1"
+        data-testid="companion-sends-skip"
+        onClick={onSkip}
+      >
+        {skipped ? "Send it" : "Not this time"}
+      </Button>
+    </span>
+  );
+}
+
+/** Under the composer once the person allowed looks in this thread: how to take that back. */
+export function AllowedLine({ onStop }: { onStop: () => void }) {
+  return (
+    <span
+      data-testid="companion-look-allowed"
+      className="flex items-center gap-1 px-2 pb-0.5 text-meta text-subtle"
+    >
+      Looks allowed in this thread
+      <Button type="button" size="xs" variant="ghost" className="h-5 px-1" onClick={onStop}>
+        Stop
+      </Button>
     </span>
   );
 }

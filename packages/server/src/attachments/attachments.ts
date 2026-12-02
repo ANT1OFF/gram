@@ -34,6 +34,47 @@ import { DAY_MS } from "../zone-time.ts";
 export const attachmentsDir = (dataDir: string): string => resolve(dataDir, "attachments");
 
 const DRAFTS_DIR = "_drafts";
+const CAPTURES_DIR = "captures";
+
+/** Whether `path` is a companion capture: a file in a thread's `captures` folder. */
+export const isCaptureFile = (path: string): boolean => {
+  const parts = resolve(path).split(sep);
+  return parts.length >= 4 && parts.at(-2) === CAPTURES_DIR && parts.at(-4) === "attachments";
+};
+
+/** A capture younger than this that no message or queued input names yet is still being sent. */
+export const CAPTURE_SENDING_MS = 60_000;
+
+/**
+ * Deletes the thread's companion captures once its turn ended: every capture not named by
+ * `queued`, except one so new that its message may still be on its way (`CAPTURE_SENDING_MS`)
+ * and isn't named by a stored message (`sent`) either.
+ */
+export const sweepCaptures = (
+  dir: string,
+  threadId: ThreadId,
+  keep: { readonly queued: ReadonlySet<string>; readonly sent: ReadonlySet<string> },
+  now: number,
+): Effect.Effect<number> =>
+  Effect.promise(async () => {
+    const folder = join(dir, threadId, CAPTURES_DIR);
+    const names = await readdir(folder).catch((): string[] => []);
+    let removed = 0;
+    for (const name of names) {
+      const path = resolve(folder, name);
+      if (keep.queued.has(path)) continue;
+      const fresh = await stat(path).then(
+        (info) => now - info.mtimeMs < CAPTURE_SENDING_MS,
+        () => false,
+      );
+      if (fresh && !keep.sent.has(path)) continue;
+      await rm(path, { force: true }).then(
+        () => void (removed += 1),
+        () => undefined,
+      );
+    }
+    return removed;
+  });
 
 const TEXT_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "application/json",
@@ -185,6 +226,7 @@ export const readThreadAttachment = (
  * Returns the messages that now name the fork's copies, for the caller to store. A part is
  * repointed even when its file couldn't be copied: it then reads as a missing attachment at once,
  * which the transcript already shows for one, rather than working until the source happens to close.
+ * A companion capture is never copied: the fork names a file it doesn't have.
  */
 export const copyForkedAttachments = (
   dir: string,
@@ -203,6 +245,7 @@ export const copyForkedAttachments = (
       if (known !== undefined) return known;
       const copy = join(target, resolve(path).slice(source.length));
       copies.set(path, copy);
+      if (isCaptureFile(path)) return copy;
       await mkdir(dirname(copy), { recursive: true })
         .then(() => copyFile(path, copy))
         .catch(() => void failed.push(path));
@@ -401,6 +444,7 @@ export const makeAttachments = (
         if (request.threadId !== undefined) {
           yield* deps.threadExists(request.threadId);
           dir = threadDir(request.threadId);
+          if (request.capture === true) dir = join(dir, CAPTURES_DIR);
         } else if (request.draftId !== undefined) {
           dir = join(deps.dir, DRAFTS_DIR, request.draftId);
         } else {

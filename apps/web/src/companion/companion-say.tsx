@@ -10,12 +10,12 @@ import { useRef, useState, type DragEvent, type FormEvent } from "react";
 import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
 import { AttachmentChips } from "@/composer/attachment-chips";
-import { attachFile } from "@/composer/attachments";
 import { useAttachments } from "@/composer/use-attachments";
 import { useLatest, useMountEffect, useSubscription } from "@/lib/effects";
 
 import {
   asksToLook,
+  attachCapture,
   canLook,
   canSee,
   captureFile,
@@ -26,7 +26,7 @@ import {
   useAwareness,
   useAwarenessSettings,
 } from "./companion-awareness";
-import { CaptureChip, LookAsk, SendsLine } from "./companion-look";
+import { AllowedLine, CaptureChip, LookAsk, SendsLine } from "./companion-look";
 import { useCompanion } from "./companion-store";
 
 export interface SayTo {
@@ -50,30 +50,44 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
   const awareness = useAwarenessSettings();
   const allowedHere = useAwareness((s) => s.allowed.includes(threadId));
   const allow = useAwareness((s) => s.allow);
+  const forget = useAwareness((s) => s.forget);
   const [capture, setCapture] = useState<{ file: File; url: string } | undefined>();
   const [asking, setAsking] = useState<
-    { label: string | undefined; send: string | undefined } | undefined
+    { label: string | undefined; worded: string | undefined } | undefined
   >();
   const [note, setNote] = useState<string | undefined>();
   const [preview, setPreview] = useState<ScreenContext | undefined>();
+  const [skipScreen, setSkipScreen] = useState(false);
+  const lookedFor = useRef<string | undefined>(undefined);
+  const heldUrl = useRef<string | undefined>(undefined);
   const sees = awareness.ambient && canSee();
-  useMountEffect(() => input.current?.focus({ preventScroll: true }));
+  useMountEffect(() => {
+    input.current?.focus({ preventScroll: true });
+    return () => {
+      if (heldUrl.current !== undefined) URL.revokeObjectURL(heldUrl.current);
+    };
+  });
   const ready = attachments.ready;
   const canSend =
     !attachments.uploading && (text.trim() !== "" || ready.length > 0 || capture !== undefined);
   const holdCapture = (file: File | undefined) => {
     if (capture !== undefined) URL.revokeObjectURL(capture.url);
-    setCapture(file === undefined ? undefined : { file, url: URL.createObjectURL(file) });
+    const url = file === undefined ? undefined : URL.createObjectURL(file);
+    heldUrl.current = url;
+    setCapture(file === undefined || url === undefined ? undefined : { file, url });
   };
   const deliver = async (message: string, picture: File | undefined) => {
     const held = ready;
+    const withScreen = sees && !skipScreen;
     attachments.clear();
     holdCapture(undefined);
+    setSkipScreen(false);
+    lookedFor.current = undefined;
     if (to !== undefined) setSendTo(to.current);
     try {
       const [screen, captured] = await Promise.all([
-        sees ? screenNow(awareness.hidden) : Promise.resolve(undefined),
-        picture === undefined ? Promise.resolve(undefined) : attachFile(api, { threadId }, picture),
+        withScreen ? screenNow() : Promise.resolve(undefined),
+        picture === undefined ? Promise.resolve(undefined) : attachCapture(api, threadId, picture),
       ]);
       const all = captured === undefined ? held : [...held, captured];
       const sent: UserInput = {
@@ -84,13 +98,14 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
       await (summary.status === "running" ? api.steer(threadId, sent) : api.send(threadId, sent));
     } catch (error) {
       console.error("companion: send", error);
+      setNote(`Not sent: ${error instanceof Error ? error.message : "the server refused it"}`);
       setText(message);
       if (held.length > 0) attachments.adopt(held);
       if (picture !== undefined) holdCapture(picture);
     }
   };
-  const take = async (): Promise<File | undefined> => {
-    const look = await lookNow(awareness.hidden);
+  const take = async (expect?: string): Promise<File | undefined> => {
+    const look = await lookNow(expect);
     if (!look.ok) {
       setNote(notLookingWords(look));
       return undefined;
@@ -98,29 +113,34 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
     setNote(undefined);
     return captureFile(look);
   };
-  const look = async (send?: string) => {
+  const hold = (picture: File | undefined, worded: string | undefined) => {
+    if (picture !== undefined) holdCapture(picture);
+    if (worded !== undefined && picture !== undefined)
+      setNote("Check the picture, then press Enter to send it with your message.");
+  };
+  const look = async (worded?: string) => {
     const decision = lookDecision(awareness.look, allowedHere);
-    if (decision === "off") {
-      if (send !== undefined) await deliver(send, capture?.file);
-      return;
-    }
+    if (decision === "off") return;
     if (decision === "ask") {
-      const screen = await screenNow(awareness.hidden);
-      setAsking({ label: screen === undefined ? undefined : screenLabel(screen), send });
+      const screen = await screenNow();
+      setAsking({ label: screen === undefined ? undefined : screenLabel(screen), worded });
       return;
     }
-    const picture = await take();
-    if (send !== undefined) await deliver(send, picture ?? capture?.file);
-    else if (picture !== undefined) holdCapture(picture);
+    hold(await take(), worded);
   };
   const answer = async (choice: "thread" | "once" | "no") => {
     const waiting = asking;
     setAsking(undefined);
     if (waiting === undefined) return;
+    if (choice === "no") {
+      if (waiting.worded !== undefined) {
+        setText("");
+        await deliver(waiting.worded, capture?.file);
+      }
+      return;
+    }
     if (choice === "thread") allow(threadId);
-    const picture = choice === "no" ? undefined : await take();
-    if (waiting.send !== undefined) await deliver(waiting.send, picture ?? capture?.file);
-    else if (picture !== undefined) holdCapture(picture);
+    hold(await take(waiting.label), waiting.worded);
   };
   const lookLatest = useLatest(look);
   useSubscription(
@@ -134,13 +154,20 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
     event.preventDefault();
     if (!canSend || asking !== undefined) return;
     const message = text.trim();
-    setText("");
-    setListening(false);
     setNote(undefined);
-    if (capture === undefined && awareness.look !== "off" && canLook() && asksToLook(message)) {
+    if (
+      capture === undefined &&
+      lookedFor.current !== message &&
+      awareness.look !== "off" &&
+      canLook() &&
+      asksToLook(message)
+    ) {
+      lookedFor.current = message;
       void look(message);
       return;
     }
+    setText("");
+    setListening(false);
     void deliver(message, capture?.file);
   };
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
@@ -177,7 +204,8 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
       {asking !== undefined && (
         <LookAsk
           label={asking.label}
-          waiting={asking.send !== undefined}
+          waiting={asking.worded !== undefined}
+          keep={awareness.keep}
           onAnswer={(choice) => void answer(choice)}
         />
       )}
@@ -228,7 +256,7 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
           }}
           onFocus={() => {
             setListening(text.trim() !== "");
-            if (sees) void screenNow(awareness.hidden).then(setPreview);
+            if (sees) void screenNow().then(setPreview);
           }}
           onBlur={() => setListening(false)}
           onKeyDown={(event) => {
@@ -262,7 +290,16 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
           <ArrowUp />
         </Button>
       </div>
-      {sees && <SendsLine preview={preview} />}
+      {sees && (
+        <SendsLine
+          preview={preview}
+          skipped={skipScreen}
+          onSkip={() => setSkipScreen((now) => !now)}
+        />
+      )}
+      {allowedHere && awareness.look === "ask" && canLook() && (
+        <AllowedLine onStop={() => forget(threadId)} />
+      )}
     </form>
   );
 }

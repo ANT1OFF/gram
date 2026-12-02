@@ -6,6 +6,7 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { fileURLToPath } from "node:url";
+import { isCaptureFile } from "../attachments/attachments.ts";
 import { findUserMessages, type ThreadStoreShape } from "../persistence/thread-store.ts";
 
 /** How many of the user's answers to worker questions one call may attach. */
@@ -18,7 +19,7 @@ export const USER_WORDS_MAX = 100_000;
 /** One message of the user's, as attached. */
 export interface UserWords {
   readonly text: string;
-  /** Paths of the files attached to it, which aren't copied. */
+  /** Paths of the files attached to it, which aren't copied; never a companion capture. */
   readonly files: ReadonlyArray<string>;
 }
 
@@ -43,7 +44,8 @@ export const userMessagesOf = (messages: ReadonlyArray<GramUIMessage>): Readonly
     const files = parts.flatMap((part) => {
       if (part.type !== "file" || part.url === undefined) return [];
       try {
-        return [fileURLToPath(part.url)];
+        const path = fileURLToPath(part.url);
+        return isCaptureFile(path) ? [] : [path];
       } catch {
         return part.filename === undefined ? [] : [part.filename];
       }

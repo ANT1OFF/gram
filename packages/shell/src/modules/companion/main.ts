@@ -1,4 +1,5 @@
 import type {
+  CompanionAwareness,
   CompanionCorner,
   CompanionLook,
   CompanionWorkspaces,
@@ -24,7 +25,8 @@ import {
 } from "./geometry.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
-import { hyprlandAwareness, readHidden, readLookRequest } from "./awareness.ts";
+import { hyprlandAwareness, readAwareness, readLookRequest } from "./awareness.ts";
+import { gestureGate } from "./gesture.ts";
 import { macAwareness } from "./awareness-mac.ts";
 import {
   areaFor,
@@ -140,14 +142,8 @@ const compositorOrElectronPlacer = (
 
 type Awareness = Pick<ReturnType<typeof hyprlandAwareness>, "focused" | "look">;
 
-const awarenessFor = (
-  window: () => BrowserWindow | undefined,
-  title: string,
-): Awareness | undefined => {
-  if (process.platform === "darwin") {
-    const mac = macAwareness(window);
-    return { focused: mac.focused, look: (hidden) => mac.look(hidden) };
-  }
+const awarenessFor = (title: string): Awareness | undefined => {
+  if (process.platform === "darwin") return macAwareness();
   const socket = waylandHyprland();
   return socket === undefined
     ? undefined
@@ -245,6 +241,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     | undefined;
 
   const log = deps.log ?? (() => undefined);
+  const gesture = gestureGate();
+  let settings: CompanionAwareness | undefined;
   const live = () => win !== undefined && !win.isDestroyed();
   const own = (sender: WebContents) => live() && sender === win?.webContents;
   const serial = <T>(work: () => Promise<T>): Promise<T | undefined> => {
@@ -317,6 +315,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     corner = "top-right";
     known = undefined;
     markCompanionWindow(created.webContents);
+    created.webContents.on("before-input-event", (_event, input) => gesture.key(input));
+    created.webContents.on("before-mouse-event", (_event, mouse) => gesture.mouse(mouse));
     const socket = waylandHyprland();
     if (socket !== undefined && stopWatching === undefined)
       stopWatching = watchHyprlandEvents(hyprlandEventSocket(socket), (line) => {
@@ -470,12 +470,16 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const list = readWorkspaces(input);
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
   });
-  const awareness = awarenessFor(() => (live() ? win : undefined), deps.title);
-  ipc.handle(Channels.companionFocused, async (input, event) => {
-    const hidden = readHidden(input);
-    if (hidden === undefined || !own(event.sender) || awareness === undefined) return undefined;
-    return awareness.focused(hidden).catch((error: unknown) => {
-      log("companion: focused", error);
+  const awareness = awarenessFor(deps.title);
+  ipc.on(Channels.companionAwareness, (event, input) => {
+    const next = readAwareness(input);
+    if (next !== undefined && own(event.sender)) settings = next;
+  });
+  ipc.handle(Channels.companionFocused, async (_input, event) => {
+    if (!own(event.sender) || awareness === undefined || settings?.ambient !== true)
+      return undefined;
+    return awareness.focused(settings.hidden).catch(() => {
+      log("companion: couldn't read the focused window");
       return undefined;
     });
   });
@@ -484,12 +488,14 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const request = readLookRequest(input);
     if (request === undefined || !own(event.sender)) return { ok: false, reason: "failed" };
     if (awareness === undefined) return { ok: false, reason: "unsupported" };
+    if (settings === undefined || settings.look === "off") return { ok: false, reason: "off" };
+    if (!gesture.take()) return { ok: false, reason: "unasked" };
     if (looking) return { ok: false, reason: "failed" };
     looking = true;
     try {
-      return await awareness.look(request.hidden, request.whole);
-    } catch (error) {
-      log("companion: look", error);
+      return await awareness.look(settings.hidden, request.expect);
+    } catch {
+      log("companion: couldn't take a picture");
       return { ok: false, reason: "failed" };
     } finally {
       looking = false;

@@ -1,17 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  captureTarget,
-  grimGeometry,
+  grimWindowArgs,
+  hyprScreenContext,
+  isHiddenHyprWindow,
   lastFocused,
   onScreen,
+  readAwareness,
   readHidden,
   readLookRequest,
   readScreens,
   readWindows,
-  seeThroughDispatches,
 } from "./awareness.ts";
-import { readAppInfo, readVisibleList } from "./awareness-mac.ts";
+import {
+  frontWindowOf,
+  isHiddenMacWindow,
+  readAppInfo,
+  readMacWindows,
+  readVisibleList,
+} from "./awareness-mac.ts";
+import { GESTURE_MS, gestureGate } from "./gesture.ts";
 
 const client = (over: Record<string, unknown>) => ({
   address: "0x1",
@@ -23,6 +31,7 @@ const client = (over: Record<string, unknown>) => ({
   workspace: { id: 1, name: "1" },
   monitor: 0,
   focusHistoryID: 1,
+  stableId: "18000005",
   mapped: true,
   hidden: false,
   ...over,
@@ -65,27 +74,51 @@ describe("the window the person is in", () => {
     expect(onScreen(byAddress("0xs"), screens)).toBe(false);
   });
 
-  it("is captured by its own box, or its monitor's in layout pixels", () => {
-    const firefox = windows.find((each) => each.address === "0xf")!;
-    expect(grimGeometry(captureTarget(firefox, screens, false)!.box)).toBe("0,0 800x600");
-    expect(captureTarget(firefox, screens, true)).toEqual({
-      box: { x: 0, y: 0, width: 1920, height: 1080 },
-      output: "DP-1",
+  it("is captured as its own surface, so nothing drawn over it is in the picture", () => {
+    expect(grimWindowArgs(byAddress("0xf"))).toEqual(["-T", "18000005"]);
+    const unnamed = readWindows(JSON.stringify([client({ stableId: "../x" })]))[0]!;
+    expect(grimWindowArgs(unnamed)).toBeUndefined();
+  });
+
+  it("names no title from a reply that won't parse", () => {
+    expect(() => readWindows('[{"title":"Vault: bank')).toThrow("window list couldn't be read");
+    expect(() => readWindows('[{"title":"Vault: bank')).not.toThrow(/Vault/);
+  });
+});
+
+describe("the hidden list, for what the person is in and what is captured", () => {
+  const bitwarden = readWindows(
+    JSON.stringify([client({ class: "com.bitwarden.desktop", title: "My vault" })]),
+  )[0]!;
+
+  it("matches an entry by the app's full id as well as its short name", () => {
+    expect(isHiddenHyprWindow(bitwarden, ["com.bitwarden.desktop"])).toBe(true);
+    expect(hyprScreenContext(bitwarden, ["com.bitwarden.desktop"])).toEqual({
+      app: "Desktop",
+      hidden: true,
+    });
+    expect(hyprScreenContext(byAddress("0xf"), ["Nettbank"])).toEqual({
+      app: "Firefox",
+      title: "PR #1188",
     });
   });
 });
 
-describe("keeping the companion out of the picture", () => {
-  it("makes it see-through with the opacity Hyprland 0.56 honours, and opaque after", () => {
-    const hide = seeThroughDispatches("0xc", true);
-    expect(hide.every((each) => each.includes('window = "address:0xc"'))).toBe(true);
-    expect(hide).toContain(
-      'dispatch hl.dsp.window.set_prop({ prop = "opacity", value = "0", window = "address:0xc" })',
-    );
-    expect(hide.some((each) => each.includes('"alpha"'))).toBe(false);
-    expect(seeThroughDispatches("0xc", false)).toContain(
-      'dispatch hl.dsp.window.set_prop({ prop = "opacity", value = "1", window = "address:0xc" })',
-    );
+describe("a look the page asks for", () => {
+  it("needs the person's own press or Enter just before, used once", () => {
+    let now = 1000;
+    const gate = gestureGate(() => now);
+    expect(gate.take()).toBe(false);
+    gate.key({ type: "keyDown", key: "a" });
+    expect(gate.take()).toBe(false);
+    gate.key({ type: "keyDown", key: "Enter" });
+    expect(gate.take()).toBe(true);
+    expect(gate.take()).toBe(false);
+    gate.mouse({ type: "mouseUp" });
+    now += GESTURE_MS + 1;
+    expect(gate.take()).toBe(false);
+    gate.key({ type: "keyDown", key: "Enter", isAutoRepeat: true });
+    expect(gate.take()).toBe(false);
   });
 });
 
@@ -95,8 +128,15 @@ describe("what a companion page may ask for", () => {
     expect(readHidden(["x".repeat(121)])).toBeUndefined();
     expect(readHidden([1])).toBeUndefined();
     expect(readHidden(Array.from({ length: 201 }, () => "a"))).toBeUndefined();
-    expect(readLookRequest({ hidden: [], whole: "yes" })).toBeUndefined();
-    expect(readLookRequest({ hidden: [] })).toEqual({ hidden: [], whole: false });
+    expect(readLookRequest(undefined)).toEqual({});
+    expect(readLookRequest({ expect: "Firefox — PR" })).toEqual({ expect: "Firefox — PR" });
+    expect(readLookRequest({ expect: 1 })).toBeUndefined();
+    expect(readAwareness({ ambient: true, look: "ask", hidden: [] })).toEqual({
+      ambient: true,
+      look: "ask",
+      hidden: [],
+    });
+    expect(readAwareness({ ambient: true, look: "always", hidden: [] })).toBeUndefined();
   });
 });
 
@@ -110,5 +150,21 @@ describe("macOS's frontmost app", () => {
       pid: 412,
     });
     expect(readAppInfo('"pid"=412')).toBeUndefined();
+  });
+
+  it("finds the app's front window and applies title entries to it", () => {
+    const listed = readMacWindows(
+      JSON.stringify([
+        [7, 99, "Gram", "Gram companion", 0],
+        [3, 412, "Safari", null, 25],
+        [5, 412, "Safari", "DNB Nettbank", 0],
+        [6, 412, "Safari", "Docs", 0],
+      ]),
+    );
+    const front = frontWindowOf(listed, 412);
+    expect(front?.id).toBe(5);
+    expect(isHiddenMacWindow(front!, "Safari", ["Nettbank"])).toBe(true);
+    expect(isHiddenMacWindow(listed[3]!, "Safari", ["Nettbank"])).toBe(false);
+    expect(readMacWindows("not json")).toEqual([]);
   });
 });

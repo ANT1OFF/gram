@@ -77,6 +77,23 @@ describe("userMessagesOf, from the companion", () => {
     );
     expect(userMessagesOf([fromCompanion])).toEqual([{ text: "Why is this blank?", files: [] }]);
   });
+
+  it("never hands a worker the path of a look-at-this picture", () => {
+    const thread = "/data/attachments/t1";
+    const withPicture = message(
+      "u4",
+      "user",
+      [
+        { type: "text", text: "This one" },
+        { type: "file", mediaType: "image/png", url: `file://${thread}/captures/ab-Firefox.png` },
+        { type: "file", mediaType: "image/png", url: `file://${thread}/cd-pasted.png` },
+      ],
+      "user",
+    );
+    expect(userMessagesOf([withPicture])).toEqual([
+      { text: "This one", files: [`${thread}/cd-pasted.png`] },
+    ]);
+  });
 });
 
 describe("withUserWords", () => {

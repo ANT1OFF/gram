@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
 
-import { isHiddenWindow, screenContextOf, type ScreenContext } from "@gram/contracts";
+import { isHiddenWindow, screenContextOf, screenLabel, type ScreenContext } from "@gram/contracts";
 import type { CompanionLook } from "@gram/contracts/desktop-bridge";
-import { desktopCapturer, screen, systemPreferences, type BrowserWindow } from "electron";
+import { desktopCapturer, systemPreferences } from "electron";
 
-const LSAPPINFO_TIMEOUT_MS = 1500;
+const READ_TIMEOUT_MS = 1500;
 
-const lsappinfo = (args: readonly string[]): Promise<string> =>
+const run = (file: string, args: readonly string[]): Promise<string> =>
   new Promise((resolve, reject) => {
-    execFile("lsappinfo", [...args], { timeout: LSAPPINFO_TIMEOUT_MS }, (error, stdout) => {
+    execFile(file, [...args], { timeout: READ_TIMEOUT_MS }, (error, stdout) => {
       if (error !== null) reject(error);
       else resolve(String(stdout));
     });
@@ -27,57 +27,133 @@ export const readAppInfo = (
   return name === undefined || !Number.isInteger(pid) ? undefined : { name, pid };
 };
 
-const frontmost = async (): Promise<string | undefined> => {
-  for (const asn of readVisibleList(await lsappinfo(["visibleProcessList"])).slice(0, 8)) {
+const frontmost = async (): Promise<
+  { readonly name: string; readonly pid: number } | undefined
+> => {
+  for (const asn of readVisibleList(await run("lsappinfo", ["visibleProcessList"])).slice(0, 8)) {
     const [name, pid] = await Promise.all([
-      lsappinfo(["info", "-only", "name", asn]),
-      lsappinfo(["info", "-only", "pid", asn]),
+      run("lsappinfo", ["info", "-only", "name", asn]),
+      run("lsappinfo", ["info", "-only", "pid", asn]),
     ]);
     const info = readAppInfo(`${name}\n${pid}`);
-    if (info !== undefined && info.pid !== process.pid && info.name !== "") return info.name;
+    if (info !== undefined && info.pid !== process.pid && info.name !== "") return info;
   }
   return undefined;
 };
 
+/** A window as the window server lists it, front to back. */
+export interface MacWindow {
+  readonly id: number;
+  readonly pid: number;
+  readonly owner: string;
+  /** Only with Screen Recording permission. */
+  readonly title: string | undefined;
+  readonly layer: number;
+}
+
+const WINDOW_LIST = `ObjC.import("CoreGraphics");
+const list = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(
+  $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID)));
+JSON.stringify((list || []).map((w) => [w.kCGWindowNumber, w.kCGWindowOwnerPID,
+  w.kCGWindowOwnerName, w.kCGWindowName, w.kCGWindowLayer]));`;
+
+/** The on-screen windows in `CGWindowListCopyWindowInfo`'s answer, front to back. */
+export const readMacWindows = (json: string): readonly MacWindow[] => {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: unknown): MacWindow[] => {
+    if (!Array.isArray(entry)) return [];
+    const [id, pid, owner, title, layer] = entry as unknown[];
+    return typeof id === "number" &&
+      typeof pid === "number" &&
+      typeof owner === "string" &&
+      typeof layer === "number"
+      ? [{ id, pid, owner, title: typeof title === "string" ? title : undefined, layer }]
+      : [];
+  });
+};
+
+/** The front window of the app at `pid`: its topmost ordinary (layer 0) window on screen. */
+export const frontWindowOf = (windows: readonly MacWindow[], pid: number): MacWindow | undefined =>
+  windows.find((each) => each.pid === pid && each.layer === 0);
+
+/** Whether `window` is on the hidden list by its app or its title. */
+export const isHiddenMacWindow = (
+  window: MacWindow,
+  app: string,
+  hidden: readonly string[],
+): boolean =>
+  isHiddenWindow({ app, title: window.title }, hidden) ||
+  isHiddenWindow({ app: window.owner }, hidden);
+
+const front = async () => {
+  const app = await frontmost();
+  if (app === undefined) return undefined;
+  const windows = readMacWindows(
+    await run("osascript", ["-l", "JavaScript", "-e", WINDOW_LIST]).catch(() => "[]"),
+  );
+  return { app, window: frontWindowOf(windows, app.pid) };
+};
+
+const contextOf = (
+  app: string,
+  window: MacWindow | undefined,
+  hidden: readonly string[],
+): ScreenContext | undefined => {
+  const screen = screenContextOf({ app, title: window?.title }, hidden);
+  return screen !== undefined && window !== undefined && isHiddenMacWindow(window, app, hidden)
+    ? { app: screen.app, hidden: true }
+    : screen;
+};
+
 /**
  * What the companion knows and captures of the person's screen on macOS. The frontmost app comes
- * from Launch Services, which needs no permission; window titles would need Screen Recording, so
- * only the app is named. A picture needs Screen Recording and is of the whole display, with the
- * companion's window kept out of it by content protection.
+ * from Launch Services, its front window from the window server; titles need Screen Recording.
+ * A picture is of that one window, which needs Screen Recording too, so the companion and any
+ * window over it are never in it.
  */
-export function macAwareness(window: () => BrowserWindow | undefined) {
+export function macAwareness() {
   return {
     async focused(hidden: readonly string[]): Promise<ScreenContext | undefined> {
-      const app = await frontmost().catch(() => undefined);
-      return app === undefined ? undefined : screenContextOf({ app }, hidden);
+      const found = await front().catch(() => undefined);
+      return found === undefined ? undefined : contextOf(found.app.name, found.window, hidden);
     },
 
-    async look(hidden: readonly string[]): Promise<CompanionLook> {
-      const app = await frontmost().catch(() => undefined);
-      if (app === undefined) return { ok: false, reason: "none" };
-      if (isHiddenWindow({ app }, hidden)) return { ok: false, reason: "hidden" };
+    async look(hidden: readonly string[], expect?: string): Promise<CompanionLook> {
       const access = systemPreferences.getMediaAccessStatus("screen");
       if (access === "denied" || access === "restricted")
         return { ok: false, reason: "permission" };
-      const own = window();
-      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-      own?.setContentProtection(true);
+      const found = await front().catch(() => undefined);
+      if (found === undefined) return { ok: false, reason: "none" };
+      const { app, window } = found;
+      if (window === undefined) return { ok: false, reason: "offscreen" };
+      if (isHiddenMacWindow(window, app.name, hidden)) return { ok: false, reason: "hidden" };
+      const screen = contextOf(app.name, window, hidden);
+      if (screen === undefined) return { ok: false, reason: "none" };
+      if (expect !== undefined && screenLabel(screen) !== expect)
+        return { ok: false, reason: "changed" };
       try {
         const sources = await desktopCapturer.getSources({
-          types: ["screen"],
-          thumbnailSize: {
-            width: Math.round(display.size.width * display.scaleFactor),
-            height: Math.round(display.size.height * display.scaleFactor),
-          },
+          types: ["window"],
+          thumbnailSize: { width: 3840, height: 2400 },
+          fetchWindowIcons: false,
         });
-        const source = sources.find((each) => each.display_id === String(display.id)) ?? sources[0];
+        const source = sources.find((each) => each.id.startsWith(`window:${window.id}:`));
         if (source === undefined || source.thumbnail.isEmpty())
           return { ok: false, reason: "failed" };
-        return { ok: true, png: new Uint8Array(source.thumbnail.toPNG()), app };
+        return {
+          ok: true,
+          png: new Uint8Array(source.thumbnail.toPNG()),
+          app: screen.app,
+          ...(screen.title === undefined ? {} : { title: screen.title }),
+        };
       } catch {
         return { ok: false, reason: "failed" };
-      } finally {
-        if (own !== undefined && !own.isDestroyed()) own.setContentProtection(false);
       }
     },
   };

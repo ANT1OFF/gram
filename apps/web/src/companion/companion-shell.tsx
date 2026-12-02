@@ -15,7 +15,7 @@ import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orche
 import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
-import { useAwareness } from "./companion-awareness";
+import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
 import { LookHeader, ScreenNote } from "./companion-look";
 import { Say } from "./companion-say";
@@ -64,6 +64,7 @@ import {
  * ever; asks, approvals and threads an embedding host started show as compact cards.
  */
 export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
+  useAwarenessSync();
   const scope = useCompanionScope();
   const workspace = scope.target;
   const all = useThreadsStore((s) => s.byId);

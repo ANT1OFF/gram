@@ -1153,6 +1153,7 @@
         "apps/web/e2e/companion-kit.spec.ts",
         "apps/web/e2e-embed/companion.spec.ts",
         "packages/contracts/src/companion-awareness.test.ts",
+        "packages/server/src/attachments/captures.test.ts",
         "apps/web/e2e/companion-awareness.spec.ts"
       ],
       "docs": [

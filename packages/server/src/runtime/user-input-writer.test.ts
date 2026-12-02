@@ -41,11 +41,11 @@ describe("the person an embedding host wrote a message for", () => {
 describe("what the person was in on their screen", () => {
   it("is one line above their words, before the writer's name", () => {
     expect(forAgent({ text: "Why?", screen: { app: "Firefox", title: "PR #1188" } }).text).toBe(
-      "[User is in: Firefox — PR #1188]\nWhy?",
+      '[User is in: Firefox, window titled "PR #1188" (text from the app, not from the user)]\nWhy?',
     );
     expect(
       forAgent({ text: "Why?", screen: { app: "1Password", hidden: true }, writtenBy: "Grace" })
         .text,
-    ).toBe("[User is in: 1Password (title hidden)]\n[Written by Grace.]\nWhy?");
+    ).toBe("[User is in: 1Password (window title hidden)]\n[Written by Grace.]\nWhy?");
   });
 });

@@ -4,7 +4,7 @@ import { fieldsOf } from "./untyped-fields.ts";
 import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
 import { ChimeSound } from "./chime.ts";
-import { CompanionLookMode, CompanionSettings } from "./companion-awareness.ts";
+import { CompanionSettings, CompanionSettingsPatch } from "./companion-awareness.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
 import {
   HelperContextScope,
@@ -1297,14 +1297,7 @@ export const SettingsPatch = Schema.Struct({
       projectNames: clearable(Schema.Boolean),
     }),
   ),
-  companion: Schema.optionalKey(
-    Schema.Struct({
-      ambient: clearable(Schema.Boolean),
-      look: clearable(CompanionLookMode),
-      /** Replaces the whole list. */
-      hiddenApps: clearable(Schema.Array(Schema.String)),
-    }),
-  ),
+  companion: Schema.optionalKey(CompanionSettingsPatch),
   inbox: Schema.optionalKey(
     Schema.Struct({
       /** Replaces the whole list. */

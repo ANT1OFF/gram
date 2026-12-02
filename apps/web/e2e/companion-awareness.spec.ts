@@ -9,7 +9,7 @@ const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 interface Fake {
-  readonly calls: { focused: unknown[]; look: unknown[] };
+  readonly calls: { focused: unknown[]; look: unknown[]; awareness: unknown[] };
   screen: { app: string; title?: string; hidden?: boolean };
   release: () => void;
 }
@@ -21,7 +21,7 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
       let hold: Promise<void> = Promise.resolve();
       let release: (() => void) | undefined;
       const fake = {
-        calls: { focused: [] as unknown[], look: [] as unknown[] },
+        calls: { focused: [] as unknown[], look: [] as unknown[], awareness: [] as unknown[] },
         screen: { app: "Firefox", title: "PR #1188" } as Record<string, unknown>,
         release: () => release?.(),
         holdNext: () => {
@@ -70,8 +70,11 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
             moveBy: async () => {},
             placement: async () => "top-right",
             onClosed: () => () => {},
-            focused: async (hidden: unknown) => {
-              fake.calls.focused.push(hidden);
+            setAwareness: (told: unknown) => {
+              fake.calls.awareness.push(told);
+            },
+            focused: async () => {
+              fake.calls.focused.push(true);
               return { ...fake.screen };
             },
             look: async (request: unknown) => {
@@ -103,23 +106,34 @@ test("a sent message carries what the person is in, shown under it, titles hidde
   page,
 }) => {
   const bubble = await start(page);
-  await expect(bubble.getByTestId("companion-sends")).toHaveText("Sends what you're in");
+  const sends = bubble.getByTestId("companion-sends");
+  await expect(sends).toContainText("Sends Firefox — PR #1188");
   const input = bubble.getByLabel("Message the orchestrator");
   await input.fill("Why is the panel blank?");
   await input.press("Enter");
   const note = bubble.getByTestId("companion-screen-note").last();
   await expect(note).toHaveText("Firefox — PR #1188");
-  const hidden = await page.evaluate(
-    () => (window as unknown as { fake: Fake }).fake.calls.focused.at(-1) as string[],
+  const told = await page.evaluate(
+    () =>
+      (window as unknown as { fake: Fake }).fake.calls.awareness.at(-1) as {
+        hidden: string[];
+      },
   );
-  expect(hidden).toContain("1Password");
+  expect(told.hidden).toContain("1Password");
+
+  await sends.getByRole("button", { name: "Not this time" }).click();
+  await expect(sends).toContainText("Not sending what you're in this time");
+  await input.fill("Just this, no screen");
+  await input.press("Enter");
+  await expect(bubble.getByTestId("companion-own").last()).toContainText("Just this, no screen");
+  await expect(bubble.getByTestId("companion-screen-note")).toHaveCount(1);
 
   await page.evaluate(() => {
     (window as unknown as { fake: Fake }).fake.screen = { app: "1Password", hidden: true };
   });
   await input.blur();
   await input.focus();
-  await expect(bubble.getByTestId("companion-sends")).toHaveText("Sends 1Password, title hidden");
+  await expect(sends).toContainText("Sends 1Password, title hidden");
   await input.fill("And now?");
   await input.press("Enter");
   await expect(bubble.getByTestId("companion-screen-note").last()).toHaveText(
@@ -156,15 +170,51 @@ test("the first look in a thread asks with a card; Don't takes nothing, Allow lo
   await capture.getByRole("button", { name: "Remove the picture" }).click();
   await expect(capture).toHaveCount(0);
 
+  const allowed = bubble.getByTestId("companion-look-allowed");
+  await expect(allowed).toBeVisible();
+  await allowed.getByRole("button", { name: "Stop" }).click();
+  await expect(allowed).toHaveCount(0);
+  await bubble.getByTestId("companion-look").click();
+  await expect(bubble.getByTestId("companion-look-ask")).toBeVisible();
+  expect((await calls(page)).look).toBe(1);
+});
+
+test("words that ask for a look hold the picture for review, and send only on the next Enter", async ({
+  page,
+}) => {
+  const bubble = await start(page, { companion: { look: "allow" } });
   const input = bubble.getByLabel("Message the orchestrator");
+  const own = bubble.getByTestId("companion-own");
+  const before = await own.count();
+
+  await input.fill("can you look at this error: TypeError");
+  await input.press("Enter");
+  await expect(own).toHaveCount(before + 1);
+  expect((await calls(page)).look).toBe(0);
+  await expect(bubble.getByTestId("companion-capture")).toHaveCount(0);
+
   await input.fill("look at this");
   await input.press("Enter");
-  await expect(bubble.getByTestId("companion-look-ask")).toHaveCount(0);
-  const own = bubble.getByTestId("companion-own").last();
-  await expect(own).toContainText("look at this");
-  await expect(own.getByRole("list", { name: "Attached files" })).toContainText(
+  const capture = bubble.getByTestId("companion-capture");
+  await expect(capture).toContainText("Firefox — PR #1188.png");
+  await expect(input).toHaveValue("look at this");
+  await expect(own).toHaveCount(before + 1);
+
+  await input.press("Enter");
+  await expect(own).toHaveCount(before + 2);
+  await expect(own.last().getByRole("list", { name: "Attached files" })).toContainText(
     "Firefox — PR #1188.png",
   );
+  await expect(capture).toHaveCount(0);
+  expect((await calls(page)).look).toBe(1);
+
+  await input.fill("look at this");
+  await input.press("Enter");
+  await expect(capture).toBeVisible();
+  await capture.getByRole("button", { name: "Remove the picture" }).click();
+  await input.press("Enter");
+  await expect(own).toHaveCount(before + 3);
+  await expect(own.last().getByRole("list", { name: "Attached files" })).toHaveCount(0);
   expect((await calls(page)).look).toBe(2);
 });
 

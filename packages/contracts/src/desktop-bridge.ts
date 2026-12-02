@@ -1,5 +1,5 @@
 import type { DesktopWindows } from "./app-windows.ts";
-import type { ScreenContext } from "./companion-awareness.ts";
+import type { CompanionLookMode, ScreenContext } from "./companion-awareness.ts";
 import type { DeviceRefusalReason, SignedTurnGrant } from "./device.ts";
 import type { DesktopPreview } from "./preview.ts";
 import type { DesktopPages } from "./page-url.ts";
@@ -543,8 +543,9 @@ export interface CompanionWorkspaces {
 
 /**
  * One "look at this" picture, or why there is none: no window to look at, one on the person's hidden
- * list, one not on screen, no permission to capture the screen, no way to on this desktop, or the
- * capture failed.
+ * list, one not on screen, no permission to capture the screen, no way to on this desktop, looks
+ * turned off, no press or Enter from the person just before, a window other than the one they were
+ * shown, or the capture failed.
  */
 export type CompanionLook =
   | {
@@ -555,8 +556,24 @@ export type CompanionLook =
     }
   | {
       readonly ok: false;
-      readonly reason: "none" | "hidden" | "offscreen" | "permission" | "unsupported" | "failed";
+      readonly reason:
+        | "none"
+        | "hidden"
+        | "offscreen"
+        | "permission"
+        | "unsupported"
+        | "off"
+        | "unasked"
+        | "changed"
+        | "failed";
     };
+
+/** The person's awareness settings as the companion page tells the shell, which holds them. */
+export interface CompanionAwareness {
+  readonly ambient: boolean;
+  readonly look: CompanionLookMode;
+  readonly hidden: readonly string[];
+}
 
 export interface DesktopCompanion {
   /** This window is the companion window. */
@@ -602,19 +619,22 @@ export interface DesktopCompanion {
   /** In the companion window: the person picked `workspaceId` in the tray's Workspace menu. */
   onPickWorkspace?(callback: (workspaceId: string) => void): () => void;
   /**
-   * From the companion window, as the person sends a message: the app they were last in other
-   * than the companion, and its title unless `hidden` names it. Read then, never watched. Absent
-   * where the shell can't tell.
+   * From the companion window: the person's awareness settings, which the shell holds and applies
+   * to `focused` and `look`. Until they arrive both answer nothing.
    */
-  focused?(hidden: readonly string[]): Promise<ScreenContext | undefined>;
+  setAwareness?(settings: CompanionAwareness): void;
   /**
-   * From the companion window, when the person asks: one picture of the window they were last in,
-   * or with `whole` its screen, never with the companion in it. Kept nowhere by the shell.
+   * From the companion window, as the person sends a message: the app they were last in other
+   * than the companion and on screen, and its title unless the hidden list names it. Read then,
+   * never watched. Nothing when ambient context is off. Absent where the shell can't tell.
    */
-  look?(request: {
-    readonly hidden: readonly string[];
-    readonly whole?: boolean;
-  }): Promise<CompanionLook>;
+  focused?(): Promise<ScreenContext | undefined>;
+  /**
+   * From the companion window, right after the person pressed or hit Enter there: one picture of
+   * the window they were last in, never with the companion or another window in it. `expect` is
+   * the label they were shown, refused when the window changed. Kept nowhere by the shell.
+   */
+  look?(request?: { readonly expect?: string }): Promise<CompanionLook>;
 }
 
 export interface DesktopBridge extends DesktopWindows {

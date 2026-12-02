@@ -50,17 +50,34 @@ every ask without reading it. Gram can make each decision legible; it can't make
 
 - **Only as you send, only to that thread.** With "Send what I'm in" on (the default), the
   companion reads the app you were last in and its window title from the compositor when you send
-  a message (and when you click into its input, to say what will go), and the agent reads it as
-  one line above your words. Nothing watches your screen in between, and it is sent nowhere else.
-- **A picture only when you ask.** "Look at this" (its button, or asking in words) takes one
-  picture of the window you were last in. The first time in each thread it asks with a card, unless
-  you set it to Allow or Off. There is no timer and no background capture. The picture stays in
-  the companion's memory until you send it, goes with that one message, and is never stored apart
-  from it. On Hyprland the companion's own window is made see-through for that frame when it
-  overlaps, so it is never in the picture; on macOS content protection keeps it out.
+  a message (and when you click into its input, to show you what will go, with "Not this time" to
+  leave it off one message). Only a window on screen counts. The agent reads it as one line above
+  your words, the title quoted as the app's text rather than yours. Nothing watches your screen in
+  between. The line is part of the prompt, so it stays in the agent's own session history, and
+  in what is built from that history, such as compaction summaries.
+- **A picture only when you ask.** "Look at this" (its button, or a message that is only a request
+  to look, such as "can you look at this?") takes one picture of the window you were last in. The
+  first time in each thread it asks with a card, unless you set it to Allow or Off; "Looks allowed
+  in this thread · Stop" takes an allow back, and changing the mode takes back all of them. The
+  picture waits in the composer for you to check, and goes only when you send it, typed request
+  or not. There is no timer and no background capture.
+- **The window alone.** On Hyprland the picture is the window's own surface (`grim -T`), so the
+  companion, popups and any other window over it are not in it. On macOS it is that one window's
+  image from the window server, which needs Screen Recording permission.
+- **Where a picture goes.** It is uploaded to the thread's own `captures` folder, sent to that
+  thread's agent with your message, and deleted once that turn ends, unless you turn on "Keep
+  pictures" in Settings. It is never copied into a fork, never put in the object store, and never
+  named in a worker's brief. For a thread on a joined machine, the copy that machine's agent reads
+  stays there until the thread is removed or a week passes, as other attachments do.
 - **Hidden apps.** Titles of the apps on your list (password managers by default) are never sent,
-  and the companion won't take a picture of them. An entry also matches words in a window title,
-  for a bank in a browser tab. The shell enforces the list as well as the page.
+  and the companion won't take a picture of them. An entry matches an app's name, its full id, or
+  words in a window title, for a bank in a browser tab. The server applies the list, and the
+  ambient-context switch, to every companion message again.
+- **Who holds the rules.** The desktop shell holds the look mode and the hidden list and refuses
+  a picture unless your own click or Enter in the companion window came just before; a script in
+  the page can't make one. The settings reach the shell through the companion's page, so a page
+  that runs someone else's script could still loosen them, but not take a picture without your
+  press. The server refuses a picture upload while Look at this is Off.
 - **Approvals are unchanged.** Both run on your own action in the companion; an agent can't call
   either, and neither changes what a thread may do.
 

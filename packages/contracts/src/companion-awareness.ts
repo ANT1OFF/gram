@@ -86,13 +86,18 @@ export const screenContextOf = (
 export const screenLabel = (screen: ScreenContext): string =>
   screen.title === undefined ? screen.app : `${screen.app} — ${screen.title}`;
 
-/** The line the agent reads above a message the person sent from the companion. */
+/**
+ * The line the agent reads above a message the person sent from the companion. A window title is
+ * chosen by the app or web page showing it, so it is quoted and marked as the app's text.
+ */
 export const screenLine = (screen: ScreenContext): string => {
-  const app = oneLine(screen.app, SCREEN_APP_MAX);
-  const title = screen.title === undefined ? "" : oneLine(screen.title, SCREEN_TITLE_MAX);
-  const where =
-    screen.hidden === true ? `${app} (title hidden)` : title === "" ? app : `${app} — ${title}`;
-  return `[User is in: ${where}]`;
+  const app = oneLine(screen.app, SCREEN_APP_MAX).replaceAll('"', "'");
+  const title =
+    screen.title === undefined ? "" : oneLine(screen.title, SCREEN_TITLE_MAX).replaceAll('"', "'");
+  if (screen.hidden === true) return `[User is in: ${app} (window title hidden)]`;
+  return title === ""
+    ? `[User is in: ${app}]`
+    : `[User is in: ${app}, window titled "${title}" (text from the app, not from the user)]`;
 };
 
 /**
@@ -106,8 +111,22 @@ export const CompanionSettings = Schema.Struct({
   look: Schema.optionalKey(CompanionLookMode),
   /** Apps and window titles kept private. Read through `companionHiddenAppsOf`; absent is the default list. */
   hiddenApps: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Keep "look at this" pictures with the thread. Read through `companionKeepsCaptures`; off unless on. */
+  keepCaptures: Schema.optionalKey(Schema.Boolean),
 });
 export type CompanionSettings = typeof CompanionSettings.Type;
+
+const clearable = <S extends Schema.Constraint>(schema: S) =>
+  Schema.optionalKey(Schema.NullOr(schema));
+
+/** `settings.set`'s patch of `CompanionSettings`: `null` returns a field to its default. */
+export const CompanionSettingsPatch = Schema.Struct({
+  ambient: clearable(Schema.Boolean),
+  look: clearable(CompanionLookMode),
+  /** Replaces the whole list. */
+  hiddenApps: clearable(Schema.Array(Schema.String)),
+  keepCaptures: clearable(Schema.Boolean),
+});
 
 export const companionAmbientOn = (settings: { readonly companion?: CompanionSettings }): boolean =>
   settings.companion?.ambient !== false;
@@ -119,3 +138,25 @@ export const companionLookModeOf = (settings: {
 export const companionHiddenAppsOf = (settings: {
   readonly companion?: CompanionSettings;
 }): readonly string[] => settings.companion?.hiddenApps ?? DEFAULT_HIDDEN_APPS;
+
+/** Whether a "look at this" picture stays with its thread rather than going once its turn ends. */
+export const companionKeepsCaptures = (settings: {
+  readonly companion?: CompanionSettings;
+}): boolean => settings.companion?.keepCaptures === true;
+
+/**
+ * `screen` as the person's settings let it through: none when ambient context is off, and without
+ * its title when the app or the title is on the hidden list or the sender already withheld it.
+ */
+export const screenAllowed = (
+  screen: ScreenContext | undefined,
+  settings: { readonly companion?: CompanionSettings },
+): ScreenContext | undefined => {
+  if (screen === undefined || !companionAmbientOn(settings)) return undefined;
+  const hidden = companionHiddenAppsOf(settings);
+  if (screen.hidden === true) {
+    const app = oneLine(screen.app, SCREEN_APP_MAX);
+    return app === "" ? undefined : { app, hidden: true };
+  }
+  return screenContextOf(screen, hidden);
+};

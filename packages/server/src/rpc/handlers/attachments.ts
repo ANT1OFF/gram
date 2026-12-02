@@ -1,5 +1,15 @@
-import { InvalidState, LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
+import {
+  companionKeepsCaptures,
+  companionLookModeOf,
+  InvalidState,
+  LOCAL_HOST_ID,
+  sessionHostOf,
+  type ServerEvent,
+  type ThreadId,
+} from "@gram/contracts";
 import { isInside, tryRealPath } from "@gram/git";
+import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -9,6 +19,7 @@ import {
   makeAttachments,
   readThreadAttachment,
   referencedAttachments,
+  sweepCaptures,
 } from "../../attachments/attachments.ts";
 import { attachmentKey, ObjectStore } from "../../embedding/object-store.ts";
 import { ServerConfig } from "../../config.ts";
@@ -19,6 +30,12 @@ import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import type { Handlers } from "./common.ts";
 
 const NOT_ATTACHED = "That file isn't attached to this thread";
+const LOOK_OFF = "Look at this is off in Settings";
+
+const TURN_OVER: ReadonlySet<string> = new Set(["idle", "error", "ended", "cold"]);
+
+const isTurnOver = (event: ServerEvent): event is Extract<ServerEvent, { type: "thread.status" }> =>
+  event.type === "thread.status" && TURN_OVER.has(event.status);
 
 /**
  * `attachment.upload`: pasted and dropped files, stored per thread and deleted with the thread, and
@@ -39,13 +56,43 @@ export const attachmentHandlers = Effect.gen(function* () {
       .pipe(Stream.map((event) => event.threadId)),
   });
 
+  const dir = attachmentsDir(config.dataDir);
+  const sweep = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      if (companionKeepsCaptures(yield* store.getSettings)) return;
+      const queued = (yield* store.listQueue(threadId)).flatMap((item) =>
+        (item.input.attachments ?? []).map((each) => resolve(each.path)),
+      );
+      const sent = referencedAttachments(yield* store.messagesWithParts(threadId, ["file"]));
+      yield* sweepCaptures(
+        dir,
+        threadId,
+        { queued: new Set(queued), sent },
+        yield* Clock.currentTimeMillis,
+      );
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("couldn't delete a turn's captures").pipe(
+          Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
+        ),
+      ),
+    );
+  yield* hub.internalEvents(isTurnOver, "capture cleanup").pipe(
+    Stream.runForEach(({ threadId }) => sweep(threadId)),
+    Effect.forkScoped,
+  );
+
   return {
     "attachment.upload": (request) =>
-      attachments.upload(request).pipe(
+      Effect.gen(function* () {
+        if (request.capture === true && companionLookModeOf(yield* store.getSettings) === "off")
+          return yield* new InvalidState({ message: LOOK_OFF });
+        return yield* attachments.upload(request);
+      }).pipe(
         Effect.tap((attachment) =>
           Effect.gen(function* () {
             const key =
-              request.threadId === undefined
+              request.threadId === undefined || request.capture === true
                 ? undefined
                 : attachmentKey(config.dataDir, request.threadId, attachment.path);
             if (key === undefined) return;
