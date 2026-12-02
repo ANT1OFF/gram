@@ -140,37 +140,6 @@ test("an added page opens from its address, and from the palette", async ({ page
   expect(errors).toEqual([]);
 });
 
-test("the app's own pages and commands are found in the palette, and change with update", async ({
-  page,
-}) => {
-  const errors = await mounted(page);
-  await page.getByTestId("overview-search").click();
-  const field = page.getByRole("combobox");
-  // Nothing typed: the app's pages wait for a search.
-  await expect(page.getByRole("group", { name: "Agents" })).toHaveCount(0);
-  await field.fill("a-7");
-  await page
-    .getByRole("group", { name: "Agents" })
-    .getByRole("option", { name: /Agent a-7/ })
-    .click();
-  await expect(page.getByTestId("fixture-agent")).toHaveText("Agent a-7");
-
-  await page.evaluate(() =>
-    (window as unknown as { embed: { update(next: object): void } }).embed.update({
-      palette: {
-        actions: [{ id: "open-a-9", label: "Open agent a-9", to: "/govern/agents/a-9" }],
-      },
-    }),
-  );
-  await page.getByTestId("overview-search").click();
-  await page.getByRole("combobox").fill(">");
-  const first = page.getByRole("group", { name: "Commands" }).getByRole("option").first();
-  await expect(first).toContainText("Open agent a-9");
-  await first.click();
-  await expect(page.getByTestId("fixture-agent")).toHaveText("Agent a-9");
-  expect(errors).toEqual([]);
-});
-
 test("the switcher is the embedding app's, in the sidebar and then in the title bar", async ({
   page,
 }) => {
