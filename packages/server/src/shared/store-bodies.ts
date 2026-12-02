@@ -2,7 +2,8 @@ import type { WorkspaceId } from "@gram/contracts";
 import { SHARED_FILE_MAX_BYTES, SHARED_PART_BYTES, type SharedPart } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { randomBytes } from "node:crypto";
-import { chmod, link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, copyFile, link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { SharedSide } from "./sync.ts";
 import { hashFile, type SetAside, type SharedTree } from "./tree.ts";
@@ -36,13 +37,15 @@ const isPlainFile = (path: string) =>
     },
   );
 
-const bytesIn = async (folder: string) => {
-  const names = await readdir(folder).catch((error: unknown) => {
+const namesIn = (folder: string) =>
+  readdir(folder).catch((error: unknown) => {
     if (codeOf(error) === "ENOENT") return [];
     throw error;
   });
+
+const bytesIn = async (folder: string, counts: (name: string) => boolean = () => true) => {
   let bytes = 0;
-  for (const name of names) {
+  for (const name of (await namesIn(folder)).filter(counts)) {
     const info = await lstat(join(folder, name)).catch((error: unknown) => {
       if (codeOf(error) === "ENOENT") return undefined;
       throw error;
@@ -62,6 +65,8 @@ const promised = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
 const unique = () => `${Date.now()}-${randomBytes(8).toString("hex")}`;
 
+const PARTIAL = ".partial-";
+
 interface Room {
   kept: number | undefined;
   coming: number;
@@ -70,7 +75,9 @@ interface Room {
 /**
  * The bodies of one control plane's store: `objects/<sha256>` under each workspace's folder in
  * `<dataDir>/shared-store/`, at most `maxBytes` of them, and `staged/`, the replaced files set
- * aside for them, at most `SHARED_STAGING_MAX_BYTES`. Room that can't be counted is no room.
+ * aside for them, at most `SHARED_STAGING_MAX_BYTES`. Room that can't be counted is no room. A
+ * body is copied privately beside the objects, hashed and only then named by its hash, so a writer
+ * that still holds a file set aside never changes what the store holds.
  */
 export const storeBodies = (dataDir: string, maxBytes: number) => {
   const rooms = new Map<WorkspaceId, Room>();
@@ -95,7 +102,7 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
 
   const counted = async (workspaceId: WorkspaceId) => {
     const room = roomOf(workspaceId);
-    room.kept ??= await bytesIn(objectsOf(workspaceId));
+    room.kept ??= await bytesIn(objectsOf(workspaceId), isSha256);
     return room;
   };
 
@@ -123,7 +130,7 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
   ): Effect.Effect<BodyKept, unknown> => {
     const objects = objectsOf(workspaceId);
     const target = join(objects, sha256);
-    const into = "take" in from ? from.take : join(objects, `.partial-${unique()}`);
+    const into = join(objects, `${PARTIAL}${unique()}`);
     return Effect.gen(function* () {
       if (!isSha256(sha256)) return "changed" as const;
       if (yield* promised(() => isPlainFile(target))) return "had" as const;
@@ -132,6 +139,12 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       yield* promised(() => mkdir(objects, { recursive: true, mode: 0o700 }));
       let size: number;
       if ("take" in from) {
+        const taken = yield* promised(() => lstat(from.take));
+        if (!taken.isFile()) return "changed" as const;
+        if (taken.size > maxBytes) return "full" as const;
+        yield* promised(() =>
+          copyFile(from.take, into, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE),
+        );
         size = (yield* promised(() => lstat(into))).size;
         if (size > maxBytes) return "full" as const;
       } else {
@@ -149,11 +162,12 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       return "kept" as const;
     }).pipe(
       Effect.ensuring(
-        Effect.promise(() =>
-          rm(into, { force: true }).catch(() => {
+        Effect.promise(async () => {
+          if ("take" in from) await rm(from.take, { force: true }).catch(() => undefined);
+          await rm(into, { force: true }).catch(() => {
             roomOf(workspaceId).kept = undefined;
-          }),
-        ),
+          });
+        }),
       ),
       Effect.uninterruptible,
     );
@@ -162,14 +176,13 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
   const used = (workspaceId: WorkspaceId) => rooms.get(workspaceId)?.kept;
 
   const present = async (workspaceId: WorkspaceId) =>
-    new Set(
-      (
-        await readdir(objectsOf(workspaceId)).catch((error: unknown) => {
-          if (codeOf(error) === "ENOENT") return [];
-          throw error;
-        })
-      ).filter(isSha256),
-    );
+    new Set((await namesIn(objectsOf(workspaceId))).filter(isSha256));
+
+  const clearPartials = async (workspaceId: WorkspaceId) => {
+    const left = (await namesIn(objectsOf(workspaceId))).filter((name) => name.startsWith(PARTIAL));
+    for (const name of left) await rm(join(objectsOf(workspaceId), name), { force: true });
+    return left.length;
+  };
 
   const drop = async (workspaceId: WorkspaceId, sha256: string) => {
     if (!isSha256(sha256)) return 0;
@@ -238,7 +251,18 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       rm(stagedOf(workspaceId), { recursive: true, force: true }).catch(() => undefined),
     );
 
-  return { setAside, keep, used, present, drop, fetch, clearStaged, folderOf, maxBytes };
+  return {
+    setAside,
+    keep,
+    used,
+    present,
+    drop,
+    clearPartials,
+    fetch,
+    clearStaged,
+    folderOf,
+    maxBytes,
+  };
 };
 
 export type StoreBodies = ReturnType<typeof storeBodies>;

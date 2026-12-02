@@ -60,6 +60,11 @@ export const storeSweep = (
 
   const repair = (workspaceId: WorkspaceId) =>
     Effect.gen(function* () {
+      const partials = yield* Effect.tryPromise(() => bodies.clearPartials(workspaceId));
+      if (partials > 0)
+        yield* Effect.logInfo("shared folder: the store removed copies cut off before kept").pipe(
+          Effect.annotateLogs({ workspaceId, partials }),
+        );
       const claimed = yield* log.claimed(workspaceId);
       const present = yield* Effect.tryPromise(() => bodies.present(workspaceId));
       const missing = claimed.filter((sha256) => !present.has(sha256));
@@ -80,8 +85,9 @@ export const storeSweep = (
     /** How often the worker should call `aged`. */
     ageEvery: Math.min(keepFor, Duration.toMillis(AGE_SWEEP_EVERY)),
     /**
-     * Drops what was replaced longer than `keepFor` before `now`, after marking not kept any body
-     * the log claims but the store lacks (a removal that landed when the log's mark didn't).
+     * Drops what was replaced longer than `keepFor` before `now`, after removing copies a crash cut
+     * off and marking not kept any body the log claims but the store lacks (a removal that landed
+     * when the log's mark didn't).
      */
     aged: (workspaceId: WorkspaceId, now: number) =>
       repair(workspaceId).pipe(

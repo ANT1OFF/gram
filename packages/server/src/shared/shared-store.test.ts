@@ -645,6 +645,21 @@ describe("the shared store", () => {
     );
   });
 
+  it("neither counts nor keeps a copy a crash cut off before it was kept", async () => {
+    await mkdir(objects(), { recursive: true });
+    await writeFile(join(objects(), ".partial-1-cutoff"), "x".repeat(290));
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ maxBytes: 300 });
+        yield* Effect.promise(() => writeFile(join(s.own, "plan.md"), "fifteen bytes.."));
+        const versions = yield* s.logged("plan.md", "fifteen bytes..");
+        expect(versions.map((v) => v.kept)).toEqual([true]);
+        expect(yield* Effect.promise(partials)).toEqual([]);
+        expect(s.storeNotices()).toHaveLength(0);
+      }),
+    );
+  });
+
   it("logs a local change it sends a machine before the listing finds it", async () => {
     await run(
       Effect.gen(function* () {
@@ -1125,5 +1140,30 @@ describe("a body the store is asked to keep", () => {
       bodies.keep(WS, sha("wxyz"), { take: join(dir, "staged") }, makeRoom),
     );
     expect([copied, taken, asked]).toEqual(["changed", "changed", 0]);
+  });
+
+  it("holds only the bytes it hashed, though a writer still has the file set aside open", async () => {
+    const root = join(dir, "folder");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "a.txt"), "abcd");
+    await mkdir(objects(), { recursive: true });
+    await writeFile(join(objects(), sha("held")), "held");
+    const bodies = storeBodies(join(dir, "data"), 6);
+    const aside = await bodies.setAside(WS, join(root, "a.txt"), 4);
+    const writer = await open(join(root, "a.txt"), "r+");
+    try {
+      const makeRoom = () =>
+        Effect.promise(async () => {
+          await writer.write("wxyz", 0);
+          await bodies.drop(WS, sha("held"));
+        });
+      const done = await Effect.runPromise(
+        bodies.keep(WS, sha("abcd"), { take: aside!.path }, makeRoom),
+      );
+      await writer.write("ijkl", 0);
+      expect([done, await keptText(sha("abcd"))]).toEqual(["kept", "abcd"]);
+    } finally {
+      await writer.close();
+    }
   });
 });
