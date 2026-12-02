@@ -54,9 +54,11 @@ every ask without reading it. Gram can make each decision legible; it can't make
   in a workspace (orchestrators and their workers); send what you type to such a thread, attaching
   only files uploaded to that thread's own attachment folder; answer its cards, approving a tool
   once and never for every later session, and declining a plan but never approving one, since that
-  sets the thread's permission mode; start a workspace's orchestrator; and reconnect a thread's
-  tools after its turn. A thread outside every workspace, settings, connectors, git, pull
-  requests, terminals, memory beyond the open questions, new threads, permission modes,
+  sets the thread's permission mode; start a workspace's orchestrator; start a focus's thread (the
+  current checkout of a project Gram knows, the default mode) and reach the threads it started;
+  watch and stop the private screen; and reconnect a thread's tools after its turn. Any other
+  thread outside every workspace, settings, connectors, git, pull
+  requests, terminals, memory beyond the open questions, other new threads, permission modes,
   interrupts and everything a workspace is set up with stay with the app's own windows.
 - On Linux the companion runs as a process of its own, with a profile of its own, whose IPC has
   only what the companion uses. On macOS and Windows its window lives in the app's process, in a
