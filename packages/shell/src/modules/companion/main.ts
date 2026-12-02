@@ -1,26 +1,13 @@
 import type {
-  CompanionAwareness,
   CompanionCommand,
   CompanionCorner,
   CompanionDndChoice,
-  CompanionGlobalKeys,
-  CompanionGlobalKeysResult,
-  CompanionLook,
   CompanionQuiet,
   CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 
-import {
-  app,
-  dialog,
-  globalShortcut,
-  powerMonitor,
-  screen,
-  type BrowserWindow,
-  type WebContents,
-} from "electron";
+import { app, powerMonitor, screen, type BrowserWindow, type WebContents } from "electron";
 
 import { Channels } from "../../channels.ts";
 import { appWindows, markCompanionWindow } from "../../electron/decision-windows.ts";
@@ -41,15 +28,7 @@ import { watchAmbient } from "./ambient.ts";
 import { overlaps, stepAside } from "./aside.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
-import { hyprlandAwareness, readAwareness, readLookRequest } from "./awareness.ts";
-import {
-  loosening,
-  readHeldAwareness,
-  strictest,
-  writeHeldAwareness,
-} from "./awareness-settings.ts";
-import { gestureGate } from "./gesture.ts";
-import { macAwareness } from "./awareness-mac.ts";
+import { installAwareness } from "./awareness-ipc.ts";
 import {
   activeAddress,
   areaFor,
@@ -58,10 +37,9 @@ import {
   hyprlandEventSocket,
   hyprlandPlacer,
   hyprlandRequest,
-  hyprlandSocket,
   isMonitorChange,
+  waylandHyprland,
   readClients,
-  readCompanionEvent,
   watchHyprlandEvents,
 } from "./hyprland.ts";
 import {
@@ -155,11 +133,6 @@ const electronPlacer = (win: BrowserWindow): Placer => ({
   },
 });
 
-const waylandHyprland = (): string | undefined =>
-  process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
-    ? hyprlandSocket()
-    : undefined;
-
 const compositorOrElectronPlacer = (
   win: BrowserWindow,
   title: string,
@@ -210,19 +183,6 @@ const compositorOrElectronPlacer = (
     perCssPixel: async (at, page) =>
       page.ratio === undefined ? page.zoom : page.ratio / (await hyprland.scaleAt(at)),
   };
-};
-
-type Awareness = Pick<ReturnType<typeof hyprlandAwareness>, "focused" | "look">;
-
-const awarenessFor = (title: string): Awareness | undefined => {
-  if (process.platform === "darwin") return macAwareness();
-  const socket = waylandHyprland();
-  return socket === undefined
-    ? undefined
-    : hyprlandAwareness({
-        socket,
-        isCompanion: (each) => each.pid === process.pid && each.title === title,
-      });
 };
 
 interface Stored {
@@ -374,12 +334,15 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     | undefined;
 
   const log = deps.log ?? (() => undefined);
-  const gesture = gestureGate();
-  const heldPath = join(dirname(deps.storePath), "companion-awareness.json");
-  let settings: CompanionAwareness = readHeldAwareness(heldPath);
-  let asking: CompanionAwareness | undefined;
   const live = () => win !== undefined && !win.isDestroyed();
   const own = (sender: WebContents) => live() && sender === win?.webContents;
+  const gesture = installAwareness(ipc, {
+    own,
+    window: () => (live() ? win : undefined),
+    title: deps.title,
+    storePath: deps.storePath,
+    log,
+  });
   const serial = <T>(work: () => Promise<T>): Promise<T | undefined> => {
     const next = queue.then(work, work).catch((error: unknown) => {
       log("companion: placement", error);
@@ -717,76 +680,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const list = readWorkspaces(input);
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
   });
-  const awareness = awarenessFor(deps.title);
-  const hold = (next: CompanionAwareness) => {
-    settings = next;
-    writeHeldAwareness(heldPath, next);
-  };
-  const confirmLoosening = async (question: string) => {
-    const options = {
-      type: "question" as const,
-      buttons: ["Change", "Keep as it was"],
-      defaultId: 1,
-      cancelId: 1,
-      title: "Companion awareness",
-      message: "Let the companion see more of your screen?",
-      detail: question,
-    };
-    const shown =
-      live() && win !== undefined
-        ? dialog.showMessageBox(win, options)
-        : dialog.showMessageBox(options);
-    return (await shown).response === 0;
-  };
-  ipc.on(Channels.companionAwareness, (event, input) => {
-    const next = readAwareness(input);
-    if (next === undefined || !own(event.sender)) return;
-    if (asking !== undefined) {
-      asking = next;
-      return;
-    }
-    const question = loosening(settings, next);
-    if (question === undefined) return hold(next);
-    const before = settings;
-    hold(strictest(before, next));
-    asking = next;
-    void confirmLoosening(question)
-      .catch(() => false)
-      .then((yes) => {
-        const latest = asking ?? next;
-        asking = undefined;
-        const asked = yes && loosening(next, latest) === undefined;
-        hold(asked || loosening(before, latest) === undefined ? latest : strictest(before, latest));
-      });
-  });
-  ipc.handle(Channels.companionFocused, async (input, event) => {
-    const forLook =
-      typeof input === "object" && input !== null && "forLook" in input && input.forLook === true;
-    const allowed = settings.ambient || (forLook && settings.look !== "off");
-    if (!own(event.sender) || awareness === undefined || !allowed) return undefined;
-    return awareness.focused(settings.hidden).catch(() => {
-      log("companion: couldn't read the focused window");
-      return undefined;
-    });
-  });
-  let looking = false;
-  ipc.handle(Channels.companionLook, async (input, event): Promise<CompanionLook> => {
-    const request = readLookRequest(input);
-    if (request === undefined || !own(event.sender)) return { ok: false, reason: "failed" };
-    if (awareness === undefined) return { ok: false, reason: "unsupported" };
-    if (settings.look === "off") return { ok: false, reason: "off" };
-    if (!gesture.take(request.trigger)) return { ok: false, reason: "unasked" };
-    if (looking) return { ok: false, reason: "failed" };
-    looking = true;
-    try {
-      return await awareness.look(settings.hidden, request.expect);
-    } catch {
-      log("companion: couldn't take a picture");
-      return { ok: false, reason: "failed" };
-    } finally {
-      looking = false;
-    }
-  });
   ipc.on(Channels.companionPassThrough, (event, on) => {
     if (!own(event.sender) || win === undefined) return;
     if (on === true) win.setIgnoreMouseEvents(true, { forward: true });
@@ -841,71 +734,4 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   };
 }
 
-/**
- * Hands `onCommand` each companion command a Hyprland bind sends (`event, gram-companion:summon`),
- * for as long as the app runs; nothing outside Hyprland. Returns the stop.
- */
-export function watchCompanionKeys(onCommand: (command: CompanionCommand) => void): () => void {
-  const socket = waylandHyprland();
-  if (socket === undefined) return () => undefined;
-  return watchHyprlandEvents(hyprlandEventSocket(socket), (line) => {
-    const command = readCompanionEvent(line);
-    if (command !== undefined) onCommand(command);
-  });
-}
-
-const ACCELERATOR = /^[A-Za-z0-9+ ]{1,64}$/;
-
-const readAccelerator = (value: unknown): string | undefined =>
-  typeof value === "string" && ACCELERATOR.test(value) ? value : undefined;
-
-const readGlobalKeys = (input: unknown): CompanionGlobalKeys | undefined => {
-  if (typeof input !== "object" || input === null) return undefined;
-  return {
-    summon: "summon" in input ? readAccelerator(input.summon) : undefined,
-    talk: "talk" in input ? readAccelerator(input.talk) : undefined,
-  };
-};
-
-/**
- * The companion's keys that answer from any app, which the app's pages set from the keyboard
- * settings. Wayland gives apps no global keys, so there the person binds `gram --companion=…`
- * or a Hyprland `event` in their compositor instead, and this answers `unsupported`.
- */
-export function installCompanionGlobalKeys(
-  ipc: ShellIpc,
-  onCommand: (command: CompanionCommand) => void,
-  log: (message: string, error?: unknown) => void = () => undefined,
-) {
-  const supported = !(
-    process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
-  );
-  let held: string[] = [];
-  const release = () => {
-    for (const accelerator of held) globalShortcut.unregister(accelerator);
-    held = [];
-  };
-  ipc.handle(Channels.companionGlobalKeys, async (input): Promise<CompanionGlobalKeysResult> => {
-    if (!supported) return { kind: "unsupported" };
-    const keys = readGlobalKeys(input);
-    release();
-    if (keys === undefined) return { kind: "registered", failed: [] };
-    await app.whenReady();
-    const failed: (keyof CompanionGlobalKeys)[] = [];
-    const take = (name: keyof CompanionGlobalKeys, command: CompanionCommand) => {
-      const accelerator = keys[name];
-      if (accelerator === undefined || held.includes(accelerator)) return;
-      try {
-        if (globalShortcut.register(accelerator, () => onCommand(command))) held.push(accelerator);
-        else failed.push(name);
-      } catch (error) {
-        log(`companion: global key ${name}`, error);
-        failed.push(name);
-      }
-    };
-    take("summon", "summon");
-    take("talk", "talk");
-    return { kind: "registered", failed };
-  });
-  app.on("will-quit", release);
-}
+export { installCompanionGlobalKeys, watchCompanionKeys } from "./keys.ts";

@@ -538,3 +538,9 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     },
   };
 }
+
+/** The Hyprland request socket on a Linux Wayland session, if one answers there. */
+export const waylandHyprland = (): string | undefined =>
+  process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
+    ? hyprlandSocket()
+    : undefined;

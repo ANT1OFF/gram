@@ -18,7 +18,6 @@ import { useThreadsStore } from "@/stores/threads";
 import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
 import { LookHeader, ScreenNote } from "./companion-look";
-import { Say } from "./companion-say";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
