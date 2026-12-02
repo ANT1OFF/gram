@@ -251,6 +251,51 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
   expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
 });
 
+const bashStep = (id: string, state: string) => ({
+  type: "dynamic-tool",
+  toolName: "Bash",
+  toolCallId: id,
+  state,
+  input: { command: "bun test", description: `Run ${id}` },
+  ...(state === "output-available" ? { output: "ok" } : {}),
+});
+
+test("Activity opens the agent's steps beside the chat, and they follow the work", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const send = (parts: unknown[]) =>
+    page.evaluate(
+      (sent) =>
+        window.gramMock!.simulateMessage(
+          "t-flaky" as never,
+          { id: "m-companion-activity", role: "assistant", parts: sent } as never,
+        ),
+      parts,
+    );
+  await send([bashStep("the build", "input-available")]);
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  await page.getByTestId("companion-activity").click();
+
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+  const steps = side.getByTestId("companion-activity-step");
+  await expect(steps.last()).toHaveText(/Run the build/);
+  await expect(steps.last()).toHaveAttribute("data-tone", "running");
+  await expect(side.getByTestId("companion-side-status")).toContainText("Run the build");
+
+  await send([bashStep("the build", "output-available"), bashStep("the tests", "input-available")]);
+  await expect(steps.filter({ hasText: "Run the build" })).toHaveAttribute("data-tone", "done");
+  await expect(steps.last()).toHaveText(/Run the tests/);
+
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await page.getByTestId("companion-side-chip").click();
+  await expect(side).toHaveAttribute("data-tab", "activity");
+});
+
 test("asks open a decision view in place of the chat, step one by one, and answer in place", async ({
   page,
 }) => {

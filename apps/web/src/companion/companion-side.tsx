@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { useServerPage, type ServerPage } from "@/panels/server-preview";
 import { useServerBrowser } from "@/settings/use-diagnostics";
 
+import { ActivityList, activityLine, useActivity } from "./companion-activity";
+import type { CompanionTask } from "./companion-model";
 import { MockSheet, usePick } from "./companion-sheet";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
 import { useCompanion, type CompanionSide, type SideTab } from "./companion-store";
@@ -94,18 +96,24 @@ export function useSharedScreen(): SharedScreen | undefined {
 
 /** The tabs the panel has something for, in their order. */
 export const sideTabs = (
-  side: Pick<CompanionSide, "mock">,
+  side: Pick<CompanionSide, "mock" | "activity">,
   screen: Pick<SharedScreen, "screen" | "status"> | undefined,
   page: Pick<ServerPage, "page"> | undefined,
 ): readonly SideTab[] => [
   ...(screen !== undefined && (screen.screen !== null || screen.status !== undefined)
     ? (["screen"] as const)
     : []),
+  ...(side.activity ? (["activity"] as const) : []),
   ...(page?.page != null ? (["preview"] as const) : []),
   ...(side.mock !== undefined ? (["mock"] as const) : []),
 ];
 
-const TAB_NAME: Record<SideTab, string> = { screen: "Screen", preview: "Preview", mock: "Mock" };
+const TAB_NAME: Record<SideTab, string> = {
+  screen: "Screen",
+  activity: "Activity",
+  preview: "Preview",
+  mock: "Mock",
+};
 
 /** What the screen is doing, for the panel's status line and its chip. */
 export const screenLine = (screen: Pick<SharedScreen, "screen" | "status">): string =>
@@ -183,9 +191,11 @@ export function SidePanel({
   screen,
   page,
   talkTo,
+  tasks,
 }: SideView & {
-  /** The thread a mock's pick is sent to. */
+  /** The thread a mock's pick is sent to, and whose steps the Activity tab shows. */
   talkTo: ThreadId | undefined;
+  tasks: readonly CompanionTask[];
 }) {
   const api = useApi();
   const navigate = useNavigate();
@@ -272,6 +282,7 @@ export function SidePanel({
           </footer>
         </>
       )}
+      {tab === "activity" && <Activity threadId={talkTo} tasks={tasks} />}
       {tab === "preview" && page?.page != null && (
         <>
           <Picture frames={page.frames} alt={page.page.title} />
@@ -312,6 +323,28 @@ export function SidePanel({
         </>
       )}
     </section>
+  );
+}
+
+function Activity({
+  threadId,
+  tasks,
+}: {
+  threadId: ThreadId | undefined;
+  tasks: readonly CompanionTask[];
+}) {
+  const steps = useActivity(threadId ?? NO_THREAD);
+  const working = steps.some((step) => step.tone === "running");
+  return (
+    <>
+      <ActivityList steps={steps} tasks={tasks} />
+      <footer className="flex min-w-0 items-center gap-2 border-t border-edge px-3 py-1.5 text-meta text-muted-foreground">
+        {working && <LiveDot />}
+        <span data-testid="companion-side-status" className="min-w-0 flex-1 truncate">
+          Activity · {activityLine(steps, tasks)}
+        </span>
+      </footer>
+    </>
   );
 }
 

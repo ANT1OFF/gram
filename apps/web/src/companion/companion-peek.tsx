@@ -139,6 +139,16 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
             </span>
           )}
         </button>
+        {line !== undefined && (
+          <button
+            type="button"
+            data-testid="companion-activity"
+            onClick={() => useCompanion.getState().showSide("activity", { activity: true })}
+            className="flex h-6 shrink-0 items-center rounded-full px-2 text-meta text-link outline-none hover:bg-surface-2 focus-visible:focus-ring"
+          >
+            Activity
+          </button>
+        )}
         {needs.length > 0 && (
           <button
             type="button"

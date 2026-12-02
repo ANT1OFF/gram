@@ -198,7 +198,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             ? { name: workspace.workspace.name, id: workspace.workspace.id }
             : undefined
         }
-        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} />}
+        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
         panel={
           <Bubble
             workspace={workspace}
