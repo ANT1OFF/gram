@@ -119,6 +119,7 @@ const folders = (
   options: {
     every?: Duration.Input;
     maxBytes?: number;
+    keepFor?: Duration.Input;
     threads?: Effect.Effect<ReadonlyArray<Thread>>;
     readsAfterFirst?: Duration.Input;
     round?: Duration.Input;
@@ -145,6 +146,7 @@ const folders = (
         threads: options.threads ?? Effect.succeed([threadOn(REMOTE)]),
         every: options.every ?? "30 millis",
         ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+        ...(options.keepFor === undefined ? {} : { keepFor: options.keepFor }),
       },
     );
     const notices: SharedNotice[] = [];
@@ -514,6 +516,62 @@ describe("the shared store", () => {
           expect((yield* s.entries(path, 1)).map((v) => v.sha256)).toEqual([sha(text)]);
         }
         expect(s.storeNotices()).toHaveLength(1);
+      }),
+    );
+  });
+
+  it("makes room at its ceiling by dropping the oldest earlier versions, never a current one", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ maxBytes: 100 });
+        const file = join(s.own, "samples.jsonl");
+        yield* Effect.promise(() => writeFile(join(s.own, "keep.md"), "written once"));
+        yield* s.logged("keep.md", "written once");
+        const texts = Array.from({ length: 8 }, (_, n) => `version ${n} `.padEnd(30, "."));
+        for (const text of texts) {
+          yield* Effect.promise(() => writeFile(file, text));
+          yield* s.logged("samples.jsonl", text);
+        }
+        const versions = yield* s.history("samples.jsonl");
+        expect(versions.map((v) => v.sha256)).toEqual(texts.map(sha));
+        // The current versions are kept, the oldest file included, and so is the latest earlier one.
+        expect(versions.at(-1)!.kept).toBe(true);
+        expect(versions.at(-2)!.kept).toBe(true);
+        expect((yield* s.history("keep.md")).map((v) => v.kept)).toEqual([true]);
+        expect(yield* Effect.promise(() => kept(sha("written once")))).toBe(true);
+        // The oldest earlier versions made the room, and the log says they can't be restored.
+        expect(versions[0]!.kept).toBe(false);
+        for (const version of versions)
+          expect(yield* Effect.promise(() => kept(version.sha256!))).toBe(version.kept);
+        const held = yield* Effect.promise(async () => {
+          let bytes = 0;
+          for (const name of await readdir(objects()))
+            bytes += (await stat(join(objects(), name))).size;
+          return bytes;
+        });
+        expect(held).toBeLessThanOrEqual(100);
+        expect(s.storeNotices()).toHaveLength(0);
+      }),
+    );
+  });
+
+  it("drops an earlier version once it has been replaced for longer than it is kept", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ keepFor: "300 millis" });
+        const file = join(s.own, "plan.md");
+        yield* Effect.promise(() => writeFile(file, "draft"));
+        yield* s.logged("plan.md", "draft");
+        yield* Effect.promise(() => writeFile(file, "final"));
+        yield* s.logged("plan.md", "final");
+        const versions = yield* eventually(s.history("plan.md"), (all) => all[0]?.kept === false);
+        expect(versions.map((v) => [v.sha256, v.kept])).toEqual([
+          [sha("draft"), false],
+          [sha("final"), true],
+        ]);
+        expect(yield* Effect.promise(() => kept(sha("draft")))).toBe(false);
+        yield* Effect.sleep("500 millis");
+        expect(yield* Effect.promise(() => kept(sha("final")))).toBe(true);
       }),
     );
   });

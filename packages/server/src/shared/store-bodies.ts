@@ -58,6 +58,8 @@ export const stagedAt = (path: string): SetAside => ({
   drop: () => rm(path, { force: true }).catch(() => undefined),
 });
 
+const promised = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
+
 const unique = () => `${Date.now()}-${randomBytes(8).toString("hex")}`;
 
 interface Room {
@@ -117,45 +119,66 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     workspaceId: WorkspaceId,
     sha256: string,
     from: { readonly take: string } | { readonly copy: string; readonly tree: SharedTree },
-  ): Effect.Effect<BodyKept, unknown> =>
-    Effect.uninterruptible(
-      Effect.tryPromise(async (): Promise<BodyKept> => {
-        const objects = objectsOf(workspaceId);
-        const target = join(objects, sha256);
-        const into = "take" in from ? from.take : join(objects, `.partial-${unique()}`);
-        let size = 0;
-        try {
-          if (!isSha256(sha256)) return "changed";
-          if (await isPlainFile(target)) return "had";
-          const room = await counted(workspaceId);
-          await mkdir(objects, { recursive: true, mode: 0o700 });
-          if ("take" in from) {
-            size = (await lstat(into)).size;
-            if ((room.kept ?? 0) + size > maxBytes) return "full";
-          } else {
-            const copied = await Effect.runPromise(
-              from.tree.snapshot(
-                from.copy,
-                into,
-                (wanted) => (room.kept ?? 0) + wanted <= maxBytes,
-              ),
-            );
-            if (copied === "refused") return "full";
-            if (copied === "gone") return "changed";
-            size = copied;
-          }
-          if ((await hashFile(into)) !== sha256) return "changed";
-          await chmod(into, 0o600);
-          await rename(into, target);
-          room.kept = (room.kept ?? 0) + size;
-          return "kept";
-        } finally {
-          await rm(into, { force: true }).catch(() => {
-            roomOf(workspaceId).kept = undefined;
-          });
+    makeRoom: (wanted: number) => Effect.Effect<void> = () => Effect.void,
+  ): Effect.Effect<BodyKept, unknown> => {
+    const objects = objectsOf(workspaceId);
+    const target = join(objects, sha256);
+    const into = "take" in from ? from.take : join(objects, `.partial-${unique()}`);
+    return Effect.gen(function* () {
+      if (!isSha256(sha256)) return "changed" as const;
+      if (yield* promised(() => isPlainFile(target))) return "had" as const;
+      const room = yield* promised(() => counted(workspaceId));
+      const fits = (wanted: number) => (room.kept ?? 0) + wanted <= maxBytes;
+      yield* promised(() => mkdir(objects, { recursive: true, mode: 0o700 }));
+      let size: number;
+      if ("take" in from) {
+        size = (yield* promised(() => lstat(into))).size;
+        if (!fits(size)) yield* makeRoom(size);
+        if (!fits(size)) return "full" as const;
+      } else {
+        let asked = 0;
+        const admit = (wanted: number) => {
+          asked = wanted;
+          return fits(wanted);
+        };
+        let copied = yield* from.tree.snapshot(from.copy, into, admit);
+        if (copied === "refused") {
+          yield* makeRoom(asked);
+          if (fits(asked)) copied = yield* from.tree.snapshot(from.copy, into, admit);
         }
-      }),
+        if (copied === "refused") return "full" as const;
+        if (copied === "gone") return "changed" as const;
+        size = copied;
+      }
+      if ((yield* promised(() => hashFile(into))) !== sha256) return "changed" as const;
+      yield* promised(() => chmod(into, 0o600));
+      yield* promised(() => rename(into, target));
+      room.kept = (room.kept ?? 0) + size;
+      return "kept" as const;
+    }).pipe(
+      Effect.ensuring(
+        Effect.promise(() =>
+          rm(into, { force: true }).catch(() => {
+            roomOf(workspaceId).kept = undefined;
+          }),
+        ),
+      ),
+      Effect.uninterruptible,
     );
+  };
+
+  const used = (workspaceId: WorkspaceId) => rooms.get(workspaceId)?.kept;
+
+  const drop = async (workspaceId: WorkspaceId, sha256: string) => {
+    if (!isSha256(sha256)) return 0;
+    const path = join(objectsOf(workspaceId), sha256);
+    const info = await lstat(path).catch(() => undefined);
+    if (info?.isFile() !== true) return 0;
+    await rm(path, { force: true });
+    const room = roomOf(workspaceId);
+    if (room.kept !== undefined) room.kept = Math.max(0, room.kept - info.size);
+    return info.size;
+  };
 
   const fetch = (
     workspaceId: WorkspaceId,
@@ -213,7 +236,7 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       rm(stagedOf(workspaceId), { recursive: true, force: true }).catch(() => undefined),
     );
 
-  return { setAside, keep, fetch, clearStaged, folderOf };
+  return { setAside, keep, used, drop, fetch, clearStaged, folderOf, maxBytes };
 };
 
 export type StoreBodies = ReturnType<typeof storeBodies>;

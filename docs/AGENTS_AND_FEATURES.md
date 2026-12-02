@@ -1401,9 +1401,12 @@ threads, which have no workspace, and memory updates get no shared folder.
     replaced files cost nothing extra.
   - **Room.** The store isn't counted in the 2 GB a copy takes in, so it never makes a copy refuse
     a file. It keeps up to 4 GB of bodies per workspace, a body admitted only once its size fits
-    (room it can't count is no room); past that it logs changes without their bodies, which can't
-    be restored, and tells the orchestrator and you once. Nothing is removed from it yet; the
-    coming sweep keeps what was replaced or deleted for 14 days and is what frees room.
+    (room it can't count is no room). It looks after itself: an earlier version is dropped 14
+    days after it was replaced or deleted, and when a body doesn't fit, the earlier versions
+    replaced longest ago are dropped until the store is under 3 GB. A file's current version is
+    never dropped, and the log marks a dropped version as not kept. Only when the current
+    versions alone fill it does it log changes without their bodies, which can't be restored,
+    and tell the orchestrator and you once.
   - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged
     for a removed workspace; it stops with the server too, a copy under way finishing first, and
     what was set aside but not yet logged is cleared at the next start.
