@@ -356,7 +356,6 @@ function PrDetailView({ threadId, detail }: { threadId: ThreadId; detail: PrDeta
         );
         return;
       default:
-        // Opening a check and asking the agent are the action row's own steps.
         return;
     }
   };

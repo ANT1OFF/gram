@@ -273,11 +273,9 @@ export const fixChecksMessage = (number: number, checks: readonly FailingCheck[]
 export const jobUrl = (job: Pick<CiJobDiagnostic, "repo" | "runId" | "jobId">): string =>
   `https://github.com/${job.repo}/actions/runs/${job.runId}/job/${job.jobId}`;
 
-/** The longest evidence the agent is sent from an inspected job; the rest is on GitHub. */
-const EVIDENCE_LIMIT = 6000;
+const EVIDENCE_SENT_CHARS = 6000;
 
-/** A fence longer than any run of backticks in `text`, so the evidence can't close it early. */
-const fenceFor = (text: string): string =>
+const fenceLongerThanBackticksIn = (text: string): string =>
   "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
 
 /**
@@ -289,10 +287,10 @@ export const fixJobMessage = (job: CiJobDiagnostic): string => {
     .map((e) => `${e.source === "annotation" ? "GitHub annotation" : "Log excerpt"}:\n${e.text}`)
     .join("\n\n");
   const cut =
-    evidence.length > EVIDENCE_LIMIT
-      ? `${evidence.slice(0, EVIDENCE_LIMIT)}\n… (cut; the full log is on GitHub)`
+    evidence.length > EVIDENCE_SENT_CHARS
+      ? `${evidence.slice(0, EVIDENCE_SENT_CHARS)}\n… (cut; the full log is on GitHub)`
       : evidence;
-  const fence = fenceFor(cut);
+  const fence = fenceLongerThanBackticksIn(cut);
   return [
     `The check ${job.name} failed on PR #${job.number} at ${job.headOid.slice(0, 7)}: ${jobUrl(job)}`,
     ...(job.failingStep ? [`Failing step: ${job.failingStep}`] : []),

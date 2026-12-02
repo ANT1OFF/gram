@@ -99,7 +99,6 @@ function JobEvidence({
 }: {
   threadId: ThreadId;
   repo: string;
-  /** Whether the check failed, so the agent can be asked to fix it. */
   failing: boolean;
   selection: CiDiagnosticSelection;
 }) {
