@@ -1,12 +1,21 @@
-import {
-  isCompanionCommand,
-  type CompanionCommand,
-  type CompanionGlobalKeysResult,
-  type DesktopBridge,
+import type {
+  CompanionCommand,
+  CompanionGlobalKeysResult,
+  DesktopBridge,
 } from "@gram/contracts/desktop-bridge";
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
+
+const COMMANDS: Readonly<Record<CompanionCommand, true>> = {
+  summon: true,
+  talk: true,
+  "talk-start": true,
+  "talk-stop": true,
+};
+
+const isCompanionCommand = (value: unknown): value is CompanionCommand =>
+  typeof value === "string" && Object.hasOwn(COMMANDS, value);
 
 /** The renderer argument main gives the companion window, so its page knows to be only that. */
 export const COMPANION_ARG = "--gram-companion";
