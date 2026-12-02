@@ -10,6 +10,7 @@ import {
   type UserInput,
   type QueuedInput,
   type GramUIMessage,
+  screenLine,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { basename } from "node:path";
@@ -124,6 +125,9 @@ export const userParts = (input: UserInput, messageId: string): GramUIMessage["p
   ...(input.waitNote === undefined
     ? []
     : [{ type: "data-wait-note" as const, id: messageId, data: { text: input.waitNote } }]),
+  ...(input.screen === undefined
+    ? []
+    : [{ type: "data-screen" as const, id: messageId, data: input.screen }]),
 ];
 
 /** The user message a turn opens with. */
@@ -189,10 +193,14 @@ export const inputForAgent = (
   threadId: ThreadId,
   stored: UserInput,
 ): Effect.Effect<UserInput> => {
-  const { author: _, writtenBy, ...named } = stored;
-  const line = writtenBy === undefined ? undefined : writerLine(writtenBy);
+  const { author: _, writtenBy, screen, ...named } = stored;
+  const writer = writtenBy === undefined ? undefined : writerLine(writtenBy);
+  const lines = [
+    ...(screen === undefined ? [] : [screenLine(screen)]),
+    ...(writer === undefined ? [] : [writer]),
+  ];
   const { conversation, ...rest } =
-    line === undefined ? named : { ...named, text: `${line}\n${named.text}` };
+    lines.length === 0 ? named : { ...named, text: `${lines.join("\n")}\n${named.text}` };
   if (conversation !== undefined) {
     return store.getThread(threadId).pipe(
       Effect.option,

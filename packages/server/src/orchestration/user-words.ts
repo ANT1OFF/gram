@@ -22,7 +22,7 @@ export interface UserWords {
   readonly files: ReadonlyArray<string>;
 }
 
-const TYPED_DATA_PARTS: ReadonlySet<string> = new Set(["data-wait-note"]);
+const TYPED_DATA_PARTS: ReadonlySet<string> = new Set(["data-wait-note", "data-screen"]);
 
 /** The user's own messages in an orchestrator's transcript, oldest first. */
 export const userMessagesOf = (messages: ReadonlyArray<GramUIMessage>): ReadonlyArray<UserWords> =>

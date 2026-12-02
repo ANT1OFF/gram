@@ -1,4 +1,8 @@
-import type { CompanionCorner, CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
+import type {
+  CompanionCorner,
+  CompanionLook,
+  CompanionWorkspaces,
+} from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { app, screen, type BrowserWindow, type WebContents } from "electron";
@@ -20,6 +24,8 @@ import {
 } from "./geometry.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
+import { hyprlandAwareness, readHidden, readLookRequest } from "./awareness.ts";
+import { macAwareness } from "./awareness-mac.ts";
 import {
   areaFor,
   floatAppWindows,
@@ -130,6 +136,25 @@ const compositorOrElectronPlacer = (
     perCssPixel: async (at, page) =>
       page.ratio === undefined ? page.zoom : page.ratio / (await hyprland.scaleAt(at)),
   };
+};
+
+type Awareness = Pick<ReturnType<typeof hyprlandAwareness>, "focused" | "look">;
+
+const awarenessFor = (
+  window: () => BrowserWindow | undefined,
+  title: string,
+): Awareness | undefined => {
+  if (process.platform === "darwin") {
+    const mac = macAwareness(window);
+    return { focused: mac.focused, look: (hidden) => mac.look(hidden) };
+  }
+  const socket = waylandHyprland();
+  return socket === undefined
+    ? undefined
+    : hyprlandAwareness({
+        socket,
+        isCompanion: (each) => each.pid === process.pid && each.title === title,
+      });
 };
 
 interface Stored {
@@ -444,6 +469,31 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   ipc.on(Channels.companionWorkspaces, (event, input) => {
     const list = readWorkspaces(input);
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
+  });
+  const awareness = awarenessFor(() => (live() ? win : undefined), deps.title);
+  ipc.handle(Channels.companionFocused, async (input, event) => {
+    const hidden = readHidden(input);
+    if (hidden === undefined || !own(event.sender) || awareness === undefined) return undefined;
+    return awareness.focused(hidden).catch((error: unknown) => {
+      log("companion: focused", error);
+      return undefined;
+    });
+  });
+  let looking = false;
+  ipc.handle(Channels.companionLook, async (input, event): Promise<CompanionLook> => {
+    const request = readLookRequest(input);
+    if (request === undefined || !own(event.sender)) return { ok: false, reason: "failed" };
+    if (awareness === undefined) return { ok: false, reason: "unsupported" };
+    if (looking) return { ok: false, reason: "failed" };
+    looking = true;
+    try {
+      return await awareness.look(request.hidden, request.whole);
+    } catch (error) {
+      log("companion: look", error);
+      return { ok: false, reason: "failed" };
+    } finally {
+      looking = false;
+    }
   });
   ipc.on(Channels.companionDragEnd, (event) => {
     if (own(event.sender)) void endDrag();

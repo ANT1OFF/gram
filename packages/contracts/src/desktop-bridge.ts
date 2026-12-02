@@ -1,4 +1,5 @@
 import type { DesktopWindows } from "./app-windows.ts";
+import type { ScreenContext } from "./companion-awareness.ts";
 import type { DeviceRefusalReason, SignedTurnGrant } from "./device.ts";
 import type { DesktopPreview } from "./preview.ts";
 import type { DesktopPages } from "./page-url.ts";
@@ -540,6 +541,23 @@ export interface CompanionWorkspaces {
   readonly current: string | undefined;
 }
 
+/**
+ * One "look at this" picture, or why there is none: no window to look at, one on the person's hidden
+ * list, one not on screen, no permission to capture the screen, no way to on this desktop, or the
+ * capture failed.
+ */
+export type CompanionLook =
+  | {
+      readonly ok: true;
+      readonly png: Uint8Array;
+      readonly app: string;
+      readonly title?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "none" | "hidden" | "offscreen" | "permission" | "unsupported" | "failed";
+    };
+
 export interface DesktopCompanion {
   /** This window is the companion window. */
   readonly isWindow: boolean;
@@ -583,6 +601,20 @@ export interface DesktopCompanion {
   setWorkspaces?(list: CompanionWorkspaces): void;
   /** In the companion window: the person picked `workspaceId` in the tray's Workspace menu. */
   onPickWorkspace?(callback: (workspaceId: string) => void): () => void;
+  /**
+   * From the companion window, as the person sends a message: the app they were last in other
+   * than the companion, and its title unless `hidden` names it. Read then, never watched. Absent
+   * where the shell can't tell.
+   */
+  focused?(hidden: readonly string[]): Promise<ScreenContext | undefined>;
+  /**
+   * From the companion window, when the person asks: one picture of the window they were last in,
+   * or with `whole` its screen, never with the companion in it. Kept nowhere by the shell.
+   */
+  look?(request: {
+    readonly hidden: readonly string[];
+    readonly whole?: boolean;
+  }): Promise<CompanionLook>;
 }
 
 export interface DesktopBridge extends DesktopWindows {

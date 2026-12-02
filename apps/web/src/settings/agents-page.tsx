@@ -2,6 +2,7 @@ import { AgentChecks } from "@/launch-checks/tool-checks";
 
 import { AgentsSection } from "./agents-section";
 import { YourBrowserSection } from "./browser-section";
+import { CompanionAwarenessSection } from "./companion-awareness-section";
 import { CustomModelsSection } from "./custom-models-section";
 import { SettingsGroup } from "./settings-group";
 
@@ -14,6 +15,7 @@ export function AgentsPage() {
       <AgentChecks />
       <AgentsSection />
       <YourBrowserSection />
+      <CompanionAwarenessSection />
       <SettingsGroup
         label="Custom models"
         card={false}

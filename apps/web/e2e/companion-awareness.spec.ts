@@ -1,0 +1,183 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// The companion knowing what the person is in, and looking when asked. The desktop shell is a
+// fake: `window.gram.companion` answers what the compositor would, records each call, and holds a
+// capture open until the test lets it finish. Nothing here reads or captures the host's screen.
+
+const MOCK_SETTINGS_KEY = "gram.mock.settings";
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+interface Fake {
+  readonly calls: { focused: unknown[]; look: unknown[] };
+  screen: { app: string; title?: string; hidden?: boolean };
+  release: () => void;
+}
+
+const start = async (page: Page, settings: Record<string, unknown> = {}) => {
+  await page.addInitScript(
+    ([key, more, png]) => {
+      sessionStorage.setItem(key, JSON.stringify(more));
+      let hold: Promise<void> = Promise.resolve();
+      let release: (() => void) | undefined;
+      const fake = {
+        calls: { focused: [] as unknown[], look: [] as unknown[] },
+        screen: { app: "Firefox", title: "PR #1188" } as Record<string, unknown>,
+        release: () => release?.(),
+        holdNext: () => {
+          hold = new Promise((done) => {
+            release = done;
+          });
+        },
+      };
+      (window as unknown as { fake: unknown }).fake = fake;
+      const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+      Object.defineProperty(window, "gram", {
+        configurable: true,
+        value: {
+          platform: "linux",
+          onMenu: () => () => {},
+          onNotificationClick: () => () => {},
+          onNotificationAction: () => () => {},
+          withdrawNotification() {},
+          notify() {},
+          setBadge() {},
+          setTitleBarTheme() {},
+          setVibrancy() {},
+          setMenuShortcuts() {},
+          reportConnection() {},
+          windowLayout: async () => null,
+          setWindowLayout() {},
+          listFonts: async () => [],
+          openExternal: async () => true,
+          copyText: async () => {},
+          getPathForFile: () => "",
+          updates: {
+            autoCheck: async () => false,
+            onProgress: () => () => {},
+            check: async () => ({
+              available: false,
+              unavailable: true,
+              currentVersion: "0.0.0",
+              canSelfInstall: false,
+            }),
+          },
+          companion: {
+            isWindow: true,
+            open: async () => {},
+            close: async () => {},
+            fit() {},
+            moveBy: async () => {},
+            placement: async () => "top-right",
+            onClosed: () => () => {},
+            focused: async (hidden: unknown) => {
+              fake.calls.focused.push(hidden);
+              return { ...fake.screen };
+            },
+            look: async (request: unknown) => {
+              fake.calls.look.push(request);
+              await hold;
+              return { ok: true, png: bytes, app: "Firefox", title: "PR #1188" };
+            },
+          },
+        },
+      });
+    },
+    [MOCK_SETTINGS_KEY, settings, PNG] as const,
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-deps");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  await expect(bubble).toBeVisible();
+  return bubble;
+};
+
+const calls = (page: Page) =>
+  page.evaluate(() => {
+    const fake = (window as unknown as { fake: Fake }).fake;
+    return { focused: fake.calls.focused.length, look: fake.calls.look.length };
+  });
+
+test("a sent message carries what the person is in, shown under it, titles hidden for listed apps", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  await expect(bubble.getByTestId("companion-sends")).toHaveText("Sends what you're in");
+  const input = bubble.getByLabel("Message the orchestrator");
+  await input.fill("Why is the panel blank?");
+  await input.press("Enter");
+  const note = bubble.getByTestId("companion-screen-note").last();
+  await expect(note).toHaveText("Firefox — PR #1188");
+  const hidden = await page.evaluate(
+    () => (window as unknown as { fake: Fake }).fake.calls.focused.at(-1) as string[],
+  );
+  expect(hidden).toContain("1Password");
+
+  await page.evaluate(() => {
+    (window as unknown as { fake: Fake }).fake.screen = { app: "1Password", hidden: true };
+  });
+  await input.blur();
+  await input.focus();
+  await expect(bubble.getByTestId("companion-sends")).toHaveText("Sends 1Password, title hidden");
+  await input.fill("And now?");
+  await input.press("Enter");
+  await expect(bubble.getByTestId("companion-screen-note").last()).toHaveText(
+    "1Password · title hidden",
+  );
+});
+
+test("the first look in a thread asks with a card; Don't takes nothing, Allow looks with a mark", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  await bubble.getByTestId("companion-look").click();
+  const ask = bubble.getByTestId("companion-look-ask");
+  await expect(ask).toContainText("Look at Firefox — PR #1188?");
+  await ask.getByRole("button", { name: "Don't" }).click();
+  await expect(ask).toHaveCount(0);
+  expect((await calls(page)).look).toBe(0);
+
+  await bubble.getByTestId("companion-look").click();
+  await page.evaluate(() =>
+    (window as unknown as { fake: { holdNext: () => void } }).fake.holdNext(),
+  );
+  await bubble
+    .getByTestId("companion-look-ask")
+    .getByRole("button", { name: "Allow in this thread" })
+    .click();
+  await expect(bubble.getByTestId("companion-looking")).toBeVisible();
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-looking", "true");
+  await page.evaluate(() => (window as unknown as { fake: Fake }).fake.release());
+  await expect(bubble.getByTestId("companion-looking")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).not.toHaveAttribute("data-looking", "true");
+  const capture = bubble.getByTestId("companion-capture");
+  await expect(capture).toContainText("Firefox — PR #1188.png");
+  await capture.getByRole("button", { name: "Remove the picture" }).click();
+  await expect(capture).toHaveCount(0);
+
+  const input = bubble.getByLabel("Message the orchestrator");
+  await input.fill("look at this");
+  await input.press("Enter");
+  await expect(bubble.getByTestId("companion-look-ask")).toHaveCount(0);
+  const own = bubble.getByTestId("companion-own").last();
+  await expect(own).toContainText("look at this");
+  await expect(own.getByRole("list", { name: "Attached files" })).toContainText(
+    "Firefox — PR #1188.png",
+  );
+  expect((await calls(page)).look).toBe(2);
+});
+
+test("with both turned off, nothing of the screen is read and there is no look", async ({
+  page,
+}) => {
+  const bubble = await start(page, { companion: { ambient: false, look: "off" } });
+  await expect(bubble.getByTestId("companion-look")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
+  const input = bubble.getByLabel("Message the orchestrator");
+  await input.fill("look at this");
+  await input.press("Enter");
+  await expect(bubble.getByTestId("companion-own").last()).toContainText("look at this");
+  await expect(bubble.getByTestId("companion-screen-note")).toHaveCount(0);
+  expect(await calls(page)).toEqual({ focused: 0, look: 0 });
+});

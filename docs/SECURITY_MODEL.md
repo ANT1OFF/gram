@@ -46,6 +46,24 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
 
+### What the companion sees
+
+- **Only as you send, only to that thread.** With "Send what I'm in" on (the default), the
+  companion reads the app you were last in and its window title from the compositor when you send
+  a message (and when you click into its input, to say what will go), and the agent reads it as
+  one line above your words. Nothing watches your screen in between, and it is sent nowhere else.
+- **A picture only when you ask.** "Look at this" (its button, or asking in words) takes one
+  picture of the window you were last in. The first time in each thread it asks with a card, unless
+  you set it to Allow or Off. There is no timer and no background capture. The picture stays in
+  the companion's memory until you send it, goes with that one message, and is never stored apart
+  from it. On Hyprland the companion's own window is made see-through for that frame when it
+  overlaps, so it is never in the picture; on macOS content protection keeps it out.
+- **Hidden apps.** Titles of the apps on your list (password managers by default) are never sent,
+  and the companion won't take a picture of them. An entry also matches words in a window title,
+  for a bank in a browser tab. The shell enforces the list as well as the page.
+- **Approvals are unchanged.** Both run on your own action in the companion; an agent can't call
+  either, and neither changes what a thread may do.
+
 ## Approvals and autonomy
 
 - **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each

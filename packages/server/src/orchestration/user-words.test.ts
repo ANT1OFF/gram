@@ -64,6 +64,21 @@ describe("userMessagesOf", () => {
   });
 });
 
+describe("userMessagesOf, from the companion", () => {
+  it("keeps what the user typed with what they were in on their screen", () => {
+    const fromCompanion = message(
+      "u3",
+      "user",
+      [
+        { type: "text", text: "Why is this blank?" },
+        { type: "data-screen", id: "u3", data: { app: "Firefox", title: "PR #1188" } },
+      ],
+      "user",
+    );
+    expect(userMessagesOf([fromCompanion])).toEqual([{ text: "Why is this blank?", files: [] }]);
+  });
+});
+
 describe("withUserWords", () => {
   it("puts the user's words after the text, under a line that says whose they are", () => {
     expect(withUserWords("Fix the crash.", [{ text: "the log", files: [] }])).toBe(
