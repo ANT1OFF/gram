@@ -1143,7 +1143,9 @@
         "packages/server/src/rpc/handlers/computer-view.ts",
         "packages/contracts/src/rpc/computer-view.ts",
         "apps/web/src/api/computer-view/**",
-        "apps/web/src/settings/private-screen-section.tsx"
+        "apps/web/src/settings/private-screen-section.tsx",
+        "packages/contracts/src/companion-awareness.ts",
+        "apps/web/src/settings/companion-awareness-section.tsx"
       ],
       "tests": [
         "apps/web/src/companion/**/*.test.{ts,tsx}",
@@ -1156,7 +1158,10 @@
         "apps/web/e2e/companion.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",
-        "apps/web/e2e-embed/companion.spec.ts"
+        "apps/web/e2e-embed/companion.spec.ts",
+        "packages/contracts/src/companion-awareness.test.ts",
+        "packages/server/src/attachments/captures.test.ts",
+        "apps/web/e2e/companion-awareness.spec.ts"
       ],
       "docs": [
         "docs/SECURITY_MODEL.md#the-companion",
@@ -1166,7 +1171,9 @@
         "docs/design/mocks/companion-mode/kit.md",
         "docs/design/mocks/companion-mode/animated-avatars.md",
         "docs/design/mocks/companion-mode/avatar-kit.md",
-        "docs/EMBEDDED_WEB_APP.md"
+        "docs/EMBEDDED_WEB_APP.md",
+        "docs/SECURITY_MODEL.md#what-the-companion-sees",
+        "docs/design/mocks/companion-awareness/brief.md"
       ],
       "ui": {
         "where": "Ctrl+Alt+6, or Companion mode in the command palette",

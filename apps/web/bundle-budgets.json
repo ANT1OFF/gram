@@ -5,7 +5,7 @@
   "routeKb": {
     "default": 140,
     "t/$threadId": 920,
-    "settings.agents": 260,
+    "settings.agents": 266,
     "new": 404,
     "w/$workspaceId.memory": 320,
     "settings.workspaces_.$workspaceId": 336,

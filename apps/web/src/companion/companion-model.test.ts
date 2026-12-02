@@ -375,6 +375,14 @@ describe("historyOf", () => {
     expect(historyOf(messages).map((m) => m.parts[0]?.type)).toEqual(["text", "data-mock", "text"]);
     expect(historyOf(messages, 1)).toHaveLength(1);
   });
+
+  it("keeps a message the person sent with what they were in", () => {
+    const sent = message("user", [
+      { type: "text", text: "why?" },
+      { type: "data-screen", data: { app: "Firefox", title: "PR #1188" } },
+    ]);
+    expect(historyOf([sent])).toEqual([sent]);
+  });
 });
 
 const endedAs = (phase: string) => ({ id: phase, title: phase, phase, at: 1 }) as never;

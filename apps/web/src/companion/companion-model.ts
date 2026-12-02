@@ -147,7 +147,7 @@ export const textOf = (message: GramUIMessage): string =>
 
 const fromGram = (message: GramUIMessage): boolean =>
   message.metadata?.author === "server" ||
-  message.parts.some((part) => part.type.startsWith("data-"));
+  message.parts.some((part) => part.type.startsWith("data-") && part.type !== "data-screen");
 
 /** The person's last words and the agent's reply after them, which is all the bubble shows. */
 export function lastExchange(messages: readonly GramUIMessage[]): {

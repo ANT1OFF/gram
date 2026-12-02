@@ -58,6 +58,7 @@ import type {
   TurnId,
   TurnUndoData,
 } from "@gram/contracts";
+import { userNoteParts } from "./mock-user-parts";
 import {
   AWAITED_HOST_ID,
   browserUseAllowed,
@@ -939,9 +940,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
           filename: attachment.name ?? attachment.path,
           url: `file://${attachment.path}`,
         })),
-        ...(waitNote === undefined
-          ? []
-          : [{ type: "data-wait-note" as const, id, data: { text: waitNote } }]),
+        ...userNoteParts(id, waitNote, input.screen),
       ],
     });
     this.#update(runtime, { lastActivityAt: Date.now() });

@@ -238,6 +238,8 @@ export interface UploadFile {
   readonly mediaType: string;
   /** The bytes, base64-encoded. */
   readonly data: string;
+  /** A companion "look at this" picture, which the server keeps apart and deletes after its turn. */
+  readonly capture?: boolean;
 }
 
 /** Where an upload goes: an existing thread, or staged for a `/new` draft until `createThread`. */

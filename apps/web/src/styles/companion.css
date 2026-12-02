@@ -116,6 +116,13 @@
 :root[data-companion-window] .companion-pebble[data-file-over]:focus-visible {
   box-shadow: 0 0 0 2px var(--accent);
 }
+/* Looking at the person's screen: a wider accent ring, held for as long as the capture runs. */
+[data-looking] .companion-pebble {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 5px color-mix(in oklab, var(--accent) 35%, transparent);
+  border-radius: var(--companion-radius, 9999px);
+}
 .companion-figure,
 .companion-figure > * {
   display: block;

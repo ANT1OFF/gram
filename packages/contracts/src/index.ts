@@ -7,6 +7,7 @@ export * from "./usage-limit-history.ts";
 export * from "./agent-support.ts";
 export * from "./task-preflight.ts";
 export * from "./assist.ts";
+export * from "./companion-awareness.ts";
 export * from "./companion-skin.ts";
 export * from "./companion-kit.ts";
 export * from "./companion-kit-geometry.ts";

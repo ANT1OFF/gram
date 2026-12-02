@@ -6,6 +6,9 @@ import { useApi } from "@/api/context";
 import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { LOOK_OPTIONS } from "@/settings/companion-awareness-section";
+import { useSaveSettings } from "@/settings/use-save-settings";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
@@ -14,6 +17,7 @@ import { focusChoice } from "./companion-focus";
 import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { SkinPicker } from "./skin-picker";
+import { useAwarenessSettings } from "./companion-awareness";
 
 const RECONNECT_WORDS = {
   idle: "Connected tools gone quiet?",
@@ -181,6 +185,56 @@ function WorkspacePicker() {
   );
 }
 
+const failed = (error: unknown) => console.error("companion: awareness setting", error);
+
+function AwarenessSettings() {
+  const { ambient, look } = useAwarenessSettings();
+  const save = useSaveSettings();
+  return (
+    <div
+      data-testid="companion-awareness"
+      className="flex flex-col gap-2 border-t border-edge pt-2 text-meta"
+    >
+      <span className="font-semibold text-muted-foreground">Awareness</span>
+      <label className="flex items-center justify-between gap-2">
+        <span>Send what I&apos;m in</span>
+        <Switch
+          data-testid="companion-ambient"
+          checked={ambient}
+          onCheckedChange={(next) => void save({ companion: { ambient: next } }).catch(failed)}
+        />
+      </label>
+      <div className="flex items-center justify-between gap-2">
+        <span id="companion-look-label">Look at this</span>
+        <div
+          role="radiogroup"
+          aria-labelledby="companion-look-label"
+          className="flex rounded-md border border-edge p-0.5"
+        >
+          {LOOK_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={look === option.value}
+              data-testid="companion-look-mode"
+              data-mode={option.value}
+              onClick={() => void save({ companion: { look: option.value } }).catch(failed)}
+              className={cn(
+                "rounded-xs px-2 py-0.5 text-muted-foreground hover:bg-surface-2",
+                look === option.value && "bg-surface-2 font-medium text-foreground",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <span className="text-subtle">Hidden apps are in Settings → Agents.</span>
+    </div>
+  );
+}
+
 /**
  * The small popover a right-click on the icon opens: how see-through the glass is, applied as it
  * is dragged and kept, the look to wear (customizing one is in the title bar button's setup), and
@@ -243,6 +297,7 @@ export function Customize({
         <span>Look</span>
         <SkinPicker value={skin} onChange={setSkin} compact />
       </div>
+      <AwarenessSettings />
       {threadId !== undefined && (
         <div className="flex items-center justify-between gap-2 text-meta">
           <span className="min-w-0 text-muted-foreground">{RECONNECT_WORDS[reconnect]}</span>
