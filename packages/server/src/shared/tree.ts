@@ -146,6 +146,28 @@ export const copyBounded = async (from: FileHandle, into: string, size: number) 
   }
 };
 
+/**
+ * Whether nothing is at `path` under `root` by that exact spelling, in every part: on a file
+ * system that matches names without regard to case or normalization, a file or a folder above it
+ * renamed to another spelling leaves the old path gone, though it still opens.
+ */
+export const goneByName = async (root: string, path: string): Promise<boolean> => {
+  const absolute = join(root, ...path.split("/"));
+  const there = await lstat(absolute).then(
+    () => true,
+    (error: unknown) => (codeOf(error) === "ENOENT" ? false : undefined),
+  );
+  if (there !== true) return there === false;
+  let folder = root;
+  for (const part of path.split("/")) {
+    const names = await readdir(folder).catch(() => undefined);
+    if (names === undefined) return false;
+    if (!names.includes(part)) return true;
+    folder = join(folder, part);
+  }
+  return false;
+};
+
 /** A file's SHA-256, read without following a link. */
 export const hashFile = async (path: string): Promise<string> => {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));

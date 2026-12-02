@@ -1422,6 +1422,26 @@ threads, which have no workspace, and memory updates get no shared folder.
   reaches it, holds a file back (too large, or a name kept back above, with its path) or refuses
   a round's deletes. Each is said once when it starts, not every round, and a limit again only
   after that copy has fallen back under 75% of it.
+- **Seeing the whole folder from its log.** The orchestrator and workers have two tools that
+  only read, answered from the log after a listing of the control plane's folder has logged
+  whatever it holds that the log doesn't (a file changed outside the sync), so the log and the
+  folder agree when they answer. A name that a case-insensitive file system matches only by
+  another spelling counts as gone.
+  - `shared_ls {prefix, sort, writer, limit, offset}` lists every file whether or not it is on
+    the caller's machine: size, writer (the thread the round put the change down to, a
+    description, not a right), when written, when a tool last read it (`shared_wait` counts as a
+    read until files are fetched on demand), whether the caller's copy holds it, and how many
+    versions it has. `sort` is `size` (largest first), `age` (oldest first) or `read` (never read
+    first).
+  - `shared_history {path, limit, offset}` lists a path's versions, newest first, and whether the
+    store still keeps each earlier one's body.
+  - An answer holds at most 500 rows and about 48,000 characters; `next` is the `offset` of the
+    rest. Unknown fields, a `..` in any spelling and over-long paths are refused, and a refusal
+    never repeats an absolute path.
+  - Once a week while the folder is past half of what a copy takes in (1 GB or 2,500 files), the
+    orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last
+    written and read, and the largest that has gone a week unwritten and unread as the one to take
+    out first. You aren't notified of it.
 - **What a session knows of its copy.** A session's instructions say how many files the folder
   holds and how large it is, and how its copy stands: complete as of a time (24-hour, UTC), or
   still arriving, with how many of the files are there and that old and large files come last.

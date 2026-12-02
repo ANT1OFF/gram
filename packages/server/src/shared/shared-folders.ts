@@ -37,9 +37,13 @@ import {
 } from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
+import { type SharedManage, sharedManage } from "./manage.ts";
+import { tidyNotice } from "./tidy.ts";
+import { sharedLog } from "./shared-log.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
+export type { SharedManage } from "./manage.ts";
 export { sessionFolder, unarrivedFiles } from "./copy-status.ts";
 export { sharedFolderNote } from "./note.ts";
 import {
@@ -130,6 +134,11 @@ export interface SharedFoldersShape {
    * at that hash. `undefined` for a thread with no folder.
    */
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
+  /**
+   * The read-only tools' answers from the log, `shared_ls` and `shared_history`, and a tool's read
+   * of a path recorded.
+   */
+  readonly manage: SharedManage;
 }
 
 export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersShape>()(
@@ -288,12 +297,19 @@ export const makeSharedFolders = (
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
     const speak = speakOf(tell, told);
+    const log = versions === undefined ? undefined : sharedLog(versions.sql);
     const store =
       versions === undefined
         ? undefined
         : yield* makeSharedStore(dataDir, {
             ...versions,
             every: versions.every ?? every,
+            swept: (workspaceId, latest, now) =>
+              Effect.gen(function* () {
+                const reads = yield* sharedLog(versions.sql).reads(workspaceId);
+                const tidy = tidyNotice(workspaceId, latest, reads, now);
+                yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
+              }).pipe(Effect.ignore),
             trouble: (workspaceId, trouble, holds) =>
               tell(
                 `store-${trouble} server ${workspaceId}`,
@@ -593,7 +609,16 @@ export const makeSharedFolders = (
 
     const { statusOf, arrival } = copyStatus(treeOf, lastRound, store?.last);
 
+    const manage = sharedManage({
+      store,
+      log,
+      folderOf,
+      rounds: lastRound,
+      threads: versions?.threads ?? Effect.succeed([]),
+    });
+
     return SharedFolders.of({
+      manage,
       statusOf,
       arrival,
       forSession,
