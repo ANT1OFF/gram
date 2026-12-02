@@ -105,7 +105,7 @@ export interface CompanionState {
   readonly focuses: readonly FocusSource[];
   /** The focus it is turned to now, by id; absent follows workspaces as before. */
   readonly focus: string | undefined;
-  /** A desktop notification when a task it follows ends. */
+  /** A desktop notification when something urgent comes: an ask, or work that failed. */
   readonly pings: boolean;
   /** The setup dialog is open in full Gram. */
   readonly setupOpen: boolean;

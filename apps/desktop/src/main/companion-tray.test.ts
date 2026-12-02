@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ Menu: {}, Tray: vi.fn() }));
 
-const { trayMenu } = await import("./companion-tray.ts");
+const { dndUntilLabel, trayMenu } = await import("./companion-tray.ts");
 
 const actions = {
   toggleShown: () => undefined,
@@ -64,5 +64,54 @@ describe("the companion's tray menu", () => {
     expect(
       trayMenu({ ...actions, pickWorkspace: vi.fn() }, undefined).map((i) => i.label),
     ).not.toContain("Workspace");
+  });
+});
+
+const submenuOf = (menu: ReturnType<typeof trayMenu>) => {
+  const item = menu.find((each) => String(each.label).startsWith("Do not disturb"));
+  if (!Array.isArray(item?.submenu)) throw new Error("no Do not disturb submenu");
+  return { label: item.label, items: item.submenu };
+};
+
+describe("the tray's do not disturb", () => {
+  const at = new Date(2026, 11, 2, 14, 32).getTime();
+  it("offers the times while off, and a pick reaches the companion", () => {
+    const doNotDisturb = vi.fn();
+    const { label, items } = submenuOf(
+      trayMenu({ ...actions, doNotDisturb }, undefined, undefined, at),
+    );
+    expect(label).toBe("Do not disturb");
+    expect(items.map((item) => item.label)).toEqual([
+      "For 30 minutes",
+      "For 1 hour",
+      "Until 08:00 tomorrow",
+      "Until I turn it off",
+    ]);
+    items[1]?.click?.(undefined as never, undefined, undefined as never);
+    expect(doNotDisturb).toHaveBeenCalledWith("1h");
+  });
+  it("says until when and how many wait while on, and turns off", () => {
+    const doNotDisturb = vi.fn();
+    const { label, items } = submenuOf(
+      trayMenu({ ...actions, doNotDisturb }, undefined, { dnd: at + 60 * 60_000, waiting: 2 }, at),
+    );
+    expect(label).toBe("Do not disturb (on)");
+    expect(items.slice(0, 3).map((item) => item.label)).toEqual([
+      "On until 15:32",
+      "2 waiting",
+      "Turn off",
+    ]);
+    items[2]?.click?.(undefined as never, undefined, undefined as never);
+    expect(doNotDisturb).toHaveBeenCalledWith("end");
+  });
+  it("reads as off once its time has passed", () => {
+    const { label } = submenuOf(
+      trayMenu({ ...actions, doNotDisturb: vi.fn() }, undefined, { dnd: at - 1, waiting: 0 }, at),
+    );
+    expect(label).toBe("Do not disturb");
+  });
+  it("names tomorrow", () => {
+    expect(dndUntilLabel(new Date(2026, 11, 3, 8).getTime(), at)).toBe("until tomorrow 08:00");
+    expect(dndUntilLabel("off", at)).toBe("until you turn it off");
   });
 });

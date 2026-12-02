@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion nudges directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        position: relative;
+        min-height: 440px;
+        background: var(--surface-1);
+        overflow: hidden;
+        font-size: 13px;
+      }
+      .win {
+        position: absolute;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-md);
+        background: var(--surface-2);
+        display: flex;
+        flex-direction: column;
+      }
+      .win > .bar {
+        height: 22px;
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+        font-size: 11px;
+        color: var(--fg-subtle);
+      }
+      .win.full {
+        inset: 0;
+        border-radius: 0;
+      }
+      .win.lifted {
+        border-color: var(--border-strong);
+        box-shadow: 0 10px 28px color-mix(in oklab, var(--surface-1) 60%, transparent);
+      }
+      .corner {
+        position: absolute;
+        right: 16px;
+        bottom: 16px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .pebble {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+        display: grid;
+        place-items: center;
+        flex: none;
+        transition: opacity 0.2s;
+      }
+      .pebble::after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--fg-subtle);
+      }
+      .pebble.working::after {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: var(--accent);
+      }
+      .pebble.needs::after {
+        background: var(--status-needs-mark);
+      }
+      .pebble.failed {
+        background: var(--danger);
+      }
+      .pebble.failed::after {
+        background: var(--on-accent);
+      }
+      .pebble.faded {
+        opacity: 0.18;
+      }
+      .pebble .count {
+        position: absolute;
+        top: -4px;
+        right: -4px;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 8px;
+        font-size: 10px;
+        line-height: 16px;
+        text-align: center;
+        background: var(--status-needs-mark);
+        color: var(--surface-1);
+        font-weight: 600;
+      }
+      .pebble .count.plain {
+        background: var(--fg-muted);
+      }
+      .pebble .mark {
+        position: absolute;
+        bottom: -3px;
+        right: -3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--surface-2);
+        border: 1px solid var(--border-strong);
+        display: grid;
+        place-items: center;
+        color: var(--fg-muted);
+      }
+      .pebble .mark i {
+        width: 10px;
+        height: 10px;
+      }
+      .sheet {
+        width: 300px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .sheet.narrow {
+        width: 260px;
+      }
+      .eyebrow {
+        font-size: 11px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--fg-muted);
+      }
+      .eyebrow.needs {
+        color: var(--warning-text);
+      }
+      .eyebrow.fail {
+        color: var(--danger-text);
+      }
+      .eyebrow .time {
+        margin-left: auto;
+        font-weight: 400;
+        color: var(--fg-subtle);
+      }
+      .pill {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-radius: 999px;
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+        padding: 6px 8px 6px 12px;
+        max-width: 360px;
+        white-space: nowrap;
+      }
+      .pill .truncate {
+        min-width: 0;
+      }
+      .inline {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .line {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        font-size: 12px;
+      }
+      .line .ws {
+        color: var(--fg-subtle);
+        flex: none;
+        width: 64px;
+      }
+      .sw {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex: none;
+        transform: translateY(-1px);
+      }
+      .sw.n {
+        background: var(--status-needs-mark);
+      }
+      .sw.d {
+        background: var(--success);
+      }
+      .sw.x {
+        background: var(--danger);
+      }
+      .sw.w {
+        background: var(--accent);
+      }
+      .menu.floating {
+        position: absolute;
+        width: 220px;
+      }
+      .tag {
+        position: absolute;
+        left: 12px;
+        top: 34px;
+        font-size: 11px;
+        color: var(--fg-subtle);
+        max-width: 280px;
+      }
+      .ghostspot {
+        position: absolute;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 1px dashed var(--border-strong);
+      }
+      .cursor {
+        position: absolute;
+        width: 0;
+        height: 0;
+        border-left: 7px solid var(--fg);
+        border-top: 5px solid transparent;
+        border-bottom: 5px solid transparent;
+        transform: rotate(-120deg);
+      }
+      .hint {
+        border-radius: 999px;
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+        padding: 6px 12px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        max-width: 300px;
+      }
+      .section-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        color: var(--fg-subtle);
+        text-transform: none;
+      }
+    </style>
+    <script type="application/json" id="mock-tweaks">
+      [{ "name": "allws", "label": "All workspaces", "type": "boolean", "default": true }]
+    </script>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Where the companion speaks up, how quiet time and do-not-disturb show, and where the away
+        summary lives. Each direction has the same states: urgent, normal, queued (quiet time), do
+        not disturb, away. The last board is shared by all three: getting out of the way. Pick one
+        by name.
+      </p>
+
+      <!-- A ───────────────────────────────────────────── -->
+      <section
+        class="board"
+        data-name="A Drop card"
+        data-size="560x440"
+        data-states="urgent,normal,queued,dnd,away"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="win" style="left: 12px; top: 12px; right: 120px; bottom: 60px">
+              <div class="bar">editor · apps/web/src/review</div>
+            </div>
+
+            <div class="corner" data-when="urgent">
+              <div class="sheet">
+                <div class="eyebrow needs">
+                  <i data-icon="alert"></i> Needs you · gram<span class="time">14:32</span>
+                </div>
+                <div>Allow <span class="mono">bun run e2e companion.spec.ts</span>?</div>
+                <div class="inline">
+                  <button class="btn sm primary" type="button">Allow</button>
+                  <button class="btn sm" type="button">Deny</button>
+                  <button class="btn sm" type="button" style="margin-left: auto">Open</button>
+                </div>
+              </div>
+              <div class="pebble needs"></div>
+            </div>
+
+            <div class="corner" data-when="normal">
+              <div class="hint">Done · review-polish: PR #1191 opened, 14 tests pass</div>
+              <div class="pebble"><span class="count plain">2</span></div>
+            </div>
+            <span class="tag" data-when="normal"
+              >Normal: no drop. A grey count on the icon, the hint on hover.</span
+            >
+
+            <div class="win full" data-when="queued">
+              <div class="bar">mpv · fullscreen</div>
+            </div>
+            <span class="tag" data-when="queued"
+              >Fullscreen focused: the companion hides. Two asks wait; they drop one after the other
+              when you leave fullscreen.</span
+            >
+            <div class="corner" data-when="queued">
+              <div class="ghostspot" style="position: static"></div>
+            </div>
+
+            <div class="corner" data-when="dnd">
+              <div class="menu" style="width: 230px">
+                <button class="menu-item" type="button">Open full Gram</button>
+                <button class="menu-item" type="button">Customize…</button>
+                <div class="divider"></div>
+                <div class="section-label">Do not disturb</div>
+                <button class="menu-item" type="button">For 30 minutes</button>
+                <button class="menu-item" type="button" aria-selected="true">
+                  For 1 hour <span class="meta">until 15:32</span>
+                </button>
+                <button class="menu-item" type="button">Until 08:00 tomorrow</button>
+                <button class="menu-item" type="button">Until I turn it off</button>
+              </div>
+              <div class="pebble">
+                <span class="count">1</span><span class="mark"><i data-icon="clock"></i></span>
+              </div>
+            </div>
+            <span class="tag" data-when="dnd"
+              >Right-click (or the tray). While on: a clock mark, urgent items counted in amber, no
+              drops. Hover: "Do not disturb until 15:32 · 1 waiting".</span
+            >
+
+            <div class="corner" data-when="away">
+              <div class="sheet">
+                <div class="eyebrow">While you were away<span class="time">14:05–15:20</span></div>
+                <div class="group">
+                  <div class="line">
+                    <span class="sw n"></span><span class="ws">gram</span
+                    ><span>Asks which base for the nudges PR</span>
+                  </div>
+                  <div class="line">
+                    <span class="sw x"></span><span class="ws">gram</span
+                    ><span>e2e failed on companion.spec.ts: hover hint timed out</span>
+                  </div>
+                  <div class="line">
+                    <span class="sw d"></span><span class="ws">site</span
+                    ><span>3 workers finished · 2 PRs opened</span>
+                  </div>
+                  <div class="line">
+                    <span class="sw d"></span><span class="ws">docs</span
+                    ><span>Replied: ladder notes updated</span>
+                  </div>
+                </div>
+                <div class="inline">
+                  <button class="btn sm primary" type="button">Answer the ask</button>
+                  <button class="btn sm" type="button">Dismiss</button>
+                </div>
+              </div>
+              <div class="pebble needs"><span class="count">1</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- B ───────────────────────────────────────────── -->
+      <section
+        class="board"
+        data-name="B Pill"
+        data-size="560x440"
+        data-states="urgent,normal,queued,dnd,away"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="win" style="left: 12px; top: 12px; right: 120px; bottom: 60px">
+              <div class="bar">editor · apps/web/src/review</div>
+            </div>
+
+            <div class="corner" data-when="urgent" style="flex-direction: row; align-items: center">
+              <div class="pill">
+                <i data-icon="alert" style="color: var(--warning-text)"></i>
+                <span class="truncate">Allow bun run e2e companion.spec.ts?</span>
+                <button class="btn sm primary" type="button">Allow</button>
+                <button class="btn sm" type="button">Deny</button>
+              </div>
+              <div class="pebble needs"></div>
+            </div>
+
+            <div class="corner" data-when="normal" style="flex-direction: row; align-items: center">
+              <div class="pebble"><span class="count plain">2</span></div>
+            </div>
+            <span class="tag" data-when="normal"
+              >Normal: nothing beside the icon. A grey count; hover names the latest.</span
+            >
+
+            <div class="win full" data-when="queued"><div class="bar">mpv · fullscreen</div></div>
+            <span class="tag" data-when="queued"
+              >Fullscreen: hidden. When it ends one pill says "2 waiting" and opens the dropdown on
+              a click.</span
+            >
+
+            <div class="corner" data-when="dnd" style="flex-direction: row; align-items: center">
+              <div class="pill" style="padding-right: 12px">
+                <i data-icon="clock"></i><span>Quiet until 15:32</span
+                ><span class="muted small">· 1 waiting</span>
+              </div>
+              <div class="pebble faded" style="opacity: 0.5"></div>
+            </div>
+            <span class="tag" data-when="dnd"
+              >Do not disturb dims the icon to half and keeps a small pill only on hover. Set from
+              the menu or the tray.</span
+            >
+
+            <div class="corner" data-when="away" style="flex-direction: row; align-items: center">
+              <div class="pill">
+                <span class="sw n"></span><span>1 needs you</span><span class="sw x"></span
+                ><span>1 failed</span><span class="sw d"></span><span>4 done</span>
+                <span class="muted small">since 14:05</span>
+                <button class="btn sm" type="button">Show</button>
+              </div>
+              <div class="pebble needs"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- C ───────────────────────────────────────────── -->
+      <section
+        class="board"
+        data-name="C Inbox in dropdown"
+        data-size="560x440"
+        data-states="urgent,normal,queued,dnd,away"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="win" style="left: 12px; top: 12px; right: 120px; bottom: 60px">
+              <div class="bar">editor · apps/web/src/review</div>
+            </div>
+
+            <div class="corner" data-when="urgent">
+              <div class="hint" style="color: var(--warning-text)">
+                Needs you · gram: allow e2e run
+              </div>
+              <div class="pebble needs"><span class="count">1</span></div>
+            </div>
+            <span class="tag" data-when="urgent"
+              >Urgent: a one-line hint for 6 s, then only the amber count. Answering happens in the
+              dropdown.</span
+            >
+
+            <div class="corner" data-when="normal">
+              <div class="pebble"><span class="count plain">2</span></div>
+            </div>
+
+            <div class="win full" data-when="queued"><div class="bar">mpv · fullscreen</div></div>
+            <span class="tag" data-when="queued"
+              >Fullscreen: hidden. Afterwards the amber count only; no drop is replayed.</span
+            >
+
+            <div class="corner" data-when="dnd">
+              <div class="sheet narrow">
+                <div class="row between">
+                  <strong>gram</strong>
+                  <button class="btn sm" type="button">
+                    <i data-icon="clock"></i> Quiet · 58 min
+                  </button>
+                </div>
+                <div class="placeholder" style="min-height: 120px">The dropdown as today</div>
+              </div>
+              <div class="pebble">
+                <span class="mark"><i data-icon="clock"></i></span>
+              </div>
+            </div>
+
+            <div class="corner" data-when="away">
+              <div class="sheet">
+                <div class="row between">
+                  <strong>gram</strong><span class="muted small">All workspaces</span>
+                </div>
+                <div class="section-head">Since you left at 14:05</div>
+                <div class="group">
+                  <div class="line">
+                    <span class="sw n"></span><span class="ws">gram</span
+                    ><span>Asks which base for the nudges PR</span>
+                  </div>
+                  <div class="line">
+                    <span class="sw x"></span><span class="ws">gram</span><span>e2e failed</span>
+                  </div>
+                  <div class="line">
+                    <span class="sw d"></span><span class="ws">site</span
+                    ><span>3 workers finished</span>
+                  </div>
+                </div>
+                <div class="divider"></div>
+                <div class="placeholder" style="min-height: 70px">The rest of the dropdown</div>
+              </div>
+              <div class="pebble needs"><span class="count">1</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Shared ───────────────────────────────────────── -->
+      <section
+        class="board"
+        data-name="Out of the way"
+        data-size="560x440"
+        data-states="near,drag-under,fullscreen"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div data-when="near">
+              <div class="win" style="left: 12px; top: 12px; right: 12px; bottom: 12px">
+                <div class="bar">editor · scrollbar and buttons in the corner</div>
+              </div>
+              <div class="pebble faded" style="position: absolute; right: 28px; bottom: 28px"></div>
+              <div class="cursor" style="right: 60px; bottom: 54px"></div>
+              <span class="tag"
+                >Cursor within 48 px and nothing urgent: fades to 18 %, clicks pass through. Back
+                when the cursor leaves or a modifier key is held. An urgent icon never fades.</span
+              >
+            </div>
+
+            <div data-when="drag-under">
+              <div class="win lifted" style="left: 200px; top: 160px; right: 30px; bottom: 30px">
+                <div class="bar">terminal · being dragged</div>
+              </div>
+              <div class="ghostspot" style="right: 28px; bottom: 28px"></div>
+              <div class="pebble" style="position: absolute; right: 28px; bottom: 300px"></div>
+              <span class="tag"
+                >A window dropped under it: the icon steps to the nearest free spot on the same
+                edge, and goes back to its saved place when that is free again. The saved position
+                is not changed.</span
+              >
+            </div>
+
+            <div data-when="fullscreen">
+              <div class="win full"><div class="bar">fullscreen app focused</div></div>
+              <span class="tag"
+                >Fullscreen focused: hidden, urgent items queue. Back with one queued drop when
+                fullscreen ends or focus moves.</span
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

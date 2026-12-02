@@ -580,6 +580,37 @@ export interface CompanionAwareness {
   readonly hidden: readonly string[];
 }
 
+/** What the desktop around the companion window is doing, as its shell sees it. */
+export interface CompanionSurroundings {
+  /** The focused window is fullscreen. */
+  readonly fullscreen: boolean;
+  /** The screen is being shared or recorded. */
+  readonly sharing: boolean;
+  /** The classes of the windows on a visible workspace, lower-cased, to find a meeting app. */
+  readonly classes: readonly string[];
+  /** When the person went idle (epoch ms); absent while they are at the computer. */
+  readonly idleSince?: number;
+}
+
+/** Where the pointer is against the companion's icon, told only when it changes. */
+export interface CompanionPointer {
+  /** Within reach of the icon, or over it. */
+  readonly near: boolean;
+  /** It has rested on the icon long enough to mean it. */
+  readonly rested: boolean;
+}
+
+/** A do-not-disturb choice from the tray. */
+export type CompanionDndChoice = "30m" | "1h" | "morning" | "off-until-turned-off" | "end";
+
+/** The companion's quiet as the tray shows it. */
+export interface CompanionQuiet {
+  /** Do not disturb runs until this time (epoch ms), until turned off, or is off. */
+  readonly dnd: number | "off" | undefined;
+  /** Urgent items waiting for the quiet to end. */
+  readonly waiting: number;
+}
+
 export interface DesktopCompanion {
   /** This window is the companion window. */
   readonly isWindow: boolean;
@@ -646,6 +677,16 @@ export interface DesktopCompanion {
     readonly trigger: "control" | "message";
     readonly expect?: string;
   }): Promise<CompanionLook>;
+  /** In the companion window: what the desktop around it is doing. Absent from older shells. */
+  onSurroundings?(callback: (surroundings: CompanionSurroundings) => void): () => void;
+  /** In the companion window: the pointer came near the icon, left it or rested on it. */
+  onPointer?(callback: (pointer: CompanionPointer) => void): () => void;
+  /** From the companion window: clicks go through it to the window below while `on`. */
+  passThrough?(on: boolean): void;
+  /** From the companion window: its quiet, for the tray's Do not disturb menu. */
+  setQuiet?(quiet: CompanionQuiet): void;
+  /** In the companion window: the person picked a do-not-disturb choice in the tray. */
+  onDoNotDisturb?(callback: (choice: CompanionDndChoice) => void): () => void;
 }
 
 export interface DesktopBridge extends DesktopWindows {

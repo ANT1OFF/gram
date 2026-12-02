@@ -1,4 +1,9 @@
-import type { DesktopBridge } from "@gram/contracts/desktop-bridge";
+import type {
+  CompanionDndChoice,
+  CompanionPointer,
+  CompanionSurroundings,
+  DesktopBridge,
+} from "@gram/contracts/desktop-bridge";
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
@@ -30,6 +35,20 @@ export const companionPreload = (
     setAwareness: (settings) => ipc.send(Channels.companionAwareness, settings),
     focused: (request) => ipc.invoke(Channels.companionFocused, request),
     look: (request) => ipc.invoke(Channels.companionLook, request),
+    onSurroundings: (callback) =>
+      ipc.subscribe<CompanionSurroundings>(Channels.companionSurroundings, (surroundings) => {
+        if (typeof surroundings === "object" && surroundings !== null) callback(surroundings);
+      }),
+    onPointer: (callback) =>
+      ipc.subscribe<CompanionPointer>(Channels.companionPointer, (pointer) => {
+        if (typeof pointer === "object" && pointer !== null) callback(pointer);
+      }),
+    passThrough: (on) => ipc.send(Channels.companionPassThrough, on === true),
+    setQuiet: (quiet) => ipc.send(Channels.companionQuiet, quiet),
+    onDoNotDisturb: (callback) =>
+      ipc.subscribe<CompanionDndChoice>(Channels.companionDoNotDisturb, (choice) => {
+        if (typeof choice === "string") callback(choice);
+      }),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
         if (typeof threadId === "string") callback(threadId);

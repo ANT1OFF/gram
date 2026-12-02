@@ -136,4 +136,9 @@ export const Channels = {
   companionAwareness: "gram:companion-awareness",
   companionFocused: "gram:companion-focused",
   companionLook: "gram:companion-look",
+  companionSurroundings: "gram:companion-surroundings",
+  companionPointer: "gram:companion-pointer",
+  companionPassThrough: "gram:companion-pass-through",
+  companionQuiet: "gram:companion-quiet",
+  companionDoNotDisturb: "gram:companion-do-not-disturb",
 } as const;
