@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  grimTooOld,
   grimWindowArgs,
   hyprScreenContext,
   isHiddenHyprWindow,
@@ -18,7 +19,14 @@ import {
   readAppInfo,
   readMacWindows,
   readVisibleList,
+  titleUnread,
 } from "./awareness-mac.ts";
+import {
+  AWARENESS_DEFAULTS,
+  loosening,
+  readHeldAwareness,
+  strictest,
+} from "./awareness-settings.ts";
 import { GESTURE_MS, gestureGate } from "./gesture.ts";
 
 const client = (over: Record<string, unknown>) => ({
@@ -105,20 +113,72 @@ describe("the hidden list, for what the person is in and what is captured", () =
 });
 
 describe("a look the page asks for", () => {
-  it("needs the person's own press or Enter just before, used once", () => {
+  it("needs the person's latest press to be the one its trigger needs, used once", () => {
     let now = 1000;
     const gate = gestureGate(() => now);
-    expect(gate.take()).toBe(false);
-    gate.key({ type: "keyDown", key: "a" });
-    expect(gate.take()).toBe(false);
+    expect(gate.take("control")).toBe(false);
+    gate.mouse({ type: "mouseDown", button: "left" });
+    gate.mouse({ type: "mouseUp", button: "left" });
+    expect(gate.take("message")).toBe(false);
+    gate.mouse({ type: "mouseUp", button: "left" });
+    expect(gate.take("control")).toBe(true);
+    expect(gate.take("control")).toBe(false);
+
     gate.key({ type: "keyDown", key: "Enter" });
-    expect(gate.take()).toBe(true);
-    expect(gate.take()).toBe(false);
-    gate.mouse({ type: "mouseUp" });
-    now += GESTURE_MS + 1;
-    expect(gate.take()).toBe(false);
+    gate.key({ type: "keyUp", key: "Enter" });
+    expect(gate.take("message")).toBe(true);
+    gate.key({ type: "keyDown", key: " " });
+    expect(gate.take("control")).toBe(true);
+  });
+
+  it("is ended by any later press, a modified Enter, or time", () => {
+    let now = 1000;
+    const gate = gestureGate(() => now);
+    gate.key({ type: "keyDown", key: "Enter" });
+    gate.key({ type: "keyDown", key: "h" });
+    expect(gate.take("message")).toBe(false);
+    gate.key({ type: "keyDown", key: "Enter", shift: true });
+    expect(gate.take("message")).toBe(false);
     gate.key({ type: "keyDown", key: "Enter", isAutoRepeat: true });
-    expect(gate.take()).toBe(false);
+    expect(gate.take("message")).toBe(false);
+    gate.mouse({ type: "mouseUp", button: "right" });
+    expect(gate.take("control")).toBe(false);
+    gate.key({ type: "keyDown", key: "Enter" });
+    now += GESTURE_MS + 1;
+    expect(gate.take("message")).toBe(false);
+  });
+});
+
+describe("the settings the shell holds", () => {
+  const held = { ambient: true, look: "ask" as const, hidden: ["1Password", "Nettbank"] };
+
+  it("takes a stricter change as it comes, and names what a looser one would allow", () => {
+    expect(loosening(held, { ...held, look: "off", hidden: [...held.hidden, "Bank"] })).toBe(
+      undefined,
+    );
+    expect(loosening(held, { ...held, ambient: false })).toBeUndefined();
+    expect(loosening(held, { ...held, look: "allow" })).toContain("without asking");
+    expect(loosening(held, { ...held, hidden: ["1password"] })).toContain("Nettbank");
+    expect(loosening(held, { ...held, hidden: ["1password"] })).not.toContain("1Password");
+  });
+
+  it("holds the stricter of two while the person decides", () => {
+    expect(strictest(held, { ambient: false, look: "allow", hidden: ["Bank"] })).toEqual({
+      ambient: false,
+      look: "ask",
+      hidden: ["1Password", "Nettbank", "Bank"],
+    });
+  });
+
+  it("starts from the defaults when nothing was kept", () => {
+    expect(readHeldAwareness("/nonexistent/companion-awareness.json")).toEqual(AWARENESS_DEFAULTS);
+  });
+});
+
+describe("an old grim", () => {
+  it("reads as no way to look rather than a failure", () => {
+    expect(grimTooOld("grim: invalid option -- 'T'")).toBe(true);
+    expect(grimTooOld("failed to capture toplevel")).toBe(false);
   });
 });
 
@@ -128,9 +188,14 @@ describe("what a companion page may ask for", () => {
     expect(readHidden(["x".repeat(121)])).toBeUndefined();
     expect(readHidden([1])).toBeUndefined();
     expect(readHidden(Array.from({ length: 201 }, () => "a"))).toBeUndefined();
-    expect(readLookRequest(undefined)).toEqual({});
-    expect(readLookRequest({ expect: "Firefox — PR" })).toEqual({ expect: "Firefox — PR" });
-    expect(readLookRequest({ expect: 1 })).toBeUndefined();
+    expect(readLookRequest(undefined)).toBeUndefined();
+    expect(readLookRequest({ expect: "Firefox — PR" })).toBeUndefined();
+    expect(readLookRequest({ trigger: "message" })).toEqual({ trigger: "message" });
+    expect(readLookRequest({ trigger: "control", expect: "Firefox — PR" })).toEqual({
+      trigger: "control",
+      expect: "Firefox — PR",
+    });
+    expect(readLookRequest({ trigger: "control", expect: 1 })).toBeUndefined();
     expect(readAwareness({ ambient: true, look: "ask", hidden: [] })).toEqual({
       ambient: true,
       look: "ask",
@@ -166,5 +231,13 @@ describe("macOS's frontmost app", () => {
     expect(isHiddenMacWindow(front!, "Safari", ["Nettbank"])).toBe(true);
     expect(isHiddenMacWindow(listed[3]!, "Safari", ["Nettbank"])).toBe(false);
     expect(readMacWindows("not json")).toEqual([]);
+  });
+
+  it("refuses a look when titles can't be read and the hidden list could name one", () => {
+    const [untitled] = readMacWindows(JSON.stringify([[5, 412, "Safari", null, 0]]));
+    expect(titleUnread(untitled!, ["Nettbank"])).toBe(true);
+    expect(titleUnread(untitled!, ["", " - "])).toBe(false);
+    const [titled] = readMacWindows(JSON.stringify([[5, 412, "Safari", "", 0]]));
+    expect(titleUnread(titled!, ["Nettbank"])).toBe(false);
   });
 });

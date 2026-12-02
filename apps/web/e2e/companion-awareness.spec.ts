@@ -96,6 +96,9 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
   return bubble;
 };
 
+const requests = (page: Page) =>
+  page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.look);
+
 const calls = (page: Page) =>
   page.evaluate(() => {
     const fake = (window as unknown as { fake: Fake }).fake;
@@ -169,6 +172,7 @@ test("the first look in a thread asks with a card; Don't takes nothing, Allow lo
   await expect(capture).toContainText("Firefox — PR #1188.png");
   await capture.getByRole("button", { name: "Remove the picture" }).click();
   await expect(capture).toHaveCount(0);
+  expect(await requests(page)).toEqual([{ trigger: "control", expect: "Firefox — PR #1188" }]);
 
   const allowed = bubble.getByTestId("companion-look-allowed");
   await expect(allowed).toBeVisible();
@@ -206,7 +210,7 @@ test("words that ask for a look hold the picture for review, and send only on th
     "Firefox — PR #1188.png",
   );
   await expect(capture).toHaveCount(0);
-  expect((await calls(page)).look).toBe(1);
+  expect(await requests(page)).toEqual([{ trigger: "message" }]);
 
   await input.fill("look at this");
   await input.press("Enter");
@@ -215,6 +219,17 @@ test("words that ask for a look hold the picture for review, and send only on th
   await input.press("Enter");
   await expect(own).toHaveCount(before + 3);
   await expect(own.last().getByRole("list", { name: "Attached files" })).toHaveCount(0);
+  expect((await calls(page)).look).toBe(2);
+
+  await bubble.getByTestId("companion-file-input").setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("the file they mean"),
+  });
+  await input.fill("check this");
+  await input.press("Enter");
+  await expect(own).toHaveCount(before + 4);
+  await expect(own.last().getByRole("list", { name: "Attached files" })).toContainText("notes.txt");
   expect((await calls(page)).look).toBe(2);
 });
 

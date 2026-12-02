@@ -5,8 +5,9 @@ import type {
   CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
-import { app, screen, type BrowserWindow, type WebContents } from "electron";
+import { app, dialog, screen, type BrowserWindow, type WebContents } from "electron";
 
 import { Channels } from "../../channels.ts";
 import { appWindows, markCompanionWindow } from "../../electron/decision-windows.ts";
@@ -26,6 +27,12 @@ import {
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
 import { hyprlandAwareness, readAwareness, readLookRequest } from "./awareness.ts";
+import {
+  loosening,
+  readHeldAwareness,
+  strictest,
+  writeHeldAwareness,
+} from "./awareness-settings.ts";
 import { gestureGate } from "./gesture.ts";
 import { macAwareness } from "./awareness-mac.ts";
 import {
@@ -242,7 +249,9 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
   const log = deps.log ?? (() => undefined);
   const gesture = gestureGate();
-  let settings: CompanionAwareness | undefined;
+  const heldPath = join(dirname(deps.storePath), "companion-awareness.json");
+  let settings: CompanionAwareness = readHeldAwareness(heldPath);
+  let asking: CompanionAwareness | undefined;
   const live = () => win !== undefined && !win.isDestroyed();
   const own = (sender: WebContents) => live() && sender === win?.webContents;
   const serial = <T>(work: () => Promise<T>): Promise<T | undefined> => {
@@ -471,13 +480,52 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
   });
   const awareness = awarenessFor(deps.title);
+  const hold = (next: CompanionAwareness) => {
+    settings = next;
+    writeHeldAwareness(heldPath, next);
+  };
+  const confirmLoosening = async (question: string) => {
+    const options = {
+      type: "question" as const,
+      buttons: ["Change", "Keep as it was"],
+      defaultId: 1,
+      cancelId: 1,
+      title: "Companion awareness",
+      message: "Let the companion see more of your screen?",
+      detail: question,
+    };
+    const shown =
+      live() && win !== undefined
+        ? dialog.showMessageBox(win, options)
+        : dialog.showMessageBox(options);
+    return (await shown).response === 0;
+  };
   ipc.on(Channels.companionAwareness, (event, input) => {
     const next = readAwareness(input);
-    if (next !== undefined && own(event.sender)) settings = next;
+    if (next === undefined || !own(event.sender)) return;
+    if (asking !== undefined) {
+      asking = next;
+      return;
+    }
+    const question = loosening(settings, next);
+    if (question === undefined) return hold(next);
+    const before = settings;
+    hold(strictest(before, next));
+    asking = next;
+    void confirmLoosening(question)
+      .catch(() => false)
+      .then((yes) => {
+        const latest = asking ?? next;
+        asking = undefined;
+        const asked = yes && loosening(next, latest) === undefined;
+        hold(asked || loosening(before, latest) === undefined ? latest : strictest(before, latest));
+      });
   });
-  ipc.handle(Channels.companionFocused, async (_input, event) => {
-    if (!own(event.sender) || awareness === undefined || settings?.ambient !== true)
-      return undefined;
+  ipc.handle(Channels.companionFocused, async (input, event) => {
+    const forLook =
+      typeof input === "object" && input !== null && "forLook" in input && input.forLook === true;
+    const allowed = settings.ambient || (forLook && settings.look !== "off");
+    if (!own(event.sender) || awareness === undefined || !allowed) return undefined;
     return awareness.focused(settings.hidden).catch(() => {
       log("companion: couldn't read the focused window");
       return undefined;
@@ -488,8 +536,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const request = readLookRequest(input);
     if (request === undefined || !own(event.sender)) return { ok: false, reason: "failed" };
     if (awareness === undefined) return { ok: false, reason: "unsupported" };
-    if (settings === undefined || settings.look === "off") return { ok: false, reason: "off" };
-    if (!gesture.take()) return { ok: false, reason: "unasked" };
+    if (settings.look === "off") return { ok: false, reason: "off" };
+    if (!gesture.take(request.trigger)) return { ok: false, reason: "unasked" };
     if (looking) return { ok: false, reason: "failed" };
     looking = true;
     try {

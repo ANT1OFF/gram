@@ -626,15 +626,21 @@ export interface DesktopCompanion {
   /**
    * From the companion window, as the person sends a message: the app they were last in other
    * than the companion and on screen, and its title unless the hidden list names it. Read then,
-   * never watched. Nothing when ambient context is off. Absent where the shell can't tell.
+   * never watched. Nothing when ambient context is off, unless `forLook` asks for the label a look
+   * card names. Absent where the shell can't tell.
    */
-  focused?(): Promise<ScreenContext | undefined>;
+  focused?(request?: { readonly forLook?: boolean }): Promise<ScreenContext | undefined>;
   /**
    * From the companion window, right after the person pressed or hit Enter there: one picture of
-   * the window they were last in, never with the companion or another window in it. `expect` is
-   * the label they were shown, refused when the window changed. Kept nowhere by the shell.
+   * the window they were last in, never with the companion or another window in it. `trigger` is
+   * what asked: the Look button or card (`control`) or a message sent with Enter (`message`); the
+   * shell refuses unless the person's latest press was that. `expect` is the label they were
+   * shown, refused when the window changed. Kept nowhere by the shell.
    */
-  look?(request?: { readonly expect?: string }): Promise<CompanionLook>;
+  look?(request: {
+    readonly trigger: "control" | "message";
+    readonly expect?: string;
+  }): Promise<CompanionLook>;
 }
 
 export interface DesktopBridge extends DesktopWindows {

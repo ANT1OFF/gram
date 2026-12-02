@@ -104,8 +104,11 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
       if (picture !== undefined) holdCapture(picture);
     }
   };
-  const take = async (expect?: string): Promise<File | undefined> => {
-    const look = await lookNow(expect);
+  const take = async (
+    trigger: "control" | "message",
+    expect?: string,
+  ): Promise<File | undefined> => {
+    const look = await lookNow(trigger, expect);
     if (!look.ok) {
       setNote(notLookingWords(look));
       return undefined;
@@ -122,11 +125,11 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
     const decision = lookDecision(awareness.look, allowedHere);
     if (decision === "off") return;
     if (decision === "ask") {
-      const screen = await screenNow();
+      const screen = await screenNow(true);
       setAsking({ label: screen === undefined ? undefined : screenLabel(screen), worded });
       return;
     }
-    hold(await take(), worded);
+    hold(await take(worded === undefined ? "control" : "message"), worded);
   };
   const answer = async (choice: "thread" | "once" | "no") => {
     const waiting = asking;
@@ -140,7 +143,7 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
       return;
     }
     if (choice === "thread") allow(threadId);
-    hold(await take(waiting.label), waiting.worded);
+    hold(await take("control", waiting.label), waiting.worded);
   };
   const lookLatest = useLatest(look);
   useSubscription(
@@ -157,6 +160,8 @@ export function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | unde
     setNote(undefined);
     if (
       capture === undefined &&
+      ready.length === 0 &&
+      !attachments.uploading &&
       lookedFor.current !== message &&
       awareness.look !== "off" &&
       canLook() &&

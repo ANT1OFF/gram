@@ -141,25 +141,31 @@ export const canLook = (): boolean => {
   return companion?.isWindow === true && companion.look !== undefined;
 };
 
-/** What the person is in now, for the message they are sending; nothing when it can't tell. */
-export async function screenNow(): Promise<ScreenContext | undefined> {
+/**
+ * What the person is in now, for the message they are sending or (`forLook`) the card asking to
+ * look at it; nothing when it can't tell.
+ */
+export async function screenNow(forLook = false): Promise<ScreenContext | undefined> {
   const companion = desktopCompanion();
   if (companion?.isWindow !== true || companion.focused === undefined) return undefined;
   try {
-    return await companion.focused();
+    return await companion.focused(forLook ? { forLook } : undefined);
   } catch (error) {
     console.error("companion: focused", error);
     return undefined;
   }
 }
 
-/** One picture, with the looking mark shown for as long as it takes. */
-export async function lookNow(expect?: string): Promise<CompanionLook> {
+/** One picture, asked for by `trigger`, with the looking mark shown for as long as it takes. */
+export async function lookNow(
+  trigger: "control" | "message",
+  expect?: string,
+): Promise<CompanionLook> {
   const look = desktopCompanion()?.look;
   if (look === undefined || !canLook()) return { ok: false, reason: "unsupported" };
   useAwareness.getState().setLooking(true);
   try {
-    return await look(expect === undefined ? {} : { expect });
+    return await look(expect === undefined ? { trigger } : { trigger, expect });
   } catch (error) {
     console.error("companion: look", error);
     return { ok: false, reason: "failed" };

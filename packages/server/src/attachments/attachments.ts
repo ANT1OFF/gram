@@ -42,32 +42,62 @@ export const isCaptureFile = (path: string): boolean => {
   return parts.length >= 4 && parts.at(-2) === CAPTURES_DIR && parts.at(-4) === "attachments";
 };
 
-/** A capture younger than this that no message or queued input names yet is still being sent. */
-export const CAPTURE_SENDING_MS = 60_000;
+/** A capture no message or queued input names is left this long, as its send may be on its way. */
+export const CAPTURE_ORPHAN_MS = 10 * 60_000;
+
+/** What a thread's stored messages say of its captures: every one named, and those whose turn ended. */
+export const capturesByTurn = (
+  messages: ReadonlyArray<GramUIMessage>,
+  ended: ReadonlySet<string>,
+): { readonly named: ReadonlySet<string>; readonly finished: ReadonlySet<string> } => {
+  const named = new Set<string>();
+  const finished = new Set<string>();
+  for (const message of messages) {
+    const turnId = message.metadata?.turnId;
+    for (const path of referencedAttachments([message])) {
+      if (!isCaptureFile(path)) continue;
+      named.add(path);
+      if (turnId !== undefined && ended.has(turnId)) finished.add(path);
+    }
+  }
+  return { named, finished };
+};
+
+/** The captures folder's files, or none when there is no folder. */
+export const captureFiles = (dir: string, threadId: ThreadId): Promise<readonly string[]> => {
+  const folder = join(dir, threadId, CAPTURES_DIR);
+  return readdir(folder).then(
+    (names) => names.map((name) => resolve(folder, name)),
+    (): string[] => [],
+  );
+};
 
 /**
- * Deletes the thread's companion captures once its turn ended: every capture not named by
- * `queued`, except one so new that its message may still be on its way (`CAPTURE_SENDING_MS`)
- * and isn't named by a stored message (`sent`) either.
+ * Deletes the companion captures whose turn has finished (`finished`). One still queued, or named
+ * by a message whose turn hasn't ended, stays; one nothing names goes once `CAPTURE_ORPHAN_MS` old,
+ * as a send that failed left it.
  */
 export const sweepCaptures = (
-  dir: string,
-  threadId: ThreadId,
-  keep: { readonly queued: ReadonlySet<string>; readonly sent: ReadonlySet<string> },
+  files: readonly string[],
+  keep: {
+    readonly queued: ReadonlySet<string>;
+    readonly named: ReadonlySet<string>;
+    readonly finished: ReadonlySet<string>;
+  },
   now: number,
 ): Effect.Effect<number> =>
   Effect.promise(async () => {
-    const folder = join(dir, threadId, CAPTURES_DIR);
-    const names = await readdir(folder).catch((): string[] => []);
     let removed = 0;
-    for (const name of names) {
-      const path = resolve(folder, name);
+    for (const path of files) {
       if (keep.queued.has(path)) continue;
-      const fresh = await stat(path).then(
-        (info) => now - info.mtimeMs < CAPTURE_SENDING_MS,
-        () => false,
-      );
-      if (fresh && !keep.sent.has(path)) continue;
+      if (!keep.finished.has(path)) {
+        if (keep.named.has(path)) continue;
+        const young = await stat(path).then(
+          (info) => now - info.mtimeMs < CAPTURE_ORPHAN_MS,
+          () => true,
+        );
+        if (young) continue;
+      }
       await rm(path, { force: true }).then(
         () => void (removed += 1),
         () => undefined,

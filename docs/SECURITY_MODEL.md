@@ -65,19 +65,28 @@ every ask without reading it. Gram can make each decision legible; it can't make
   companion, popups and any other window over it are not in it. On macOS it is that one window's
   image from the window server, which needs Screen Recording permission.
 - **Where a picture goes.** It is uploaded to the thread's own `captures` folder, sent to that
-  thread's agent with your message, and deleted once that turn ends, unless you turn on "Keep
-  pictures" in Settings. It is never copied into a fork, never put in the object store, and never
+  thread's agent with your message, and deleted once the turn that carried it has finished (not
+  while it waits out a usage limit or sits in the queue), unless you turn on "Keep pictures" in
+  Settings. It is never copied into a fork, never put in the object store, and never
   named in a worker's brief. For a thread on a joined machine, the copy that machine's agent reads
   stays there until the thread is removed or a week passes, as other attachments do.
 - **Hidden apps.** Titles of the apps on your list (password managers by default) are never sent,
   and the companion won't take a picture of them. An entry matches an app's name, its full id, or
   words in a window title, for a bank in a browser tab. The server applies the list, and the
   ambient-context switch, to every companion message again.
-- **Who holds the rules.** The desktop shell holds the look mode and the hidden list and refuses
-  a picture unless your own click or Enter in the companion window came just before; a script in
-  the page can't make one. The settings reach the shell through the companion's page, so a page
-  that runs someone else's script could still loosen them, but not take a picture without your
-  press. The server refuses a picture upload while Look at this is Off.
+- **Who holds the rules.** The desktop shell keeps its own copy of the look mode and the hidden
+  list, starting from the defaults. A change from the page that makes them stricter applies at
+  once; one that loosens them (fewer asks, an entry removed) waits for you to confirm it in a
+  dialog the shell draws itself, so a script in the companion's page can't loosen them alone. The
+  shell also refuses a picture unless your latest press in the companion window is the one that
+  asked for it: a click, Enter or Space for the Look button or card, a plain Enter for a typed
+  request. It can't see which button you pressed, so a script in the page that waited for your
+  next click or Enter could still ask for a picture then, within the mode and list you set. The
+  server re-applies the ambient switch and the hidden list to every message and refuses picture
+  uploads while Look at this is Off.
+- **macOS.** Titles and pictures need Screen Recording permission. When titles can't be read,
+  a look is refused while the hidden list has any entry, as a title entry couldn't be checked.
+  Untested on a Mac so far.
 - **Approvals are unchanged.** Both run on your own action in the companion; an agent can't call
   either, and neither changes what a thread may do.
 

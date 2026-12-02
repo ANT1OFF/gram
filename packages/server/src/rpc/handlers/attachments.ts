@@ -19,6 +19,8 @@ import {
   makeAttachments,
   readThreadAttachment,
   referencedAttachments,
+  captureFiles,
+  capturesByTurn,
   sweepCaptures,
 } from "../../attachments/attachments.ts";
 import { attachmentKey, ObjectStore } from "../../embedding/object-store.ts";
@@ -59,15 +61,21 @@ export const attachmentHandlers = Effect.gen(function* () {
   const dir = attachmentsDir(config.dataDir);
   const sweep = (threadId: ThreadId) =>
     Effect.gen(function* () {
-      if (companionKeepsCaptures(yield* store.getSettings)) return;
+      const files = yield* Effect.promise(() => captureFiles(dir, threadId));
+      if (files.length === 0 || companionKeepsCaptures(yield* store.getSettings)) return;
+      if ((yield* store.getThread(threadId)).limitWait !== undefined) return;
       const queued = (yield* store.listQueue(threadId)).flatMap((item) =>
         (item.input.attachments ?? []).map((each) => resolve(each.path)),
       );
-      const sent = referencedAttachments(yield* store.messagesWithParts(threadId, ["file"]));
+      const ended = new Set(
+        (yield* store.listTurns(threadId)).flatMap((turn) =>
+          turn.endedAt === undefined ? [] : [turn.id],
+        ),
+      );
+      const byTurn = capturesByTurn(yield* store.messagesWithParts(threadId, ["file"]), ended);
       yield* sweepCaptures(
-        dir,
-        threadId,
-        { queued: new Set(queued), sent },
+        files,
+        { queued: new Set(queued), ...byTurn },
         yield* Clock.currentTimeMillis,
       );
     }).pipe(

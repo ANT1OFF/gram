@@ -28,7 +28,7 @@ export const companionPreload = (
         if (typeof workspaceId === "string") callback(workspaceId);
       }),
     setAwareness: (settings) => ipc.send(Channels.companionAwareness, settings),
-    focused: () => ipc.invoke(Channels.companionFocused),
+    focused: (request) => ipc.invoke(Channels.companionFocused, request),
     look: (request) => ipc.invoke(Channels.companionLook, request),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {

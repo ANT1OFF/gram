@@ -91,6 +91,13 @@ export const isHiddenMacWindow = (
   isHiddenWindow({ app, title: window.title }, hidden) ||
   isHiddenWindow({ app: window.owner }, hidden);
 
+/**
+ * The window server gives every window a title key once titles may be read, empty or not; with
+ * none, an entry meant for a title can't be checked, so a look is refused rather than risked.
+ */
+export const titleUnread = (window: MacWindow, hidden: readonly string[]): boolean =>
+  window.title === undefined && hidden.some((entry) => /[\p{L}\p{N}]/u.test(entry));
+
 const front = async () => {
   const app = await frontmost();
   if (app === undefined) return undefined;
@@ -133,6 +140,7 @@ export function macAwareness() {
       const { app, window } = found;
       if (window === undefined) return { ok: false, reason: "offscreen" };
       if (isHiddenMacWindow(window, app.name, hidden)) return { ok: false, reason: "hidden" };
+      if (titleUnread(window, hidden)) return { ok: false, reason: "permission" };
       const screen = contextOf(app.name, window, hidden);
       if (screen === undefined) return { ok: false, reason: "none" };
       if (expect !== undefined && screenLabel(screen) !== expect)

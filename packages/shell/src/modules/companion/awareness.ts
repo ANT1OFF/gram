@@ -173,15 +173,24 @@ export const grimWindowArgs = (window: HyprWindow): readonly string[] | undefine
 
 class GrimMissing extends Error {}
 
+/** `grim`'s complaint when it predates `-T`. */
+export const grimTooOld = (stderr: string): boolean =>
+  /invalid option|unrecognized option|unknown option/i.test(stderr) && /\bT\b/.test(stderr);
+
 const runGrim = (args: readonly string[], env: NodeJS.ProcessEnv): Promise<Uint8Array> =>
   new Promise((resolve, reject) => {
     execFile(
       "grim",
       [...args, "-"],
       { env, encoding: "buffer", maxBuffer: CAPTURE_MAX_BYTES, timeout: CAPTURE_TIMEOUT_MS },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (error === null) resolve(new Uint8Array(stdout));
-        else reject("code" in error && error.code === "ENOENT" ? new GrimMissing() : error);
+        else
+          reject(
+            ("code" in error && error.code === "ENOENT") || grimTooOld(String(stderr))
+              ? new GrimMissing()
+              : error,
+          );
       },
     );
   });
@@ -261,12 +270,14 @@ export const readHidden = (input: unknown): readonly string[] | undefined => {
 };
 
 /** A "look at this" request a companion page passed, or `undefined` when it isn't one. */
-export const readLookRequest = (input: unknown): { readonly expect?: string } | undefined => {
-  if (input === undefined) return {};
+export const readLookRequest = (
+  input: unknown,
+): { readonly trigger: "control" | "message"; readonly expect?: string } | undefined => {
   if (!isRecord(input)) return undefined;
-  const expect = input["expect"];
-  if (expect === undefined) return {};
-  return typeof expect === "string" && expect.length <= 400 ? { expect } : undefined;
+  const { trigger, expect } = input;
+  if (trigger !== "control" && trigger !== "message") return undefined;
+  if (expect === undefined) return { trigger };
+  return typeof expect === "string" && expect.length <= 400 ? { trigger, expect } : undefined;
 };
 
 /** The awareness settings a companion page passed, or `undefined` when they aren't. */
