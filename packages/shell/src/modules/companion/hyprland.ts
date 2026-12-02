@@ -2,6 +2,8 @@ import { connect, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
+
 import type { Box } from "./geometry.ts";
 
 const TIMEOUT_MS = 1500;
@@ -22,6 +24,49 @@ export const hyprlandEventSocket = (requestSocket: string): string =>
 /** The monitor events after which a window may have lost its monitor. */
 export const isMonitorChange = (line: string): boolean =>
   /^monitor(added|removed)(v2)?>>/.test(line);
+
+/** The prefix of the custom event a Hyprland bind sends the companion: `event, gram-companion:summon`. */
+export const COMPANION_EVENT = "gram-companion:";
+
+/**
+ * The companion command in a line of Hyprland's event socket, from a bind's `event` dispatcher
+ * (`custom>>gram-companion:summon`), or `undefined` for any other line.
+ */
+export function readCompanionEvent(line: string): CompanionCommand | undefined {
+  const prefix = `custom>>${COMPANION_EVENT}`;
+  if (!line.startsWith(prefix)) return undefined;
+  const command = line.slice(prefix.length).trim();
+  return isCompanionCommand(command) ? command : undefined;
+}
+
+/** The address of the window that has the keyboard now, or `undefined` for none. */
+export function readActiveAddress(json: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === "object" &&
+      value !== null &&
+      "address" in value &&
+      typeof value.address === "string" &&
+      /^0x[0-9a-f]+$/i.test(value.address)
+      ? value.address
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const dispatchFocus = (address: string): string =>
+  `dispatch hl.dsp.focus({ window = "address:${address}" })`;
+
+/** Gives the keyboard to the window at `address`; `false` when Hyprland didn't. */
+export async function focusAddress(socket: string, address: string): Promise<boolean> {
+  return dispatched(await hyprlandRequest(socket, dispatchFocus(address)));
+}
+
+/** The address of the window that has the keyboard now. */
+export async function activeAddress(socket: string): Promise<string | undefined> {
+  return readActiveAddress(await hyprlandRequest(socket, "j/activewindow"));
+}
 
 /**
  * Calls `onLine` with each line Hyprland writes to its event socket until the returned stop is
@@ -472,6 +517,10 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
       if (resend) await resendPointer(socket, box);
       return true;
     },
+    /** The window's address, for giving it the keyboard; `undefined` while it isn't mapped. */
+    async address(): Promise<string | undefined> {
+      return (await client())?.address;
+    },
     /** Where the pointer is now, in layout coordinates. */
     async cursor(): Promise<{ readonly x: number; readonly y: number } | undefined> {
       return readCursor(await hyprlandRequest(socket, "j/cursorpos"));
@@ -489,3 +538,9 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
     },
   };
 }
+
+/** The Hyprland request socket on a Linux Wayland session, if one answers there. */
+export const waylandHyprland = (): string | undefined =>
+  process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
+    ? hyprlandSocket()
+    : undefined;

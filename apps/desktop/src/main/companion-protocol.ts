@@ -1,3 +1,5 @@
+import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
+
 /**
  * The companion process and the app talk in JSON lines over the child's stdin and stdout. The boot
  * URL, which signs the companion in, only ever travels this pipe: never argv, the environment or a
@@ -8,7 +10,8 @@
 export type ToCompanion =
   | { readonly type: "boot"; readonly url: string; readonly storePath: string }
   | { readonly type: "show" }
-  | { readonly type: "close" };
+  | { readonly type: "close" }
+  | { readonly type: "command"; readonly command: CompanionCommand };
 
 export type FromCompanion =
   | { readonly type: "signIn" }
@@ -35,6 +38,10 @@ export function readToCompanion(line: string): ToCompanion | undefined {
   const value = record(line);
   if (value === undefined) return undefined;
   if (value["type"] === "show" || value["type"] === "close") return { type: value["type"] };
+  if (value["type"] === "command")
+    return isCompanionCommand(value["command"])
+      ? { type: "command", command: value["command"] }
+      : undefined;
   if (
     value["type"] === "boot" &&
     typeof value["url"] === "string" &&

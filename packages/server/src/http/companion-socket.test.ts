@@ -263,6 +263,47 @@ describe("the companion's sign-in", () => {
       }),
     );
 
+    it.effect("starts a focus's thread in a known project, and reaches it after", () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const { port, headers } = yield* companionBoot;
+        const rpc = yield* client(port, headers);
+        const create = {
+          projectRoot: dataDir,
+          checkout: { kind: "current" as const },
+          mode: "default" as const,
+          title: "Focus",
+        };
+        expect(yield* outcome(rpc["thread.create"]({ ...create, projectRoot: tmpdir() }))).toBe(
+          "refused",
+        );
+        expect(yield* outcome(rpc["thread.create"]({ ...create, mode: "acceptEdits" }))).toBe(
+          "refused",
+        );
+        const focus = yield* rpc["thread.create"](create);
+        expect(focus.workspaceId).toBeUndefined();
+        expect(
+          yield* outcome(
+            rpc["thread.send"]({
+              threadId: focus.id,
+              clientMessageId: "m-focus",
+              input: { text: "refresh" },
+            }),
+          ),
+        ).toBe("not refused");
+        expect(yield* outcome(rpc["computerView.stop"]({ threadId: SOLO }))).toBe("refused");
+        expect(
+          yield* outcome(
+            rpc["thread.send"]({
+              threadId: ThreadId.make("t-gone"),
+              clientMessageId: "m-gone",
+              input: { text: "hi" },
+            }),
+          ),
+        ).toBe("not refused");
+      }),
+    );
+
     it.effect("isn't the local app: it can decline a local-app card, never approve one", () =>
       Effect.scoped(
         Effect.gen(function* () {

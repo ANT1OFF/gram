@@ -1378,8 +1378,9 @@ threads, which have no workspace, and memory updates get no shared folder.
     control plane's folder, the old file is given a second name in the store's `staged/` folder by
     a hard link on the same disk, made under the folder's lock just before the new file is renamed
     over it. That is an instant with no copy, the path is never absent, and a crash leaves the
-    folder as it was; once the rename lands, the staged name is the old file's only one, so no
-    agent rewrites it. A file a round deletes goes to the folder's
+    folder as it was. A writer that still has the old file open can change it after that, so the
+    store keeps a private copy of it, hashed before it is named by its hash, never the staged
+    file itself. A file a round deletes goes to the folder's
     trash as before, and the store copies it from there. The round never waits for the store:
     one worker per workspace hashes, deduplicates and logs what rounds hand it, in order, from a
     queue of at most 1,000 changes and 512 MB set aside. Past either, a change is logged without
@@ -1397,13 +1398,19 @@ threads, which have no workspace, and memory updates get no shared folder.
     keep it from a later local overwrite, with a copy-on-write clone where the file system has one
     (APFS, Btrfs, reflink XFS) and otherwise a copy of no more than the size it admitted, through
     the file it opened: never a hard link, since agents rewrite files in place, and never through
-    a linked folder or file. Without copy-on-write the control plane writes those versions twice;
-    replaced files cost nothing extra.
+    a linked folder or file. Without copy-on-write the control plane writes each kept version
+    twice.
   - **Room.** The store isn't counted in the 2 GB a copy takes in, so it never makes a copy refuse
     a file. It keeps up to 4 GB of bodies per workspace, a body admitted only once its size fits
-    (room it can't count is no room); past that it logs changes without their bodies, which can't
-    be restored, and tells the orchestrator and you once. Nothing is removed from it yet; the
-    coming sweep keeps what was replaced or deleted for 14 days and is what frees room.
+    (room it can't count is no room). It looks after itself: an earlier version is dropped 14
+    days after it was replaced or deleted, and when a body doesn't fit, the earlier versions
+    replaced longest ago are dropped until the store is under 3 GB. A file's current version is
+    never dropped, and the log marks a dropped version as not kept. At each start and hourly the
+    store removes copies a crash cut off before they were kept (they never count as held),
+    finishes a removal a crash cut short and marks not kept any body the log claims but it
+    lacks. Only when the current
+    versions alone fill it does it log changes without their bodies, which can't be restored,
+    and tell the orchestrator and you once.
   - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged
     for a removed workspace; it stops with the server too, a copy under way finishing first, and
     what was set aside but not yet logged is cleared at the next start.

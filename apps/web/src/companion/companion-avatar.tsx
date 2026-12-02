@@ -1,4 +1,5 @@
 import type { ThreadId } from "@gram/contracts";
+import { Clock } from "lucide-react";
 import {
   useRef,
   useState,
@@ -15,7 +16,10 @@ import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
 
+import { AwayCard } from "./companion-away";
 import { CompanionFigure } from "./companion-figure";
+import { Avatar, MicRing, useSpokenReplies } from "./companion-pebble";
+import { useDndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
 import {
   activeTool,
   companionState,
@@ -25,7 +29,6 @@ import {
   type ActiveTool,
   type AvatarMood,
   type AvatarSignals,
-  type AvatarState,
   type CompanionTask,
   type FollowedReply,
   type SeenReply,
@@ -45,7 +48,7 @@ import { skinStyle } from "./companion-skin";
 import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
-import { desktopCompanion, leaveCompanion } from "./desktop-companion";
+import { desktopCompanion } from "./desktop-companion";
 import {
   DropHeading,
   ReplyWatch,
@@ -54,14 +57,6 @@ import {
   type FollowedThread,
   type Heard,
 } from "./companion-drops";
-
-const STATE_WORDS: Record<AvatarState, string> = {
-  idle: "Gram",
-  working: "Gram is working",
-  needs: "Gram is waiting for you",
-  reply: "Gram replied",
-  error: "Gram: something failed",
-};
 
 const HINT_DWELL_MS = 600;
 
@@ -79,6 +74,7 @@ export function CompanionPresence({
   tasks,
   settled,
   panel,
+  beside,
   windowed = false,
   others,
   workspace,
@@ -100,6 +96,8 @@ export function CompanionPresence({
   /** Its own thread's turn is over, so its latest reply is final. */
   settled: boolean;
   panel: ReactNode;
+  /** What sits beside the open chat: the side panel. */
+  beside?: ReactNode;
   /** In the desktop app's companion window: dragging moves the window, which fits its content. */
   windowed?: boolean;
 }) {
@@ -114,6 +112,7 @@ export function CompanionPresence({
       settled
       loaded
       panel={panel}
+      beside={beside}
       windowed={windowed}
     />
   ) : (
@@ -128,6 +127,7 @@ export function CompanionPresence({
       tasks={tasks}
       settled={settled}
       panel={panel}
+      beside={beside}
       windowed={windowed}
     />
   );
@@ -142,6 +142,7 @@ function ThreadPresence({
   tasks,
   settled,
   panel,
+  beside,
   windowed,
   others,
   workspace,
@@ -156,6 +157,7 @@ function ThreadPresence({
   tasks: readonly CompanionTask[] | undefined;
   settled: boolean;
   panel: ReactNode;
+  beside?: ReactNode;
   windowed: boolean;
 }) {
   const messages = useThreadFeed(threadId, (s) => s.messages);
@@ -179,6 +181,7 @@ function ThreadPresence({
             ? {}
             : { workspace: workspace.name, workspaceId: workspace.id }),
         };
+  useSpokenReplies(ownReply);
   const followed = others?.filter((each) => each.threadId !== threadId) ?? [];
   const replies =
     others === undefined
@@ -215,6 +218,7 @@ function ThreadPresence({
         settled={settled && own === undefined}
         loaded={others === undefined ? loaded : allLoaded}
         panel={panel}
+        beside={beside}
         windowed={windowed}
       />
     </>
@@ -255,6 +259,7 @@ function Presence({
   settled,
   loaded,
   panel,
+  beside,
   windowed,
   onFiles,
 }: {
@@ -270,6 +275,7 @@ function Presence({
   settled: boolean;
   loaded: boolean;
   panel: ReactNode;
+  beside?: ReactNode;
   windowed: boolean;
 }) {
   const open = useCompanion((s) => s.open);
@@ -277,7 +283,22 @@ function Presence({
   const setOpen = useCompanion((s) => s.setOpen);
   const dock = useCompanion((s) => s.dock);
   const setDock = useCompanion((s) => s.setDock);
-  const drop = useDrop({ open, loaded, reply, replies, settled, needs, tasks });
+  const around = useSurroundings(windowed);
+  const quiet = useQuiet(around);
+  const dndOnNow = quiet === "dnd";
+  const dndUntil = useDndWords();
+  const drop = useDrop({
+    open,
+    loaded,
+    reply,
+    replies,
+    settled,
+    needs,
+    tasks,
+    quiet: quiet !== undefined,
+    idleSince: around.idleSince,
+  });
+  useTrayQuiet(windowed, drop.waiting);
   const [hovered, setHovered] = useState(false);
   const [pressedSinceEnter, setPressedSinceEnter] = useState(false);
   const dwelt = useDebounced(hovered, hovered ? HINT_DWELL_MS : 0);
@@ -292,7 +313,11 @@ function Presence({
   const asking = Math.max(needs.length, shownTasks.filter((task) => task.phase === "needs").length);
   const listening = useCompanion((s) => s.listening);
   const skin = useCurrentSkin();
-  const state = companionState({ mood, asks, replying: drop.shown?.tone === "reply" });
+  const state = companionState({
+    mood,
+    asks,
+    replying: drop.shown?.tone === "reply",
+  });
   const signals: AvatarSignals = {
     state,
     hover: hovered && !open,
@@ -315,8 +340,16 @@ function Presence({
   const moving = useRef(false);
   const hinting =
     (windowed ? hovered && dwelt && !pressedSinceEnter : hovered) && !open && !customizing;
-  const dropShown = hinting ? undefined : drop.shown;
-  const resting = !open && !customizing && dropShown === undefined && !hinting;
+  const away = quiet === undefined && !hinting ? drop.away : undefined;
+  const dropShown = hinting || away !== undefined ? undefined : drop.shown;
+  const resting =
+    !open && !customizing && dropShown === undefined && away === undefined && !hinting;
+  const faded = useFade(
+    windowed,
+    drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
+    open || customizing || dragging !== undefined,
+    around.fullscreen,
+  );
   if (resting && placed) setPlaced(false);
   const findPlace = () => findPlacement(windowed, setOnScreen);
   useExternalSync(() => {
@@ -417,11 +450,14 @@ function Presence({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const companion = useCompanion.getState();
       if (companion.sheet !== undefined) companion.showSheet(undefined);
-      else if (companion.open) companion.setOpen(false);
+      else if (companion.open) {
+        companion.setOpen(false);
+        if (windowed) desktopCompanion()?.dismiss?.();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [windowed]);
   const ending = useLatest(endPress);
   useSubscription(() => {
     const end = () => ending.current();
@@ -449,12 +485,17 @@ function Presence({
     setOpen(!open);
   };
 
+  const latest = drop.unseen.at(-1);
   const hint = fileOver
     ? "Drop to attach"
-    : (tool?.label ??
-      (state === "error"
-        ? "Something failed"
-        : (tasksLine(shownTasks) ?? "Gram · nothing running")));
+    : dndOnNow
+      ? `Do not disturb ${dndUntil ?? ""}${drop.waiting > 0 ? ` · ${drop.waiting} waiting` : ""}`
+      : latest !== undefined
+        ? `${latest.tone === "done" ? "Done" : "Replied"}${latest.workspace === undefined ? "" : ` · ${latest.workspace}`}: ${latest.title ?? latest.text}`
+        : (tool?.label ??
+          (state === "error"
+            ? "Something failed"
+            : (tasksLine(shownTasks) ?? "Gram · nothing running")));
   const files = {
     onDragEnter: (event: DragEvent<HTMLButtonElement>) => {
       if (onFiles === undefined || !event.dataTransfer.types.includes("Files")) return;
@@ -484,6 +525,9 @@ function Presence({
       data-edge={windowed ? undefined : dock.edge}
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
+      data-faded={faded || undefined}
+      data-hidden={(windowed && around.fullscreen) || undefined}
+      data-quiet={quiet}
       className="companion-anchor absolute"
       style={{
         ...skinStyle(skin),
@@ -495,6 +539,27 @@ function Presence({
       }}
     >
       {windowed && <span aria-hidden className="companion-grip" />}
+      <MicRing />
+      {asking === 0 && stuck === 0 && (drop.waiting > 0 || drop.unseen.length > 0) && (
+        <span
+          aria-hidden
+          data-testid="companion-count"
+          data-tone={drop.waiting > 0 ? "needs" : "unseen"}
+          className="companion-count pointer-events-none absolute -top-1 -right-1 z-10 grid h-4.5 min-w-4.5 place-items-center rounded-full px-1 font-mono text-meta leading-none font-semibold"
+        >
+          {Math.min(drop.waiting > 0 ? drop.waiting : drop.unseen.length, 9)}
+          {(drop.waiting > 0 ? drop.waiting : drop.unseen.length) > 9 ? "+" : ""}
+        </span>
+      )}
+      {dndOnNow && (
+        <span
+          aria-hidden
+          data-testid="companion-dnd-mark"
+          className="companion-dnd-mark pointer-events-none absolute -right-1 -bottom-1 z-10 grid size-4.5 place-items-center rounded-full"
+        >
+          <Clock className="size-2.5" />
+        </span>
+      )}
       {(asking > 0 || stuck > 0) && (
         <span
           aria-hidden
@@ -536,114 +601,60 @@ function Presence({
           {hint}
         </span>
       )}
-      {dragging === undefined && (open || customizing || dropShown !== undefined) && (
-        <div
-          className={besideStyle(placement)}
-          data-placement={`${placement.vertical}-${placement.horizontal}`}
-        >
-          {open ? (
-            panel
-          ) : customizing ? (
-            <Customize windowed={windowed} threadId={threadId} />
-          ) : (
-            drop.shown !== undefined && (
-              <button
-                type="button"
-                key={drop.shown.key}
-                data-testid="companion-drop"
-                data-tone={drop.shown.tone}
-                onClick={() => {
-                  const shown = drop.shown;
-                  drop.dismiss();
-                  if (shown?.workspaceId !== undefined)
-                    useCompanion.getState().setSendTo(shown.workspaceId);
-                  if (shown?.tone === "needs")
-                    useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
-                  else setOpen(true);
+      {dragging === undefined &&
+        (open || customizing || dropShown !== undefined || away !== undefined) && (
+          <div
+            className={besideStyle(placement)}
+            data-placement={`${placement.vertical}-${placement.horizontal}`}
+          >
+            {open ? (
+              <>
+                {panel}
+                {beside}
+              </>
+            ) : customizing ? (
+              <Customize windowed={windowed} threadId={threadId} waiting={drop.waiting} />
+            ) : away !== undefined ? (
+              <AwayCard
+                away={away}
+                onDismiss={drop.dismissAway}
+                onAnswer={(key) => {
+                  drop.dismissAway();
+                  useCompanion.getState().showSheet({ kind: "decide", start: key });
                 }}
-                className={cn(
-                  "companion-glass companion-drop max-w-64 px-3 py-2 text-left text-body leading-snug text-foreground",
-                  placement.vertical === "below" ? "origin-top" : "origin-bottom",
-                )}
-              >
-                <DropHeading drop={drop.shown} />
-                {drop.shown.text}
-              </button>
-            )
-          )}
-        </div>
-      )}
+                onOpen={() => {
+                  drop.dismissAway();
+                  setOpen(true);
+                }}
+              />
+            ) : (
+              drop.shown !== undefined && (
+                <button
+                  type="button"
+                  key={drop.shown.key}
+                  data-testid="companion-drop"
+                  data-tone={drop.shown.tone}
+                  onClick={() => {
+                    const shown = drop.shown;
+                    drop.dismiss();
+                    if (shown?.workspaceId !== undefined)
+                      useCompanion.getState().setSendTo(shown.workspaceId);
+                    if (shown?.tone === "needs")
+                      useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
+                    else setOpen(true);
+                  }}
+                  className={cn(
+                    "companion-glass companion-drop max-w-64 px-3 py-2 text-left text-body leading-snug text-foreground",
+                    placement.vertical === "below" ? "origin-top" : "origin-bottom",
+                  )}
+                >
+                  <DropHeading drop={drop.shown} />
+                  {drop.shown.text}
+                </button>
+              )
+            )}
+          </div>
+        )}
     </div>
-  );
-}
-
-function Avatar({
-  state,
-  asks,
-  figure,
-  open,
-  lifted,
-  label,
-  onClick,
-  onHover,
-  onPointerDown,
-  onPointerMove,
-  onPointerUp,
-  onLostCapture,
-  fileOver,
-  files,
-}: {
-  fileOver: boolean;
-  files: {
-    onDragEnter: (event: DragEvent<HTMLButtonElement>) => void;
-    onDragOver: (event: DragEvent<HTMLButtonElement>) => void;
-    onDragLeave: () => void;
-    onDrop: (event: DragEvent<HTMLButtonElement>) => void;
-  };
-  state: AvatarState;
-  asks: boolean;
-  figure: ReactNode;
-  open: boolean;
-  lifted: boolean;
-  label: string | undefined;
-  onClick: () => void;
-  onHover: (hovered: boolean) => void;
-  onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
-  onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
-  onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
-  onLostCapture: () => void;
-}) {
-  const customizing = useCompanion((s) => s.customizing);
-  const customize = useCompanion((s) => s.setCustomizing);
-  return (
-    <button
-      type="button"
-      data-testid="companion-avatar"
-      data-state={state}
-      data-asks={asks || undefined}
-      data-lifted={lifted || undefined}
-      data-file-over={fileOver || undefined}
-      aria-expanded={open}
-      aria-label={`${label ?? STATE_WORDS[state]}${asks ? ", something needs you" : ""}. ${open ? "Close" : "Open"} the companion`}
-      onClick={onClick}
-      onDoubleClick={() => leaveCompanion()}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        customize(!customizing);
-      }}
-      onPointerEnter={() => onHover(true)}
-      onPointerLeave={() => onHover(false)}
-      onFocus={() => onHover(true)}
-      onBlur={() => onHover(false)}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onLostPointerCapture={onLostCapture}
-      {...files}
-      className="companion-pebble relative grid shrink-0 cursor-grab touch-none place-items-center outline-none select-none focus-visible:focus-ring"
-    >
-      {figure}
-    </button>
   );
 }

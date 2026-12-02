@@ -12,6 +12,7 @@ import {
 
 import { isToolPart, toolNameOf, toolPhase, type AnyToolPart } from "@/thread/parts";
 import { stepLabel } from "@/thread/tool-group-model";
+import { withoutOpenItems } from "./open-items";
 
 /** What the threads alone say: its own thread failed, something it watches runs, or rest. */
 export type AvatarMood = "idle" | "working" | "error";
@@ -137,14 +138,16 @@ export function workersLine(
 }
 
 export const textOf = (message: GramUIMessage): string =>
-  message.parts
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
-    .join("\n\n")
-    .trim();
+  withoutOpenItems(
+    message.parts
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n\n")
+      .trim(),
+  );
 
 const fromGram = (message: GramUIMessage): boolean =>
   message.metadata?.author === "server" ||
-  message.parts.some((part) => part.type.startsWith("data-"));
+  message.parts.some((part) => part.type.startsWith("data-") && part.type !== "data-screen");
 
 /** The person's last words and the agent's reply after them, which is all the bubble shows. */
 export function lastExchange(messages: readonly GramUIMessage[]): {

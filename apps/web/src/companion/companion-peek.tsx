@@ -9,7 +9,7 @@ import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
 import { openTask, useCompanion } from "./companion-store";
-import { X } from "lucide-react";
+import { Activity, X } from "lucide-react";
 
 import {
   activeTool,
@@ -139,6 +139,22 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
             </span>
           )}
         </button>
+        {line !== undefined && (
+          <button
+            type="button"
+            data-testid="companion-activity"
+            data-working={line.tone === "working" || undefined}
+            aria-label="Show activity"
+            title="Show activity"
+            onClick={() => useCompanion.getState().showSide("activity", { activity: true })}
+            className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-surface-2 hover:text-foreground focus-visible:focus-ring data-[working]:text-status-working"
+          >
+            <Activity
+              aria-hidden
+              className={cn("size-3.5", line.tone === "working" && "motion-safe:animate-pulse")}
+            />
+          </button>
+        )}
         {needs.length > 0 && (
           <button
             type="button"

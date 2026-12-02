@@ -11,6 +11,7 @@ import { attachmentsDir } from "../attachments/attachments.ts";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ActorGuard } from "./actor-guard.ts";
+import { companionThreads } from "./companion-threads.ts";
 
 /**
  * What the desktop companion may call on its own socket (`COMPANION_SOCKET_PATH`): what it shows
@@ -48,14 +49,39 @@ export const COMPANION_RPCS: ReadonlySet<string> = new Set([
   "attachment.read",
   "docs.read",
   "fs.image",
+  "thread.create",
+  "computerView.subscribe",
+  "computerView.stop",
 ]);
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   Predicate.isObject(value) ? value : {};
 
+const TYPED_KEYS: ReadonlySet<string> = new Set(["text", "attachments", "screen"]);
+
 const onlyTyped = (input: unknown): boolean =>
-  Predicate.isObject(input) &&
-  Object.keys(input).every((key) => key === "text" || key === "attachments");
+  Predicate.isObject(input) && Object.keys(input).every((key) => TYPED_KEYS.has(key));
+
+const CREATE_KEYS: ReadonlySet<string> = new Set([
+  "projectRoot",
+  "checkout",
+  "mode",
+  "title",
+  "input",
+]);
+
+const createRefused = (fields: Record<string, unknown>): boolean => {
+  const checkout = fieldsOf(fields["checkout"]);
+  const input = fields["input"];
+  return (
+    !Object.keys(fields).every((key) => CREATE_KEYS.has(key)) ||
+    typeof fields["projectRoot"] !== "string" ||
+    checkout["kind"] !== "current" ||
+    Object.keys(checkout).length !== 1 ||
+    fields["mode"] !== "default" ||
+    (input !== undefined && (!onlyTyped(input) || "attachments" in fieldsOf(input)))
+  );
+};
 
 const answerAllowed = (answer: unknown): boolean => {
   const fields = fieldsOf(answer);
@@ -85,6 +111,8 @@ const companionRefusesPayload = (action: string, payload: unknown): boolean => {
       );
     case "orchestrator.open":
       return "projectId" in fields || typeof fields["workspaceId"] !== "string";
+    case "thread.create":
+      return createRefused(fields);
     case "memory.read":
       return fields["path"] !== QUESTIONS_FILE;
     case "attachment.upload":
@@ -108,6 +136,7 @@ export const threadsNamed = (action: string, payload: unknown): ReadonlyArray<st
     );
   return (action.startsWith("thread.") ||
     action.startsWith("attachment.") ||
+    action.startsWith("computerView.") ||
     action === "fs.image") &&
     typeof fields["threadId"] === "string"
     ? [fields["threadId"]]
@@ -134,9 +163,10 @@ export const COMPANION_REFUSAL = "forbidden: the companion's sign-in can't make 
 
 /**
  * Applied to every RPC on the companion's socket: refuses what `companionMay` doesn't allow, a
- * thread outside every workspace (the companion follows workspaces' orchestrators and workers),
- * and an attachment outside its thread's own folder; then hands the rest to `ActorGuard`, as on
- * the app's own socket.
+ * thread outside every workspace that the companion didn't start itself (it follows workspaces'
+ * orchestrators and workers, and starts a focus's thread), a new thread outside the projects Gram
+ * knows, and an attachment outside its thread's own folder; then hands the rest to `ActorGuard`,
+ * as on the app's own socket.
  */
 export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
   "@gram/server/CompanionGuard",
@@ -147,16 +177,38 @@ export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
       const actorGuard = yield* ActorGuard;
       const store = yield* ThreadStore;
       const { dataDir } = yield* ServerConfig;
-      const inWorkspace = (threadId: string) =>
-        store.getThread(ThreadId.make(threadId)).pipe(
-          Effect.map((thread) => thread.workspaceId !== undefined),
-          Effect.orElseSucceed(() => false),
+      const started = yield* companionThreads(dataDir);
+      const reachable = (threadId: string) =>
+        started.has(threadId)
+          ? Effect.succeed(true)
+          : store.getThread(ThreadId.make(threadId)).pipe(
+              Effect.map((thread) => thread.workspaceId !== undefined),
+              Effect.orElseSucceed(() => true),
+            );
+      const knownProject = (root: unknown) =>
+        store.listProjects.pipe(
+          Effect.map((projects) =>
+            projects.some((project) => project.root === root || project.repoRoot === root),
+          ),
         );
       const refuse = Effect.die(new Error(COMPANION_REFUSAL));
       return CompanionGuard.of((call, options) => {
         const action = options.rpc._tag;
         const payload = options.payload;
         if (!companionMay(action, payload)) return refuse;
+        if (action === "thread.create")
+          return knownProject(fieldsOf(payload)["projectRoot"]).pipe(
+            Effect.flatMap((known) =>
+              known
+                ? actorGuard(call, options).pipe(
+                    Effect.tap((thread: unknown) => {
+                      const id = fieldsOf(thread)["id"];
+                      return typeof id === "string" ? started.add(id) : Effect.void;
+                    }),
+                  )
+                : refuse,
+            ),
+          );
         const threads = threadsNamed(action, payload);
         const paths = attachedPaths(action, payload);
         const threadId = threads[0];
@@ -166,7 +218,7 @@ export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
             !paths.every((path) => inThreadAttachments(dataDir, threadId, path)))
         )
           return refuse;
-        return Effect.forEach(threads, inWorkspace).pipe(
+        return Effect.forEach(threads, reachable).pipe(
           Effect.flatMap((each) => (each.every(Boolean) ? actorGuard(call, options) : refuse)),
         );
       });

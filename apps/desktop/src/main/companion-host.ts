@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { app, type BrowserWindow } from "electron";
 
+import type { CompanionCommand } from "@gram/contracts/desktop-bridge";
+
 import { appWindows } from "@gram/shell/electron";
 import { Channels } from "@gram/shell/channels";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
@@ -13,8 +15,8 @@ import { appIconDir } from "./app-icon.ts";
 import { companionIconPath } from "./companion-icon.ts";
 import { redactBoot } from "./boot-redaction.ts";
 import {
-  COMPANION_LAUNCH_FLAG,
   companionDesktopEntry,
+  companionLaunch,
   ownAppImage,
   relaunchCommand,
   writesLauncher,
@@ -129,13 +131,17 @@ export function installCompanionHost(
     tell({ type: "boot", url, storePath });
   };
 
-  const open = async () => {
+  const open = async (command?: CompanionCommand) => {
     if (child !== undefined) {
-      tell({ type: "show" });
+      tell(command === undefined ? { type: "show" } : { type: "command", command });
       return;
     }
     await options.serverUp();
-    if (child !== undefined || quitting) return;
+    if (quitting) return;
+    if (child !== undefined) {
+      if (command !== undefined) tell({ type: "command", command });
+      return;
+    }
     const env = { ...process.env };
     delete env["ELECTRON_RUN_AS_NODE"];
     const started = spawn(
@@ -173,6 +179,7 @@ export function installCompanionHost(
       if (!quitting) tellClosed();
     });
     started.on("error", (error) => options.log("companion: process", error));
+    if (command !== undefined) tell({ type: "command", command });
     installDesktopEntry(options.log);
   };
 
@@ -193,7 +200,8 @@ export function installCompanionHost(
   ipc.handle(Channels.companionClose, () => close());
 
   void options.serverUp().then(() => {
-    if (process.argv.includes(COMPANION_LAUNCH_FLAG) || openAtLastQuit(storePath)) void open();
+    const launch = companionLaunch(process.argv);
+    if (launch !== undefined || openAtLastQuit(storePath)) void open(launch?.command);
   });
 
   return {
@@ -201,11 +209,8 @@ export function installCompanionHost(
     serverRestarted: () => {
       if (child !== undefined) void signIn(child);
     },
-    /** A second launch asked for the companion (`gram --companion`): show it. */
-    openFor: (argv: readonly string[]): boolean => {
-      if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;
-      void open();
-      return true;
-    },
+    /** A summon or push-to-talk key pressed outside Gram. */
+    command: (command: CompanionCommand) => void open(command),
+    open: () => void open(),
   };
 }

@@ -1,3 +1,4 @@
+import type { CompanionCommand } from "@gram/contracts/desktop-bridge";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -5,18 +6,19 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { app, BrowserWindow, session, type Rectangle } from "electron";
 
 import type { WindowContext } from "@gram/shell/electron";
-import { installCompanion } from "@gram/shell/modules/companion";
+import { grantPermission, permissionCheckAsk, permissionRequestAsk } from "@gram/shell/core";
+import {
+  installCompanion,
+  installCompanionGlobalKeys,
+  watchCompanionKeys,
+} from "@gram/shell/modules/companion";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 import { COMPANION_ARG } from "@gram/shell/preload";
 
 import { appIconDir } from "./app-icon.ts";
 import { installCompanionHost } from "./companion-host.ts";
 import { companionIconFiles, companionIconPath, companionTrayImage } from "./companion-icon.ts";
-import {
-  COMPANION_LAUNCH_FLAG,
-  relaunchCommand,
-  windowsCommandLine,
-} from "./companion-launcher.ts";
+import { companionLaunch, relaunchCommand, windowsCommandLine } from "./companion-launcher.ts";
 import { companionPlatform } from "./companion-platform.ts";
 import type { CompanionSignIn } from "./companion-sign-in.ts";
 import { createCompanionTray } from "./companion-tray.ts";
@@ -150,26 +152,47 @@ export function installCompanionWindow(
   log: { warn(details: object, message: string): void },
   openAppWindow: () => void,
 ) {
-  if (PLATFORM.ownProcess)
-    return installCompanionHost(ipc, {
+  const warn = (message: string, error?: unknown) => log.warn({ err: error }, message);
+  if (PLATFORM.ownProcess) {
+    const host = installCompanionHost(ipc, {
       serverUp: () => urlOnceServerAnswers(appUrl),
       signIn,
       openAppWindow,
       openLink: (url, win) => {
         if (win !== undefined) void context.openLink(url, win);
       },
-      log: (message, error) => log.warn({ err: error }, message),
+      log: warn,
     });
+    return {
+      ...withKeys(ipc, host.command, host.open, warn),
+      serverRestarted: host.serverRestarted,
+    };
+  }
   const own = companionSession();
-  own.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  own.setPermissionCheckHandler(() => false);
+  const trusted = (): ReadonlySet<string> => {
+    const url = appUrl();
+    return new Set(url === undefined ? [] : [new URL(url).origin]);
+  };
+  own.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(
+      grantPermission(permissionRequestAsk(permission, details, contents.getURL()), trusted()),
+    ),
+  );
+  own.setPermissionCheckHandler((_contents, permission, origin, details) =>
+    grantPermission(permissionCheckAsk(permission, origin, details), trusted()),
+  );
   let shown: BrowserWindow | undefined;
+  let asking: Promise<string | undefined> | undefined;
   const signedIn = () =>
-    urlOnceServerAnswers(appUrl).then(async () => {
-      const url = await signIn.signIn();
-      if (url === undefined) log.warn({}, "companion: the server gave no sign-in");
-      return url;
-    });
+    (asking ??= urlOnceServerAnswers(appUrl)
+      .then(async () => {
+        const url = await signIn.signIn();
+        if (url === undefined) warn("companion: the server gave no sign-in");
+        return url;
+      })
+      .finally(() => {
+        asking = undefined;
+      }));
   const create = (bounds: Rectangle): BrowserWindow => {
     const win = createCompanionBrowserWindow(bounds, {
       preloadPath: context.preloadPath,
@@ -194,6 +217,7 @@ export function installCompanionWindow(
     openAppWindow,
     onChange: (open) => (open ? tray?.show() : tray?.hide()),
     onWorkspaces: (list) => tray?.setWorkspaces(list),
+    onQuiet: (quiet) => tray?.setQuiet(quiet),
   });
   tray = createCompanionTray({
     icon: companionTrayIcon,
@@ -202,13 +226,16 @@ export function installCompanionWindow(
     close: () => void companion.close(),
     quit: () => app.quit(),
     pickWorkspace: (workspaceId) => companion.pickWorkspace(workspaceId),
+    doNotDisturb: (choice) => companion.doNotDisturb(choice),
   });
-  const launchedFor = process.argv.includes(COMPANION_LAUNCH_FLAG);
+  const launch = companionLaunch(process.argv);
   void urlOnceServerAnswers(appUrl).then(() => {
-    if (launchedFor) companion.open();
+    if (launch?.command !== undefined) companion.command(launch.command);
+    else if (launch !== undefined) companion.open();
     else companion.reopen();
   });
   return {
+    ...withKeys(ipc, companion.command, () => companion.open(), warn),
     /** The server restarted, ending the companion's sign-in: sign it in again. */
     serverRestarted: () => {
       const win = shown;
@@ -217,10 +244,23 @@ export function installCompanionWindow(
         if (url !== undefined && shown === win && !win.isDestroyed()) void win.loadURL(url);
       });
     },
-    /** A second launch asked for the companion (`gram --companion`): show it. */
+  };
+}
+
+function withKeys(
+  ipc: ShellIpc,
+  command: (command: CompanionCommand) => void,
+  open: () => void,
+  log: (message: string, error?: unknown) => void,
+) {
+  watchCompanionKeys(command);
+  installCompanionGlobalKeys(ipc, command, log);
+  return {
     openFor: (argv: readonly string[]): boolean => {
-      if (!argv.includes(COMPANION_LAUNCH_FLAG)) return false;
-      companion.open();
+      const launch = companionLaunch(argv);
+      if (launch === undefined) return false;
+      if (launch.command === undefined) open();
+      else command(launch.command);
       return true;
     },
   };

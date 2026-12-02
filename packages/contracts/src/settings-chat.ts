@@ -447,6 +447,11 @@ export const USER_ONLY_SETTINGS: ReadonlyArray<UserOnlyKey> = [
     read: (w) => w.settings.agents.codexComputerUse === true,
   },
   {
+    key: "agents.privateScreen",
+    reason: "it lets threads start apps and click and type on a private screen",
+    read: (w) => w.settings.agents.privateScreen !== false,
+  },
+  {
     key: "workspace.browserSites",
     reason: "it widens the sites agents may act on in your browser",
   },

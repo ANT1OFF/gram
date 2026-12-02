@@ -32,13 +32,6 @@ import {
   orchestratorPeerMessaging,
   orchestrationMode,
   sendKeyOf,
-  speechModelOf,
-  speechPerformanceOf,
-  dictationCleanupOf,
-  dictationSoundVolumeOf,
-  keepMicrophoneReadyOf,
-  speechModeOf,
-  voiceInputOn,
   restartOnMcpChangeOn,
   reviewRequestHolds,
   reviewRequestsAwaitBot,
@@ -50,6 +43,15 @@ import {
 } from "./settings.ts";
 import { embeddingOn, withHostingMirror } from "./hosting-settings.ts";
 import { docsArchiveOf } from "./docs-settings.ts";
+import {
+  dictationCleanupOf,
+  dictationSoundVolumeOf,
+  keepMicrophoneReadyOf,
+  speechModelOf,
+  speechModeOf,
+  speechPerformanceOf,
+  voiceInputOn,
+} from "./voice-settings.ts";
 import { reviewRequestReady } from "./review-requests.ts";
 import { expectRoundTrip } from "./test-utils.ts";
 import { connectorEntryProblem } from "./workspaces.ts";

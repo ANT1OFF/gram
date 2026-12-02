@@ -26,7 +26,7 @@ import { mockEditMessages } from "./mock-edits";
 import { MOCK_TOOL_IMAGE } from "./mock-files";
 import { MOCK_DEPS_TURN } from "./mock-git";
 import { mockPlans } from "./mock-plans";
-import { chartWidgetStep, streamedWriteSteps } from "./mock-echo-extras";
+import { chartWidgetStep, MOCK_OPEN_ITEMS, streamedWriteSteps } from "./mock-echo-extras";
 
 /** One scripted beat of a mock agent turn. `wait` durations are scaled by the api's speed. */
 export type Step =
@@ -1029,6 +1029,7 @@ export const echoScript: Script = (input, ids) => {
   const workspaceMatch = /\b(create|change)\b.*\bworkspace\b/i.exec(input.text);
   const workspaceId = workspaceMatch === null ? "" : ids();
   const longWriteId = /\bwrite\b.*\blong file\b/i.test(input.text) ? ids() : "";
+  const refreshing = /\bRefresh open items\b/.test(input.text);
   const { base64: _, ...stored } = MOCK_TOOL_IMAGE;
   return [
     status("running", "Thinking…"),
@@ -1053,6 +1054,13 @@ export const echoScript: Script = (input, ids) => {
       ? []
       : workspaceSteps(m, workspaceId, workspaceMatch?.[1]?.toLowerCase() === "create")),
     ...(chart ? [chartWidgetStep(m)] : []),
+    ...(refreshing
+      ? text(
+          m,
+          "t-items",
+          `Two items open.\n\n\`\`\`open-items\n${JSON.stringify(MOCK_OPEN_ITEMS)}\n\`\`\``,
+        )
+      : []),
     ...finish(m),
   ];
 };

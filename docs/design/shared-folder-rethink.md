@@ -405,15 +405,20 @@ Each step ships on its own and leaves a working folder.
      warning, and a notice unless only a listing raced a local writer. The worker stops when the
      workspace is removed (the log also refuses rows for a removed workspace) and with the
      server. Each machine has a position in the log, so `shared_status` answers "version N of M".
-   - **2B, sweeping and restoring (next).** Dropping what was replaced or deleted more than 14
-     days ago, which is what frees the store's room, and tools to list a path's history and
-     restore a version.
+   - **2B, sweeping and restoring.** Dropping what was replaced or deleted more than 14 days ago,
+     and, when a body doesn't fit, the earlier versions replaced longest ago down to 75% of the
+     ceiling, never a path's latest (built: one busy workspace filled its 4 GiB in under two days
+     with versions of one append-only file). Tools to list a path's history and restore a version
+     are next.
 3. Feature folders and their lifetime (next 1), with the view for the person (next 6). Existing
    top-level entries are matched to features by name and shown to the person once; what matches
    nothing goes under `unsorted/` with the fourteen-day rule.
 4. Machine views (next 2 and 4). A mirror becomes a part of the folder plus the index.
 5. Pushed changes in place of the 5-second listing.
 6. Direct transfer through an object store, where a server has one.
+
+Steps 4 to 6 are taken further in [a lazy shared folder](shared-folder-lazy.md): where the
+bytes live, what an agent sees of a file not yet fetched, and the phases to build it.
 
 All six are to be built, in this order. Steps 1 to 3 stand on their own, so each can be measured
 before the next starts: the copy rate and the idle traffic after step 1, and what is still read

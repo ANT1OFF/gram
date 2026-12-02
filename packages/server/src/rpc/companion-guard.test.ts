@@ -28,7 +28,6 @@ describe("the companion's reach", () => {
       "git.push",
       "terminal.open",
       "memory.write",
-      "thread.create",
       "thread.setMode",
       "workspace.save",
       "workspace.remove",
@@ -127,5 +126,40 @@ describe("the companion's reach", () => {
       "",
     ])
       expect(inThreadAttachments(data, "t1", path)).toBe(false);
+  });
+
+  it("starts a thread only in the current checkout, in the default mode, with what was typed", () => {
+    const create = {
+      projectRoot: "/p",
+      checkout: { kind: "current" },
+      mode: "default",
+      title: "Focus",
+      input: { text: "hi" },
+    };
+    expect(companionMay("thread.create", create)).toBe(true);
+    for (const refused of [
+      { ...create, mode: "bypassPermissions" },
+      { ...create, mode: undefined },
+      { ...create, checkout: { kind: "newWorktree", branch: "b" } },
+      { ...create, checkout: { kind: "current", hostId: "m" } },
+      { ...create, alsoIn: ["/etc"] },
+      { ...create, resumeSessionId: "s" },
+      { ...create, model: { agent: "claude", model: "opus" } },
+      { ...create, input: { text: "hi", attachments: [{ path: "/a.png" }] } },
+      { ...create, input: { text: "hi", author: "server" } },
+    ])
+      expect(companionMay("thread.create", refused)).toBe(false);
+  });
+
+  it("sends what the person was in on screen, and scopes stopping the private screen by thread", () => {
+    expect(
+      companionMay("thread.send", {
+        threadId: "t",
+        clientMessageId: "m",
+        input: { text: "hi", screen: { app: "Editor" } },
+      }),
+    ).toBe(true);
+    expect(threadsNamed("computerView.stop", { threadId: "t" })).toEqual(["t"]);
+    expect(threadsNamed("computerView.subscribe", { frames: false })).toEqual([]);
   });
 });

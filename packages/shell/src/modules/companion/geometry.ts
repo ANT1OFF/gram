@@ -13,7 +13,8 @@ export interface Box {
 
 /** The companion window's size at rest: the icon and its margin. */
 export const RESTING_SIZE = 64;
-const MAX_SIZE = 800;
+const MAX_HEIGHT = 800;
+const MAX_WIDTH_WITH_SIDE_PANEL = 1040;
 
 const clamp = (value: number, low: number, high: number) =>
   Math.min(Math.max(value, low), Math.max(low, high));
@@ -25,9 +26,9 @@ export const within = (box: Box, area: Box): Box => ({
   y: clamp(box.y, area.y, area.y + area.height - box.height),
 });
 
-const sizeOf = (value: unknown): number =>
+const sizeOf = (value: unknown, max: number): number =>
   typeof value === "number" && Number.isFinite(value)
-    ? Math.round(clamp(value, RESTING_SIZE, MAX_SIZE))
+    ? Math.round(clamp(value, RESTING_SIZE, max))
     : RESTING_SIZE;
 
 const isCorner = (value: unknown): value is CompanionCorner =>
@@ -53,8 +54,8 @@ export function readFit(input: unknown):
   if (!isCorner(corner)) return undefined;
   const scale = "scale" in input ? input.scale : undefined;
   return {
-    width: sizeOf("width" in input ? input.width : undefined),
-    height: sizeOf("height" in input ? input.height : undefined),
+    width: sizeOf("width" in input ? input.width : undefined, MAX_WIDTH_WITH_SIDE_PANEL),
+    height: sizeOf("height" in input ? input.height : undefined, MAX_HEIGHT),
     corner,
     ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
       ? { scale }
@@ -80,22 +81,29 @@ export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined 
   if (typeof input !== "object" || input === null) return undefined;
   const list = "workspaces" in input ? input.workspaces : undefined;
   if (!Array.isArray(list)) return undefined;
-  const workspaces = list.slice(0, MAX_WORKSPACES).flatMap((entry: unknown) => {
+  const workspaces = namedEntries(list);
+  const sent = "focuses" in input ? input.focuses : undefined;
+  const focuses = Array.isArray(sent) ? namedEntries(sent) : [];
+  const current = "current" in input ? input.current : undefined;
+  return {
+    workspaces,
+    ...(focuses.length === 0 ? {} : { focuses }),
+    current:
+      current === COMPANION_ALL_WORKSPACES ||
+      (typeof current === "string" &&
+        [...workspaces, ...focuses].some((each) => each.id === current))
+        ? current
+        : undefined,
+  };
+}
+
+const namedEntries = (list: readonly unknown[]): { id: string; name: string }[] =>
+  list.slice(0, MAX_WORKSPACES).flatMap((entry: unknown) => {
     if (typeof entry !== "object" || entry === null) return [];
     const id = "id" in entry ? entry.id : undefined;
     const name = "name" in entry ? entry.name : undefined;
     return plainText(id, MAX_NAME) && plainText(name, MAX_NAME) ? [{ id, name }] : [];
   });
-  const current = "current" in input ? input.current : undefined;
-  return {
-    workspaces,
-    current:
-      current === COMPANION_ALL_WORKSPACES ||
-      (typeof current === "string" && workspaces.some((each) => each.id === current))
-        ? current
-        : undefined,
-  };
-}
 
 /** A drag step as the page sent it, or `undefined`. */
 export function readStep(input: unknown): { readonly dx: number; readonly dy: number } | undefined {

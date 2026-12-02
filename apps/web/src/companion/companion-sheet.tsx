@@ -94,7 +94,7 @@ export function Sheet({
   );
 }
 
-function usePick() {
+export function usePick() {
   const api = useApi();
   return (threadId: ThreadId | undefined, text: string) => {
     if (threadId === undefined) return;
@@ -177,7 +177,7 @@ function TaskSheet({ threadId, task }: { threadId: ThreadId; task: CompanionTask
   );
 }
 
-function MockSheet({
+export function MockSheet({
   threadId,
   directions,
   meta,

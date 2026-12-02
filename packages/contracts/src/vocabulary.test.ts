@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_SETTINGS, projectNamesOn, voiceVocabularyOf } from "./settings.ts";
+import { DEFAULT_SETTINGS } from "./settings.ts";
+import { projectNamesOn, voiceVocabularyOf } from "./voice-settings.ts";
 import { distinctiveTerm, isCommonWord, termKey, termParts } from "./vocabulary.ts";
 
 const key = (term: string) => termKey(termParts(term));

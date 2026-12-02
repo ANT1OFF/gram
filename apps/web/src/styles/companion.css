@@ -45,6 +45,41 @@
   max-width: 20rem;
 }
 
+/* The side panel sits beside the chat, on the side away from the icon's edge, and the two line up
+   on the edge nearest the icon. */
+.companion-beside:has(> .companion-side) {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  max-width: calc(100vw - 2rem);
+}
+.companion-beside[data-placement$="-start"]:has(> .companion-side) {
+  flex-direction: row;
+}
+.companion-beside[data-placement^="above"]:has(> .companion-side) {
+  align-items: flex-end;
+}
+.companion-side {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+:root[data-companion-window] .companion-side {
+  width: 35rem;
+  max-width: none;
+}
+/* A screen is shared: the icon says so whether or not the chat is open. */
+:root[data-companion-sharing] .companion-anchor::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--status-working);
+  box-shadow: 0 0 0 2px var(--surface-3);
+  pointer-events: none;
+}
+
 /* A ring around the icon the window manager moves the window by, where an app may not move its
    own window (Wayland). The icon itself stays a button. */
 .companion-grip {
@@ -80,6 +115,13 @@
 }
 :root[data-companion-window] .companion-pebble[data-file-over]:focus-visible {
   box-shadow: 0 0 0 2px var(--accent);
+}
+/* Looking at the person's screen: a wider accent ring, held for as long as the capture runs. */
+[data-looking] .companion-pebble {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 5px color-mix(in oklab, var(--accent) 35%, transparent);
+  border-radius: var(--companion-radius, 9999px);
 }
 .companion-figure,
 .companion-figure > * {
@@ -366,6 +408,48 @@
   color: var(--danger-text);
   box-shadow: inset 0 0 0 1.5px var(--danger);
 }
+.companion-count[data-tone="unseen"] {
+  color: var(--muted-foreground);
+}
+
+/* Do not disturb: a small clock on the icon's lower corner. */
+.companion-dnd-mark {
+  background: var(--surface-2);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The icon steps back while the pointer passes near it: faint, and clicks go through. */
+.companion-anchor {
+  transition: opacity 160ms ease-out;
+}
+.companion-anchor[data-faded] {
+  opacity: 0.18;
+}
+.companion-anchor[data-hidden] {
+  visibility: hidden;
+}
+.companion-anchor[data-faded] * {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-anchor {
+    transition: none;
+  }
+}
+
+.companion-away-dot {
+  background: var(--muted-foreground);
+}
+.companion-away-dot[data-tone="needs"] {
+  background: var(--status-needs-mark);
+}
+.companion-away-dot[data-tone="failed"] {
+  background: var(--danger);
+}
+.companion-away-dot[data-tone="done"] {
+  background: var(--success);
+}
 
 /* A doc in the sheet reads like a page: a measured line, room between blocks, quiet headings. */
 .companion-reader {
@@ -490,4 +574,26 @@
   border-right-width: 2px;
   border-top-width: 2px;
   border-top-right-radius: 6px;
+}
+
+/* The microphone is open: an accent ring around the icon that grows a little with the voice
+   (companion-voice.ts), dashed while the last words are finishing. It stays inside the 12px the
+   window keeps around the icon, and holds still unless Motion is full. */
+.companion-mic {
+  --mic-level: 0;
+  position: absolute;
+  inset: calc(-4px - var(--mic-level) * 6px);
+  border: 2px solid var(--accent);
+  border-radius: var(--companion-radius, 9999px);
+  opacity: calc(0.55 + var(--mic-level) * 0.45);
+  pointer-events: none;
+}
+.companion-mic[data-phase="finishing"] {
+  border-style: dashed;
+  --mic-level: 0;
+}
+@media (forced-colors: active) {
+  .companion-mic {
+    border-color: Highlight;
+  }
 }

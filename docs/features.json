@@ -1136,11 +1136,19 @@
         "apps/web/src/styles/companion.css",
         "packages/shell/src/modules/companion/**",
         "apps/desktop/src/main/companion-*.ts",
+        "apps/web/src/settings/voice-output-rows.tsx",
         "packages/contracts/src/companion-skin.ts",
         "packages/contracts/src/companion-kit*.ts",
         "packages/server/src/helper/companion-skin.ts",
         "packages/server/src/http/companion-sign-in.ts",
-        "packages/server/src/rpc/companion-guard.ts"
+        "packages/server/src/rpc/companion-guard.ts",
+        "packages/server/src/computer/**",
+        "packages/server/src/rpc/handlers/computer-view.ts",
+        "packages/contracts/src/rpc/computer-view.ts",
+        "apps/web/src/api/computer-view/**",
+        "apps/web/src/settings/private-screen-section.tsx",
+        "packages/contracts/src/companion-awareness.ts",
+        "apps/web/src/settings/companion-awareness-section.tsx"
       ],
       "tests": [
         "apps/web/src/companion/**/*.test.{ts,tsx}",
@@ -1151,18 +1159,31 @@
         "packages/server/src/http/companion-sign-in.test.ts",
         "packages/server/src/http/companion-socket.test.ts",
         "packages/server/src/rpc/companion-guard.test.ts",
+        "packages/server/src/computer/*.test.ts",
+        "apps/web/e2e-real/private-screen.spec.ts",
         "apps/web/e2e/companion.spec.ts",
+        "apps/web/e2e/companion-voice.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",
-        "apps/web/e2e-embed/companion.spec.ts"
+        "apps/web/e2e-embed/companion.spec.ts",
+        "packages/contracts/src/companion-awareness.test.ts",
+        "packages/server/src/attachments/captures.test.ts",
+        "apps/web/e2e/companion-awareness.spec.ts"
       ],
       "docs": [
         "docs/SECURITY_MODEL.md#the-companion",
+        "docs/SECURITY_MODEL.md#the-private-screen",
+        "docs/design/mocks/companion-side-panel/brief.md",
+        "docs/COMPANION_KEYS.md",
+        "docs/design/mocks/companion-summon-voice/brief.md",
         "docs/design/mocks/companion-mode/brief.md",
+        "docs/design/mocks/companion-nudges/brief.md",
         "docs/design/mocks/companion-mode/kit.md",
         "docs/design/mocks/companion-mode/animated-avatars.md",
         "docs/design/mocks/companion-mode/avatar-kit.md",
-        "docs/EMBEDDED_WEB_APP.md"
+        "docs/EMBEDDED_WEB_APP.md",
+        "docs/SECURITY_MODEL.md#what-the-companion-sees",
+        "docs/design/mocks/companion-awareness/brief.md"
       ],
       "ui": {
         "where": "Ctrl+Alt+6, or Companion mode in the command palette",

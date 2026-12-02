@@ -1,7 +1,13 @@
-import type { CompanionCorner, CompanionWorkspaces } from "@gram/contracts/desktop-bridge";
+import type {
+  CompanionCommand,
+  CompanionCorner,
+  CompanionDndChoice,
+  CompanionQuiet,
+  CompanionWorkspaces,
+} from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 
-import { app, screen, type BrowserWindow, type WebContents } from "electron";
+import { app, powerMonitor, screen, type BrowserWindow, type WebContents } from "electron";
 
 import { Channels } from "../../channels.ts";
 import { appWindows, markCompanionWindow } from "../../electron/decision-windows.ts";
@@ -18,21 +24,45 @@ import {
   within,
   type Box,
 } from "./geometry.ts";
+import { watchAmbient } from "./ambient.ts";
+import { overlaps, stepAside } from "./aside.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
+import { installAwareness } from "./awareness-ipc.ts";
 import {
+  activeAddress,
   areaFor,
   floatAppWindows,
+  focusAddress,
   hyprlandEventSocket,
   hyprlandPlacer,
-  hyprlandSocket,
+  hyprlandRequest,
   isMonitorChange,
+  waylandHyprland,
+  readClients,
   watchHyprlandEvents,
 } from "./hyprland.ts";
+import {
+  idleSinceOf,
+  isDndChoice,
+  readQuiet,
+  steadyIdle,
+  type ActiveWindow,
+} from "./surroundings.ts";
+import { waylandSocket, watchWaylandIdle } from "./wayland-idle.ts";
 
 const DRAG_LIMIT_MS = 10_000;
 const DRAG_STILL_MS = 3_000;
 const MONITOR_SETTLE_MS = 1_000;
+/** Idle this long is away. */
+export const AWAY_AFTER_MS = 10 * 60_000;
+const IDLE_POLL_MS = 5_000;
+
+/** `AWAY_AFTER_MS`, or a shorter wait `GRAM_COMPANION_AWAY_MS` sets for a test run, 1 s at least. */
+export const awayAfterMs = (env: Readonly<Record<string, string | undefined>>): number => {
+  const asked = Number(env["GRAM_COMPANION_AWAY_MS"]);
+  return Number.isInteger(asked) && asked >= 1000 ? asked : AWAY_AFTER_MS;
+};
 
 export interface CompanionDeps {
   /** A frameless, transparent window at `bounds` loading the companion page; not yet shown. */
@@ -52,6 +82,8 @@ export interface CompanionDeps {
   readonly onChange?: (open: boolean) => void;
   /** Told the workspaces the companion's page can talk to, and the current one, for the tray. */
   readonly onWorkspaces?: (list: CompanionWorkspaces) => void;
+  /** Told the companion's quiet, as the tray's Do not disturb menu shows it. */
+  readonly onQuiet?: (quiet: CompanionQuiet) => void;
   readonly log?: (message: string, error?: unknown) => void;
 }
 
@@ -64,6 +96,8 @@ interface Placer {
   attached(): Promise<boolean>;
   set(box: Box): Promise<void>;
   perCssPixel(at: Box, page: PageScale): Promise<number>;
+  focus(): Promise<void>;
+  giveBack(): Promise<void>;
 }
 
 interface PageScale {
@@ -87,12 +121,17 @@ const electronPlacer = (win: BrowserWindow): Placer => ({
     return Promise.resolve();
   },
   perCssPixel: (_at, page) => Promise.resolve(page.zoom),
+  focus: () => {
+    if (win.isDestroyed()) return Promise.resolve();
+    win.show();
+    win.focus();
+    return Promise.resolve();
+  },
+  giveBack: () => {
+    if (!win.isDestroyed()) win.blur();
+    return Promise.resolve();
+  },
 });
-
-const waylandHyprland = (): string | undefined =>
-  process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
-    ? hyprlandSocket()
-    : undefined;
 
 const compositorOrElectronPlacer = (
   win: BrowserWindow,
@@ -103,7 +142,21 @@ const compositorOrElectronPlacer = (
   if (socket === undefined) return electronPlacer(win);
   const hyprland = hyprlandPlacer(socket, process.pid, title);
   const fallback = electronPlacer(win);
+  let before: string | undefined;
   return {
+    focus: async () => {
+      const own = await hyprland.address();
+      if (own === undefined) return fallback.focus();
+      const active = await activeAddress(socket);
+      if (active !== own) before = active;
+      if (!win.isDestroyed()) win.show();
+      if (!(await focusAddress(socket, own))) await fallback.focus();
+    },
+    giveBack: async () => {
+      const to = before;
+      before = undefined;
+      if (to === undefined || !(await focusAddress(socket, to))) await fallback.giveBack();
+    },
     mapped: async () => {
       const mapped = await hyprland.mapped();
       if (mapped && !win.isDestroyed()) win.setResizable(true);
@@ -198,6 +251,61 @@ const showApp = (companionTitle: string, openWindow: () => void, threadId?: stri
     target.webContents.send(Channels.companionOpenThread, threadId);
 };
 
+type IdleHandlers = { readonly onIdle: (since: number) => void; readonly onActive: () => void };
+
+const polledIdle = (afterMs: number, handlers: IdleHandlers): (() => void) => {
+  let since: number | undefined;
+  const timer = setInterval(() => {
+    const now = Date.now();
+    const next = steadyIdle(
+      since,
+      idleSinceOf(powerMonitor.getSystemIdleTime() * 1000, now, afterMs),
+      IDLE_POLL_MS * 2,
+    );
+    if (next === since) return;
+    since = next;
+    if (next === undefined) handlers.onActive();
+    else handlers.onIdle(next);
+  }, IDLE_POLL_MS);
+  return () => clearInterval(timer);
+};
+
+const idleSource =
+  (afterMs: number, log: (message: string, error?: unknown) => void) =>
+  (handlers: IdleHandlers): (() => void) => {
+    const socket =
+      process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
+        ? waylandSocket()
+        : undefined;
+    if (socket === undefined) return polledIdle(afterMs, handlers);
+    let fallback: (() => void) | undefined;
+    const watch = watchWaylandIdle(socket, afterMs, {
+      onIdle: () => handlers.onIdle(Date.now() - afterMs),
+      onActive: handlers.onActive,
+      onUnsupported: (why) => {
+        log(`companion: idle from the system instead (${why})`);
+        fallback = polledIdle(afterMs, handlers);
+      },
+    });
+    return () => {
+      watch.stop();
+      fallback?.();
+    };
+  };
+
+const boxOf = (client: {
+  readonly at: readonly [number, number];
+  readonly size: readonly [number, number];
+}): Box => ({
+  x: client.at[0],
+  y: client.at[1],
+  width: client.size[0],
+  height: client.size[1],
+});
+
+const sameBox = (a: Box, b: Box): boolean =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 /**
  * The companion as a window of its own beside the app's. `open` shows a small frameless,
  * transparent window holding the companion and leaves the app's windows as they are; closing it,
@@ -215,6 +323,12 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let replacing: BrowserWindow | undefined;
   let stopWatching: (() => void) | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
+  let stopAmbient: (() => void) | undefined;
+  let aside: { readonly home: Box; readonly from: string } | undefined;
+  let lastLook: { readonly address: string; readonly box: Box } | undefined;
+  let dragged: string | undefined;
+  let listening = false;
+  let pending: CompanionCommand | undefined;
   let drag:
     | Promise<{ readonly stop: () => Promise<Box>; readonly area: Box } | undefined>
     | undefined;
@@ -222,6 +336,13 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   const log = deps.log ?? (() => undefined);
   const live = () => win !== undefined && !win.isDestroyed();
   const own = (sender: WebContents) => live() && sender === win?.webContents;
+  const gesture = installAwareness(ipc, {
+    own,
+    window: () => (live() ? win : undefined),
+    title: deps.title,
+    storePath: deps.storePath,
+    log,
+  });
   const serial = <T>(work: () => Promise<T>): Promise<T | undefined> => {
     const next = queue.then(work, work).catch((error: unknown) => {
       log("companion: placement", error);
@@ -248,9 +369,11 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
   const remember = (open: boolean) => {
     const rest =
-      known === undefined
-        ? readStored(deps.storePath).box
-        : fitBox(known.box, { width: RESTING_SIZE, height: RESTING_SIZE, corner }, known.area);
+      aside !== undefined
+        ? aside.home
+        : known === undefined
+          ? readStored(deps.storePath).box
+          : fitBox(known.box, { width: RESTING_SIZE, height: RESTING_SIZE, corner }, known.area);
     try {
       writeFileSync(
         deps.storePath,
@@ -292,6 +415,12 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     corner = "top-right";
     known = undefined;
     markCompanionWindow(created.webContents);
+    created.webContents.on("before-input-event", (_event, input) => gesture.key(input));
+    created.webContents.on("before-mouse-event", (_event, mouse) => gesture.mouse(mouse));
+    listening = false;
+    created.webContents.on("did-start-loading", () => {
+      if (win === created) listening = false;
+    });
     const socket = waylandHyprland();
     if (socket !== undefined && stopWatching === undefined)
       stopWatching = watchHyprlandEvents(hyprlandEventSocket(socket), (line) => {
@@ -308,6 +437,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       created.showInactive();
       void place(stored);
       deps.onChange?.(true);
+      stopAmbient?.();
+      stopAmbient = startAmbient();
     });
     created.webContents.on("render-process-gone", () => {
       if (!created.isDestroyed()) created.close();
@@ -325,10 +456,79 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       }
       stopWatching?.();
       stopWatching = undefined;
+      stopAmbient?.();
+      stopAmbient = undefined;
+      aside = undefined;
       if (quitting) return;
       remember(false);
       tellClosed();
       deps.onChange?.(false);
+    });
+  };
+
+  const tellPage = (channel: string, value: unknown) => {
+    if (live() && win !== undefined && !win.webContents.isDestroyed())
+      win.webContents.send(channel, value);
+  };
+
+  const isSelf = (active: ActiveWindow) =>
+    active.pid === process.pid && active.title === deps.title;
+
+  const onActive = (socket: string, active: ActiveWindow | undefined) =>
+    serial(async () => {
+      if (drag !== undefined || placer === undefined || known === undefined) return;
+      if (aside !== undefined) {
+        const home = aside.home;
+        const from = readClients(await hyprlandRequest(socket, "j/clients")).find(
+          (each) => each.address === aside?.from,
+        );
+        if (from !== undefined && overlaps(boxOf(from), home)) return;
+        aside = undefined;
+        lastLook = undefined;
+        await put(home, known.area);
+        return;
+      }
+      const look =
+        active !== undefined && active.floating && !isSelf(active)
+          ? { address: active.address, box: active.box }
+          : undefined;
+      const before = lastLook;
+      lastLook = look;
+      if (look === undefined || before === undefined || before.address !== look.address) return;
+      if (!sameBox(look.box, before.box)) {
+        dragged = look.address;
+        return;
+      }
+      if (dragged !== look.address) return;
+      dragged = undefined;
+      if (known.box.width !== RESTING_SIZE || known.box.height !== RESTING_SIZE) return;
+      const to = stepAside(known.box, look.box, known.area);
+      if (to === undefined) return;
+      aside = { home: known.box, from: look.address };
+      log("companion: stepping aside from a window dropped on it");
+      await put(to, known.area);
+    });
+
+  const startAmbient = () => {
+    const socket = waylandHyprland();
+    return watchAmbient({
+      ...(socket === undefined
+        ? {}
+        : {
+            hyprland: {
+              request: (command) => hyprlandRequest(socket, command),
+              events: (onLine) => watchHyprlandEvents(hyprlandEventSocket(socket), onLine),
+            },
+          }),
+      idle: idleSource(awayAfterMs(process.env), log),
+      cursor: () => placer?.cursor() ?? Promise.resolve(undefined),
+      icon: () =>
+        live() && win?.isVisible() === true && known !== undefined ? known.box : undefined,
+      isSelf,
+      onSurroundings: (surroundings) => tellPage(Channels.companionSurroundings, surroundings),
+      onPointer: (pointer) => tellPage(Channels.companionPointer, pointer),
+      ...(socket === undefined ? {} : { onActive: (active) => void onActive(socket, active) }),
+      log,
     });
   };
 
@@ -368,6 +568,33 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     toApp(typeof threadId === "string" ? threadId : undefined);
   });
   ipc.handle(Channels.companionClose, () => close());
+  ipc.handle(Channels.companionCommandPending, (_input, event) => {
+    if (!own(event.sender)) return undefined;
+    listening = true;
+    const next = pending;
+    pending = undefined;
+    return next;
+  });
+  ipc.on(Channels.companionDismiss, (event) => {
+    if (own(event.sender)) void serial(async () => placer?.giveBack());
+  });
+
+  const command = (next: CompanionCommand) => {
+    const fresh = !live();
+    if (fresh) open();
+    const target = win;
+    if (target === undefined) return;
+    if (listening && !target.webContents.isDestroyed())
+      target.webContents.send(Channels.companionCommand, next);
+    else pending = next;
+    if (next === "talk-stop") return;
+    const focus = () =>
+      void serial(async () => {
+        if (placer !== undefined && win === target) await placer.focus();
+      });
+    if (fresh) target.once("ready-to-show", focus);
+    else focus();
+  };
   ipc.handle(Channels.companionPlacement, async (_input, event) => {
     if (!own(event.sender)) return corner;
     const at = await serial(where);
@@ -394,7 +621,10 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const size = readFit(input);
     if (size === undefined || !own(event.sender)) return;
     corner = size.corner;
-    fit({ size, page: { ratio: size.scale, zoom: event.sender.getZoomFactor() } });
+    fit({
+      size,
+      page: { ratio: size.scale, zoom: event.sender.getZoomFactor() },
+    });
   });
   ipc.on(Channels.companionDragStart, (event, input) => {
     const grip = readPoint(input);
@@ -411,7 +641,10 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
           cursor: () => placer?.cursor() ?? Promise.resolve(undefined),
           move: mover,
           clamp: (box) => within(box, areaFor(box, areas) ?? at.area),
-          still: { ticks: Math.round(DRAG_STILL_MS / FOLLOW_MS), onStill: () => void endDrag() },
+          still: {
+            ticks: Math.round(DRAG_STILL_MS / FOLLOW_MS),
+            onStill: () => void endDrag(),
+          },
           every: (ms, tick) => {
             const timer = setInterval(tick, ms);
             const limit = setTimeout(() => void endDrag(), DRAG_LIMIT_MS);
@@ -436,6 +669,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     drag = undefined;
     if (follow === undefined) return;
     const landed = await follow.stop();
+    aside = undefined;
+    lastLook = undefined;
     const area = known === undefined ? follow.area : known.area;
     known = { box: landed, area };
     corner = cornerIn(landed, area);
@@ -444,6 +679,15 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   ipc.on(Channels.companionWorkspaces, (event, input) => {
     const list = readWorkspaces(input);
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
+  });
+  ipc.on(Channels.companionPassThrough, (event, on) => {
+    if (!own(event.sender) || win === undefined) return;
+    if (on === true) win.setIgnoreMouseEvents(true, { forward: true });
+    else win.setIgnoreMouseEvents(false);
+  });
+  ipc.on(Channels.companionQuiet, (event, input) => {
+    const quiet = readQuiet(input);
+    if (quiet !== undefined && own(event.sender)) deps.onQuiet?.(quiet);
   });
   ipc.on(Channels.companionDragEnd, (event) => {
     if (own(event.sender)) void endDrag();
@@ -465,6 +709,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     open,
     close,
     isOpen: live,
+    /** A summon or push-to-talk key pressed outside Gram: shows and focuses the companion, and tells its page. */
+    command,
     /** Hides the companion window when it shows, shows it (opening it if needed) when it doesn't. */
     toggleShown: () => {
       if (live() && win?.isVisible() === true) win.hide();
@@ -477,9 +723,15 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       if (live() && win !== undefined && !win.webContents.isDestroyed())
         win.webContents.send(Channels.companionPickWorkspace, workspaceId);
     },
+    /** Tells the companion's page the person picked a do-not-disturb choice in the tray. */
+    doNotDisturb: (choice: CompanionDndChoice) => {
+      if (isDndChoice(choice)) tellPage(Channels.companionDoNotDisturb, choice);
+    },
     /** Opens the companion again when it was open as Gram last quit. */
     reopen: () => {
       if (readStored(deps.storePath).openAtLastQuit) open();
     },
   };
 }
+
+export { installCompanionGlobalKeys, watchCompanionKeys } from "./keys.ts";

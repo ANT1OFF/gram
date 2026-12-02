@@ -1,22 +1,13 @@
-import type {
-  GramUIMessage,
-  ThreadId,
-  ThreadSummary,
-  UserInput,
-  WorkspaceState,
-} from "@gram/contracts";
+import type { GramUIMessage, ThreadId, ThreadSummary, WorkspaceState } from "@gram/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowUp, Plus } from "lucide-react";
-import { useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
-import { useLatest, useLayoutSync, useMountEffect, useSubscription } from "@/lib/effects";
+import { useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { AttachmentChips } from "@/composer/attachment-chips";
-import { useAttachments } from "@/composer/use-attachments";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { StatusDot } from "@/orchestration/status-dot";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
@@ -24,12 +15,18 @@ import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orche
 import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
+import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
+import { LookHeader, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
-import { backdropStyle } from "./companion-customize";
+import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
+import { withoutFocusControl } from "./companion-focus";
+import { FocusBottom, FocusTop } from "./companion-focus-slot";
+import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
+import * as Side from "./companion-side";
 import { Peek } from "./companion-peek";
 import {
   avatarState,
@@ -54,6 +51,7 @@ import {
 } from "./companion-model";
 import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
+import { Say, useCompanionCommands } from "./companion-say";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
 import {
   currentChoice,
@@ -70,19 +68,24 @@ import {
  * ever; asks, approvals and threads an embedding host started show as compact cards.
  */
 export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
+  useAwarenessSync();
   const scope = useCompanionScope();
   const workspace = scope.target;
   const all = useThreadsStore((s) => s.byId);
   const params: { threadId?: ThreadId } = useParams({ strict: false });
   const routeThread = params.threadId;
   const summaries = useMemo(() => Object.values(all), [all]);
-  const threadId =
+  const focusId = useCompanion((s) => s.focus);
+  const source = useCompanion((s) => s.focuses.find((f) => f.id === s.focus));
+  const homeId =
     workspace?.workspace.orchestratorThreadId ??
     (workspace === undefined
       ? routeThread !== undefined && all[routeThread] !== undefined
         ? routeThread
         : latestThread(summaries)
       : undefined);
+  const focus = useFocusThread(source, homeId === undefined ? undefined : all[homeId]?.thread);
+  const threadId = focus === undefined ? homeId : focus.threadId;
   const allNeeds = useNeedsYouList().items;
   const needs = useMemo(() => scopedNeeds(allNeeds, scope), [allNeeds, scope]);
   const target = threadId === undefined ? undefined : all[threadId];
@@ -153,32 +156,24 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const settled =
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
-  useTrayWorkspaces(windowed, currentChoice(scope));
+  useTrayWorkspaces(windowed, currentChoice(scope, focusId));
+  useCompanionCommands(windowed);
   useSubscription(() => followStoredCompanion(), []);
   useSubscription(() => followStoredSkins(), []);
 
-  const backdrop = backdropStyle(useCompanion((s) => s.backdrop));
-  useLayoutSync(() => {
-    if (backdrop === undefined) return undefined;
-    const root = document.documentElement;
-    root.style.setProperty("--companion-backdrop", backdrop);
-    return () => root.style.removeProperty("--companion-backdrop");
-  }, [backdrop]);
-
-  useLayoutSync(() => {
-    if (!windowed) return undefined;
-    document.documentElement.dataset["companionWindow"] = "";
-    return () => {
-      delete document.documentElement.dataset["companionWindow"];
-    };
-  }, [windowed]);
+  useCompanionDocument(windowed);
+  const looking = useAwareness((s) => s.looking);
+  const screen = Side.useSharedScreen();
+  const side = { ...Side.useSideView(screen), screen };
 
   return (
     <div
       data-testid="companion"
       data-windowed={windowed || undefined}
+      data-looking={looking || undefined}
       className="relative h-dvh w-full overflow-hidden text-foreground"
     >
+      <Side.SharingStatus screen={screen} />
       <CompanionPresence
         threadId={threadId}
         state={state}
@@ -194,6 +189,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             ? { name: workspace.workspace.name, id: workspace.workspace.id }
             : undefined
         }
+        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
         panel={
           <Bubble
             workspace={workspace}
@@ -205,6 +201,8 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             open={open}
             plan={plan}
             busy={busy}
+            focus={focus}
+            side={side}
           />
         }
       />
@@ -222,7 +220,11 @@ function Bubble({
   open,
   plan,
   busy,
+  focus,
+  side,
 }: {
+  focus?: FocusThread | undefined;
+  side: Side.SideView;
   open: readonly CompanionTask[];
   workspace: WorkspaceState | undefined;
   all: boolean;
@@ -293,6 +295,8 @@ function Bubble({
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
       <ResizeGrip surface="chat" />
+      <Side.SideChip {...side} />
+      {target !== undefined && <LookHeader />}
       <Peek
         threadId={target?.thread.id}
         needs={needs}
@@ -301,13 +305,14 @@ function Bubble({
         plan={plan}
         busy={busy}
       />
+      {focus !== undefined && <FocusTop focus={focus} />}
       <div
         className={cn(
           "flex min-h-0 flex-col gap-2 overflow-y-auto",
           sized !== undefined && "flex-1",
         )}
       >
-        {target !== undefined ? (
+        {focus !== undefined && target === undefined ? null : target !== undefined ? (
           <Exchange
             sized={sized !== undefined}
             summary={target}
@@ -316,6 +321,7 @@ function Bubble({
             onAtNewest={setAtNewest}
             onOpen={openFull}
             tasks={tasks}
+            focused={focus !== undefined}
           />
         ) : workspace !== undefined ? (
           <div className="flex flex-col items-start gap-2 text-body text-muted-foreground">
@@ -334,18 +340,25 @@ function Bubble({
         <Say
           key={target.thread.id}
           summary={target}
+          placeholder={
+            focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
+          }
           to={
-            all && workspace !== undefined
+            focus === undefined && all && workspace !== undefined
               ? {
                   current: workspace.workspace.id,
                   choices: workspaces
                     .filter((w) => w.workspace.orchestratorThreadId !== undefined)
-                    .map((w) => ({ id: w.workspace.id, name: w.workspace.name })),
+                    .map((w) => ({
+                      id: w.workspace.id,
+                      name: w.workspace.name,
+                    })),
                 }
               : undefined
           }
         />
       )}
+      {focus !== undefined && <FocusBottom focus={focus} />}
     </section>
   );
 }
@@ -360,7 +373,9 @@ function Exchange({
   onAtNewest,
   onOpen,
   tasks,
+  focused = false,
 }: {
+  focused?: boolean;
   tasks: readonly CompanionTask[];
   sized: boolean;
   summary: ThreadSummary;
@@ -371,7 +386,7 @@ function Exchange({
 }) {
   const threadId = summary.thread.id;
   const messages = useThreadFeed(threadId, (s) => s.messages);
-  const history = historyOf(messages);
+  const history = focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -508,41 +523,50 @@ function OwnMessage({ message }: { message: GramUIMessage }) {
   const files = message.parts.flatMap((part) =>
     part.type === "file" ? [part.filename ?? part.url.split("/").pop() ?? part.url] : [],
   );
+  const screen = message.parts.find((part) => part.type === "data-screen")?.data;
   return (
-    <div
-      data-testid="companion-own"
-      className="companion-inset flex max-w-[85%] shrink-0 flex-col gap-1 self-end rounded-lg px-2 py-1 text-meta text-muted-foreground"
-    >
-      {text !== "" && (
-        <button
-          type="button"
-          aria-expanded={whole}
-          onClick={() => setWhole(!whole)}
-          className={cn(
-            "cursor-pointer text-left whitespace-pre-wrap outline-none focus-visible:focus-ring",
-            !whole && "line-clamp-4",
-          )}
-        >
-          {answer === undefined ? text : `Answered: ${answer}`}
-        </button>
-      )}
-      {files.length > 0 && (
-        <ul aria-label="Attached files" className="flex flex-wrap gap-1">
-          {files.map((name, index) => (
-            <li
-              key={`${name}:${index}`}
-              className="max-w-40 truncate rounded-md border border-edge px-1.5 font-mono text-meta"
-            >
-              {name}
-            </li>
-          ))}
-        </ul>
-      )}
+    <div className="flex shrink-0 flex-col gap-0.5">
+      <div
+        data-testid="companion-own"
+        className="companion-inset flex max-w-[85%] shrink-0 flex-col gap-1 self-end rounded-lg px-2 py-1 text-meta text-muted-foreground"
+      >
+        {text !== "" && (
+          <button
+            type="button"
+            aria-expanded={whole}
+            onClick={() => setWhole(!whole)}
+            className={cn(
+              "cursor-pointer text-left whitespace-pre-wrap outline-none focus-visible:focus-ring",
+              !whole && "line-clamp-4",
+            )}
+          >
+            {answer === undefined ? text : `Answered: ${answer}`}
+          </button>
+        )}
+        {files.length > 0 && (
+          <ul aria-label="Attached files" className="flex flex-wrap gap-1">
+            {files.map((name, index) => (
+              <li
+                key={`${name}:${index}`}
+                className="max-w-40 truncate rounded-md border border-edge px-1.5 font-mono text-meta"
+              >
+                {name}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {screen !== undefined && <ScreenNote screen={screen} />}
     </div>
   );
 }
 
-const ENDING_WORD = { done: "done", failed: "failed", doing: "", needs: "" } as const;
+const ENDING_WORD = {
+  done: "done",
+  failed: "failed",
+  doing: "",
+  needs: "",
+} as const;
 
 function EndingLine({ task }: { task: CompanionTask }) {
   const word = task.blocked === true ? "blocked" : ENDING_WORD[task.phase];
@@ -560,144 +584,5 @@ function EndingLine({ task }: { task: CompanionTask }) {
         {task.line === undefined ? "" : ` · ${excerpt(task.line, 70)}`}
       </span>
     </button>
-  );
-}
-
-interface SayTo {
-  readonly current: string;
-  readonly choices: readonly { readonly id: string; readonly name: string }[];
-}
-
-function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | undefined }) {
-  const api = useApi();
-  const setSendTo = useCompanion((s) => s.setSendTo);
-  const [text, setText] = useState("");
-  const setListening = useCompanion((s) => s.setListening);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const picker = useRef<HTMLInputElement>(null);
-  const attachments = useAttachments({ threadId: summary.thread.id });
-  useMountEffect(() => input.current?.focus({ preventScroll: true }));
-  const ready = attachments.ready;
-  const canSend = !attachments.uploading && (text.trim() !== "" || ready.length > 0);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!canSend) return;
-    const message = text.trim();
-    const sent: UserInput = {
-      text: message,
-      ...(ready.length > 0 ? { attachments: ready } : {}),
-    };
-    setText("");
-    setListening(false);
-    attachments.clear();
-    if (to !== undefined) setSendTo(to.current);
-    const going =
-      summary.status === "running"
-        ? api.steer(summary.thread.id, sent)
-        : api.send(summary.thread.id, sent);
-    void going.catch((error: unknown) => {
-      console.error("companion: send", error);
-      setText(message);
-      if (sent.attachments !== undefined) attachments.adopt(sent.attachments);
-    });
-  };
-  const onDrop = (event: DragEvent<HTMLFormElement>) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    attachments.add(event.dataTransfer.files);
-  };
-  return (
-    <form
-      onSubmit={submit}
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-      }}
-      onDrop={onDrop}
-      className="companion-inset flex flex-col gap-1.5 rounded-xl p-1"
-    >
-      {to !== undefined && (
-        <label className="flex items-center gap-1.5 px-2 pt-1 text-meta text-muted-foreground">
-          <span>To</span>
-          <select
-            data-testid="companion-send-to"
-            value={to.current}
-            onChange={(event) => setSendTo(event.target.value)}
-            className="min-w-0 truncate rounded-xs bg-transparent font-medium text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {to.choices.map((choice) => (
-              <option key={choice.id} value={choice.id}>
-                {choice.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <AttachmentChips
-        items={attachments.items}
-        onRemove={attachments.remove}
-        className="px-1 pt-1"
-      />
-      <div className="flex items-end gap-1">
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          data-testid="companion-file-input"
-          onChange={(event) => {
-            if (event.target.files !== null) attachments.add(event.target.files);
-            event.target.value = "";
-          }}
-        />
-
-        <label className="sr-only" htmlFor="companion-input">
-          Message the orchestrator
-        </label>
-        <textarea
-          id="companion-input"
-          ref={input}
-          rows={1}
-          autoComplete="off"
-          aria-label="Message the orchestrator"
-          placeholder="Message the orchestrator…"
-          value={text}
-          onChange={(event) => {
-            setText(event.target.value);
-            setListening(event.target.value.trim() !== "");
-          }}
-          onFocus={() => setListening(text.trim() !== "")}
-          onBlur={() => setListening(false)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }}
-          onPaste={(event) => {
-            if (attachments.add(event.clipboardData.files)) event.preventDefault();
-          }}
-          className="max-h-24 min-w-0 flex-1 resize-none self-center bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content] placeholder:text-subtle"
-        />
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          className="order-first rounded-full"
-          aria-label="Attach files"
-          data-testid="companion-attach"
-          onClick={() => picker.current?.click()}
-        >
-          <Plus />
-        </Button>
-        <Button
-          type="submit"
-          size="icon-sm"
-          className="rounded-full"
-          aria-label="Send"
-          disabled={!canSend}
-        >
-          <ArrowUp />
-        </Button>
-      </div>
-    </form>
   );
 }

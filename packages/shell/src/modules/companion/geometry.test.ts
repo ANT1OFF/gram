@@ -32,10 +32,11 @@ describe("page input", () => {
   it("refuses what isn't a fit or a step, and bounds what is", () => {
     expect(readFit({ width: 300, height: 300, corner: "middle" })).toBeUndefined();
     expect(readFit({ width: 99_999, height: 1, corner: "top-left" })).toEqual({
-      width: 800,
+      width: 1040,
       height: 64,
       corner: "top-left",
     });
+    expect(readFit({ width: 64, height: 99_999, corner: "top-left" })?.height).toBe(800);
     expect(readStep({ dx: Number.NaN, dy: 1 })).toBeUndefined();
     expect(readStep({ dx: 3.4, dy: -2 })).toEqual({ dx: 3, dy: -2 });
   });
@@ -101,5 +102,26 @@ describe("readWorkspaces", () => {
       readWorkspaces({ workspaces: [{ id: "ws-1", name: "gram" }], current: "*" })?.current,
     ).toBe("*");
     expect(readWorkspaces({ workspaces: "nope" })).toBeUndefined();
+  });
+
+  it("keeps the focuses under the same rules, and one of them may be current", () => {
+    expect(
+      readWorkspaces({
+        workspaces: [{ id: "ws-1", name: "gram" }],
+        focuses: [
+          { id: "focus:source", name: "Source" },
+          { id: "focus:bad", name: "bad\nname" },
+        ],
+        current: "focus:source",
+      }),
+    ).toEqual({
+      workspaces: [{ id: "ws-1", name: "gram" }],
+      focuses: [{ id: "focus:source", name: "Source" }],
+      current: "focus:source",
+    });
+    expect(readWorkspaces({ workspaces: [], focuses: "nope", current: "focus:source" })).toEqual({
+      workspaces: [],
+      current: undefined,
+    });
   });
 });

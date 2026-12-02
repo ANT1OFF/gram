@@ -46,6 +46,7 @@ import { ReviewRequestAppToolsLive } from "../app-tools/review-request-tools.ts"
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ReviewAppToolsLive } from "../babysit/review-tools.ts";
 import { BrowserFamilyAppToolsLive } from "../browser/app-tools.ts";
+import { ComputerAppToolsLive } from "../computer/app-tools.ts";
 import { VerifyAppToolsLive, VerifyStatusLive } from "../verify/verify-tools.ts";
 import { PrCommentWakesLive } from "../babysit/pr-comments.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
@@ -117,6 +118,7 @@ import { DEVICE_CONNECT_PATH } from "../device/devices.ts";
 import { deviceStatement, LentDevices, NOT_A_DEVICE } from "../device/service.ts";
 import { LentDevicesLive } from "../device/tools.ts";
 import { asCaller } from "./as-caller.ts";
+import { bootRedirect } from "./boot-redirect.ts";
 import {
   IDENTITY_HEADER,
   SERVICE_ROLE,
@@ -201,12 +203,10 @@ import { authTarget } from "./auth-target.ts";
 import {
   authorize,
   COMPANION_SOCKET_PATH,
-  ORIGIN_KEY_FRAGMENT,
   contentSecurityPolicy,
   type LaunchSecrets,
   makeLaunchSecrets,
   MCP_PATH,
-  tokenCookieName,
 } from "./auth.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import {
@@ -273,15 +273,7 @@ export const AuthMiddleware = HttpRouter.middleware(
     const mcpTokens = yield* McpTokens;
     const companionSignIn = yield* CompanionSignIn;
     const port = serverPort(server);
-    const booted = (key: string) =>
-      HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${key}`, { status: 302 }).pipe(
-        HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
-          httpOnly: true,
-          sameSite: "strict",
-          path: "/",
-        }),
-        Effect.orDie,
-      );
+    const booted = (key: string) => bootRedirect(port, launchCookie, key);
     const control = yield* RemoteControl;
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -862,6 +854,7 @@ export const ServerCore = Layer.unwrap(
       McpProposeAppToolsLive,
       IssueAppToolsLive,
       BrowserFamilyAppToolsLive,
+      ComputerAppToolsLive,
       VerifyAppToolsLive,
       ThreadAssistLive,
       RepoEventsInboundLive,

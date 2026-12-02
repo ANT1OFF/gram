@@ -12,13 +12,22 @@ describe("the app's IPC, as the companion window reaches it", () => {
     () => companionSession,
   );
 
-  it("answers the companion window on the companion's own channels only", () => {
-    expect(trusted(from(companionSession), "gram:companion-fit")).toBe(true);
+  it("answers the companion window on its own channels, notifications and dictation only", () => {
+    for (const channel of [
+      "gram:companion-fit",
+      "gram:notify",
+      "gram:notification-withdraw",
+      "gram:speech-open",
+      "gram:microphone-request",
+    ])
+      expect(trusted(from(companionSession), channel)).toBe(true);
     for (const channel of [
       "gram:open-external",
       "gram:updates-install",
       "gram:launch-at-login-set",
       "gram:window-open",
+      "gram:speech-model-install",
+      "gram:speech-model-remove",
     ])
       expect(trusted(from(companionSession), channel)).toBe(false);
   });
