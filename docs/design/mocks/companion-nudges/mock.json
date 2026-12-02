@@ -1,0 +1,49 @@
+{
+  "title": "Companion nudges",
+  "slug": "companion-nudges",
+  "status": "draft",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Drop card",
+      "board": "a-drop-card",
+      "shots": {
+        "dark": "shots/a-drop-card-dark.png",
+        "light": "shots/a-drop-card-light.png"
+      }
+    },
+    {
+      "name": "B Pill",
+      "board": "b-pill",
+      "shots": {
+        "dark": "shots/b-pill-dark.png",
+        "light": "shots/b-pill-light.png"
+      }
+    },
+    {
+      "name": "C Inbox in dropdown",
+      "board": "c-inbox-in-dropdown",
+      "shots": {
+        "dark": "shots/c-inbox-in-dropdown-dark.png",
+        "light": "shots/c-inbox-in-dropdown-light.png"
+      }
+    },
+    {
+      "name": "Out of the way",
+      "board": "out-of-the-way",
+      "shots": {
+        "dark": "shots/out-of-the-way-dark.png",
+        "light": "shots/out-of-the-way-light.png"
+      }
+    }
+  ]
+}
