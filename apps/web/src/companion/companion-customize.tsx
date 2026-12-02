@@ -11,6 +11,7 @@ import { LOOK_OPTIONS } from "@/settings/companion-awareness-section";
 import { useSaveSettings } from "@/settings/use-save-settings";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 
+import { GlobalKeysField } from "./companion-keys";
 import { QuietControls } from "./companion-quiet";
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
@@ -300,6 +301,7 @@ export function Customize({
         />
       </label>
       <WorkspacePicker />
+      {windowed && <GlobalKeysField />}
       <div className="flex flex-col gap-1.5 text-meta">
         <span>Look</span>
         <SkinPicker value={skin} onChange={setSkin} compact />

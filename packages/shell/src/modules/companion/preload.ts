@@ -1,5 +1,7 @@
 import type {
+  CompanionCommand,
   CompanionDndChoice,
+  CompanionGlobalKeysResult,
   CompanionPointer,
   CompanionSurroundings,
   DesktopBridge,
@@ -7,6 +9,16 @@ import type {
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
+
+const COMMANDS: Readonly<Record<CompanionCommand, true>> = {
+  summon: true,
+  talk: true,
+  "talk-start": true,
+  "talk-stop": true,
+};
+
+const isCompanionCommand = (value: unknown): value is CompanionCommand =>
+  typeof value === "string" && Object.hasOwn(COMMANDS, value);
 
 /** The renderer argument main gives the companion window, so its page knows to be only that. */
 export const COMPANION_ARG = "--gram-companion";
@@ -49,6 +61,18 @@ export const companionPreload = (
       ipc.subscribe<CompanionDndChoice>(Channels.companionDoNotDisturb, (choice) => {
         if (typeof choice === "string") callback(choice);
       }),
+    onCommand: (callback) => {
+      const stop = ipc.subscribe<CompanionCommand>(Channels.companionCommand, (command) => {
+        if (isCompanionCommand(command)) callback(command);
+      });
+      void ipc.invoke<unknown>(Channels.companionCommandPending).then((command) => {
+        if (isCompanionCommand(command)) callback(command);
+      });
+      return stop;
+    },
+    dismiss: () => ipc.send(Channels.companionDismiss),
+    setGlobalKeys: (keys) =>
+      ipc.invoke<CompanionGlobalKeysResult>(Channels.companionGlobalKeys, keys),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
         if (typeof threadId === "string") callback(threadId);

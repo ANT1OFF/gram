@@ -1,4 +1,4 @@
-import type { ThreadId } from "@gram/contracts";
+import { speakRepliesOn, type ThreadId } from "@gram/contracts";
 import { Clock } from "lucide-react";
 import {
   useRef,
@@ -12,6 +12,8 @@ import {
 import { useAttachments } from "@/composer/use-attachments";
 import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
+import { onClock } from "@/motion/spin";
+import { useServerSettings } from "@/settings-sync/store";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
@@ -47,6 +49,7 @@ import { Customize } from "./companion-customize";
 import { skinStyle } from "./companion-skin";
 import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
+import { speak, spokenReply, useCompanionMic } from "./companion-voice";
 import { useCurrentSkin } from "./skin-store";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import {
@@ -189,6 +192,7 @@ function ThreadPresence({
             ? {}
             : { workspace: workspace.name, workspaceId: workspace.id }),
         };
+  useSpokenReplies(ownReply);
   const followed = others?.filter((each) => each.threadId !== threadId) ?? [];
   const replies =
     others === undefined
@@ -320,7 +324,11 @@ function Presence({
   const asking = Math.max(needs.length, shownTasks.filter((task) => task.phase === "needs").length);
   const listening = useCompanion((s) => s.listening);
   const skin = useCurrentSkin();
-  const state = companionState({ mood, asks, replying: drop.shown?.tone === "reply" });
+  const state = companionState({
+    mood,
+    asks,
+    replying: drop.shown?.tone === "reply",
+  });
   const signals: AvatarSignals = {
     state,
     hover: hovered && !open,
@@ -453,11 +461,14 @@ function Presence({
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const companion = useCompanion.getState();
       if (companion.sheet !== undefined) companion.showSheet(undefined);
-      else if (companion.open) companion.setOpen(false);
+      else if (companion.open) {
+        companion.setOpen(false);
+        if (windowed) desktopCompanion()?.dismiss?.();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [windowed]);
   const ending = useLatest(endPress);
   useSubscription(() => {
     const end = () => ending.current();
@@ -539,6 +550,7 @@ function Presence({
       }}
     >
       {windowed && <span aria-hidden className="companion-grip" />}
+      <MicRing />
       {asking === 0 && stuck === 0 && (drop.waiting > 0 || drop.unseen.length > 0) && (
         <span
           aria-hidden
@@ -727,4 +739,61 @@ function Avatar({
       {figure}
     </button>
   );
+}
+
+const micLevels = new WeakMap<Element, () => number>();
+
+const followMic = onClock({
+  step: (element) => {
+    const level = Math.min(1, Math.max(0, micLevels.get(element)?.() ?? 0));
+    element.style.setProperty("--mic-level", level.toFixed(2));
+  },
+  rest: (element) => element.style.removeProperty("--mic-level"),
+});
+
+function MicRing() {
+  const phase = useCompanionMic((s) => s.phase);
+  const level = useCompanionMic((s) => s.level);
+  if (phase === "off") return null;
+  return (
+    <span
+      ref={(element) => {
+        if (element === null || phase !== "listening") return;
+        micLevels.set(element, level);
+        const detach = followMic(element);
+        return () => {
+          detach?.();
+          micLevels.delete(element);
+        };
+      }}
+      aria-hidden
+      data-testid="companion-mic"
+      data-phase={phase}
+      className="companion-mic"
+    />
+  );
+}
+
+function useSpokenReplies(
+  reply: { readonly id: string; readonly text: string; readonly settled: boolean } | undefined,
+) {
+  const on = useServerSettings((s) => s.settings !== undefined && speakRepliesOn(s.settings));
+  const said = useRef<string | undefined>(undefined);
+  const seen = useRef(false);
+  const replyId = reply?.id;
+  const settled = reply?.settled === true;
+  const words = useLatest(reply?.text);
+  useExternalSync(() => {
+    if (replyId === undefined || !settled) return;
+    if (!seen.current) {
+      seen.current = true;
+      said.current = replyId;
+      return;
+    }
+    if (said.current === replyId) return;
+    said.current = replyId;
+    if (!on || words.current === undefined) return;
+    const short = spokenReply(words.current);
+    if (short !== undefined) speak(short);
+  }, [replyId, settled, on, words]);
 }

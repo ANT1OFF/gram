@@ -52,6 +52,7 @@ import {
 } from "./companion-model";
 import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
+import { Say, useCompanionCommands } from "./companion-say";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
 import {
   currentChoice,
@@ -157,6 +158,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
   useTrayWorkspaces(windowed, currentChoice(scope, focusId));
+  useCompanionCommands(windowed);
   useSubscription(() => followStoredCompanion(), []);
   useSubscription(() => followStoredSkins(), []);
 
@@ -348,7 +350,10 @@ function Bubble({
                   current: workspace.workspace.id,
                   choices: workspaces
                     .filter((w) => w.workspace.orchestratorThreadId !== undefined)
-                    .map((w) => ({ id: w.workspace.id, name: w.workspace.name })),
+                    .map((w) => ({
+                      id: w.workspace.id,
+                      name: w.workspace.name,
+                    })),
                 }
               : undefined
           }
@@ -557,7 +562,12 @@ function OwnMessage({ message }: { message: GramUIMessage }) {
   );
 }
 
-const ENDING_WORD = { done: "done", failed: "failed", doing: "", needs: "" } as const;
+const ENDING_WORD = {
+  done: "done",
+  failed: "failed",
+  doing: "",
+  needs: "",
+} as const;
 
 function EndingLine({ task }: { task: CompanionTask }) {
   const word = task.blocked === true ? "blocked" : ENDING_WORD[task.phase];

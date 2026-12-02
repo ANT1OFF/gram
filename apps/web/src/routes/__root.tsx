@@ -8,6 +8,7 @@ import {
   isCompanionWindow,
   useDesktopCompanionSync,
 } from "@/companion/desktop-companion";
+import { useCompanionGlobalKeys } from "@/companion/companion-global-keys";
 import { ThemeRoot } from "@/components/theme-root";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NeedsYouSource } from "@/orchestration/use-needs-you";
@@ -21,7 +22,9 @@ export interface RouterContext {
 }
 
 const CompanionShell = lazy(() =>
-  import("@/companion/companion-shell").then((m) => ({ default: m.CompanionShell })),
+  import("@/companion/companion-shell").then((m) => ({
+    default: m.CompanionShell,
+  })),
 );
 
 export const Route = createRootRouteWithContext<RouterContext>()({
@@ -51,6 +54,7 @@ function AppRoot() {
   usePreloadAfterPaint();
   const companion = useCompanion((s) => s.on);
   useDesktopCompanionSync();
+  useCompanionGlobalKeys();
   const inPlace = companion && desktopCompanion() === undefined;
 
   return (

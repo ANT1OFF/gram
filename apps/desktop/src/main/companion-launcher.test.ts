@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   companionDesktopEntry,
+  companionLaunch,
   ownAppImage,
   relaunchCommand,
   windowsCommandLine,
@@ -72,7 +73,11 @@ describe("the companion's launcher entry", () => {
       "--user-data-dir=/home/me/.config/Gram",
     ]);
     expect(
-      relaunchCommand({ ...base, packaged: true, appImage: "/home/me/Gram.AppImage" })[0],
+      relaunchCommand({
+        ...base,
+        packaged: true,
+        appImage: "/home/me/Gram.AppImage",
+      })[0],
     ).toBe("/home/me/Gram.AppImage");
     expect(relaunchCommand({ ...base, packaged: false })).toEqual([
       "/opt/Gram/gram",
@@ -108,7 +113,10 @@ describe("the companion's launcher entry", () => {
 
 describe("where the launcher comes from", () => {
   it("trusts APPIMAGE only when this binary runs from inside that AppImage", () => {
-    const env = { APPIMAGE: "/home/me/Gram.AppImage", APPDIR: "/tmp/.mount_GramX" };
+    const env = {
+      APPIMAGE: "/home/me/Gram.AppImage",
+      APPDIR: "/tmp/.mount_GramX",
+    };
     expect(ownAppImage(env, "/tmp/.mount_GramX/gram")).toBe("/home/me/Gram.AppImage");
     expect(ownAppImage(env, "/opt/Gram/gram")).toBeUndefined();
     expect(ownAppImage({ APPIMAGE: "/home/me/Other.AppImage" }, "/opt/Gram/gram")).toBeUndefined();
@@ -136,5 +144,32 @@ describe("where the launcher comes from", () => {
     ).toBe(
       '"C:\\Program Files\\Gram\\Gram.exe" "--user-data-dir=C:\\Users\\me\\Gram\\\\" "--companion"',
     );
+  });
+});
+
+describe("companion launch commands", () => {
+  it("opens for --companion and carries out --companion=<command>", () => {
+    expect(companionLaunch(["gram"])).toBeUndefined();
+    expect(companionLaunch(["gram", "--companion"])).toEqual({});
+    expect(companionLaunch(["gram", "--companion=summon"])).toEqual({
+      command: "summon",
+    });
+    expect(companionLaunch(["gram", "--companion=talk"])).toEqual({
+      command: "talk",
+    });
+  });
+
+  it("refuses a command it doesn't know rather than opening", () => {
+    expect(companionLaunch(["gram", "--companion=quit"])).toBeUndefined();
+    expect(companionLaunch(["gram", "--companion="])).toBeUndefined();
+  });
+
+  it("passes the app only commands it knows over the pipe", () => {
+    expect(readToCompanion('{"type":"command","command":"talk-stop"}')).toEqual({
+      type: "command",
+      command: "talk-stop",
+    });
+    expect(readToCompanion('{"type":"command","command":"rm -rf"}')).toBeUndefined();
+    expect(readToCompanion('{"type":"command"}')).toBeUndefined();
   });
 });

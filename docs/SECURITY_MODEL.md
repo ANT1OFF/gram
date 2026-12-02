@@ -43,6 +43,12 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - A companion-scoped sign-in, one that reaches only what the companion shows and answers, is
   planned as a follow-up. Until then, treat a bug in what the companion renders (imported skins,
   thread text in its cards) as you would one in the main window.
+- The companion's microphone is granted to the app's own origin only, audio only, as the main
+  window's is. On Linux its process runs its own speech process on the models the app installed,
+  and only reads them. Under Hyprland the app reads its summon and talk keys as custom events on
+  Hyprland's event socket ([companion keys](COMPANION_KEYS.md)): any process that can write to
+  that socket can open the companion and start it listening, which it could already do to your
+  whole desktop.
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
 - To know when to stay quiet, the companion's process reads what the desktop is doing and keeps it

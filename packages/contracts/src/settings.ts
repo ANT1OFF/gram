@@ -16,14 +16,8 @@ import { DocsArchiveKeep } from "./docs.ts";
 import { PaletteId, ThreadId } from "./ids.ts";
 import type { ReviewRequestHolds } from "./review-requests.ts";
 import { DEFAULT_REVIEW_BOTS, ReviewBot } from "./review.ts";
-import {
-  DEFAULT_SPEECH_MODE,
-  SPEECH_MODEL_FOR_STOP,
-  SpeechMode,
-  SpeechPerformanceStop,
-  type SpeechModelId,
-} from "./speech.ts";
-import { VocabularyList, type VocabularyEntry } from "./vocabulary.ts";
+import { SpeechMode, SpeechPerformanceStop } from "./speech.ts";
+import { VocabularyList } from "./vocabulary.ts";
 import { ModelSlot, type TierRef } from "./recommended.ts";
 import { connectorEntryProblem, WorkerModel } from "./workspaces.ts";
 import * as Predicate from "effect/Predicate";
@@ -202,7 +196,10 @@ export const TranscriptWidth = Schema.Literals(["narrow", "comfortable", "wide",
 export type TranscriptWidth = typeof TranscriptWidth.Type;
 
 export const TranscriptTextSize = Schema.Int.check(
-  Schema.isBetween({ minimum: TRANSCRIPT_TEXT_SIZE.min, maximum: TRANSCRIPT_TEXT_SIZE.max }),
+  Schema.isBetween({
+    minimum: TRANSCRIPT_TEXT_SIZE.min,
+    maximum: TRANSCRIPT_TEXT_SIZE.max,
+  }),
 );
 
 export const ReadingSettings = Schema.Struct({
@@ -677,6 +674,11 @@ export const VoiceSettings = Schema.Struct({
   vocabulary: Schema.optionalKey(VocabularyList),
   /** Spell the thread's project's names its way. Read through `projectNamesOn`; on unless off. */
   projectNames: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The companion reads the start of each reply aloud with the system's voice. Read through
+   * `speakRepliesOn`; off unless turned on.
+   */
+  speakReplies: Schema.optionalKey(Schema.Boolean),
 });
 export type VoiceSettings = typeof VoiceSettings.Type;
 
@@ -875,7 +877,10 @@ export const browserScope = (
       ? own.apps
       : scopeEntries(settings.agents.browserApps, browserAppProblem, false);
   if (sites.length === 0 && apps.length === 0) return undefined;
-  return { ...(sites.length === 0 ? {} : { sites }), ...(apps.length === 0 ? {} : { apps }) };
+  return {
+    ...(sites.length === 0 ? {} : { sites }),
+    ...(apps.length === 0 ? {} : { apps }),
+  };
 };
 /** Whether orchestrators get the browser, where their agent's consent allows; off unless turned on. */
 export const orchestratorBrowserOn = (settings: Settings): boolean =>
@@ -948,58 +953,6 @@ export const worktreeSweepOf = (settings: Settings): WorktreeSweep | undefined =
  */
 export const orchestrationMode = (settings: Settings): PermissionMode =>
   settings.agents.defaultMode === "bypassPermissions" ? "bypassPermissions" : "auto";
-
-/**
- * Whether local voice input is on: on unless the user turned it off. On says the composer offers
- * dictation; the speech model is fetched the first time it is used.
- */
-export const voiceInputOn = (settings: Pick<Settings, "voice">): boolean =>
-  settings.voice?.enabled !== false;
-
-/** The performance slider's stop: Balanced unless the user moved it. */
-export const speechPerformanceOf = (settings: Settings): SpeechPerformanceStop =>
-  settings.voice?.performance ?? "balanced";
-
-/** Whether the microphone stays open between dictations: off unless the user turned it on. */
-export const keepMicrophoneReadyOf = (settings: Settings): boolean =>
-  settings.voice?.keepMicrophoneReady === true;
-
-/** How dictation commits text: Accurate unless the user chose Live. */
-export const speechModeOf = (settings: Settings): SpeechMode =>
-  settings.voice?.mode ?? DEFAULT_SPEECH_MODE;
-
-/** How loud dictation's start and stop tones play, 0 to 1: 0 when they're off, else half volume. */
-export const DEFAULT_DICTATION_SOUND_VOLUME = 0.5;
-export const dictationSoundVolumeOf = (settings: Settings): number =>
-  settings.voice?.sounds === false
-    ? 0
-    : (settings.voice?.soundVolume ?? DEFAULT_DICTATION_SOUND_VOLUME);
-
-/** Which clean-up rules run on each committed utterance. */
-export interface DictationCleanup {
-  readonly fillers: boolean;
-  readonly formatting: boolean;
-  readonly symbols: boolean;
-}
-
-/** The clean-up dictation applies to committed text: each rule on unless turned off. */
-export const dictationCleanupOf = (settings: Settings): DictationCleanup => ({
-  fillers: settings.voice?.removeFillers !== false,
-  formatting: settings.voice?.spokenFormatting !== false,
-  symbols: settings.voice?.spokenSymbols !== false,
-});
-
-/** The user's dictation word list; empty until they add to it. */
-export const voiceVocabularyOf = (settings: Settings): readonly VocabularyEntry[] =>
-  settings.voice?.vocabulary ?? [];
-
-/** Whether dictation spells the thread's project's names: on unless the user turned it off. */
-export const projectNamesOn = (settings: Settings): boolean =>
-  settings.voice?.projectNames !== false;
-
-/** The speech model the slider's stop runs. */
-export const speechModelOf = (settings: Settings): SpeechModelId =>
-  SPEECH_MODEL_FOR_STOP[speechPerformanceOf(settings)];
 
 /** The configured review bots, else the defaults. */
 export const reviewBotsOf = (settings: Settings): ReadonlyArray<ReviewBot> =>
@@ -1306,6 +1259,7 @@ export const SettingsPatch = Schema.Struct({
       /** Replaces the whole list. */
       vocabulary: clearable(VocabularyList),
       projectNames: clearable(Schema.Boolean),
+      speakReplies: clearable(Schema.Boolean),
     }),
   ),
   companion: Schema.optionalKey(CompanionSettingsPatch),
@@ -1336,7 +1290,10 @@ export const applySettingsPatch = (settings: Settings, patch: SettingsPatch): Se
       continue;
     }
     const held = next[key];
-    const merged: Record<string, unknown> = { ...(Predicate.isObject(held) ? held : {}), ...value };
+    const merged: Record<string, unknown> = {
+      ...(Predicate.isObject(held) ? held : {}),
+      ...value,
+    };
     next[key] = Object.fromEntries(Object.entries(merged).filter(([, leaf]) => leaf !== null));
   }
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each section of a decoded SettingsPatch is a partial Settings section, so merging it in leaves a Settings

@@ -11,7 +11,13 @@ import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
 import { AttachmentChips } from "@/composer/attachment-chips";
 import { useAttachments } from "@/composer/use-attachments";
-import { useLatest, useMountEffect, useSubscription } from "@/lib/effects";
+import {
+  DictationNotes,
+  DictationStrip,
+  useComposerDictation,
+} from "@/dictation/composer-dictation";
+import { HOLD_MS } from "@/dictation/push-to-talk";
+import { useExternalSync, useLatest, useMountEffect, useSubscription } from "@/lib/effects";
 
 import {
   asksToLook,
@@ -28,6 +34,15 @@ import {
 } from "./companion-awareness";
 import { AllowedLine, CaptureChip, LookAsk, SendsLine } from "./companion-look";
 import { useCompanion } from "./companion-store";
+import {
+  commandEffect,
+  hush,
+  requestTalk,
+  takeTalk,
+  useCompanionMic,
+  type MicPhase,
+} from "./companion-voice";
+import { desktopCompanion } from "./desktop-companion";
 
 export interface SayTo {
   readonly current: string;
@@ -35,8 +50,10 @@ export interface SayTo {
 }
 
 /**
- * The companion's composer: what the person types, files they attach, and "look at this", sent to
- * the thread with what they are in on their screen when the settings allow it.
+ * The companion's composer: what the person types or dictates, files they attach, and "look at
+ * this", sent to the thread (or steering it while a turn runs) with what they are in on their
+ * screen when the settings allow it. Dictation runs from the window's hold key or a push-to-talk
+ * key outside Gram, sending on release.
  */
 export function Say({
   summary,
@@ -52,6 +69,7 @@ export function Say({
   const [text, setText] = useState("");
   const setListening = useCompanion((s) => s.setListening);
   const input = useRef<HTMLTextAreaElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const threadId = summary.thread.id;
   const attachments = useAttachments({ threadId });
@@ -73,6 +91,69 @@ export function Say({
     input.current?.focus({ preventScroll: true });
     return () => {
       if (heldUrl.current !== undefined) URL.revokeObjectURL(heldUrl.current);
+    };
+  });
+  const inserting = useRef(false);
+  const sendWhenHeard = useRef(false);
+  const dictation = useComposerDictation({
+    fieldRef: input,
+    text,
+    setText,
+    insertingRef: inserting,
+    enabled: true,
+    threadId,
+    onHoldEnd: () => {
+      sendWhenHeard.current = true;
+    },
+  });
+  const voice = useLatest(dictation);
+  const phase = dictation.state.phase;
+  const mic: MicPhase =
+    phase === "starting" || phase === "listening"
+      ? "listening"
+      : phase === "stopping"
+        ? "finishing"
+        : "off";
+  useExternalSync(() => {
+    useCompanionMic.getState().set(mic, () => voice.current.level());
+    if (mic === "listening") hush();
+    if (mic !== "off") return undefined;
+    const send = sendWhenHeard.current;
+    sendWhenHeard.current = false;
+    if (send && phase === "idle") form.current?.requestSubmit();
+    return undefined;
+  }, [mic, phase, voice]);
+  useMountEffect(() => () => useCompanionMic.getState().set("off"));
+  useMountEffect(() => {
+    let release: (() => void) | undefined;
+    const stopAndSend = () => {
+      release?.();
+      release = undefined;
+      if (!voice.current.active) return;
+      sendWhenHeard.current = true;
+      voice.current.stop();
+    };
+    const untilKeyUp = () => {
+      const at = performance.now();
+      const up = () => {
+        if (performance.now() - at >= HOLD_MS) stopAndSend();
+        else release = undefined;
+      };
+      window.addEventListener("keyup", up, { capture: true, once: true });
+      release = () => window.removeEventListener("keyup", up, { capture: true });
+    };
+    const stopTaking = takeTalk((request) => {
+      input.current?.focus({ preventScroll: true });
+      const active = voice.current.active;
+      if (request === "stop" || (request === "toggle" && active)) return stopAndSend();
+      if (active) return;
+      sendWhenHeard.current = false;
+      voice.current.toggle();
+      if (request === "toggle") untilKeyUp();
+    });
+    return () => {
+      release?.();
+      stopTaking();
     };
   });
   const ready = attachments.ready;
@@ -190,7 +271,9 @@ export function Say({
   };
   return (
     <form
+      ref={form}
       onSubmit={submit}
+      onKeyDownCapture={dictation.onKeyDownCapture}
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
@@ -264,6 +347,7 @@ export function Say({
           placeholder={placeholder}
           value={text}
           onChange={(event) => {
+            dictation.typed();
             setText(event.target.value);
             setListening(event.target.value.trim() !== "");
           }}
@@ -303,6 +387,8 @@ export function Say({
           <ArrowUp />
         </Button>
       </div>
+      {dictation.partial !== "" && <DictationStrip partial={dictation.partial} />}
+      <DictationNotes dictation={dictation} />
       {sees && (
         <SendsLine
           preview={preview}
@@ -315,4 +401,26 @@ export function Say({
       )}
     </form>
   );
+}
+
+/**
+ * In the companion window: a summon or push-to-talk key pressed outside Gram opens the chat with
+ * its input focused, or puts it back, and the talk keys listen and send.
+ */
+export function useCompanionCommands(windowed: boolean) {
+  useSubscription(() => {
+    const bridge = windowed ? desktopCompanion() : undefined;
+    return bridge?.onCommand?.((command) => {
+      const companion = useCompanion.getState();
+      const effect = commandEffect(command, companion.open && document.hasFocus());
+      if (!effect.open) {
+        companion.setOpen(false);
+        bridge.dismiss?.();
+        return;
+      }
+      if (!companion.open) companion.setOpen(true);
+      else document.getElementById("companion-input")?.focus({ preventScroll: true });
+      if (effect.talk !== undefined) requestTalk(effect.talk);
+    });
+  }, [windowed]);
 }
