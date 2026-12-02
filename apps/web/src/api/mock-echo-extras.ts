@@ -77,3 +77,27 @@ export const chartWidgetStep = (messageId: string): StreamedStep => ({
     data: { id: "w-latency", title: "p95 latency by region", svg: MOCK_CHART },
   },
 });
+
+/** The echo's answer to a focus's refresh: a connected source's open items, all made up. */
+export const MOCK_OPEN_ITEMS = {
+  source: "Example source",
+  items: [
+    {
+      kind: "approval",
+      title: "Raise a purchase order for 3 pump seals",
+      detail: "Over the team's limit, so it is yours to approve.",
+      at: "2026-11-30T09:10:00.000Z",
+      link: "https://example.invalid/inbox/a1",
+      ref: "a1",
+    },
+    {
+      kind: "failed",
+      title: "Nightly report agent stopped",
+      detail: "The workspace's run limit was reached.",
+      at: "2026-11-30T03:00:00.000Z",
+      link: "https://example.invalid/runs/r7",
+      ref: "r7",
+    },
+  ],
+  notChecked: [],
+} as const;

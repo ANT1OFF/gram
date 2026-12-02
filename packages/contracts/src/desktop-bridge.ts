@@ -538,6 +538,11 @@ export const COMPANION_ALL_WORKSPACES = "*";
 export interface CompanionWorkspaces {
   readonly workspaces: readonly CompanionWorkspace[];
   readonly current: string | undefined;
+  /**
+   * The connected sources the companion can focus on instead, listed under the workspaces; a
+   * focus's id is a choice like a workspace's, and `current` when it is the one turned to.
+   */
+  readonly focuses?: readonly CompanionWorkspace[];
 }
 
 export interface DesktopCompanion {

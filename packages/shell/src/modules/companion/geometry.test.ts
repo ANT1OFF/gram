@@ -102,4 +102,25 @@ describe("readWorkspaces", () => {
     ).toBe("*");
     expect(readWorkspaces({ workspaces: "nope" })).toBeUndefined();
   });
+
+  it("keeps the focuses under the same rules, and one of them may be current", () => {
+    expect(
+      readWorkspaces({
+        workspaces: [{ id: "ws-1", name: "gram" }],
+        focuses: [
+          { id: "focus:source", name: "Source" },
+          { id: "focus:bad", name: "bad\nname" },
+        ],
+        current: "focus:source",
+      }),
+    ).toEqual({
+      workspaces: [{ id: "ws-1", name: "gram" }],
+      focuses: [{ id: "focus:source", name: "Source" }],
+      current: "focus:source",
+    });
+    expect(readWorkspaces({ workspaces: [], focuses: "nope", current: "focus:source" })).toEqual({
+      workspaces: [],
+      current: undefined,
+    });
+  });
 });

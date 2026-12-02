@@ -26,8 +26,11 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { CompanionPresence } from "./companion-avatar";
 import { SharedCard, sharedIn } from "./companion-cards";
-import { backdropStyle } from "./companion-customize";
+import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
+import { withoutFocusControl } from "./companion-focus";
+import { FocusBottom, FocusTop } from "./companion-focus-slot";
+import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import { Peek } from "./companion-peek";
@@ -76,13 +79,17 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const params: { threadId?: ThreadId } = useParams({ strict: false });
   const routeThread = params.threadId;
   const summaries = useMemo(() => Object.values(all), [all]);
-  const threadId =
+  const focusId = useCompanion((s) => s.focus);
+  const source = useCompanion((s) => s.focuses.find((f) => f.id === s.focus));
+  const homeId =
     workspace?.workspace.orchestratorThreadId ??
     (workspace === undefined
       ? routeThread !== undefined && all[routeThread] !== undefined
         ? routeThread
         : latestThread(summaries)
       : undefined);
+  const focus = useFocusThread(source, homeId === undefined ? undefined : all[homeId]?.thread);
+  const threadId = focus === undefined ? homeId : focus.threadId;
   const allNeeds = useNeedsYouList().items;
   const needs = useMemo(() => scopedNeeds(allNeeds, scope), [allNeeds, scope]);
   const target = threadId === undefined ? undefined : all[threadId];
@@ -153,25 +160,11 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const settled =
     target === undefined || (target.status !== "running" && target.status !== "starting");
 
-  useTrayWorkspaces(windowed, currentChoice(scope));
+  useTrayWorkspaces(windowed, currentChoice(scope, focusId));
   useSubscription(() => followStoredCompanion(), []);
   useSubscription(() => followStoredSkins(), []);
 
-  const backdrop = backdropStyle(useCompanion((s) => s.backdrop));
-  useLayoutSync(() => {
-    if (backdrop === undefined) return undefined;
-    const root = document.documentElement;
-    root.style.setProperty("--companion-backdrop", backdrop);
-    return () => root.style.removeProperty("--companion-backdrop");
-  }, [backdrop]);
-
-  useLayoutSync(() => {
-    if (!windowed) return undefined;
-    document.documentElement.dataset["companionWindow"] = "";
-    return () => {
-      delete document.documentElement.dataset["companionWindow"];
-    };
-  }, [windowed]);
+  useCompanionDocument(windowed);
 
   return (
     <div
@@ -205,6 +198,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             open={open}
             plan={plan}
             busy={busy}
+            focus={focus}
           />
         }
       />
@@ -222,7 +216,9 @@ function Bubble({
   open,
   plan,
   busy,
+  focus,
 }: {
+  focus?: FocusThread | undefined;
   open: readonly CompanionTask[];
   workspace: WorkspaceState | undefined;
   all: boolean;
@@ -301,13 +297,14 @@ function Bubble({
         plan={plan}
         busy={busy}
       />
+      {focus !== undefined && <FocusTop focus={focus} />}
       <div
         className={cn(
           "flex min-h-0 flex-col gap-2 overflow-y-auto",
           sized !== undefined && "flex-1",
         )}
       >
-        {target !== undefined ? (
+        {focus !== undefined && target === undefined ? null : target !== undefined ? (
           <Exchange
             sized={sized !== undefined}
             summary={target}
@@ -316,6 +313,7 @@ function Bubble({
             onAtNewest={setAtNewest}
             onOpen={openFull}
             tasks={tasks}
+            focused={focus !== undefined}
           />
         ) : workspace !== undefined ? (
           <div className="flex flex-col items-start gap-2 text-body text-muted-foreground">
@@ -334,8 +332,11 @@ function Bubble({
         <Say
           key={target.thread.id}
           summary={target}
+          placeholder={
+            focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
+          }
           to={
-            all && workspace !== undefined
+            focus === undefined && all && workspace !== undefined
               ? {
                   current: workspace.workspace.id,
                   choices: workspaces
@@ -346,6 +347,7 @@ function Bubble({
           }
         />
       )}
+      {focus !== undefined && <FocusBottom focus={focus} />}
     </section>
   );
 }
@@ -360,7 +362,9 @@ function Exchange({
   onAtNewest,
   onOpen,
   tasks,
+  focused = false,
 }: {
+  focused?: boolean;
   tasks: readonly CompanionTask[];
   sized: boolean;
   summary: ThreadSummary;
@@ -371,7 +375,7 @@ function Exchange({
 }) {
   const threadId = summary.thread.id;
   const messages = useThreadFeed(threadId, (s) => s.messages);
-  const history = historyOf(messages);
+  const history = focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -568,7 +572,15 @@ interface SayTo {
   readonly choices: readonly { readonly id: string; readonly name: string }[];
 }
 
-function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | undefined }) {
+function Say({
+  summary,
+  to,
+  placeholder = "Message the orchestrator…",
+}: {
+  summary: ThreadSummary;
+  to?: SayTo | undefined;
+  placeholder?: string | undefined;
+}) {
   const api = useApi();
   const setSendTo = useCompanion((s) => s.setSendTo);
   const [text, setText] = useState("");
@@ -651,15 +663,15 @@ function Say({ summary, to }: { summary: ThreadSummary; to?: SayTo | undefined }
         />
 
         <label className="sr-only" htmlFor="companion-input">
-          Message the orchestrator
+          {placeholder.replace(/…$/u, "")}
         </label>
         <textarea
           id="companion-input"
           ref={input}
           rows={1}
           autoComplete="off"
-          aria-label="Message the orchestrator"
-          placeholder="Message the orchestrator…"
+          aria-label={placeholder.replace(/…$/u, "")}
+          placeholder={placeholder}
           value={text}
           onChange={(event) => {
             setText(event.target.value);

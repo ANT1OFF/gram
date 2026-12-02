@@ -80,22 +80,29 @@ export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined 
   if (typeof input !== "object" || input === null) return undefined;
   const list = "workspaces" in input ? input.workspaces : undefined;
   if (!Array.isArray(list)) return undefined;
-  const workspaces = list.slice(0, MAX_WORKSPACES).flatMap((entry: unknown) => {
+  const workspaces = namedEntries(list);
+  const sent = "focuses" in input ? input.focuses : undefined;
+  const focuses = Array.isArray(sent) ? namedEntries(sent) : [];
+  const current = "current" in input ? input.current : undefined;
+  return {
+    workspaces,
+    ...(focuses.length === 0 ? {} : { focuses }),
+    current:
+      current === COMPANION_ALL_WORKSPACES ||
+      (typeof current === "string" &&
+        [...workspaces, ...focuses].some((each) => each.id === current))
+        ? current
+        : undefined,
+  };
+}
+
+const namedEntries = (list: readonly unknown[]): { id: string; name: string }[] =>
+  list.slice(0, MAX_WORKSPACES).flatMap((entry: unknown) => {
     if (typeof entry !== "object" || entry === null) return [];
     const id = "id" in entry ? entry.id : undefined;
     const name = "name" in entry ? entry.name : undefined;
     return plainText(id, MAX_NAME) && plainText(name, MAX_NAME) ? [{ id, name }] : [];
   });
-  const current = "current" in input ? input.current : undefined;
-  return {
-    workspaces,
-    current:
-      current === COMPANION_ALL_WORKSPACES ||
-      (typeof current === "string" && workspaces.some((each) => each.id === current))
-        ? current
-        : undefined,
-  };
-}
 
 /** A drag step as the page sent it, or `undefined`. */
 export function readStep(input: unknown): { readonly dx: number; readonly dy: number } | undefined {

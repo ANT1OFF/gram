@@ -2,6 +2,7 @@ import type { DocId, MockCardData, QuestionChoice, ThreadId, WorkspaceId } from 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { readFocuses, type FocusSource } from "./companion-focus";
 import { DEFAULT_DOCK, readDock, type Dock } from "./companion-position";
 
 /** What the companion's sheet holds: a doc to read, a mock to look at and pick from, or a question's pictures. */
@@ -85,6 +86,10 @@ export interface CompanionState {
   readonly sendTo: string | undefined;
   /** The skin it wears, by id: one Gram ships, an embedder's, or one the person made. */
   readonly skin: string;
+  /** The connected sources the person set up to focus on, kept on this machine. */
+  readonly focuses: readonly FocusSource[];
+  /** The focus it is turned to now, by id; absent follows workspaces as before. */
+  readonly focus: string | undefined;
   /** A desktop notification when a task it follows ends. */
   readonly pings: boolean;
   /** The setup dialog is open in full Gram. */
@@ -119,6 +124,11 @@ export interface CompanionState {
   setWorkspace(workspaceId: string): void;
   /** Follows every workspace's orchestrator at once. */
   setAll(): void;
+  /** Turns to the focus with this id; `undefined` goes back to the workspaces. */
+  setFocus(id: string | undefined): void;
+  /** Adds the focus, or replaces the one with its id. */
+  saveFocus(source: FocusSource): void;
+  removeFocus(id: string): void;
   /** In "All workspaces": where a typed message goes from now on. */
   setSendTo(workspaceId: string): void;
   /** Saves the setup: which orchestrator, which skin, and whether it pings. */
@@ -140,6 +150,8 @@ export const useCompanion = create<CompanionState>()(
       all: true,
       sendTo: undefined,
       skin: "pebble",
+      focuses: [],
+      focus: undefined,
       pings: true,
       setupOpen: false,
       sheet: undefined,
@@ -168,8 +180,26 @@ export const useCompanion = create<CompanionState>()(
       setDock: (dock) => set({ dock }),
       setSetupOpen: (setupOpen) => set({ setupOpen }),
       setSkin: (skin) => set({ skin }),
-      setWorkspace: (workspaceId) => set({ workspaceId, all: false, sheet: undefined }),
-      setAll: () => set({ all: true, sheet: undefined }),
+      setWorkspace: (workspaceId) =>
+        set({ workspaceId, all: false, focus: undefined, sheet: undefined }),
+      setAll: () => set({ all: true, focus: undefined, sheet: undefined }),
+      setFocus: (focus) =>
+        set((s) =>
+          focus === undefined || s.focuses.some((f) => f.id === focus)
+            ? { focus, sheet: undefined }
+            : {},
+        ),
+      saveFocus: (source) =>
+        set((s) => ({
+          focuses: s.focuses.some((f) => f.id === source.id)
+            ? s.focuses.map((f) => (f.id === source.id ? source : f))
+            : [...s.focuses, source],
+        })),
+      removeFocus: (id) =>
+        set((s) => ({
+          focuses: s.focuses.filter((f) => f.id !== id),
+          ...(s.focus === id ? { focus: undefined } : {}),
+        })),
       setSendTo: (sendTo) => set({ sendTo }),
       link: ({ workspaceId, skin, pings }) => set({ workspaceId, skin, pings }),
       listening: false,
@@ -190,7 +220,11 @@ export const useCompanion = create<CompanionState>()(
         sizes,
         dismissed,
         backdrop,
+        focuses,
+        focus,
       }) => ({
+        focuses,
+        focus,
         all,
         sendTo,
         backdrop,
@@ -203,23 +237,40 @@ export const useCompanion = create<CompanionState>()(
         sizes,
       }),
       merge: (stored, current) => {
-        const { on, dock, workspaceId, all, sendTo, skin, pings, sizes, dismissed, backdrop } =
-          (stored ?? {}) as {
-            all?: unknown;
-            sendTo?: unknown;
-            backdrop?: unknown;
-            dismissed?: unknown;
-            on?: unknown;
-            dock?: unknown;
-            workspaceId?: unknown;
-            skin?: unknown;
-            pings?: unknown;
-            sizes?: { chat?: unknown; sheet?: unknown };
-          };
+        const {
+          on,
+          dock,
+          workspaceId,
+          all,
+          sendTo,
+          skin,
+          pings,
+          sizes,
+          dismissed,
+          backdrop,
+          focuses,
+          focus,
+        } = (stored ?? {}) as {
+          focuses?: unknown;
+          focus?: unknown;
+          all?: unknown;
+          sendTo?: unknown;
+          backdrop?: unknown;
+          dismissed?: unknown;
+          on?: unknown;
+          dock?: unknown;
+          workspaceId?: unknown;
+          skin?: unknown;
+          pings?: unknown;
+          sizes?: { chat?: unknown; sheet?: unknown };
+        };
         const chat = readSize(sizes?.chat);
         const sheet = readSize(sizes?.sheet);
+        const kept = readFocuses(focuses);
         return {
           ...current,
+          focuses: kept,
+          focus: typeof focus === "string" && kept.some((f) => f.id === focus) ? focus : undefined,
           on: on === true,
           dock: readDock(dock),
           ...(typeof workspaceId === "string" ? { workspaceId } : {}),
