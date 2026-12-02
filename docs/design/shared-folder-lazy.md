@@ -243,6 +243,58 @@ Phases 1 to 3 each stand alone and leave a working folder. Phase 2 is the larges
 weeks. Phase 4 waits on phase 3. Lazy machines (phase 2) also end a full re-copy each time a
 machine without a disk of its own resumes.
 
+## Tools that write
+
+Built in phase 1. `shared_restore` is for the orchestrator and workers. `shared_rm` and
+`shared_archive` are the orchestrator's alone, because who wrote a version is inferred (the one
+unfinished thread on the writing machine), never recorded by the writer. A store body is flushed
+to disk, the file and then its folder, before it is named by its hash. Every hash a tool checks
+is taken fresh. Just before each step, the real path of the file's folder must be inside the
+shared folder, through plain folders spelled exactly as named. A file in the trash is read only
+through the tree's confined copy.
+
+**`shared_rm` and `shared_archive`, per file at version S:**
+
+1. The store keeps S's body from the file, or the file is left.
+2. The log gets a tombstone.
+3. The file moves to a new trash bin, if it still hashes to S. Otherwise the log gets S back.
+4. If what reached the trash isn't S, it is kept under its own hash and logged, then the
+   tombstone again.
+
+A crash after step 2 leaves the file in place, and the next listing logs it back. A crash after
+step 3 leaves it in the trash, with S in the store.
+
+**`shared_restore` of version T over the current version C:**
+
+1. T's body comes from the store, or from the trash's copy that hashes to T.
+2. The store keeps C's body from the file.
+3. The log gets the restore entry. From here T is the latest entry, which no sweep drops.
+4. T is written, if the file still hashes to C. The file it replaces first gets a hard link in a
+   new trash bin, and without that link nothing is written. No room is made by emptying the
+   trash. If the write doesn't happen, the log gets C back.
+5. If what was replaced isn't C, it is kept under its own hash and logged, then the restore entry
+   again.
+
+A crash after step 3 leaves C on disk, and the listing logs it back. A crash after step 4 leaves
+what was replaced in the trash. At start, the store lists the folder before its first age sweep.
+
+**With the sync:**
+
+- A tombstone stands for the one version it removed. A round reads the tombstones after listing
+  both sides.
+- The removed version is deleted from a machine however many such deletes there are. That
+  includes a machine back with no agreement record, if it holds exactly that version.
+- Anything else on a machine is an edit and goes up.
+- When the tombstones can't be read in time, the round copies up nothing the control plane lacks
+  and the two never agreed on.
+
+**Not covered:**
+
+- SQLite's app-wide `synchronous=NORMAL`: a power loss can drop a tombstone whose move survived.
+  The next listing then logs a plain delete, which errs towards keeping the file.
+- A folder swapped for a link between the real-path check and the rename: Node has no
+  `renameat`, and only a process that can already write the user's files can do it.
+
 ## Decided here, and why
 
 - **No FUSE, mount or shim.** None works across macOS, Linux and containers without privileges.

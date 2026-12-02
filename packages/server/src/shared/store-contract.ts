@@ -62,6 +62,14 @@ export interface SharedStore {
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
+   * For each path whose latest entry is a tool's delete (`shared_rm`, `shared_archive`), the hash
+   * of the version it removed; `undefined` when the log can't be read in time, which a round takes
+   * as not knowing, not as none.
+   */
+  readonly intended: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<ReadonlyMap<string, string> | undefined>;
+  /**
    * Runs `use` in the workspace's store worker, once a listing has brought the log in step with
    * the control plane's folder; fails when the store isn't running for the workspace or is too
    * far behind to take it.

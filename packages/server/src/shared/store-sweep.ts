@@ -10,11 +10,14 @@ import type { StoreBodies } from "./store-bodies.ts";
  * the room sooner: a file's current version is never dropped.
  */
 export const SHARED_STORE_KEEP_FOR = Duration.days(14);
+/** How long the store keeps what an archive took out of the folder, so it can be restored. */
+export const SHARED_ARCHIVE_KEEP_FOR = Duration.days(30);
 const AGE_SWEEP_EVERY = Duration.hours(1);
 
 /**
  * How the store makes room and ages out what it keeps: it drops earlier versions' bodies, those
- * replaced longest ago first, and never a body any path's latest entry names, whatever its kept
+ * replaced longest ago first (what an archive took out counting as replaced as much later as it is
+ * kept longer), and never a body any path's latest entry names, whatever its kept
  * mark. It marks the log before removing a body, and chooses by what is on disk, so a removal cut
  * off after the mark is finished by the next sweep; one whose mark was lost is repaired by `aged`. A sweep for room goes down to
  * `SHARED_CLEAR_SHARE` of the ceiling, so the next bodies fit without another. It runs in the
@@ -24,8 +27,13 @@ export const storeSweep = (
   log: SharedLog,
   bodies: StoreBodies,
   keepForInput: Duration.Input = SHARED_STORE_KEEP_FOR,
+  archiveKeepForInput: Duration.Input = SHARED_ARCHIVE_KEEP_FOR,
 ) => {
   const keepFor = Duration.toMillis(Duration.fromInputUnsafe(keepForInput));
+  const archivedLonger = Math.max(
+    0,
+    Duration.toMillis(Duration.fromInputUnsafe(archiveKeepForInput)) - keepFor,
+  );
   const sweptDownTo = Math.floor(bodies.maxBytes * SHARED_CLEAR_SHARE);
 
   const sweep = (
@@ -35,7 +43,7 @@ export const storeSweep = (
     more: (replaced: number) => boolean,
   ) =>
     Effect.gen(function* () {
-      const earlier = yield* log.earlier(workspaceId);
+      const earlier = yield* log.earlier(workspaceId, archivedLonger);
       const present = yield* Effect.tryPromise(() => bodies.present(workspaceId));
       let versions = 0;
       let bytes = 0;

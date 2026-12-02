@@ -117,19 +117,31 @@ export const tooManyDeletes = (
  * What a round should do, from both listings and the base. A base agreed with other copies of the
  * folder than these is no base: the round is a first copy, which carries files both ways and
  * deletes nothing. Deletes on a side that `tooManyDeletes` refuses become copies back to it.
+ *
+ * `intended` maps a path an agent's tool deleted on purpose to the one version it removed. The
+ * machine's delete of that version, where the two agreed on it, is never refused. A machine with
+ * no agreement for the path that holds exactly that version has it deleted, not copied back.
+ * Anything else there is an edit and goes up as one. `"unknown"` means the tombstones couldn't
+ * be read: then nothing the control plane lacks and the two never agreed on is copied up this
+ * round, and the guard stays whole.
  */
 export const planRound = (
   server: SharedListing,
   host: SharedListing,
   base: SharedBase,
+  intended: ReadonlyMap<string, string> | "unknown" = new Map(),
 ): SharedPlan => {
   const sameCopies = base.server === server.mirror && base.host === host.mirror;
   const agreed = sameCopies ? base.files : {};
-  const first = planFiles(server, host, agreed);
+  const first = planFiles(server, host, agreed, intended);
   const refused: SharedRefusal[] = [];
   for (const on of ["server", "host"] as const) {
     const paths = first.steps.flatMap((step) =>
-      step.kind === "delete" && step.on === on ? [step.path] : [],
+      step.kind === "delete" &&
+      step.on === on &&
+      !(on === "host" && intended !== "unknown" && intended.get(step.path) === step.ifMatch)
+        ? [step.path]
+        : [],
     );
     const why = tooManyDeletes(paths, agreed);
     if (why !== undefined) refused.push({ on, paths, why });
@@ -137,13 +149,14 @@ export const planRound = (
   if (refused.length === 0) return { ...first, refused, agreed };
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
-  return { ...planFiles(server, host, kept), refused, agreed: kept };
+  return { ...planFiles(server, host, kept, intended), refused, agreed: kept };
 };
 
 const planFiles = (
   server: SharedListing,
   host: SharedListing,
   base: Readonly<Record<string, string>>,
+  intended: ReadonlyMap<string, string> | "unknown",
 ): Pick<SharedPlan, "steps" | "settled"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
@@ -166,6 +179,13 @@ const planFiles = (
     if (s?.sha256 === h?.sha256) {
       if (s !== undefined) settled[path] = s.sha256;
       continue;
+    }
+    if (s === undefined && h !== undefined && was === undefined) {
+      if (intended === "unknown") continue;
+      if (intended.get(path) === h.sha256) {
+        steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256 });
+        continue;
+      }
     }
     const serverChanged = s?.sha256 !== was;
     const hostChanged = h?.sha256 !== was;
@@ -324,6 +344,11 @@ export const syncRound = (
   budget: SharedBudget = SHARED_ROUND_BUDGET,
   options: {
     readonly upOnly?: boolean;
+    /**
+     * What agents' tools deleted on purpose (`planRound`'s `intended`), read once both sides are
+     * listed, so a delete the listing already shows is never missing from it.
+     */
+    readonly intended?: Effect.Effect<ReadonlyMap<string, string> | undefined>;
     /** Told the plan before any step: the shared store keeps what the steps will replace. */
     readonly planned?: (
       plan: SharedPlan,
@@ -337,7 +362,9 @@ export const syncRound = (
     const [onServer, onHost] = yield* Effect.all([server.list, host.list], {
       concurrency: 2,
     });
-    const plan = planRound(onServer, onHost, base);
+    const intended =
+      options.intended === undefined ? new Map<string, string>() : yield* options.intended;
+    const plan = planRound(onServer, onHost, base, intended ?? "unknown");
     if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };

@@ -63,6 +63,15 @@ export const stagedAt = (path: string): SetAside => ({
 
 const promised = <A>(run: () => Promise<A>) => Effect.tryPromise(run);
 
+const synced = async (path: string) => {
+  const handle = await open(path, "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+};
+
 const unique = () => `${Date.now()}-${randomBytes(8).toString("hex")}`;
 
 const PARTIAL = ".partial-";
@@ -157,7 +166,9 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       if (!fits(size)) yield* makeRoom(size);
       if (!fits(size)) return "full" as const;
       yield* promised(() => chmod(into, 0o600));
+      yield* promised(() => synced(into));
       yield* promised(() => rename(into, target));
+      yield* promised(() => synced(objects).catch(() => undefined));
       room.kept = (room.kept ?? 0) + size;
       return "kept" as const;
     }).pipe(
@@ -246,6 +257,11 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       return whole ? stagedAt(staged) : undefined;
     });
 
+  const stagedFor = async (workspaceId: WorkspaceId) => {
+    await mkdir(stagedOf(workspaceId), { recursive: true, mode: 0o700 });
+    return join(stagedOf(workspaceId), unique());
+  };
+
   const clearStaged = (workspaceId: WorkspaceId) =>
     Effect.promise(() =>
       rm(stagedOf(workspaceId), { recursive: true, force: true }).catch(() => undefined),
@@ -259,6 +275,8 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     drop,
     clearPartials,
     fetch,
+    /** A new name in staging, for a copy the caller makes and hands to `keep` as `take`. */
+    stagedFor,
     clearStaged,
     folderOf,
     maxBytes,

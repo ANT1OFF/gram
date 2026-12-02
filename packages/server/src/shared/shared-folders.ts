@@ -135,8 +135,8 @@ export interface SharedFoldersShape {
    */
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
   /**
-   * The read-only tools' answers from the log, `shared_ls` and `shared_history`, and a tool's read
-   * of a path recorded.
+   * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
+   * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
    */
   readonly manage: SharedManage;
 }
@@ -200,7 +200,7 @@ export const makeSharedFolders = (
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
   versions?: Pick<
     Parameters<typeof makeSharedStore>[1],
-    "sql" | "threads" | "maxBytes" | "keepFor"
+    "sql" | "threads" | "maxBytes" | "keepFor" | "archiveKeepFor"
   > & {
     readonly every?: Duration.Input;
   },
@@ -388,7 +388,10 @@ export const makeSharedFolders = (
                   there.side,
                   base,
                   { ...budget, enough: () => isFlushing(key) },
-                  { planned: kept.planned },
+                  {
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                  },
                 )
               : syncRound(
                   own.side,
@@ -399,7 +402,11 @@ export const makeSharedFolders = (
                     within: Duration.infinity,
                     until: kind.flushUntil,
                   },
-                  { upOnly: true, planned: kept.planned },
+                  {
+                    upOnly: true,
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                  },
                 )
           ).pipe(Effect.ensuring(kept.ended));
           if (JSON.stringify(done.base) !== JSON.stringify(base))
@@ -615,6 +622,10 @@ export const makeSharedFolders = (
       folderOf,
       rounds: lastRound,
       threads: versions?.threads ?? Effect.succeed([]),
+      ...(versions?.keepFor === undefined ? {} : { keepFor: versions.keepFor }),
+      ...(versions?.archiveKeepFor === undefined
+        ? {}
+        : { archiveKeepFor: versions.archiveKeepFor }),
     });
 
     return SharedFolders.of({
