@@ -139,8 +139,9 @@ export const computerTools = ({
           yield* Effect.promise(() => screens.stop(threadId));
           return "The private screen is stopped.";
         }
+        const ownerBefore = screens.owner();
         if (!screens.uses(threadId)) {
-          const taken = screens.owner() !== undefined;
+          const taken = ownerBefore !== undefined;
           const answer = yield* card(
             threadId,
             { action },
@@ -160,6 +161,12 @@ export const computerTools = ({
           if (answer.decision !== "allow")
             return yield* fail("The user declined starting that.", true);
         }
+        if (!privateScreenOn(yield* store.getSettings))
+          return yield* fail("The private screen was turned off while this waited for an answer.");
+        if (screens.owner() !== ownerBefore)
+          return yield* fail(
+            "The private screen changed hands while this waited for an answer. Ask again to use it.",
+          );
         const screen = yield* Effect.tryPromise({
           try: () => screens.screenFor(threadId),
           catch: (error) =>

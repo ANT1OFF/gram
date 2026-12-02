@@ -157,10 +157,20 @@ export const removeScreenFolders = (
   rmSync(record.profile, { recursive: true, force: true });
 };
 
+const namesIn = (folder: string): string[] => {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+};
+
 /**
  * Ends what a server that died left behind: for each record whose server is gone, the screen's
- * processes by their own PIDs, its output and its folders. A record whose server still runs, or
- * that names anything outside the folders screens use, is left alone. Returns the tokens it ended.
+ * processes by their own PIDs, its output and its folders; then every settings folder no record
+ * names, which a crash followed by a restart of the machine leaves. A record whose server still
+ * runs, or that names anything outside the folders screens use, is left alone. Returns the tokens
+ * it ended.
  */
 export const reapStaleScreens = async (
   env: NodeJS.ProcessEnv,
@@ -168,16 +178,11 @@ export const reapStaleScreens = async (
 ): Promise<ReadonlyArray<string>> => {
   const runtimeDir = env["XDG_RUNTIME_DIR"];
   if (runtimeDir === undefined) return [];
-  let files: string[];
-  try {
-    files = readdirSync(recordsDir(runtimeDir)).filter((name) => name.endsWith(".json"));
-  } catch {
-    return [];
-  }
+  const profiles = profilesRoot(env);
   const ended: string[] = [];
-  for (const name of files) {
+  for (const name of namesIn(recordsDir(runtimeDir)).filter((each) => each.endsWith(".json"))) {
     const file = path.join(recordsDir(runtimeDir), name);
-    const record = readRecord(file, runtimeDir, profilesRoot(env));
+    const record = readRecord(file, runtimeDir, profiles);
     if (record === undefined || `${record.token}.json` !== name) continue;
     if (startedAt(record.server.pid) === record.server.started) continue;
     signalMarked(record.token, "SIGKILL");
@@ -186,5 +191,9 @@ export const reapStaleScreens = async (
     rmSync(file, { force: true });
     ended.push(record.token);
   }
+  const recorded = new Set(namesIn(recordsDir(runtimeDir)));
+  for (const token of namesIn(profiles))
+    if (TOKEN.test(token) && !recorded.has(`${token}.json`) && markedPids(token).length === 0)
+      rmSync(path.join(profiles, token), { recursive: true, force: true });
   return ended;
 };

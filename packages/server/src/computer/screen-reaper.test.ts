@@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { appEnvOf, focusToReturn, parkedWorkspace, seatRestore } from "./private-screen.ts";
+import {
+  appEnvOf,
+  focusToReturn,
+  hyprlandScreenDriver,
+  missingProgram,
+  parkedWorkspace,
+  seatRestore,
+  startChild,
+} from "./private-screen.ts";
 import {
   markedPids,
   profilesRoot,
@@ -52,7 +60,7 @@ describe("an app on the private screen", () => {
       { token: "tok", run: "/s/run", display: "wayland-9", bus: "/s/run/bus", profile: "/p/tok" },
     );
     expect(env).toMatchObject({
-      HOME: "/home/someone",
+      HOME: "/p/tok/home",
       XDG_RUNTIME_DIR: "/s/run",
       WAYLAND_DISPLAY: "wayland-9",
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/s/run/bus",
@@ -64,7 +72,30 @@ describe("an app on the private screen", () => {
     for (const name of ["DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "XDG_ACTIVATION_TOKEN"])
       expect(env[name]).toBeUndefined();
     expect(JSON.stringify(env)).not.toContain("/run/user/1000");
+    expect(JSON.stringify(env)).not.toContain("/home/someone");
   });
+
+  it.runIf(linux)(
+    "fails to start, and keeps the server alive, when a program it needs is missing",
+    async () => {
+      const empty = mkdtempSync(path.join(tmpdir(), "no-programs-"));
+      const env = {
+        PATH: empty,
+        XDG_RUNTIME_DIR: empty,
+        WAYLAND_DISPLAY: "wayland-9",
+        HYPRLAND_INSTANCE_SIGNATURE: "none",
+      };
+      expect(missingProgram(env)).toBe("Hyprland");
+      expect(missingProgram({ PATH: process.env["PATH"] }, ["sh"])).toBeUndefined();
+      const driver = hyprlandScreenDriver(env);
+      expect(driver.unavailable()).toContain("Hyprland");
+      await expect(driver.start()).rejects.toThrow("Hyprland");
+      expect(() => startChild("gram-no-such-program", [], { env, stdio: "ignore" })).toThrow(
+        "could not be run",
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+  );
 
   it("is parked on a workspace whose id no workspace key names", () => {
     expect(parkedWorkspace(42)).toBeGreaterThan(1_000_000);
@@ -130,6 +161,22 @@ describe.runIf(linux)("what a dead server left behind", () => {
       bystander.kill("SIGKILL");
       stray.kill("SIGKILL");
     }
+  });
+
+  it("removes a settings folder no record names, and keeps a live screen's", async () => {
+    const { env, record } = world();
+    const orphan = path.join(profilesRoot(env), randomUUID());
+    const other = path.join(profilesRoot(env), "not-a-screen");
+    mkdirSync(orphan, { recursive: true });
+    mkdirSync(other, { recursive: true });
+    writeRecord(env.XDG_RUNTIME_DIR, {
+      ...record,
+      server: { pid: process.pid, started: startedAt(process.pid) ?? "" },
+    });
+    await reapStaleScreens(env, async () => {});
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+    expect(existsSync(record.profile)).toBe(true);
   });
 
   it("leaves a running server's screen alone", async () => {

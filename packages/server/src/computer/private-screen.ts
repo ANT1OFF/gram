@@ -1,6 +1,12 @@
-import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  spawn,
+  spawnSync,
+  type ChildProcess,
+  type SpawnOptions,
+} from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -158,13 +164,14 @@ export interface ScreenSession {
 
 /**
  * The environment an app on the private screen starts in. It reaches the screen's own display,
- * session bus and runtime folder and keeps its settings in a folder of the screen's own, so it
+ * session bus and runtime folder and has a home folder and settings folders of the screen's own, so it
  * finds no copy of itself running on the user's desktop to hand its window to. Everything that
  * names the user's display or compositor is left out.
  */
 export const appEnvOf = (env: NodeJS.ProcessEnv, session: ScreenSession): NodeJS.ProcessEnv => {
   const next: NodeJS.ProcessEnv = {
     ...env,
+    HOME: path.join(session.profile, "home"),
     XDG_RUNTIME_DIR: session.run,
     WAYLAND_DISPLAY: session.display,
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${session.bus}`,
@@ -177,6 +184,44 @@ export const appEnvOf = (env: NodeJS.ProcessEnv, session: ScreenSession): NodeJS
   };
   for (const name of LEAKS_THE_SESSION) delete next[name];
   return next;
+};
+
+/** The programs a private screen runs; each must be on the path. */
+export const SCREEN_PROGRAMS = ["Hyprland", "hyprctl", "wayvnc", "grim", "dbus-daemon"] as const;
+
+/** The first of `programs` that `env`'s path has no runnable file for; `undefined` when all are there. */
+export const missingProgram = (
+  env: NodeJS.ProcessEnv,
+  programs: ReadonlyArray<string> = SCREEN_PROGRAMS,
+): string | undefined => {
+  const folders = (env["PATH"] ?? "").split(path.delimiter).filter((each) => each !== "");
+  return programs.find(
+    (program) =>
+      !folders.some((folder) => {
+        try {
+          accessSync(path.join(folder, program), constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+  );
+};
+
+/**
+ * Starts `file`, and throws when it can't be run: a missing program is reported on the child as an
+ * `error` event, which nothing may leave unheard.
+ */
+export const startChild = (
+  file: string,
+  args: ReadonlyArray<string>,
+  options: SpawnOptions,
+): ChildProcess => {
+  const child = spawn(file, [...args], options);
+  child.once("error", () => undefined);
+  if (child.pid === undefined)
+    throw new Error(`The private screen didn't start: \`${file}\` could not be run.`);
+  return child;
 };
 
 const run = (
@@ -276,11 +321,18 @@ const pauseSync = (ms: number) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
+const SETTLE_AT_EXIT_MS = 2_000;
+
 const removeOutputSync = (env: NodeJS.ProcessEnv, output: string): void => {
   const before = seatOfSync(env);
   spawnSync("hyprctl", ["output", "remove", output], { env, timeout: HOST_CALL_MS });
   if (before === undefined) return;
-  for (let tries = 0, quiet = 0; tries < SETTLE_TRIES && quiet < SETTLED_AFTER; tries++) {
+  const deadline = Date.now() + SETTLE_AT_EXIT_MS;
+  for (
+    let tries = 0, quiet = 0;
+    tries < SETTLE_TRIES && quiet < SETTLED_AFTER && Date.now() < deadline;
+    tries++
+  ) {
     const now = seatOfSync(env);
     const steps = now === undefined ? [] : seatRestore(before, now);
     quiet = steps.length === 0 ? quiet + 1 : 0;
@@ -321,6 +373,9 @@ export const hyprlandScreenDriver = (env: NodeJS.ProcessEnv = process.env): Scre
       env["HYPRLAND_INSTANCE_SIGNATURE"] === undefined
     )
       return "A private screen needs a Hyprland session so far.";
+    const missing = missingProgram(env);
+    if (missing !== undefined)
+      return `A private screen needs \`${missing}\` installed on this machine.`;
     return undefined;
   };
   const host = (...args: string[]) => run("hyprctl", args, env, HOST_CALL_MS);
@@ -360,7 +415,7 @@ export const hyprlandScreenDriver = (env: NodeJS.ProcessEnv = process.env): Scre
     const appRun = path.join(dir, "run");
     const profile = path.join(profilesRoot(env), token);
     mkdirSync(appRun, { recursive: true, mode: 0o700 });
-    mkdirSync(profile, { recursive: true, mode: 0o700 });
+    mkdirSync(path.join(profile, "home"), { recursive: true, mode: 0o700 });
     const config = path.join(dir, "screen.lua");
     writeFileSync(config, SCREEN_CONFIG, { mode: 0o600 });
     const vncConfig = path.join(dir, "wayvnc.conf");
@@ -468,7 +523,7 @@ export const hyprlandScreenDriver = (env: NodeJS.ProcessEnv = process.env): Scre
       );
       const position = parked.x;
       const open = async () => {
-        const child = spawn("Hyprland", ["-c", config], {
+        const child = startChild("Hyprland", ["-c", config], {
           env: { ...marked, ...LEAVES_SESSION_ALONE },
           stdio: "ignore",
         });
@@ -535,16 +590,17 @@ export const hyprlandScreenDriver = (env: NodeJS.ProcessEnv = process.env): Scre
         profile,
       };
       const appEnv = appEnvOf(env, session);
-      spawn(
+      const bus = startChild(
         "dbus-daemon",
         ["--session", "--nofork", "--nopidfile", `--address=unix:path=${session.bus}`],
         { env: appEnv, stdio: "ignore" },
       );
+      bus.once("exit", endByItself);
       await until("its session bus didn't come up", async () =>
         existsSync(session.bus) ? true : undefined,
       );
       const vncSocket = path.join(dir, "vnc");
-      vnc = spawn("wayvnc", ["-C", vncConfig, "-S", path.join(dir, "ctl"), "-u", vncSocket], {
+      vnc = startChild("wayvnc", ["-C", vncConfig, "-S", path.join(dir, "ctl"), "-u", vncSocket], {
         env: screenEnv,
         stdio: "ignore",
       });

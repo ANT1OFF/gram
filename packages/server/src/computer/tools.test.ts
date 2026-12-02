@@ -18,10 +18,12 @@ const harness = (options: {
   readonly settings?: Partial<Settings["agents"]>;
   readonly thread?: Partial<Thread>;
   readonly unavailable?: string;
+  readonly whileAsked?: (world: { settings: Partial<Settings["agents"]> }) => Promise<void>;
 }) => {
   const world = {
     cards: [] as Omit<ApprovalRequest, "kind" | "id">[],
     reaches: [] as string[],
+    settings: { ...options.settings } as Partial<Settings["agents"]>,
     started: 0,
     stopped: 0,
     opened: [] as string[],
@@ -54,14 +56,15 @@ const harness = (options: {
     screens,
     store: {
       getThread: () => Effect.succeed({ id: THREAD, checkout: {}, ...options.thread } as Thread),
-      getSettings: Effect.succeed({ agents: options.settings ?? {} } as Settings),
+      getSettings: Effect.sync(() => ({ agents: world.settings }) as Settings),
     },
     runtimes: {
       requestApproval: (_threadId, reach, request) =>
-        Effect.sync(() => {
+        Effect.promise(async () => {
           world.cards.push(request);
           world.reaches.push(reach);
-          return answers.shift() ?? { kind: "approval", decision: "deny", scope: "once" };
+          await options.whileAsked?.(world);
+          return answers.shift() ?? DENY;
         }),
     },
   });
@@ -120,6 +123,38 @@ describe("the computer tool's approval boundaries", () => {
       expect(refused.message).toContain("turned off");
       expect(world.cards).toHaveLength(0);
       expect(world.started).toBe(0);
+    }),
+  );
+
+  it.effect("a card allowed after the setting was turned off starts no screen", () =>
+    Effect.gen(function* () {
+      const { world, call } = harness({
+        answers: [ALLOW],
+        whileAsked: async (during) => {
+          during.settings = { privateScreen: false };
+        },
+      });
+      const refused = yield* Effect.flip(call({ action: "screenshot" }));
+      expect(refused.message).toContain("turned off");
+      expect(world.started).toBe(0);
+    }),
+  );
+
+  it.effect("a card allowed after another thread took the screen leaves that thread's alone", () =>
+    Effect.gen(function* () {
+      const taking = { now: false };
+      const { world, call, screens } = harness({
+        answers: [ALLOW, ALLOW],
+        whileAsked: async () => {
+          if (taking.now) await screens.screenFor(OTHER);
+        },
+      });
+      yield* call({ action: "screenshot" });
+      taking.now = true;
+      const refused = yield* Effect.flip(call({ action: "open", command: "foot" }));
+      expect(refused.message).toContain("changed hands");
+      expect(screens.owner()).toBe(OTHER);
+      expect(world.opened).toEqual([]);
     }),
   );
 
