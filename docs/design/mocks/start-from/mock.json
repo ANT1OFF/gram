@@ -1,0 +1,42 @@
+{
+  "title": "Start from an issue, a PR or a branch",
+  "slug": "start-from",
+  "status": "approved",
+  "template": "options",
+  "current": 1,
+  "approved": 1,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Field",
+      "board": "a-field",
+      "shots": {
+        "dark": "shots/a-field-dark.png",
+        "light": "shots/a-field-light.png"
+      }
+    },
+    {
+      "name": "B In the draft",
+      "board": "b-in-the-draft",
+      "shots": {
+        "dark": "shots/b-in-the-draft-dark.png",
+        "light": "shots/b-in-the-draft-light.png"
+      }
+    },
+    {
+      "name": "C Where",
+      "board": "c-where",
+      "shots": {
+        "dark": "shots/c-where-dark.png",
+        "light": "shots/c-where-light.png"
+      }
+    }
+  ],
+  "approvedDirection": "A Field"
+}

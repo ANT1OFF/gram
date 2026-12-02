@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Start from an issue, a PR or a branch · directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .nf {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 24px 28px;
+        background: var(--surface-2);
+        color: var(--fg);
+        font-size: 14px;
+        min-height: 100%;
+      }
+      .nf h1 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+        letter-spacing: -0.012em;
+      }
+      .lbl {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--fg-muted);
+      }
+      .grp {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        position: relative;
+      }
+      .slab {
+        border: 1px solid var(--border-subtle);
+        border-radius: 22px;
+        background: var(--surface-3);
+        box-shadow: var(--shadow-raised, none);
+        display: flex;
+        flex-direction: column;
+      }
+      .slab .txt {
+        padding: 12px 16px 4px;
+        min-height: 64px;
+        font-size: 15px;
+        line-height: 24px;
+        color: var(--fg);
+      }
+      .slab .ph {
+        color: var(--fg-subtle);
+      }
+      .slab .bar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 8px 8px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .quote {
+        margin: 6px 0 2px;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: var(--surface-2);
+        font: 400 13px/20px var(--font-mono);
+        color: var(--fg-muted);
+        white-space: pre-wrap;
+      }
+      .where {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+      }
+      .stop {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        max-width: 100%;
+        padding: 0 8px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+      }
+      .chip.dashed {
+        border-style: dashed;
+        color: var(--fg-muted);
+      }
+      .chip .x {
+        color: var(--fg-muted);
+        display: inline-flex;
+      }
+      .chip .icon,
+      .row .icon {
+        width: 14px;
+        height: 14px;
+        color: var(--fg-muted);
+      }
+      .mono {
+        font-family: var(--font-mono);
+      }
+      .who {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 4px;
+        border-radius: 12px;
+        background: var(--surface-hover);
+      }
+      .who div {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .who div b {
+        font-size: 15px;
+        font-weight: 500;
+        color: var(--fg);
+      }
+      .who div[aria-checked="true"] {
+        background: var(--surface-3);
+        box-shadow: var(--shadow-raised, none);
+      }
+      .co {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .co .seg {
+        display: flex;
+        gap: 4px;
+      }
+      .co .seg span {
+        padding: 2px 8px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 12px;
+        font-size: 14px;
+      }
+      .co .seg span[aria-checked="true"] {
+        border-color: var(--accent);
+        background: var(--surface-hover);
+      }
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .facts code {
+        font: 400 13px var(--font-mono);
+        color: var(--fg);
+      }
+      .pop {
+        position: absolute;
+        z-index: 2;
+        left: 0;
+        right: 0;
+        top: calc(100% + 4px);
+        padding: 4px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 12px;
+        background: var(--surface-3);
+        box-shadow: var(--shadow-overlay, none);
+        display: flex;
+        flex-direction: column;
+      }
+      .pop.narrow {
+        right: auto;
+        width: 420px;
+      }
+      .pop .head {
+        padding: 6px 8px 2px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 16px auto minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 8px;
+        min-height: 36px;
+        padding: 0 8px;
+        border-radius: 8px;
+        font-size: 14px;
+        color: var(--fg);
+      }
+      .row .n {
+        font: 400 13px var(--font-mono);
+        color: var(--fg-muted);
+      }
+      .row .t {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .row .tr {
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .row.cur {
+        background: var(--surface-hover);
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+      .note {
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .note code {
+        font: 400 13px var(--font-mono);
+        color: var(--fg);
+      }
+      .inp {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 10px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 8px;
+        background: var(--surface-3);
+        font-size: 14px;
+        color: var(--fg);
+      }
+      .inp.focus {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: -1px;
+        border-color: transparent;
+      }
+      .inp .ph {
+        color: var(--fg-subtle);
+      }
+      .inp .icon {
+        width: 16px;
+        height: 16px;
+        color: var(--fg-subtle);
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .pal {
+        display: flex;
+        flex-direction: column;
+        margin: 24px auto;
+        width: 560px;
+        max-width: calc(100% - 32px);
+        border: 1px solid var(--border-subtle);
+        border-radius: 16px;
+        background: var(--surface-3);
+        box-shadow: var(--shadow-overlay, none);
+        overflow: hidden;
+      }
+      .pal .q {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border-subtle);
+        font-size: 15px;
+        color: var(--fg-subtle);
+      }
+      .pal .body {
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+      }
+      .pal .gh {
+        padding: 8px 8px 4px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .pal-bg {
+        background: var(--surface-1);
+        min-height: 100%;
+        padding: 1px 0;
+      }
+      .kc {
+        display: inline-flex;
+        align-items: center;
+        height: 18px;
+        padding: 0 4px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 4px;
+        font-size: 11px;
+        color: inherit;
+        border-color: currentColor;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Where the one "Start from" field lives in New: its own field (A), inside the draft (B), or a
+        stop under Where it runs (C). Each board has the same four states; the last board is ⌘K's
+        issue rows, the same for every direction. Pick a direction by name.
+      </p>
+
+      <!-- ============ A Field ============ -->
+      <section
+        class="board"
+        data-name="A Field"
+        data-size="720x760"
+        data-states="empty,results,picked,signed-out"
+      >
+        <div class="board-frame">
+          <form class="nf" aria-label="New task">
+            <h1>New task</h1>
+
+            <div class="grp">
+              <span class="lbl">Start from</span>
+              <div class="inp" data-when="empty,signed-out">
+                <span class="ph">Issue, PR or branch: #123, a URL or a branch name (optional)</span>
+              </div>
+              <div class="inp focus" data-when="results"><span class="mono">42</span></div>
+              <div data-when="picked">
+                <span class="chip">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="1.5" />
+                  </svg>
+                  <span class="mono">#42</span> [Issue title]
+                  <button class="x btn ghost sm icon" type="button" aria-label="Clear Start from">
+                    <i data-icon="x"></i>
+                  </button>
+                </span>
+              </div>
+              <p class="note" data-when="signed-out">
+                Issues and PRs come from the GitHub CLI, which isn't signed in. Run
+                <code>gh auth login</code> in a terminal, then try again. Branches work without it.
+              </p>
+              <div class="pop" data-when="results" role="listbox" aria-label="Start from">
+                <div class="row cur" role="option" aria-selected="true">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="1.5" />
+                  </svg>
+                  <span class="n">#42</span><span class="t">[Issue title]</span
+                  ><span class="tr">Issue · open</span>
+                </div>
+                <div class="row" role="option">
+                  <i data-icon="pr"></i><span class="n">#420</span
+                  ><span class="t">[Pull request title]</span><span class="tr">PR · open</span>
+                </div>
+                <div class="row" role="option">
+                  <i data-icon="branch"></i><span class="n"></span
+                  ><span class="t mono">feat/42-[issue-title]</span><span class="tr">Branch</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">What needs doing</span>
+              <div class="slab">
+                <div class="txt" data-when="empty,results,signed-out">
+                  <span class="ph">Describe the task. Type @ to mention a file…</span>
+                </div>
+                <div class="txt" data-when="picked">
+                  Fix this, and say "Fixes #42" in the PR.
+                  <div class="quote">
+                    Issue #42 from [owner/repo], quoted as written: &gt; [Issue title] &gt; &gt;
+                    [Issue body]
+                  </div>
+                </div>
+                <div class="bar"><span>Opus 5.5</span></div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Where it runs</span>
+              <div class="where">
+                <span class="stop">Repository <span class="chip">[repo]</span></span>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Who does it</span>
+              <div class="who" role="radiogroup">
+                <div><b>Team</b>An orchestrator plans it and runs workers as needed.</div>
+                <div aria-checked="true">
+                  <b>Chat</b>You and one agent in a folder. No workspace or orchestrator.
+                </div>
+              </div>
+            </div>
+
+            <div class="co">
+              <span class="lbl">Checkout</span>
+              <div class="seg">
+                <span>Current checkout</span><span aria-checked="true">New worktree</span
+                ><span>Existing worktree</span>
+              </div>
+              <div class="facts" data-when="empty,results,signed-out">
+                <span class="chip">feat/</span><span class="chip mono">quiet-river</span
+                ><span>from</span><span class="chip">main</span>
+              </div>
+              <div class="facts" data-when="picked">
+                <span class="chip">feat/</span><span class="chip mono">42-[issue-title]</span
+                ><span>from</span><span class="chip">main</span>
+                <span>· named from #42</span>
+              </div>
+            </div>
+
+            <div class="foot">
+              <button class="btn primary" type="button">
+                Start chat <span class="kc">⌘↵</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- ============ B In the draft ============ -->
+      <section
+        class="board"
+        data-name="B In the draft"
+        data-size="720x760"
+        data-states="empty,results,picked,signed-out"
+      >
+        <div class="board-frame">
+          <form class="nf" aria-label="New task">
+            <h1>New task</h1>
+
+            <div class="grp">
+              <span class="lbl">What needs doing</span>
+              <div class="slab" style="position: relative">
+                <div class="txt" data-when="empty,signed-out">
+                  <span class="ph"
+                    >Describe the task. Type @ to mention a file, # for an issue, PR or branch, or
+                    paste its URL…</span
+                  >
+                </div>
+                <div class="txt" data-when="results">Fix #42</div>
+                <div data-when="picked" style="padding: 12px 12px 0">
+                  <span class="chip">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <circle cx="12" cy="12" r="1.5" />
+                    </svg>
+                    Starts from <span class="mono">#42</span> [Issue title]
+                    <button class="x btn ghost sm icon" type="button" aria-label="Remove">
+                      <i data-icon="x"></i>
+                    </button>
+                  </span>
+                </div>
+                <div class="txt" data-when="picked">
+                  Fix this, and say "Fixes #42" in the PR.
+                  <div class="quote">
+                    Issue #42 from [owner/repo], quoted as written: &gt; [Issue title] &gt; &gt;
+                    [Issue body]
+                  </div>
+                </div>
+                <p class="note" data-when="signed-out" style="padding: 0 16px 4px">
+                  # finds branches only: the GitHub CLI isn't signed in. Run
+                  <code>gh auth login</code> for issues and PRs.
+                </p>
+                <div class="bar"><span>Opus 5.5</span></div>
+                <div class="pop narrow" data-when="results" style="top: 48px; left: 48px">
+                  <div class="row cur">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <circle cx="12" cy="12" r="1.5" />
+                    </svg>
+                    <span class="n">#42</span><span class="t">[Issue title]</span
+                    ><span class="tr">Issue</span>
+                  </div>
+                  <div class="row">
+                    <i data-icon="pr"></i><span class="n">#420</span
+                    ><span class="t">[Pull request title]</span><span class="tr">PR</span>
+                  </div>
+                  <div class="row">
+                    <i data-icon="branch"></i><span class="n"></span
+                    ><span class="t mono">feat/42-[issue-title]</span><span class="tr">Branch</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Where it runs</span>
+              <div class="where">
+                <span class="stop">Repository <span class="chip">[repo]</span></span>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Who does it</span>
+              <div class="who" role="radiogroup">
+                <div><b>Team</b>An orchestrator plans it and runs workers as needed.</div>
+                <div aria-checked="true">
+                  <b>Chat</b>You and one agent in a folder. No workspace or orchestrator.
+                </div>
+              </div>
+            </div>
+
+            <div class="co">
+              <span class="lbl">Checkout</span>
+              <div class="seg">
+                <span>Current checkout</span><span aria-checked="true">New worktree</span
+                ><span>Existing worktree</span>
+              </div>
+              <div class="facts" data-when="empty,results,signed-out">
+                <span class="chip">feat/</span><span class="chip mono">quiet-river</span
+                ><span>from</span><span class="chip">main</span>
+              </div>
+              <div class="facts" data-when="picked">
+                <span class="chip">feat/</span><span class="chip mono">42-[issue-title]</span
+                ><span>from</span><span class="chip">main</span>
+                <span>· named from #42</span>
+              </div>
+            </div>
+
+            <div class="foot">
+              <button class="btn primary" type="button">
+                Start chat <span class="kc">⌘↵</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- ============ C Where ============ -->
+      <section
+        class="board"
+        data-name="C Where"
+        data-size="720x760"
+        data-states="empty,results,picked,signed-out"
+      >
+        <div class="board-frame">
+          <form class="nf" aria-label="New task">
+            <h1>New task</h1>
+
+            <div class="grp">
+              <span class="lbl">What needs doing</span>
+              <div class="slab">
+                <div class="txt" data-when="empty,results,signed-out">
+                  <span class="ph">Describe the task. Type @ to mention a file…</span>
+                </div>
+                <div class="txt" data-when="picked">
+                  Fix this, and say "Fixes #42" in the PR.
+                  <div class="quote">
+                    Issue #42 from [owner/repo], quoted as written: &gt; [Issue title] &gt; &gt;
+                    [Issue body]
+                  </div>
+                </div>
+                <div class="bar"><span>Opus 5.5</span></div>
+              </div>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Where it runs</span>
+              <div class="where">
+                <span class="stop">Repository <span class="chip">[repo]</span></span>
+                <span class="stop" style="position: relative"
+                  >Start from
+                  <span class="chip dashed" data-when="empty,signed-out"
+                    >Default branch <i data-icon="down"></i
+                  ></span>
+                  <span class="chip" data-when="results" aria-expanded="true"
+                    >Default branch <i data-icon="down"></i
+                  ></span>
+                  <span class="chip" data-when="picked">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" />
+                      <circle cx="12" cy="12" r="1.5" />
+                    </svg>
+                    <span class="mono">#42</span> [Issue title] <i data-icon="down"></i>
+                  </span>
+                  <div class="pop narrow" data-when="results" style="left: 0">
+                    <div class="inp focus">
+                      <i data-icon="search"></i><span class="ph">#123, a URL or a branch</span>
+                    </div>
+                    <div class="head">Assigned to you</div>
+                    <div class="row cur">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <circle cx="12" cy="12" r="1.5" />
+                      </svg>
+                      <span class="n">#42</span><span class="t">[Issue title]</span
+                      ><span class="tr">2h ago</span>
+                    </div>
+                    <div class="row">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" />
+                        <circle cx="12" cy="12" r="1.5" />
+                      </svg>
+                      <span class="n">#37</span><span class="t">[Issue title]</span
+                      ><span class="tr">3 Dec</span>
+                    </div>
+                    <div class="head">Your pull requests</div>
+                    <div class="row">
+                      <i data-icon="pr"></i><span class="n">#420</span
+                      ><span class="t">[Pull request title]</span><span class="tr">1d ago</span>
+                    </div>
+                  </div>
+                </span>
+              </div>
+              <p class="note" data-when="signed-out">
+                Issues and PRs need the GitHub CLI signed in: run <code>gh auth login</code> in a
+                terminal. Branches work without it.
+              </p>
+            </div>
+
+            <div class="grp">
+              <span class="lbl">Who does it</span>
+              <div class="who" role="radiogroup">
+                <div><b>Team</b>An orchestrator plans it and runs workers as needed.</div>
+                <div aria-checked="true">
+                  <b>Chat</b>You and one agent in a folder. No workspace or orchestrator.
+                </div>
+              </div>
+            </div>
+
+            <div class="co">
+              <span class="lbl">Checkout</span>
+              <div class="seg">
+                <span>Current checkout</span><span aria-checked="true">New worktree</span
+                ><span>Existing worktree</span>
+              </div>
+              <div class="facts" data-when="empty,results,signed-out">
+                <span class="chip">feat/</span><span class="chip mono">quiet-river</span
+                ><span>from</span><span class="chip">main</span>
+              </div>
+              <div class="facts" data-when="picked">
+                <span class="chip">feat/</span><span class="chip mono">42-[issue-title]</span
+                ><span>from</span><span class="chip">main</span>
+                <span>· named from #42</span>
+              </div>
+            </div>
+
+            <div class="foot">
+              <button class="btn primary" type="button">
+                Start chat <span class="kc">⌘↵</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- ============ ⌘K issues (shared) ============ -->
+      <section class="board" data-name="Palette issues" data-size="720x420">
+        <div class="board-frame">
+          <div class="pal-bg">
+            <div class="pal" role="dialog" aria-label="Command palette">
+              <div class="q">Search threads, actions and issues…</div>
+              <div class="body">
+                <div class="gh">Issues assigned to you</div>
+                <div class="row cur">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="1.5" />
+                  </svg>
+                  <span class="n">#42</span><span class="t">[Issue title]</span
+                  ><span class="tr">Start ⏎</span>
+                </div>
+                <div class="row">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="1.5" />
+                  </svg>
+                  <span class="n">#37</span><span class="t">[Issue title]</span
+                  ><span class="tr">Has a thread</span>
+                </div>
+                <div class="row">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <circle cx="12" cy="12" r="1.5" />
+                  </svg>
+                  <span class="n">[other/repo]#9</span><span class="t">[Issue title]</span
+                  ><span class="tr"></span>
+                </div>
+                <p class="note" style="padding: 8px">
+                  Start opens New with the issue in Start from; on an issue that has a thread, the
+                  cursor row says Open ⏎ and goes to it.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

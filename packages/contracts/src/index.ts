@@ -128,6 +128,7 @@ export * from "./plan-merge.ts";
 export * from "./plan-headline.ts";
 export * from "./open-prs.ts";
 export * from "./review-requests.ts";
+export * from "./start-from.ts";
 export * from "./ui-message.ts";
 export * from "./windows-shell.ts";
 export * from "./worktree-move.ts";

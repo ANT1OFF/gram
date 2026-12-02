@@ -63,6 +63,7 @@ export type PaletteSectionId =
   | "workers"
   | "features"
   | "prs"
+  | "issues"
   | "projects"
   | "docs"
   | "messages"
@@ -96,6 +97,11 @@ export interface PaletteSources {
   features?: readonly PaletteItem[];
   /** Pull requests threads follow. */
   prs?: readonly PaletteItem[];
+  /**
+   * Open issues assigned to the user on GitHub, listed once something is typed (their number,
+   * title, repository or "issue") so the unfiltered palette still opens short.
+   */
+  issues?: readonly PaletteItem[];
   projects: readonly PaletteItem[];
   /** The docs of the workspace in view. */
   docs?: readonly PaletteItem[];
@@ -166,7 +172,16 @@ const ALL_VIEW: PaletteView = { kind: "all", recent: [], expanded: new Set(), ex
  */
 export const PALETTE_CAPS = {
   idle: { destinations: 4, threads: 3, workers: 3, commands: 8 },
-  typed: { destinations: 4, threads: 6, workers: 5, features: 4, prs: 4, projects: 4, docs: 4 },
+  typed: {
+    destinations: 4,
+    threads: 6,
+    workers: 5,
+    features: 4,
+    prs: 4,
+    issues: 4,
+    projects: 4,
+    docs: 4,
+  },
   kind: 12,
 } as const;
 
@@ -256,6 +271,7 @@ export function buildSections(
       capped("workers", "Workers", found(sources.workers), typed.workers),
       capped("features", "Features", found(sources.features), typed.features),
       capped("prs", "Pull requests", found(sources.prs), typed.prs),
+      capped("issues", "Issues assigned to you", found(sources.issues), typed.issues),
       capped("projects", "Projects", found(sources.projects), typed.projects),
       capped("docs", "Docs", found(sources.docs), typed.docs),
     ];

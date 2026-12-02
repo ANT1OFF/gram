@@ -124,7 +124,7 @@ import { createMockDreams } from "./mock-dreams";
 import { createAgentRuntimeMock } from "./agent-runtime/mock";
 import { agentSupportMock } from "./agent-support/mock";
 import { createAppMock } from "./app/mock";
-import { createBranchesMock } from "./branches/mock";
+import { createStartPointsMock } from "./start-from/mock";
 import { createComposerMock } from "./composer/mock";
 import { createConnectorsMock } from "./connectors/mock";
 import { createPrPeopleMock } from "./pr-people/mock";
@@ -3083,7 +3083,7 @@ export function createMockApi(options: MockApiOptions = {}) {
     ...createAgentRuntimeMock(world),
     ...agentSupportMock(),
     ...createAppMock(world),
-    ...createBranchesMock(world),
+    ...createStartPointsMock(world),
     ...createConnectorsMock(world),
     ...createDocsMock(world),
     ...createPagesMock(world),

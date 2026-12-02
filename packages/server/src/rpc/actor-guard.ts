@@ -223,6 +223,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "helper.presence",
   "helper.recordEvent",
   "helper.status",
+  "issues.assigned",
   "labels.remove",
   "labels.upsert",
   "memory.delete",
@@ -293,6 +294,8 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "reviewRequests.list",
   "reviewRequests.refresh",
   "routine.run",
+  "startFrom.issue",
+  "startFrom.search",
   "task.accept",
   "task.dismiss",
   "terminal.checkShell",
@@ -404,6 +407,8 @@ export const DEPLOYMENT_REFUSAL =
  * so an RPC added later is recorded until it is named here.
  */
 export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
+  "issues.assigned",
+  "startFrom.search",
   "windows.report",
   "windows.watch",
   "helper.presence",

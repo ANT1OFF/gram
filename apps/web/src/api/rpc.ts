@@ -24,6 +24,7 @@ import { profilesRpc } from "./profiles/rpc";
 import { projectsRpc } from "./projects/rpc";
 import { pullRequestsRpc } from "./pull-requests/rpc";
 import { reviewRequestsRpc } from "./review-requests/rpc";
+import { startFromRpc } from "./start-from/rpc";
 import { routinesRpc } from "./routines/rpc";
 import { threadWakesRpc } from "./thread-wakes/rpc";
 import { sessionsRpc } from "./sessions/rpc";
@@ -117,6 +118,7 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
     ...projectsRpc(domain),
     ...pullRequestsRpc(domain),
     ...reviewRequestsRpc(domain),
+    ...startFromRpc(domain),
     ...routinesRpc(domain),
     ...threadWakesRpc(domain),
     ...sessionsRpc(domain),
