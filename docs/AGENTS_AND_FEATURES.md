@@ -1423,10 +1423,14 @@ threads, which have no workspace, and memory updates get no shared folder.
   a round's deletes. Each is said once when it starts, not every round, and a limit again only
   after that copy has fallen back under 75% of it.
 - **Seeing the whole folder from its log.** The orchestrator and workers have two tools that
-  only read, answered from the log after a listing of the control plane's folder has logged
-  whatever it holds that the log doesn't (a file changed outside the sync), so the log and the
-  folder agree when they answer. A name that a case-insensitive file system matches only by
-  another spelling counts as gone.
+  only read: they answer from the log as it is and change nothing, in the folder or the store.
+  The store's own listing, every few seconds, logs what the control plane's folder holds that the
+  log doesn't (a file changed outside the sync), and each answer says when that listing began
+  (`listedAt`) and, when it was cut off or failed, that the log may be behind (`incomplete`). The
+  listing notices a change by size and modification time, and each `shared_ls` answer says so; an
+  edit that keeps both shows only once the file changes again. `shared_history` reads the file's
+  bytes and says whether the disk holds the log's latest version (`onDisk`). A name that a
+  case-insensitive file system matches only by another spelling counts as gone.
   - `shared_ls {prefix, sort, writer, limit, offset}` lists every file whether or not it is on
     the caller's machine: size, writer (the thread the round put the change down to, a
     description, not a right), when written, when a tool last read it (`shared_wait` counts as a
@@ -1435,8 +1439,8 @@ threads, which have no workspace, and memory updates get no shared folder.
     first).
   - `shared_history {path, limit, offset}` lists a path's versions, newest first, and whether the
     store still keeps each earlier one's body.
-  - An answer holds at most 500 rows and about 48,000 characters; `next` is the `offset` of the
-    rest. Unknown fields, a `..` in any spelling and over-long paths are refused, and a refusal
+  - An answer holds at most 500 rows and 48,000 bytes as UTF-8 JSON, envelope included; `next`
+    is the `offset` of the rest. Unknown fields, a `..` in any spelling and over-long paths are refused, and a refusal
     never repeats an absolute path.
   - Once a week while the folder is past half of what a copy takes in (1 GB or 2,500 files), the
     orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last

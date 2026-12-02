@@ -62,9 +62,9 @@ export interface SharedStore {
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
-   * Runs `use` in the workspace's store worker, once a listing has brought the log in step with
-   * the control plane's folder; fails when the store isn't running for the workspace or is too
-   * far behind to take it.
+   * Runs `use` in the workspace's store worker, on the log as it is now and when the folder was
+   * last listed into it; fails when the store isn't running for the workspace or is too far
+   * behind to take it.
    */
   readonly act: <A>(
     workspaceId: WorkspaceId,

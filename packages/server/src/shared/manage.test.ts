@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ import type { WorkerHost } from "../host/worker-host.ts";
 import { migrations, migratorOptions } from "../persistence/migrations.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { sharedOnHost } from "./host-shared.ts";
-import { SHARED_LIST_CHARS_MAX } from "./manage.ts";
+import { SHARED_LIST_BYTES_MAX } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
 import { sharedLog, type SharedVersion } from "./shared-log.ts";
@@ -75,7 +75,7 @@ const put = async (root: string, path: string, text: string) => {
 };
 
 /** The folders with a log, the worker on `REMOTE`, the orchestrator on the control plane. */
-const setUp = (options: { every?: Duration.Input } = {}) =>
+const setUp = (options: { every?: Duration.Input; maxBytes?: number } = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO workspaces (id, created_at, data) VALUES (${WS}, 1, '{}')`;
@@ -94,6 +94,7 @@ const setUp = (options: { every?: Duration.Input } = {}) =>
         sql,
         threads: Effect.succeed(threads),
         every: options.every ?? "30 millis",
+        ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
       },
     );
     const own = (yield* f.folderOf(WS))!;
@@ -121,14 +122,44 @@ const setUp = (options: { every?: Duration.Input } = {}) =>
 
 const objects = () => join(dir, "data", SHARED_STORE_DIR, WS, "objects");
 
+const files = (answer: unknown) =>
+  (answer as { files: ReadonlyArray<{ path: string; size: number }> }).files.map((file) => [
+    file.path,
+    file.size,
+  ]);
+
 describe("shared_ls", () => {
-  it("lists from the log, after bringing it in step with a folder changed outside the sync", async () => {
+  it("answers from the log, changing nothing, and says when the folder was last listed into it", async () => {
     await run(
       Effect.gen(function* () {
-        // No listing between calls: only the tool's own can bring the log in step.
-        const s = yield* setUp({ every: "1 hour" });
+        // One listing at start, and none after: a store at its ceiling, an edit it hasn't seen.
+        const s = yield* setUp({ every: "1 hour", maxBytes: 10 });
+        yield* promised(() => put(s.own, "small.md", "s"));
+        const before = Date.now();
+        yield* promised(() => put(s.own, "unlogged.md", "u".repeat(8)));
+        const kept = yield* promised(() => readdir(objects()).catch(() => []));
+        const logged = yield* s.log.last(WS);
+        const listed = (yield* s.call("shared_ls", ORCHESTRATOR, {})) as {
+          files: ReadonlyArray<{ path: string }>;
+          listedAt?: string;
+        };
+        yield* s.call("shared_history", ORCHESTRATOR, { path: "unlogged.md" }).pipe(Effect.ignore);
+        expect(listed.files.map((file) => file.path)).not.toContain("<shared>/unlogged.md");
+        expect(Date.parse(listed.listedAt!)).toBeLessThan(before);
+        expect(yield* promised(() => readdir(objects()).catch(() => []))).toEqual(kept);
+        expect(yield* s.log.last(WS)).toBe(logged);
+      }),
+    );
+  });
+
+  it("agrees with the folder once the store's listing has logged what changed outside the sync", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
         yield* promised(() => put(s.own, "big.bin", "x".repeat(4000)));
         yield* promised(() => put(s.own, "small.md", "s"));
+        yield* s.logged("small.md", "s");
+        yield* s.logged("big.bin", "x".repeat(4000));
         const listed = (yield* s.call("shared_ls", ORCHESTRATOR, { sort: "size" })) as {
           files: ReadonlyArray<{ path: string; size: number; writer?: string; here: boolean }>;
         };
@@ -137,6 +168,11 @@ describe("shared_ls", () => {
           ["<shared>/small.md", 1],
         ]);
         expect(listed.files[0]!.writer).toContain(ORCHESTRATOR);
+        const mine = (yield* s.call("shared_ls", WORKER, {})) as {
+          files: ReadonlyArray<{ here: boolean }>;
+        };
+        // The worker's machine hasn't had a round since: the files aren't there yet.
+        expect(mine.files.map((file) => file.here)).toEqual([false, false]);
 
         // A delete by hand, and a crash that logged a version the disk never got.
         yield* promised(() => rm(join(s.own, "big.bin")));
@@ -151,16 +187,27 @@ describe("shared_ls", () => {
           refused: false,
           kept: false,
         });
-        const again = (yield* s.call("shared_ls", WORKER, {})) as {
-          files: ReadonlyArray<{ path: string; size: number; here: boolean }>;
-        };
-        expect(again.files.map((file) => [file.path, file.size])).toEqual([
-          ["<shared>/small.md", 1],
-        ]);
-        expect((yield* s.latest("big.bin"))?.sha256).toBeUndefined();
-        expect((yield* s.latest("small.md"))?.sha256).toBe(sha("s"));
-        // The worker's machine hasn't had a round since: the file isn't there yet.
-        expect(again.files[0]!.here).toBe(false);
+        const again = yield* eventually(
+          s.call("shared_ls", WORKER, {}),
+          (answer) => JSON.stringify(files(answer)) === JSON.stringify([["<shared>/small.md", 1]]),
+        );
+        expect(files(again)).toEqual([["<shared>/small.md", 1]]);
+      }),
+    );
+  });
+
+  it("says when the folder's last listing failed, so the log may be behind it", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        yield* promised(() => put(s.own, "locked/a.md", "a"));
+        yield* s.logged("locked/a.md", "a");
+        yield* promised(() => chmod(join(s.own, "locked"), 0o000));
+        const answer = yield* eventually(
+          s.call("shared_ls", ORCHESTRATOR, {}),
+          (listed) => (listed as { incomplete?: string }).incomplete !== undefined,
+        ).pipe(Effect.ensuring(promised(() => chmod(join(s.own, "locked"), 0o700))));
+        expect((answer as { incomplete?: string }).incomplete).toBeDefined();
       }),
     );
   });
@@ -212,34 +259,98 @@ describe("shared_history", () => {
   });
 });
 
-describe("the read-only tools' answers", () => {
-  it("come in pages of bounded size that together list everything once", async () => {
+describe("an edit the store's listing can't see", () => {
+  it("is checked by shared_history against the file's bytes, and named by shared_ls", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* setUp({ every: "1 hour" });
-        const long = "n".repeat(200);
-        const count = 300;
+        const s = yield* setUp();
+        const file = join(s.own, "plan.md");
         yield* promised(async () => {
-          for (let i = 0; i < count; i++) await put(s.own, `pages/${long}-${i}.md`, `${i}`);
+          await writeFile(file, "aaaa");
+          await utimes(file, 1_700_000_000, 1_700_000_000);
         });
-        const seen = new Set<string>();
-        let offset: number | undefined = 0;
-        let pages = 0;
-        while (offset !== undefined) {
-          const answer = (yield* s.call("shared_ls", ORCHESTRATOR, {
-            limit: 500,
-            offset,
-          })) as { files: ReadonlyArray<{ path: string }>; next?: number };
-          expect(JSON.stringify(answer.files).length).toBeLessThanOrEqual(SHARED_LIST_CHARS_MAX);
-          for (const file of answer.files) seen.add(file.path);
-          offset = answer.next;
-          pages += 1;
-        }
-        expect(pages).toBeGreaterThan(1);
-        expect(seen.size).toBe(count);
+        yield* s.logged("plan.md", "aaaa");
+        const before = (yield* s.call("shared_history", ORCHESTRATOR, { path: "plan.md" })) as {
+          onDisk?: string;
+        };
+        expect(before.onDisk).toBe("the latest version");
+        // Same size, same time: only the bytes differ.
+        yield* promised(async () => {
+          await writeFile(file, "bbbb");
+          await utimes(file, 1_700_000_000, 1_700_000_000);
+        });
+        const after = (yield* s.call("shared_history", ORCHESTRATOR, { path: "plan.md" })) as {
+          onDisk?: string;
+        };
+        expect(after.onDisk).toBeDefined();
+        expect(after.onDisk).not.toBe("the latest version");
+        const listed = (yield* s.call("shared_ls", ORCHESTRATOR, {})) as { seen?: string };
+        expect(listed.seen).toBeDefined();
       }),
     );
   });
+});
+
+describe("the read-only tools' answers", () => {
+  it("come in pages of at most their byte budget, whole answers in UTF-8, listing everything once", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        const wide = "日".repeat(80);
+        const count = 300;
+        yield* promised(async () => {
+          for (let i = 0; i < count; i++) await put(s.own, `pages/${wide}-${i}.md`, `${i}`);
+        });
+        yield* eventually(s.log.latest(WS), (latest) => latest.size >= count, 15_000);
+        const pagesOf = (name: string, input: Record<string, unknown>, rows: string) =>
+          Effect.gen(function* () {
+            const seen: unknown[] = [];
+            let offset: number | undefined = 0;
+            let pages = 0;
+            while (offset !== undefined) {
+              const answer = (yield* s.call(name, ORCHESTRATOR, {
+                ...input,
+                limit: 500,
+                offset,
+              })) as Record<string, unknown> & { next?: number };
+              expect(Buffer.byteLength(JSON.stringify(answer), "utf8")).toBeLessThanOrEqual(
+                SHARED_LIST_BYTES_MAX,
+              );
+              seen.push(...(answer[rows] as ReadonlyArray<unknown>));
+              offset = answer.next;
+              pages += 1;
+            }
+            return { seen, pages };
+          });
+        const listed = yield* pagesOf("shared_ls", {}, "files");
+        expect(listed.pages).toBeGreaterThan(1);
+        expect(new Set(listed.seen.map((file) => (file as { path: string }).path)).size).toBe(
+          count,
+        );
+        const path = `pages/${wide}-0.md`;
+        // Many versions, the last the one on disk, so the store's listing logs nothing more.
+        for (let i = 0; i <= 1000; i++)
+          yield* s.log.append(WS, {
+            path,
+            sha256: i === 1000 ? sha("0") : sha(`v${i}`),
+            size: 1,
+            at: Date.now(),
+            hostId: undefined,
+            threadId: undefined,
+            conflict: false,
+            refused: false,
+            kept: false,
+          });
+        const history = yield* pagesOf("shared_history", { path }, "versions");
+        expect(history.pages).toBeGreaterThan(1);
+        const versions = (yield* s.log.history(WS, path)).length;
+        expect(versions).toBeGreaterThan(1000);
+        expect(new Set(history.seen.map((row) => (row as { version: number }).version)).size).toBe(
+          versions,
+        );
+      }),
+    );
+  }, 30_000);
 
   it("refuse what their inputs don't name, a traversal however spelled, and echo no absolute path", async () => {
     await run(

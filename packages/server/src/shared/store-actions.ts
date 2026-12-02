@@ -12,6 +12,14 @@ export class SharedRefused extends Data.TaggedError("SharedRefused")<{
   readonly message: string;
 }> {}
 
+/** When the store last listed the folder to log what changed there, and whether all of it. */
+export interface SharedListed {
+  /** When that listing began: a change after it may not be logged yet. */
+  readonly at?: number;
+  /** Whether it covered the whole folder; `false` when it was cut off at a limit or failed. */
+  readonly complete: boolean;
+}
+
 /**
  * What a tool sees inside the workspace's one store worker, where nothing else the store does (a
  * change logged, a body kept or dropped) runs meanwhile.
@@ -19,8 +27,10 @@ export class SharedRefused extends Data.TaggedError("SharedRefused")<{
 export interface SharedStoreAccess {
   readonly tree: SharedTree;
   readonly log: SharedLog;
-  /** Each path's latest entry, after a listing of the folder logged whatever it holds unlogged. */
+  /** Each path's latest entry, as the log has it now. */
   readonly latest: ReadonlyMap<string, SharedVersion>;
+  /** The listing the log is in step with. */
+  readonly listed: SharedListed;
   /** Whether the store holds `sha256`'s body. */
   readonly hasBody: (sha256: string) => Effect.Effect<boolean>;
 }
@@ -48,8 +58,8 @@ const failed = new SharedRefused({
 
 /**
  * `SharedStore.act`: queues a task for the workspace's store worker (`offer`, refused when there is
- * none or its queue is full), which brings the log in step with the folder (`inStep`, `undefined`
- * once the workspace is gone) and runs the call. A task the worker drops or is stopped in fails
+ * none or its queue is full), which reads the log as it is now (`inStep`, `undefined` once the
+ * workspace is gone) and runs the call; it never writes. A task the worker drops or is stopped in fails
  * as busy, so a caller never waits for nothing.
  */
 export const storeActs =

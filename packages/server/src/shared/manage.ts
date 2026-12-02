@@ -6,17 +6,23 @@ import {
   type ThreadId,
   type WorkspaceId,
 } from "@gram/contracts";
-import { isSharedHeldName, isSharedPath, isSharedWorkspaceId } from "@gram/contracts/server";
+import {
+  isSharedHeldName,
+  isSharedPath,
+  isSharedWorkspaceId,
+  SHARED_ABSENT,
+} from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { keyOf, type SharedRoundsSeen } from "./copy-status.ts";
 import type { SharedLog, SharedVersion } from "./shared-log.ts";
+import { hashNowAt } from "./tree.ts";
 import { SharedRefused, type SharedStore, type SharedStoreAccess } from "./shared-store.ts";
 
 /** The most rows one `shared_ls` or `shared_history` answer holds. */
 export const SHARED_LIST_ROWS_MAX = 500;
-/** About the most characters one answer's rows take: past it the rest wait for the next page. */
-export const SHARED_LIST_CHARS_MAX = 48_000;
+/** The most bytes one answer takes as UTF-8 JSON: past it the rest wait for the next page. */
+export const SHARED_LIST_BYTES_MAX = 48_000;
 const ROWS_DEFAULT = 100;
 const HISTORY_DEFAULT = 50;
 const TITLE_MOST = 80;
@@ -91,30 +97,48 @@ const writerOf = (titled: ReadonlyMap<ThreadId, string>, threadId: ThreadId | un
   return `${short} (${threadId})`;
 };
 
-const pageWithinCharsMax = <A, B>(
+const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
+const answerWithinBytes = <A, B, R>(
   rows: ReadonlyArray<A>,
   offset: number,
   limit: number,
   shown: (row: A) => B,
-) => {
+  answer: (page: ReadonlyArray<B>, next: number | undefined) => R,
+): R => {
+  const room = SHARED_LIST_BYTES_MAX - bytesOf(answer([], Number.MAX_SAFE_INTEGER));
   const out: B[] = [];
-  let chars = 0;
+  let used = 0;
   for (const row of rows.slice(offset, offset + limit)) {
     const each = shown(row);
-    chars += JSON.stringify(each).length + 1;
-    if (chars + 1 > SHARED_LIST_CHARS_MAX && out.length > 0) break;
+    used += bytesOf(each) + 1;
+    if (used > room && out.length > 0) break;
     out.push(each);
   }
   const next = offset + out.length;
-  return { rows: out, ...(next < rows.length ? { next } : {}) };
+  return answer(out, next < rows.length ? next : undefined);
 };
+
+const SEEN_BY =
+  "as the store last listed the folder, which notices a change by size and modification time: an edit that keeps both shows only once the file changes again (shared_history checks a file's bytes)";
+
+const listedOf = (listed: SharedStoreAccess["listed"]) => ({
+  ...(listed.at === undefined ? {} : { listedAt: iso(listed.at) }),
+  ...(listed.complete
+    ? {}
+    : {
+        incomplete:
+          "the folder's last listing didn't cover all of it, so the log may miss recent changes",
+      }),
+});
 
 const bounded = (value: number | undefined, fallback: number) =>
   Math.max(1, Math.min(value ?? fallback, SHARED_LIST_ROWS_MAX));
 
 /**
- * The read-only tools' answers on a workspace's shared folder, from the log in the store worker,
- * after a listing has logged whatever the control plane's folder holds that the log doesn't.
+ * The read-only tools' answers on a workspace's shared folder, from the log as it is, in the store
+ * worker, with when the store last listed the folder into it. They change nothing: the store's own
+ * listing, every few seconds, is what brings the log in step with the folder.
  */
 export const sharedManage = (deps: {
   readonly store: SharedStore | undefined;
@@ -177,7 +201,7 @@ export const sharedManage = (deps: {
                 ? readAt(a.path) - readAt(b.path) || a.at - b.at || a.path.localeCompare(b.path)
                 : a.path.localeCompare(b.path),
         );
-        const { rows, ...rest } = pageWithinCharsMax(
+        return answerWithinBytes(
           sorted,
           Math.max(0, query.offset ?? 0),
           bounded(query.limit, ROWS_DEFAULT),
@@ -194,13 +218,15 @@ export const sharedManage = (deps: {
               versions: counts.get(entry.path) ?? 1,
             };
           },
+          (files, next) => ({
+            files,
+            total: live.length,
+            bytes: live.reduce((sum, entry) => sum + entry.size, 0),
+            ...(next === undefined ? {} : { next }),
+            ...listedOf(access.listed),
+            seen: SEEN_BY,
+          }),
         );
-        return {
-          files: rows,
-          total: live.length,
-          bytes: live.reduce((sum, entry) => sum + entry.size, 0),
-          ...rest,
-        };
       }),
     );
 
@@ -220,26 +246,47 @@ export const sharedManage = (deps: {
         for (const entry of newestFirst.slice(offset, offset + limit))
           if (entry.sha256 !== undefined && !kept.has(entry.sha256))
             kept.set(entry.sha256, yield* access.hasBody(entry.sha256));
-        const { rows, ...rest } = pageWithinCharsMax(newestFirst, offset, limit, (entry) => {
-          const by = writerOf(titled, entry.threadId);
-          return {
-            version: entry.seq,
-            change: entry.sha256 === undefined ? "deleted" : "written",
-            at: iso(entry.at),
-            ...(entry.sha256 === undefined
-              ? {}
-              : { size: entry.size, sha256: entry.sha256.slice(0, 12) }),
-            ...(by === undefined ? {} : { by }),
-            ...(entry.hostId === undefined ? {} : { machine: entry.hostId }),
-            ...(entry.conflict ? { conflict: true } : {}),
-            ...(entry.refused ? { refusedDelete: true } : {}),
-            ...(entry === latest ? { current: true } : {}),
-            ...(entry.sha256 === undefined || entry === latest
-              ? {}
-              : { bodyKept: kept.get(entry.sha256) === true }),
-          };
-        });
-        return { path: named(path), entries: entries.length, versions: rows, ...rest };
+        const now = yield* Effect.promise(() => hashNowAt(access.tree.root, path));
+        const onDisk =
+          now === undefined
+            ? "unreadable: it isn't a plain file reached through plain folders"
+            : now === (latest.sha256 ?? SHARED_ABSENT)
+              ? "the latest version"
+              : now === SHARED_ABSENT
+                ? "gone: deleted since the store last listed the folder"
+                : "changed since the store last logged it: an edit it hasn't seen yet";
+        return answerWithinBytes(
+          newestFirst,
+          offset,
+          limit,
+          (entry) => {
+            const by = writerOf(titled, entry.threadId);
+            return {
+              version: entry.seq,
+              change: entry.sha256 === undefined ? "deleted" : "written",
+              at: iso(entry.at),
+              ...(entry.sha256 === undefined
+                ? {}
+                : { size: entry.size, sha256: entry.sha256.slice(0, 12) }),
+              ...(by === undefined ? {} : { by }),
+              ...(entry.hostId === undefined ? {} : { machine: entry.hostId }),
+              ...(entry.conflict ? { conflict: true } : {}),
+              ...(entry.refused ? { refusedDelete: true } : {}),
+              ...(entry === latest ? { current: true } : {}),
+              ...(entry.sha256 === undefined || entry === latest
+                ? {}
+                : { bodyKept: kept.get(entry.sha256) === true }),
+            };
+          },
+          (versions, next) => ({
+            path: named(path),
+            onDisk,
+            entries: entries.length,
+            versions,
+            ...(next === undefined ? {} : { next }),
+            ...listedOf(access.listed),
+          }),
+        );
       }),
     );
 

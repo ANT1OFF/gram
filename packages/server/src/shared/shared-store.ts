@@ -23,7 +23,7 @@ import { storeSweep } from "./store-sweep.ts";
 import type { SharedSide } from "./sync.ts";
 import { goneByName, type SetAside, type SharedTree, type SharedWrite } from "./tree.ts";
 import type { SharedRoundStore, SharedStore, SharedStoreTrouble } from "./store-contract.ts";
-import { asLogged, storeActs } from "./store-actions.ts";
+import { asLogged, type SharedListed, storeActs } from "./store-actions.ts";
 
 export { SHARED_STORE_DIR } from "./store-bodies.ts";
 export { SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
@@ -292,8 +292,11 @@ export const makeSharedStore = (
     const marked = (workspaceId: WorkspaceId, path: string) =>
       placing.has(placingKey(workspaceId, path));
 
+    const listed = new Map<WorkspaceId, SharedListed>();
     const pass = (workspaceId: WorkspaceId, tree: SharedTree) =>
       Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
+        const settled = (complete: boolean) => listed.set(workspaceId, { at: began, complete });
         const listing = yield* tree.list;
         const state = yield* stateOf(workspaceId);
         const local = yield* Effect.cached(soleThread(undefined, workspaceId));
@@ -308,10 +311,13 @@ export const makeSharedStore = (
           });
           if (!going) return false;
         }
-        if (!listing.complete) return true;
-        const listed = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
+        if (!listing.complete) {
+          settled(false);
+          return true;
+        }
+        const there = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
         for (const [path, was] of state.latest) {
-          if (was.sha256 === undefined || listed.has(path) || !carried(path)) continue;
+          if (was.sha256 === undefined || there.has(path) || !carried(path)) continue;
           if (marked(workspaceId, path)) continue;
           if (!(yield* Effect.promise(() => goneByName(tree.root, path)))) continue;
           const going = yield* run(workspaceId, tree, {
@@ -321,11 +327,21 @@ export const makeSharedStore = (
           });
           if (!going) return false;
         }
+        settled(true);
         return true;
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("shared folder: the store couldn't list the folder").pipe(
             Effect.annotateLogs({ workspaceId, cause: String(cause) }),
+            Effect.andThen(
+              Effect.sync(() => {
+                const before = listed.get(workspaceId);
+                listed.set(workspaceId, {
+                  ...(before?.at === undefined ? {} : { at: before.at }),
+                  complete: false,
+                });
+              }),
+            ),
             Effect.as(true),
           ),
         ),
@@ -717,8 +733,8 @@ export const makeSharedStore = (
         Effect.gen(function* () {
           const state = yield* stateOf(workspaceId);
           asLogged(state.latest, yield* log.latest(workspaceId));
-          if (!(yield* pass(workspaceId, tree))) return undefined;
           return {
+            listed: listed.get(workspaceId) ?? { complete: false },
             tree,
             log,
             latest: state.latest,

@@ -168,6 +168,24 @@ export const goneByName = async (root: string, path: string): Promise<boolean> =
   return false;
 };
 
+/**
+ * The SHA-256 of the bytes at `path` under `root` now, reached through plain folders only and read
+ * without following a link: `absent` when nothing is there, `undefined` when it can't be read so.
+ */
+export const hashNowAt = async (root: string, path: string): Promise<string | undefined> => {
+  let at = root;
+  for (const part of path.split("/").slice(0, -1)) {
+    at = join(at, part);
+    const info = await lstat(at).catch(() => undefined);
+    if (info === undefined) return SHARED_ABSENT;
+    if (!info.isDirectory()) return undefined;
+  }
+  const info = await lstat(join(at, path.split("/").at(-1)!)).catch(() => undefined);
+  if (info === undefined) return SHARED_ABSENT;
+  if (!info.isFile()) return undefined;
+  return hashFile(join(root, ...path.split("/"))).catch(() => undefined);
+};
+
 /** A file's SHA-256, read without following a link. */
 export const hashFile = async (path: string): Promise<string> => {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
