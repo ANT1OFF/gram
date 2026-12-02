@@ -578,12 +578,13 @@ test("do not disturb holds a new ask back with a count, and it drops when turned
   await setup.getByTestId("companion-setup-on").click();
   await expect(page.getByTestId("app-shell")).toHaveCount(0);
 
+  const workspace = await page.evaluate(
+    async () =>
+      (await window.gramMock!.listWorkspaces()).find((w) => w.workspace.name === "Quiet layer")!
+        .workspace.id,
+  );
   const avatar = page.getByTestId("companion-avatar");
   await avatar.click({ button: "right" });
-  const workspace = await page
-    .locator("[data-testid=companion-workspace]")
-    .filter({ hasText: "Quiet layer" })
-    .getAttribute("data-workspace-id");
   await page.locator("[data-testid=companion-dnd-choice][data-choice='1h']").click();
   await expect(page.getByTestId("companion-dnd-until")).toContainText(/until \d\d:\d\d/);
   await page.keyboard.press("Escape");
