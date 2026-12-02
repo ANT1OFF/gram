@@ -21,6 +21,32 @@ import { renderWithRouter } from "@/panels/test-utils";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { AwayNotifications } from "./away-notifications";
+import type { Presence } from "./presence";
+
+/** Whether the person is in the window, set by hand: away unless a test says otherwise. */
+const here = (() => {
+  const listeners = new Set<() => void>();
+  let present = false;
+  let lastInputAt = 0;
+  const presence: Presence = {
+    present: () => present,
+    lastInputAt: () => lastInputAt,
+    idleMs: () => 0,
+    returns: () => 0,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    presence,
+    set: (now: boolean, at: number) => {
+      present = now;
+      lastInputAt = at;
+      for (const listener of listeners) listener();
+    },
+  };
+})();
 
 // The real hook against a fake shell, with the asks it reads set by hand.
 const showAsks = (all: readonly WorkspaceAsks[]) => useDerivedAsks.setState({ asks: all });
@@ -81,7 +107,7 @@ beforeEach(() => {
   resetDerivedAsks();
   useAskStackStore.setState({ held: [], sent: {}, problems: {}, replies: {} });
   useServerSettings.setState({ settings: DEFAULT_SETTINGS });
-  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  here.set(false, 0);
   Object.defineProperty(window, "gram", {
     configurable: true,
     value: {
@@ -114,7 +140,7 @@ const arrive = async (all: readonly WorkspaceAsks[], titleIndex: number) => {
 
 describe("asks' desktop notifications", () => {
   it("never shows a reused request id's command under the ask its title was asked for", async () => {
-    renderWithRouter(<AwayNotifications graceMs={0} />, api);
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
     await flush();
     // Ask A in one workspace; its helper title is still being made.
     act(() => showAsks([workspaceAsking("w-a", "t-a", "0", "npm test")]));
@@ -142,7 +168,7 @@ describe("asks' desktop notifications", () => {
   });
 
   it("withdraws a notification whose request id now names another ask, and its Allow sends nothing", async () => {
-    renderWithRouter(<AwayNotifications graceMs={0} />, api);
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
     await flush();
     act(() => showAsks([workspaceAsking("w-a", "t-a", "0", "npm test")]));
     await flush();
@@ -163,7 +189,7 @@ describe("asks' desktop notifications", () => {
   });
 
   it("answers the ask it showed through the stack's hold", async () => {
-    renderWithRouter(<AwayNotifications graceMs={0} />, api);
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
     await flush();
     act(() => showAsks([workspaceAsking("w-a", "t-a", "0", "npm test")]));
     await flush();
@@ -184,7 +210,7 @@ describe("asks' desktop notifications", () => {
   });
 
   it("gathers a second ask with the first into one notification, which opens and answers nothing", async () => {
-    renderWithRouter(<AwayNotifications graceMs={0} />, api);
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
     await flush();
     const a = workspaceAsking("w-a", "t-a", "1", "npm test");
     const b = workspaceAsking("w-b", "t-b", "2", "rm -rf build");
@@ -228,7 +254,7 @@ describe("asks' desktop notifications", () => {
         notifications: { ...DEFAULT_SETTINGS.notifications, gatherAsks: false },
       },
     });
-    renderWithRouter(<AwayNotifications graceMs={0} />, api);
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
     await flush();
     const a = workspaceAsking("w-a", "t-a", "1", "npm test");
     const b = workspaceAsking("w-b", "t-b", "2", "rm -rf build");
@@ -236,5 +262,35 @@ describe("asks' desktop notifications", () => {
     await arrive([a, b], 1);
     expect(notes.map((n) => n.body)).toEqual(["npm test", "rm -rf build"]);
     expect(withdrawn).toEqual([]);
+  });
+
+  it("holds an ask that came while the person was here, and raises it if they leave untouched", async () => {
+    here.set(true, performance.now());
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
+    await flush();
+    act(() => showAsks([workspaceAsking("w-a", "t-a", "1", "npm test")]));
+    await flush();
+    expect(titles).toHaveLength(0);
+    // They went idle (or locked the screen) without touching the window since it came.
+    act(() => here.set(false, 0));
+    await flush();
+    await act(async () => titles[0]!(null));
+    await flush();
+    expect(notes.map((n) => n.body)).toEqual(["npm test"]);
+  });
+
+  it("counts an ask as seen when the person touched the window after it came", async () => {
+    here.set(true, performance.now());
+    renderWithRouter(<AwayNotifications graceMs={0} presence={here.presence} />, api);
+    await flush();
+    act(() => showAsks([workspaceAsking("w-a", "t-a", "1", "npm test")]));
+    await flush();
+    act(() => here.set(false, performance.now() + 1));
+    await flush();
+    act(() => here.set(true, performance.now()));
+    act(() => here.set(false, performance.now() + 1));
+    await flush();
+    expect(titles).toHaveLength(0);
+    expect(notes).toEqual([]);
   });
 });

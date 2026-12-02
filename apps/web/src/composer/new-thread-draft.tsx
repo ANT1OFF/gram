@@ -14,7 +14,7 @@ import {
 } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRight, History, RotateCw, TriangleAlert } from "lucide-react";
+import { ChevronRight, History, RotateCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
@@ -65,9 +65,7 @@ import { useServerSettings } from "@/settings-sync/store";
 
 import { inOpenFence } from "./mention";
 import { enterSends } from "./send-key";
-import { AgentFields, choiceModel, gatewayReady, type AgentChoice } from "./agent-fields";
-import { agentLabel } from "@/agents/agent-display";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AgentFields, choiceModel, gatewayReady } from "./agent-fields";
 import { modeSection } from "./choice-sections";
 import { ComposerChoices } from "./choices";
 import { useModels } from "./models";
@@ -89,12 +87,12 @@ import { needsMachine, StartMachineCard, useOnDemandMachine } from "./start-mach
 import { SLAB, SLAB_TEXTAREA } from "./styles";
 import { useAttachments } from "./use-attachments";
 import { useMentions } from "./use-mentions";
-import {
-  CurrentCheckoutFreshness,
-  initialWorktreeChoice,
-  worktreeCheckout,
-  WorktreeFields,
-} from "./worktree-fields";
+import { DefaultUnavailable } from "./default-unavailable";
+import { startFromTitle, withStartFrom } from "./start-from";
+import * as chat from "./start-from-chat";
+import { StartFromField, StartFromQuote } from "./start-from-lazy";
+import { prefillStartFrom } from "./start-from-prefill";
+import { CurrentCheckoutFreshness, initialWorktreeChoice, WorktreeFields } from "./worktree-fields";
 
 type CheckoutKind = CheckoutRequest["kind"];
 
@@ -133,30 +131,6 @@ const SETUP_STAGES: Record<CheckoutKind, string[]> = {
 };
 
 const labelCls = "text-meta font-medium text-muted-foreground";
-
-function DefaultUnavailable({ why, choice }: { why: string; choice: AgentChoice }) {
-  const words = `Your default model can't run here: ${why}. This chat uses ${agentLabel(choice.agent)} ${choice.model}.`;
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="img"
-            tabIndex={0}
-            aria-label={words}
-            data-testid="draft-default-unavailable"
-            className="flex size-8 items-center justify-center rounded-md text-warning outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        }
-      >
-        <TriangleAlert aria-hidden className="size-icon-row" />
-      </TooltipTrigger>
-      <TooltipContent role="tooltip" className="max-w-sm">
-        {words}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
 
 export function NewThreadDraft() {
   const ready = useServerSettings((s) => s.settings !== undefined);
@@ -211,7 +185,9 @@ function ConfiguredNewThreadDraft() {
   const notRepo = folder !== undefined && project?.repoRoot === undefined && isGitRepo === false;
 
   const [pickedCheckout, setCheckout] = useState<CheckoutKind>("newWorktree");
-  const [worktree, setWorktree] = useState(initialWorktreeChoice);
+  const [chosenWorktree, setWorktree] = useState(initialWorktreeChoice);
+  const startFrom = chat.useChatStartFrom(repoPath, [chosenWorktree, setWorktree]);
+  const { pick: source, worktree } = startFrom;
   const joined = useJoinedMachines();
   const pickedMachine = joined?.find((m) => m.id === worktree.machine);
   const [machinePath, setMachinePath] = useState<string>();
@@ -227,7 +203,7 @@ function ConfiguredNewThreadDraft() {
     ? "machineFolder"
     : notRepo
       ? "current"
-      : machine !== undefined
+      : machine !== undefined || startFrom.ownsCheckout
         ? "newWorktree"
         : pickedCheckout;
   const pickMachine = (next: string | undefined) => {
@@ -299,7 +275,7 @@ function ConfiguredNewThreadDraft() {
       case "existingWorktree":
         return { kind: "existingWorktree", path: existingPath.trim() };
       case "newWorktree":
-        return worktreeCheckout({ ...worktree, machine: machine?.id });
+        return chat.startFromCheckout(source, worktree, machine?.id);
       case "machineFolder":
         return {
           kind: "machineFolder",
@@ -341,6 +317,11 @@ function ConfiguredNewThreadDraft() {
   const [acknowledged, setAcknowledged] = useState<string>();
   const unacknowledged = users.length > 0 && !refused && acknowledged !== requestKey;
 
+  const prBlocker = chat.prStartBlocker(source, {
+    machine: machine !== undefined,
+    attachments: attachments.ready.length,
+    also: also.length,
+  });
   const valid =
     (onMachine ? checkedOnMachine !== undefined : projectRoot !== "") &&
     (worktreeMachine === undefined || !notRepo) &&
@@ -351,7 +332,8 @@ function ConfiguredNewThreadDraft() {
     (machine === undefined || machineBlocker(machine) === undefined) &&
     (checkout !== "existingWorktree" || existingPath.trim() !== "") &&
     !refused &&
-    !attachments.uploading;
+    !attachments.uploading &&
+    prBlocker === undefined;
 
   const create = async (anyway = false) => {
     if (dictation.active) return dictation.stop();
@@ -363,23 +345,29 @@ function ConfiguredNewThreadDraft() {
     setStage("creating");
     setError(undefined);
     try {
+      const model = choiceModel(choice);
+      const text = withStartFrom(source, prompt, { nameCheckout: false });
+      const title = startFromTitle(source);
       const extra = onMachine ? [] : also;
-      const thread = await api.createThread({
-        projectRoot: onMachine ? (checkedOnMachine?.path ?? "") : projectRoot,
-        checkout: checkoutRequest(),
-        model: choiceModel(choice),
-        mode,
-        ...(prompt.trim() || attachments.ready.length > 0
-          ? {
-              input: {
-                text: prompt.trim(),
-                ...(attachments.ready.length > 0 ? { attachments: attachments.ready } : {}),
-              },
-            }
-          : {}),
-        ...(attachments.ready.length > 0 ? { draftId } : {}),
-        ...(extra.length > 0 ? { alsoIn: extra } : {}),
-      });
+      const thread = await (source?.kind === "pr"
+        ? chat.startOnPullRequest(api, projectRoot, source.pr, { model, mode, text })
+        : api.createThread({
+            projectRoot: onMachine ? (checkedOnMachine?.path ?? "") : projectRoot,
+            checkout: checkoutRequest(),
+            model,
+            mode,
+            ...(title === undefined ? {} : { title }),
+            ...(text !== "" || attachments.ready.length > 0
+              ? {
+                  input: {
+                    text,
+                    ...(attachments.ready.length > 0 ? { attachments: attachments.ready } : {}),
+                  },
+                }
+              : {}),
+            ...(attachments.ready.length > 0 ? { draftId } : {}),
+            ...(extra.length > 0 ? { alsoIn: extra } : {}),
+          }));
       prefillDraftProject(undefined);
       const box = slabRef.current?.getBoundingClientRect();
       if (box) useSlabHandoff.getState().hand(thread.id, { x: box.left, y: box.top });
@@ -399,6 +387,7 @@ function ConfiguredNewThreadDraft() {
   const pickWho = (who: Who) => {
     if (who === "me" || attachments.uploading) return;
     carryDraft({ text: prompt, draftId, attachments: attachments.ready });
+    prefillStartFrom(source && { kind: "pick", pick: source });
     prefillTaskTarget(onMachine ? undefined : folderTarget(project, workspaces));
     useTaskDraftStore.getState().rememberEntry(WHO_ENTRY[who]);
     void navigate({ to: "/new-task" });
@@ -524,6 +513,14 @@ function ConfiguredNewThreadDraft() {
             }
             goal={
               <div className="flex flex-col gap-2">
+                {!onMachine && (
+                  <StartFromField
+                    repoPath={notRepo ? "" : repoPath}
+                    value={source}
+                    onChange={startFrom.setPick}
+                    pending={startFrom.note}
+                  />
+                )}
                 <span className={labelCls}>What needs doing</span>
                 <div
                   ref={slabRef}
@@ -555,6 +552,7 @@ function ConfiguredNewThreadDraft() {
                       onChoose={mentions.choose}
                     />
                   )}
+                  <StartFromQuote pick={source} />
                   <AttachmentChips
                     items={attachments.items}
                     onRemove={attachments.remove}
@@ -697,7 +695,8 @@ function ConfiguredNewThreadDraft() {
                     aria-checked={checkout === option.value}
                     disabled={
                       (notRepo && option.value !== "current") ||
-                      (machine !== undefined && option.value !== "newWorktree")
+                      ((machine !== undefined || startFrom.ownsCheckout) &&
+                        option.value !== "newWorktree")
                     }
                     title={
                       machine !== undefined && option.value !== "newWorktree"
@@ -720,9 +719,14 @@ function ConfiguredNewThreadDraft() {
               {checkout === "current" && !notRepo && projectRoot !== "" && (
                 <CurrentCheckoutFreshness repoPath={projectRoot} />
               )}
-              {checkout === "newWorktree" && (
-                <WorktreeFields repoPath={repoPath} value={worktree} onChange={setWorktree} />
+              {checkout === "newWorktree" && !startFrom.ownsCheckout && (
+                <WorktreeFields
+                  repoPath={repoPath}
+                  value={worktree}
+                  onChange={startFrom.setWorktree}
+                />
               )}
+              <chat.StartFromCheckoutNote pick={source} blocker={prBlocker} />
               {checkout === "existingWorktree" && (
                 <ExistingWorktrees
                   repoPath={repoPath}

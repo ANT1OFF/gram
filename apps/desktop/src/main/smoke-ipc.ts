@@ -39,6 +39,7 @@ export function installSmokeIpc(ipc: ShellIpc, currentVersion: string): void {
   ipc.handle(Channels.notificationStatusGet, () => ({ supported: false, last: null }));
   ipc.handle(Channels.notificationStatusTest, () => {});
   ipc.handle(Channels.notificationStatusSettings, () => false);
+  ipc.handle(Channels.systemPresenceGet, () => null);
   ipc.handle(Channels.launchAtLoginGet, () => null);
   ipc.handle(Channels.launchAtLoginSet, () => null);
   ipc.handle(Channels.launchAtLoginSettings, () => false);
