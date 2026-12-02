@@ -49,15 +49,15 @@ nothing.
 **For a hosted deployment**, the choice is between an object store and a disk on the control
 plane's host:
 
-|                           | Object store (S3 or compatible)                                                                    | A disk on the control plane's host                                       |
-| ------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Cost at rest              | About $0.023 per GB-month, for what is stored                                                      | About $0.08 per GB-month (gp3), for the size provisioned, plus snapshots |
-| Request cost              | About $0.0004 per 1,000 reads and $0.005 per 1,000 writes                                          | None                                                                     |
-| Capacity                  | No planning                                                                                        | Sized ahead and resized by hand                                          |
-| Durability                | Across zones                                                                                       | One zone, unless snapshots are taken and restored                        |
-| Transfer                  | Machines download directly, so the control plane is not the bottleneck                             | Everything passes through the control plane's connection to each host    |
-| Scaling the control plane | Any replica can serve a link                                                                       | The volume attaches to one node, which pins the control plane to it      |
-| What it needs             | A bucket, a role for the control plane only, and the workers' egress allowing the store's endpoint | A volume and a mount                                                     |
+|                           | Object store (S3 or compatible)                                                                | A disk on the control plane's host                                       |
+| ------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Cost at rest              | About $0.023 per GB-month, for what is stored                                                  | About $0.08 per GB-month (gp3), for the size provisioned, plus snapshots |
+| Request cost              | About $0.0004 per 1,000 reads and $0.005 per 1,000 writes                                      | None                                                                     |
+| Capacity                  | No planning                                                                                    | Sized ahead and resized by hand                                          |
+| Durability                | Across zones                                                                                   | One zone, unless snapshots are taken and restored                        |
+| Transfer                  | Through the control plane; machines may download directly by link, so it is not the bottleneck | Everything passes through the control plane's connection to each host    |
+| Scaling the control plane | Any replica can serve a link                                                                   | The volume attaches to one node, which pins the control plane to it      |
+| What it needs             | A bucket or prefix and a token for the control plane only; worker egress to it only for links  | A volume and a mount                                                     |
 
 Prices are AWS list prices for us-east-1 as of this note. Check them before deciding.
 
@@ -210,8 +210,9 @@ is reversible for at least fourteen days, so agents do it without asking.
   workspace's content.
 - **No store credentials on a worker.** Only the control plane holds the object store's token,
   and in the deployment read for this note, even that is scoped to its workspace by the store's
-  proxy. A worker holds at most a link for one key, and none at all until direct links exist. An upload link fixes the expected SHA-256,
-  and the store or the control plane checks it, so a link can't plant other bytes.
+  proxy. A worker holds at most a link for one key, and none at all until direct links exist.
+  An upload link fixes the expected SHA-256, and the store or the control plane checks it, so a
+  link can't plant other bytes.
 - **No secrets in the folder.** Credential-shaped names are held back from the sync, as today.
   Logging a change adds a scan of text bodies for credential-shaped content (private key blocks,
   provider and forge tokens, cloud access keys), which holds the file back and tells the writer.
