@@ -170,7 +170,7 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   await expect(page).toHaveURL(/\/t\//);
 });
 
-test("a shared mock is a compact card that opens in the sheet, and Pick sends the choice", async ({
+test("a shared mock is a compact card that opens beside the chat, and Pick sends the choice", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -206,13 +206,115 @@ test("a shared mock is a compact card that opens in the sheet, and Pick sends th
   const card = page.getByTestId("companion-card").filter({ hasText: "Empty state" });
   await expect(card).toHaveAttribute("data-kind", "mock");
   await card.click();
-  const sheet = page.getByTestId("companion-sheet");
-  await expect(sheet).toBeVisible();
-  await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
-  await sheet.getByRole("button", { name: "Pick this" }).nth(1).click();
-  await expect(sheet).toHaveCount(0);
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "mock");
+  await expect(page.getByTestId("companion-bubble")).toBeVisible();
+  await side.getByRole("button", { name: "Pick this" }).nth(1).click();
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await expect(page.getByText('Go with the "Guided" direction').first()).toBeVisible();
+});
+
+test("the agent's private screen streams beside the chat, folds to a chip, comes back and stops", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  await expect(page.getByTestId("companion-side")).toHaveCount(0);
+
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({
+      threadId: "t-flaky" as never,
+      action: "Clicked at 300, 200",
+    }),
+  );
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "screen");
+  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg/,
+  );
+  await expect(side.getByTestId("companion-side-status")).toContainText("Clicked at 300, 200");
+  await expect(page.getByTestId("companion-bubble")).toBeVisible();
+
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await expect(side).toHaveCount(0);
+  const chip = page.getByTestId("companion-side-chip");
+  await expect(chip).toContainText("Screen · live");
+  await chip.click();
+  await expect(side).toBeVisible();
+
+  await side.getByRole("button", { name: "Stop" }).click();
+  await expect(side).toHaveCount(0);
+  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
+});
+
+test("the main window says a private screen is live and can stop it, with the companion closed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const chip = page.getByTestId("private-screen-chip");
+  await expect(chip).toHaveCount(0);
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Typed" }),
+  );
+  await expect(chip).toContainText("Private screen live");
+  await chip.getByRole("button", { name: "Stop" }).click();
+  await expect(chip).toHaveCount(0);
+  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
+});
+
+const bashStep = (id: string, state: string) => ({
+  type: "dynamic-tool",
+  toolName: "Bash",
+  toolCallId: id,
+  state,
+  input: { command: "bun test", description: `Run ${id}` },
+  ...(state === "output-available" ? { output: "ok" } : {}),
+});
+
+test("Activity opens the agent's steps beside the chat, and they follow the work", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  const send = (parts: unknown[]) =>
+    page.evaluate(
+      (sent) =>
+        window.gramMock!.simulateMessage(
+          "t-flaky" as never,
+          { id: "m-companion-activity", role: "assistant", parts: sent } as never,
+        ),
+      parts,
+    );
+  await send([bashStep("the build", "input-available")]);
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const activity = page.getByTestId("companion-activity");
+  await expect(activity).toHaveAccessibleName("Show activity");
+  await expect(activity).toHaveAttribute("data-working", "true");
+  await expect(page.getByTestId("companion-side")).toBeHidden();
+  await activity.click();
+
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+  const steps = side.getByTestId("companion-activity-step");
+  await expect(steps.last()).toHaveText(/Run the build/);
+  await expect(steps.last()).toHaveAttribute("data-tone", "running");
+  await expect(side.getByTestId("companion-side-status")).toContainText("Run the build");
+
+  await send([bashStep("the build", "output-available"), bashStep("the tests", "input-available")]);
+  await expect(steps.filter({ hasText: "Run the build" })).toHaveAttribute("data-tone", "done");
+  await expect(steps.last()).toHaveText(/Run the tests/);
+
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await page.getByTestId("companion-side-chip").click();
+  await expect(side).toHaveAttribute("data-tab", "activity");
 });
 
 test("asks open a decision view in place of the chat, step one by one, and answer in place", async ({

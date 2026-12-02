@@ -33,6 +33,7 @@ import { FocusBottom, FocusTop } from "./companion-focus-slot";
 import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
+import * as Side from "./companion-side";
 import { Peek } from "./companion-peek";
 import {
   avatarState,
@@ -165,6 +166,8 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   useSubscription(() => followStoredSkins(), []);
 
   useCompanionDocument(windowed);
+  const screen = Side.useSharedScreen();
+  const side = { ...Side.useSideView(screen), screen };
 
   return (
     <div
@@ -172,6 +175,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
       data-windowed={windowed || undefined}
       className="relative h-dvh w-full overflow-hidden text-foreground"
     >
+      <Side.SharingStatus screen={screen} />
       <CompanionPresence
         threadId={threadId}
         state={state}
@@ -187,6 +191,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             ? { name: workspace.workspace.name, id: workspace.workspace.id }
             : undefined
         }
+        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
         panel={
           <Bubble
             workspace={workspace}
@@ -199,6 +204,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             plan={plan}
             busy={busy}
             focus={focus}
+            side={side}
           />
         }
       />
@@ -217,8 +223,10 @@ function Bubble({
   plan,
   busy,
   focus,
+  side,
 }: {
   focus?: FocusThread | undefined;
+  side: Side.SideView;
   open: readonly CompanionTask[];
   workspace: WorkspaceState | undefined;
   all: boolean;
@@ -289,6 +297,7 @@ function Bubble({
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
       <ResizeGrip surface="chat" />
+      <Side.SideChip {...side} />
       <Peek
         threadId={target?.thread.id}
         needs={needs}

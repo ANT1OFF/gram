@@ -46,6 +46,7 @@ import { ReviewRequestAppToolsLive } from "../app-tools/review-request-tools.ts"
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ReviewAppToolsLive } from "../babysit/review-tools.ts";
 import { BrowserFamilyAppToolsLive } from "../browser/app-tools.ts";
+import { ComputerAppToolsLive } from "../computer/app-tools.ts";
 import { VerifyAppToolsLive, VerifyStatusLive } from "../verify/verify-tools.ts";
 import { PrCommentWakesLive } from "../babysit/pr-comments.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
@@ -872,6 +873,7 @@ export const ServerCore = Layer.unwrap(
       McpProposeAppToolsLive,
       IssueAppToolsLive,
       BrowserFamilyAppToolsLive,
+      ComputerAppToolsLive,
       VerifyAppToolsLive,
       ThreadAssistLive,
       RepoEventsInboundLive,

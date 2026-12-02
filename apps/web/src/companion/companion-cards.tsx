@@ -3,6 +3,7 @@ import { FileText, Globe, ImageIcon, LayoutDashboard } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { imageDataUrl, useAttachmentImage, useCheckoutImage } from "@/panels/files/image-preview";
+import { useServerBrowser } from "@/settings/use-diagnostics";
 import { basename, isToolPart, toolNameOf } from "@/thread/parts";
 import { svgDataUrl } from "@/thread/widget-svg";
 
@@ -64,7 +65,9 @@ export function SharedCard({
   shared: Shared;
   onOpen: (threadId?: ThreadId) => void;
 }) {
+  const serverPages = useServerBrowser();
   const show = useCompanion((s) => s.showSheet);
+  const showSide = useCompanion((s) => s.showSide);
   switch (shared.kind) {
     case "mock":
       return (
@@ -78,7 +81,7 @@ export function SharedCard({
             `${shared.mock.directions.length} direction${shared.mock.directions.length === 1 ? "" : "s"}`,
           ]}
           action="View"
-          onAction={() => show({ kind: "mock", threadId, mock: shared.mock })}
+          onAction={() => showSide("mock", { mock: { threadId, mock: shared.mock } })}
         />
       );
     case "doc":
@@ -119,8 +122,10 @@ export function SharedCard({
           thumb={<Globe aria-hidden className="size-5 text-muted-foreground" />}
           title={shared.url.replace(/^https?:\/\//u, "")}
           meta={["Preview"]}
-          action="Open in Gram"
-          onAction={() => onOpen(threadId)}
+          action={serverPages ? "View" : "Open in Gram"}
+          onAction={() =>
+            serverPages ? showSide("preview", { preview: threadId }) : onOpen(threadId)
+          }
         />
       );
   }

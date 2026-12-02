@@ -144,7 +144,7 @@ import { createLabelsMock } from "./labels/mock";
 import { createPeopleMock } from "./people/mock";
 import { createKeybindingsMock } from "./keybindings/mock";
 import { createTerminalMock } from "./terminal/mock";
-import { createBrowserViewMock } from "./browser-view/mock";
+import { createViewMocks } from "./view-mocks";
 import { createRoutinesMock } from "./routines/mock";
 import { createThreadWakesMock } from "./thread-wakes/mock";
 import { createWaitsMock } from "./mock-waits";
@@ -3103,7 +3103,7 @@ export function createMockApi(options: MockApiOptions = {}) {
     agentBrowseHosts: agentBrowse.agentBrowseHosts,
     simulateBrowseApproval: agentBrowse.simulateBrowseApproval,
     ...createTerminalMock(world),
-    ...createBrowserViewMock(),
+    ...createViewMocks(),
     ...createThreadWakesMock(world),
     ...createRoutinesMock(world, () => owned.listWorkspaces()),
   };

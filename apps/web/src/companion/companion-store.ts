@@ -36,6 +36,21 @@ export type CompanionSheet =
       readonly options: readonly QuestionChoice[];
     };
 
+/** What the panel beside the chat can show: the agent's screen, its steps, a preview's page, a mock. */
+export type SideTab = "screen" | "activity" | "preview" | "mock";
+
+/** The panel beside the chat: what was put in it, which tab is up, and whether it is folded away. */
+export interface CompanionSide {
+  readonly tab: SideTab | undefined;
+  /** Folded to its chip in the chat. Whatever it shows keeps running. */
+  readonly minimised: boolean;
+  readonly mock: { readonly threadId: ThreadId; readonly mock: MockCardData } | undefined;
+  /** The thread whose preview page it shows. */
+  readonly preview: ThreadId | undefined;
+  /** The person asked to see what the agent is doing. */
+  readonly activity: boolean;
+}
+
 /** A picture the agent showed: a drawing (`show_widget`), or an image a tool returned, by its path. */
 export type Picture = { readonly svg: string } | { readonly path: string };
 
@@ -111,6 +126,11 @@ export interface CompanionState {
   dismiss(key: string): void;
   setSize(surface: SizedSurface, size: SurfaceSize | undefined): void;
   showSheet(sheet: CompanionSheet | undefined): void;
+  /** The panel beside the chat. Not kept. */
+  readonly side: CompanionSide;
+  /** Brings the panel back on `tab`, with what it then shows when given. */
+  showSide(tab: SideTab, put?: Partial<Pick<CompanionSide, "mock" | "preview" | "activity">>): void;
+  minimiseSide(): void;
   /** The dropdown's input has focus and words in it: the avatar listens. Not kept. */
   readonly listening: boolean;
   set(on: boolean): void;
@@ -172,6 +192,21 @@ export const useCompanion = create<CompanionState>()(
           const { [surface]: _gone, ...rest } = s.sizes;
           return { sizes: size === undefined ? rest : { ...rest, [surface]: size } };
         }),
+      side: {
+        tab: undefined,
+        minimised: false,
+        mock: undefined,
+        preview: undefined,
+        activity: false,
+      },
+      showSide: (tab, put) =>
+        set((s) => ({
+          side: { ...s.side, ...put, tab, minimised: false },
+          open: true,
+          sheet: undefined,
+          customizing: false,
+        })),
+      minimiseSide: () => set((s) => ({ side: { ...s.side, minimised: true } })),
       showSheet: (sheet) =>
         set(sheet === undefined ? { sheet } : { sheet, open: true, customizing: false }),
       set: (on) => set({ on, open: false, customizing: false }),
