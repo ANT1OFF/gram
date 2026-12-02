@@ -133,24 +133,16 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       let size: number;
       if ("take" in from) {
         size = (yield* promised(() => lstat(into))).size;
-        if (!fits(size)) yield* makeRoom(size);
-        if (!fits(size)) return "full" as const;
+        if (size > maxBytes) return "full" as const;
       } else {
-        let asked = 0;
-        const admit = (wanted: number) => {
-          asked = wanted;
-          return fits(wanted);
-        };
-        let copied = yield* from.tree.snapshot(from.copy, into, admit);
-        if (copied === "refused") {
-          yield* makeRoom(asked);
-          if (fits(asked)) copied = yield* from.tree.snapshot(from.copy, into, admit);
-        }
+        const copied = yield* from.tree.snapshot(from.copy, into, (wanted) => wanted <= maxBytes);
         if (copied === "refused") return "full" as const;
         if (copied === "gone") return "changed" as const;
         size = copied;
       }
       if ((yield* promised(() => hashFile(into))) !== sha256) return "changed" as const;
+      if (!fits(size)) yield* makeRoom(size);
+      if (!fits(size)) return "full" as const;
       yield* promised(() => chmod(into, 0o600));
       yield* promised(() => rename(into, target));
       room.kept = (room.kept ?? 0) + size;
@@ -168,6 +160,16 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
   };
 
   const used = (workspaceId: WorkspaceId) => rooms.get(workspaceId)?.kept;
+
+  const present = async (workspaceId: WorkspaceId) =>
+    new Set(
+      (
+        await readdir(objectsOf(workspaceId)).catch((error: unknown) => {
+          if (codeOf(error) === "ENOENT") return [];
+          throw error;
+        })
+      ).filter(isSha256),
+    );
 
   const drop = async (workspaceId: WorkspaceId, sha256: string) => {
     if (!isSha256(sha256)) return 0;
@@ -236,7 +238,7 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
       rm(stagedOf(workspaceId), { recursive: true, force: true }).catch(() => undefined),
     );
 
-  return { setAside, keep, used, drop, fetch, clearStaged, folderOf, maxBytes };
+  return { setAside, keep, used, present, drop, fetch, clearStaged, folderOf, maxBytes };
 };
 
 export type StoreBodies = ReturnType<typeof storeBodies>;

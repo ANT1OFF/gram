@@ -1404,7 +1404,9 @@ threads, which have no workspace, and memory updates get no shared folder.
     (room it can't count is no room). It looks after itself: an earlier version is dropped 14
     days after it was replaced or deleted, and when a body doesn't fit, the earlier versions
     replaced longest ago are dropped until the store is under 3 GB. A file's current version is
-    never dropped, and the log marks a dropped version as not kept. Only when the current
+    never dropped, and the log marks a dropped version as not kept. At each start and hourly the
+    store finishes a removal a crash cut short and marks not kept any body the log claims but it
+    lacks. Only when the current
     versions alone fill it does it log changes without their bodies, which can't be restored,
     and tell the orchestrator and you once.
   - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged

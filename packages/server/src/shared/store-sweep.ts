@@ -14,8 +14,9 @@ const AGE_SWEEP_EVERY = Duration.hours(1);
 
 /**
  * How the store makes room and ages out what it keeps: it drops earlier versions' bodies, those
- * replaced longest ago first, and never a path's latest version, marking the log before removing a
- * body so the log never claims one the store no longer has. A sweep for room goes down to
+ * replaced longest ago first, and never a body any path's latest entry names, whatever its kept
+ * mark. It marks the log before removing a body, and chooses by what is on disk, so a removal cut
+ * off after the mark is finished by the next sweep; one whose mark was lost is repaired by `aged`. A sweep for room goes down to
  * `SHARED_CLEAR_SHARE` of the ceiling, so the next bodies fit without another. It runs in the
  * workspace's one store worker, so it never races a body being kept.
  */
@@ -35,10 +36,11 @@ export const storeSweep = (
   ) =>
     Effect.gen(function* () {
       const earlier = yield* log.earlier(workspaceId);
+      const present = yield* Effect.tryPromise(() => bodies.present(workspaceId));
       let versions = 0;
       let bytes = 0;
       for (const body of earlier) {
-        if (spare.has(body.sha256)) continue;
+        if (!present.has(body.sha256) || spare.has(body.sha256)) continue;
         if (!more(body.replaced)) break;
         yield* log.dropped(workspaceId, [body.sha256]);
         bytes += yield* Effect.promise(() => bodies.drop(workspaceId, body.sha256));
@@ -56,12 +58,37 @@ export const storeSweep = (
       ),
     );
 
+  const repair = (workspaceId: WorkspaceId) =>
+    Effect.gen(function* () {
+      const claimed = yield* log.claimed(workspaceId);
+      const present = yield* Effect.tryPromise(() => bodies.present(workspaceId));
+      const missing = claimed.filter((sha256) => !present.has(sha256));
+      if (missing.length === 0) return;
+      yield* log.dropped(workspaceId, missing);
+      yield* Effect.logWarning("shared folder: the log claimed bodies the store lacks").pipe(
+        Effect.annotateLogs({ workspaceId, versions: missing.length }),
+      );
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning(
+          "shared folder: the store couldn't check its bodies against the log",
+        ).pipe(Effect.annotateLogs({ workspaceId, cause: String(cause) })),
+      ),
+    );
+
   return {
     /** How often the worker should call `aged`. */
     ageEvery: Math.min(keepFor, Duration.toMillis(AGE_SWEEP_EVERY)),
-    /** Drops what was replaced longer than `keepFor` before `now`. */
+    /**
+     * Drops what was replaced longer than `keepFor` before `now`, after marking not kept any body
+     * the log claims but the store lacks (a removal that landed when the log's mark didn't).
+     */
     aged: (workspaceId: WorkspaceId, now: number) =>
-      sweep(workspaceId, "age", new Set(), (replaced) => replaced < now - keepFor),
+      repair(workspaceId).pipe(
+        Effect.andThen(
+          sweep(workspaceId, "age", new Set(), (replaced) => replaced < now - keepFor),
+        ),
+      ),
     /**
      * For `keep`: room for `wanted` more bytes, down to the target, sparing `spare` (what the job
      * keeps or logs). Nothing is dropped for a body larger than the whole store, or while the

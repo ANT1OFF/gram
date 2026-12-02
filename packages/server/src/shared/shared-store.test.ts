@@ -56,7 +56,10 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "gram-shared-store-"));
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+/** A sync round still writing as a test ends makes one pass of a recursive delete fail. */
+const RACING_DELETE = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as const;
+
+afterEach(() => rm(dir, RACING_DELETE));
 
 const database = SqliteMigrator.layer(migratorOptions(migrations)).pipe(
   Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" })),
@@ -520,58 +523,124 @@ describe("the shared store", () => {
     );
   });
 
-  it("makes room at its ceiling by dropping the oldest earlier versions, never a current one", async () => {
+  it("makes room at its ceiling by dropping the oldest earlier versions down to three quarters, never a current one", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* folders({ maxBytes: 100 });
+        const s = yield* folders({ maxBytes: 300 });
         const file = join(s.own, "samples.jsonl");
         yield* Effect.promise(() => writeFile(join(s.own, "keep.md"), "written once"));
         yield* s.logged("keep.md", "written once");
-        const texts = Array.from({ length: 8 }, (_, n) => `version ${n} `.padEnd(30, "."));
+        const texts = Array.from({ length: 10 }, (_, n) => `version ${n} `.padEnd(40, "."));
         for (const text of texts) {
           yield* Effect.promise(() => writeFile(file, text));
           yield* s.logged("samples.jsonl", text);
         }
         const versions = yield* s.history("samples.jsonl");
         expect(versions.map((v) => v.sha256)).toEqual(texts.map(sha));
-        // The current versions are kept, the oldest file included, and so is the latest earlier one.
-        expect(versions.at(-1)!.kept).toBe(true);
-        expect(versions.at(-2)!.kept).toBe(true);
+        // At the eighth version 292 bytes are held: the three oldest go, down to 225 with it in.
+        expect(versions.map((v) => v.kept)).toEqual([
+          false,
+          false,
+          false,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+        ]);
         expect((yield* s.history("keep.md")).map((v) => v.kept)).toEqual([true]);
-        expect(yield* Effect.promise(() => kept(sha("written once")))).toBe(true);
-        // The oldest earlier versions made the room, and the log says they can't be restored.
-        expect(versions[0]!.kept).toBe(false);
         for (const version of versions)
           expect(yield* Effect.promise(() => kept(version.sha256!))).toBe(version.kept);
-        const held = yield* Effect.promise(async () => {
-          let bytes = 0;
-          for (const name of await readdir(objects()))
-            bytes += (await stat(join(objects(), name))).size;
-          return bytes;
-        });
-        expect(held).toBeLessThanOrEqual(100);
+        expect(yield* Effect.promise(() => kept(sha("written once")))).toBe(true);
         expect(s.storeNotices()).toHaveLength(0);
       }),
     );
   });
 
-  it("drops an earlier version once it has been replaced for longer than it is kept", async () => {
+  it("drops an earlier version once it has been replaced, not written, for longer than it is kept", async () => {
     await run(
       Effect.gen(function* () {
-        const s = yield* folders({ keepFor: "300 millis" });
+        const s = yield* folders({ keepFor: "1 second" });
+        const file = join(s.own, "plan.md");
+        yield* Effect.promise(() => writeFile(file, "draft"));
+        yield* s.logged("plan.md", "draft");
+        yield* Effect.sleep("1500 millis");
+        yield* Effect.promise(() => writeFile(file, "final"));
+        yield* s.logged("plan.md", "final");
+        expect(yield* Effect.promise(() => kept(sha("draft")))).toBe(true);
+        const gone = yield* eventually(
+          Effect.gen(function* () {
+            const all = yield* s.history("plan.md");
+            return all[0]?.kept === false && !(yield* Effect.promise(() => kept(sha("draft"))));
+          }),
+          (done) => done,
+        );
+        expect(gone).toBe(true);
+        expect((yield* s.history("plan.md")).map((v) => [v.sha256, v.kept])).toEqual([
+          [sha("draft"), false],
+          [sha("final"), true],
+        ]);
+        expect(yield* Effect.promise(() => kept(sha("final")))).toBe(true);
+      }),
+    );
+  });
+
+  it("never drops a body a path's latest entry names, though that entry isn't marked kept", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ keepFor: "100 millis" });
+        yield* Effect.promise(() => writeFile(join(s.own, "a.md"), "same"));
+        yield* s.logged("a.md", "same");
+        yield* Effect.promise(() => writeFile(join(s.own, "b.md"), "same"));
+        yield* s.logged("b.md", "same");
+        // As after a crash between keeping the body for b.md and marking a.md's entry kept.
+        yield* s.sql`UPDATE shared_log SET kept = 0 WHERE workspace_id = ${WS} AND path = 'a.md'`;
+        yield* Effect.promise(() => writeFile(join(s.own, "b.md"), "other"));
+        yield* s.logged("b.md", "other");
+        yield* Effect.sleep("600 millis");
+        expect(yield* Effect.promise(() => kept(sha("same")))).toBe(true);
+      }),
+    );
+  });
+
+  it("finishes dropping a body whose entries were marked but which was never removed", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ keepFor: "100 millis" });
         const file = join(s.own, "plan.md");
         yield* Effect.promise(() => writeFile(file, "draft"));
         yield* s.logged("plan.md", "draft");
         yield* Effect.promise(() => writeFile(file, "final"));
         yield* s.logged("plan.md", "final");
-        const versions = yield* eventually(s.history("plan.md"), (all) => all[0]?.kept === false);
-        expect(versions.map((v) => [v.sha256, v.kept])).toEqual([
-          [sha("draft"), false],
-          [sha("final"), true],
-        ]);
-        expect(yield* Effect.promise(() => kept(sha("draft")))).toBe(false);
-        yield* Effect.sleep("500 millis");
+        // As after a crash between marking the draft not kept and removing its body.
+        yield* s.sql`UPDATE shared_log SET kept = 0
+          WHERE workspace_id = ${WS} AND sha256 = ${sha("draft")}`;
+        const gone = yield* eventually(
+          Effect.promise(() => kept(sha("draft"))),
+          (there) => !there,
+        );
+        expect(gone).toBe(false);
         expect(yield* Effect.promise(() => kept(sha("final")))).toBe(true);
+      }),
+    );
+  });
+
+  it("marks not kept a body the log claims but the store lacks", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* folders({ keepFor: "200 millis" });
+        yield* Effect.promise(() => writeFile(join(s.own, "plan.md"), "one"));
+        yield* s.logged("plan.md", "one");
+        yield* eventually(
+          Effect.promise(() => kept(sha("one"))),
+          (there) => there,
+        );
+        // As after power loss that kept a body's removal but not the log's mark.
+        yield* Effect.promise(() => rm(join(objects(), sha("one"))));
+        const versions = yield* eventually(s.history("plan.md"), (all) => all[0]?.kept === false);
+        expect(versions.map((v) => v.kept)).toEqual([false]);
       }),
     );
   });
@@ -1032,4 +1101,29 @@ describe("the shared store's lifetime and its machines", () => {
         }),
       );
     }, 90_000);
+});
+
+describe("a body the store is asked to keep", () => {
+  it("makes no room for bytes that aren't the version it was asked for", async () => {
+    const root = join(dir, "folder");
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "a.txt"), "abcd");
+    await writeFile(join(dir, "staged"), "abcd");
+    // An earlier version already held, so the next four bytes fit only once room is made.
+    await mkdir(objects(), { recursive: true });
+    await writeFile(join(objects(), sha("held")), "held");
+    const bodies = storeBodies(join(dir, "data"), 6);
+    let asked = 0;
+    const makeRoom = () =>
+      Effect.sync(() => {
+        asked += 1;
+      });
+    const copied = await Effect.runPromise(
+      bodies.keep(WS, sha("wxyz"), { copy: "a.txt", tree: sharedTree(root) }, makeRoom),
+    );
+    const taken = await Effect.runPromise(
+      bodies.keep(WS, sha("wxyz"), { take: join(dir, "staged") }, makeRoom),
+    );
+    expect([copied, taken, asked]).toEqual(["changed", "changed", 0]);
+  });
 });
