@@ -312,7 +312,9 @@ const SharedPathInput = Schema.NonEmptyString.check(Schema.isMaxLength(1_100));
 /**
  * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
  * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
- * what is there and what to tidy. They only read.
+ * what is there and what to tidy. `shared_restore`, for both, puts a version back, keeping what
+ * it replaces; `shared_rm` and `shared_archive`, for the orchestrator alone, take files out of
+ * every copy, restorable for 14 and 30 days.
  */
 export const sharedManageTools = (
   store: Pick<ThreadStoreShape, "getThread">,
@@ -343,7 +345,7 @@ export const sharedManageTools = (
       name: "shared_ls",
       class: "read",
       description:
-        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `next` is the next page's `offset`.",
+        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `archived` lists what was archived; `next` is the next page's `offset`.",
     },
     audience,
     rejectExcessProperties: true,
@@ -351,6 +353,7 @@ export const sharedManageTools = (
       prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_100))),
       sort: Schema.optionalKey(Schema.Literals(["size", "age", "read"])),
       writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+      archived: Schema.optionalKey(Schema.Boolean),
       limit: Schema.optionalKey(Schema.Int),
       offset: Schema.optionalKey(Schema.Int),
     }),
@@ -368,7 +371,7 @@ export const sharedManageTools = (
       name: "shared_history",
       class: "read",
       description:
-        "A shared-folder path's versions, newest first, and whether the store still keeps each.",
+        "A shared-folder path's versions, newest first, and whether the store still keeps each to restore.",
     },
     audience,
     rejectExcessProperties: true,
@@ -383,5 +386,92 @@ export const sharedManageTools = (
       ),
   });
 
-  return [ls, history];
+  const restore = defineAppTool({
+    descriptor: {
+      name: "shared_restore",
+      class: "self",
+      description:
+        "Put back a shared-folder `path` at `version` (default: before its delete), or what is archived under `prefix`; what it replaces is kept.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      path: Schema.optionalKey(SharedPathInput),
+      version: Schema.optionalKey(Schema.Int),
+      prefix: Schema.optionalKey(SharedPathInput),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        if (
+          (input.path === undefined) === (input.prefix === undefined) ||
+          (input.prefix !== undefined && input.version !== undefined)
+        )
+          return yield* new AppToolError({
+            tool: "shared_restore",
+            message: "Name either a `path` (with an optional `version`) or a `prefix`, not both.",
+          });
+        return yield* withFolder("shared_restore", threadId, (thread, places) =>
+          folders!.manage.restore(
+            thread,
+            input.path === undefined
+              ? { prefix: inFolder(input.prefix!, places) }
+              : {
+                  path: inFolder(input.path, places),
+                  ...(input.version === undefined ? {} : { version: input.version }),
+                },
+          ),
+        );
+      }),
+  });
+
+  const rm = defineAppTool({
+    descriptor: {
+      name: "shared_rm",
+      class: "self",
+      description:
+        "Delete shared-folder `paths` or a `prefix` on every machine, restorable for 14 days.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      paths: Schema.optionalKey(
+        Schema.Array(SharedPathInput).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+      ),
+      prefix: Schema.optionalKey(SharedPathInput),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        if ((input.paths === undefined) === (input.prefix === undefined))
+          return yield* new AppToolError({
+            tool: "shared_rm",
+            message: "Name either `paths` or a `prefix`.",
+          });
+        return yield* withFolder("shared_rm", threadId, (thread, places) =>
+          folders!.manage.remove(
+            thread,
+            input.paths === undefined
+              ? { prefix: inFolder(input.prefix!, places) }
+              : { paths: input.paths.map((path) => inFolder(path, places)) },
+          ),
+        );
+      }),
+  });
+
+  const archive = defineAppTool({
+    descriptor: {
+      name: "shared_archive",
+      class: "self",
+      description:
+        "Take a shared-folder `prefix` off every machine, restorable for 30 days with `shared_restore {prefix}`.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({ prefix: SharedPathInput }),
+    handle: (threadId, input) =>
+      withFolder("shared_archive", threadId, (thread, places) =>
+        folders!.manage.archive(thread, inFolder(input.prefix, places)),
+      ),
+  });
+
+  return [ls, history, restore, rm, archive];
 };

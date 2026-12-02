@@ -23,11 +23,21 @@ import { storeSweep } from "./store-sweep.ts";
 import type { SharedSide } from "./sync.ts";
 import { goneByName, type SetAside, type SharedTree, type SharedWrite } from "./tree.ts";
 import type { SharedRoundStore, SharedStore, SharedStoreTrouble } from "./store-contract.ts";
-import { asLogged, type SharedListed, storeActs } from "./store-actions.ts";
+import {
+  asLogged,
+  type SharedListed,
+  type SharedStoreChanging,
+  storeActs,
+  storeWrites,
+} from "./store-actions.ts";
 
 export { SHARED_STORE_DIR } from "./store-bodies.ts";
-export { SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
-export { SharedRefused, type SharedStoreAccess } from "./store-actions.ts";
+export { SHARED_ARCHIVE_KEEP_FOR, SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
+export {
+  SharedRefused,
+  type SharedStoreAccess,
+  type SharedStoreChanging,
+} from "./store-actions.ts";
 export {
   type SharedLogCount,
   type SharedRoundStore,
@@ -114,6 +124,8 @@ export const makeSharedStore = (
     readonly maxBytes?: number;
     /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
     readonly keepFor?: Duration.Input;
+    /** How long what an archive took out is kept; `SHARED_ARCHIVE_KEEP_FOR` unless given. */
+    readonly archiveKeepFor?: Duration.Input;
     /** Run with each age sweep: the folder as the log has it, for the orchestrator's tidy line. */
     readonly swept?: (
       workspaceId: WorkspaceId,
@@ -132,7 +144,7 @@ export const makeSharedStore = (
     const kept = new Map<WorkspaceId, Kept>();
     const placing = new Map<string, number>();
     const every = Duration.toMillis(Duration.fromInputUnsafe(options.every));
-    const sweep = storeSweep(log, bodies, options.keepFor);
+    const sweep = storeSweep(log, bodies, options.keepFor, options.archiveKeepFor);
 
     const said = (workspaceId: WorkspaceId, trouble: SharedStoreTrouble, holds: boolean) =>
       options.trouble(workspaceId, trouble, holds).pipe(Effect.ignore);
@@ -357,6 +369,11 @@ export const makeSharedStore = (
         for (;;) {
           if (!(yield* stillThere(workspaceId))) return;
           const now = yield* Clock.currentTimeMillis;
+          if (now >= nextPass) {
+            if (!(yield* pass(workspaceId, tree))) return;
+            nextPass = (yield* Clock.currentTimeMillis) + every;
+            continue;
+          }
           if (now >= nextAgeSweep) {
             yield* sweep.aged(workspaceId, now);
             nextAgeSweep = now + sweep.ageEvery;
@@ -365,11 +382,6 @@ export const makeSharedStore = (
               if (state._tag === "Some")
                 yield* options.swept(workspaceId, state.value.latest, now).pipe(Effect.ignore);
             }
-          }
-          if (now >= nextPass) {
-            if (!(yield* pass(workspaceId, tree))) return;
-            nextPass = (yield* Clock.currentTimeMillis) + every;
-            continue;
           }
           const job = yield* Queue.take(queue).pipe(
             Effect.timeoutOption(Duration.millis(Math.min(nextPass, nextAgeSweep) - now)),
@@ -721,14 +733,19 @@ export const makeSharedStore = (
         return { server: serverSide, host: hostSide, planned, counted, ended };
       });
 
+    const offer = (
+      workspaceId: WorkspaceId,
+      task: (tree: SharedTree) => Effect.Effect<void>,
+      giveUp: () => void,
+    ) => {
+      const queue = queues.get(workspaceId);
+      return (
+        queue !== undefined &&
+        Queue.offerUnsafe(queue, { task, path: "", rows: [], bodies: [], finish: giveUp })
+      );
+    };
     const act = storeActs({
-      offer: (workspaceId, task, giveUp) => {
-        const queue = queues.get(workspaceId);
-        return (
-          queue !== undefined &&
-          Queue.offerUnsafe(queue, { task, path: "", rows: [], bodies: [], finish: giveUp })
-        );
-      },
+      offer,
       inStep: (workspaceId, tree) =>
         Effect.gen(function* () {
           const state = yield* stateOf(workspaceId);
@@ -742,13 +759,44 @@ export const makeSharedStore = (
           };
         }),
     });
+    const change = storeActs<SharedStoreChanging>({
+      offer,
+      inStep: (workspaceId, tree) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(workspaceId);
+          asLogged(state.latest, yield* log.latest(workspaceId));
+          if (!(yield* pass(workspaceId, tree))) return undefined;
+          const hasBody = (sha256: string) => keptAlready(workspaceId, sha256);
+          return {
+            listed: listed.get(workspaceId) ?? { complete: false },
+            tree,
+            log,
+            latest: state.latest,
+            hasBody,
+            writes: storeWrites({
+              workspaceId,
+              tree,
+              latest: state.latest,
+              log,
+              bodies,
+              sweep,
+              hasBody,
+            }),
+          };
+        }),
+    });
+
+    const intended: SharedStore["intended"] = (workspaceId) =>
+      within(COUNT_WAIT, log.tombstones(workspaceId));
 
     return {
+      intended,
       watch,
       setAside,
       trashed,
       forRound,
       last,
       act,
+      change,
     } satisfies SharedStore;
   });

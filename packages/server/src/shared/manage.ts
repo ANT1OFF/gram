@@ -13,11 +13,20 @@ import {
   SHARED_ABSENT,
 } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { keyOf, type SharedRoundsSeen } from "./copy-status.ts";
 import type { SharedLog, SharedVersion } from "./shared-log.ts";
 import { hashNowAt } from "./tree.ts";
-import { SharedRefused, type SharedStore, type SharedStoreAccess } from "./shared-store.ts";
+import {
+  SHARED_ARCHIVE_KEEP_FOR,
+  SHARED_STORE_KEEP_FOR,
+  SharedRefused,
+  type SharedStore,
+  type SharedStoreAccess,
+  type SharedStoreChanging,
+} from "./shared-store.ts";
+import { restorableArchives, sharedWrites } from "./writes.ts";
 
 /** The most rows one `shared_ls` or `shared_history` answer holds. */
 export const SHARED_LIST_ROWS_MAX = 500;
@@ -33,6 +42,8 @@ export interface SharedLsQuery {
   readonly sort?: "size" | "age" | "read";
   /** A thread id, or `me`. */
   readonly writer?: string;
+  /** List what `shared_archive` took out, while it can be restored, in place of the live files. */
+  readonly archived?: boolean;
   readonly limit?: number;
   /** Where to start in the sorted listing: the last answer's `next`. */
   readonly offset?: number;
@@ -147,16 +158,19 @@ export const sharedManage = (deps: {
   readonly folderOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
   readonly rounds: SharedRoundsSeen;
   readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
+  readonly keepFor?: Duration.Input;
+  readonly archiveKeepFor?: Duration.Input;
 }) => {
+  const keepMs = Duration.toMillis(Duration.fromInputUnsafe(deps.keepFor ?? SHARED_STORE_KEEP_FOR));
+  const archiveKeepMs = Duration.toMillis(
+    Duration.fromInputUnsafe(deps.archiveKeepFor ?? SHARED_ARCHIVE_KEEP_FOR),
+  );
   const titles = deps.threads.pipe(
     Effect.map((threads) => new Map(threads.map((thread) => [thread.id, thread.title]))),
     Effect.catchCause(() => Effect.succeed(new Map<ThreadId, string>())),
   );
 
-  const acting = <A>(
-    thread: Thread,
-    use: (access: SharedStoreAccess, workspaceId: WorkspaceId) => Effect.Effect<A, SharedRefused>,
-  ) =>
+  const storeFor = (thread: Thread) =>
     Effect.gen(function* () {
       const workspaceId = workspaceOf(thread);
       if (workspaceId === undefined) return yield* refuse("This thread has no shared folder.");
@@ -165,8 +179,28 @@ export const sharedManage = (deps: {
         return yield* refuse("This server keeps no log of the shared folder to list it by.");
       if ((yield* deps.folderOf(workspaceId)) === undefined)
         return yield* refuse("The shared folder can't be opened just now; the app's log says why.");
-      return yield* store.act(workspaceId, (access) => use(access, workspaceId));
+      return { store, workspaceId };
     });
+
+  const acting = <A>(
+    thread: Thread,
+    use: (access: SharedStoreAccess, workspaceId: WorkspaceId) => Effect.Effect<A, SharedRefused>,
+  ) =>
+    storeFor(thread).pipe(
+      Effect.flatMap(({ store, workspaceId }) =>
+        store.act(workspaceId, (access) => use(access, workspaceId)),
+      ),
+    );
+
+  const changing = <A>(
+    thread: Thread,
+    use: (access: SharedStoreChanging, workspaceId: WorkspaceId) => Effect.Effect<A, SharedRefused>,
+  ) =>
+    storeFor(thread).pipe(
+      Effect.flatMap(({ store, workspaceId }) =>
+        store.change(workspaceId, (access) => use(access, workspaceId)),
+      ),
+    );
 
   const hereFor = (thread: Thread, workspaceId: WorkspaceId) => {
     const checkout = effectiveCheckout(thread);
@@ -184,6 +218,52 @@ export const sharedManage = (deps: {
         const titled = yield* titles;
         const counts = yield* access.log.versionCounts(workspaceId).pipe(Effect.orDie);
         const reads = yield* access.log.reads(workspaceId).pipe(Effect.orDie);
+        if (query.archived === true) {
+          const now = yield* Clock.currentTimeMillis;
+          const bodies = yield* access.log.lastBodies(workspaceId).pipe(Effect.orDie);
+          const archived = (yield* restorableArchives(
+            access,
+            bodies,
+            inPrefix,
+            (at) => at + archiveKeepMs,
+            now,
+          )).filter(({ body }) => writer === undefined || body.threadId === writer);
+          const readOf = (path: string) => reads.get(path) ?? Number.NEGATIVE_INFINITY;
+          const ordered = archived.toSorted((a, b) =>
+            query.sort === "size"
+              ? b.body.size - a.body.size
+              : query.sort === "age"
+                ? a.body.at - b.body.at
+                : query.sort === "read"
+                  ? readOf(a.entry.path) - readOf(b.entry.path) || a.body.at - b.body.at
+                  : a.entry.path.localeCompare(b.entry.path),
+          );
+          return answerWithinBytes(
+            ordered,
+            Math.max(0, query.offset ?? 0),
+            bounded(query.limit, ROWS_DEFAULT),
+            ({ entry, body }) => {
+              const by = writerOf(titled, body.threadId);
+              const archivedBy = writerOf(titled, entry.threadId);
+              return {
+                path: named(entry.path),
+                size: body.size,
+                ...(by === undefined ? {} : { writer: by }),
+                written: iso(body.at),
+                archivedAt: iso(entry.at),
+                ...(archivedBy === undefined ? {} : { archivedBy }),
+                restorableAtMostUntil: iso(entry.at + archiveKeepMs),
+              };
+            },
+            (rows, next) => ({
+              archived: rows,
+              total: archived.length,
+              bytes: archived.reduce((sum, { body }) => sum + body.size, 0),
+              ...(next === undefined ? {} : { next }),
+              ...listedOf(access.listed),
+            }),
+          );
+        }
         const here = hereFor(thread, workspaceId);
         const live = [...access.latest.values()].filter(
           (entry) =>
@@ -263,7 +343,14 @@ export const sharedManage = (deps: {
             const by = writerOf(titled, entry.threadId);
             return {
               version: entry.seq,
-              change: entry.sha256 === undefined ? "deleted" : "written",
+              change:
+                entry.sha256 === undefined
+                  ? entry.cause === "archive"
+                    ? "archived"
+                    : "deleted"
+                  : entry.cause === "restore"
+                    ? "restored"
+                    : "written",
               at: iso(entry.at),
               ...(entry.sha256 === undefined
                 ? {}
@@ -297,7 +384,22 @@ export const sharedManage = (deps: {
       yield* deps.log.read(workspaceId, path, yield* Clock.currentTimeMillis);
     }).pipe(Effect.ignore);
 
-  return { ls, history, noteRead: noteToolRead };
+  const writes = sharedWrites({
+    acting: changing,
+    pathOf: sharedPathOf,
+    prefixOf: (input) =>
+      prefixOf(input).pipe(
+        Effect.filterOrFail(
+          (prefix) => prefix !== "",
+          () => refuse("Name a folder (or file) in the shared folder, not the whole of it."),
+        ),
+      ),
+    under,
+    keepMs,
+    archiveKeepMs,
+  });
+
+  return { ls, history, noteRead: noteToolRead, ...writes };
 };
 
 export type SharedManage = ReturnType<typeof sharedManage>;

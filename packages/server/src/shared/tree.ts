@@ -17,6 +17,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
   copyFile,
+  link,
   lstat,
   mkdir,
   open,
@@ -30,7 +31,7 @@ import {
 } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { isStrictlyInside } from "@gram/git";
+import { isStrictlyInside, realPath } from "@gram/git";
 import { DAY_MS } from "../zone-time.ts";
 import { bytesOf } from "./bytes.ts";
 import { withFolderLock } from "./folder-lock.ts";
@@ -62,6 +63,17 @@ export interface SharedWrite {
   readonly ifMatch: string;
 }
 
+/**
+ * How an agent's tool asks the tree to write or remove. Its `ifMatch` is held against a fresh hash
+ * of the bytes there, not one remembered by size and time. The real path of the file's folder must
+ * be inside the folder's, through plain folders spelled as named, just before the step. A file it
+ * replaces first gets a second name in a new trash bin, or isn't replaced (`setAside` answers that
+ * name). And no room is made by emptying the trash.
+ */
+export interface SharedCareful {
+  readonly careful: true;
+}
+
 /** A second name `sharedTree`'s `setAside` gave the file a write replaces, outside the folder. */
 export interface SetAside {
   readonly path: string;
@@ -91,11 +103,15 @@ export interface SharedTree {
    */
   readonly write: (
     write: SharedWrite,
+    careful?: SharedCareful,
   ) => Effect.Effect<{ readonly placed: boolean; readonly setAside?: string }, InvalidState>;
   readonly remove: (
     path: string,
     ifMatch: string,
-  ) => Effect.Effect<{ readonly removed: boolean }, InvalidState>;
+    careful?: SharedCareful,
+  ) => Effect.Effect<{ readonly removed: boolean; readonly trash?: string }, InvalidState>;
+  /** Where the trash holds each path a remove put there, newest first. */
+  readonly trashed: Effect.Effect<ReadonlyMap<string, ReadonlyArray<string>>, InvalidState>;
   /**
    * Copies the plain file at `from` (a path in the folder, or a file `remove` put in the trash) to a
    * new file `into`, outside the folder, once `admit` takes its size: a copy-on-write clone where the
@@ -344,6 +360,79 @@ export const sharedTree = (
     return sha256;
   };
 
+  const hashNow = async (absolute: string, path: string, careful: SharedCareful | undefined) => {
+    if (careful === undefined) return hashOf(absolute, path);
+    await confinedParent(path);
+    if (await goneByName(base, path)) return SHARED_ABSENT;
+    const info = await lstat(absolute).catch(() => undefined);
+    if (info === undefined) return SHARED_ABSENT;
+    if (!info.isFile()) throw invalid(`${path} isn't a plain file`);
+    return hashFile(absolute);
+  };
+
+  const confinedParent = async (path: string) => {
+    const parts = path.split("/").slice(0, -1);
+    let at = base;
+    for (const part of parts) {
+      if (!(await readdir(at)).includes(part)) {
+        const alias = await lstat(join(at, part)).then(
+          () => true,
+          () => false,
+        );
+        if (alias) throw invalid(`${path} isn't spelled as the folder has it`);
+        break;
+      }
+      at = join(at, part);
+      const info = await lstat(at).catch(() => undefined);
+      if (info !== undefined && !info.isDirectory())
+        throw invalid(`${path} goes through something that isn't a folder`);
+      if (info === undefined) return;
+    }
+    const real = await realPath(at);
+    const top = await realPath(base);
+    if (real !== top && !isStrictlyInside(top, real))
+      throw invalid(`${path} isn't inside the shared folder`);
+  };
+
+  const linkedIntoTrash = async (
+    absolute: string,
+    path: string,
+    size: number,
+  ): Promise<SetAside | undefined> => {
+    try {
+      const trash = (await trashFolderNeverALink(true))!;
+      const bin = join(trash, `${now()}-${randomBytes(4).toString("hex")}`);
+      await mkdir(bin, { mode: 0o700 });
+      const kept = join(bin, ...path.split("/"));
+      await mkdir(dirname(kept), { recursive: true, mode: 0o700 });
+      await link(absolute, kept);
+      room.trashed(size);
+      return { path: kept, drop: () => rm(bin, { recursive: true, force: true }) };
+    } catch {
+      return undefined;
+    }
+  };
+
+  const trashed = attempt("Couldn't list the shared folder's trash", async () => {
+    const found = new Map<string, string[]>();
+    const trash = await trashFolderNeverALink(false);
+    if (trash === undefined) return found;
+    const walk = async (folder: string, prefix: string, depth: number): Promise<void> => {
+      if (depth > MAX_DEPTH) return;
+      for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+        const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) await walk(join(folder, entry.name), path, depth + 1);
+        else if (entry.isFile())
+          found.set(path, [...(found.get(path) ?? []), join(folder, entry.name)]);
+      }
+    };
+    for (const bin of (await readdir(trash)).toSorted().toReversed()) {
+      const at = join(trash, bin);
+      if ((await lstat(at).catch(() => undefined))?.isDirectory() === true) await walk(at, "", 0);
+    }
+    return found;
+  });
+
   const openFolder = attempt("Couldn't make the shared folder", async () => {
     await mkdir(base, { recursive: true, mode: 0o700 });
     const info = await lstat(base);
@@ -473,7 +562,7 @@ export const sharedTree = (
       `${SHARED_FOLDER_FULL} (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
     );
 
-  const write = (request: SharedWrite) =>
+  const write = (request: SharedWrite, careful?: SharedCareful) =>
     attempt(`Couldn't write ${request.path}`, async () => {
       const { path, offset, size, sha256, ifMatch, mtimeMs } = request;
       if (size > SHARED_FILE_MAX_BYTES) throw invalid(`${path} is too large to share`);
@@ -489,7 +578,7 @@ export const sharedTree = (
         await room.counted();
         const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
         if (!room.fits(replaced, size)) {
-          await emptyTrashOlderThan(0);
+          if (careful === undefined) await emptyTrashOlderThan(0);
           if (!room.fits(replaced, size)) throw full(path);
         }
         room.hold(incoming, size);
@@ -519,14 +608,21 @@ export const sharedTree = (
       try {
         if ((await hashFile(incoming)) !== sha256) throw invalid(`${path} didn't arrive whole`);
         return await withFolderLock(base, async () => {
-          if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
+          if ((await hashNow(absolute, path, careful)) !== ifMatch) return { placed: false };
           const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
           if (!room.within(replaced)) throw full(path);
           await makeParents(absolute, path);
           const seconds = mtimeMs / 1000;
           await utimes(incoming, seconds, seconds);
+          if (careful !== undefined) await confinedParent(path);
           const aside =
-            ifMatch === SHARED_ABSENT ? undefined : await options.setAside?.(absolute, replaced);
+            ifMatch === SHARED_ABSENT
+              ? undefined
+              : careful === undefined
+                ? await options.setAside?.(absolute, replaced)
+                : await linkedIntoTrash(absolute, path, replaced);
+          if (careful !== undefined && ifMatch !== SHARED_ABSENT && aside === undefined)
+            return { placed: false };
           await rename(incoming, absolute).catch(async (error: unknown) => {
             await aside?.drop();
             throw error;
@@ -542,11 +638,11 @@ export const sharedTree = (
       }
     });
 
-  const remove = (path: string, ifMatch: string) =>
-    attempt(`Couldn't delete ${path}`, async () => {
+  const remove = (path: string, ifMatch: string, careful?: SharedCareful) =>
+    attempt(`Couldn't delete ${path}`, async (): Promise<{ removed: boolean; trash?: string }> => {
       if (isSharedHeldName(path)) return { removed: false };
       const absolute = await resolveIn(path);
-      const there = await hashOf(absolute, path);
+      const there = await hashNow(absolute, path, careful);
       if (there === SHARED_ABSENT) return { removed: true };
       if (there !== ifMatch) return { removed: false };
       const size = known.get(path)?.size ?? 0;
@@ -555,6 +651,7 @@ export const sharedTree = (
       await mkdir(bin, { mode: 0o700 });
       const kept = join(bin, ...path.split("/"));
       await mkdir(dirname(kept), { recursive: true, mode: 0o700 });
+      if (careful !== undefined) await confinedParent(path);
       await rename(absolute, kept);
       room.trashed(size);
       forget(path);
@@ -567,6 +664,7 @@ export const sharedTree = (
         if (!gone) break;
         folder = dirname(folder);
       }
+      if (careful !== undefined) return { removed: true, trash: kept };
       options.trashed?.(absolute, kept);
       return { removed: true };
     });
@@ -629,5 +727,5 @@ export const sharedTree = (
       }
     });
 
-  return { root: base, open: openFolder, list, read, write, remove, snapshot };
+  return { root: base, open: openFolder, list, read, write, remove, snapshot, trashed };
 };

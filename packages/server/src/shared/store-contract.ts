@@ -1,7 +1,7 @@
 import type { HostId, WorkspaceId } from "@gram/contracts";
 import type { SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
-import type { SharedRefused, SharedStoreAccess } from "./store-actions.ts";
+import type { SharedRefused, SharedStoreAccess, SharedStoreChanging } from "./store-actions.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
 import type { SetAside, SharedTree } from "./tree.ts";
 
@@ -62,6 +62,14 @@ export interface SharedStore {
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
+   * For each path whose latest entry is a tool's delete (`shared_rm`, `shared_archive`), the hash
+   * of the version it removed; `undefined` when the log can't be read in time, which a round takes
+   * as not knowing, not as none.
+   */
+  readonly intended: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<ReadonlyMap<string, string> | undefined>;
+  /**
    * Runs `use` in the workspace's store worker, on the log as it is now and when the folder was
    * last listed into it; fails when the store isn't running for the workspace or is too far
    * behind to take it.
@@ -69,6 +77,14 @@ export interface SharedStore {
   readonly act: <A>(
     workspaceId: WorkspaceId,
     use: (access: SharedStoreAccess) => Effect.Effect<A, SharedRefused>,
+  ) => Effect.Effect<A, SharedRefused>;
+  /**
+   * As `act`, for a tool that writes: `use` runs once a listing has brought the log in step with
+   * the control plane's folder, and may keep bodies and log what it does.
+   */
+  readonly change: <A>(
+    workspaceId: WorkspaceId,
+    use: (access: SharedStoreChanging) => Effect.Effect<A, SharedRefused>,
   ) => Effect.Effect<A, SharedRefused>;
 }
 
