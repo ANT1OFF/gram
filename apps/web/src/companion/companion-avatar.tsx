@@ -18,7 +18,7 @@ import { useThreadFeed } from "@/stores/feeds";
 
 import { AwayCard } from "./companion-away";
 import { CompanionFigure } from "./companion-figure";
-import { dndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
+import { useDndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
 import {
   activeTool,
   companionState,
@@ -283,7 +283,7 @@ function Presence({
   const around = useSurroundings(windowed);
   const quiet = useQuiet(around);
   const dndOnNow = quiet === "dnd";
-  const dnd = useCompanion((s) => s.dnd);
+  const dndUntil = useDndWords();
   const drop = useDrop({
     open,
     loaded,
@@ -478,7 +478,7 @@ function Presence({
   const hint = fileOver
     ? "Drop to attach"
     : dndOnNow
-      ? `Do not disturb ${dndWords(dnd, Date.now()) ?? ""}${drop.waiting > 0 ? ` · ${drop.waiting} waiting` : ""}`
+      ? `Do not disturb ${dndUntil ?? ""}${drop.waiting > 0 ? ` · ${drop.waiting} waiting` : ""}`
       : latest !== undefined
         ? `${latest.tone === "done" ? "Done" : "Replied"}${latest.workspace === undefined ? "" : ` · ${latest.workspace}`}: ${latest.title ?? latest.text}`
         : (tool?.label ??

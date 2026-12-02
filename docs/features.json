@@ -1154,6 +1154,7 @@
       "docs": [
         "docs/SECURITY_MODEL.md#the-companion",
         "docs/design/mocks/companion-mode/brief.md",
+        "docs/design/mocks/companion-nudges/brief.md",
         "docs/design/mocks/companion-mode/kit.md",
         "docs/design/mocks/companion-mode/animated-avatars.md",
         "docs/design/mocks/companion-mode/avatar-kit.md",

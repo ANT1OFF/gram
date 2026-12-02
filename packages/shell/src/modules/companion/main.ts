@@ -308,6 +308,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let hiddenForFullscreen = false;
   let aside: { readonly home: Box; readonly from: string } | undefined;
   let lastLook: { readonly address: string; readonly box: Box } | undefined;
+  /** The floating window seen moving, until it stops: only a window dragged onto the icon moves it. */
+  let dragged: string | undefined;
   let drag:
     | Promise<{ readonly stop: () => Promise<Box>; readonly area: Box } | undefined>
     | undefined;
@@ -455,8 +457,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   };
 
   /**
-   * Steps the resting icon aside from a floating window dropped on it, once that window has
-   * stopped moving, and back to where the person put it once the window is off that place again.
+   * Steps the resting icon aside from a floating window dragged onto it, once that window has
+   * stopped moving (one that was already there, or only got focus, leaves it be), and back to where the person put it once the window is off that place again.
    */
   const onActive = (socket: string, active: ActiveWindow | undefined) =>
     serial(async () => {
@@ -476,13 +478,16 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
         active !== undefined && active.floating && !isSelf(active)
           ? { address: active.address, box: active.box }
           : undefined;
-      const settled =
-        look !== undefined &&
-        lastLook !== undefined &&
-        look.address === lastLook.address &&
-        sameBox(look.box, lastLook.box);
+      const before = lastLook;
       lastLook = look;
-      if (!settled || known.box.width !== RESTING_SIZE || known.box.height !== RESTING_SIZE) return;
+      if (look === undefined || before === undefined || before.address !== look.address) return;
+      if (!sameBox(look.box, before.box)) {
+        dragged = look.address;
+        return;
+      }
+      if (dragged !== look.address) return;
+      dragged = undefined;
+      if (known.box.width !== RESTING_SIZE || known.box.height !== RESTING_SIZE) return;
       const to = stepAside(known.box, look.box, known.area);
       if (to === undefined) return;
       aside = { home: known.box, from: look.address };

@@ -45,6 +45,12 @@ every ask without reading it. Gram can make each decision legible; it can't make
   thread text in its cards) as you would one in the main window.
 - Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
   the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
+- To know when to stay quiet, the companion's process reads what the desktop is doing and keeps it
+  on the machine: under Hyprland, the focused window's fullscreen state, screen-share events and
+  the window classes on visible workspaces (to find a meeting app), from Hyprland's own sockets;
+  and whether the person is idle, from the compositor's `ext-idle-notify-v1` under Wayland or the
+  system's idle time elsewhere. Only the companion's own page is told, and only those facts, never
+  window titles. It polls the pointer's position near its icon to fade out of the way.
 
 ## Approvals and autonomy
 

@@ -46,13 +46,14 @@ describe("the companion's tray menu", () => {
   });
 });
 
+const submenuOf = (menu: ReturnType<typeof trayMenu>) => {
+  const item = menu.find((each) => String(each.label).startsWith("Do not disturb"));
+  if (!Array.isArray(item?.submenu)) throw new Error("no Do not disturb submenu");
+  return { label: item.label, items: item.submenu };
+};
+
 describe("the tray's do not disturb", () => {
   const at = new Date(2026, 11, 2, 14, 32).getTime();
-  const submenuOf = (menu: ReturnType<typeof trayMenu>) => {
-    const item = menu.find((each) => String(each.label).startsWith("Do not disturb"));
-    if (!Array.isArray(item?.submenu)) throw new Error("no Do not disturb submenu");
-    return { label: item.label, items: item.submenu };
-  };
   it("offers the times while off, and a pick reaches the companion", () => {
     const doNotDisturb = vi.fn();
     const { label, items } = submenuOf(

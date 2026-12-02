@@ -154,6 +154,14 @@ export interface AwaySummary {
 
 const TONE_RANK: Record<AwayLine["tone"], number> = { needs: 0, failed: 1, done: 2, reply: 3 };
 
+const where = (source: {
+  readonly workspace?: string | undefined;
+  readonly workspaceId?: string | undefined;
+}) => ({
+  ...(source.workspace === undefined ? {} : { workspace: source.workspace }),
+  ...(source.workspaceId === undefined ? {} : { workspaceId: source.workspaceId }),
+});
+
 /** Most lines the summary shows; the rest are counted. */
 export const AWAY_LINES = 5;
 
@@ -176,13 +184,6 @@ export function awaySummary(
   since: number,
   until: number,
 ): AwaySummary | undefined {
-  const where = (source: {
-    readonly workspace?: string | undefined;
-    readonly workspaceId?: string | undefined;
-  }) => ({
-    ...(source.workspace === undefined ? {} : { workspace: source.workspace }),
-    ...(source.workspaceId === undefined ? {} : { workspaceId: source.workspaceId }),
-  });
   const asks: AwayLine[] = now.needs
     .filter((item) => !before.needs.includes(item.key))
     .map((item) => ({ key: item.key, tone: "needs", text: item.title, ...where(item) }));

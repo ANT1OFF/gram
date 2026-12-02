@@ -3,6 +3,7 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 
 import { useSubscription } from "@/lib/effects";
+import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
 import {
@@ -30,17 +31,17 @@ export function useSurroundings(windowed: boolean): CompanionSurroundings {
   return windowed ? around : calmAround;
 }
 
-/** Re-renders when do not disturb runs out, so the quiet ends on time. */
+const DND_TICK_MS = 15_000;
+
+/** The time, re-read while a timed do not disturb runs, so the quiet ends on time. */
 function useDndClock(dnd: DoNotDisturb): number {
-  const [now, setNow] = useState(() => Date.now());
-  useSubscription(() => {
-    if (dnd === undefined || dnd.until === "off") return undefined;
-    const left = dnd.until - Date.now();
-    if (left <= 0 || left > 2 ** 31 - 1) return undefined;
-    const timer = setTimeout(() => setNow(Date.now()), left + 50);
-    return () => clearTimeout(timer);
-  }, [dnd]);
-  return Math.max(now, Date.now());
+  return useNow(dnd !== undefined && dnd.until !== "off", undefined, DND_TICK_MS);
+}
+
+/** The hint's words for do not disturb while it is on: "until 15:32". */
+export function useDndWords(): string | undefined {
+  const dnd = useCompanion((s) => s.dnd);
+  return dndWords(dnd, useDndClock(dnd));
 }
 
 /** Why the companion keeps its drops to itself now, or nothing. */

@@ -19,7 +19,7 @@ export interface ActiveWindow {
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
+    ? Object.fromEntries(Object.entries(value))
     : undefined;
 
 const pair = (value: unknown): readonly [number, number] | undefined =>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { useSubscription } from "@/lib/effects";
+import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
@@ -87,6 +88,9 @@ export function ReplyWatch({
   return null;
 }
 
+/** How finely it dates what it first sees, for the away summary. */
+const SEEN_TICK_MS = 10_000;
+
 /** What the companion says on its own: the urgent drop, what waits, what's new, and the away card. */
 export interface Nudges {
   /** The urgent drop showing now: an ask or a failure, until answered or put away. */
@@ -163,6 +167,7 @@ export function useDrop({
   const [away, setAway] = useState<AwaySummary | undefined>(undefined);
   const [idle, setIdle] = useState<number | undefined>(idleSince);
   const putAway = useCompanion((s) => s.dismissed);
+  const now = useNow(loaded, undefined, SEEN_TICK_MS);
 
   const stands = (drop: Drop): boolean =>
     !dismissed.has(drop.key) &&
@@ -192,7 +197,7 @@ export function useDrop({
     const first = noteSeen(
       seen.first,
       seenKeys({ needs, tasks: tasks ?? [], replies: followed }),
-      Date.now(),
+      now,
       loaded && tasksLoaded,
     );
     setSeen({ signature, drops: noticed.seen, first });
@@ -214,7 +219,7 @@ export function useDrop({
         knownBefore(seen.first, idle),
         { needs, tasks: tasks ?? [], replies: followed },
         idle,
-        Date.now(),
+        now,
       );
       if (summary !== undefined) setAway(summary);
     }

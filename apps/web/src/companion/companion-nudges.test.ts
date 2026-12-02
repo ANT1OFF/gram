@@ -128,7 +128,7 @@ describe("awaySummary", () => {
         tasks: [
           task("t1", "failed", { line: "e2e failed" }),
           task("t2", "done"),
-          task("t3", "done", { workspace: "runheim" }),
+          task("t3", "done", { workspace: "site" }),
         ],
         replies: [
           { id: "r1", text: "old", settled: true },
@@ -142,7 +142,7 @@ describe("awaySummary", () => {
     expect(summary?.lines.map((line) => [line.tone, line.text, line.workspace])).toEqual([
       ["needs", "Which base?", "gram"],
       ["failed", "Task t1: e2e failed", undefined],
-      ["done", "Task t3", "runheim"],
+      ["done", "Task t3", "site"],
       ["reply", "Notes updated", "docs"],
     ]);
     expect(summary?.since).toBe(10);
