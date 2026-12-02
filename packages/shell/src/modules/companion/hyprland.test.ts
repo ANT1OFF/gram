@@ -5,15 +5,33 @@ import {
   companionDispatches,
   dispatched,
   hyprlandSocket,
+  readActiveAddress,
   readClients,
+  readCompanionEvent,
   readCursor,
   readWorkAreas,
   tiledAppWindows,
 } from "./hyprland.ts";
 
 const monitors = JSON.stringify([
-  { name: "HDMI-A-1", x: 0, y: 0, width: 3840, height: 2160, scale: 1, reserved: [0, 30, 0, 0] },
-  { name: "DP-1", x: 3840, y: 0, width: 2880, height: 1800, scale: 1.5, reserved: [0, 0, 0, 0] },
+  {
+    name: "HDMI-A-1",
+    x: 0,
+    y: 0,
+    width: 3840,
+    height: 2160,
+    scale: 1,
+    reserved: [0, 30, 0, 0],
+  },
+  {
+    name: "DP-1",
+    x: 3840,
+    y: 0,
+    width: 2880,
+    height: 1800,
+    scale: 1.5,
+    reserved: [0, 0, 0, 0],
+  },
 ]);
 
 describe("readWorkAreas", () => {
@@ -39,11 +57,23 @@ describe("areaFor", () => {
 describe("readClients", () => {
   it("keeps only well-formed clients", () => {
     const json = JSON.stringify([
-      { address: "0x1", pid: 7, title: "Gram companion", at: [10, 20], size: [64, 64] },
+      {
+        address: "0x1",
+        pid: 7,
+        title: "Gram companion",
+        at: [10, 20],
+        size: [64, 64],
+      },
       { address: "0x2", pid: 7, title: "Gram" },
     ]);
     expect(readClients(json)).toEqual([
-      { address: "0x1", pid: 7, title: "Gram companion", at: [10, 20], size: [64, 64] },
+      {
+        address: "0x1",
+        pid: 7,
+        title: "Gram companion",
+        at: [10, 20],
+        size: [64, 64],
+      },
     ]);
   });
 });
@@ -51,7 +81,10 @@ describe("readClients", () => {
 describe("hyprlandSocket", () => {
   it("is the session's request socket, and none outside Hyprland", () => {
     expect(
-      hyprlandSocket({ HYPRLAND_INSTANCE_SIGNATURE: "abc", XDG_RUNTIME_DIR: "/run/user/1" }),
+      hyprlandSocket({
+        HYPRLAND_INSTANCE_SIGNATURE: "abc",
+        XDG_RUNTIME_DIR: "/run/user/1",
+      }),
     ).toBe("/run/user/1/hypr/abc/.socket.sock");
     expect(hyprlandSocket({ XDG_RUNTIME_DIR: "/run/user/1" })).toBeUndefined();
   });
@@ -122,5 +155,27 @@ describe("companionDispatches", () => {
       expect(commands.some((command) => command.includes(`prop = "${prop}"`))).toBe(true);
     expect(commands.at(-1)).toContain('pin({ action = "enable"');
     expect(commands.every((command) => command.includes('window = "address:0xabc"'))).toBe(true);
+  });
+});
+
+describe("companion keys from Hyprland", () => {
+  it("reads a bind's custom event as a companion command", () => {
+    expect(readCompanionEvent("custom>>gram-companion:summon")).toBe("summon");
+    expect(readCompanionEvent("custom>>gram-companion:talk-start")).toBe("talk-start");
+    expect(readCompanionEvent("custom>>gram-companion:talk-stop\r")).toBe("talk-stop");
+  });
+
+  it("ignores other events and commands it doesn't know", () => {
+    expect(readCompanionEvent("custom>>gram-companion:quit")).toBeUndefined();
+    expect(readCompanionEvent("custom>>other:summon")).toBeUndefined();
+    expect(readCompanionEvent("activewindow>>gram-companion:summon")).toBeUndefined();
+    expect(readCompanionEvent("monitoradded>>DP-1")).toBeUndefined();
+  });
+
+  it("reads the focused window's address, and only a real one", () => {
+    expect(readActiveAddress('{"address":"0x55d1c0a3e2f0","title":"x"}')).toBe("0x55d1c0a3e2f0");
+    expect(readActiveAddress("{}")).toBeUndefined();
+    expect(readActiveAddress('{"address":"0x1\\" ; dispatch exit"}')).toBeUndefined();
+    expect(readActiveAddress("not json")).toBeUndefined();
   });
 });

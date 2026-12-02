@@ -1136,6 +1136,7 @@
         "apps/web/src/styles/companion.css",
         "packages/shell/src/modules/companion/**",
         "apps/desktop/src/main/companion-*.ts",
+        "apps/web/src/settings/voice-output-rows.tsx",
         "packages/contracts/src/companion-skin.ts",
         "packages/contracts/src/companion-kit*.ts",
         "packages/server/src/helper/companion-skin.ts"
@@ -1153,6 +1154,8 @@
       ],
       "docs": [
         "docs/SECURITY_MODEL.md#the-companion",
+        "docs/COMPANION_KEYS.md",
+        "docs/design/mocks/companion-summon-voice/brief.md",
         "docs/design/mocks/companion-mode/brief.md",
         "docs/design/mocks/companion-mode/kit.md",
         "docs/design/mocks/companion-mode/animated-avatars.md",

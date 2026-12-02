@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 
+import { GlobalKeysField } from "./companion-keys";
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { currentChoice, useCompanionScope } from "./companion-workspace";
@@ -145,6 +146,7 @@ export function Customize({
         />
       </label>
       <WorkspacePicker />
+      {windowed && <GlobalKeysField />}
       <div className="flex flex-col gap-1.5 text-meta">
         <span>Look</span>
         <SkinPicker value={skin} onChange={setSkin} compact />

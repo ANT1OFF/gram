@@ -1,4 +1,5 @@
 export * from "../settings.ts";
+export * from "../voice-settings.ts";
 export * from "../gateway-keys.ts";
 export * from "../custom-models.ts";
 export * from "../models.ts";

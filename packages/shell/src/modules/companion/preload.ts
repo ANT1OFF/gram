@@ -1,4 +1,9 @@
-import type { DesktopBridge } from "@gram/contracts/desktop-bridge";
+import {
+  isCompanionCommand,
+  type CompanionCommand,
+  type CompanionGlobalKeysResult,
+  type DesktopBridge,
+} from "@gram/contracts/desktop-bridge";
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
@@ -27,6 +32,18 @@ export const companionPreload = (
       ipc.subscribe<string>(Channels.companionPickWorkspace, (workspaceId) => {
         if (typeof workspaceId === "string") callback(workspaceId);
       }),
+    onCommand: (callback) => {
+      const stop = ipc.subscribe<CompanionCommand>(Channels.companionCommand, (command) => {
+        if (isCompanionCommand(command)) callback(command);
+      });
+      void ipc.invoke<unknown>(Channels.companionCommandPending).then((command) => {
+        if (isCompanionCommand(command)) callback(command);
+      });
+      return stop;
+    },
+    dismiss: () => ipc.send(Channels.companionDismiss),
+    setGlobalKeys: (keys) =>
+      ipc.invoke<CompanionGlobalKeysResult>(Channels.companionGlobalKeys, keys),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
         if (typeof threadId === "string") callback(threadId);

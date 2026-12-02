@@ -1,4 +1,11 @@
-import type { DocId, MockCardData, QuestionChoice, ThreadId, WorkspaceId } from "@gram/contracts";
+import type {
+  CompanionGlobalKeys,
+  DocId,
+  MockCardData,
+  QuestionChoice,
+  ThreadId,
+  WorkspaceId,
+} from "@gram/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -12,9 +19,17 @@ export type CompanionSheet =
       readonly id: DocId;
       readonly title: string;
     }
-  | { readonly kind: "mock"; readonly threadId: ThreadId; readonly mock: MockCardData }
+  | {
+      readonly kind: "mock";
+      readonly threadId: ThreadId;
+      readonly mock: MockCardData;
+    }
   | { readonly kind: "decide"; readonly start?: string }
-  | { readonly kind: "task"; readonly threadId: ThreadId; readonly title: string }
+  | {
+      readonly kind: "task";
+      readonly threadId: ThreadId;
+      readonly title: string;
+    }
   | {
       readonly kind: "reply";
       readonly threadId: ThreadId;
@@ -37,6 +52,24 @@ export type CompanionSheet =
 
 /** A picture the agent showed: a drawing (`show_widget`), or an image a tool returned, by its path. */
 export type Picture = { readonly svg: string } | { readonly path: string };
+
+/**
+ * The keys that reach the companion from any app, as Electron accelerators: Control+Option on
+ * macOS, Control+Alt elsewhere, which few apps take.
+ */
+export const DEFAULT_GLOBAL_KEYS: CompanionGlobalKeys = {
+  summon: "Control+Alt+Space",
+  talk: "Control+Alt+V",
+};
+
+const OFF = "";
+
+const readGlobalKey = (value: unknown, fallback: string | undefined): string | undefined =>
+  value === OFF
+    ? undefined
+    : typeof value === "string" && /^[A-Za-z0-9+ ]{1,64}$/.test(value)
+      ? value
+      : fallback;
 
 /** A surface the person sized by its free corner, in CSS pixels. */
 export interface SurfaceSize {
@@ -97,6 +130,9 @@ export interface CompanionState {
   readonly backdrop: number | undefined;
   /** The small Customize popover is open beside the icon, in place of the dropdown. */
   readonly customizing: boolean;
+  /** The keys that summon it and talk to it from any app, where the desktop allows apps such keys. */
+  readonly globalKeys: CompanionGlobalKeys;
+  setGlobalKey(name: keyof CompanionGlobalKeys, accelerator: string | undefined): void;
   setBackdrop(backdrop: number | undefined): void;
   setCustomizing(customizing: boolean): void;
   /** Every sized surface goes back to fitting its content. */
@@ -146,6 +182,9 @@ export const useCompanion = create<CompanionState>()(
       sizes: {},
       backdrop: undefined,
       customizing: false,
+      globalKeys: DEFAULT_GLOBAL_KEYS,
+      setGlobalKey: (name, accelerator) =>
+        set((s) => ({ globalKeys: { ...s.globalKeys, [name]: accelerator } })),
       dismissed: [],
       setBackdrop: (backdrop) => set({ backdrop: readBackdrop(backdrop) }),
       setCustomizing: (customizing) =>
@@ -158,7 +197,9 @@ export const useCompanion = create<CompanionState>()(
       setSize: (surface, size) =>
         set((s) => {
           const { [surface]: _gone, ...rest } = s.sizes;
-          return { sizes: size === undefined ? rest : { ...rest, [surface]: size } };
+          return {
+            sizes: size === undefined ? rest : { ...rest, [surface]: size },
+          };
         }),
       showSheet: (sheet) =>
         set(sheet === undefined ? { sheet } : { sheet, open: true, customizing: false }),
@@ -190,7 +231,12 @@ export const useCompanion = create<CompanionState>()(
         sizes,
         dismissed,
         backdrop,
+        globalKeys,
       }) => ({
+        globalKeys: {
+          summon: globalKeys.summon ?? OFF,
+          talk: globalKeys.talk ?? OFF,
+        },
         all,
         sendTo,
         backdrop,
@@ -203,19 +249,31 @@ export const useCompanion = create<CompanionState>()(
         sizes,
       }),
       merge: (stored, current) => {
-        const { on, dock, workspaceId, all, sendTo, skin, pings, sizes, dismissed, backdrop } =
-          (stored ?? {}) as {
-            all?: unknown;
-            sendTo?: unknown;
-            backdrop?: unknown;
-            dismissed?: unknown;
-            on?: unknown;
-            dock?: unknown;
-            workspaceId?: unknown;
-            skin?: unknown;
-            pings?: unknown;
-            sizes?: { chat?: unknown; sheet?: unknown };
-          };
+        const {
+          on,
+          dock,
+          workspaceId,
+          all,
+          sendTo,
+          skin,
+          pings,
+          sizes,
+          dismissed,
+          backdrop,
+          globalKeys,
+        } = (stored ?? {}) as {
+          globalKeys?: { summon?: unknown; talk?: unknown };
+          all?: unknown;
+          sendTo?: unknown;
+          backdrop?: unknown;
+          dismissed?: unknown;
+          on?: unknown;
+          dock?: unknown;
+          workspaceId?: unknown;
+          skin?: unknown;
+          pings?: unknown;
+          sizes?: { chat?: unknown; sheet?: unknown };
+        };
         const chat = readSize(sizes?.chat);
         const sheet = readSize(sizes?.sheet);
         return {
@@ -228,6 +286,10 @@ export const useCompanion = create<CompanionState>()(
           skin: typeof skin === "string" ? skin : current.skin,
           pings: pings !== false,
           backdrop: readBackdrop(backdrop),
+          globalKeys: {
+            summon: readGlobalKey(globalKeys?.summon, DEFAULT_GLOBAL_KEYS.summon),
+            talk: readGlobalKey(globalKeys?.talk, DEFAULT_GLOBAL_KEYS.talk),
+          },
           dismissed: Array.isArray(dismissed)
             ? dismissed.filter((each): each is string => typeof each === "string")
             : [],

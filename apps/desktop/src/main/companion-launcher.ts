@@ -1,3 +1,5 @@
+import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
+
 /**
  * The AppImage this process runs from, or `undefined`. `APPIMAGE` is inherited by everything an
  * AppImage starts, so it counts only when this binary sits inside the AppImage's own mount.
@@ -29,6 +31,23 @@ export function writesLauncher(options: {
 
 /** The launch flag a "Gram companion" launcher entry passes: open the companion. */
 export const COMPANION_LAUNCH_FLAG = "--companion";
+
+/**
+ * What a launch asks of the companion: `--companion` opens it, `--companion=summon` (or `talk`,
+ * `talk-start`, `talk-stop`) is a key bound in the desktop's own shortcut settings. `undefined`
+ * when the launch doesn't name the companion or names a command it doesn't know.
+ */
+export function companionLaunch(
+  argv: readonly string[],
+): { readonly command?: CompanionCommand } | undefined {
+  for (const arg of argv) {
+    if (arg === COMPANION_LAUNCH_FLAG) return {};
+    if (!arg.startsWith(`${COMPANION_LAUNCH_FLAG}=`)) continue;
+    const command = arg.slice(COMPANION_LAUNCH_FLAG.length + 1);
+    return isCompanionCommand(command) ? { command } : undefined;
+  }
+  return undefined;
+}
 
 /**
  * How to launch the app again from a launcher: the packaged binary (the AppImage itself when it

@@ -519,6 +519,37 @@ export type HostedWorkMessaged =
 export type CompanionCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 /**
+ * What a key pressed outside Gram asks of the companion: `summon` opens its chat focused, or puts
+ * it back; `talk-start` and `talk-stop` are a push-to-talk key's press and release; `talk` is one
+ * press that starts listening, or sends what was heard.
+ */
+export type CompanionCommand = "summon" | "talk" | "talk-start" | "talk-stop";
+
+export const COMPANION_COMMANDS: readonly CompanionCommand[] = [
+  "summon",
+  "talk",
+  "talk-start",
+  "talk-stop",
+];
+
+export const isCompanionCommand = (value: unknown): value is CompanionCommand =>
+  typeof value === "string" && (COMPANION_COMMANDS as readonly string[]).includes(value);
+
+/** The companion's keys that answer from any app, as Electron accelerators; absent means none. */
+export interface CompanionGlobalKeys {
+  readonly summon?: string | undefined;
+  readonly talk?: string | undefined;
+}
+
+/**
+ * How the shell took `setGlobalKeys`: `unsupported` where the desktop gives apps no global keys
+ * (Wayland), so the person binds `gram --companion=<command>` in their compositor instead.
+ */
+export type CompanionGlobalKeysResult =
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "registered"; readonly failed: readonly (keyof CompanionGlobalKeys)[] };
+
+/**
  * The companion as a window of its own beside the app's: a small frameless, transparent window over
  * the desktop holding the companion's icon and its dropdown. The app's windows stay as they are.
  */
@@ -583,6 +614,21 @@ export interface DesktopCompanion {
   setWorkspaces?(list: CompanionWorkspaces): void;
   /** In the companion window: the person picked `workspaceId` in the tray's Workspace menu. */
   onPickWorkspace?(callback: (workspaceId: string) => void): () => void;
+  /**
+   * In the companion window: a summon or push-to-talk key was pressed outside Gram. The window is
+   * already shown and focused. A command that arrived before the page listened comes at once.
+   */
+  onCommand?(callback: (command: CompanionCommand) => void): () => void;
+  /**
+   * From the companion window: put back after a summon, handing the focus to the window that had
+   * it before where the desktop allows.
+   */
+  dismiss?(): void;
+  /**
+   * From the app's windows: the companion's keys that answer from any app. Replaces the keys set
+   * before; empty keys release them.
+   */
+  setGlobalKeys?(keys: CompanionGlobalKeys): Promise<CompanionGlobalKeysResult>;
 }
 
 export interface DesktopBridge extends DesktopWindows {

@@ -22,14 +22,14 @@ One developer on their own machine: Linux with Hyprland on Wayland (where Electr
 
 ## Design note: keys per OS
 
-| Where                     | Summon                                    | Push-to-talk                                     |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------ |
-| macOS, Windows, X11       | Electron `globalShortcut`, a setting       | Global press summons and starts; release is the  |
-|                           |                                           | key-up in the now-focused companion window       |
-| Hyprland (Wayland)        | A Hyprland bind emitting a custom event   | Press bind emits `talk-start`, release bind      |
-|                           | Gram already watches (`custom>>gram-…`)   | (`release`) emits `talk-stop`: true hold         |
-| Other Wayland compositors | Bind `gram --companion=summon` in the     | `--companion=talk` toggles (start, then send)    |
-|                           | compositor's own shortcut settings        |                                                  |
+| Where                     | Summon                                  | Push-to-talk                                    |
+| ------------------------- | --------------------------------------- | ----------------------------------------------- |
+| macOS, Windows, X11       | Electron `globalShortcut`, a setting    | Global press summons and starts; release is the |
+|                           |                                         | key-up in the now-focused companion window      |
+| Hyprland (Wayland)        | A Hyprland bind emitting a custom event | Press bind emits `talk-start`, release bind     |
+|                           | Gram already watches (`custom>>gram-…`) | (`release`) emits `talk-stop`: true hold        |
+| Other Wayland compositors | Bind `gram --companion=summon` in the   | `--companion=talk` toggles (start, then send)   |
+|                           | compositor's own shortcut settings      |                                                 |
 
 - **Hyprland:** the companion already reads Hyprland's event socket (for monitor changes). A
   bind using Hyprland's `event` dispatcher writes `custom>>gram-companion:summon` there, so a

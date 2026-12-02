@@ -3,7 +3,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { app, ipcMain, net, session, type BrowserWindow } from "electron";
 
-import { isTrustedSenderUrl } from "@gram/shell/core";
+import {
+  grantPermission,
+  isTrustedSenderUrl,
+  permissionCheckAsk,
+  permissionRequestAsk,
+} from "@gram/shell/core";
 import { installCompanion } from "@gram/shell/modules/companion";
 import { createShellIpc } from "@gram/shell/modules/ipc";
 
@@ -13,6 +18,7 @@ import {
   type FromCompanion,
   type ToCompanion,
 } from "./companion-protocol.ts";
+import { installCompanionSpeech } from "./companion-speech.ts";
 import { createCompanionTray } from "./companion-tray.ts";
 import { companionTrayIcon, createCompanionBrowserWindow, TITLE } from "./companion-window.ts";
 
@@ -60,12 +66,19 @@ void app.whenReady().then(async () => {
   const { url, storePath } = await boot;
   const origin = new URL(url).origin;
   const trusted = new Set([origin]);
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
-    callback(false),
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(
+      grantPermission(permissionRequestAsk(permission, details, contents.getURL()), trusted),
+    ),
+  );
+  session.defaultSession.setPermissionCheckHandler((_contents, permission, checkOrigin, details) =>
+    grantPermission(permissionCheckAsk(permission, checkOrigin, details), trusted),
   );
   const ipc = createShellIpc(ipcMain, (event) =>
     isTrustedSenderUrl(event.senderFrame?.url, trusted),
   );
+  const speech = installCompanionSpeech(ipc, (message) => process.stderr.write(`${message}\n`));
+  app.on("will-quit", () => void speech.shutdown());
   let tray: ReturnType<typeof createCompanionTray> | undefined;
   let quitting = false;
   const companion = installCompanion(ipc, {
@@ -113,6 +126,7 @@ void app.whenReady().then(async () => {
   onMessage((message) => {
     if (message.type === "show") companion.open();
     if (message.type === "close") void companion.close();
+    if (message.type === "command") companion.command(message.command);
   });
   companion.open();
 });
