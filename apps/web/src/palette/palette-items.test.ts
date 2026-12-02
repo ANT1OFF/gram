@@ -207,3 +207,29 @@ describe("byRecent", () => {
     ]);
   });
 });
+
+describe("an embedding app's pages", () => {
+  const places = [
+    item("place:embed:agent-1", "Release notes", { hint: "Agent" }),
+    item("place:embed:look", "Company look", { hint: "Settings", keywords: "theme colours" }),
+  ];
+
+  it("are listed only once something is typed, under the app's own heading", () => {
+    expect(
+      buildSections("", { ...sources, places }).some((section) => section.id === "places"),
+    ).toBe(false);
+    const found = buildSections("release", { ...sources, places, placesLabel: "Runs and agents" });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Runs and agents",
+      items: [{ id: "place:embed:agent-1" }],
+    });
+  });
+
+  it("are found by their other words, under Pages when the app names no heading", () => {
+    const found = buildSections("theme", { ...sources, places });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Pages",
+      items: [{ id: "place:embed:look" }],
+    });
+  });
+});
