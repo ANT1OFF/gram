@@ -415,6 +415,9 @@ Each step ships on its own and leaves a working folder.
 5. Pushed changes in place of the 5-second listing.
 6. Direct transfer through an object store, where a server has one.
 
+Steps 4 to 6 are taken further in [a lazy shared folder](shared-folder-lazy.md): where the
+bytes live, what an agent sees of a file not yet fetched, and the phases to build it.
+
 All six are to be built, in this order. Steps 1 to 3 stand on their own, so each can be measured
 before the next starts: the copy rate and the idle traffic after step 1, and what is still read
 from the archive after step 3.
