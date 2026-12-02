@@ -48,6 +48,7 @@ import { useRouteThreadId } from "@/shell/route-params";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { UpdatePill } from "@/updates/update-pill";
 import { useSwitchWorkspace } from "@/shell/workspace-switcher";
+import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
 import { fitShell, overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
@@ -94,6 +95,7 @@ import {
   overviewFeatures,
   overviewItems,
   overviewState,
+  type OverviewItem,
   soloDisplay,
   stateWordShown,
   steplessLine,
@@ -312,6 +314,7 @@ export function OverviewSidebar({
   const roomyLook = useRoomySidebar();
   const roomy = roomyLook && !phone;
   const scroller = useScrollFade(roomyLook);
+  const hold = useOrderHold();
   return (
     <aside
       aria-label="Overview"
@@ -452,6 +455,7 @@ export function OverviewSidebar({
       <div
         ref={scroller}
         onKeyDown={overviewKeys}
+        {...hold.handlers}
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-inset pt-tight pb-list text-body",
           roomyLook
@@ -464,7 +468,11 @@ export function OverviewSidebar({
           {!phone && !roomy && <OverviewSearch />}
         </div>
         <EmbedNavigation placement="main" />
-        {threadsListed && <Orchestrators />}
+        {threadsListed && (
+          <OrderHeld value={hold.held}>
+            <Orchestrators />
+          </OrderHeld>
+        )}
       </div>
       {!roomyLook && <EmbedNavigation />}
       {roomyLook ? (
@@ -843,13 +851,14 @@ function WorkspaceFeatures({
         .map((each) => each.thread.id),
     ),
   );
-  const items = useMemo(() => {
+  const listed = useMemo(() => {
     const away = new Set<string>(snoozed);
     const shown = overviewItems(features).filter(
       (item) => item.kind !== "worker" || !away.has(item.row.threadId),
     );
     return handedOver ? handedOverItems(shown) : shown;
   }, [features, snoozed, handedOver]);
+  const items = useHeldOrder(listed, overviewItemKey);
   if (items.length === 0) {
     if (empty || handedOver) return null;
     return (
@@ -906,6 +915,9 @@ function HeldRow({ held }: { held: FeatureCardHeld }) {
   );
 }
 
+const overviewItemKey = (item: OverviewItem): string =>
+  item.kind === "worker" ? item.row.threadId : `held:${item.held.id}`;
+
 const SOLO_ROW = 36;
 const SOLO_GAP = 1;
 
@@ -938,12 +950,13 @@ const SoloThreads = memo(function SoloThreads() {
 });
 
 function SoloList({
-  threads,
+  threads: listed,
   viewed,
 }: {
   threads: readonly ThreadSummary[];
   viewed: string | undefined;
 }) {
+  const threads = useHeldOrder(listed, soloKey);
   const groups = useDerivedAsks((s) => s.needsYou.groups);
   const twoLine = useThreadsStore(
     useShallow((s) =>
