@@ -37,8 +37,8 @@ export function useComposerDrop({
     const placed = placeMention(value, start, end, text);
     textarea.focus();
     textarea.setSelectionRange(start, end);
-    // Typed in, so undo takes it back; set directly where the browser can't type.
-    if (!typeIntoField(textarea, placed.insert)) {
+    const typedSoUndoTakesItBack = typeIntoField(textarea, placed.insert);
+    if (!typedSoUndoTakesItBack) {
       setText(placed.text);
       nextFrame(() => textarea.setSelectionRange(placed.caret, placed.caret));
     }
