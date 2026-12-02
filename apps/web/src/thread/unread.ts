@@ -21,17 +21,21 @@ export function firstUnseen(
 
 /**
  * `firstUnseen` for `threadId`, taken the first render its messages are in, and again only for
- * another thread.
+ * another thread or when the person comes back after being away (`returns` changes).
  */
 export function useUnseenFrom(
   threadId: ThreadId,
   messages: readonly GramUIMessage[],
   since: number | undefined,
   loaded: boolean,
+  returns = 0,
 ): string | undefined {
-  const [decided, setDecided] = useState<{ threadId: ThreadId; id: string | undefined }>();
-  if (loaded && decided?.threadId !== threadId) {
-    setDecided({ threadId, id: firstUnseen(messages, since) });
-  }
-  return decided?.threadId === threadId ? decided.id : undefined;
+  const [decided, setDecided] = useState<{
+    threadId: ThreadId;
+    returns: number;
+    id: string | undefined;
+  }>();
+  const current = decided?.threadId === threadId && decided.returns === returns;
+  if (loaded && !current) setDecided({ threadId, returns, id: firstUnseen(messages, since) });
+  return current ? decided.id : undefined;
 }

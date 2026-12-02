@@ -64,6 +64,8 @@ export interface IpcOptions {
   readonly loginItem: LoginItem;
   /** What happened to the newest notification; see `core/notification-status.ts`. */
   readonly notificationStatus: Pick<NotificationStatusTracker, "status">;
+  /** Whether the person is at the machine, as the OS tells it; `null` where it can't say. */
+  readonly systemPresence: () => boolean | null;
 }
 
 const threadIdOf = (input: unknown): string | undefined => {
@@ -83,6 +85,7 @@ export function registerIpc({
   appIcon,
   loginItem,
   notificationStatus,
+  systemPresence,
 }: IpcOptions) {
   const { on, handle } = ipc;
 
@@ -103,6 +106,7 @@ export function registerIpc({
     Channels.windowFullScreenGet,
     (_arg, event) => BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false,
   );
+  handle(Channels.systemPresenceGet, () => systemPresence());
   on(Channels.setMenuShortcuts, (_event, input) => setMenuShortcuts(parseMenuShortcuts(input)));
   handle(Channels.appIconGet, () => appIcon.get());
   handle(Channels.appIconSet, (icon) => {

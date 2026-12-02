@@ -210,4 +210,23 @@ describe("ThreadVisibility focus", () => {
       ]);
     }).pipe(Effect.scoped, Effect.provide(ThreadVisibility.layer)),
   );
+
+  it.effect("dates leaving a window still in front from the person's last input", () =>
+    Effect.gen(function* () {
+      const visibility = yield* ThreadVisibility;
+      const leaves = yield* visibility.focusLeaves.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* visibility.update([inFront(A, A)]);
+      yield* TestClock.adjust(Duration.minutes(10));
+      // Idle three minutes in front of it: they left at minute 7, not when that was noticed.
+      yield* visibility.update([{ ...inFront(A, A), focused: false, idleMs: 180_000 }]);
+      yield* TestClock.adjust(Duration.minutes(30));
+      expect([...(yield* Fiber.join(leaves))]).toEqual([{ threadId: A, at: 420_000 }]);
+      expect(yield* visibility.lastFocusedAt(A)).toBe(420_000);
+    }).pipe(Effect.scoped, Effect.provide(ThreadVisibility.layer)),
+  );
 });

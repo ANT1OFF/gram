@@ -113,6 +113,7 @@ import { APP_ID } from "./app-id.ts";
 import { devAllowedOrigins, devBootUrl, logLevelFromMessage } from "./boot.ts";
 import { appIconDir, createAppIcon } from "./app-icon.ts";
 import { registerIpc } from "./ipc.ts";
+import { shareSystemPresence } from "./system-presence.ts";
 import { autostartExec, createLoginItem, fileAutostart, startsHidden } from "./login-item.ts";
 import { installSmokeIpc } from "./smoke-ipc.ts";
 import {
@@ -814,6 +815,7 @@ async function runApp() {
     appIcon,
     loginItem,
     notificationStatus,
+    systemPresence: shareSystemPresence(powerMonitor, appWindows),
     updates: createUpdateService({
       updater,
       stopServer: async () => {
