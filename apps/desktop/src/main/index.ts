@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,7 +7,6 @@ import { createInterface } from "node:readline";
 import {
   APP_ICONS,
   type AppUpdateState,
-  type DesktopBridge,
   type MenuShortcuts,
   pagesOriginFromMessage,
   type UpdateProgress,
@@ -190,6 +188,7 @@ import { probeSignature, runGh } from "./update/process.ts";
 import { normaliseUserEnv } from "./user-env.ts";
 import { reloadOnto } from "./window-reload.ts";
 import { createCompanionSignIn } from "./companion-sign-in.ts";
+import { emulatorAsset, smokeProbe } from "./smoke-probe.ts";
 import { installCompanionWindow } from "./companion-window.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -1154,37 +1153,6 @@ function createDebUpdates(repo: string): NativeUpdates {
     log: (level, line) => log[level]({ source: "update" }, line),
   });
 }
-
-const emulatorAsset = (): string | undefined => {
-  if (!app.isPackaged) return undefined;
-  const name = readdirSync(join(process.resourcesPath, "web", "assets")).find((file) =>
-    /^ghostty-vt-.+\.wasm$/.test(file),
-  );
-  return name === undefined ? "" : `/assets/${name}`;
-};
-
-const smokeProbe = async (asset: string | undefined): Promise<string> => {
-  if (document.getElementById("root") === null) return "the page has no #root";
-  try {
-    const bridge = (window as Window & { gram?: DesktopBridge }).gram;
-    if (bridge === undefined) return "the page has no desktop bridge";
-    const [automatic, native, tray] = await Promise.all([
-      bridge.updates.autoCheck(),
-      bridge.updates.native?.state(),
-      bridge.keepInTray?.get(),
-    ]);
-    if (automatic !== false || native !== null || tray !== false)
-      return "the smoke bridge didn't report updates and tray unavailable";
-    if (asset === undefined) return "";
-    if (asset === "") return "the web app ships no terminal emulator (ghostty-vt-*.wasm)";
-    const response = await fetch(asset);
-    if (!response.ok) return `the terminal emulator answered HTTP ${response.status}`;
-    await WebAssembly.compile(await response.arrayBuffer());
-    return "";
-  } catch (error) {
-    return `the smoke bridge or terminal emulator failed: ${String(error)}`;
-  }
-};
 
 async function runSmoke() {
   app.dock?.hide();

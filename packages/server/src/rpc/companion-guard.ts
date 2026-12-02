@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
+import { ActorGuard } from "./actor-guard.ts";
+
 /**
  * What the desktop companion may call on its own socket (`COMPANION_SOCKET_PATH`): what it shows
  * (the workspaces, their orchestrators' threads and what waits on the person) and what it does
@@ -44,22 +46,15 @@ export const COMPANION_RPCS: ReadonlySet<string> = new Set([
 const fieldsOf = (value: unknown): Record<string, unknown> =>
   Predicate.isObject(value) ? value : {};
 
-/** A message as the person types it in the companion: its text and attachments, nothing more. */
 const onlyTyped = (input: unknown): boolean =>
   Predicate.isObject(input) &&
   Object.keys(input).every((key) => key === "text" || key === "attachments");
 
-/** An answer the companion gives: an approval only once, never a rule kept for later sessions. */
 const answersOnce = (answer: unknown): boolean => {
   const fields = fieldsOf(answer);
   return fields["kind"] !== "approval" || fields["scope"] === "once";
 };
 
-/**
- * Calls named in {@link COMPANION_RPCS} whose input can reach further than the companion uses:
- * a message dressed as another sender's or a notice, a lent device's grant, an interrupt, an
- * approval kept past this turn, or an orchestrator opened by anything but its workspace.
- */
 const companionRefusesPayload = (action: string, payload: unknown): boolean => {
   const fields = fieldsOf(payload);
   switch (action) {
@@ -87,14 +82,22 @@ export const companionMay = (action: string, payload: unknown): boolean =>
 
 export const COMPANION_REFUSAL = "forbidden: the companion's sign-in can't make this call";
 
-/** Applied to every RPC on the companion's socket: refuses what `companionMay` doesn't allow. */
+/**
+ * Applied to every RPC on the companion's socket: refuses what `companionMay` doesn't allow, then
+ * hands the rest to `ActorGuard`, as on the app's own socket.
+ */
 export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
   "@gram/server/CompanionGuard",
 ) {
-  static readonly layer = Layer.succeed(
+  static readonly layer = Layer.effect(
     CompanionGuard,
-    CompanionGuard.of((call, { rpc, payload }) =>
-      companionMay(rpc._tag, payload) ? call : Effect.die(new Error(COMPANION_REFUSAL)),
-    ),
+    Effect.gen(function* () {
+      const actorGuard = yield* ActorGuard;
+      return CompanionGuard.of((call, options) =>
+        companionMay(options.rpc._tag, options.payload)
+          ? actorGuard(call, options)
+          : Effect.die(new Error(COMPANION_REFUSAL)),
+      );
+    }),
   );
 }

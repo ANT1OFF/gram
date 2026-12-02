@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import * as Predicate from "effect/Predicate";
 
-/** How long main waits for the server to answer a companion sign-in. */
 const SIGN_IN_TIMEOUT_MS = 10_000;
 
 /**

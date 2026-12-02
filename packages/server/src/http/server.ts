@@ -11,7 +11,7 @@ import { waitAnswers } from "../embedding/wait-answers.ts";
 import { UsageLimitPoller } from "../usage/limit-poller.ts";
 import { PlanPrFactsLive } from "../plans/pr-facts.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { GramRpcs, RequestId } from "@gram/contracts";
+import { RequestId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Cause from "effect/Cause";
@@ -112,17 +112,16 @@ import { LoopStallLog } from "../logging/loop-stalls.ts";
 import { serverDatabaseFile } from "../persistence/database-file.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { embeddingEnabled, withEmbeddingSeed } from "../settings/embedding.ts";
-import { ActorGuard, FrontedSignIn } from "../rpc/actor-guard.ts";
+import { FrontedSignIn } from "../rpc/actor-guard.ts";
 import { DEVICE_CONNECT_PATH } from "../device/devices.ts";
 import { deviceStatement, LentDevices, NOT_A_DEVICE } from "../device/service.ts";
 import { LentDevicesLive } from "../device/tools.ts";
-import { markActor, unmarkActor } from "./actor.ts";
+import { asCaller } from "./as-caller.ts";
 import {
   IDENTITY_HEADER,
   SERVICE_ROLE,
   SOCKET_LIFETIME_MS,
   verifyIdentity,
-  type Actor,
 } from "./fronted-identity.ts";
 import { PreviewFiles } from "../preview/files.ts";
 import { PageFiles } from "../pages/page-files.ts";
@@ -134,8 +133,8 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { mayReachThread, ownersOf, ServerWork } from "../host/ownership.ts";
 import { AppShell, StaticRoutes } from "./app-shell.ts";
 import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
-import { CompanionSignIn } from "./companion-sign-in.ts";
-import { CompanionGuard } from "../rpc/companion-guard.ts";
+import { CompanionSignIn, untilSignedOut } from "./companion-sign-in.ts";
+import { CompanionRpcRoutes, RpcRoutes } from "./rpc-routes.ts";
 import { ProcessRoots, ThreadPorts } from "../ports/service.ts";
 import {
   Headers,
@@ -143,14 +142,9 @@ import {
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-  type Rpc,
-  type RpcGroup,
-  RpcSerialization,
-  RpcServer,
 } from "../platform/unstable.ts";
 import { ThreadAssistLive } from "../helper/assist.ts";
 import { HelperScheduler } from "../helper/scheduler.ts";
-import { RpcHandlersLayer } from "../rpc/handlers/index.ts";
 import type { AgentHosts } from "../runtime/agent-hosts.ts";
 import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -279,6 +273,15 @@ export const AuthMiddleware = HttpRouter.middleware(
     const mcpTokens = yield* McpTokens;
     const companionSignIn = yield* CompanionSignIn;
     const port = serverPort(server);
+    const booted = (key: string) =>
+      HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${key}`, { status: 302 }).pipe(
+        HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
+          httpOnly: true,
+          sameSite: "strict",
+          path: "/",
+        }),
+        Effect.orDie,
+      );
     const control = yield* RemoteControl;
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -782,46 +785,20 @@ export const AuthMiddleware = HttpRouter.middleware(
                 });
             break;
           case "boot":
-            response = yield* HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${originKey}`, {
-              status: 302,
-            }).pipe(
-              HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
-                httpOnly: true,
-                sameSite: "strict",
-                path: "/",
-              }),
-              Effect.orDie,
-            );
+            response = yield* booted(originKey);
             break;
           case "companionBoot": {
             const companionKey = companionSignIn.redeem(decision.token);
             response =
               companionKey === undefined
                 ? HttpServerResponse.text("unauthorized: launch token required", { status: 401 })
-                : yield* HttpServerResponse.redirect(`/#${ORIGIN_KEY_FRAGMENT}${companionKey}`, {
-                    status: 302,
-                  }).pipe(
-                    HttpServerResponse.setCookie(tokenCookieName(port), launchCookie, {
-                      httpOnly: true,
-                      sameSite: "strict",
-                      path: "/",
-                    }),
-                    Effect.orDie,
-                  );
+                : yield* booted(companionKey);
             break;
           }
           case "companion":
-            response = yield* Effect.raceFirst(
+            response = yield* untilSignedOut(
+              companionSignIn,
               asCaller(httpEffect, markLocalApp(request)),
-              Effect.callback<HttpServerResponse.HttpServerResponse>((resume) =>
-                Effect.sync(
-                  companionSignIn.onEnd(() =>
-                    resume(
-                      Effect.succeed(HttpServerResponse.text("signed out", { status: 401 })),
-                    ),
-                  ),
-                ),
-              ),
             );
             break;
           case "bearer":
@@ -852,48 +829,6 @@ export const AuthMiddleware = HttpRouter.middleware(
   }),
   { global: true },
 );
-
-const asCaller = <A, E, R>(
-  effect: Effect.Effect<A, E, R>,
-  request: HttpServerRequest.HttpServerRequest,
-  actor?: Actor,
-) =>
-  Effect.provideService(
-    actor === undefined ? effect : Effect.provideService(effect, ReadingAs, { subject: actor.id }),
-    HttpServerRequest.HttpServerRequest,
-    actor === undefined ? unmarkActor(request) : markActor(request, actor),
-  );
-
-/**
- * Serves `group` as JSON over the `/ws` WebSocket. A handler's defect fails only its own request:
- * by default the RPC server sends it to the whole connection, and the client then fails every call
- * and stream on the socket, so one bad request reconnects every open thread.
- */
-export const rpcRoutes = <Rpcs extends Rpc.Any, E, R>(
-  group: RpcGroup.RpcGroup<Rpcs>,
-  handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, E, R>,
-  path: HttpRouter.PathInput = "/ws",
-) =>
-  RpcServer.layer(group, { disableTracing: true, disableFatalDefects: true }).pipe(
-    Layer.provide(handlers),
-    Layer.provide(RpcServer.layerProtocolWebsocket({ path })),
-    Layer.provide(RpcSerialization.layerJson),
-  );
-
-const RpcRoutes = rpcRoutes(GramRpcs.middleware(ActorGuard), RpcHandlersLayer).pipe(
-  Layer.provide(ActorGuard.layer),
-);
-
-/**
- * The same RPCs on the companion's own socket, where `CompanionGuard` refuses every one the
- * companion doesn't need. The socket, not a header, says a call is the companion's: a caller can
- * name any header on its own messages, but only the companion's sign-in reaches this path.
- */
-const CompanionRpcRoutes = rpcRoutes(
-  GramRpcs.middleware(ActorGuard).middleware(CompanionGuard),
-  RpcHandlersLayer,
-  COMPANION_SOCKET_PATH,
-).pipe(Layer.provide(ActorGuard.layer), Layer.provide(CompanionGuard.layer));
 
 /** Store, hub, runtimes, app tools and git checkouts; needs agents, hooks, git and config. */
 export const ServerCore = Layer.unwrap(
@@ -1080,6 +1015,8 @@ const websocketOptions: NodeHttpServer.Options["websocket"] & { readonly closeTi
     zlibDeflateOptions: { level: 3 },
   },
 };
+
+export { rpcRoutes } from "./rpc-routes.ts";
 
 /** The HTTP + WebSocket server on 127.0.0.1, with the core services it serves. */
 export const ServerLayer: Layer.Layer<

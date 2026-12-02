@@ -3,6 +3,8 @@ import { GramRpcs } from "@gram/contracts";
 
 import { COMPANION_RPCS, companionMay } from "./companion-guard.ts";
 
+const approval = (scope: string) => ({ kind: "approval", decision: "allow", scope });
+
 describe("the companion's reach", () => {
   it("names only RPCs that exist, and refuses every other one", () => {
     const known = new Set(GramRpcs.requests.keys());
@@ -40,7 +42,6 @@ describe("the companion's reach", () => {
   });
 
   it("approves once, never for every later session", () => {
-    const approval = (scope: string) => ({ kind: "approval", decision: "allow", scope });
     expect(companionMay("thread.respond", { answer: approval("once") })).toBe(true);
     expect(companionMay("thread.respond", { answer: approval("session") })).toBe(false);
     expect(companionMay("thread.respond", { answer: approval("always") })).toBe(false);

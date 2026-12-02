@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
+import { HttpServerResponse } from "../platform/unstable.ts";
 
 import { makeLaunchToken, tokensEqual } from "./auth.ts";
 
@@ -73,7 +74,22 @@ export const makeCompanionSignIn = (now: () => number = Date.now): CompanionSign
   };
 };
 
-/** Electron's `process.parentPort` as the server sees it. */
+/** Runs the companion's socket until it ends or the companion's sign-in does. */
+export const untilSignedOut = <E, R>(
+  signIn: CompanionSignInShape,
+  socket: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) =>
+  Effect.raceFirst(
+    socket,
+    Effect.callback<HttpServerResponse.HttpServerResponse>((resume) =>
+      Effect.sync(
+        signIn.onEnd(() =>
+          resume(Effect.succeed(HttpServerResponse.text("signed out", { status: 401 }))),
+        ),
+      ),
+    ),
+  );
+
 interface CompanionMessagePort {
   postMessage(message: unknown): void;
   on(event: "message", listener: (event: { readonly data: unknown }) => void): unknown;
