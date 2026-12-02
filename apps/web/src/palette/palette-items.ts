@@ -57,6 +57,7 @@ export interface PalettePicker {
 
 export type PaletteSectionId =
   | "destinations"
+  | "places"
   | "filtered"
   | "threads"
   | "history"
@@ -86,6 +87,10 @@ export interface PaletteSection {
 export interface PaletteSources {
   /** The places the window goes: the Inbox, Workers, Memory, Quiet, History, Usage, Settings… */
   destinations?: readonly PaletteItem[];
+  /** An embedding app's pages to find by name, listed once something is typed. */
+  places?: readonly PaletteItem[];
+  /** Their heading: "Pages" when left out. */
+  placesLabel?: string;
   threads: readonly PaletteItem[];
   /**
    * The row that hands a search to History when it matches threads that are over (archived, done
@@ -221,6 +226,7 @@ export const PALETTE_CAPS = {
   idle: { destinations: 4, threads: 3, workers: 3, commands: 8 },
   typed: {
     destinations: 4,
+    places: 4,
     threads: 6,
     workers: 5,
     features: 4,
@@ -253,8 +259,8 @@ export const byRecent = (
 /**
  * Go to first, commands behind `>` or the Actions filter. Unfiltered: destinations, the recent ones
  * first and then the suggested (Workers, Memory, Quiet…), then the latest threads and workers, each
- * group capped with a Show more row that lists the rest in place. Typed: destinations, threads, workers,
- * features, PRs and projects that match, capped the same way.
+ * group capped with a Show more row that lists the rest in place. Typed: destinations, an embedding
+ * app's pages, threads, workers, features, PRs and projects that match, capped the same way.
  */
 export function buildSections(
   raw: string,
@@ -313,6 +319,7 @@ export function buildSections(
     const typed = PALETTE_CAPS.typed;
     sections = [
       capped("destinations", "Go to", found(destinations), typed.destinations),
+      capped("places", sources.placesLabel ?? "Pages", found(sources.places), typed.places),
       capped("threads", "Threads", found(sources.threads), typed.threads),
       { id: "history", label: "History", items: found(sources.history) },
       capped("workers", "Workers", found(sources.workers), typed.workers),

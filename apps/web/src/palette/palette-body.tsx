@@ -25,6 +25,7 @@ import {
   useThreadsTitle,
   useThreadsWorkspaceNoun,
 } from "@/embed/store";
+import { embedPaletteItems } from "./embed-palette";
 import { showInbox } from "@/inbox/inbox-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
 import { useOpenBoard } from "@/orchestration/open-board";
@@ -168,6 +169,7 @@ export function PaletteBody({
   const navigate = useNavigate();
   const openSettings = useOpenSettings();
   const embedNavigation = shownNavigation(useEmbedShell((s) => s.navigation));
+  const embedPalette = useEmbedShell((s) => s.palette);
   const hostAttention = useEmbedShell((s) => s.attention !== undefined);
   const hostSettings = useEmbedShell((s) => s.settings);
   const workspaceNoun = useThreadsWorkspaceNoun();
@@ -545,18 +547,8 @@ export function PaletteBody({
       run: go("go:threads", () => void navigate({ to: "/threads" })),
     },
   ];
-  const embedDestinations: PaletteItem[] = embedNavigation.flatMap((group) =>
-    group.items.map((item) => {
-      const id = `go:embed:${group.id}/${item.id}`;
-      return {
-        id,
-        label: item.label,
-        ...(group.label === undefined ? {} : { hint: group.label, keywords: group.label }),
-        icon: "command" as const,
-        run: go(id, () => void navigate({ to: item.to })),
-      };
-    }),
-  );
+  const embed = embedPaletteItems(embedNavigation, embedPalette, (to) => void navigate({ to }));
+  const embedDestinations = embed.destinations;
   const embedPaths = new Set(
     embedNavigation.flatMap((group) => group.items.map((item) => item.to)),
   );
@@ -575,6 +567,7 @@ export function PaletteBody({
   const touch = isTouch();
   const panelBarred = useLayoutStore((s) => s.panelBarred === true);
   const actions: PaletteItem[] = [
+    ...embed.actions,
     ...(scriptThread === undefined
       ? []
       : [
@@ -1017,6 +1010,10 @@ export function PaletteBody({
                     query,
                     {
                       destinations,
+                      places: embed.places,
+                      ...(embedPalette.placesLabel === undefined
+                        ? {}
+                        : { placesLabel: embedPalette.placesLabel }),
                       threads,
                       history,
                       workers,
