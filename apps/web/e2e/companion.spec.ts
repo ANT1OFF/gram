@@ -670,6 +670,7 @@ test("All workspaces gathers both orchestrators' asks, each answer goes home, an
 test("do not disturb holds a new ask back with a count, and it drops when turned off", async ({
   page,
 }) => {
+  await page.clock.setFixedTime(new Date(2026, 5, 15, 10, 0));
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   await expect(page.getByTestId("app-shell")).toBeVisible();
