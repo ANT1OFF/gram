@@ -44,7 +44,7 @@ describe("a stand-in", () => {
       text.replace("812", "813"),
       text.replace('"size":', '"size": '),
       [lines[0], lines[1], lines[2], lines[3]].join("\n"),
-      text.replace("\n", "\r\n"),
+      [`${lines[0]}\r`, ...lines.slice(1)].join("\n"),
       "",
     ];
     for (const edited of edits) expect(parseStandIn(name, edited)).toBeUndefined();
