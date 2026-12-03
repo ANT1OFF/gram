@@ -95,7 +95,10 @@ The theme stylesheet is the source of truth; this page explains it and the habit
   in that colour ("Needs approval"), else when it was last active. A
   worker's agent mark shows only where its workspace's workers run different agents; all on one
   agent, the state dot alone marks each row and the hover names the agent. What needs you is
-  listed first.
+  listed first, but rows hold their order while the pointer is over the sidebar's lists or the
+  keyboard's focus is in them (`useHeldOrder`): states change in place, a new row joins at the
+  end, and the new order lands when the pointer and focus leave, so nothing slides from under a
+  click.
   - **The sidebar groups by state, in three sections at most:** Orchestrators (the workspaces
     where something runs or asks, and the one in view), Solo threads, and At rest at the end,
     folded until opened (kept across reloads): what needs nothing of you, the workspaces at rest
