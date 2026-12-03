@@ -418,8 +418,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     created.webContents.on("before-input-event", (_event, input) => gesture.key(input));
     created.webContents.on("before-mouse-event", (_event, mouse) => gesture.mouse(mouse));
     listening = false;
-    created.webContents.on("did-start-loading", () => {
-      if (win === created) listening = false;
+    created.webContents.on("did-start-navigation", (event) => {
+      if (event.isMainFrame && !event.isSameDocument && win === created) listening = false;
     });
     const socket = waylandHyprland();
     if (socket !== undefined && stopWatching === undefined)

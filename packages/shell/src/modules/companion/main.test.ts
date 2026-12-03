@@ -107,6 +107,28 @@ describe("installCompanion", () => {
     delete process.env["HYPRLAND_INSTANCE_SIGNATURE"];
   });
 
+  it("keeps handing commands to the page across its route changes, not across a reload", async () => {
+    const { handle, companion, companionApi } = setUp();
+    companionApi.open();
+    companion.emit("ready-to-show");
+    const own = { sender: companion.webContents };
+    const navigate = (isSameDocument: boolean) => {
+      companion.webContents.emit("did-start-loading");
+      companion.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
+    };
+    expect(await handle.get(Channels.companionCommandPending)?.(undefined, own)).toBeUndefined();
+
+    navigate(true);
+    companionApi.command("summon");
+    expect(companion.webContents.send).toHaveBeenCalledWith(Channels.companionCommand, "summon");
+
+    companion.webContents.send.mockClear();
+    navigate(false);
+    companionApi.command("summon");
+    expect(companion.webContents.send).not.toHaveBeenCalled();
+    expect(await handle.get(Channels.companionCommandPending)?.(undefined, own)).toBe("summon");
+  });
+
   it("sizes and moves the window only for the companion's own page", async () => {
     const { on, handle, companion, companionApi } = setUp();
     companionApi.open();
