@@ -4,6 +4,7 @@ import {
   isSharedPath,
   SHARED_ABSENT,
   SHARED_FILE_MAX_BYTES,
+  SHARED_FILES_MAX,
   type SharedEntry,
 } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,8 @@ import { mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withFolderLock } from "./folder-lock.ts";
 import {
+  type HashedFile,
+  type HeldBin,
   type HeldFolder,
   heldFiles,
   lstatIfThere,
@@ -97,7 +100,7 @@ const linkedIn = async (
 };
 
 /**
- * The folder at `tree` as a machine keeps it, new stand-ins named by `link`, where a file it doesn't hold may have a stand-in
+ * The folder at `tree` as a machine keeps it, where a file it doesn't hold may have a stand-in
  * beside it (`stand-in.ts`). What always holds:
  *
  * - A stand-in is never the file. Its name is never listed, read, written or removed as a file;
@@ -111,7 +114,8 @@ const linkedIn = async (
  * - A path is never left with neither while it had one. A stand-in is replaced through a held
  *   bin, put back at once when the new one can't be linked in and by the folder's next opening
  *   after a stop; the new one is flushed to disk, and its folder after the link, before the old
- *   one is dropped or a step answers. It is dropped only once the body is in its place, or on a
+ *   one is dropped or a step answers. When putting the old one back fails too, its path is held,
+ *   and every listing tries to put it back, until one does. It is dropped only once the body is in its place, or on a
  *   delete of exactly the version it names. Every path that had a stand-in, or that a step took
  *   meanwhile, is listed again under the folder's lock once the walk is done, as the steps hold
  *   that lock.
@@ -119,11 +123,16 @@ const linkedIn = async (
  *   so whoever places stand-ins (a round) must not place one for the same path between them: the
  *   round's own lock keeps that. Only a stand-in still naming the version the body replaced is
  *   dropped after it.
+ *
+ * A stand-in read once is not read again while its size and times hold. A file system that keeps
+ * no change time (FAT, exFAT) can let an edit that keeps them read as the old stand-in; every drop
+ * or replace still hashes the stand-in it takes, so that misreading can only refuse a step.
  */
-export const withStandIns = (
-  tree: SharedTree,
-  link: SharedStandInLink = moveUnlessTaken,
-): SharedStandInTree => {
+export const withStandIns = (tree: SharedTree): SharedStandInTree =>
+  standInsLinkedBy(tree, moveUnlessTaken);
+
+/** `withStandIns`, a new stand-in getting its name by `link`: how a test makes that step fail. */
+export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): SharedStandInTree => {
   const base = tree.root;
   const taking = takingIn(base);
   const trash = async (make: boolean) => {
@@ -138,6 +147,21 @@ export const withStandIns = (
     return at;
   };
   const hand = heldFiles({ base, now: Date.now, trash, moved: () => {}, forget: () => {} });
+  const stuck = new Map<string, { readonly bin: HeldBin; readonly old: HashedFile }>();
+  const putBackStuck = async () => {
+    for (const [path, { bin, old }] of stuck) {
+      const folder = await hand.folder(path, false).catch(() => undefined);
+      if (folder === undefined) continue;
+      try {
+        await hand.putBack(folder, standInName(nameOf(path)), bin, old);
+        stuck.delete(path);
+      } catch {
+        continue;
+      } finally {
+        await folder.close();
+      }
+    }
+  };
   const parsed = new Map<
     string,
     { readonly key: string; readonly read: SharedStandIn | "broken" }
@@ -272,9 +296,19 @@ export const withStandIns = (
       if (isSharedPath(of) && !isSharedHeldName(of)) again.add(of);
     }
     for (const path of parsed.keys()) if (!again.has(path)) parsed.delete(path);
-    if (again.size === 0) return { ...listing, entries };
+    if (stuck.size > 0) {
+      const before = [...stuck.keys()];
+      yield* Effect.promise(() => withFolderLock(base, putBackStuck));
+      for (const path of before) if (!stuck.has(path)) again.add(path);
+    }
+    if (again.size === 0 && stuck.size === 0) return { ...listing, entries };
     const held = [...listing.held];
+    for (const path of stuck.keys()) {
+      again.delete(path);
+      held.push(path);
+    }
     const found = new Map(entries.map((entry) => [entry.path, entry]));
+    for (const path of stuck.keys()) found.delete(path);
     const byFolder = new Map<string, string[]>();
     for (const path of [...again].toSorted()) {
       if (held.includes(path)) continue;
@@ -292,7 +326,13 @@ export const withStandIns = (
           });
       }),
     );
-    return { ...listing, entries: [...found.values()], held };
+    const unique = [...new Set(held)];
+    return {
+      ...listing,
+      entries: [...found.values()],
+      held: unique.slice(0, SHARED_FILES_MAX),
+      complete: listing.complete && unique.length <= SHARED_FILES_MAX,
+    };
   });
 
   const write: SharedTree["write"] = (request, careful) =>
@@ -377,7 +417,9 @@ export const withStandIns = (
           taking.now.delete(standInName(standIn.path));
           if (refused !== undefined) return { placed: false };
           const linked = await linkedIn(link, folder, fresh, name).catch(async (error: unknown) => {
-            await hand.putBack(folder, name, bin, old).catch(() => undefined);
+            await hand.putBack(folder, name, bin, old).catch(() => {
+              stuck.set(standIn.path, { bin, old });
+            });
             throw error;
           });
           if (linked) {
