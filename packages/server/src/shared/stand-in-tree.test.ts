@@ -223,9 +223,7 @@ describe("a round with a copy that has stand-ins", () => {
     await rm(join(host.root, standInName("a.png")));
     await rm(join(host.root, standInName("b.png")));
     await put(server.root, "b.png", "two");
-    const held = await round(agreed);
-    expect(await exists(server.root, "a.png")).toBe(true);
-    await round(held.base);
+    await round(agreed);
     expect(await exists(server.root, "a.png")).toBe(false);
     expect(await text(server.root, "b.png")).toBe("two");
     expect(await text(host.root, "b.png")).toBe("two");
