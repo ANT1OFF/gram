@@ -41,9 +41,10 @@ export const stageLineShown = (card: FeatureCard): boolean => {
 
 /**
  * A card with nothing to report: one worker at work, with no PR, no overlap, no held brief and no
- * stage of somebody's own. It is drawn as one line, its name, its worker and what the worker does,
- * and grows back into a card the moment the worker asks, fails, waits or opens a PR, or a second
- * worker joins. Its helper sentence isn't asked for: there is nothing for it to add.
+ * stage of somebody's own. It is drawn as one line, its worker and what the worker does (its
+ * title says what the feature's name would), and grows back into a card the moment the worker
+ * asks, fails, waits or opens a PR, or a second worker joins. Its helper sentence isn't asked for:
+ * there is nothing for it to add.
  */
 export const calmCard = (
   card: FeatureCard,

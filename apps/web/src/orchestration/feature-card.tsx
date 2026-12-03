@@ -14,6 +14,7 @@ import {
   CircleCheck,
   CirclePause,
   CircleX,
+  Columns3,
   Hand,
   type LucideIcon,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { Fragment, use, type MouseEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
+import { Hint } from "@/components/hint";
 import { prFactsOfCard } from "@/components/pr-facts";
 import { Button } from "@/components/ui/button";
 import { modelDisplayName } from "@/composer/models";
@@ -383,12 +385,32 @@ export const workerEndWord = (
 export const endWordOf = (card: Pick<FeatureCard, "workers">): "merged" | "delivered" =>
   card.workers.some((worker) => workerEndWord(worker) === "merged") ? "merged" : "delivered";
 
+function FeatureSheetDoor({ card }: { card: Pick<FeatureCard, "workspaceId" | "feature"> }) {
+  return (
+    <Hint
+      label={card.feature}
+      render={
+        <button
+          type="button"
+          data-testid="feature-card-open"
+          aria-label={`Open feature ${card.feature}`}
+          onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      }
+    >
+      <Columns3 aria-hidden className="size-icon-row" />
+    </Hint>
+  );
+}
+
 function MergedFeatureLine({ card }: { card: FeatureCard }) {
   const word = endWordOf(card);
+  const solo = card.workers.length === 1 ? card.workers[0] : undefined;
   return (
     <div
       role="group"
-      aria-label={`Feature ${card.feature}, ${word}`}
+      aria-label={`${solo === undefined ? `Feature ${card.feature}` : solo.title}, ${word}`}
       data-testid="feature-card"
       data-flat="true"
       data-feature={card.feature}
@@ -396,14 +418,16 @@ function MergedFeatureLine({ card }: { card: FeatureCard }) {
       data-station={card.station}
       className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 py-0.5 text-meta text-muted-foreground"
     >
-      <button
-        type="button"
-        data-testid="feature-card-open"
-        onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
-        className="max-w-full min-w-0 truncate rounded-sm text-left underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {card.feature}
-      </button>
+      {solo === undefined && (
+        <button
+          type="button"
+          data-testid="feature-card-open"
+          onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
+          className="max-w-full min-w-0 truncate rounded-sm text-left underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {card.feature}
+        </button>
+      )}
       {card.workers.map((worker) => (
         <span
           key={worker.threadId}
@@ -411,7 +435,7 @@ function MergedFeatureLine({ card }: { card: FeatureCard }) {
           data-station={worker.station}
           className="flex min-w-0 items-center gap-1.5"
         >
-          <span aria-hidden>·</span>
+          {solo === undefined && <span aria-hidden>·</span>}
           <WorkerLink threadId={worker.threadId}>{worker.title}</WorkerLink>
           {worker.prs.length > 0 && <span>{workerEndWord(worker)}</span>}
           {worker.prs.map((pr) => (
@@ -420,6 +444,7 @@ function MergedFeatureLine({ card }: { card: FeatureCard }) {
         </span>
       ))}
       {card.workers.every((worker) => worker.prs.length === 0) && <span>{word}</span>}
+      {solo !== undefined && <FeatureSheetDoor card={card} />}
     </div>
   );
 }
@@ -428,7 +453,7 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
   return (
     <div
       role="group"
-      aria-label={`Feature ${card.feature}`}
+      aria-label={worker.title}
       data-testid="feature-card"
       data-calm="true"
       data-feature={card.feature}
@@ -436,25 +461,15 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
       data-station={card.station}
       className="flex min-w-0 items-center gap-x-2 py-0.5 text-meta text-muted-foreground"
     >
-      <button
-        type="button"
-        data-testid="feature-card-open"
-        onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
-        className="max-w-[40%] min-w-0 shrink-0 truncate rounded-sm text-left font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {card.feature}
-      </button>
       <span
         data-testid="feature-card-worker"
         data-station={worker.station}
         data-dot="working"
-        className="flex min-w-0 items-center gap-2"
+        className="flex min-w-0 flex-1 items-center gap-2"
       >
         <StatusDot state="working" still />
         <span className="flex min-w-0" title={worker.model}>
-          <WorkerLink threadId={worker.threadId} className="font-normal">
-            {worker.title}
-          </WorkerLink>
+          <WorkerLink threadId={worker.threadId}>{worker.title}</WorkerLink>
         </span>
         {worker.model !== undefined && (
           <span data-testid="feature-card-model" className="shrink-0 phone:hidden">
@@ -466,6 +481,7 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
         </Swap>
         <ThreadMachineMarker threadId={worker.threadId} testId="feature-card-machine" />
       </span>
+      <FeatureSheetDoor card={card} />
     </div>
   );
 }
@@ -599,7 +615,10 @@ const LINE_ICON: Record<StreamLine["kind"], { icon: LucideIcon; className: strin
   paused: { icon: CirclePause, className: "text-muted-foreground" },
 };
 
-/** One event that spoke: "rate-headers · Rate limit merged api#431 14:12". */
+/**
+ * One event that spoke: "Rate limit merged api#431 14:12". The worker's title names it; the
+ * feature's name only stands in where there is no worker to link.
+ */
 export function StreamLineView({ line, at }: { line: StreamLine; at?: number | undefined }) {
   const tone = LINE_ICON[line.kind];
   return (
@@ -609,9 +628,10 @@ export function StreamLineView({ line, at }: { line: StreamLine; at?: number | u
       className="flex min-w-0 items-center gap-1.5 py-0.5 text-meta"
     >
       <tone.icon aria-hidden className={cn("size-icon-row shrink-0", tone.className)} />
-      {line.feature !== "" && <span className="text-muted-foreground">{line.feature}</span>}
-      {line.threadId !== undefined && (
-        <WorkerLink threadId={line.threadId}>{line.title ?? "worker"}</WorkerLink>
+      {line.threadId !== undefined ? (
+        <WorkerLink threadId={line.threadId}>{line.title ?? (line.feature || "worker")}</WorkerLink>
+      ) : (
+        line.feature !== "" && <span className="text-muted-foreground">{line.feature}</span>
       )}
       <span className={tone.className}>{line.words}</span>
       {line.pr !== undefined && <PrChip pr={line.pr} threadId={line.threadId} />}

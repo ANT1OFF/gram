@@ -119,17 +119,14 @@ function DismissReason({
 
 function AskedBy({ asker }: { asker: NonNullable<QuestionCard["asker"]> }) {
   return (
-    <>
-      <Link
-        to="/t/$threadId"
-        params={{ threadId: asker.threadId }}
-        onClick={() => useLayoutStore.getState().openThread(asker.threadId)}
-        className="font-medium hover:text-foreground hover:underline"
-      >
-        {asker.title}
-      </Link>
-      {asker.feature !== "" && <span> · {asker.feature}</span>}
-    </>
+    <Link
+      to="/t/$threadId"
+      params={{ threadId: asker.threadId }}
+      onClick={() => useLayoutStore.getState().openThread(asker.threadId)}
+      className="font-medium hover:text-foreground hover:underline"
+    >
+      {asker.title || asker.feature}
+    </Link>
   );
 }
 

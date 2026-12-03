@@ -42,7 +42,7 @@ describe("a worker's question as an ask", () => {
       ids: ["worker-question:w1:WQ1"],
       icon: "question",
       lead: "Should a deleted cart answer 404 or 410?",
-      context: "cart · Cart API",
+      context: "Cart API",
       description: "Orchestrator: Affects Cart client too.",
     });
     expect(ask.options.map((option) => [option.label, option.recommended])).toEqual([
