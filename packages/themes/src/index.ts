@@ -2,6 +2,7 @@ export * from "./accents.ts";
 export * from "./color.ts";
 export * from "./charts.ts";
 export * from "./css.ts";
+export * from "./gradient-ids.ts";
 export * from "./gradients.ts";
 export * from "./looks.ts";
 export * from "./palette.ts";

@@ -1,0 +1,28 @@
+/**
+ * The gradients' ids, apart from what draws them (`GRADIENTS`), so code that only has to know a
+ * gradient by name, such as reading a stored preference before first paint, loads none of it.
+ */
+export const GRADIENT_IDS = [
+  "snow-country",
+  "lantern-dusk",
+  "harbor-dawn",
+  "tottori",
+  "deep-blue",
+  "ink-blue",
+  "midnight-harbor",
+] as const;
+
+export type GradientId = (typeof GRADIENT_IDS)[number];
+
+export const isGradientId = (value: unknown): value is GradientId =>
+  typeof value === "string" && (GRADIENT_IDS as readonly string[]).includes(value);
+
+/** The colours of a gradient a person makes: top to bottom, and a glow low on the right. */
+export interface CustomGradient {
+  readonly top: string;
+  readonly middle: string;
+  readonly bottom: string;
+  readonly glow: string;
+}
+
+export const CUSTOM_GRADIENT_KEYS = ["top", "middle", "bottom", "glow"] as const;

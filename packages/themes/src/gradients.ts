@@ -1,4 +1,5 @@
 import { composite, contrastRatio, hexToOklch, mix, normalizeHex, oklchToHex } from "./color.ts";
+import type { CustomGradient, GradientId } from "./gradient-ids.ts";
 import type { Mode, Palette } from "./palette.ts";
 
 /** One colour stop of a gradient layer: where it sits (0..100), its colour and its opacity. */
@@ -168,24 +169,7 @@ export const GRADIENTS = [
       },
     ],
   },
-] as const satisfies readonly Gradient[];
-
-export type GradientId = (typeof GRADIENTS)[number]["id"];
-
-export const GRADIENT_IDS: readonly GradientId[] = GRADIENTS.map((gradient) => gradient.id);
-
-export const isGradientId = (value: unknown): value is GradientId =>
-  typeof value === "string" && (GRADIENT_IDS as readonly string[]).includes(value);
-
-/** The colours of a gradient a person makes: top to bottom, and a glow low on the right. */
-export interface CustomGradient {
-  readonly top: string;
-  readonly middle: string;
-  readonly bottom: string;
-  readonly glow: string;
-}
-
-export const CUSTOM_GRADIENT_KEYS = ["top", "middle", "bottom", "glow"] as const;
+] as const satisfies readonly (Gradient & { readonly id: GradientId })[];
 
 /** A person's gradient as layers; its mode is the one its colours are nearest to. */
 export function customGradient(colors: CustomGradient): Gradient {

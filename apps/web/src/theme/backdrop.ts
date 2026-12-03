@@ -1,7 +1,5 @@
 import {
   ACCENT_SEPARATOR,
-  chartColors,
-  derivePalette,
   isAccentId,
   isGradientId,
   isSceneId,
@@ -12,12 +10,7 @@ import {
 
 import type { syncGradient } from "./backdrop-gradient";
 import type { syncScene } from "./backdrop-scene";
-import {
-  parseChartColors,
-  parseGradientColors,
-  type ThemeAttributes,
-  type ThemePrefs,
-} from "./theme";
+import { parseGradientColors, type ThemeAttributes, type ThemePrefs } from "./theme";
 
 const STYLE_ID = "gram-look";
 const CHART_STYLE_ID = "gram-chart-colors";
@@ -48,17 +41,7 @@ export function accentCss(
   return palette?.id.includes(ACCENT_SEPARATOR) ? paletteCss(palette) : "";
 }
 
-/**
- * The chart colours the person chose, over the palette's own and an embedding app's: only the
- * slots they set, so the rest keep following those (slot 1 the accent).
- */
-export function chartCss(palette: Palette | undefined, stored: string | undefined): string {
-  const chosen = parseChartColors(stored);
-  if (!palette || !chosen.some(Boolean)) return "";
-  const colors = chartColors(palette.mode, derivePalette(palette).colors.accent, chosen);
-  const set = colors.flatMap((color, i) => (chosen[i] ? [` --chart-${i + 1}: ${color};`] : []));
-  return `:root[data-palette][data-mode] {${set.join("")} }`;
-}
+const latestChartColors = new WeakMap<Document, string | undefined>();
 
 function writeStyle(doc: Document, id: string, css: string) {
   let style = doc.getElementById(id);
@@ -81,7 +64,14 @@ export function syncLookStyle(
 ): void {
   writeStyle(doc, STYLE_ID, accentCss(attrs, palettes));
   const palette = renderedPalette(attrs, palettes);
-  writeStyle(doc, CHART_STYLE_ID, chartCss(palette, choices.chartColors));
+  const charts = choices.chartColors;
+  latestChartColors.set(doc, charts);
+  if (charts)
+    void import("./chart-style").then((loaded) => {
+      if (latestChartColors.get(doc) === charts)
+        writeStyle(doc, CHART_STYLE_ID, loaded.chartCss(palette, charts));
+    });
+  else writeStyle(doc, CHART_STYLE_ID, "");
 
   const scene = attrs["data-backdrop"];
   const asked = () => doc.documentElement.getAttribute("data-backdrop") ?? scene;
