@@ -143,9 +143,11 @@ export const tooManyDeletes = (
  * neither deleted nor copied up, and names them in `unread`.
  *
  * A stand-in's name (`stand-in.ts`) is never carried, from either side, and a path whose stand-in
- * the machine lists as a plain file (a host from before stand-ins) is held there. A `remote` entry,
+ * the machine lists as a plain file (a host from before stand-ins), or as held while it has no file
+ * at that path (a stand-in that isn't valid), is held there. A `remote` entry,
  * a stand-in on the machine, never goes up: the control plane's version comes down over it, or,
- * when the control plane has none, the stand-in is dropped. Those drops count toward
+ * when the control plane has none, the stand-in is dropped, if the two agreed on the path or a
+ * tool deleted it: a first copy drops none. Those drops count toward
  * `tooManyDeletes` as any delete on the machine does, past a tool's own deletes, so they can't
  * hide a loss on the control plane; a refused one leaves the stand-in and what was agreed for it.
  * When the tools' deletes can't be read, no stand-in is dropped.
@@ -197,9 +199,13 @@ const planFiles = (
   const onServer = byPath(server);
   const onHost = byPath(host);
   const held = new Set([...server.held, ...host.held]);
-  for (const path of [...host.entries.map((entry) => entry.path), ...host.held]) {
-    const beside = standingFor(path);
+  for (const entry of host.entries) {
+    const beside = standingFor(entry.path);
     if (beside !== undefined) held.add(beside);
+  }
+  for (const path of host.held) {
+    const beside = standingFor(path);
+    if (beside !== undefined && !onHost.has(beside)) held.add(beside);
   }
   const paths = new Set([...onServer.keys(), ...onHost.keys(), ...Object.keys(base)]);
   const steps: SharedStep[] = [];
@@ -229,7 +235,11 @@ const planFiles = (
     if (h?.remote === true) {
       if (s !== undefined)
         steps.push({ kind: "copy", from: "server", entry: s, ifMatch: h.sha256 });
-      else if (intended !== "unknown" && !keepStandIns.has(path))
+      else if (
+        intended !== "unknown" &&
+        !keepStandIns.has(path) &&
+        (was !== undefined || intended.has(path))
+      )
         steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256, standIn: true });
       else if (was !== undefined) settled[path] = was;
       continue;

@@ -2,6 +2,7 @@ import { SHARED_ABSENT, type SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -195,14 +196,14 @@ describe("a copy with stand-ins", () => {
 });
 
 describe("a round with a copy that has stand-ins", () => {
-  it("brings the body down over a stand-in, and never sends a stand-in up", async () => {
+  it("brings the body down over a stand-in, never sends one up, and drops none on a first copy", async () => {
     await put(server.root, "a.png", "pixels");
     await putStandIn(host.root, standInOf("a.png", "pixels"));
     await putStandIn(host.root, standInOf("gone.png", "was here"));
     const done = await round(NO_BASE);
     expect(await text(host.root, "a.png")).toBe("pixels");
     expect(await exists(host.root, standInName("a.png"))).toBe(false);
-    expect(await exists(host.root, standInName("gone.png"))).toBe(false);
+    expect(await exists(host.root, standInName("gone.png"))).toBe(true);
     expect(await exists(server.root, "gone.png")).toBe(false);
     expect(await readdir(server.root)).not.toContain(standInName("a.png"));
     expect(done.base.files).toEqual({ "a.png": sha("pixels") });
@@ -261,7 +262,7 @@ describe("planning a round against stand-ins", () => {
         entryOf("b", "edited", 9, true),
         entryOf("c", "x", 9, true),
       ]),
-      { files: { a: sha("agreed"), b: sha("agreed") } },
+      { files: { a: sha("agreed"), b: sha("agreed"), c: sha("x") } },
     );
     expect(plan.steps.filter((step) => step.kind === "copy" && step.from === "host")).toEqual([]);
     expect(plan.steps).toContainEqual({
@@ -323,5 +324,82 @@ describe("planning a round against stand-ins", () => {
     expect(plan.steps.map((step) => (step.kind === "copy" ? step.entry.path : step.path))).toEqual([
       `${name}x`,
     ]);
+  });
+});
+
+const caseBlind = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "gram-case-"));
+  try {
+    writeFileSync(join(probe, "Probe"), "");
+    return existsSync(join(probe, "probe"));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+describe("what the review of the stand-ins found", () => {
+  it.skipIf(!caseBlind)(
+    "keeps the stand-in when the file beside it is another spelling of its name",
+    async () => {
+      const frame = standInOf("foo", "the real foo");
+      await putStandIn(host.root, frame);
+      await put(host.root, "FOO", "another file");
+      const listing = await run(host.list);
+      expect(listed(listing, "foo")).toMatchObject({ sha256: frame.sha256, remote: true });
+      expect(listed(listing, "FOO")).toMatchObject({ sha256: sha("another file") });
+      expect(await exists(host.root, standInName("foo"))).toBe(true);
+    },
+  );
+
+  it("drops no stand-in on a first copy, and one a tool deleted even then", () => {
+    const plan = planRound(
+      listingOf([]),
+      listingOf([entryOf("kept", "k", 1, true), entryOf("gone", "g", 1, true)]),
+      NO_BASE,
+      new Map([["gone", { removed: sha("g"), earlier: [] }]]),
+    );
+    expect(plan.steps).toEqual([
+      { kind: "delete", on: "host", path: "gone", ifMatch: sha("g"), standIn: true },
+    ]);
+  });
+
+  it("holds a person's own .gram-remote file beside a real file, and keeps the real file in step", async () => {
+    await put(host.root, "notes", "mine");
+    await put(host.root, standInName("notes"), "my notes about notes");
+    const listing = await run(host.list);
+    expect(listed(listing, "notes")).toMatchObject({ sha256: sha("mine") });
+    expect(listing.held).toEqual([standInName("notes")]);
+    await run(syncRound(server, host, NO_BASE));
+    expect(await text(server.root, "notes")).toBe("mine");
+    expect(await exists(server.root, standInName("notes"))).toBe(false);
+  });
+
+  it("drops after a body only the stand-in for the version the body replaced", async () => {
+    const one = standInOf("a.png", "one");
+    const two = standInOf("a.png", "two");
+    await putStandIn(host.root, one);
+    const racing = withStandIns({
+      ...host,
+      write: (request, careful) =>
+        Effect.promise(() => putStandIn(host.root, two)).pipe(
+          Effect.andThen(host.write(request, careful)),
+        ),
+    });
+    expect(await run(racing.write(whole("a.png", "one", one.sha256)))).toMatchObject({
+      placed: true,
+    });
+    expect(await text(host.root, standInName("a.png"))).toBe(standInText(two));
+  });
+
+  it("waits for a stop's held stand-in to be put back before placing one over it", async () => {
+    const old = standInOf("f.png", "one");
+    const bin = join(host.root, ".gram-trash", "1790000000000-abcd.held");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, standInName("f.png")), standInText(old));
+    const fresh = withStandIns(sharedTree(host.root));
+    expect(await run(fresh.placeStandIn(standInOf("f.png", "two"), old.sha256))).toEqual({
+      placed: true,
+    });
+    expect(listed(await run(fresh.list), "f.png")?.sha256).toBe(sha("two"));
   });
 });
