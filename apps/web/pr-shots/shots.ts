@@ -10,6 +10,7 @@ import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
+import { PATH_MENTION_SHOTS } from "./path-mention-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
 
@@ -6796,6 +6797,7 @@ export const SHOTS: readonly Shot[] = [
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
   ...PENDING_BUTTON_SHOTS,
+  ...PATH_MENTION_SHOTS,
 ];
 
 /**
