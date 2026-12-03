@@ -138,7 +138,7 @@ export interface SessionLifecycleDeps {
     { readonly path: string; readonly status: SharedNoteStatus | undefined } | undefined
   >;
   /** Brings the shared-folder files `text` names to the thread's machine before it is delivered. */
-  readonly namedShared?: (thread: Thread, text: string) => Effect.Effect<void>;
+  readonly namedShared?: (thread: Thread, text: string, steer: boolean) => Effect.Effect<void>;
   /** The machines a thread's attached repos are on, to read their rules for its session. */
   readonly workerHosts: Pick<WorkerHostsShape, "get">;
 }
@@ -696,7 +696,7 @@ const sessionLifecycle = ({
             rt.session =
               namedShared === undefined
                 ? session
-                : withNamedSharedFiles(session, (text) => namedShared(thread, text));
+                : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
             if (arrival.marker !== undefined)
               yield* appendDataPart(

@@ -31,9 +31,9 @@ export const namedSharedPaths = (text: string): ReadonlyArray<string> => {
  */
 export const withNamedSharedFiles = (
   session: AgentSession,
-  bring: (text: string) => Effect.Effect<void>,
+  bring: (text: string, steer: boolean) => Effect.Effect<void>,
 ): AgentSession => ({
   ...session,
-  send: (...args) => bring(args[0].text).pipe(Effect.andThen(session.send(...args))),
-  steer: (...args) => bring(args[0].text).pipe(Effect.andThen(session.steer(...args))),
+  send: (...args) => bring(args[0].text, false).pipe(Effect.andThen(session.send(...args))),
+  steer: (...args) => bring(args[0].text, true).pipe(Effect.andThen(session.steer(...args))),
 });
