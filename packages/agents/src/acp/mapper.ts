@@ -5,6 +5,8 @@ import type {
   GramUIMessageChunk,
   MessageId,
   PlanItem,
+  Question,
+  QuestionRequest,
   RequestId,
   TokenUsage,
 } from "@gram/contracts";
@@ -79,6 +81,15 @@ export interface AcpMapper {
   exited(): ReadonlyArray<AgentEvent>;
   /** A `session/request_permission`, shown as an approval card under `requestId`. */
   permission(requestId: RequestId, params: Json): ReadonlyArray<AgentEvent>;
+  /**
+   * An `elicitation/create` form, shown as a question card under `requestId` that only a person
+   * answers (`QuestionRequest.personOnly`), beside the call `toolCallId` when it is the turn's.
+   */
+  question(
+    requestId: RequestId,
+    questions: ReadonlyArray<Question>,
+    toolCallId: string | undefined,
+  ): ReadonlyArray<AgentEvent>;
   /** The card for `requestId` was answered, or its turn ended. */
   resolved(requestId: RequestId): ReadonlyArray<AgentEvent>;
   /** The session's prices summed so far, in US dollars. */
@@ -420,6 +431,27 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     return out;
   };
 
+  const question = (
+    requestId: RequestId,
+    questions: ReadonlyArray<Question>,
+    toolCallId: string | undefined,
+  ): ReadonlyArray<AgentEvent> => {
+    const request: QuestionRequest = {
+      kind: "question",
+      id: requestId,
+      personOnly: true,
+      ...(toolCallId !== undefined && turn?.tools.has(toolCallId) === true
+        ? { toolUseId: toolCallId }
+        : {}),
+      questions,
+    };
+    asked.add(requestId);
+    return [
+      { type: "request", request },
+      { type: "status", status: "awaitingInput" },
+    ];
+  };
+
   return {
     update,
     started: () => {
@@ -437,6 +469,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       return out;
     },
     permission,
+    question,
     resolved: (requestId) => {
       if (!asked.delete(requestId)) return [];
       return [

@@ -196,3 +196,30 @@ export const SESSION_INITIALIZE_PARAMS = {
   },
   clientInfo: CLIENT_INFO,
 };
+
+/**
+ * `SESSION_INITIALIZE_PARAMS` with form elicitation on, for a session `formsOffered` says may ask
+ * the person forms. URL elicitation stays off.
+ */
+export const FORMS_INITIALIZE_PARAMS = {
+  ...SESSION_INITIALIZE_PARAMS,
+  clientCapabilities: {
+    ...SESSION_INITIALIZE_PARAMS.clientCapabilities,
+    elicitation: { form: {} },
+  },
+};
+
+/**
+ * Whether a session offers its agent forms: only where the agent's are shown as cards
+ * (`AgentCapabilities.userQuestions`), the control plane lets only a person answer them
+ * (`OpenSessionOptions.personAnswersForms`), and the session may wait on the person
+ * (`noBlockingAsk` off). A control plane or host built before forms never sets the second, so its
+ * sessions never get one.
+ */
+export const formsOffered = (
+  spec: Pick<AcpAgentSpec, "capabilities">,
+  options: Pick<OpenSessionOptions, "personAnswersForms" | "noBlockingAsk">,
+): boolean =>
+  spec.capabilities.userQuestions &&
+  options.personAnswersForms === true &&
+  options.noBlockingAsk !== true;

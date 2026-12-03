@@ -88,6 +88,7 @@ import {
   type WorkerState,
   type WorkspaceId,
   isSpendCap,
+  type PendingRequest,
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
@@ -1657,6 +1658,14 @@ export const QUESTION_WAKE_MS = 60_000;
 export const requestWakeMs = (kind: string): number =>
   kind === "question" ? QUESTION_WAKE_MS : REQUEST_PENDING_WAKE_MS;
 
+/**
+ * The kind a worker's pending request is listed and woken under: an agent's form
+ * (`QuestionRequest.personOnly`) as `form`, which only the person answers, so the ledger and its
+ * wakes never offer it to `answer_worker` and it waits as long as the user's other requests.
+ */
+export const pendingKind = (request: PendingRequest): string =>
+  request.kind === "question" && request.personOnly === true ? "form" : request.kind;
+
 /** A PR badge reduced to what a wake turns on. */
 export interface PrMark {
   /** The PR's number, so a worker moving to another PR reads as that one opening. */
@@ -1681,7 +1690,7 @@ export type WakeEvent =
   | {
       readonly type: "requestPending";
       readonly worker: string;
-      /** `approval`, `question` or `plan`. */
+      /** `approval`, `question`, `plan` or `form` (`pendingKind`). */
       readonly kind: string;
       readonly pendingMs: number;
     }

@@ -35,6 +35,7 @@ import {
 } from "../ledger.ts";
 import { activeHolds, limitUses, subscriptionAgents, subscriptionLimits } from "../limit-pause.ts";
 import { wakesOf } from "../outbox.ts";
+import { pendingKind } from "../rules.ts";
 import { ledgerQuestions } from "../worker-questions.ts";
 import { heldOf, extraRepoFactsOf, workersOf, clipped, type OrchestrationKit } from "./kit.ts";
 import type { WorkerQuestions } from "./questions.ts";
@@ -120,7 +121,7 @@ export const makeLedgerWatch = (
           const pendingRequests = requests.map((request): WorkerPendingRequest => {
             const askedAt = requestSeen.get(request.id)?.at;
             return {
-              kind: request.kind,
+              kind: pendingKind(request),
               ageMin: Math.max(0, Math.floor((now - (askedAt ?? now)) / 60_000)),
               ...(askedAt === undefined ? {} : { askedAt }),
               requestId: request.id,
