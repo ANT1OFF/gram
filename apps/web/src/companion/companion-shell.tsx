@@ -158,6 +158,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
     (where === undefined ? undefined : { kind: "other" as const, label: where });
   const settled =
     target === undefined || (target.status !== "running" && target.status !== "starting");
+  const working = !settled || workers !== undefined;
 
   useTrayWorkspaces(windowed, currentChoice(scope, focusId));
   useCompanionCommands(windowed);
@@ -204,6 +205,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             open={open}
             plan={plan}
             busy={busy}
+            working={working}
             focus={focus}
             side={side}
           />
@@ -223,9 +225,11 @@ function Bubble({
   open,
   plan,
   busy,
+  working,
   focus,
   side,
 }: {
+  working: boolean;
   focus?: FocusThread | undefined;
   side: Side.SideView;
   open: readonly CompanionTask[];
@@ -326,6 +330,7 @@ function Bubble({
         tasks={open}
         plan={plan}
         busy={busy}
+        working={working}
         icons={
           <>
             {target !== undefined && (
@@ -383,7 +388,12 @@ function Bubble({
             tools={
               <>
                 <TalkTool threadId={target.thread.id} talk={talk} onToggle={toggleTalk} />
-                <ActivityTool threadId={target.thread.id} busy={busy} plan={plan} tasks={open} />
+                <ActivityTool
+                  threadId={target.thread.id}
+                  working={working}
+                  plan={plan}
+                  tasks={open}
+                />
               </>
             }
             to={
