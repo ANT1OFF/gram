@@ -587,16 +587,19 @@ export const sharedTree = (
         const info = await lstat(target);
         knowAs(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
       };
+      const takenBackIfLedElsewhere = async () => {
+        if (await folder.stillThere()) return false;
+        const [mine, landed] = await Promise.all([lstatIfThere(incoming), lstat(target)]);
+        if (mine === undefined || (mine.ino === landed.ino && mine.dev === landed.dev))
+          await rm(target, { force: true });
+        return true;
+      };
       if (ifMatch === SHARED_ABSENT) {
         if (there !== undefined) return { placed: false };
         if (!room.within(0)) throw full(path);
         if (!(await nameUnlessTaken(incoming, target))) return { placed: false };
-        if (!(await folder.stillThere())) {
-          const [mine, landed] = await Promise.all([lstatIfThere(incoming), lstat(target)]);
-          if (mine === undefined || (mine.ino === landed.ino && mine.dev === landed.dev))
-            await rm(target, { force: true });
+        if (await takenBackIfLedElsewhere())
           throw invalid(`${path} isn't inside the shared folder`);
-        }
         room.release(incoming, size);
         await placedAs();
         return { placed: true };
@@ -614,8 +617,9 @@ export const sharedTree = (
         await hand.putBack(folder, name, bin, old);
         throw error;
       });
-      if (!taken) {
+      if (!taken || (await takenBackIfLedElsewhere())) {
         const back = await hand.putBack(folder, name, bin, old);
+        if (taken) throw invalid(`${path} isn't inside the shared folder`);
         return "left" in back ? { placed: false, displaced: back.left } : { placed: false };
       }
       room.release(incoming, size);
