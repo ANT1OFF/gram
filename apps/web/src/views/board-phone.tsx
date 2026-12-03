@@ -152,7 +152,7 @@ function TaskCard({
         <WorkerPrChips
           threadId={worker.threadId}
           cardPrs={worker.prs}
-          className="relative ml-auto min-w-0 shrink-0"
+          className="relative ml-auto max-w-full min-w-0 shrink-0"
         />
       </span>
     </li>

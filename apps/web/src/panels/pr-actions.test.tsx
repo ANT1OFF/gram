@@ -218,7 +218,10 @@ describe("PrActions when blocked", () => {
       "Review bot: 2 blocking findings",
     ]);
     const row = within(screen.getByTestId("pr-actions")).getAllByRole("button");
-    expect(row.map((button) => button.textContent)).toEqual(["Inspect test (windows) job"]);
+    expect(row.map((button) => button.textContent)).toEqual([
+      "Inspect test (windows) job",
+      "Ask agent to fix",
+    ]);
     expect(screen.queryByTestId("pr-merge")).toBeNull();
     fireEvent.click(row[0]!);
     expect(onBlocker).toHaveBeenCalledWith({
@@ -251,11 +254,30 @@ describe("PrActions when blocked", () => {
     expect((await screen.findByRole("status")).textContent).toBe("Sent to the agent");
   });
 
+  it("asks the agent to fix the failing checks, naming each with its link", async () => {
+    const send = vi.fn(async () => ({ queued: false }) as never);
+    renderWithApi(
+      <PrActions threadId={T} detail={detail()} merge="blocked" onBlocker={vi.fn()} />,
+      {
+        prMergeOptions: options(),
+        send,
+      },
+    );
+    fireEvent.click(screen.getByTestId("pr-fix-action"));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const failing = detail().checkRuns.find((run) => run.status === "failing")!;
+    const text = (send.mock.calls[0] as unknown as [ThreadId, { text: string }])[1].text;
+    expect(text).toContain("PR #412");
+    expect(text).toContain(`${failing.name}: ${failing.link}`);
+    expect((await screen.findByRole("status")).textContent).toBe("Sent to the agent");
+  });
+
   it("offers no step it can't take: without onBlocker, a check's evidence isn't offered", () => {
     renderWithApi(<PrActions threadId={T} detail={detail()} merge="blocked" />, {
       prMergeOptions: options(),
     });
     expect(screen.queryByTestId("pr-next-action")).toBeNull();
+    expect(screen.getByTestId("pr-fix-action").dataset["action"]).toBe("fixChecks");
     expect(screen.getByRole("button", { name: "Merge…" }).dataset["blocked"]).toBe("true");
   });
 

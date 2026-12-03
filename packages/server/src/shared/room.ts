@@ -120,6 +120,10 @@ export const sharedRoom = (
       files.add(-size);
       trash.add(size);
     },
+    /** A file of `size` bytes in the trash is gone from it: dropped, or moved out of the folder. */
+    untrashed: (size: number) => {
+      trash.add(-size);
+    },
     countTrash,
     /**
      * A listing's count of the folder's files: `count` walks them, skipping incoming files still

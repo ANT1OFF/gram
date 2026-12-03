@@ -37,9 +37,13 @@ import {
 } from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
+import { type SharedManage, sharedManage } from "./manage.ts";
+import { tidyNotice } from "./tidy.ts";
+import { sharedLog } from "./shared-log.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
+export type { SharedManage } from "./manage.ts";
 export { sessionFolder, unarrivedFiles } from "./copy-status.ts";
 export { sharedFolderNote } from "./note.ts";
 import {
@@ -130,6 +134,25 @@ export interface SharedFoldersShape {
    * at that hash. `undefined` for a thread with no folder.
    */
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
+  /**
+   * The files under `prefix` (relative to the folder, `""` for all of it) in the control plane's
+   * copy, by path; `undefined` for a thread with no folder, or when the copy can't be listed.
+   */
+  readonly filesUnder: (
+    thread: Thread,
+    prefix: string,
+  ) => Effect.Effect<ReadonlyArray<string> | undefined>;
+  /**
+   * Asks for `paths`' bodies on the machine a thread runs on: a lazy copy brings them in its
+   * rounds from then on, in place of their stand-ins, and so does a copy whose stand-in beside a
+   * path isn't one Gram wrote. Nothing for a thread on this machine.
+   */
+  readonly pin: (thread: Thread, paths: ReadonlyArray<string>) => Effect.Effect<void>;
+  /**
+   * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
+   * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
+   */
+  readonly manage: SharedManage;
 }
 
 export class SharedFolders extends Context.Service<SharedFolders, SharedFoldersShape>()(
@@ -191,24 +214,31 @@ export const makeSharedFolders = (
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
   versions?: Pick<
     Parameters<typeof makeSharedStore>[1],
-    "sql" | "threads" | "maxBytes" | "keepFor"
+    "sql" | "threads" | "maxBytes" | "keepFor" | "archiveKeepFor"
   > & {
     readonly every?: Duration.Input;
   },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) => ({
-      setAside: (absolute, size) =>
-        store?.setAside(WorkspaceId.make(workspaceId), absolute, size) ??
-        Promise.resolve(undefined),
-      trashed: (absolute, kept) => store?.trashed(absolute, kept),
-    }));
+    const treeOf = sharedTrees(
+      join(dataDir, "shared"),
+      (workspaceId) =>
+        versions === undefined
+          ? {}
+          : {
+              claimReplaced: (held, size) =>
+                store?.claimReplaced(WorkspaceId.make(workspaceId), held, size) ??
+                Promise.resolve(undefined),
+            },
+      (tree) => tree,
+    );
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();
     const mirrors = yield* FiberMap.make<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
+    const pinned = new Map<string, Set<string>>();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -250,6 +280,12 @@ export const makeSharedFolders = (
           if (typeof parsed !== "object" || parsed === null || !("files" in parsed)) return NO_BASE;
           const { files } = parsed;
           if (typeof files !== "object" || files === null) return NO_BASE;
+          const paths = (key: string) => {
+            const value: unknown = (parsed as Record<string, unknown>)[key];
+            return Array.isArray(value)
+              ? value.filter((path): path is string => typeof path === "string")
+              : undefined;
+          };
           const named = (key: string) => {
             const value: unknown = (parsed as Record<string, unknown>)[key];
             return typeof value === "string" ? value : undefined;
@@ -262,6 +298,8 @@ export const makeSharedFolders = (
             ),
             server: named("server"),
             host: named("host"),
+            remote: paths("remote"),
+            vanishing: paths("vanishing"),
           };
         } catch {
           return NO_BASE;
@@ -288,12 +326,19 @@ export const makeSharedFolders = (
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
     const speak = speakOf(tell, told);
+    const log = versions === undefined ? undefined : sharedLog(versions.sql);
     const store =
       versions === undefined
         ? undefined
         : yield* makeSharedStore(dataDir, {
             ...versions,
             every: versions.every ?? every,
+            swept: (workspaceId, latest, now) =>
+              Effect.gen(function* () {
+                const reads = yield* sharedLog(versions.sql).reads(workspaceId);
+                const tidy = tidyNotice(workspaceId, latest, reads, now);
+                yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
+              }).pipe(Effect.ignore),
             trouble: (workspaceId, trouble, holds) =>
               tell(
                 `store-${trouble} server ${workspaceId}`,
@@ -372,7 +417,11 @@ export const makeSharedFolders = (
                   there.side,
                   base,
                   { ...budget, enough: () => isFlushing(key) },
-                  { planned: kept.planned },
+                  {
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                    lazy: { pinned: pinned.get(key) ?? new Set() },
+                  },
                 )
               : syncRound(
                   own.side,
@@ -383,7 +432,11 @@ export const makeSharedFolders = (
                     within: Duration.infinity,
                     until: kind.flushUntil,
                   },
-                  { upOnly: true, planned: kept.planned },
+                  {
+                    upOnly: true,
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                  },
                 )
           ).pipe(Effect.ensuring(kept.ended));
           if (JSON.stringify(done.base) !== JSON.stringify(base))
@@ -591,11 +644,43 @@ export const makeSharedFolders = (
         ),
       );
 
-    const { statusOf, arrival } = copyStatus(treeOf, lastRound, store?.last);
+    const pin: SharedFoldersShape["pin"] = (thread, paths) =>
+      Effect.sync(() => {
+        const workspaceId = thread.workspaceId;
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        const checkout = effectiveCheckout(thread);
+        if (isLocalHost(checkout)) return;
+        const key = keyOf(hostOf(checkout), workspaceId);
+        const set = pinned.get(key) ?? new Set<string>();
+        for (const path of paths) set.add(path);
+        pinned.set(key, set);
+      });
+
+    const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
+
+    const manage = sharedManage({
+      store,
+      log,
+      rootOf: (workspaceId) =>
+        treeOf(workspaceId).pipe(
+          Effect.map((tree) => tree.root),
+          Effect.catchCause(() => Effect.succeed(undefined)),
+        ),
+      folderOf,
+      rounds: lastRound,
+      threads: versions?.threads ?? Effect.succeed([]),
+      ...(versions?.keepFor === undefined ? {} : { keepFor: versions.keepFor }),
+      ...(versions?.archiveKeepFor === undefined
+        ? {}
+        : { archiveKeepFor: versions.archiveKeepFor }),
+    });
 
     return SharedFolders.of({
+      manage,
       statusOf,
       arrival,
+      filesUnder,
+      pin,
       forSession,
       folderOf,
       flush,

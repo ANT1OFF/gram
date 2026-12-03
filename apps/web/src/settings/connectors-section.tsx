@@ -512,11 +512,12 @@ export function ConnectorsSettings() {
                         size="sm"
                         variant="ghost"
                         className="h-5 px-1 text-meta"
-                        disabled={codexSignIns.isFetching}
+                        pending={codexSignIns.isFetching}
+                        pendingLabel="Checking…"
                         title={SIGN_IN_NOTE.onRequest}
                         onClick={() => void checkCodex()}
                       >
-                        {codexSignIns.isFetching ? "Checking…" : "Check sign-ins"}
+                        Check sign-ins
                       </Button>
                     )}
                   </span>

@@ -31,7 +31,6 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
@@ -72,8 +71,6 @@ import { DictationButton } from "@/dictation/dictation-button";
 import { PressScale, RingSpinner, RunningEdge, SharedSlab, Swap } from "@/motion";
 import { useServerSettings } from "@/settings-sync/store";
 import { activityLine, backgroundWorking } from "@/sidebar/status";
-import { useDiffComments, useDiffCommentsStore, withDiffComments } from "@/stores/diff-comments";
-import { usePagePicks, usePagePicksStore, withPagePicks } from "@/stores/page-picks";
 import { useDraftStore } from "@/stores/drafts";
 import { useSuggestionsStore } from "@/stores/suggestions";
 import { useThreadsStore } from "@/stores/threads";
@@ -87,8 +84,10 @@ import { ContextRing } from "./context-ring";
 import { aboveComposer } from "./above-composer";
 import { onModelPickerAsked } from "./model-picker-request";
 import { PendingRestart } from "./pending-restart";
+import { takeTray, trayHolds, useTrayCount } from "./context-tray";
 import { DiffCommentChips } from "./diff-comment-chips";
 import { PagePickChips } from "./page-pick-chips";
+import { TextNoteChips } from "./text-note-chips";
 import { ghostOf, nextWord, stepped, typeIntoField, type Ghost } from "./ghost";
 import { usePromptHistory } from "./history";
 import { useAttachments } from "./use-attachments";
@@ -141,6 +140,7 @@ import {
   STOP_QUIET,
 } from "./styles";
 import { StashMenu, stashesQueryKey } from "./stash-menu";
+import { useComposerDrop } from "./use-composer-drop";
 import { useMentions } from "./use-mentions";
 import { clickDelivery, useHeldDelivery } from "./use-mod-held";
 import { useTypingPresence } from "./typing-presence";
@@ -189,8 +189,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const editing = useDraftStore((s) => s.edits[threadId]);
   const setText = (value: string) => useDraftStore.getState().setText(threadId, value);
   const attachments = useAttachments({ threadId });
-  const diffComments = useDiffComments(threadId);
-  const pagePicks = usePagePicks(threadId);
+  const trayCount = useTrayCount(threadId);
   const [hint, setHint] = useState<string | undefined>();
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -203,9 +202,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       clearTimeout(hintTimer.current);
     };
   }, []);
-  const [dragging, setDragging] = useState(false);
   const phone = usePhone();
-  const dragDepth = useRef(0);
   const sendHint = useShortcutHint("composer.send");
   const newDraftHint = useShortcutHint("composer.sendNewDraft");
   const stopHint = useShortcutHint("composer.stop");
@@ -253,11 +250,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const activeIndex = Math.min(slashIndex, optionCount - 1);
   const menuId = `slash-menu-${threadId}`;
   const canSend =
-    !attachments.uploading &&
-    (text.trim() !== "" ||
-      attachments.ready.length > 0 ||
-      diffComments.length > 0 ||
-      pagePicks.length > 0);
+    !attachments.uploading && (text.trim() !== "" || attachments.ready.length > 0 || trayCount > 0);
 
   const root = summary === undefined ? undefined : effectiveCheckout(summary.thread).path;
   const mentions = useMentions({
@@ -403,10 +396,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     if (
       !files.active ||
       files.uploading ||
-      (typed === "" &&
-        files.ready.length === 0 &&
-        (useDiffCommentsStore.getState().byThread[threadId]?.length ?? 0) === 0 &&
-        (usePagePicksStore.getState().byThread[threadId]?.length ?? 0) === 0)
+      (typed === "" && files.ready.length === 0 && !trayHolds(threadId))
     ) {
       files.release();
       return undefined;
@@ -420,10 +410,9 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       }
       accepted.current = undefined;
     }
-    const reviewed = useDiffCommentsStore.getState().take(threadId);
-    const pickedOnPage = usePagePicksStore.getState().take(threadId);
+    const tray = takeTray(threadId);
     const input: UserInput = {
-      text: withPagePicks(pickedOnPage, withDiffComments(reviewed, typed)),
+      text: tray.message(typed),
       ...(files.ready.length > 0 ? { attachments: files.ready } : {}),
     };
     history.push(typed);
@@ -436,8 +425,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       if (!files.restore()) return;
       const since = (useDraftStore.getState().text[threadId] ?? "").trim();
       setText([typed, since].filter(Boolean).join("\n\n"));
-      useDiffCommentsStore.getState().restore(threadId, reviewed);
-      usePagePicksStore.getState().restore(threadId, pickedOnPage);
+      tray.restore();
     };
     return {
       input,
@@ -859,22 +847,14 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     else mentions.onPaste();
   };
 
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepth.current = 0;
-    setDragging(false);
-    attachments.add(event.dataTransfer.files);
-  };
-  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    dragDepth.current += 1;
-    setDragging(true);
-  };
-  const onDragLeave = () => {
-    if (dragDepth.current === 0) return;
-    dragDepth.current -= 1;
-    if (dragDepth.current === 0) setDragging(false);
-  };
+  const drop = useComposerDrop({
+    threadId,
+    root,
+    field: fieldRef,
+    attach: attachments.add,
+    setText,
+    hint: flash,
+  });
 
   const model = summary?.thread.model;
   const models = useModels(model?.agent ?? "claude", model?.profileId);
@@ -1137,12 +1117,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         from={handoff}
         onArrived={() => useSlabHandoff.getState().done()}
         data-surface="composer"
-        data-dragging={dragging ? "true" : undefined}
         className={cn(SLAB, "group/composer @container/composer thread-column")}
-        onDragOver={(event) => event.preventDefault()}
-        onDragEnter={onDragEnter}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
+        {...drop.props}
       >
         {(running || background) && <RunningEdge moving={focused} />}
         {menuOpen &&
@@ -1167,6 +1143,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         )}
         <DiffCommentChips threadId={threadId} className="px-3 pt-3" />
         <PagePickChips threadId={threadId} className="px-3 pt-3" />
+        <TextNoteChips threadId={threadId} className="px-3 pt-3" />
         <AttachmentChips
           items={attachments.items}
           onRemove={attachments.remove}

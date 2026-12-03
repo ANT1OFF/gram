@@ -11,6 +11,7 @@ import {
   type SharedListing,
 } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
+import { standingFor } from "./stand-in.ts";
 import type { SharedStoreTrouble } from "./shared-store.ts";
 import type { SharedRefusal, SharedSide } from "./sync.ts";
 import { SHARED_FOLDER_FULL } from "./tree.ts";
@@ -20,8 +21,11 @@ export interface SharedNotice {
   readonly workspaceId: WorkspaceId;
   /** The machine whose copy it is about; absent for the control plane's own copy. */
   readonly hostId?: HostId;
-  readonly kind: "files" | "bytes" | "held" | "refused" | "store";
-  /** `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held`, `refused`, `store` are news. */
+  readonly kind: "files" | "bytes" | "held" | "refused" | "store" | "tidy";
+  /**
+   * `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held`, `refused`, `store` and
+   * `tidy` are news. `tidy` is for the orchestrator alone, which tidies without the person.
+   */
   readonly level: "near" | "limit" | "news";
   readonly title: string;
   readonly text: string;
@@ -50,12 +54,16 @@ const highestLevelSinceClear = (
 const heldToTell = (listing: SharedListing) => {
   const secret = new Set<string>();
   const large = new Set<string>();
+  const standIns = new Set<string>();
   for (const path of listing.held) {
     if (isSharedHeldName(path)) secret.add(path);
+    else if (standingFor(path) !== undefined) standIns.add(path);
     else if (isSharedPath(path)) large.add(path);
   }
-  for (const entry of listing.entries) if (isSharedHeldName(entry.path)) secret.add(entry.path);
-  return { secret, large };
+  for (const entry of listing.entries)
+    if (isSharedHeldName(entry.path)) secret.add(entry.path);
+    else if (standingFor(entry.path) !== undefined) standIns.add(entry.path);
+  return { secret, large, standIns };
 };
 
 const namedFew = (paths: ReadonlyArray<string>) =>
@@ -218,17 +226,22 @@ export const speakOf =
           );
 
         const heldKey = about("held");
-        const { secret, large } = heldToTell(listing);
-        const state = [...[...secret].map((p) => `s:${p}`), ...[...large].map((p) => `l:${p}`)]
+        const { secret, large, standIns } = heldToTell(listing);
+        const state = [
+          ...[...secret].map((p) => `s:${p}`),
+          ...[...large].map((p) => `l:${p}`),
+          ...[...standIns].map((p) => `r:${p}`),
+        ]
           .toSorted()
           .join("\n");
         const before = new Set((told.get(heldKey) ?? "").split("\n"));
         const newSecret = [...secret].filter((p) => !before.has(`s:${p}`)).toSorted();
         const newLarge = [...large].filter((p) => !before.has(`l:${p}`)).toSorted();
+        const newStandIns = [...standIns].filter((p) => !before.has(`r:${p}`)).toSorted();
         yield* tell(
           heldKey,
           state,
-          newSecret.length + newLarge.length === 0
+          newSecret.length + newLarge.length + newStandIns.length === 0
             ? undefined
             : {
                 workspaceId,
@@ -246,6 +259,11 @@ export const speakOf =
                     ? []
                     : [
                         `In ${copy.where}, these are over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so they stay where they were written: ${namedFew(newLarge)}.`,
+                      ]),
+                  ...(newStandIns.length === 0
+                    ? []
+                    : [
+                        `In ${copy.where}, these end in \`.gram-remote\`, the name of a stand-in for a file a machine doesn't hold, and aren't stand-ins Gram wrote, so they aren't carried between machines and the file each names is left as it is there: ${namedFew(newStandIns)}. A file of your own: rename it to share it. A stand-in that was edited: put back its text, or write the file at the path it names; deleting or renaming it deletes that file on every machine.`,
                       ]),
                 ].join(" "),
               },

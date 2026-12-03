@@ -855,6 +855,59 @@ describe("link-not-button", () => {
   });
 });
 
+describe("button-pending", () => {
+  const rule = "gram/button-pending";
+  const kit = 'import { Button } from "@/components/ui/button";\n';
+
+  it("refuses pending words swapped by hand in the kit Button's label", () => {
+    const found = lint(
+      `${kit}const a = <Button disabled={add.isPending}>{add.isPending ? "Adding…" : "Add server"}</Button>;
+      const g = <Button>{step === "opening" ? "Opening…" : "Open"}</Button>;
+      const b = (
+        <Button size="sm">
+          {pending ? "Checking out…" : needsPush ? "Push and check out" : "Check out"}
+        </Button>
+      );
+    `,
+      rule,
+      ".tsx",
+    );
+    expect(found.map((d) => d.labels[0].span.line)).toEqual([2, 3, 6]);
+    expect(found[0].message).toContain("pendingLabel");
+  });
+
+  it("allows the pending props, labels that end in an ellipsis without an action under way, and other buttons", () => {
+    expect(
+      lint(
+        `${kit}const a = <Button pending={add.isPending} pendingLabel="Adding…">Add server</Button>;
+        const b = <Button>{open ? "Hide" : "Show"}</Button>;
+        const c = <Button>{advanced ? "Advanced options…" : "Options…"}</Button>;
+        const e = <Button>{advanced ? "Billing options…" : "Billing"}</Button>;
+        const d = <p>{loading ? "Loading…" : "Done"}</p>;
+      `,
+        rule,
+        ".tsx",
+      ),
+    ).toEqual([]);
+    expect(
+      lint(
+        `import { Button } from "@base-ui/react/button";
+        const a = <Button>{busy ? "Saving…" : "Save"}</Button>;
+      `,
+        rule,
+        ".tsx",
+      ),
+    ).toEqual([]);
+  });
+
+  it.each(Object.entries(ALLOWLISTS["button-pending"].pending))(
+    "keeps exactly its listed swaps in %s",
+    (file, count) => {
+      expect(lint(readFileSync(join(root, file), "utf8"), rule, ".tsx")).toHaveLength(count);
+    },
+  );
+});
+
 describe("clock-24h", () => {
   const rule = "gram/clock-24h";
 

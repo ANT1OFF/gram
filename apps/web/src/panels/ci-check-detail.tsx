@@ -10,7 +10,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
+import { Button } from "@/components/ui/button";
 import { formatMessageTime } from "@/lib/time";
+
+import { fixJobMessage, jobUrl } from "./pr-blockers";
+import { Notice, useReviewAction } from "./review/review-thread-card";
 
 /**
  * Expansion is the only fetch trigger; evidence has no persisted cache or automatic retries.
@@ -51,6 +55,7 @@ export function CiCheckDetail({
       key={`${threadId}:${prUrl}:${headOid}:${check.link}`}
       threadId={threadId}
       repo={repo!}
+      failing={check.status === "failing"}
       selection={{
         repo: repo!,
         number: prNumber,
@@ -89,13 +94,16 @@ export function CiCheckDetail({
 function JobEvidence({
   threadId,
   repo,
+  failing,
   selection,
 }: {
   threadId: ThreadId;
   repo: string;
+  failing: boolean;
   selection: CiDiagnosticSelection;
 }) {
   const api = useApi();
+  const ask = useReviewAction();
   const [includeLog, setIncludeLog] = useState(false);
   const metadata = useQuery({
     queryKey: ["git.prCheckDiagnostic", threadId, repo, selection],
@@ -180,9 +188,25 @@ function JobEvidence({
         <p className="text-muted-foreground">No diagnostic evidence returned.</p>
       )}
       {data.note && <p className="text-muted-foreground">{data.note}</p>}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        {failing && (
+          <Button
+            size="xs"
+            variant="outline"
+            data-testid="check-fix"
+            disabled={ask.pending}
+            onClick={() =>
+              void ask.run(async () => {
+                const result = await api.send(threadId, { text: fixJobMessage(data) });
+                return result.queued ? "Queued for the agent" : "Sent to the agent";
+              })
+            }
+          >
+            Ask agent to fix
+          </Button>
+        )}
         <a
-          href={`https://github.com/${repo}/actions/runs/${data.runId}/job/${data.jobId}`}
+          href={jobUrl(data)}
           className="underline underline-offset-2"
           onClick={(e) => {
             e.preventDefault();
@@ -201,6 +225,7 @@ function JobEvidence({
           </button>
         )}
       </div>
+      <Notice notice={ask.notice} />
     </div>
   );
 }

@@ -491,10 +491,11 @@ function FromBranch({ threadId, current }: { threadId: ThreadId; current: boolea
               size="sm"
               variant="destructive"
               data-testid="agent-error-from-branch-confirm"
-              disabled={step === "opening"}
+              pending={step === "opening"}
+              pendingLabel="Opening…"
               onClick={() => void open()}
             >
-              {step === "opening" ? "Opening…" : "Drop saved work and open"}
+              Drop saved work and open
             </Button>
             <Button
               size="sm"

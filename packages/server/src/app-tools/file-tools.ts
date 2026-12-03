@@ -6,8 +6,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
@@ -20,10 +19,12 @@ import { imageMediaType } from "../fs/images.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
-import { sharedHere } from "../shared/copy-status.ts";
+import { type SharedPlaces, sharedHere } from "../shared/copy-status.ts";
+import type { SharedRefused } from "../shared/shared-store.ts";
 import type { SharedFoldersShape } from "../shared/shared-folders.ts";
 import { SHARED_UNSENT_NAMED } from "../shared/sync.ts";
 import { defineAppTool } from "./definition.ts";
+import { sharedGetTool } from "./shared-get.ts";
 
 const MAX_FILES = 8;
 
@@ -155,10 +156,6 @@ export const sendFileTool = (
       }),
   });
 
-/** The longest `shared_wait` waits. */
-export const SHARED_WAIT_MAX_SECONDS = 300;
-const SHARED_WAIT_DEFAULT_SECONDS = 60;
-const SHARED_POLL = Duration.seconds(1);
 const UNSENT_NAMED_DEFAULT = 20;
 
 const none = (tool: string) =>
@@ -167,13 +164,17 @@ const none = (tool: string) =>
 const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
 
 /**
- * `shared_status` and `shared_wait`: the state of a thread's copy of the workspace's shared folder,
- * and a wait for one file to be there, on the control plane and in the thread's own copy.
+ * `shared_status` and `shared_get`: the state of a thread's copy of the workspace's shared folder,
+ * and files brought into it, waited for when they aren't written yet.
  */
 export const sharedFolderTools = (
   store: Pick<ThreadStoreShape, "getThread">,
-  folders: Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf"> | undefined,
-  pollEvery: Duration.Input = SHARED_POLL,
+  folders:
+    | (Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf" | "filesUnder"> &
+        Partial<Pick<SharedFoldersShape, "manage" | "pin">>)
+    | undefined,
+  pollEvery?: Duration.Input,
+  arrivesWithin?: Duration.Input,
 ) => {
   const threadOf = (tool: string, threadId: ThreadId) =>
     store
@@ -215,6 +216,9 @@ export const sharedFolderTools = (
                   ? { compared: "not yet: this machine's first round is still under way" }
                   : { comparedAt: iso(state.checkedAt) }),
                 ...(state.arrived === undefined ? {} : { arrived: state.arrived }),
+                ...(state.standIns === undefined || state.standIns === 0
+                  ? {}
+                  : { standIns: state.standIns }),
                 ...(state.owedDown === undefined ? {} : { stillToArrive: state.owedDown }),
                 ...(state.owedUp === undefined
                   ? state.checkedAt === undefined
@@ -234,60 +238,197 @@ export const sharedFolderTools = (
       }),
   });
 
-  const wait = defineAppTool({
+  return [status, sharedGetTool(store, folders, pollEvery, arrivesWithin)];
+};
+
+const inFolder = (input: string, places: SharedPlaces) => {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/") && !trimmed.startsWith("~")) return trimmed;
+  if (trimmed.split(/[/\\]/).includes("..")) return trimmed;
+  const local = sharedHere(trimmed, places);
+  if (local === undefined || local === places.here) return trimmed;
+  return relative(places.here, local).split(sep).join("/");
+};
+
+const SharedPathInput = Schema.NonEmptyString.check(Schema.isMaxLength(1_100));
+
+const afterIn = (after: string | undefined, places: SharedPlaces) =>
+  after === undefined ? {} : { after: inFolder(after, places) };
+
+/**
+ * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
+ * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
+ * what is there and what to tidy. They only read: no folder is made or opened, on the control
+ * plane or the caller's machine, so a path is `<shared>/…`, relative, or under the control plane's
+ * own copy. `shared_restore`, for both, puts a version back, keeping what it replaces first;
+ * `shared_rm` and `shared_archive`, for the orchestrator alone, take files out of every copy.
+ */
+export const sharedManageTools = (
+  store: Pick<ThreadStoreShape, "getThread">,
+  folders: Pick<SharedFoldersShape, "manage"> | undefined,
+) => {
+  const withFolder = <A>(
+    tool: string,
+    threadId: ThreadId,
+    use: (thread: Thread, places: SharedPlaces) => Effect.Effect<A, SharedRefused>,
+  ) =>
+    Effect.gen(function* () {
+      const thread = yield* store
+        .getThread(threadId)
+        .pipe(
+          Effect.mapError(() => new AppToolError({ tool, message: `unknown thread ${threadId}` })),
+        );
+      if (folders === undefined) return yield* none(tool);
+      const here = yield* folders.manage.rootOf(thread);
+      if (here === undefined) return yield* none(tool);
+      return yield* use(thread, { here, there: undefined, inStep: Effect.void }).pipe(
+        Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
+      );
+    });
+  const audience = ["orchestrator", "worker"] as const;
+
+  const ls = defineAppTool({
     descriptor: {
-      name: "shared_wait",
-      class: "self",
-      description: `Wait up to \`timeoutSeconds\` (default ${SHARED_WAIT_DEFAULT_SECONDS}, max ${SHARED_WAIT_MAX_SECONDS}) for a shared-folder file (\`<shared>/…\` or a path) to reach the control plane and this thread's copy.`,
+      name: "shared_ls",
+      class: "read",
+      description:
+        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `archived` lists what was archived; `next` is the next page's `offset`.",
     },
+    audience,
+    rejectExcessProperties: true,
     input: Schema.Struct({
-      path: Schema.NonEmptyString,
-      timeoutSeconds: Schema.optionalKey(
-        Schema.Number.check(
-          Schema.isGreaterThanOrEqualTo(0),
-          Schema.isLessThanOrEqualTo(SHARED_WAIT_MAX_SECONDS),
-        ),
+      prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_100))),
+      sort: Schema.optionalKey(Schema.Literals(["size", "age", "read"])),
+      writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+      archived: Schema.optionalKey(Schema.Boolean),
+      limit: Schema.optionalKey(Schema.Int),
+      offset: Schema.optionalKey(Schema.Int),
+    }),
+    handle: (threadId, input) =>
+      withFolder("shared_ls", threadId, (thread, places) =>
+        folders!.manage.ls(thread, {
+          ...input,
+          ...(input.prefix === undefined ? {} : { prefix: inFolder(input.prefix, places) }),
+        }),
       ),
+  });
+
+  const history = defineAppTool({
+    descriptor: {
+      name: "shared_history",
+      class: "read",
+      description:
+        "A shared-folder path's versions, newest first, and whether the store still keeps each to restore.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      path: SharedPathInput,
+      limit: Schema.optionalKey(Schema.Int),
+      offset: Schema.optionalKey(Schema.Int),
+    }),
+    handle: (threadId, input) =>
+      withFolder("shared_history", threadId, (thread, places) =>
+        folders!.manage.history(thread, { ...input, path: inFolder(input.path, places) }),
+      ),
+  });
+
+  const restore = defineAppTool({
+    descriptor: {
+      name: "shared_restore",
+      class: "self",
+      description:
+        "Put back a shared-folder `path` at `version` (default: before its delete), or what is archived under `prefix` (`after` continues a batch); what it replaces is kept first.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      path: Schema.optionalKey(SharedPathInput),
+      version: Schema.optionalKey(Schema.Int),
+      prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
     }),
     handle: (threadId, input) =>
       Effect.gen(function* () {
-        const tool = "shared_wait";
-        const thread = yield* threadOf(tool, threadId);
-        if (folders === undefined) return yield* none(tool);
-        const places = yield* folders.placesOf(thread);
-        if (places === undefined) return yield* none(tool);
-        const named = input.path.trim();
-        const local = named.startsWith("<shared>/")
-          ? sharedHere(join(places.here, named.slice("<shared>/".length)), places)
-          : sharedHere(named, places);
-        if (local === undefined || local === places.here)
+        if (
+          (input.path === undefined) === (input.prefix === undefined) ||
+          (input.prefix !== undefined && input.version !== undefined) ||
+          (input.path !== undefined && input.after !== undefined)
+        )
           return yield* new AppToolError({
-            tool,
-            message: `${named} isn't a file in the shared folder: name it as \`<shared>/…\` or by its path under ${places.there ?? places.here}.`,
+            tool: "shared_restore",
+            message:
+              "Name either a `path` (with an optional `version`) or a `prefix` (with an optional `after`), not both.",
           });
-        const path = relative(places.here, local).split(sep).join("/");
-        const seconds = input.timeoutSeconds ?? SHARED_WAIT_DEFAULT_SECONDS;
-        const until = (yield* Clock.currentTimeMillis) + seconds * 1000;
-        for (;;) {
-          const where = yield* folders.arrival(thread, path);
-          if (where === undefined) return yield* none(tool);
-          if (where.held !== undefined)
-            return { path: `<shared>/${path}`, arrived: false, held: where.held };
-          if (where.sha256 !== undefined && where.there !== false)
-            return { path: `<shared>/${path}`, arrived: true, sha256: where.sha256 };
-          if ((yield* Clock.currentTimeMillis) >= until)
-            return {
-              path: `<shared>/${path}`,
-              arrived: false,
-              waitedSeconds: seconds,
-              ...(where.sha256 === undefined
-                ? { onControlPlane: false }
-                : { onControlPlane: true, inThisCopy: false }),
-            };
-          yield* Effect.sleep(pollEvery);
-        }
+        return yield* withFolder("shared_restore", threadId, (thread, places) =>
+          folders!.manage.restore(
+            thread,
+            input.path === undefined
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
+              : {
+                  path: inFolder(input.path, places),
+                  ...(input.version === undefined ? {} : { version: input.version }),
+                },
+          ),
+        );
       }),
   });
 
-  return [status, wait];
+  const rm = defineAppTool({
+    descriptor: {
+      name: "shared_rm",
+      class: "self",
+      description:
+        "Delete shared-folder `paths` or a `prefix` on every machine; restorable up to 14 days, less if the store of versions fills.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      paths: Schema.optionalKey(
+        Schema.Array(SharedPathInput).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+      ),
+      prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        if (
+          (input.paths === undefined) === (input.prefix === undefined) ||
+          (input.paths !== undefined && input.after !== undefined)
+        )
+          return yield* new AppToolError({
+            tool: "shared_rm",
+            message: "Name either `paths` or a `prefix` (with an optional `after`).",
+          });
+        return yield* withFolder("shared_rm", threadId, (thread, places) =>
+          folders!.manage.remove(
+            thread,
+            input.paths === undefined
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
+              : { paths: input.paths.map((path) => inFolder(path, places)) },
+          ),
+        );
+      }),
+  });
+
+  const archive = defineAppTool({
+    descriptor: {
+      name: "shared_archive",
+      class: "self",
+      description:
+        "Take a shared-folder `prefix` off every machine; `shared_restore {prefix}` puts it back, up to 30 days, less if the store of versions fills.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({ prefix: SharedPathInput, after: Schema.optionalKey(SharedPathInput) }),
+    handle: (threadId, input) =>
+      withFolder("shared_archive", threadId, (thread, places) =>
+        folders!.manage.archive(thread, {
+          prefix: inFolder(input.prefix, places),
+          ...afterIn(input.after, places),
+        }),
+      ),
+  });
+
+  return [ls, history, restore, rm, archive];
 };

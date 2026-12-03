@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkerHost } from "../host/worker-host.ts";
 import { sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders } from "./shared-folders.ts";
@@ -408,9 +408,11 @@ describe("shared folders", () => {
             // The machine's sync may already have made it again: replaced either way.
             await mkdir(path!, { recursive: true });
           });
-          yield* Effect.sleep("500 millis");
-          expect(yield* Effect.promise(() => readFile(join(path!, "work", "w-7.md"), "utf8"))).toBe(
-            "w7",
+          yield* Effect.promise(() =>
+            vi.waitFor(
+              async () => expect(await readFile(join(path!, "work", "w-7.md"), "utf8")).toBe("w7"),
+              { timeout: 10_000, interval: 20 },
+            ),
           );
         }),
       ),

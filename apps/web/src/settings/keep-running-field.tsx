@@ -94,14 +94,13 @@ export function KeepRunningField({
               <Button
                 size="xs"
                 variant={confirming ? "destructive" : "outline"}
-                disabled={stopping}
+                pending={stopping}
+                pendingLabel="Stopping…"
                 onClick={stop}
               >
-                {stopping
-                  ? "Stopping…"
-                  : confirming
-                    ? `End ${status.data.sessions} agent ${status.data.sessions === 1 ? "session" : "sessions"}`
-                    : "Stop now"}
+                {confirming
+                  ? `End ${status.data.sessions} agent ${status.data.sessions === 1 ? "session" : "sessions"}`
+                  : "Stop now"}
               </Button>
             )}
           </div>

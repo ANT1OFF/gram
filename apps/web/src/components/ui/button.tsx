@@ -1,8 +1,16 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
+import { cloneElement, isValidElement, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Hint } from "@/components/hint";
+import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
+
+/**
+ * How long a pending action runs before its button says so. A local action is done by then and
+ * shows no flicker; one that goes over the network still gets its words in good time.
+ */
+export const PENDING_SHOWN_AFTER_MS = 200;
 
 const DISABLED_FILL =
   "disabled:border-border disabled:bg-muted data-disabled:border-border data-disabled:bg-muted data-disabled:hover:bg-muted";
@@ -42,21 +50,102 @@ const buttonVariants = cva(
   },
 );
 
+export interface ButtonPending {
+  /**
+   * The action the button started is under way: the button is disabled at once, keeps its focus
+   * and the label it had when the action started, and after `PENDING_SHOWN_AFTER_MS` says
+   * `pendingLabel` in its place. Its width holds the wider of the two from the start, so the swap
+   * never moves what is beside it.
+   */
+  readonly pending?: boolean | undefined;
+  /** What the button says while its action is slow: "Adding…". */
+  readonly pendingLabel?: string | undefined;
+}
+
+interface RenderProps {
+  readonly children?: ReactNode;
+  readonly "aria-busy"?: boolean;
+  readonly onClick?: (event: MouseEvent<HTMLElement>) => void;
+}
+
+const stopWhilePending = (event: MouseEvent<HTMLElement>) => event.preventDefault();
+
+const LABEL = "col-start-1 row-start-1 inline-flex items-center justify-center gap-[inherit]";
+
+function useLabelBeforePending(label: ReactNode, pending: boolean, held: boolean): ReactNode {
+  const [idle, setIdle] = useState({ label });
+  if (held && !pending && idle.label !== label) setIdle({ label });
+  return held && pending ? idle.label : label;
+}
+
+const labelOf = (render: ButtonPrimitive.Props["render"], children: ReactNode): ReactNode =>
+  isValidElement<{ children?: ReactNode }>(render) && render.props.children !== undefined
+    ? render.props.children
+    : children;
+
 function Button({
   className,
   variant = "default",
   size = "default",
   title,
+  pending,
+  pendingLabel,
+  disabled,
+  focusableWhenDisabled,
+  children,
+  render,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & ButtonPending) {
   const tip = size?.startsWith("icon") === true && typeof title === "string" && title !== "";
+  const busy = pending === true;
+  const slow = useDelayed(busy, PENDING_SHOWN_AFTER_MS);
+  const idleLabel = useLabelBeforePending(
+    labelOf(render, children),
+    busy,
+    pendingLabel !== undefined,
+  );
+  const label =
+    pendingLabel === undefined ? (
+      children
+    ) : (
+      <span
+        data-slot="button-labels"
+        data-pending-label={pendingLabel}
+        className="inline-grid gap-[inherit] after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-pending-label)]"
+      >
+        <span className={cn(LABEL, slow && "invisible")} aria-hidden={slow || undefined}>
+          {idleLabel}
+        </span>
+        {slow && <span className={LABEL}>{pendingLabel}</span>}
+      </span>
+    );
+  const ownsLabel =
+    pendingLabel !== undefined &&
+    isValidElement(render) &&
+    labelOf(render, undefined) !== undefined;
+  const labelled = !isValidElement<RenderProps>(render)
+    ? render
+    : busy || ownsLabel
+      ? cloneElement(
+          render,
+          busy ? { "aria-busy": true, onClick: stopWhilePending } : undefined,
+          ...(ownsLabel ? [label] : []),
+        )
+      : render;
   const button = (
     <ButtonPrimitive
       data-slot="button"
+      data-pending={busy ? (slow ? "shown" : "") : undefined}
       className={cn(buttonVariants({ variant, size, className }))}
       title={tip ? undefined : title}
       {...props}
-    />
+      {...(labelled === undefined ? {} : { render: labelled })}
+      aria-busy={busy || props["aria-busy"]}
+      disabled={disabled === true || busy}
+      focusableWhenDisabled={busy || focusableWhenDisabled === true}
+    >
+      {label}
+    </ButtonPrimitive>
   );
   return tip ? <Hint label={title} render={button} /> : button;
 }

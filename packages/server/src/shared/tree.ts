@@ -13,7 +13,7 @@ import {
   type SharedPart,
 } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
   copyFile,
@@ -22,25 +22,42 @@ import {
   open,
   readdir,
   readFile,
-  rename,
   rm,
   rmdir,
   utimes,
   writeFile,
 } from "node:fs/promises";
-import type { FileHandle } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { isStrictlyInside } from "@gram/git";
 import { DAY_MS } from "../zone-time.ts";
 import { bytesOf } from "./bytes.ts";
 import { withFolderLock } from "./folder-lock.ts";
+import {
+  HELD,
+  heldFiles,
+  lstatIfThere,
+  copyBounded,
+  type HeldBin,
+  type LeftInTrash,
+  emptyOnceOfLeftovers,
+  moveUnlessTaken,
+  newUploadName,
+  syncFolder,
+  uploadKey,
+} from "./held-files.ts";
+
+export { copyBounded } from "./held-files.ts";
 import { KNOWN_HASHES, type Known, readKnownHashes, writeKnownHashes } from "./known-hashes.ts";
 import { bytesUnder, sharedRoom } from "./room.ts";
 
-const INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
+/** Where a copy's uploads arrive, unlinked once the folder is first opened after a start. */
+export const SHARED_INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
+const INCOMING = SHARED_INCOMING;
 const MIRROR_MARKER = `${SHARED_RESERVED_PREFIX}mirror`;
 const MIRROR_ID = /^[0-9a-f-]{16,64}$/;
-const TRASH_BY_DELETE_TIME = `${SHARED_RESERVED_PREFIX}trash`;
+/** A copy's trash, where held bins and removed files go. */
+export const SHARED_TRASH = `${SHARED_RESERVED_PREFIX}trash`;
+const TRASH_BY_DELETE_TIME = SHARED_TRASH;
 /** How long a file a sync deleted stays in the folder's trash before it is gone. */
 export const SHARED_TRASH_KEEP_MS = 7 * DAY_MS;
 const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -62,11 +79,44 @@ export interface SharedWrite {
   readonly ifMatch: string;
 }
 
-/** A second name `sharedTree`'s `setAside` gave the file a write replaces, outside the folder. */
+/**
+ * How an agent's tool asks the tree to write. What every write and delete does, a sync's too, is
+ * in `sharedTree`. A tool's write besides leaves the file it replaced in the trash, counts that
+ * against the folder's room with the new file, and never makes room by emptying the trash.
+ */
+export interface SharedCareful {
+  readonly careful: true;
+}
+
+/** A file in the store's staging, and how to remove it. */
 export interface SetAside {
   readonly path: string;
-  /** Removes that name, when the write it was taken for didn't land. */
   readonly drop: () => Promise<void>;
+}
+
+/** A file a write or delete took out of its path and left in the folder's trash. */
+export type SharedDisplaced = LeftInTrash;
+
+/** What became of a write's last part. */
+export interface SharedPlaced {
+  readonly placed: boolean;
+  /** Where `claimReplaced` put the file it replaced. */
+  readonly setAside?: string;
+  /**
+   * The file it took out of the path and left in the trash: the one it replaced, for a tool's
+   * write; or, when it didn't place, what was there and couldn't be put back, because another
+   * writer took the name meanwhile.
+   */
+  readonly displaced?: SharedDisplaced;
+}
+
+/** What became of a delete. */
+export interface SharedRemoved {
+  readonly removed: boolean;
+  /** Where in the trash the file is. */
+  readonly trash?: string;
+  /** When it didn't delete: what it took out and couldn't put back, as `SharedPlaced.displaced`. */
+  readonly displaced?: SharedDisplaced;
 }
 
 /** A shared folder's files on one machine, read and written as a sync does. */
@@ -75,11 +125,18 @@ export interface SharedTree {
   /** Makes the folder when it isn't there; answers where it is. */
   readonly open: Effect.Effect<string, InvalidState>;
   /**
+   * Settles once the folder's first opening in this process has put back what a stop left held:
+   * what every step here waits for, and a step of another kind over the folder must too.
+   */
+  readonly ready: () => Promise<void>;
+  /**
    * Lists the folder, and counts toward its room every plain file's bytes there, listed or not
    * (held, past a cut, leftovers under Gram's own names), but the trash, which the room keeps
    * apart, and the files on their way in, which hold their own.
    */
   readonly list: Effect.Effect<SharedListing, InvalidState>;
+  /** How many plain files the last `list` left out because it couldn't read their bytes. */
+  readonly unread: () => number;
   readonly read: (
     path: string,
     offset: number,
@@ -91,11 +148,11 @@ export interface SharedTree {
    */
   readonly write: (
     write: SharedWrite,
-  ) => Effect.Effect<{ readonly placed: boolean; readonly setAside?: string }, InvalidState>;
-  readonly remove: (
-    path: string,
-    ifMatch: string,
-  ) => Effect.Effect<{ readonly removed: boolean }, InvalidState>;
+    careful?: SharedCareful,
+  ) => Effect.Effect<SharedPlaced, InvalidState>;
+  readonly remove: (path: string, ifMatch: string) => Effect.Effect<SharedRemoved, InvalidState>;
+  /** Where the trash holds each path a remove put there, newest first. */
+  readonly trashed: Effect.Effect<ReadonlyMap<string, ReadonlyArray<string>>, InvalidState>;
   /**
    * Copies the plain file at `from` (a path in the folder, or a file `remove` put in the trash) to a
    * new file `into`, outside the folder, once `admit` takes its size: a copy-on-write clone where the
@@ -124,26 +181,26 @@ const attempt = <A>(what: string, run: () => Promise<A>): Effect.Effect<A, Inval
       error instanceof InvalidState ? error : invalid(`${what}: ${messageOf(error)}`),
   });
 
-/** Copies at most `size` bytes of the open file `from` into a new file `into`, through both handles. */
-export const copyBounded = async (from: FileHandle, into: string, size: number) => {
-  const target = await open(into, "wx", 0o600);
-  try {
-    const buffer = Buffer.alloc(Math.min(size, SHARED_PART_BYTES));
-    let offset = 0;
-    while (offset < size) {
-      const { bytesRead } = await from.read(
-        buffer,
-        0,
-        Math.min(buffer.length, size - offset),
-        offset,
-      );
-      if (bytesRead === 0) break;
-      await target.write(buffer, 0, bytesRead, offset);
-      offset += bytesRead;
-    }
-  } finally {
-    await target.close();
+/**
+ * Whether nothing is at `path` under `root` by that exact spelling, in every part: on a file
+ * system that matches names without regard to case or normalization, a file or a folder above it
+ * renamed to another spelling leaves the old path gone, though it still opens.
+ */
+export const goneByName = async (root: string, path: string): Promise<boolean> => {
+  const absolute = join(root, ...path.split("/"));
+  const there = await lstat(absolute).then(
+    () => true,
+    (error: unknown) => (codeOf(error) === "ENOENT" ? false : undefined),
+  );
+  if (there !== true) return there === false;
+  let folder = root;
+  for (const part of path.split("/")) {
+    const names = await readdir(folder).catch(() => undefined);
+    if (names === undefined) return false;
+    if (!names.includes(part)) return true;
+    folder = join(folder, part);
   }
+  return false;
 };
 
 /** A file's SHA-256, read without following a link. */
@@ -159,21 +216,45 @@ export const hashFile = async (path: string): Promise<string> => {
   }
 };
 
-/** The shared folder at `root` on this machine; `maxBytes` the most a sync fills it to. */
+/**
+ * The shared folder at `root` on this machine; `maxBytes` the most a sync fills it to.
+ *
+ * Every write and delete, a sync's and a tool's alike, changes a path in one way (`heldFiles`):
+ *
+ * - The path's folder is reached through plain folders, each spelled exactly as the folder has it,
+ *   and held open; a path that only matches through another spelling (case, Unicode form) is
+ *   refused, never taken as absent.
+ * - A file to replace or delete is first moved, in one rename, into a bin in the trash whose name
+ *   marks it held, so what the step holds is exactly what was at the path. Its bytes are hashed
+ *   there, and only a file with the hash the caller named is replaced or deleted. Any other is put
+ *   back.
+ * - A file is given its place by a hard link, which fails when the name is taken, never by a rename
+ *   over what is there: so a file another writer made meanwhile is never replaced. The name it
+ *   came in under is removed at once, holding the lock, so nothing can write through it later.
+ * - Each upload comes in under a name of its own, made new and never opened over an existing
+ *   file; what a stop left of earlier uploads is unlinked when the folder is first opened. One
+ *   part at a time writes to an upload, and its handle is closed before the next begins, so no
+ *   part can still write once the file is placed.
+ * - A step cut off leaves its held bin, and the folder's next opening puts the file back unless
+ *   its path has one again.
+ * - The folders it changed are flushed to disk before it answers.
+ *
+ * A path being replaced is therefore absent for as long as hashing the old file takes. A listing
+ * of this folder that was walking it meanwhile looks at that path again once the step is done, so
+ * it never reports a file gone that was only being replaced.
+ */
 export const sharedTree = (
   root: string,
   maxBytes: number = SHARED_FOLDER_MAX_BYTES,
   options: {
     readonly now?: () => number;
     /**
-     * Gives the file a write is about to replace a second name outside the folder, by a hard link
-     * on the same file system, for the shared store, before the write's rename replaces it: the
-     * path is never absent, and a crash leaves the folder as it was. Answers that name, or
-     * `undefined` to let the write replace the file as before.
+     * Offered the file a sync's write replaced, once the new one is in place, at `held` in the
+     * trash: answers where it moved it (the shared store's staging), or `undefined` to leave it
+     * to the tree, which then keeps it in the trash. Without this the file is dropped: a machine's
+     * mirror keeps no versions, and the round replaced exactly the version it had seen there.
      */
-    readonly setAside?: (absolute: string, size: number) => Promise<SetAside | undefined>;
-    /** Told where in the trash `remove` moved the file at `absolute`. */
-    readonly trashed?: (absolute: string, kept: string) => void;
+    readonly claimReplaced?: (held: string, size: number) => Promise<string | undefined>;
   } = {},
 ): SharedTree => {
   const base = resolve(root);
@@ -257,6 +338,7 @@ export const sharedTree = (
     const at = now();
     let emptied = false;
     for (const name of await readdir(trash)) {
+      if (name.endsWith(HELD)) continue;
       const made = Number.parseInt(name, 10);
       if (Number.isFinite(made) && at - made < keepMs) continue;
       await rm(join(trash, name), { recursive: true, force: true });
@@ -304,6 +386,27 @@ export const sharedTree = (
     return sha256;
   };
 
+  const hand = heldFiles({
+    base,
+    now,
+    trash: trashFolderNeverALink,
+    moved: (bytes) => room.trashed(bytes),
+    forget,
+  });
+  const { taking } = hand;
+
+  let recovered: Promise<void> | undefined;
+  const afterRecovery = () =>
+    (recovered ??= withFolderLock(base, async () => {
+      await emptyOnceOfLeftovers(join(base, INCOMING));
+      await hand.putBackAll();
+      await room.countTrash();
+    }).catch(() => {
+      recovered = undefined;
+    }));
+
+  const trashed = attempt("Couldn't list the shared folder's trash", hand.trashIndex);
+
   const openFolder = attempt("Couldn't make the shared folder", async () => {
     await mkdir(base, { recursive: true, mode: 0o700 });
     const info = await lstat(base);
@@ -311,13 +414,16 @@ export const sharedTree = (
     return base;
   });
 
+  let lastUnread = 0;
   const list = attempt("Couldn't list the shared folder", async () => {
+    await afterRecovery();
     const mirror = await mirrorNameMadeIfLost();
     await knownFromDisk();
     const entries: SharedEntry[] = [];
     const held: string[] = [];
     const seen = new Set<string>();
     let complete = true;
+    let unread = 0;
     const hold = (path: string) => {
       if (held.length < MAX_HELD) held.push(path);
       else complete = false;
@@ -363,15 +469,45 @@ export const sharedTree = (
           continue;
         }
         const sha256 = await hashOf(absolute, path).catch(() => undefined);
+        if (sha256 === undefined) unread += 1;
         if (sha256 === undefined || sha256 === SHARED_ABSENT) continue;
         seen.add(path);
         entries.push({ path, size: info.size, mtimeMs: info.mtimeMs, sha256 });
       }
     };
-    await room.listed(async (onItsWay) => {
-      await walk(base, "", 0, onItsWay);
-      return bytes;
-    });
+    const taken = new Set(taking.now);
+    taking.walks.add(taken);
+    try {
+      await room.listed(async (onItsWay) => {
+        await walk(base, "", 0, onItsWay);
+        return bytes;
+      });
+    } finally {
+      taking.walks.delete(taken);
+    }
+    if (taken.size > 0)
+      await withFolderLock(base, async () => {
+        for (const path of taken) {
+          if (!isSharedPath(path) || isSharedHeldName(path)) continue;
+          const absolute = join(base, ...path.split("/"));
+          const at = entries.findIndex((entry) => entry.path === path);
+          const info = await lstatIfThere(absolute).catch(() => undefined);
+          const sha256 =
+            info?.isFile() === true && info.size <= SHARED_FILE_MAX_BYTES
+              ? await hashOf(absolute, path).catch(() => undefined)
+              : undefined;
+          if (info === undefined || sha256 === undefined || sha256 === SHARED_ABSENT) {
+            if (at !== -1) entries.splice(at, 1);
+            seen.delete(path);
+            continue;
+          }
+          const entry = { path, size: info.size, mtimeMs: info.mtimeMs, sha256 };
+          if (at !== -1) entries[at] = entry;
+          else if (entries.length < SHARED_FILES_MAX) entries.push(entry);
+          else complete = false;
+          seen.add(path);
+        }
+      });
     for (const path of known.keys()) if (!seen.has(path)) forget(path);
     const swappedWhileWalked = (await readMirror()) !== mirror;
     if (swappedWhileWalked) complete = false;
@@ -382,6 +518,7 @@ export const sharedTree = (
         knownChanged = true;
       });
     }
+    lastUnread = unread;
     return { entries, held, complete, mirror };
   });
 
@@ -407,95 +544,157 @@ export const sharedTree = (
       }
     });
 
-  const incomingOf = (path: string, sha256: string) =>
-    join(
-      base,
-      INCOMING,
-      `${createHash("sha256").update(path).digest("hex").slice(0, 16)}-${sha256.slice(0, 16)}`,
-    );
-
-  const makeParents = async (absolute: string, path: string) => {
-    const parts = path.split("/").slice(0, -1);
-    let at = base;
-    for (const part of parts) {
-      at = join(at, part);
-      await mkdir(at, { mode: 0o700 }).catch((error: unknown) => {
-        if (codeOf(error) !== "EEXIST") throw error;
-      });
-      const info = await lstat(at);
-      if (!info.isDirectory()) throw invalid(`${path} goes through something that isn't a folder`);
-    }
-    if (dirname(absolute) !== at) throw invalid(`${path} isn't inside the shared folder`);
-  };
+  const uploads = new Map<string, string>();
 
   const full = (path: string) =>
     invalid(
       `${SHARED_FOLDER_FULL} (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
     );
 
-  const write = (request: SharedWrite) =>
-    attempt(`Couldn't write ${request.path}`, async () => {
-      const { path, offset, size, sha256, ifMatch, mtimeMs } = request;
+  const placeHoldingTheLock = async (
+    request: SharedWrite,
+    incoming: string,
+    careful: SharedCareful | undefined,
+  ): Promise<SharedPlaced> => {
+    const { path, size, sha256, ifMatch } = request;
+    const name = path.split("/").at(-1)!;
+    const absolute = join(base, ...path.split("/"));
+    const folder = await hand.folder(path, ifMatch === SHARED_ABSENT);
+    if (folder === undefined) return { placed: false };
+    try {
+      const target = join(folder.at, name);
+      const there = await hand.plainFileIn(folder, name, path);
+      const placedAs = async () => {
+        const info = await lstat(target);
+        knowAs(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
+      };
+      const mine = await lstat(incoming);
+      const takenBackIfLedElsewhere = async () => {
+        if (await folder.stillThere()) return false;
+        const landed = await lstatIfThere(target);
+        if (landed !== undefined && landed.ino === mine.ino && landed.dev === mine.dev)
+          await rm(target, { force: true });
+        return true;
+      };
+      if (ifMatch === SHARED_ABSENT) {
+        if (there !== undefined) return { placed: false };
+        if (!room.within(0)) throw full(path);
+        if (!(await moveUnlessTaken(incoming, target))) return { placed: false };
+        if (await takenBackIfLedElsewhere())
+          throw invalid(`${path} isn't inside the shared folder`);
+        room.release(incoming, size);
+        await placedAs();
+        return { placed: true };
+      }
+      if (there === undefined) return { placed: false };
+      if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
+      const kept = careful !== undefined;
+      if (!room.within(kept ? 0 : there.size)) throw full(path);
+      const bin = await hand.bin(path);
+      const refused = await hand.take(folder, name, path, ifMatch, bin);
+      if (refused !== undefined)
+        return "left" in refused ? { placed: false, displaced: refused.left } : { placed: false };
+      const old = { sha256: ifMatch, size: there.size };
+      const taken = await moveUnlessTaken(incoming, target).catch(async (error: unknown) => {
+        await hand.putBack(folder, name, bin, old);
+        throw error;
+      });
+      if (!taken || (await takenBackIfLedElsewhere())) {
+        const back = await hand.putBack(folder, name, bin, old);
+        if (taken) throw invalid(`${path} isn't inside the shared folder`);
+        return "left" in back ? { placed: false, displaced: back.left } : { placed: false };
+      }
+      room.release(incoming, size);
+      const replaced = (await lstat(bin.file)).size;
+      await placedAs();
+      const claimed = kept
+        ? undefined
+        : await options.claimReplaced?.(bin.file, replaced).catch(() => undefined);
+      if (!kept && (claimed !== undefined || options.claimReplaced === undefined)) {
+        await bin.drop();
+        room.untrashed(replaced);
+      } else await bin.settle();
+      await syncFolder(dirname(absolute));
+      if (claimed !== undefined) return { placed: true, setAside: claimed };
+      if (!kept && options.claimReplaced === undefined) return { placed: true };
+      return { placed: true, displaced: { at: bin.settled, sha256: ifMatch, size: replaced } };
+    } catch (error) {
+      recovered = undefined;
+      throw error;
+    } finally {
+      taking.now.delete(path);
+      await folder.close();
+    }
+  };
+
+  const write = (request: SharedWrite, careful?: SharedCareful) =>
+    attempt(`Couldn't write ${request.path}`, async (): Promise<SharedPlaced> => {
+      const { path, offset, size, sha256, mtimeMs } = request;
       if (size > SHARED_FILE_MAX_BYTES) throw invalid(`${path} is too large to share`);
       if (isSharedHeldName(path))
         throw invalid(`${path} may hold a secret, so it isn't carried between machines`);
       if (!/^[0-9a-f]{64}$/.test(sha256)) throw invalid(`Not a file hash: ${sha256}`);
+      await afterRecovery();
       const absolute = await resolveIn(path);
       const bytes = Buffer.from(request.data, "base64");
       if (bytes.length > SHARED_PART_BYTES || offset + bytes.length > size)
         throw invalid(`A part of ${path} that doesn't fit it`);
-      const incoming = incomingOf(path, sha256);
-      if (offset === 0) {
-        await room.counted();
-        const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
-        if (!room.fits(replaced, size)) {
-          await emptyTrashOlderThan(0);
-          if (!room.fits(replaced, size)) throw full(path);
+      const key = uploadKey(path, sha256);
+      const whole = await withFolderLock(join(base, INCOMING, key), async () => {
+        const abandoned = offset === 0 ? uploads.get(key) : undefined;
+        if (abandoned !== undefined) {
+          await rm(abandoned, { force: true });
+          room.release(abandoned);
         }
-        room.hold(incoming, size);
-      }
-      await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
-      const handle = await open(
-        incoming,
-        offset === 0
-          ? constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0)
-          : constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
-        0o600,
-      ).catch((error: unknown) => {
-        if (codeOf(error) === "ENOENT") throw invalid(`${path}'s earlier parts aren't here`);
-        throw error;
+        const incoming =
+          offset === 0 ? newUploadName(join(base, INCOMING), path, sha256) : uploads.get(key);
+        if (incoming === undefined) throw invalid(`${path}'s earlier parts aren't here`);
+        if (offset === 0) {
+          uploads.set(key, incoming);
+          await room.counted();
+          const replaced =
+            careful === undefined ? ((await lstat(absolute).catch(() => undefined))?.size ?? 0) : 0;
+          if (!room.fits(replaced, size)) {
+            if (careful === undefined) await emptyTrashOlderThan(0);
+            if (!room.fits(replaced, size)) throw full(path);
+          }
+          room.hold(incoming, size);
+        }
+        await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
+        const handle = await open(
+          incoming,
+          offset === 0
+            ? constants.O_WRONLY |
+                constants.O_CREAT |
+                constants.O_EXCL |
+                (constants.O_NOFOLLOW ?? 0)
+            : constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+          0o600,
+        ).catch((error: unknown) => {
+          if (codeOf(error) === "ENOENT") throw invalid(`${path}'s earlier parts aren't here`);
+          throw error;
+        });
+        try {
+          const sofar = await handle.stat();
+          if (!sofar.isFile() || sofar.nlink !== 1 || sofar.size !== offset)
+            throw invalid(`${path}'s earlier parts aren't here`);
+          if (offset > 0) room.hold(incoming, size);
+          await handle.write(bytes, 0, bytes.length, offset);
+          if (offset + bytes.length < size) return undefined;
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        if (uploads.get(key) === incoming) uploads.delete(key);
+        return incoming;
       });
-      try {
-        if ((await handle.stat()).size !== offset) {
-          throw invalid(`${path}'s earlier parts aren't here`);
-        }
-        if (offset > 0) room.hold(incoming, size);
-        await handle.write(bytes, 0, bytes.length, offset);
-        if (offset + bytes.length < size) return { placed: false };
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
+      if (whole === undefined) return { placed: false };
+      const incoming = whole;
       try {
         if ((await hashFile(incoming)) !== sha256) throw invalid(`${path} didn't arrive whole`);
-        return await withFolderLock(base, async () => {
-          if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
-          const replaced = (await lstat(absolute).catch(() => undefined))?.size ?? 0;
-          if (!room.within(replaced)) throw full(path);
-          await makeParents(absolute, path);
-          const seconds = mtimeMs / 1000;
-          await utimes(incoming, seconds, seconds);
-          const aside =
-            ifMatch === SHARED_ABSENT ? undefined : await options.setAside?.(absolute, replaced);
-          await rename(incoming, absolute).catch(async (error: unknown) => {
-            await aside?.drop();
-            throw error;
-          });
-          room.release(incoming, size - replaced);
-          const info = await lstat(absolute);
-          knowAs(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
-          return aside === undefined ? { placed: true } : { placed: true, setAside: aside.path };
-        });
+        const seconds = mtimeMs / 1000;
+        await utimes(incoming, seconds, seconds);
+        return await withFolderLock(base, () => placeHoldingTheLock(request, incoming, careful));
       } finally {
         await rm(incoming, { force: true });
         room.release(incoming);
@@ -503,32 +702,50 @@ export const sharedTree = (
     });
 
   const remove = (path: string, ifMatch: string) =>
-    attempt(`Couldn't delete ${path}`, async () => {
+    attempt(`Couldn't delete ${path}`, async (): Promise<SharedRemoved> => {
       if (isSharedHeldName(path)) return { removed: false };
+      await afterRecovery();
       const absolute = await resolveIn(path);
-      const there = await hashOf(absolute, path);
-      if (there === SHARED_ABSENT) return { removed: true };
-      if (there !== ifMatch) return { removed: false };
-      const size = known.get(path)?.size ?? 0;
-      const trash = (await trashFolderNeverALink(true))!;
-      const bin = join(trash, `${now()}-${randomBytes(4).toString("hex")}`);
-      await mkdir(bin, { mode: 0o700 });
-      const kept = join(bin, ...path.split("/"));
-      await mkdir(dirname(kept), { recursive: true, mode: 0o700 });
-      await rename(absolute, kept);
-      room.trashed(size);
-      forget(path);
-      let folder = dirname(absolute);
-      while (isStrictlyInside(base, folder)) {
-        const gone = await rmdir(folder).then(
-          () => true,
-          () => false,
-        );
-        if (!gone) break;
-        folder = dirname(folder);
-      }
-      options.trashed?.(absolute, kept);
-      return { removed: true };
+      return withFolderLock(base, async () => {
+        const name = path.split("/").at(-1)!;
+        const folder = await hand.folder(path, false);
+        if (folder === undefined) return { removed: true };
+        let bin: HeldBin;
+        try {
+          const there = await hand.plainFileIn(folder, name, path);
+          if (there === undefined) return { removed: true };
+          if ((await hashOf(absolute, path)) !== ifMatch) return { removed: false };
+          bin = await hand.bin(path);
+          const refused = await hand.take(folder, name, path, ifMatch, bin);
+          if (refused !== undefined)
+            return "left" in refused
+              ? { removed: false, displaced: refused.left }
+              : { removed: false };
+          await bin.settle().catch(async (error: unknown) => {
+            await hand
+              .putBack(folder, name, bin, { sha256: ifMatch, size: there.size })
+              .catch(() => undefined);
+            throw error;
+          });
+        } catch (error) {
+          recovered = undefined;
+          throw error;
+        } finally {
+          taking.now.delete(path);
+          await folder.close();
+        }
+        let emptied = dirname(absolute);
+        while (isStrictlyInside(base, emptied)) {
+          const gone = await rmdir(emptied).then(
+            () => true,
+            () => false,
+          );
+          if (!gone) break;
+          emptied = dirname(emptied);
+        }
+        await syncFolder(emptied);
+        return { removed: true, trash: bin.settled };
+      });
     });
 
   const foldersAllTheWay = async (top: string, absolute: string) => {
@@ -589,5 +806,16 @@ export const sharedTree = (
       }
     });
 
-  return { root: base, open: openFolder, list, read, write, remove, snapshot };
+  return {
+    root: base,
+    open: openFolder,
+    ready: afterRecovery,
+    list,
+    unread: () => lastUnread,
+    read,
+    write,
+    remove,
+    snapshot,
+    trashed,
+  };
 };

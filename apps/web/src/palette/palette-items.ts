@@ -57,6 +57,7 @@ export interface PalettePicker {
 
 export type PaletteSectionId =
   | "destinations"
+  | "places"
   | "filtered"
   | "threads"
   | "history"
@@ -74,7 +75,8 @@ export type PaletteSectionId =
   | "branch"
   | "pr"
   | "workspace"
-  | "pick";
+  | "pick"
+  | "next";
 
 export interface PaletteSection {
   id: PaletteSectionId;
@@ -85,6 +87,10 @@ export interface PaletteSection {
 export interface PaletteSources {
   /** The places the window goes: the Inbox, Workers, Memory, Quiet, History, Usage, Settings… */
   destinations?: readonly PaletteItem[];
+  /** An embedding app's pages to find by name, listed once something is typed. */
+  places?: readonly PaletteItem[];
+  /** Their heading: "Pages" when left out. */
+  placesLabel?: string;
   threads: readonly PaletteItem[];
   /**
    * The row that hands a search to History when it matches threads that are over (archived, done
@@ -108,6 +114,52 @@ export interface PaletteSources {
   actions: readonly PaletteItem[];
   /** The commands of the thread and workspace in view, matched once something is typed after `>`. */
   scoped?: readonly PaletteItem[];
+}
+
+/** What the next-step rows run: each is offered only when given. */
+export interface PaletteNextSteps {
+  /** Opens New task with `text` as its draft. */
+  readonly newTask?: ((text: string) => void) | undefined;
+  /** Lists everything for the same words, from a narrower filter. */
+  readonly searchAll?: (() => void) | undefined;
+  /** Nothing else matched the words. */
+  readonly missed?: boolean;
+}
+
+/**
+ * What the palette offers after its matches for typed words, so a miss is never a dead end: New
+ * task with the words as its draft, and, when a filter narrower than All matched nothing, a search
+ * of everything. Nothing for an empty query, and neither for a command search with `>`, whose
+ * words name a command; no New task under the Actions filter either.
+ */
+export function nextStepSection(
+  raw: string,
+  kind: PaletteKind,
+  steps: PaletteNextSteps,
+): PaletteSection | undefined {
+  const { mode, text } = parsePaletteQuery(raw);
+  if (text === "") return undefined;
+  const shown = effectiveKind(raw, kind);
+  const items: PaletteItem[] = [];
+  const { newTask, searchAll, missed = false } = steps;
+  if (newTask !== undefined && mode === "search" && shown !== "actions") {
+    items.push({
+      id: "next:newTask",
+      label: `New task: “${text}”`,
+      icon: "command",
+      run: () => newTask(text),
+    });
+  }
+  if (searchAll !== undefined && missed && mode === "search" && shown !== "all") {
+    items.push({
+      id: "next:searchAll",
+      label: `Search everything for “${text}”`,
+      icon: "message",
+      stay: true,
+      run: searchAll,
+    });
+  }
+  return items.length === 0 ? undefined : { id: "next", label: "Next step", items };
 }
 
 /** What a thread's commands are scoped to: an orchestrator stands for its workspace. */
@@ -174,6 +226,7 @@ export const PALETTE_CAPS = {
   idle: { destinations: 4, threads: 3, workers: 3, commands: 8 },
   typed: {
     destinations: 4,
+    places: 4,
     threads: 6,
     workers: 5,
     features: 4,
@@ -206,8 +259,8 @@ export const byRecent = (
 /**
  * Go to first, commands behind `>` or the Actions filter. Unfiltered: destinations, the recent ones
  * first and then the suggested (Workers, Memory, Quiet…), then the latest threads and workers, each
- * group capped with a Show more row that lists the rest in place. Typed: destinations, threads, workers,
- * features, PRs and projects that match, capped the same way.
+ * group capped with a Show more row that lists the rest in place. Typed: destinations, an embedding
+ * app's pages, threads, workers, features, PRs and projects that match, capped the same way.
  */
 export function buildSections(
   raw: string,
@@ -266,6 +319,7 @@ export function buildSections(
     const typed = PALETTE_CAPS.typed;
     sections = [
       capped("destinations", "Go to", found(destinations), typed.destinations),
+      capped("places", sources.placesLabel ?? "Pages", found(sources.places), typed.places),
       capped("threads", "Threads", found(sources.threads), typed.threads),
       { id: "history", label: "History", items: found(sources.history) },
       capped("workers", "Workers", found(sources.workers), typed.workers),

@@ -398,6 +398,84 @@ describe("a round cut by its budget", () => {
   });
 });
 
+const listingOf = (entries: ReadonlyArray<{ path: string; sha256: string }>) => ({
+  entries: entries.map((entry) => ({ ...entry, size: 1, mtimeMs: 1 })),
+  held: [],
+  complete: true,
+});
+
+describe("a file an agent's tool deleted", () => {
+  const listed = listingOf;
+  const none = listed([]);
+  const removedB = new Map([["plan.md", { removed: "B", earlier: ["A"] }]]);
+
+  it("is deleted from a machine only at the version the tool removed, whatever the two agreed", () => {
+    const holdsB = listed([{ path: "plan.md", sha256: "B" }]);
+    const holdsA = listed([{ path: "plan.md", sha256: "A" }]);
+    const deleteB = [{ kind: "delete", on: "host", path: "plan.md", ifMatch: "B" }];
+    const copyUp = [{ kind: "copy", from: "host", entry: { sha256: "A" }, ifMatch: SHARED_ABSENT }];
+    // The removed version, agreed or never agreed: deleted.
+    expect(planRound(none, holdsB, { files: { "plan.md": "B" } }, removedB).steps).toEqual(deleteB);
+    expect(planRound(none, holdsB, { files: {} }, removedB).steps).toEqual(deleteB);
+    // An earlier version the store holds, still as the two agreed it: the machine missed the
+    // last change and made none, so its old copy goes too and the delete isn't undone.
+    expect(planRound(none, holdsA, { files: { "plan.md": "A" } }, removedB).steps).toEqual([
+      { kind: "delete", on: "host", path: "plan.md", ifMatch: "A" },
+    ]);
+    // Anything else is an edit and goes up: a version the machine went back to, one on a machine
+    // with no record, and an agreed one the store no longer holds.
+    for (const files of [{ "plan.md": "B" }, {}])
+      expect(planRound(none, holdsA, { files }, removedB).steps).toMatchObject(copyUp);
+    const dropped = new Map([["plan.md", { removed: "B", earlier: [] }]]);
+    expect(planRound(none, holdsA, { files: { "plan.md": "A" } }, dropped).steps).toMatchObject(
+      copyUp,
+    );
+  });
+
+  it("is deleted however many there are, where a lost copy's deletes would be refused", () => {
+    const frames = Array.from({ length: SHARED_DELETE_FREE + 5 }, (_, i) => ({
+      path: `frames/${i}.png`,
+      sha256: `hash-${i}`,
+    }));
+    const files = Object.fromEntries(frames.map((each) => [each.path, each.sha256]));
+    const removed = new Map(
+      frames.map((each) => [each.path, { removed: each.sha256, earlier: [] }]),
+    );
+    const plan = planRound(none, listed(frames), { files }, removed);
+    expect(plan.refused).toEqual([]);
+    expect(plan.steps.filter((step) => step.kind === "delete")).toHaveLength(frames.length);
+    expect(planRound(none, listed(frames), { files }).refused).toHaveLength(1);
+  });
+
+  it("is left alone, and counted as still owed, by a round that can't read what the tools deleted", async () => {
+    await put(host.root, "agreed.md", "agreed, then deleted by a tool");
+    await put(host.root, "new.md", "written on the machine");
+    await put(host.root, "both.md", "edited on the machine", 2_000_000_000);
+    await put(server.root, "both.md", "on both");
+    const there = await run(host.list);
+    const both = there.entries.find((entry) => entry.path === "agreed.md")!;
+    const base = {
+      files: { "agreed.md": both.sha256 },
+      server: (await run(server.list)).mirror,
+      host: there.mirror,
+    };
+    const done = await run(
+      syncRound(side(server), side(host), base, undefined, {
+        intended: Effect.succeed(undefined),
+      }),
+    );
+    // Neither deleted from the machine nor copied up, and both said to be unsent.
+    expect(await text(host.root, "agreed.md")).toBe("agreed, then deleted by a tool");
+    expect(await text(host.root, "new.md")).toBe("written on the machine");
+    expect((await run(server.list)).entries.map((entry) => entry.path)).toEqual(["both.md"]);
+    expect(done).toMatchObject({ deleted: 0, deferred: 2, unsent: 2 });
+    expect(done.unsentPaths.toSorted()).toEqual(["agreed.md", "new.md"]);
+    expect(done.base.files["agreed.md"]).toBe(both.sha256);
+    // A file both hold still goes up.
+    expect(await text(server.root, "both.md")).toBe("edited on the machine");
+  });
+});
+
 describe("how many deletes a round makes at once", () => {
   it("makes a few, and a small share of a large folder, at once", () => {
     const all = agreed([...many("a", 200), ...many("b", 100)]);
@@ -418,7 +496,7 @@ describe("a shared folder's trash", () => {
     const tree = sharedTree(join(dir, "kept"), undefined, { now: () => clock });
     await put(tree.root, "a.txt", "a");
     const [entry] = (await run(tree.list)).entries;
-    expect(await run(tree.remove("a.txt", entry!.sha256))).toEqual({ removed: true });
+    expect(await run(tree.remove("a.txt", entry!.sha256))).toMatchObject({ removed: true });
     clock += SHARED_TRASH_KEEP_MS - 1;
     await run(tree.list);
     expect(await trashed(tree.root)).toEqual(["a.txt"]);

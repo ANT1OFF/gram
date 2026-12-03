@@ -1,22 +1,22 @@
 import { Dialog } from "@base-ui/react/dialog";
 import {
+  DraftId,
   helperOn,
   isFolderProject,
   waitIsKept,
   type ThreadId,
   type ThreadSearchHit,
   type ThreadSummary,
-  type WaitItem,
   type WorkspaceId,
   slotAgent,
 } from "@gram/contracts";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronDown, Search, X } from "lucide-react";
 import { createElement, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { useApi } from "@/api/context";
-import { errorMessage, isNotImplemented } from "@/api/errors";
+import { errorMessage } from "@/api/errors";
 import { openExternalUrl } from "@/api/open-external";
 import {
   gramSettingKept,
@@ -25,6 +25,7 @@ import {
   useThreadsTitle,
   useThreadsWorkspaceNoun,
 } from "@/embed/store";
+import { embedPaletteItems } from "./embed-palette";
 import { showInbox } from "@/inbox/inbox-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
 import { useOpenBoard } from "@/orchestration/open-board";
@@ -42,7 +43,7 @@ import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orche
 import { agentLabel } from "@/agents/agent-display";
 import { openInNewWindow } from "@/desktop/open-in-new-window";
 import { focusOtherWindow } from "@/desktop/open-thread";
-import { prefillDraftProject } from "@/composer/draft-prefill";
+import { carryDraft, prefillDraftProject } from "@/composer/draft-prefill";
 import { prItems, useAssignedIssueItems } from "./github-items";
 import { useStashMenuStore } from "@/composer/stash-store";
 import { shortcutHint } from "@/keyboard/bindings";
@@ -59,7 +60,6 @@ import {
   sessionsQueryKey,
   useResumableSessions,
   useResumeModel,
-  type ResumableSessions,
 } from "@/resume/resume-sessions";
 import { useHistoryStore } from "@/history/history-view";
 import { useServerSettings } from "@/settings-sync/store";
@@ -79,7 +79,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { recentlyResolved } from "@/thread/waiting-model";
 import { PhoneSheetHeader } from "@/thread/dialog-shell";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
-import { useThreadSearch, type ThreadSearchState } from "@/thread/use-thread-search";
+import { useThreadSearch } from "@/thread/use-thread-search";
 import { threadDisplayTitle } from "@/thread/thread-title";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
 import { inHistory } from "@/views/solo-threads";
@@ -98,6 +98,7 @@ import {
   effectiveKind,
   flattenSections,
   matchItems,
+  nextStepSection,
   PALETTE_KINDS,
   parsePaletteQuery,
   type PaletteItem,
@@ -107,6 +108,7 @@ import {
   type PaletteSectionId,
   threadScope,
 } from "./palette-items";
+import { MessageSearchNote, ReopenNote, ResumeNote } from "./palette-notes";
 import { go, useRecentDestinations } from "./recent-destinations";
 import { useScopeCommands, type ScopeSteps } from "./scope-commands";
 import { matchesWordFilters } from "./word-filters";
@@ -167,6 +169,7 @@ export function PaletteBody({
   const navigate = useNavigate();
   const openSettings = useOpenSettings();
   const embedNavigation = shownNavigation(useEmbedShell((s) => s.navigation));
+  const embedPalette = useEmbedShell((s) => s.palette);
   const hostAttention = useEmbedShell((s) => s.attention !== undefined);
   const hostSettings = useEmbedShell((s) => s.settings);
   const workspaceNoun = useThreadsWorkspaceNoun();
@@ -223,6 +226,7 @@ export function PaletteBody({
   const shownKind = effectiveKind(query, picked);
   const searchMode = listing && shownKind === "all";
   const input = useRef<HTMLInputElement>(null);
+  const newTaskOpen = useRouterState({ select: (s) => s.location.pathname === "/new-task" });
   const namedWorkspaces = workspaces.map(({ workspace }) => ({
     id: workspace.id as string,
     name: workspace.name,
@@ -543,18 +547,8 @@ export function PaletteBody({
       run: go("go:threads", () => void navigate({ to: "/threads" })),
     },
   ];
-  const embedDestinations: PaletteItem[] = embedNavigation.flatMap((group) =>
-    group.items.map((item) => {
-      const id = `go:embed:${group.id}/${item.id}`;
-      return {
-        id,
-        label: item.label,
-        ...(group.label === undefined ? {} : { hint: group.label, keywords: group.label }),
-        icon: "command" as const,
-        run: go(id, () => void navigate({ to: item.to })),
-      };
-    }),
-  );
+  const embed = embedPaletteItems(embedNavigation, embedPalette, (to) => void navigate({ to }));
+  const embedDestinations = embed.destinations;
   const embedPaths = new Set(
     embedNavigation.flatMap((group) => group.items.map((item) => item.to)),
   );
@@ -573,6 +567,7 @@ export function PaletteBody({
   const touch = isTouch();
   const panelBarred = useLayoutStore((s) => s.panelBarred === true);
   const actions: PaletteItem[] = [
+    ...embed.actions,
     ...(scriptThread === undefined
       ? []
       : [
@@ -1015,6 +1010,10 @@ export function PaletteBody({
                     query,
                     {
                       destinations,
+                      places: embed.places,
+                      ...(embedPalette.placesLabel === undefined
+                        ? {}
+                        : { placesLabel: embedPalette.placesLabel }),
                       threads,
                       history,
                       workers,
@@ -1089,6 +1088,19 @@ export function PaletteBody({
       items: matchItems(filtered, wordFilters.text).slice(0, 30),
     });
   }
+  const nextStep = listing
+    ? nextStepSection(query, picked, {
+        newTask: newTaskOpen
+          ? undefined
+          : (text) => {
+              carryDraft({ text, draftId: DraftId.make(crypto.randomUUID()), attachments: [] });
+              void navigate({ to: "/new-task" });
+            },
+        searchAll: () => pickKind("all"),
+        missed: sections.length === 0,
+      })
+    : undefined;
+  if (nextStep !== undefined && wordFilters.filters.length === 0) sections.push(nextStep);
   const items = flattenSections(sections);
   const starts = groupStarts(sections.map((section) => section.items.length));
   const activeIndex = items.length === 0 ? -1 : Math.min(active, items.length - 1);
@@ -1313,9 +1325,10 @@ export function PaletteBody({
         className="flex min-h-0 flex-1 flex-col"
       >
         <div id="palette-results" role="listbox" className="min-h-0 overflow-y-auto p-1">
-          {sections.length === 0 && (!searchMode || messageSearch.status !== "searching") && (
-            <p className="px-3 py-6 text-center text-reading text-muted-foreground">No matches</p>
-          )}
+          {sections.every((section) => section.id === "next") &&
+            (!searchMode || messageSearch.status !== "searching") && (
+              <p className="px-3 py-6 text-center text-reading text-muted-foreground">No matches</p>
+            )}
           {sections.map((section, sectionIndex) => (
             <div
               key={section.id}
@@ -1469,84 +1482,5 @@ function PaletteRowIcon({ item }: { item: PaletteItem }) {
       {kind !== undefined &&
         createElement(paletteIcon(kind), { className: "size-icon-row text-muted-foreground" })}
     </span>
-  );
-}
-
-function ReopenNote({
-  query,
-  empty,
-}: {
-  query: UseQueryResult<readonly WaitItem[]>;
-  empty: boolean;
-}) {
-  const note = query.isPending
-    ? "Looking for resolved items…"
-    : query.isError
-      ? `Couldn't list them: ${errorMessage(query.error)}`
-      : empty
-        ? "Nothing in this thread's Waiting on you was resolved in the last day."
-        : undefined;
-  if (!note) return null;
-  return (
-    <p
-      role="status"
-      data-testid="reopen-note"
-      className="px-3 py-2 text-meta text-muted-foreground"
-    >
-      {note}
-    </p>
-  );
-}
-
-function ResumeNote({
-  query,
-  empty,
-}: {
-  query: UseQueryResult<ResumableSessions>;
-  empty: boolean;
-}) {
-  const note = query.isPending
-    ? "Looking for past sessions…"
-    : query.isError
-      ? isNotImplemented(query.error)
-        ? "Listing past sessions isn't available yet."
-        : `Couldn't list past sessions: ${errorMessage(query.error)}`
-      : !query.data.supported && query.data.failures.length === 0
-        ? "No agent here can list its past sessions."
-        : empty
-          ? "No past sessions in this folder."
-          : undefined;
-  if (!note) return null;
-  return (
-    <p
-      role="status"
-      data-testid="resume-note"
-      className="px-3 py-2 text-meta text-muted-foreground"
-    >
-      {note}
-    </p>
-  );
-}
-
-function MessageSearchNote({ search }: { search: ThreadSearchState }) {
-  const note =
-    search.status === "searching"
-      ? "Searching messages…"
-      : search.status === "unavailable"
-        ? "Message search isn't available yet."
-        : search.status === "error"
-          ? `Message search failed: ${search.message}`
-          : search.status === "done" && search.truncated
-            ? "More messages match; refine the search to narrow them down."
-            : undefined;
-  if (!note) return null;
-  return (
-    <p
-      role="status"
-      data-testid="message-search-note"
-      className="px-3 py-2 text-meta text-muted-foreground"
-    >
-      {note}
-    </p>
   );
 }

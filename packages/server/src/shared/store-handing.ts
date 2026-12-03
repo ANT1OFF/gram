@@ -1,0 +1,172 @@
+import type { HostId, ThreadId } from "@gram/contracts";
+import { SHARED_ABSENT, type SharedEntry } from "@gram/contracts/server";
+import * as Effect from "effect/Effect";
+import { lstat } from "node:fs/promises";
+import { stagedAt } from "./store-bodies.ts";
+import type { SetAside, SharedDisplaced, SharedTree, SharedWrite } from "./tree.ts";
+
+export type ThreadOf = Effect.Effect<ThreadId | undefined>;
+
+/** One entry a job logs for its path. */
+export interface StoreRow {
+  readonly sha256: string | undefined;
+  readonly size: number;
+  readonly hostId?: HostId;
+  readonly thread: ThreadOf;
+  readonly conflict?: boolean;
+  readonly refused?: boolean;
+  readonly unlessLatest?: boolean;
+  readonly loser?: boolean;
+  readonly winnerAgain?: boolean;
+}
+
+/** One body a job keeps: a file it takes, or a path it copies. */
+export interface StoreBody {
+  readonly sha256: string;
+  readonly from: { readonly take: SetAside } | { readonly copy: string };
+}
+
+/** What the store's worker does for one change: keep its bodies, then log its rows, in order. */
+export interface StoreJob {
+  readonly task?: (tree: SharedTree) => Effect.Effect<void>;
+  readonly path: string;
+  readonly rows: ReadonlyArray<StoreRow>;
+  readonly bodies: ReadonlyArray<StoreBody>;
+  readonly onlyIfCopied?: boolean;
+  readonly logged?: () => void;
+  readonly finish?: () => void;
+}
+
+/**
+ * What a round's write or delete in the control plane's folder hands the store, once the tree has
+ * done it: the version it replaced or deleted, which the tree checked by hash as it took it, and
+ * the new one. A file the tree took out and couldn't put back, because another writer took the
+ * name meanwhile, is kept and logged under the hash its bytes had in the trash, as a version of
+ * its own: neither lost nor passed off as the version the round expected.
+ */
+export const handedToStore = (deps: {
+  readonly hostId: HostId;
+  readonly tree: SharedTree;
+  /** Marks `path` as being placed, so a listing leaves it; answers what unmarks it. */
+  readonly mark: (path: string) => () => void;
+  readonly submitted: (job: StoreJob) => Effect.Effect<void>;
+  readonly local: ThreadOf;
+  readonly remote: ThreadOf;
+  readonly conflicts: ReadonlySet<string>;
+  readonly refusedBack: ReadonlySet<string>;
+  readonly onServer: ReadonlyMap<string, SharedEntry>;
+}) => {
+  const { hostId, tree, submitted, local, remote, conflicts, refusedBack, onServer } = deps;
+
+  const replacedSize = (path: string, aside: string | undefined) =>
+    aside === undefined
+      ? Effect.succeed(onServer.get(path)?.size ?? 0)
+      : Effect.promise(() =>
+          lstat(aside).then(
+            (info) => info.size,
+            () => 0,
+          ),
+        );
+
+  const leftInTrash = (path: string, left: SharedDisplaced, unmark: () => void) =>
+    left.sha256 === undefined
+      ? Effect.sync(unmark)
+      : submitted({
+          path,
+          finish: unmark,
+          bodies: [{ sha256: left.sha256, from: { copy: left.at } }],
+          rows: [
+            {
+              sha256: left.sha256,
+              size: left.size,
+              thread: local,
+              unlessLatest: true,
+              conflict: true,
+            },
+          ],
+        });
+
+  const placedAndHanded = (write: SharedWrite) =>
+    Effect.gen(function* () {
+      const unmark = deps.mark(write.path);
+      const done = yield* tree.write(write).pipe(Effect.onError(() => Effect.sync(unmark)));
+      if (!done.placed) {
+        if (done.displaced === undefined) unmark();
+        else yield* leftInTrash(write.path, done.displaced, unmark);
+        return { placed: false };
+      }
+      const conflict = conflicts.has(write.path);
+      const aside = done.setAside;
+      const inTrash = done.displaced;
+      const replaced: StoreRow[] =
+        write.ifMatch === SHARED_ABSENT
+          ? []
+          : [
+              {
+                sha256: write.ifMatch,
+                size: inTrash?.size ?? (yield* replacedSize(write.path, aside)),
+                thread: local,
+                unlessLatest: !conflict,
+                conflict,
+              },
+            ];
+      yield* submitted({
+        path: write.path,
+        finish: unmark,
+        bodies: [
+          ...(aside === undefined
+            ? []
+            : [{ sha256: write.ifMatch, from: { take: stagedAt(aside) } }]),
+          ...(inTrash === undefined ? [] : [{ sha256: write.ifMatch, from: { copy: inTrash.at } }]),
+          { sha256: write.sha256, from: { copy: write.path } },
+        ],
+        rows: [
+          ...replaced,
+          {
+            sha256: write.sha256,
+            size: write.size,
+            hostId,
+            thread: remote,
+            conflict,
+            refused: refusedBack.has(write.path),
+          },
+        ],
+      });
+      return { placed: true };
+    });
+
+  const removedAndHanded = (path: string, ifMatch: string) =>
+    Effect.gen(function* () {
+      const unmark = deps.mark(path);
+      const done = yield* tree
+        .remove(path, ifMatch)
+        .pipe(Effect.onError(() => Effect.sync(unmark)));
+      if (!done.removed) {
+        if (done.displaced === undefined) unmark();
+        else yield* leftInTrash(path, done.displaced, unmark);
+        return { removed: false };
+      }
+      const trashedAt = done.trash;
+      yield* submitted({
+        path,
+        finish: unmark,
+        bodies: trashedAt === undefined ? [] : [{ sha256: ifMatch, from: { copy: trashedAt } }],
+        rows: [
+          ...(trashedAt === undefined
+            ? []
+            : [
+                {
+                  sha256: ifMatch,
+                  size: onServer.get(path)?.size ?? 0,
+                  thread: local,
+                  unlessLatest: true,
+                },
+              ]),
+          { sha256: undefined, size: 0, hostId, thread: remote, unlessLatest: true },
+        ],
+      });
+      return { removed: true };
+    });
+
+  return { placedAndHanded, removedAndHanded };
+};

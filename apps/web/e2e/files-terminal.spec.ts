@@ -39,6 +39,29 @@ test("browses the checkout and previews a file in the Files tab", async ({ page 
   expect(await page.evaluate(() => "__svgScriptRan" in window)).toBe(false);
 });
 
+test("drags a file from Files into the composer as a mention, and mentions one from its preview", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  const panel = page.getByTestId("right-panel");
+  await openPanelTab(panel, "Files");
+  const tree = panel.getByTestId("files-tree-pane").getByRole("tree", { name: "Files" });
+  await tree.getByRole("treeitem", { name: "src", exact: true }).click();
+  const composer = page.getByRole("combobox", { name: "Message" });
+  await composer.fill("look at");
+
+  await tree.getByRole("treeitem", { name: "retry.ts", exact: true }).dragTo(composer);
+  await expect(composer).toHaveValue("look at @src/retry.ts ");
+
+  await tree.getByRole("treeitem", { name: "retry.ts", exact: true }).click();
+  await panel
+    .getByTestId("file-preview")
+    .getByRole("button", { name: "Mention in message" })
+    .click();
+  await expect(composer).toHaveValue("look at @src/retry.ts @src/retry.ts ");
+  await expect(composer).toBeFocused();
+});
+
 test("drags the split between the file tree and the preview, and keeps it after a reload", async ({
   page,
 }) => {

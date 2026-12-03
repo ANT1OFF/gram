@@ -1,13 +1,14 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
 import { ledgerPrsOf, type FeatureCardPr, type ThreadId } from "@gram/contracts";
 import {
+  useCallback,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   type CSSProperties,
   type MouseEvent,
   type Ref,
+  type RefObject,
 } from "react";
 
 import { useApi } from "@/api/context";
@@ -20,6 +21,7 @@ import { CARD_SURFACE } from "@/reviews/pr-display";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
+  chipsThatFit,
   foldMergedChips,
   MAX_PR_CHIPS,
   prChipsOf,
@@ -104,6 +106,7 @@ export function WorkerPrChips({
   style,
   onOpenOwn,
   numberless,
+  fit,
 }: {
   threadId: ThreadId;
   cardPrs: readonly FeatureCardPr[];
@@ -129,17 +132,21 @@ export function WorkerPrChips({
    * that chip keeps its marks and its name to a screen reader, and leaves the number out.
    */
   numberless?: number | undefined;
+  /** How many chips the line they sit over has room for (`useChipsFit`): the rest fold into "+N". */
+  fit?: ChipsFit | undefined;
 }) {
   const own = useWorkerPrChips(threadId, cardPrs);
   const chips = given ?? own;
   if (chips.length === 0 && runs.length === 0) return null;
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
   const open = folded?.chips ?? chips;
-  const shown = open.slice(0, MAX_PR_CHIPS);
+  const max = MAX_PR_CHIPS;
+  const shown = open.slice(0, ghost || fit === undefined ? max : Math.min(max, fit.chips));
   const more = open.length - shown.length;
   const mergedCount = folded?.mergedChip !== undefined && (
     <span
       data-testid={ghost ? undefined : "overview-pr-merged"}
+      data-fold={ghost ? "rest" : undefined}
       role={ghost ? undefined : "img"}
       aria-label={ghost ? undefined : `${folded.merged} merged pull requests`}
       className={cn(
@@ -156,25 +163,34 @@ export function WorkerPrChips({
       data-testid={ghost ? undefined : "overview-pr-more"}
       role={ghost ? undefined : "img"}
       aria-label={ghost ? undefined : `${more} more pull ${more === 1 ? "request" : "requests"}`}
-      className={cn(
-        "inline-flex items-center px-1 text-meta text-muted-foreground tabular-nums",
-        dense ? "h-4" : "h-5",
-      )}
+      className={cn(PLUS, dense ? "h-4" : "h-5")}
     >
       +{more}
     </span>
   );
   if (ghost) {
     return (
-      <span ref={ghostRef} aria-hidden className={cn("invisible flex shrink-0 gap-1", className)}>
+      <span
+        ref={ghostRef}
+        aria-hidden
+        data-folded={more}
+        className={cn("invisible relative flex shrink-0 gap-1", className)}
+      >
         {shown.map((chip) => (
-          <span key={chip.entry.key} className={chipClass(chip, dense)}>
+          <span key={chip.entry.key} data-fold="chip" className={chipClass(chip, dense)}>
             <PrChipFace chip={chip} />
           </span>
         ))}
         {moreText}
         {mergedCount}
-        <WorkerRunChip runs={runs} dense={dense} ghost />
+        {runs.length > 0 && (
+          <span data-fold="rest" className="flex shrink-0">
+            <WorkerRunChip runs={runs} dense={dense} ghost />
+          </span>
+        )}
+        <span data-fold="plus" className={cn(PLUS, "absolute", dense ? "h-4" : "h-5")}>
+          +{open.length}
+        </span>
       </span>
     );
   }
@@ -191,7 +207,7 @@ export function WorkerPrChips({
       data-testid="overview-pr-chips"
       data-thread-id={threadId}
       className={cn("flex gap-1", dense ? "flex-nowrap" : "flex-wrap", className)}
-      style={style}
+      style={fit === undefined ? style : { ...style, maxWidth: fit.width }}
     >
       {shown.map((chip) => (
         <PrChipButton
@@ -213,9 +229,13 @@ export function WorkerPrChips({
 
 const NO_RUNS: readonly WatchedRun[] = [];
 
+const width = (part: Element | null | undefined) => part?.getBoundingClientRect().width ?? 0;
+
+const PLUS = "inline-flex shrink-0 items-center px-1 text-meta text-muted-foreground tabular-nums";
+
 const chipClass = (chip: PrChip, dense: boolean) =>
   cn(
-    "inline-flex cursor-default items-center gap-1 rounded-(--radius-sm) px-1.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-ring",
+    "inline-flex cursor-default items-center gap-1 rounded-(--radius-sm) px-1.5 text-meta whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring",
     dense ? "h-4" : "h-5",
     TONE[chip.tone],
     chip.kind === "merged" && "px-0.5",
@@ -226,21 +246,24 @@ function PrChipFace({ chip, numbered = true }: { chip: PrChip; numbered?: boolea
   return (
     <>
       <PrMarkIcon group="state" mark={marks.state} data-state-glyph={marks.state.kind} />
-      {chip.repo !== undefined ? (
-        <span data-pr-repo className={cn("text-meta", chip.kind === "draft" && "opacity-60")}>
-          {chip.repo}
+      {chip.repo !== undefined && (
+        <span
+          data-pr-repo
+          className={cn(
+            "inline-grid max-w-16 grid-cols-[minmax(0,max-content)]",
+            chip.kind === "draft" && "opacity-60",
+          )}
+        >
+          <span className="truncate">{chip.repo}</span>
         </span>
-      ) : (
-        numbered && (
-          <span
-            className={cn(
-              "font-mono text-meta tabular-nums",
-              chip.kind === "draft" && "opacity-60",
-            )}
-          >
-            #{entry.number}
-          </span>
-        )
+      )}
+      {numbered && (
+        <span
+          data-pr-number
+          className={cn("font-mono text-meta tabular-nums", chip.kind === "draft" && "opacity-60")}
+        >
+          #{entry.number}
+        </span>
       )}
       {marks.checks !== undefined &&
         marks.checks.kind !== "none" &&
@@ -323,46 +346,60 @@ function PrChipButton({
   );
 }
 
+export interface ChipsFit {
+  /** How many PR chips the line has room for, the rest in its "+N". */
+  readonly chips: number;
+  /** The line's room, which the chips drawn over it keep within. */
+  readonly width: number;
+}
+
 /**
- * Whether a row's PR chips fit beside its status words. The status line is one line that wraps
- * what doesn't fit out of sight: its words come first and take what they need, and the chips' unseen
- * room (`ghost`) follows them, wrapping to the hidden line when they can't sit beside the words.
- * There, the real chips aren't drawn: the status wins, and the row's hover card names the PR.
- * `count` is how many chips there are, so their room is measured again as they come and go.
+ * How many of a row's chips fit its line, measured on their unseen room (`ghost`, its `ghostRef`
+ * this hook's `ghost`): the room draws each chip at its full width, and the real chips have the
+ * line it sits in, up to what follows it (the row's age). `roomRef` is set to that ghost too, for
+ * whoever else measures it.
  */
-export function useChipsFit(count: number): {
-  line: Ref<HTMLSpanElement>;
-  words: Ref<HTMLSpanElement>;
-  ghost: Ref<HTMLSpanElement>;
-  fits: boolean;
+export function useChipsFit(roomRef?: RefObject<HTMLSpanElement | null>): {
+  ghost: (element: HTMLSpanElement | null) => void;
+  fit: ChipsFit | undefined;
 } {
-  const line = useRef<HTMLSpanElement>(null);
-  const words = useRef<HTMLSpanElement>(null);
-  const ghost = useRef<HTMLSpanElement>(null);
-  const [fits, setFits] = useState(true);
+  const [at, setAt] = useState<HTMLSpanElement | null>(null);
+  const [fit, setFit] = useState<ChipsFit | undefined>(undefined);
+  const ghost = useCallback(
+    (element: HTMLSpanElement | null) => {
+      if (roomRef !== undefined) roomRef.current = element;
+      setAt(element);
+    },
+    [roomRef],
+  );
   useLayoutEffect(() => {
-    const at = line.current;
-    if (at === null || count === 0) return setFits(true);
+    const line = at?.parentElement;
+    if (at === null || line === null || line === undefined) return;
     const measure = () => {
-      const room = ghost.current;
-      if (room === null) return setFits(true);
-      const outer = at.getBoundingClientRect();
-      setFits(room.getBoundingClientRect().top - outer.top < Math.max(1, outer.height / 2));
+      const parts = (fold: string) => [...at.querySelectorAll(`:scope > [data-fold="${fold}"]`)];
+      const chips = parts("chip");
+      const after = line.nextElementSibling;
+      const room = (after ?? line).getBoundingClientRect()[after ? "left" : "right"];
+      const space = room - line.getBoundingClientRect().left;
+      const chipsFit = chipsThatFit({
+        chips: chips.map(width),
+        floors: chips.map((chip) => width(chip) - width(chip.querySelector("[data-pr-repo]"))),
+        rest: parts("rest").map(width),
+        plus: width(parts("plus")[0]),
+        gap: Number.parseFloat(getComputedStyle(at).columnGap) || 0,
+        room: space,
+        folded: Number(at.dataset["folded"] ?? 0),
+      });
+      setFit((was) =>
+        was?.chips === chipsFit && was.width === space ? was : { chips: chipsFit, width: space },
+      );
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(measure);
-    });
+    const observer = new ResizeObserver(measure);
+    observer.observe(line);
     observer.observe(at);
-    if (words.current !== null) observer.observe(words.current);
-    if (ghost.current !== null) observer.observe(ghost.current);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
-  }, [count]);
-  return { line, words, ghost, fits };
+    return () => observer.disconnect();
+  }, [at]);
+  return { ghost, fit: at === null ? undefined : fit };
 }

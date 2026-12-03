@@ -194,7 +194,8 @@ export function MachineNote({
               type="button"
               size="xs"
               variant="outline"
-              disabled={checking}
+              pending={checking}
+              pendingLabel="Checking…"
               onClick={async () => {
                 setChecking(true);
                 try {
@@ -209,7 +210,7 @@ export function MachineNote({
                 }
               }}
             >
-              {checking ? "Checking…" : "Check again"}
+              Check again
             </Button>
           </>
         )}

@@ -150,6 +150,22 @@ page, marked while the window is at exactly that path, and on a `collapsible` gr
 chevron opens and closes the rows. The compact sidebar and the palette list rows only, so give the
 heading's page a row too if it must be reachable there.
 
+**The palette's pages and commands.** The palette (⌘K) already lists every navigation row under
+Go to. `palette` adds what is too many for the sidebar, and commands:
+
+- `places` are pages to find by name, such as each of your app's own records or a settings row.
+  Once something is typed, those that match are listed after Go to under `placesLabel` ("Pages"
+  when left out), four and a Show more. With nothing typed they are not listed, so the palette
+  opens as it does without them.
+- `actions` are commands, listed first under Commands, behind `>` and the Actions filter, in your
+  own words ("New dashboard", "Run Release notes").
+
+Each entry has a stable `id`, a `label`, an optional `hint` said after it ("Agent", "Settings")
+and `keywords` that find it without being shown ("theme" for a page called Appearance). It either
+goes to `to`, a path under the app, or calls `run`. Change them through `update({ palette })` as
+your records change. An entry is only what it opens: the palette grants nothing, and your pages
+and server still decide what a person may see or do.
+
 **Settings.** Gram's Settings pages are about the computer Gram runs on: agent CLIs, machines,
 the terminal, review requests from `gh`, updates. `settings.gram` lists the ids of the pages of
 Gram's to keep (`["appearance", "keyboard"]`, in Gram's order); a page that opens from another,
@@ -649,7 +665,8 @@ it, and a test fails when it differs from what the theme's sources derive.
 
 ## Pages that look like Gram's
 
-`@gram/web/kit` exports Gram's own controls: `Button`, `ButtonGroup`, `Badge`, `Alert`, `Switch`,
+`@gram/web/kit` exports Gram's own controls: `Button` (with `pending` and `pendingLabel` for an
+action under way), `ButtonGroup`, `Badge`, `Alert`, `Switch`,
 `Tabs`, `Select`, `Collapsible`, `Tooltip`, `Hint`, `Input` (with `invalid`), `InputGroup` (a
 field with a `prefix` or `suffix` such as a unit), `Meter` (a share from 0 to 1, amber from 90%
 and red when spent, or the `tone` you give it), `Popover` (hung from a `trigger` button, as the

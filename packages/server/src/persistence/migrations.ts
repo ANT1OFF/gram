@@ -545,6 +545,21 @@ const sharedLog = Effect.gen(function* () {
   yield* sql`CREATE INDEX shared_log_body ON shared_log(workspace_id, sha256) WHERE kept = 0`;
 });
 
+const sharedReads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE shared_reads (
+    workspace_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, path)
+  )`;
+});
+
+const sharedLogCause = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE shared_log ADD COLUMN cause TEXT`;
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -567,6 +582,8 @@ export const migrations = {
   "0019_graduated_settings": graduatedSettings,
   "0020_wait_wakes": waitWakes,
   "0021_shared_log": sharedLog,
+  "0022_shared_reads": sharedReads,
+  "0023_shared_log_cause": sharedLogCause,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

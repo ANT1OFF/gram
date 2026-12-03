@@ -12,7 +12,7 @@ import { ServerConfig } from "../config.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { type WorkerHost, WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
-import type { HostShared } from "./host-shared.ts";
+import { type HostShared, sharedOnHost } from "./host-shared.ts";
 import { makeSharedFolders, SharedFolders, type SharedNotice } from "./shared-folders.ts";
 
 let dir: string;
@@ -130,6 +130,40 @@ describe("shared folder notices", () => {
       }),
     );
     expect(files().map((notice) => notice.level)).toEqual(["near", "limit", "near"]);
+  });
+});
+
+describe("names a round can't carry", () => {
+  it("tells of a name ending in .gram-remote that isn't a stand-in, on either side", async () => {
+    const told: SharedNotice[] = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = sharedOnHost(join(dir, "host"));
+          const folders = yield* makeSharedFolders(join(dir, "data"), hostsWith(host), "1 hour", {
+            round: "10 seconds",
+            firstCopy: "10 seconds",
+          });
+          yield* Effect.forkScoped(
+            folders.notices.pipe(
+              Stream.runForEach((notice) => Effect.sync(() => told.push(notice))),
+            ),
+            { startImmediately: true },
+          );
+          yield* Effect.yieldNow;
+          const own = (yield* folders.folderOf(WS))!;
+          const { path } = yield* host.open(WS);
+          yield* Effect.promise(async () => {
+            await writeFile(join(own, "mine.gram-remote"), "my own notes");
+            await writeFile(join(path, "edited.png.gram-remote"), "no longer a stand-in");
+          });
+          yield* folders.forSession(threadOn(REMOTE));
+        }),
+      ),
+    );
+    const held = told.filter((notice) => notice.kind === "held").map((notice) => notice.text);
+    expect(held.some((text) => text.includes("mine.gram-remote"))).toBe(true);
+    expect(held.some((text) => text.includes("edited.png.gram-remote"))).toBe(true);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   byRecent,
   flattenSections,
   matchItems,
+  nextStepSection,
   parsePaletteQuery,
   type PaletteItem,
 } from "./palette-items";
@@ -205,5 +206,60 @@ describe("byRecent", () => {
       ["b", undefined],
       ["d", undefined],
     ]);
+  });
+});
+
+const stepIds = (section: ReturnType<typeof nextStepSection>) =>
+  section?.items.map((each) => each.id) ?? [];
+
+describe("nextStepSection", () => {
+  it("offers New task with the typed words as its draft, and nothing for an empty query", () => {
+    const newTask = vi.fn();
+    const steps = { newTask, searchAll: () => {} };
+    expect(nextStepSection("   ", "all", steps)).toBeUndefined();
+    const section = nextStepSection("  fix the login bug ", "all", steps);
+    expect(stepIds(section)).toEqual(["next:newTask"]);
+    section?.items[0]?.run();
+    expect(newTask).toHaveBeenCalledWith("fix the login bug");
+  });
+
+  it("offers a search of everything when a narrower filter missed, and no task for a command search", () => {
+    const steps = { newTask: () => {}, searchAll: () => {}, missed: true };
+    expect(stepIds(nextStepSection("login", "threads", steps))).toEqual([
+      "next:newTask",
+      "next:searchAll",
+    ]);
+    expect(stepIds(nextStepSection("login", "threads", { ...steps, missed: false }))).toEqual([
+      "next:newTask",
+    ]);
+    expect(stepIds(nextStepSection("login", "actions", steps))).toEqual(["next:searchAll"]);
+    expect(nextStepSection("> login", "all", steps)).toBeUndefined();
+    expect(nextStepSection("login", "all", { searchAll: () => {}, missed: true })).toBeUndefined();
+  });
+});
+
+describe("an embedding app's pages", () => {
+  const places = [
+    item("place:embed:agent-1", "Release notes", { hint: "Agent" }),
+    item("place:embed:look", "Company look", { hint: "Settings", keywords: "theme colours" }),
+  ];
+
+  it("are listed only once something is typed, under the app's own heading", () => {
+    expect(
+      buildSections("", { ...sources, places }).some((section) => section.id === "places"),
+    ).toBe(false);
+    const found = buildSections("release", { ...sources, places, placesLabel: "Runs and agents" });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Runs and agents",
+      items: [{ id: "place:embed:agent-1" }],
+    });
+  });
+
+  it("are found by their other words, under Pages when the app names no heading", () => {
+    const found = buildSections("theme", { ...sources, places });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Pages",
+      items: [{ id: "place:embed:look" }],
+    });
   });
 });

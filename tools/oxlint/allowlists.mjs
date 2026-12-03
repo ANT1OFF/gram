@@ -66,7 +66,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/inbox-set-aside.ts": 1,
       "apps/web/src/orchestration/ledger-watch.ts": 1,
       "apps/web/src/orchestration/needs-you-store.ts": 1,
-      "apps/web/src/orchestration/overview-pr-chips.tsx": 1,
       "apps/web/src/orchestration/overview-rail.tsx": 2,
       "apps/web/src/orchestration/overview-sidebar.tsx": 1,
       "apps/web/src/orchestration/stuck-card.tsx": 1,
@@ -132,6 +131,16 @@ export const ALLOWLISTS = {
       "apps/web/src/views/quiet-mode.ts": 1,
       "apps/web/src/views/shell-layout.ts": 1,
       "apps/web/src/worktrees/worktrees-dialog.tsx": 2,
+    },
+  },
+  // Pending words swapped by hand in a Button's label (`button-pending.mjs`). `owners` is the
+  // kit's Button; `pending` maps each file not moved onto its `pending` prop yet to how many swaps
+  // it has, and the test fails when a file has more or fewer.
+  "button-pending": {
+    owners: ["apps/web/src/components/ui/button.tsx"],
+    pending: {
+      "apps/web/src/composer/model-select.tsx": 1,
+      "apps/web/src/composer/worktree-fields.tsx": 2,
     },
   },
   "settings-entry": {
