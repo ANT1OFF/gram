@@ -28,8 +28,10 @@ import { copyText } from "@/settings/copy-text";
 import { Dialog, DialogShell } from "@/thread/dialog-shell";
 
 import {
+  agentFixOf,
   blockedLineOf,
   blockerSummaryOf,
+  fixChecksMessage,
   fixConflictsMessage,
   mergeBlockersOf,
   primaryBlockerAction,
@@ -129,16 +131,19 @@ export function PrActions({
         blocker.action?.kind === "openCheck",
     ),
   );
+  const fix = agentFixOf(blockers);
+  const ask = (text: string) =>
+    void action.run(async () => {
+      const result = await api.send(threadId, { text });
+      return result.queued ? "Queued for the agent" : "Sent to the agent";
+    });
   const takeNext = (step: BlockerAction) => {
     if (step.kind === "openCheck") {
       void openExternalUrl(api, step.url).catch(() => undefined);
     } else if (step.kind === "fixConflicts") {
-      void action.run(async () => {
-        const result = await api.send(threadId, {
-          text: fixConflictsMessage(detail.number, detail.baseRefName),
-        });
-        return result.queued ? "Queued for the agent" : "Sent to the agent";
-      });
+      ask(fixConflictsMessage(detail.number, detail.baseRefName));
+    } else if (step.kind === "fixChecks") {
+      ask(fixChecksMessage(detail.number, step.checks));
     } else onBlocker?.(step);
   };
   const mergeInMenu = blocked !== undefined && next !== undefined;
@@ -258,6 +263,19 @@ export function PrActions({
                 onClick={() => takeNext(next)}
               >
                 {next.label}
+              </Button>
+            )}
+            {fix !== undefined && (
+              <Button
+                size="xs"
+                variant="outline"
+                data-testid="pr-fix-action"
+                data-action={fix.kind}
+                title="Send the failing checks to this thread's agent to fix"
+                disabled={action.pending}
+                onClick={() => takeNext(fix)}
+              >
+                {fix.label}
               </Button>
             )}
             {detail.state === "CLOSED" ? (

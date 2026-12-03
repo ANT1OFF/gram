@@ -52,8 +52,8 @@ export interface PrChip {
   /** The chip's accessible name: the PR's state, its checks and what the bot and people say. */
   readonly label: string;
   /**
-   * The repository's short name the chip shows in place of its number, once a row's PRs span more
-   * than one repository (`repoLabels`); absent while they are all in one.
+   * The repository's short name the chip shows before its number, once a row's PRs span more than
+   * one repository (`repoLabels`); absent while they are all in one.
    */
   readonly repo?: string | undefined;
 }
@@ -84,9 +84,9 @@ export const prChipTone = (
 
 const lower = (text: string) => `${text[0]!.toLowerCase()}${text.slice(1)}`;
 
-const chipLabel = (entry: PrGlyphEntry, settled: boolean, marks: PrMarks) => {
+const chipLabel = (entry: PrGlyphEntry, settled: boolean, marks: PrMarks, repo = "") => {
   const fixing = marks.checks?.kind === "fixing";
-  const parts = [prGlyphLabel(entry.number, entry.facts, { fixing })];
+  const parts = [prGlyphLabel(entry.number, entry.facts, { fixing }).replace("#", `${repo}#`)];
   if (settled) return parts.join(", ");
   if (marks.review !== undefined) parts.push(lower(marks.review.detail));
   parts.push(...(entry.review?.label.split("\n") ?? []));
@@ -129,25 +129,17 @@ const samePr = (pr: WorkerPr, entry: PrGlyphEntry) =>
 const shortRepo = (repo: string) => repo.split("/").at(-1) ?? repo;
 
 /**
- * What each chip says in place of its number, by its entry's key: its repository's short name once
- * the PRs span more than one repository, with the number kept where a repository has two of them.
- * Empty while they are all in one, where the number alone tells them apart.
+ * The repository each chip names before its number, by its entry's key: its short name once the
+ * PRs span more than one repository. Empty while they are all in one, where the number alone
+ * tells them apart.
  */
 export function repoLabels(entries: readonly PrGlyphEntry[]): ReadonlyMap<string, string> {
-  const counts = new Map<string, number>();
-  for (const entry of entries) {
-    if (entry.repo === undefined) continue;
-    const repo = entry.repo.toLowerCase();
-    counts.set(repo, (counts.get(repo) ?? 0) + 1);
-  }
-  if (counts.size < 2) return new Map();
+  const repos = new Set(entries.flatMap((entry) => entry.repo?.toLowerCase() ?? []));
+  if (repos.size < 2) return new Map();
   return new Map(
-    entries.flatMap((entry) => {
-      if (entry.repo === undefined) return [];
-      const name = shortRepo(entry.repo);
-      const shared = (counts.get(entry.repo.toLowerCase()) ?? 0) > 1;
-      return [[entry.key, shared ? `${name} #${entry.number}` : name] as const];
-    }),
+    entries.flatMap((entry) =>
+      entry.repo === undefined ? [] : [[entry.key, shortRepo(entry.repo)] as const],
+    ),
   );
 }
 
@@ -186,7 +178,7 @@ export function prChipsOf(
     });
     const fixing = marks.checks?.kind === "fixing";
     const repo = labels.get(entry.key);
-    const label = chipLabel(entry, settled, marks);
+    const label = chipLabel(entry, settled, marks, repo && entry.repo);
     return {
       entry,
       kind: entry.glyph.kind,
@@ -195,8 +187,43 @@ export function prChipsOf(
       people,
       tone: prChipTone(entry.glyph.kind, bot, people, fixing),
       marks,
-      label: repo === undefined ? label : `${shortRepo(entry.repo ?? repo)}: ${label}`,
+      label,
       repo,
     };
   });
+}
+
+/**
+ * How many of a row's chips fit its line, by their widths as drawn: as many as fit whole, the rest
+ * folding into the "+N" count (`plus` wide) beside what else the line holds (`rest`, the merged
+ * count and the run chip). Where not even one fits whole, the first stays with its repository's
+ * name given up (its `floors` width) if that fits, else it folds too; a lone PR always keeps its
+ * chip. `folded` chips were past the first `MAX_PR_CHIPS` already.
+ */
+export function chipsThatFit({
+  chips,
+  floors,
+  rest,
+  plus,
+  gap,
+  room,
+  folded,
+}: {
+  readonly chips: readonly number[];
+  readonly floors: readonly number[];
+  readonly rest: readonly number[];
+  readonly plus: number;
+  readonly gap: number;
+  readonly room: number;
+  readonly folded: number;
+}): number {
+  const fits = (shown: readonly number[]) => {
+    const parts = [...shown, ...rest];
+    if (chips.length - shown.length + folded > 0) parts.push(plus);
+    return parts.reduce((sum, part) => sum + part + gap, -gap) <= room + 0.5;
+  };
+  let shown = chips.length;
+  while (shown > 0 && !fits(chips.slice(0, shown))) shown--;
+  if (shown > 0 || chips.length === 0) return shown;
+  return fits(floors.slice(0, 1)) || (folded === 0 && chips.length === 1) ? 1 : 0;
 }

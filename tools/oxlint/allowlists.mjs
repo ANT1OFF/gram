@@ -66,7 +66,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/inbox-set-aside.ts": 1,
       "apps/web/src/orchestration/ledger-watch.ts": 1,
       "apps/web/src/orchestration/needs-you-store.ts": 1,
-      "apps/web/src/orchestration/overview-pr-chips.tsx": 1,
       "apps/web/src/orchestration/overview-rail.tsx": 2,
       "apps/web/src/orchestration/overview-sidebar.tsx": 1,
       "apps/web/src/orchestration/stuck-card.tsx": 1,
