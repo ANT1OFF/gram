@@ -867,7 +867,6 @@ export type RefusalCode =
   | "unknown_feature"
   | "not_allowed"
   | "wrong_kind"
-  | "person_only"
   | "unknown_request"
   | "not_joinable"
   | "limit_paused"

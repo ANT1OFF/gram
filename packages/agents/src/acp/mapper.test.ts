@@ -1,8 +1,9 @@
 import { MessageId, type AgentEvent } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
+import { ACP_LIMITS } from "./bounds.ts";
 import type { Json } from "./json.ts";
-import { ACP_LIMITS, makeAcpMapper } from "./mapper.ts";
+import { makeAcpMapper } from "./mapper.ts";
 
 const mapper = (logs: Array<string> = []) => {
   let n = 0;
@@ -14,7 +15,6 @@ const mapper = (logs: Array<string> = []) => {
     outputOf: () => "",
     refusal: "Declined.",
     log: (line) => logs.push(line),
-    now: () => 1_000,
   });
 };
 
@@ -23,12 +23,13 @@ const of = <T extends AgentEvent["type"]>(events: ReadonlyArray<AgentEvent>, typ
 
 const entry = (content: string, status: string) => ({ content, priority: "medium", status });
 
-const text = (t: string) => ({ type: "text", text: t });
+const sixty = (name: string) =>
+  Array.from({ length: 60 }, (_, i) => entry(`${name} ${i}`, "pending"));
 
-const markers = (events: ReadonlyArray<AgentEvent>) =>
-  events.flatMap((event) =>
-    event.type === "chunk" && event.chunk.type === "data-compaction" ? [event.chunk.data] : [],
-  );
+const itemsPlan = (planId: string, entries: ReadonlyArray<unknown>) => ({
+  sessionUpdate: "plan_update",
+  plan: { type: "items", planId, entries },
+});
 
 describe("ACP mapper: plans", () => {
   it("shows a `plan` checklist, replacing the whole list on each update", () => {
@@ -58,10 +59,7 @@ describe("ACP mapper: plans", () => {
 
   it("keeps each identified plan apart, reads a Markdown plan's checklist, and drops a removed one", () => {
     const map = mapper();
-    map.update({
-      sessionUpdate: "plan_update",
-      plan: { type: "items", planId: "a", entries: [entry("Step one", "pending")] },
-    });
+    map.update(itemsPlan("a", [entry("Step one", "pending")]));
     const both = map.update({
       sessionUpdate: "plan_update",
       plan: {
@@ -95,13 +93,19 @@ describe("ACP mapper: plans", () => {
     expect(logs).toHaveLength(3);
     const kept = map.update({
       sessionUpdate: "plan",
-      entries: [entry("Kept", "pending"), entry("", "pending"), entry("Odd", "paused"), 7],
+      entries: [
+        entry("Kept", "pending"),
+        entry("", "pending"),
+        entry("Odd", "paused"),
+        entry("Inherited", "constructor"),
+        7,
+      ],
     });
     expect(of(kept, "plan")[0]?.items).toEqual([{ content: "Kept", status: "pending" }]);
   });
 });
 
-describe("ACP mapper: notices, compaction and cost", () => {
+describe("ACP mapper: notices and cost", () => {
   it("shows a notice with its severity, and one of a severity it doesn't know as info", () => {
     const map = mapper();
     expect(
@@ -116,85 +120,6 @@ describe("ACP mapper: notices, compaction and cost", () => {
       { type: "notice", level: "info", message: "Hi" },
     ]);
     expect(map.update({ sessionUpdate: "notice", severity: "info", title: "" })).toEqual([]);
-  });
-
-  it("is compacting while a compaction runs, marks where it ended with its summary, and says when one failed", () => {
-    const map = mapper();
-    map.update({ sessionUpdate: "usage_update", used: 90_000, size: 100_000 });
-    map.started("/compact");
-    expect(
-      map.update({ sessionUpdate: "compaction_update", compactionId: "c1", status: "in_progress" }),
-    ).toEqual([
-      {
-        type: "status",
-        status: "compacting",
-        compaction: { startedAt: 1_000, preTokens: 90_000 },
-      },
-    ]);
-    map.update({
-      sessionUpdate: "compaction_summary_chunk",
-      compactionId: "c1",
-      content: text("Kept "),
-    });
-    map.update({
-      sessionUpdate: "compaction_summary_chunk",
-      compactionId: "c1",
-      content: text("this."),
-    });
-    const done = map.update({
-      sessionUpdate: "compaction_update",
-      compactionId: "c1",
-      status: "completed",
-    });
-    expect(done.at(-1)).toEqual({ type: "status", status: "running" });
-    expect(markers(done)).toEqual([
-      { trigger: "manual", preTokens: 90_000, at: 1_000, summary: "Kept this." },
-    ]);
-    expect(
-      map.update({ sessionUpdate: "compaction_update", compactionId: "c1", status: "completed" }),
-    ).toEqual([]);
-
-    map.update({ sessionUpdate: "compaction_update", compactionId: "c2", status: "in_progress" });
-    expect(
-      map.update({
-        sessionUpdate: "compaction_update",
-        compactionId: "c2",
-        status: "failed",
-        error: "Too large",
-      }),
-    ).toEqual([
-      { type: "notice", level: "warning", message: "Compaction failed: Too large" },
-      { type: "status", status: "running" },
-    ]);
-    expect(map.update({ sessionUpdate: "compaction_update", status: "in_progress" })).toEqual([]);
-  });
-
-  it("marks a compaction reported only once it ended, its summary replaced or cleared", () => {
-    const map = mapper();
-    map.started("fix the bug");
-    const replaced = map.update({
-      sessionUpdate: "compaction_update",
-      compactionId: "c9",
-      status: "completed",
-      summary: [{ type: "text", text: "All of it." }],
-    });
-    expect(replaced.some((event) => event.type === "status")).toBe(false);
-    expect(markers(replaced)).toEqual([{ trigger: "auto", at: 1_000, summary: "All of it." }]);
-    map.update({
-      sessionUpdate: "compaction_summary_chunk",
-      compactionId: "c10",
-      content: { type: "text", text: "x" },
-    });
-    expect(
-      markers(
-        map.update({
-          sessionUpdate: "compaction_update",
-          compactionId: "c10",
-          status: "completed",
-          summary: null,
-        }),
-      ),
-    ).toEqual([{ trigger: "auto", at: 1_000 }]);
   });
 
   it("prices the session from `usage_update`'s cumulative US-dollar cost, and no other currency", () => {
@@ -245,7 +170,6 @@ describe("ACP mapper: what it doesn't know", () => {
       { sessionUpdate: "cursor_update", cursor: 3 },
       { sessionUpdate: "cursor_update", cursor: 4 },
       { nothing: true },
-      { sessionUpdate: "compaction_update", compactionId: "c", status: "paused" },
       { sessionUpdate: "usage_update" },
       { sessionUpdate: 12 },
     ];
@@ -264,86 +188,116 @@ describe("ACP mapper: what it doesn't know", () => {
       { type: "status", status: "idle" },
     ]);
     expect(logs.filter((line) => line.includes("cursor_update"))).toHaveLength(1);
-    expect(logs.length).toBeGreaterThanOrEqual(4);
+    expect(logs.length).toBeGreaterThanOrEqual(3);
   });
 });
 
-describe("ACP mapper: bounds", () => {
-  it("cuts a plan to the items, plans and text Gram shows, and reads no inherited status", () => {
-    const logs: Array<string> = [];
-    const map = mapper(logs);
+describe("ACP mapper: every limit holds", () => {
+  it("reads at most `planItems` entries of a plan, and shows at most as many in all", () => {
+    const map = mapper();
     const many = Array.from({ length: 1_000 }, (_, i) => entry(`Step ${i}`, "pending"));
-    const huge = map.update({ sessionUpdate: "plan", entries: many });
-    expect(of(huge, "plan")[0]?.items).toHaveLength(ACP_LIMITS.planItems);
+    expect(of(map.update({ sessionUpdate: "plan", entries: many }), "plan")[0]?.items).toHaveLength(
+      ACP_LIMITS.planItems,
+    );
+    const split = mapper();
+    split.update(itemsPlan("a", sixty("A")));
+    const combined = split.update(itemsPlan("b", sixty("B")));
+    expect(of(combined, "plan")[0]?.items).toHaveLength(ACP_LIMITS.planItems);
+  });
+
+  it("reads at most `markdownLines` lines of a Markdown plan", () => {
+    const map = mapper();
+    const prose = "prose\n".repeat(2_500);
+    const update = map.update({
+      sessionUpdate: "plan_update",
+      plan: { type: "markdown", planId: "m", content: `${prose}- [ ] Hidden` },
+    });
+    expect(of(update, "plan")).toEqual([]);
+  });
+
+  it("cuts an item's text, and refuses a plan id, past `text`", () => {
+    const map = mapper();
     const long = map.update({
       sessionUpdate: "plan",
-      entries: [entry("x".repeat(10_000), "pending")],
+      entries: [entry("x".repeat(9_999), "pending")],
     });
     expect(of(long, "plan")[0]?.items[0]?.content).toHaveLength(ACP_LIMITS.text);
-    const inherited = map.update({
-      sessionUpdate: "plan",
-      entries: [entry("A", "constructor"), entry("B", "toString"), entry("C", "completed")],
-    });
-    expect(of(inherited, "plan")[0]?.items).toEqual([{ content: "C", status: "completed" }]);
-    for (let i = 0; i < ACP_LIMITS.plans + 5; i++)
-      map.update({
-        sessionUpdate: "plan_update",
-        plan: { type: "items", planId: `p${i}`, entries: [entry(`Plan ${i}`, "pending")] },
-      });
-    const last = map.update({
-      sessionUpdate: "plan_update",
-      plan: { type: "items", planId: "p0", entries: [entry("Plan 0 again", "pending")] },
-    });
-    expect(of(last, "plan")[0]?.items).toHaveLength(ACP_LIMITS.plans);
+    expect(map.update(itemsPlan("i".repeat(600), [entry("A", "pending")]))).toEqual([]);
+  });
+
+  it("keeps at most `plans` plans", () => {
+    const logs: Array<string> = [];
+    const map = mapper(logs);
+    for (let i = 0; i < 40; i++) map.update(itemsPlan(`p${i}`, [entry(`Plan ${i}`, "pending")]));
+    map.started();
+    const shown = map.update(itemsPlan("p0", [entry("Plan 0 again", "pending")]));
+    expect(of(shown, "plan")[0]?.items).toHaveLength(ACP_LIMITS.plans);
     expect(logs.some((line) => line.includes("as many plans"))).toBe(true);
   });
 
-  it("shows at most a turn's share of notices, and logs a bounded number of drops", () => {
-    const logs: Array<string> = [];
-    const map = mapper(logs);
+  it("shows at most `planEvents` plan changes a turn, and more after the next starts", () => {
+    const map = mapper();
     map.started();
-    const shown = Array.from({ length: 50 }, (_, i) =>
-      map.update({ sessionUpdate: "notice", severity: "info", title: `N${i}` }),
+    const shown = Array.from({ length: 500 }, (_, i) =>
+      map.update({ sessionUpdate: "plan", entries: [entry(`Step ${i}`, "pending")] }),
     ).flat();
-    expect(shown).toHaveLength(ACP_LIMITS.noticesPerTurn);
+    expect(of(shown, "plan")).toHaveLength(ACP_LIMITS.planEvents);
     map.ended("end_turn");
     map.started();
-    expect(map.update({ sessionUpdate: "notice", severity: "info", title: "Again" })).toHaveLength(
-      1,
-    );
-    for (let i = 0; i < 500; i++) map.update({ sessionUpdate: `_vendor/${i}${"k".repeat(200)}` });
-    expect(logs.length).toBeLessThanOrEqual(ACP_LIMITS.loggedDrops);
-    expect(Math.max(...logs.map((line) => line.length))).toBeLessThan(200);
+    expect(
+      of(map.update({ sessionUpdate: "plan", entries: [entry("Next", "pending")] }), "plan"),
+    ).toHaveLength(1);
   });
 
-  it("follows at most so many compactions at once, and reads only whole context counts", () => {
+  it("shows at most `notices` notices a turn, each cut to `notice`", () => {
     const map = mapper();
-    for (let i = 0; i < ACP_LIMITS.compactions + 10; i++)
-      map.update({
-        sessionUpdate: "compaction_update",
-        compactionId: `c${i}`,
-        status: "in_progress",
-      });
+    map.started();
+    const shown = Array.from({ length: 500 }, (_, i) =>
+      map.update({ sessionUpdate: "notice", severity: "info", title: `N${i}` }),
+    ).flat();
+    expect(shown).toHaveLength(ACP_LIMITS.notices);
+    map.ended("end_turn");
+    map.started();
+    const long = map.update({
+      sessionUpdate: "notice",
+      severity: "info",
+      title: "t".repeat(9_999),
+    });
+    expect(of(long, "notice")[0]?.message).toHaveLength(ACP_LIMITS.notice);
+  });
+
+  it("reads no price past `costUsd`", () => {
+    const map = mapper();
+    map.started();
+    map.update({
+      sessionUpdate: "usage_update",
+      used: 10,
+      size: 100,
+      cost: { amount: 5_000_000, currency: "USD" },
+    });
+    expect(of(map.ended("end_turn"), "usage")).toEqual([]);
+  });
+
+  it("reads only whole, safe context counts", () => {
+    const map = mapper();
     map.started();
     map.update({
       sessionUpdate: "usage_update",
       used: 1.5,
-      size: -3,
-      cost: { amount: Number.NaN, currency: "USD" },
+      size: 2 ** 60,
+      cost: { amount: 1, currency: "USD" },
     });
-    map.update({
-      sessionUpdate: "usage_update",
-      used: 2 ** 60,
-      size: 100,
-      cost: { amount: 0.1, currency: "USD" },
-    });
-    expect(of(map.ended("end_turn"), "usage")).toEqual([
-      {
-        type: "usage",
-        tokens: { inputTokens: 0, outputTokens: 0 },
-        costUsd: 0.1,
-        contextWindow: 100,
-      },
-    ]);
+    const [usage] = of(map.ended("end_turn"), "usage");
+    expect(usage).not.toHaveProperty("contextTokens");
+    expect(usage).not.toHaveProperty("contextWindow");
+  });
+
+  it("logs at most `loggedDrops` drops, each naming its kind cut to `kind`", () => {
+    const logs: Array<string> = [];
+    const map = mapper(logs);
+    map.started();
+    for (let i = 0; i < 500; i++) map.update({ sessionUpdate: `_vendor/${i}${"k".repeat(500)}` });
+    expect(logs).toHaveLength(ACP_LIMITS.loggedDrops);
+    expect(Math.max(...logs.map((line) => line.length))).toBeLessThan(150);
   });
 });

@@ -17,7 +17,6 @@ import { record, text } from "../acp/json.ts";
 import { makeAcpMapper } from "../acp/mapper.ts";
 import {
   antigravityMode,
-  antigravityModeOf,
   antigravityModels,
   antigravityToolName,
   autoAnswer,
@@ -35,7 +34,7 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
   steerInterrupt: true,
   planMode: true,
   approvalScopes: ["once"],
-  userQuestions: true,
+  userQuestions: false,
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
@@ -126,7 +125,6 @@ const ANTIGRAVITY: AcpAgentSpec = {
   instructionsMeta: (instructions) => ({
     _meta: { antigravity: { systemPrompt: { append: instructions } } },
   }),
-  modeOf: antigravityModeOf,
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, call }) =>
@@ -166,9 +164,6 @@ const ANTIGRAVITY: AcpAgentSpec = {
           });
         },
         setModel: (next) => applyModel(next.model, next.variant),
-        modelReported: (next) => {
-          model = next;
-        },
       };
     }),
 };

@@ -1412,9 +1412,7 @@ export function QuestionCard({
   const { respond, pending } = useRespond(threadId, request);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
 
-  const choiceFor = (question: string) =>
-    Object.hasOwn(choices, question) ? (choices[question] ?? NO_CHOICE) : NO_CHOICE;
-  const answerFor = (question: string) => choiceAnswer(choiceFor(question));
+  const answerFor = (question: string) => choiceAnswer(choices[question] ?? NO_CHOICE);
   const complete = request.questions.every((q) => answerFor(q.question).length > 0);
 
   const submit = () =>
@@ -1506,7 +1504,7 @@ export function QuestionCard({
             question={q.question}
             options={q.options}
             multiSelect={q.multiSelect}
-            value={choiceFor(q.question)}
+            value={choices[q.question] ?? NO_CHOICE}
             onChange={(choice) => setChoices((prev) => ({ ...prev, [q.question]: choice }))}
             hints
           />

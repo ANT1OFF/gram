@@ -109,17 +109,6 @@ export const withHeadlessSignIn = (
 
 const failure = (what: string, error: unknown) => acpFailure(GROK, what, error);
 
-/**
- * The Gram mode Grok Build's own ACP mode stands for when it moved there itself. Its ACP modes are
- * plan and the rest (`default`), its approvals set apart (`switchPermission`), so only a move into
- * or out of plan mode is its own.
- */
-export const grokModeOf = (modeId: string, current: PermissionMode): PermissionMode | undefined => {
-  if (modeId === "plan") return current === "plan" ? undefined : "plan";
-  if (modeId === "default") return current === "plan" ? "default" : undefined;
-  return undefined;
-};
-
 const switchPermission = (
   connection: AcpConnection,
   mode: PermissionMode,
@@ -144,7 +133,6 @@ const GROK: AcpAgentSpec = {
   autoAnswer: (mode, gate, call, roots) => autoAnswer(mode, gate, call, roots),
   sessionParams: () => ({}),
   instructionsMeta: (instructions) => ({ _meta: { rules: instructions } }),
-  modeOf: grokModeOf,
   transcriptToolName: (update) => toolFor(grokToolName(update), {}).name,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
@@ -233,10 +221,6 @@ const GROK: AcpAgentSpec = {
           switchPermission(connection, next, gate);
         },
         setModel: (next) => applyModel(next.model, next.variant),
-        modelReported: (next) => {
-          model = next;
-          mapper.setContextWindow(contextWindowOf(modelState, model));
-        },
         connectors,
         interject: (content, plain) =>
           connection.request("_x.ai/interject", { sessionId: id, text: plain, content }),

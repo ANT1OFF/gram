@@ -530,7 +530,7 @@ export const MAX_LINES = {
     "packages/server/src/orchestration/service/held-spawns.ts": 891,
     "packages/server/src/orchestration/service/kit.ts": 1229,
     "packages/server/src/orchestration/service/observers.ts": 937,
-    "packages/server/src/orchestration/service/questions.ts": 885,
+    "packages/server/src/orchestration/service/questions.ts": 894,
     "packages/server/src/orchestration/service/spawning.ts": 1201,
     "packages/server/src/orchestration/test-harness.ts": 784,
     "packages/server/src/orchestration/tools.test.ts": 2896,

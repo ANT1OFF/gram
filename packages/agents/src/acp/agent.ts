@@ -55,8 +55,6 @@ export interface AcpControls {
   readonly connectors?: AgentConnectors;
   /** Gives the agent a message mid-turn; absent when it takes one only by stopping the turn. */
   interject?(content: ReadonlyArray<Json>, plain: string): Promise<unknown>;
-  /** The agent moved its session to `model` itself (`config_option_update`). */
-  modelReported?(model: string): void;
 }
 
 /** One ACP agent as Gram drives it: its names, how it starts, and what it does its own way. */
@@ -88,7 +86,10 @@ export interface AcpAgentSpec {
   /** Notifications that carry `session/update`s. */
   readonly updateMethods: ReadonlyArray<string>;
   readonly commandsOf: (update: Json) => ReadonlyArray<SlashCommand>;
-  /** The session's mapper, given the name Gram's app tools server took in it. */
+  /**
+   * The session's mapper, given the name Gram's app tools server took in it, and where it notes an
+   * update it dropped.
+   */
   readonly mapper: (
     sessionId: string,
     newMessageId: () => MessageId,
@@ -115,15 +116,6 @@ export interface AcpAgentSpec {
    * system prompt (`sessionCapabilities.systemPrompt`); one that does gets them as its `append`.
    */
   readonly instructionsMeta: (instructions: string) => Json;
-  /**
-   * The Gram mode an agent's own mode id (`current_mode_update`) stands for, or `undefined` when it
-   * is the one Gram put the session in for `current` (an echo) or one Gram doesn't know.
-   */
-  readonly modeOf?: (
-    modeId: string,
-    current: PermissionMode,
-    gate: OutwardGate | undefined,
-  ) => PermissionMode | undefined;
   /** A replayed call's name in a past session's transcript. */
   readonly transcriptToolName: (update: Json) => string;
   /** `session/load` answers for any id, so a replay with nothing in it is a session never had. */
@@ -173,8 +165,7 @@ const CLIENT_INFO = { name: "gram", version: "1" } as const;
 
 /**
  * What a short-lived agent (listing models, sessions or plan usage, reading a past session) starts
- * with: it answers no request and shows no update, so it advertises nothing beyond the protocol's
- * baseline.
+ * with: it shows no update, so it advertises nothing beyond the protocol's baseline.
  */
 export const INITIALIZE_PARAMS = {
   protocolVersion: 1,
@@ -183,11 +174,9 @@ export const INITIALIZE_PARAMS = {
 };
 
 /**
- * What a thread's session starts with: the ACP v1 updates and requests its harness handles. Plans
- * and plan operations (`mapper.ts`), form elicitations as questions (`elicitation.ts`), and live
- * notices and compaction reports. Subagents stay off: their contract includes messages between
- * sessions, which Gram has nowhere to show. URL elicitation, the client file system and terminals
- * stay off too.
+ * What a thread's session starts with: the ACP v1 updates it only shows, plans and plan operations
+ * and live notices (`mapper.ts`). Nothing here asks the person or changes what Gram allows:
+ * elicitation, subagents and compaction stay off, as do the client file system and terminals.
  */
 export const SESSION_INITIALIZE_PARAMS = {
   protocolVersion: 1,
@@ -195,8 +184,7 @@ export const SESSION_INITIALIZE_PARAMS = {
     fs: { readTextFile: false, writeTextFile: false },
     terminal: false,
     plan: {},
-    elicitation: { form: {} },
-    session: { notices: {}, compaction: {} },
+    session: { notices: {} },
   },
   clientInfo: CLIENT_INFO,
 };
