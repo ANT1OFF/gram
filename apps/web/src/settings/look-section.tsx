@@ -268,7 +268,11 @@ function Depth({
     <SettingRow
       nested
       label="Depth"
-      description={`How much of its own light and dark shows. Past ${Math.round(readable * 100)}%, its far end eases so text reads.`}
+      description={
+        readable >= 1
+          ? "How much of its own light and dark shows. Text reads at any depth."
+          : `How much of its own light and dark shows. Past ${Math.round(readable * 100)}%, its far end eases so text reads.`
+      }
       keywords={["strength", "intensity", "contrast", "gradient"]}
       htmlFor={id}
       testId="gradient-depth"

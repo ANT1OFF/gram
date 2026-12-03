@@ -1008,7 +1008,12 @@ export interface LookDefaults {
     | "tottori"
     | "deep-blue"
     | "ink-blue"
-    | "midnight-harbor";
+    | "midnight-harbor"
+    | "linen"
+    | "sandstone"
+    | "cream-gold"
+    | "steel-night"
+    | "indigo-dusk";
   /** How opaque cards, the sidebar and the title bar are over a picture. */
   readonly surfaces?: "solid" | "frosted" | "clear";
   /** The open sidebar flush with the window, or inset as a rounded panel apart from its edges. */

@@ -10,6 +10,11 @@ export const GRADIENT_IDS = [
   "deep-blue",
   "ink-blue",
   "midnight-harbor",
+  "linen",
+  "sandstone",
+  "cream-gold",
+  "steel-night",
+  "indigo-dusk",
 ] as const;
 
 export type GradientId = (typeof GRADIENT_IDS)[number];

@@ -32,6 +32,22 @@ const linear = (angle: number, ...colors: string[]): GradientLayer => ({
   stops: colors.map((color, i) => [(i / (colors.length - 1)) * 100, color, 1] as const),
 });
 
+const GLOW_FALLOFF = [1, 0.6, 0.14, 0.01] as const;
+
+const softPatchOfOneColour = (
+  at: readonly [number, number],
+  reach: number,
+  color: string,
+  alpha: number,
+): GradientLayer => ({
+  kind: "radial",
+  size: [reach, reach * 1.6],
+  at,
+  stops: GLOW_FALLOFF.map(
+    (share, i) => [(i / (GLOW_FALLOFF.length - 1)) * 100, color, alpha * share] as const,
+  ),
+});
+
 /**
  * Gradients a person can put behind the app. Each is drawn for one mode and follows the other by
  * moving its stops' lightness only (see {@link gradientAt}), so a gradient keeps its colours in
@@ -167,6 +183,49 @@ export const GRADIENTS = [
           [100, "#08101f", 1],
         ],
       },
+    ],
+  },
+  {
+    id: "linen",
+    name: "Linen",
+    mode: "light",
+    layers: [linear(125, "#f9f6f0", "#efeae0", "#e4dfd3")],
+  },
+  {
+    id: "sandstone",
+    name: "Sandstone",
+    mode: "light",
+    layers: [
+      softPatchOfOneColour([80, 15], 60, "#fbf8f1", 0.8),
+      linear(170, "#f7f3ea", "#ece4d4", "#e0d7c6"),
+    ],
+  },
+  {
+    id: "cream-gold",
+    name: "Cream gold",
+    mode: "light",
+    layers: [
+      softPatchOfOneColour([80, 85], 68, "#f6dfb4", 0.8),
+      softPatchOfOneColour([15, 15], 60, "#fffaf0", 0.8),
+      linear(180, "#fbf5e8", "#f6ecd6", "#f1e3c8"),
+    ],
+  },
+  {
+    id: "steel-night",
+    name: "Steel night",
+    mode: "dark",
+    layers: [
+      softPatchOfOneColour([20, 10], 60, "#3a4660", 0.5),
+      linear(180, "#2b3342", "#1d2431", "#111620"),
+    ],
+  },
+  {
+    id: "indigo-dusk",
+    name: "Indigo dusk",
+    mode: "dark",
+    layers: [
+      softPatchOfOneColour([85, 15], 52, "#3a3380", 0.5),
+      linear(140, "#0e0c2b", "#1a1747", "#2a2466"),
     ],
   },
 ] as const satisfies readonly (Gradient & { readonly id: GradientId })[];
