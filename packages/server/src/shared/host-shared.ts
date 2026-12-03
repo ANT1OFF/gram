@@ -105,8 +105,8 @@ export const sharedOnHost = (
   ) =>
     treeOf(workspaceId).pipe(
       Effect.flatMap((tree) =>
-        Effect.forEach(standIns, ({ ifMatch, ...standIn }) =>
-          tree.placeStandIn(standIn, ifMatch).pipe(
+        Effect.forEach(standIns, ({ ifMatch, evict, ...standIn }) =>
+          (evict === true ? tree.evict : tree.placeStandIn)(standIn, ifMatch).pipe(
             Effect.map(({ placed }) => placed),
             Effect.orElseSucceed(() => false),
           ),

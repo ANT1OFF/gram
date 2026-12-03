@@ -58,6 +58,16 @@ export interface SharedStandInTree extends SharedTree {
     standIn: SharedStandIn,
     ifMatch: string,
   ) => Effect.Effect<SharedStandInPlaced, InvalidState>;
+  /**
+   * Turns the file at `standIn.path` back into a stand-in, when it is still `ifMatch`'s version:
+   * the stand-in is placed beside it first, then the file is taken out into a held bin and hashed
+   * there, and dropped only if it is that version; any other file is put back and the stand-in
+   * taken away again. An edit the machine hasn't sent is never lost to it.
+   */
+  readonly evict: (
+    standIn: SharedStandIn,
+    ifMatch: string,
+  ) => Effect.Effect<SharedStandInPlaced, InvalidState>;
 }
 
 const codeOf = (error: unknown) =>
@@ -515,10 +525,45 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
       });
     });
 
+  const evict: SharedStandInTree["evict"] = (standIn, ifMatch) =>
+    attempt(`Couldn't put back a stand-in for ${standIn.path}`, async () => {
+      if (parseStandIn(standInName(standIn.path), standInText(standIn)) === undefined)
+        throw invalid(`Not a stand-in Gram writes: ${standIn.path}`);
+      return inFolder(standIn.path, false, async (folder, names) => {
+        if (folder === undefined) return { placed: false };
+        const real = await realFileSpelledExactly(folder, names, standIn.path);
+        if (real === undefined || real === "another spelling" || !real.isFile())
+          return { placed: false };
+        if ((await readStandIn(folder, names, standIn.path)) !== undefined)
+          return { placed: false };
+        const fresh = await freshStandIn(standIn);
+        const name = standInName(nameOf(standIn.path));
+        try {
+          if (!(await linkedIn(link, folder, fresh, name))) return { placed: false };
+        } finally {
+          await rm(fresh, { force: true });
+        }
+        const bin = await hand.bin(standIn.path);
+        const refused = await hand
+          .take(folder, nameOf(standIn.path), standIn.path, ifMatch, bin)
+          .catch(async (error: unknown) => {
+            await dropStandIn(folder, standIn.path, standIn).catch(() => false);
+            throw error;
+          });
+        if (refused !== undefined) {
+          await dropStandIn(folder, standIn.path, standIn);
+          return { placed: false };
+        }
+        await bin.drop();
+        await syncFolder(folder.at);
+        return { placed: true };
+      });
+    });
+
   const read: SharedTree["read"] = (path, offset, length) =>
     attempt(`Couldn't read ${path}`, async () => refuseStandInName(path)).pipe(
       Effect.andThen(tree.read(path, offset, length)),
     );
 
-  return { ...tree, list, read, write, remove, placeStandIn };
+  return { ...tree, list, read, write, remove, placeStandIn, evict };
 };

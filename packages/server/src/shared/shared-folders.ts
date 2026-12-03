@@ -220,6 +220,7 @@ export const makeSharedFolders = (
     readonly firstCopy: Duration.Input;
     readonly flushSends?: Duration.Input;
     readonly named?: Duration.Input;
+    readonly capBytes?: number;
     readonly flushGivesUp?: Duration.Input;
   } = {
     round: SHARED_ROUND_WAIT,
@@ -252,7 +253,7 @@ export const makeSharedFolders = (
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
-    const pinned = new Map<string, Set<string>>();
+    const pinned = new Map<string, Map<string, number>>();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -437,7 +438,11 @@ export const makeSharedFolders = (
                   {
                     planned: kept.planned,
                     ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
-                    lazy: { pinned: pinned.get(key) ?? new Set() },
+                    lazy: {
+                      pinned: new Set(pinned.get(key)?.keys()),
+                      askedAt: pinned.get(key) ?? new Map(),
+                      ...(waits.capBytes === undefined ? {} : { capBytes: waits.capBytes }),
+                    },
                   },
                 )
               : syncRound(
@@ -456,6 +461,7 @@ export const makeSharedFolders = (
                   },
                 )
           ).pipe(Effect.ensuring(kept.ended));
+          for (const path of done.evicted) pinned.get(key)?.delete(path);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
@@ -662,15 +668,16 @@ export const makeSharedFolders = (
       );
 
     const pin: SharedFoldersShape["pin"] = (thread, paths) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const workspaceId = thread.workspaceId;
         if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
         const checkout = effectiveCheckout(thread);
         if (isLocalHost(checkout)) return;
         const key = keyOf(hostOf(checkout), workspaceId);
-        const set = pinned.get(key) ?? new Set<string>();
-        for (const path of paths) set.add(path);
-        pinned.set(key, set);
+        const asked = pinned.get(key) ?? new Map<string, number>();
+        const now = yield* Clock.currentTimeMillis;
+        for (const path of paths) asked.set(path, now);
+        pinned.set(key, asked);
       });
 
     const bringNamed: SharedFoldersShape["bringNamed"] = (thread, text) =>
