@@ -1361,7 +1361,11 @@ threads, which have no workspace, and memory updates get no shared folder.
   machine's copy takes in up to 2 GB from the sync, files on their way in counted whole from their
   first part; a file that would take it past that waits
   there until a delete makes room, so one machine can't fill another's disk. Links,
-  and names Gram keeps for itself (`.gram-*`), are never carried or followed. A name that may hold
+  and names Gram keeps for itself (`.gram-*`, and a name ending `.gram-remote`, which is a
+  stand-in for a file a machine doesn't hold), are never carried or followed. A machine's copy
+  lists a stand-in Gram wrote as the file at the version it names, which a sync brings down in its
+  place and never sends up; one that was edited or renamed leaves its file alone on both sides,
+  never read as a delete. A name that may hold
   a secret (`.env*`, keys, `credentials.json`, anything under a credential folder, as a mock brought
   from another machine is checked) or that has a part starting with a dot stays where it was written: never
   carried, and never deleted on either side. Writes arrive under

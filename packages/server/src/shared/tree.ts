@@ -50,10 +50,14 @@ export { copyBounded } from "./held-files.ts";
 import { KNOWN_HASHES, type Known, readKnownHashes, writeKnownHashes } from "./known-hashes.ts";
 import { bytesUnder, sharedRoom } from "./room.ts";
 
-const INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
+/** Where a copy's uploads arrive, unlinked once the folder is first opened after a start. */
+export const SHARED_INCOMING = `${SHARED_RESERVED_PREFIX}incoming`;
+const INCOMING = SHARED_INCOMING;
 const MIRROR_MARKER = `${SHARED_RESERVED_PREFIX}mirror`;
 const MIRROR_ID = /^[0-9a-f-]{16,64}$/;
-const TRASH_BY_DELETE_TIME = `${SHARED_RESERVED_PREFIX}trash`;
+/** A copy's trash, where held bins and removed files go. */
+export const SHARED_TRASH = `${SHARED_RESERVED_PREFIX}trash`;
+const TRASH_BY_DELETE_TIME = SHARED_TRASH;
 /** How long a file a sync deleted stays in the folder's trash before it is gone. */
 export const SHARED_TRASH_KEEP_MS = 7 * DAY_MS;
 const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
@@ -120,6 +124,11 @@ export interface SharedTree {
   readonly root: string;
   /** Makes the folder when it isn't there; answers where it is. */
   readonly open: Effect.Effect<string, InvalidState>;
+  /**
+   * Settles once the folder's first opening in this process has put back what a stop left held:
+   * what every step here waits for, and a step of another kind over the folder must too.
+   */
+  readonly ready: () => Promise<void>;
   /**
    * Lists the folder, and counts toward its room every plain file's bytes there, listed or not
    * (held, past a cut, leftovers under Gram's own names), but the trash, which the room keeps
@@ -800,6 +809,7 @@ export const sharedTree = (
   return {
     root: base,
     open: openFolder,
+    ready: afterRecovery,
     list,
     unread: () => lastUnread,
     read,

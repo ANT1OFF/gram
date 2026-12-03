@@ -44,6 +44,12 @@ export const SharedEntry = Schema.Struct({
   size: Schema.Int,
   mtimeMs: Schema.Number,
   sha256: Schema.String,
+  /**
+   * The machine doesn't hold the file: a stand-in beside its path names this version, which a
+   * sync may bring down but never copies up. Sent only by a host that keeps stand-ins; a control
+   * plane built before it ignores it.
+   */
+  remote: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SharedEntry = typeof SharedEntry.Type;
 

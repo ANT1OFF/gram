@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import { isAbsolute, join, relative } from "node:path";
 import { expandHome } from "../fs/folders.ts";
 import type { SharedLogCount } from "./shared-store.ts";
+import { standingFor } from "./stand-in.ts";
 import type { SharedRound } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
 
@@ -205,6 +206,10 @@ export const copyStatus = (
       if (workspaceId === undefined) return undefined;
       if (!isSharedPath(path))
         return { held: "Gram never carries this name: a link, .git, HEAD or a .gram- name" };
+      if (standingFor(path) !== undefined)
+        return {
+          held: "a name ending in .gram-remote is a stand-in's, for a file a machine doesn't hold, so it is never carried",
+        };
       if (isSharedHeldName(path))
         return {
           held: "the name may hold a secret or has a part that starts with a dot, so it stays on the machine where it was written",
