@@ -23,21 +23,30 @@ import {
 
 const PEEK_OPEN_MS = 220;
 const PEEK_CLOSE_MS = 160;
+const PEEK_FOOT = 10;
 
-const fitBubble = (peek: HTMLDivElement | null) => {
-  const bubble = peek?.closest<HTMLElement>("[data-testid=companion-bubble]");
-  const placement = peek?.closest<HTMLElement>("[data-placement]")?.dataset["placement"];
-  if (peek === null || bubble === null || bubble === undefined) return undefined;
-  if (placement?.startsWith("below") !== true) return undefined;
+const placePeek = (peek: HTMLDivElement | null) => {
+  const row = peek?.previousElementSibling;
+  if (peek === null || !(row instanceof HTMLElement)) return undefined;
+  const bubble = peek.closest<HTMLElement>("[data-testid=companion-bubble]");
+  const below = peek
+    .closest<HTMLElement>("[data-placement]")
+    ?.dataset["placement"]?.startsWith("below");
   const fit = () => {
-    bubble.style.minHeight = `${Math.ceil(peek.offsetTop + peek.scrollHeight + 12)}px`;
+    const top = row.offsetTop + row.offsetHeight;
+    peek.style.top = `${top}px`;
+    peek.style.maxHeight = `calc(100% - ${top + PEEK_FOOT}px)`;
+    if (below === true && bubble !== null)
+      bubble.style.minHeight = `${Math.ceil(top + peek.scrollHeight + 12)}px`;
   };
   const observer = new ResizeObserver(fit);
+  observer.observe(row);
+  if (peek.offsetParent !== null) observer.observe(peek.offsetParent);
   for (const child of peek.children) observer.observe(child);
   fit();
   return () => {
     observer.disconnect();
-    bubble.style.minHeight = "";
+    if (bubble !== null) bubble.style.minHeight = "";
   };
 };
 
@@ -169,9 +178,9 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
       </div>
       {shown && hasMore && (
         <div
-          ref={fitBubble}
+          ref={placePeek}
           data-testid="companion-peek"
-          className="companion-peek absolute inset-x-2 top-7.5 z-10 flex max-h-[calc(100%-2.5rem)] flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl p-2.5"
+          className="companion-peek absolute inset-x-2 z-10 flex flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl p-2.5"
         >
           <PlanList plan={plan} todos={todos} />
           <Tasks tasks={tasks} />

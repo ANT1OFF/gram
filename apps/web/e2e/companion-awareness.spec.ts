@@ -246,3 +246,21 @@ test("with both turned off, nothing of the screen is read and there is no look",
   await expect(bubble.getByTestId("companion-screen-note")).toHaveCount(0);
   expect(await calls(page)).toEqual({ focused: 0, look: 0 });
 });
+
+test("the top line's peek opens under it, below Look at this, so Activity still opens the side panel", async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
+  const bubble = await start(page);
+  await expect(bubble.getByTestId("companion-look")).toBeVisible();
+
+  const line = bubble.getByTestId("companion-topline");
+  await line.hover();
+  const peek = bubble.getByTestId("companion-peek");
+  await expect(peek).toBeVisible();
+  const row = (await line.boundingBox())!;
+  expect((await peek.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
+
+  await bubble.getByTestId("companion-activity").click({ timeout: 5_000 });
+  await expect(page.getByTestId("companion-side")).toHaveAttribute("data-tab", "activity");
+});
