@@ -22,7 +22,6 @@ import { Fragment, use, type MouseEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
-import { Hint } from "@/components/hint";
 import { prFactsOfCard } from "@/components/pr-facts";
 import { Button } from "@/components/ui/button";
 import { modelDisplayName } from "@/composer/models";
@@ -385,32 +384,13 @@ export const workerEndWord = (
 export const endWordOf = (card: Pick<FeatureCard, "workers">): "merged" | "delivered" =>
   card.workers.some((worker) => workerEndWord(worker) === "merged") ? "merged" : "delivered";
 
-function FeatureSheetDoor({ card }: { card: Pick<FeatureCard, "workspaceId" | "feature"> }) {
-  return (
-    <Hint
-      label={card.feature}
-      render={
-        <button
-          type="button"
-          data-testid="feature-card-open"
-          aria-label={`Open feature ${card.feature}`}
-          onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
-          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      }
-    >
-      <Columns3 aria-hidden className="size-icon-row" />
-    </Hint>
-  );
-}
-
 function MergedFeatureLine({ card }: { card: FeatureCard }) {
   const word = endWordOf(card);
   const solo = card.workers.length === 1 ? card.workers[0] : undefined;
   return (
     <div
       role="group"
-      aria-label={`${solo === undefined ? `Feature ${card.feature}` : solo.title}, ${word}`}
+      aria-label={`${solo?.title ?? `Feature ${card.feature}`}, ${word}`}
       data-testid="feature-card"
       data-flat="true"
       data-feature={card.feature}
@@ -444,7 +424,6 @@ function MergedFeatureLine({ card }: { card: FeatureCard }) {
         </span>
       ))}
       {card.workers.every((worker) => worker.prs.length === 0) && <span>{word}</span>}
-      {solo !== undefined && <FeatureSheetDoor card={card} />}
     </div>
   );
 }
@@ -459,7 +438,7 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
       data-feature={card.feature}
       data-version={card.version}
       data-station={card.station}
-      className="flex min-w-0 items-center gap-x-2 py-0.5 text-meta text-muted-foreground"
+      className="flex w-full max-w-2xl min-w-0 items-center gap-x-2 py-0.5 text-meta text-muted-foreground"
     >
       <span
         data-testid="feature-card-worker"
@@ -481,7 +460,17 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
         </Swap>
         <ThreadMachineMarker threadId={worker.threadId} testId="feature-card-machine" />
       </span>
-      <FeatureSheetDoor card={card} />
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        data-testid="feature-card-open"
+        title={card.feature}
+        aria-label={`Open feature ${card.feature}`}
+        onClick={() => openFeatureSheet(card.workspaceId, card.feature)}
+        className="size-5 text-subtle"
+      >
+        <Columns3 aria-hidden />
+      </Button>
     </div>
   );
 }
