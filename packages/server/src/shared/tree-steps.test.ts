@@ -34,6 +34,8 @@ const moves = vi.hoisted(() => ({
       ) => Promise<void>),
   /** Run once a folder at `path` has been read. */
   read: undefined as undefined | ((path: string) => void),
+  /** How many handles are open for writing on files coming in: now, and the most at once. */
+  writers: { now: 0, most: 0 },
   /** The error a link from `from` to `to` fails with, in place of being made. */
   refuse: undefined as undefined | ((from: string, to: string) => string | undefined),
 }));
@@ -53,7 +55,27 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     moves.read?.(String(args[0]));
     return names;
   }) as typeof real.readdir;
-  return { ...real, rename: watched("rename"), link: watched("link"), readdir: watchedReaddir };
+  const countedOpen = (async (...args: Parameters<typeof real.open>) => {
+    const handle = await real.open(...args);
+    const flags = args[1];
+    const writes = typeof flags === "number" && (flags & 3) !== 0;
+    if (!writes || !String(args[0]).includes(".gram-incoming")) return handle;
+    moves.writers.now += 1;
+    moves.writers.most = Math.max(moves.writers.most, moves.writers.now);
+    const close = handle.close.bind(handle);
+    handle.close = async () => {
+      moves.writers.now -= 1;
+      await close();
+    };
+    return handle;
+  }) as typeof real.open;
+  return {
+    ...real,
+    rename: watched("rename"),
+    link: watched("link"),
+    readdir: watchedReaddir,
+    open: countedOpen,
+  };
 });
 
 let dir: string;
@@ -64,6 +86,7 @@ afterEach(() => {
   moves.on = undefined;
   moves.read = undefined;
   moves.refuse = undefined;
+  moves.writers = { now: 0, most: 0 };
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -342,6 +365,34 @@ describe("the name a file comes in under", () => {
     expect(await incoming(root)).toEqual([]);
   });
 
+  it("is written by one part at a time, so a twin's part can't still write once the file is placed", async () => {
+    const root = join(dir, "folder");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    const whole = "AAAABBBB";
+    const part = (data: string, offset: number) => ({
+      path: "p.md",
+      offset,
+      data: Buffer.from(data).toString("base64"),
+      size: whole.length,
+      mtimeMs: 1_800_000_000_000,
+      sha256: sha(whole),
+      ifMatch: SHARED_ABSENT,
+    });
+    await run(tree.write(part("AAAA", 0)));
+    // The same upload's last part three times at once, one of them with other bytes.
+    const ends = await Promise.all(
+      ["BBBB", "XXXX", "BBBB"].map((data) => run(Effect.result(tree.write(part(data, 4))))),
+    );
+    expect(moves.writers.most).toBe(1);
+    expect(ends.filter((end) => end._tag === "Success" && end.success.placed).length).toBeLessThan(
+      2,
+    );
+    // Placed whole or not at all: the other bytes never reach the path.
+    expect([undefined, whole]).toContain(await text(join(root, "p.md")));
+    expect(await incoming(root)).toEqual([]);
+  });
+
   it("refuses a later part once its upload was begun again", async () => {
     const root = join(dir, "folder");
     const tree = sharedTree(root);
@@ -368,6 +419,31 @@ describe("where a link is refused", () => {
     const refused = await run(Effect.result(tree.write(writing("a.txt", "new", SHARED_ABSENT))));
     expect(refused._tag).toBe("Failure");
     expect(await exists(join(root, "a.txt"))).toBe(false);
+  });
+
+  it("leaves nothing of its test for hard links in the folder when a stop lands mid-test", async () => {
+    const root = join(dir, "folder");
+    const stopped = join(dir, "stopped");
+    await put(root, "a.txt", "old");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    moves.refuse = (_from, to) => (isPath(root, "a.txt", to) ? "EPERM" : undefined);
+    moves.on = async (when, op, from) => {
+      if (when !== "after" || op !== "link" || !from.includes(".held/")) return;
+      moves.on = undefined;
+      // The old file is held, with a second name beside it that tests whether links work.
+      await cp(root, stopped, { recursive: true });
+    };
+    const refused = await run(Effect.result(tree.write(writing("a.txt", "new", sha("old")))));
+    expect(refused._tag).toBe("Failure");
+    expect(await exists(stopped)).toBe(true);
+    moves.refuse = undefined;
+    const listing = await run(sharedTree(stopped).list);
+    expect(listing.entries).toMatchObject([{ path: "a.txt", sha256: sha("old") }]);
+    expect(listing.entries).toHaveLength(1);
+    expect(await readdir(stopped)).not.toContainEqual(expect.stringContaining("link-"));
+    expect(listing.held).toEqual([]);
+    expect(await trashOf(stopped)).toEqual({ texts: [], held: 0 });
   });
 
   it("looks and then renames only where no hard link can be made at all", async () => {

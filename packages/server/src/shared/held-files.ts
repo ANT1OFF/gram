@@ -1,5 +1,5 @@
 import { InvalidState } from "@gram/contracts";
-import { isSharedPath, SHARED_PART_BYTES } from "@gram/contracts/server";
+import { isSharedPath, SHARED_PART_BYTES, SHARED_RESERVED_PREFIX } from "@gram/contracts/server";
 import { isStrictlyInside, realPath } from "@gram/git";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, existsSync, type Stats } from "node:fs";
@@ -72,8 +72,10 @@ export const lstatIfThere = (path: string): Promise<Stats | undefined> =>
     throw error;
   });
 
+const LINK_PROBE = `${SHARED_RESERVED_PREFIX}link-`;
+
 const hasNoHardLinks = async (file: string): Promise<boolean> => {
-  const probe = `${file}.link-${randomBytes(4).toString("hex")}`;
+  const probe = join(dirname(file), `${LINK_PROBE}${randomBytes(4).toString("hex")}`);
   try {
     await link(file, probe);
     return false;
@@ -389,6 +391,10 @@ export const heldFiles = (deps: {
           const file = join(at, entry.name);
           if (entry.isDirectory()) {
             await walk(file, path, depth + 1);
+            continue;
+          }
+          if (entry.name.startsWith(LINK_PROBE)) {
+            await rm(file, { force: true });
             continue;
           }
           const back = entry.isFile() && (await putBackOne(file, path).catch(() => false));

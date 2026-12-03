@@ -259,8 +259,9 @@ unfinished thread on the writing machine), never recorded by the writer.
    the name is taken. A file another writer made meanwhile stays, and the step is refused. The
    name the file came in under is removed at once, under the same lock. Each upload comes in under
    a name of its own, never opened over an existing file, and what a stop left of earlier uploads
-   is unlinked when the folder is first opened. So nothing can write to a placed file through
-   another name.
+   is unlinked when the folder is first opened. One part at a time writes to an upload, and its
+   handle is closed before the next begins. So nothing can write to a placed file through another
+   name or a handle left open.
 3. **A delete is carried out only on the hash it was decided for**, in the round's plan and again
    in the folder.
 4. **A path is in the folder by its real folders when the step acts**: plain folders, each spelled
