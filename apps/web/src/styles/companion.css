@@ -597,3 +597,43 @@
     border-color: Highlight;
   }
 }
+
+/* The companion's dot glyphs (companion-glyphs.tsx): lit dots in the text colour over a ghost of
+   the grid. The mark dot is amber only for what needs you, else the text colour. Activity's
+   columns breathe while work runs and a new mark blinks twice, only where motion is on. */
+.companion-glyph {
+  --glyph-ghost: 0.22;
+}
+[data-mode="light"] .companion-glyph {
+  --glyph-ghost: 0.28;
+}
+.companion-glyph-ghost {
+  opacity: var(--glyph-ghost);
+}
+.companion-glyph-mark {
+  fill: currentColor;
+}
+.companion-glyph[data-mark="needs"] .companion-glyph-mark {
+  fill: var(--status-needs-mark);
+}
+@keyframes companion-glyph-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: var(--glyph-ghost);
+  }
+}
+[data-motion="full"] .companion-glyph[data-live] .companion-glyph-on {
+  animation: companion-glyph-breathe 1.2s ease-in-out infinite;
+}
+[data-motion="full"] .companion-glyph-mark {
+  animation: companion-glyph-breathe 420ms ease-in-out 2;
+}
+@media (forced-colors: active) {
+  .companion-glyph-mark,
+  .companion-glyph[data-mark="needs"] .companion-glyph-mark {
+    fill: Highlight;
+  }
+}
