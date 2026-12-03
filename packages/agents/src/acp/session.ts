@@ -25,6 +25,8 @@ import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
   baseMessageOf,
+  FORMS_INITIALIZE_PARAMS,
+  formsOffered,
   messageOf,
   SESSION_INITIALIZE_PARAMS,
   signInProblem,
@@ -34,9 +36,29 @@ import {
 import { ACP_LIMITS, budget, dropLog, quotable } from "./bounds.ts";
 import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
+import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitation.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption } from "./permissions.ts";
+
+type Waiting =
+  | {
+      readonly kind: "approval";
+      readonly options: ReadonlyArray<PermissionOption>;
+      readonly answer: (result: Json) => void;
+    }
+  | {
+      readonly kind: "form";
+      readonly form: ElicitationForm;
+      readonly answer: (result: Json) => void;
+    };
+
+const WITHDRAWN: Readonly<Record<Waiting["kind"], Json>> = {
+  approval: { outcome: { outcome: "cancelled" } },
+  form: { action: "cancel" },
+};
+
+const isForm = (waiting: Waiting) => waiting.kind === "form";
 
 /** What a launch knows beside the working folder. */
 export interface AcpLaunch {
@@ -215,10 +237,24 @@ export const openAcpSession = (
         ),
       );
     };
-    const pending = new Map<
-      RequestId,
-      { options: ReadonlyArray<PermissionOption>; answer: (result: Json) => void }
-    >();
+    const pending = new Map<RequestId, Waiting>();
+    const forms = formsOffered(spec, options);
+    let takingForms = false;
+    let closed = false;
+    let formsThisTurn = 0;
+    const dropForm = dropLog(log);
+    const withdraw = (which: (waiting: Waiting) => boolean = () => true) => {
+      for (const [requestId, waiting] of pending) {
+        if (!which(waiting)) continue;
+        pending.delete(requestId);
+        waiting.answer(WITHDRAWN[waiting.kind]);
+        if (mapper !== undefined) emit(mapper.resolved(requestId));
+      }
+    };
+    const endForms = () => {
+      takingForms = false;
+      withdraw(isForm);
+    };
 
     let commands: ReadonlyArray<SlashCommand> = [];
     let modeReported: ((modeId: unknown) => void) | undefined;
@@ -245,11 +281,36 @@ export const openAcpSession = (
       emit(mapper.update(update));
     };
 
+    const elicit = (params: Json): Promise<unknown> => {
+      const form = forms ? elicitationForm(params, name) : undefined;
+      if (mapper === undefined || text(params["sessionId"]) !== sessionId || form === undefined) {
+        dropForm("elicitation/create", "it is no form of this session's that Gram can show");
+        return Promise.reject(new AcpError(-32602, "Gram takes only forms it can show"));
+      }
+      const open = [...pending.values()].filter(isForm).length;
+      if (closed || !takingForms || open >= FORM_LIMITS.open) {
+        dropForm("elicitation/create", "it came outside a turn or past the forms open at once");
+        return Promise.resolve(WITHDRAWN.form);
+      }
+      if (formsThisTurn >= FORM_LIMITS.perTurn) {
+        dropForm("elicitation/create", "it came past the forms a turn may ask");
+        return Promise.resolve(WITHDRAWN.form);
+      }
+      formsThisTurn += 1;
+      const asking = mapper;
+      return new Promise((resolve) => {
+        const requestId = RequestId.make(randomUUID());
+        pending.set(requestId, { kind: "form", form, answer: resolve });
+        emit(asking.question(requestId, form.questions, text(params["toolCallId"])));
+      });
+    };
+
     const handlers: AcpHandlers = {
       notification: (method, params) => {
         if (spec.updateMethods.includes(method)) onUpdate(params);
       },
       request: (method, params) => {
+        if (method === "elicitation/create") return elicit(params);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
         const call = record(params["toolCall"]);
@@ -265,7 +326,7 @@ export const openAcpSession = (
         }
         return new Promise((resolve) => {
           const requestId = RequestId.make(randomUUID());
-          pending.set(requestId, { options: offered, answer: resolve });
+          pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
           if (mapper !== undefined) emit(mapper.permission(requestId, params));
         });
       },
@@ -278,8 +339,9 @@ export const openAcpSession = (
     });
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
-        pending.clear();
+        closed = true;
+        takingForms = false;
+        withdraw();
         await connection.stop();
       }),
     );
@@ -293,7 +355,11 @@ export const openAcpSession = (
       });
 
     const initialized = record(
-      yield* call(`${name} didn't start`, "initialize", SESSION_INITIALIZE_PARAMS),
+      yield* call(
+        `${name} didn't start`,
+        "initialize",
+        forms ? FORMS_INITIALIZE_PARAMS : SESSION_INITIALIZE_PARAMS,
+      ),
     );
     const capabilities = record(initialized["agentCapabilities"]);
     const base = {
@@ -343,20 +409,26 @@ export const openAcpSession = (
       corrections.reset();
       stopped = false;
       cancelled = false;
+      takingForms = !closed;
+      formsThisTurn = 0;
+      const ended = (out: ReadonlyArray<AgentEvent>) => {
+        endForms();
+        emit(out);
+      };
       const running = promptOf(input)
         .then(async (content) => {
           const refused = spec.refuses?.(roots);
-          if (refused !== undefined) return emit(current.ended(undefined, refused));
+          if (refused !== undefined) return ended(current.ended(undefined, refused));
           if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
-          if (cancelled) return emit(current.ended("cancelled"));
+          if (cancelled) return ended(current.ended("cancelled"));
           const result = await connection.request("session/prompt", {
             sessionId: id,
             prompt: content,
           });
-          emit(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
+          ended(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
         })
         .catch((error: unknown) => {
-          emit(
+          ended(
             current.ended(
               undefined,
               signInProblem(spec, baseMessageOf(error))
@@ -469,8 +541,9 @@ export const openAcpSession = (
     };
 
     void connection.ended.then((reason) => {
-      for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
-      pending.clear();
+      closed = true;
+      takingForms = false;
+      withdraw();
       const atRest = turn === undefined && connection.exitedCleanly?.() === true;
       emit(current.exited());
       if (reason === OVERSIZED_FRAME)
@@ -485,11 +558,8 @@ export const openAcpSession = (
 
     const cancel = () => {
       cancelled = true;
-      for (const [requestId, each] of pending) {
-        each.answer({ outcome: { outcome: "cancelled" } });
-        emit(current.resolved(requestId));
-      }
-      pending.clear();
+      takingForms = false;
+      withdraw();
       connection.notify("session/cancel", { sessionId: id });
     };
 
@@ -536,9 +606,21 @@ export const openAcpSession = (
         const waiting = pending.get(requestId);
         if (waiting === undefined)
           return Effect.fail(new AnswerUndelivered({ message: `${name} isn't asking that now.` }));
+        if (waiting.kind === "form") {
+          if (answer.kind !== "question")
+            return Effect.fail(
+              new AnswerUndelivered({ message: `${name} asked for a form, not an approval.` }),
+            );
+          const read = waiting.form.read(answer.answers);
+          if ("error" in read) return Effect.fail(new AnswerUndelivered({ message: read.error }));
+          pending.delete(requestId);
+          waiting.answer(read.response);
+          emit(current.resolved(requestId));
+          return Effect.void;
+        }
         if (answer.kind !== "approval")
           return Effect.fail(
-            new AnswerUndelivered({ message: `${name} only asks for approvals.` }),
+            new AnswerUndelivered({ message: `${name} asked for an approval, not a form.` }),
           );
         const option = optionFor(
           waiting.options,

@@ -653,6 +653,7 @@ const sessionLifecycle = ({
               : { browserSurfaces: policy.browserSurfaces }),
             ...(policy.browserScope === undefined ? {} : { browserScope: policy.browserScope }),
             ...(policy.browserAsk === true ? { browserAsk: true } : {}),
+            personAnswersForms: true,
             onConnectorsSeen: (seen) => {
               recordSeen(seenConnectors.record(seen));
             },
