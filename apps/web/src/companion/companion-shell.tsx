@@ -8,7 +8,7 @@ import { useDebounced } from "@/lib/timers";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import type { NeedsYouItem } from "@/orchestration/needs-you-items";
+import { newestFirst, type NeedsYouItem } from "@/orchestration/needs-you-items";
 import { StatusDot } from "@/orchestration/status-dot";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
 import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orchestration";
@@ -17,7 +17,8 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
-import { LookHeader, ScreenNote } from "./companion-look";
+import { AskSlot, AskStack } from "./companion-asks";
+import { LookIcon, ScreenNote, useLookShown } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
@@ -245,6 +246,10 @@ function Bubble({
   if (shrink && expanded && !inside && atNewest) setExpanded(false);
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
+  const folded = useCompanion((s) => Side.sideFolded(s.side, side.tabs));
+  const looks = useLookShown() && target !== undefined;
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const asked = useMemo(() => newestFirst(needs), [needs]);
   const byId = useThreadsStore((s) => s.byId);
   const workspaces = useWorkspaces();
   const openFull = (threadId?: ThreadId) => {
@@ -264,7 +269,7 @@ function Bubble({
       .finally(() => setStarting(false));
   };
   if (sheet?.kind === "decide" && needs.length > 0)
-    return <Decide needs={needs} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
+    return <Decide needs={asked} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
   if (sheet !== undefined && sheet.kind !== "decide")
     return (
       <Sheet
@@ -295,8 +300,8 @@ function Bubble({
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
       <ResizeGrip surface="chat" />
-      <Side.SideChip {...side} />
-      {target !== undefined && <LookHeader />}
+      <div ref={setSlot} className="contents" />
+      <AskStack needs={asked} namesWorkspace={all} />
       <Peek
         threadId={target?.thread.id}
         needs={needs}
@@ -304,6 +309,13 @@ function Bubble({
         tasks={open}
         plan={plan}
         busy={busy}
+        iconsShown={looks || folded}
+        icons={
+          <>
+            {looks && <LookIcon />}
+            <Side.SideChip {...side} />
+          </>
+        }
       />
       {focus !== undefined && <FocusTop focus={focus} />}
       <div
@@ -337,26 +349,28 @@ function Bubble({
         )}
       </div>
       {target !== undefined && (
-        <Say
-          key={target.thread.id}
-          summary={target}
-          placeholder={
-            focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
-          }
-          to={
-            focus === undefined && all && workspace !== undefined
-              ? {
-                  current: workspace.workspace.id,
-                  choices: workspaces
-                    .filter((w) => w.workspace.orchestratorThreadId !== undefined)
-                    .map((w) => ({
-                      id: w.workspace.id,
-                      name: w.workspace.name,
-                    })),
-                }
-              : undefined
-          }
-        />
+        <AskSlot value={slot}>
+          <Say
+            key={target.thread.id}
+            summary={target}
+            placeholder={
+              focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
+            }
+            to={
+              focus === undefined && all && workspace !== undefined
+                ? {
+                    current: workspace.workspace.id,
+                    choices: workspaces
+                      .filter((w) => w.workspace.orchestratorThreadId !== undefined)
+                      .map((w) => ({
+                        id: w.workspace.id,
+                        name: w.workspace.name,
+                      })),
+                  }
+                : undefined
+            }
+          />
+        </AskSlot>
       )}
       {focus !== undefined && <FocusBottom focus={focus} />}
     </section>

@@ -1,5 +1,5 @@
 import type { PlanItem, ThreadId, ThreadSummary } from "@gram/contracts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { openTask, useCompanion } from "./companion-store";
 import { X } from "lucide-react";
 
-import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
+import { CompanionIcon } from "./companion-glyphs";
 
 import {
   activeTool,
@@ -80,9 +80,11 @@ interface PeekProps {
   todos: readonly PlanItem[] | undefined;
   busy: ActiveTool | undefined;
   own: ActiveTool | undefined;
+  icons: ReactNode;
+  iconsShown: boolean;
 }
 
-function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
+function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsShown }: PeekProps) {
   const line = topLineOf({
     needs: [],
     step: own ?? busy,
@@ -115,7 +117,7 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
       <div
         className={cn(
           "flex min-w-0 shrink-0 items-center gap-1.5",
-          line === undefined && needs.length === 0 && !hasMore && "hidden",
+          line === undefined && !hasMore && !iconsShown && "hidden",
         )}
       >
         <button
@@ -150,6 +152,7 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
             </span>
           )}
         </button>
+        {icons}
         {line !== undefined && (
           <CompanionIcon
             kind="activity"
@@ -159,17 +162,6 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
             onClick={() => useCompanion.getState().showSide("activity", { activity: true })}
             className="data-[live]:text-status-working"
           />
-        )}
-        {needs.length > 0 && (
-          <button
-            type="button"
-            data-testid="companion-asks"
-            onClick={() => useCompanion.getState().showSheet({ kind: "decide" })}
-            className="companion-asks flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-meta text-status-needs outline-none hover:bg-surface-2 focus-visible:focus-ring"
-          >
-            <CompanionGlyph kind="ask" mark="needs" className="size-3.5" />
-            {needs.length === 1 ? "1 ask" : `${needs.length} asks`}
-          </button>
         )}
       </div>
       {shown && hasMore && (

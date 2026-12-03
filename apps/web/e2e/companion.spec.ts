@@ -242,7 +242,7 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
   const chip = page.getByTestId("companion-side-chip");
-  await expect(chip).toContainText("Screen · live");
+  await expect(chip).toHaveAccessibleName("Show Screen · live");
   await chip.click();
   await expect(side).toBeVisible();
 
@@ -297,7 +297,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await page.getByTestId("companion-avatar").click();
   const activity = page.getByTestId("companion-activity");
   await expect(activity).toHaveAccessibleName("Show activity");
-  await expect(activity).toHaveAttribute("data-working", "true");
+  await expect(activity).toHaveAttribute("data-live", "true");
   await expect(page.getByTestId("companion-side")).toBeHidden();
   await activity.click();
 
@@ -312,9 +312,18 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(steps.filter({ hasText: "Run the build" })).toHaveAttribute("data-tone", "done");
   await expect(steps.last()).toHaveText(/Run the tests/);
 
+  const chip = page.getByTestId("companion-side-chip");
+  await expect(chip).toHaveCount(0);
   await side.getByRole("button", { name: "Minimise" }).click();
-  await page.getByTestId("companion-side-chip").click();
+  await expect(side).toHaveCount(0);
+  await expect(chip).toHaveAccessibleName("Show Activity");
+  await expect(chip).toHaveText("");
+  const row = (await page.getByTestId("companion-topline").boundingBox())!;
+  const icon = (await chip.boundingBox())!;
+  expect(Math.abs(icon.y + icon.height / 2 - (row.y + row.height / 2))).toBeLessThan(4);
+  await chip.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
+  await expect(chip).toHaveCount(0);
 });
 
 test("asks open a decision view in place of the chat, step one by one, and answer in place", async ({
@@ -325,7 +334,7 @@ test("asks open a decision view in place of the chat, step one by one, and answe
   await expect(page.getByTestId("app-shell")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
-  const asks = page.getByTestId("companion-asks");
+  const asks = page.getByTestId("companion-ask").first();
   await expect(asks).toBeVisible();
   await asks.click();
 
@@ -345,6 +354,40 @@ test("asks open a decision view in place of the chat, step one by one, and answe
   await decide.getByRole("button", { name: "Back to the chat" }).click();
   await expect(page.getByTestId("companion-bubble")).toBeVisible();
   await expect(asks).toBeVisible();
+});
+
+test("asks stack at the top of the chat, newest first, folded to one card until opened", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  const stack = bubble.getByTestId("companion-ask-stack");
+  await expect(stack).toBeVisible();
+  const count = async () => Number(await stack.getAttribute("data-count"));
+  await expect.poll(count).toBeGreaterThan(1);
+  const cards = stack.getByTestId("companion-ask");
+  await expect(cards).toHaveCount(1);
+
+  const top = (await stack.boundingBox())!;
+  const history = (await bubble.getByTestId("companion-history").boundingBox())!;
+  expect(top.y + top.height).toBeLessThanOrEqual(history.y);
+
+  await stack.getByTestId("companion-ask-more").click();
+  await expect.poll(async () => (await cards.count()) === (await count())).toBe(true);
+  const times = await cards.evaluateAll((each) =>
+    each.map((card) => Number((card as HTMLElement).dataset["at"] ?? -1)),
+  );
+  expect(times).toEqual(times.toSorted((a, b) => b - a));
+
+  const where = (await cards.first().getByTestId("companion-ask-where").textContent()) ?? "";
+  await cards.first().click();
+  const decide = page.getByTestId("companion-decide");
+  await expect(decide.getByTestId("companion-decide-position")).toHaveText(/^1 of \d+$/);
+  await expect(decide.getByTestId("companion-decide-where")).toHaveText(where);
 });
 
 test("a drag whose release never arrives ends on blur or a buttonless move, never stays held", async ({
@@ -622,7 +665,7 @@ test("All workspaces gathers both orchestrators' asks, each answer goes home, an
   );
 
   await avatar.click();
-  await page.getByTestId("companion-asks").click();
+  await page.getByTestId("companion-ask").first().click();
   const decide = page.getByTestId("companion-decide");
   const answered = new Set<string>();
   for (let step = 0; step < 12 && answered.size < 2; step++) {

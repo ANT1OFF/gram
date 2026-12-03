@@ -15,7 +15,8 @@ import { imageDataUrl, useCheckoutImage } from "@/panels/files/image-preview";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { useCompanion } from "./companion-store";
 
-const KIND_WORD: Record<NeedsYouItem["kind"], string> = {
+/** The word a kind of ask is named by in the companion. */
+export const KIND_WORD: Record<NeedsYouItem["kind"], string> = {
   approval: "Approval",
   question: "Question",
   plan: "Plan to review",

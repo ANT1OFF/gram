@@ -25,15 +25,18 @@ const ALLOWED_MAX = 200;
 export interface AwarenessState {
   /** Threads the person allowed "look at this" in, from its card. Kept. */
   readonly allowed: readonly string[];
-  /** A capture is under way: the icon and the header show it. Not kept. */
+  /** A capture is under way: the avatar and the top row show it. Not kept. */
   readonly looking: boolean;
-  /** Bumped by the header's "Look at this"; the composer answers it. Not kept. */
+  /** Bumped by the top row's look icon; the composer answers it. Not kept. */
   readonly asked: number;
+  /** What the person was in when the composer last asked, which the look icon shows for. Not kept. */
+  readonly seen: ScreenContext | undefined;
   allow(threadId: string): void;
   /** Takes back the allow given in `threadId`, or in every thread. */
   forget(threadId?: string): void;
   setLooking(looking: boolean): void;
   ask(): void;
+  setSeen(seen: ScreenContext | undefined): void;
 }
 
 export const useAwareness = create<AwarenessState>()(
@@ -42,6 +45,7 @@ export const useAwareness = create<AwarenessState>()(
       allowed: [],
       looking: false,
       asked: 0,
+      seen: undefined,
       allow: (threadId) =>
         set((s) => ({
           allowed: [...s.allowed.filter((each) => each !== threadId), threadId].slice(-ALLOWED_MAX),
@@ -52,6 +56,7 @@ export const useAwareness = create<AwarenessState>()(
         })),
       setLooking: (looking) => set({ looking }),
       ask: () => set((s) => ({ asked: s.asked + 1 })),
+      setSeen: (seen) => set({ seen }),
     }),
     {
       name: "gram.companion.look",
