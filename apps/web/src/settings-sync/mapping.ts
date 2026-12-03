@@ -34,6 +34,12 @@ export function appearanceFromPrefs(prefs: ThemePrefs): Appearance {
     ...(prefs.surfaces ? { surfaces: prefs.surfaces } : {}),
     ...(prefs.sidebar ? { sidebar: prefs.sidebar } : {}),
     ...(prefs.sidebarIcons ? { sidebarIcons: prefs.sidebarIcons } : {}),
+    ...(prefs.gradientDepth !== undefined ? { gradientDepth: prefs.gradientDepth } : {}),
+    ...(prefs.gradientMatch !== undefined ? { gradientMatch: prefs.gradientMatch } : {}),
+    ...(prefs.gradientTexture ? { gradientTexture: prefs.gradientTexture } : {}),
+    ...(prefs.gradientCards !== undefined ? { gradientCards: prefs.gradientCards } : {}),
+    ...(prefs.gradientColors ? { gradientColors: prefs.gradientColors } : {}),
+    ...(prefs.chartColors !== undefined ? { chartColors: prefs.chartColors } : {}),
   };
 }
 

@@ -95,6 +95,12 @@ describe("themeAttributes", () => {
     expect(attrs["data-mode"]).toBe("light");
   });
 
+  it("keeps how solid cards are over a gradient within its range", () => {
+    expect(sanitizePrefs({ gradientCards: 5 })).toEqual({ gradientCards: 30 });
+    expect(sanitizePrefs({ gradientCards: 61.4 })).toEqual({ gradientCards: 61 });
+    expect(sanitizePrefs({ gradientCards: "solid" })).toEqual({});
+  });
+
   it("keeps only the look's parts it knows", () => {
     expect(
       sanitizePrefs({ accent: "neon", backdrop: "moon", surfaces: "clear", sidebar: "inset" }),
@@ -432,6 +438,32 @@ describe("sanitizePrefs", () => {
       contrast: "system",
     });
     expect(sanitizePrefs({ look: "other", density: "auto", motion: "full" })).toEqual({});
+  });
+
+  it("keeps gradient and chart choices only in their stored shapes", () => {
+    expect(
+      sanitizePrefs({
+        backdrop: "tottori",
+        gradientDepth: 140,
+        gradientMatch: false,
+        gradientColors: "#AABBCC,#000000,#ffffff,#123456",
+        chartColors: "#FF0000,nope,,#00ff00",
+      }),
+    ).toEqual({
+      backdrop: "tottori",
+      gradientDepth: 100,
+      gradientMatch: false,
+      gradientColors: "#aabbcc,#000000,#ffffff,#123456",
+      chartColors: "#ff0000,,,#00ff00,,,,",
+    });
+    expect(
+      sanitizePrefs({
+        backdrop: "custom",
+        gradientDepth: Number.NaN,
+        gradientColors: "#aabbcc,red;}",
+        chartColors: "x",
+      }),
+    ).toEqual({ backdrop: "custom", chartColors: "" });
   });
 });
 

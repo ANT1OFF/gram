@@ -86,31 +86,85 @@ function least(from: number, ok: (value: number) => boolean) {
  * palette's page text and card text need to hold `target` over every pixel of the scene.
  */
 export function backdropLevels(
-  colors: Readonly<
-    Record<"surface-1" | "surface-2" | "surface-3" | (typeof CARD_TEXT)[number], string>
-  >,
+  colors: BackdropColors,
   mode: Mode,
   scene: SceneId,
   surfaces: SurfacesId,
   target = 4.5,
 ): { readonly scrim: number; readonly alpha: number } {
-  const pixels = scenePixels(sceneSvg(scene, mode === "dark"));
-  const washed = (scrim: number) =>
-    pixels.map((pixel) => composite(colors["surface-2"], scrim, pixel));
-  const text = (keys: readonly (typeof CARD_TEXT)[number][]) => keys.map((key) => colors[key]);
-  const scrim = least(SCENE_SCRIM[mode], (value) => holds(text(PAGE_TEXT), washed(value), target));
-  const under = washed(scrim);
-  const alpha = least(SURFACE_OPACITY[surfaces], (value) =>
+  return pixelLevels(
+    colors,
+    scenePixels(sceneSvg(scene, mode === "dark")),
+    SCENE_SCRIM[mode],
+    surfaces,
+    target,
+  );
+}
+
+/**
+ * How opaque cards, the sidebar and the title bar are over `pixels` with no wash between: the
+ * surfaces' own opacity, raised as far as the text on them needs to hold `target`.
+ */
+export function surfaceAlphaOver(
+  colors: BackdropColors,
+  pixels: readonly string[],
+  surfaces: SurfacesId,
+  target = 4.5,
+): number {
+  return leastSurfaceAlpha(colors, pixels, SURFACE_OPACITY[surfaces], target);
+}
+
+/**
+ * The least opacity from `from` up at which the text on cards, the sidebar and the title bar holds
+ * `target` over `pixels`.
+ */
+export function leastSurfaceAlpha(
+  colors: BackdropColors,
+  pixels: readonly string[],
+  from: number,
+  target = 4.5,
+): number {
+  return least(from, (value) =>
     holds(
-      text(CARD_TEXT),
-      under.flatMap((pixel) => [
+      CARD_TEXT.map((key) => colors[key]),
+      pixels.flatMap((pixel) => [
         composite(colors["surface-3"], value, pixel),
         composite(colors["surface-1"], value, pixel),
       ]),
       target,
     ),
   );
-  return { scrim, alpha };
+}
+
+/** Whether a palette's page text, which sits on the background itself, reads on all of `pixels`. */
+export const pageTextReadsOn = (colors: BackdropColors, pixels: readonly string[], target = 4.5) =>
+  holds(
+    PAGE_TEXT.map((key) => colors[key]),
+    pixels,
+    target,
+  );
+
+/** The palette colours {@link pixelLevels} checks text against. */
+export type BackdropColors = Readonly<
+  Record<"surface-1" | "surface-2" | "surface-3" | (typeof CARD_TEXT)[number], string>
+>;
+
+/**
+ * The wash over a background's `pixels` and the surfaces' opacity over it: at least `floor` and
+ * the surfaces' own opacity, raised as far as page text and card text need to hold `target`.
+ */
+export function pixelLevels(
+  colors: BackdropColors,
+  pixels: readonly string[],
+  floor: number,
+  surfaces: SurfacesId,
+  target = 4.5,
+): { readonly scrim: number; readonly alpha: number } {
+  const washed = (scrim: number) =>
+    pixels.map((pixel) => composite(colors["surface-2"], scrim, pixel));
+  const text = (keys: readonly (typeof CARD_TEXT)[number][]) => keys.map((key) => colors[key]);
+  const scrim = least(floor, (value) => holds(text(PAGE_TEXT), washed(value), target));
+  return { scrim, alpha: surfaceAlphaOver(colors, washed(scrim), surfaces, target) };
 }
 
 function trees(y: number, h: number, color: string, step: number, seed: number) {

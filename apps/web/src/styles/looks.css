@@ -131,6 +131,25 @@
   -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
   backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
 }
+/* In dark a card's fill is its edge: it sits a step off the page. Over a picture or gradient the
+   page under it changes from top to bottom, so the step can vanish; a faint outline holds it. */
+:root[data-backdrop]:not([data-backdrop="off"])[data-mode="dark"]:not([data-contrast="more"]) {
+  --edge-group: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+/* Over a gradient the sidebar, the title bar and panels follow it (`--chrome-follow`, written
+   with the gradient at run time): the surface's own lightness with each stop's hue, fixed to the
+   window as the gradient is, so the chrome continues the gradient and does not sit on it as one
+   flat colour. */
+:root[data-backdrop]:not([data-backdrop="off"])
+  :is([data-surface="chrome"], [data-surface="titlebar"], .bg-sidebar, .bg-panel) {
+  background-image: var(--chrome-follow, none);
+  background-attachment: fixed;
+}
+:root[data-backdrop]:not([data-backdrop="off"]):not([data-surfaces="solid"])
+  :is(.bg-sidebar, .bg-panel) {
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+}
 @media (forced-colors: active) {
   #gram-backdrop {
     display: none;

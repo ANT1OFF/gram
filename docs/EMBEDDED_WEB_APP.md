@@ -547,6 +547,13 @@ await mountGram({
   hold.
 - `fonts`, `radii` and `shadows: "none"` set the look's values. The Fonts setting still wins.
 - `chart` names colours for charts on your pages, `--chart-1` onwards. Gram's screens draw none.
+  Left out, Gram gives `--chart-1` to `--chart-8` in each mode: the palette's accent, then seven
+  categorical colours (orange, aqua, yellow, magenta, green, violet, red; `CHART_COLORS` in
+  `@gram/themes`), ordered so neighbours stay apart under colour-blindness. A person can set any
+  of the eight in Settings → Appearance, and theirs win over yours slot by slot. An app that reads
+  Gram's colours as data finds the defaults in `packages/themes/palette.json`, as `chart-1` to
+  `chart-8` beside the semantic colours. Label the series too: on a light card the lighter ones
+  are under 3:1.
 - `sidebar` shapes the open sidebar. `mode: "inset"` draws it as a panel apart from the window's
   edges, `margin` pixels from them (8 by default), with its corners rounded and an outline all
   round; `flush`, the default, runs it to the edges. `radius` sets its corners in pixels (0 when
@@ -627,10 +634,14 @@ await mountGram({
   `theme` that gives palettes, the theme's win.
 - `accent` lays one of the accents over the palette (`ACCENTS` in `@gram/themes`); `palette` keeps
   the palette's own.
-- `backdrop` is a background picture (`fjord`, `dunes`, `pines`, `coast`, `peaks`, `waves`) or
-  `off`, and `surfaces` how opaque cards, the sidebar and the title bar are over it (`solid`,
-  `frosted`, `clear`). Gram raises the wash over the picture and the surfaces' opacity as far as
-  the palette's text needs to hold the contrast target over the scene.
+- `backdrop` is a background picture (`fjord`, `dunes`, `pines`, `coast`, `peaks`, `waves`), a
+  gradient (`snow-country`, `lantern-dusk`, `harbor-dawn`, `tottori`, `deep-blue`, `ink-blue`,
+  `midnight-harbor`, `linen`, `sandstone`, `cream-gold`, `steel-night`, `indigo-dusk`, `fuji-morning`, `persimmon-haze`, `kyoto-dusk`) or `off`, and `surfaces` how opaque cards, the sidebar and the title bar are
+  over it (`solid`, `frosted`, `clear`). Gram raises the wash over a picture and the surfaces'
+  opacity as far as the palette's text needs to hold the contrast target over the scene. A
+  gradient follows Mode: its lightness moves to that mode's end and its hues stay, as deep as the
+  palette's text reads on with no wash, and the page, the surfaces and the accent lean toward it
+  until the person turns "Colours from the gradient" off in Settings.
 - `sidebar: "inset"` draws the open sidebar as the panel `theme.sidebar.mode: "inset"` does, and
   `sidebarIcons: "accent"` puts its glyphs in the accent's text colour.
 

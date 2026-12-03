@@ -465,7 +465,6 @@ export const MAX_LINES = {
     "apps/web/src/palette/palette-body.tsx": 1532,
     "apps/web/src/panels/pr-panel.tsx": 761,
     "apps/web/src/settings/ai-helpers-section.tsx": 722,
-    "apps/web/src/settings/appearance-section.tsx": 703,
     "apps/web/src/settings/gateways-section.tsx": 808,
     "apps/web/src/settings/machines-page.tsx": 1122,
     "apps/web/src/settings/routines-section.tsx": 760,

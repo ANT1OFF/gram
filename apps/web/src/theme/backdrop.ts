@@ -1,16 +1,32 @@
 import {
   ACCENT_SEPARATOR,
+  DEFAULT_GRADIENT_TEXTURE,
+  GRADIENT_CARDS,
   isAccentId,
+  isGradientId,
   isSceneId,
   paletteCss,
   withAccent,
   type Palette,
 } from "@gram/themes";
 
+import type { syncGradient } from "./backdrop-gradient";
 import type { syncScene } from "./backdrop-scene";
-import type { ThemeAttributes } from "./theme";
+import { parseGradientColors, type ThemeAttributes, type ThemePrefs } from "./theme";
 
 const STYLE_ID = "gram-look";
+const CHART_STYLE_ID = "gram-chart-colors";
+
+/** The person's choices for a gradient and for chart colours, beside the theme's attributes. */
+export type LookChoices = Pick<
+  ThemePrefs,
+  | "gradientDepth"
+  | "gradientMatch"
+  | "gradientCards"
+  | "gradientTexture"
+  | "gradientColors"
+  | "chartColors"
+>;
 
 /** The palette `attrs` render, the accent laid over it where the id names one. */
 export function renderedPalette(
@@ -32,37 +48,69 @@ export function accentCss(
   return palette?.id.includes(ACCENT_SEPARATOR) ? paletteCss(palette) : "";
 }
 
-/** Writes the accent's stylesheet, and the picture and its levels for `attrs`. */
-export function syncLookStyle(
-  doc: Document,
-  attrs: Pick<ThemeAttributes, "data-palette" | "data-backdrop" | "data-surfaces" | "data-mode">,
-  palettes: readonly Palette[],
-): void {
-  const css = accentCss(attrs, palettes);
-  let style = doc.getElementById(STYLE_ID);
+const latestChartColors = new WeakMap<Document, string | undefined>();
+
+function writeStyle(doc: Document, id: string, css: string) {
+  let style = doc.getElementById(id);
   if (css) {
     if (!style) {
       style = doc.createElement("style");
-      style.id = STYLE_ID;
+      style.id = id;
       doc.head.append(style);
     }
     if (style.textContent !== css) style.textContent = css;
   } else style?.remove();
+}
+
+/** Writes the accent's stylesheet, the chart colours, and the background and its levels. */
+export function syncLookStyle(
+  doc: Document,
+  attrs: Pick<ThemeAttributes, "data-palette" | "data-backdrop" | "data-surfaces" | "data-mode">,
+  palettes: readonly Palette[],
+  choices: LookChoices = {},
+): void {
+  writeStyle(doc, STYLE_ID, accentCss(attrs, palettes));
+  const palette = renderedPalette(attrs, palettes);
+  const charts = choices.chartColors;
+  latestChartColors.set(doc, charts);
+  if (charts)
+    void import("./chart-style").then((loaded) => {
+      if (latestChartColors.get(doc) === charts)
+        writeStyle(doc, CHART_STYLE_ID, loaded.chartCss(palette, charts));
+    });
+  else writeStyle(doc, CHART_STYLE_ID, "");
 
   const scene = attrs["data-backdrop"];
-  const palette = renderedPalette(attrs, palettes);
-  const draw = (sync: typeof syncScene) => {
-    const asked = doc.documentElement.getAttribute("data-backdrop") ?? scene;
-    sync(
-      doc,
-      asked === scene ? palette : undefined,
-      scene,
-      attrs["data-surfaces"],
-      attrs["data-mode"],
-    );
-  };
-  if (isSceneId(scene)) void import("./backdrop-scene").then((loaded) => draw(loaded.syncScene));
-  else {
+  const asked = () => doc.documentElement.getAttribute("data-backdrop") ?? scene;
+  if (isSceneId(scene)) {
+    const draw = (sync: typeof syncScene) =>
+      sync(
+        doc,
+        asked() === scene ? palette : undefined,
+        scene,
+        attrs["data-surfaces"],
+        attrs["data-mode"],
+      );
+    void import("./backdrop-scene").then((loaded) => draw(loaded.syncScene));
+  } else if (isGradientId(scene) || scene === "custom") {
+    void import("./backdrop-gradient").then((loaded) => {
+      const sync: typeof syncGradient = loaded.syncGradient;
+      sync(
+        doc,
+        asked() === scene ? palette : undefined,
+        scene,
+        loaded.gradientFor(scene, parseGradientColors(choices.gradientColors)),
+        {
+          depth: choices.gradientDepth ?? "auto",
+          match: choices.gradientMatch ?? true,
+          texture: choices.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
+          cards: choices.gradientCards ?? GRADIENT_CARDS.default,
+        },
+        attrs["data-surfaces"],
+        attrs["data-palette"].includes(ACCENT_SEPARATOR),
+      );
+    });
+  } else {
     doc.getElementById("gram-backdrop")?.remove();
     doc.getElementById("gram-backdrop-style")?.remove();
   }
