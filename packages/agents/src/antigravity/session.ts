@@ -127,6 +127,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
       log,
     }),
   autoAnswer,
+  modeIdFor: antigravityMode,
   sessionParams: (options) => {
     const extra = options.additionalDirectories ?? [];
     return extra.length === 0 ? {} : { additionalDirectories: extra };

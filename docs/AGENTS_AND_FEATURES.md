@@ -542,6 +542,10 @@ shows as failed, a message you had queued waits for the next session, and an age
 cleanly between turns leaves the thread at rest rather than in error; an agent that sends a single message of over 128 Mi characters
 is stopped, and the thread says why.
 
+The thread's mode is the only one Gram goes by: when the agent moves itself to another mode of its
+own, the thread says so and Gram puts it back in the thread's mode, at once and again before the
+next turn if that didn't take; a turn whose agent keeps leaving it (5 times) is stopped.
+
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
 

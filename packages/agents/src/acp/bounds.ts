@@ -27,6 +27,8 @@ export const ACP_LIMITS = {
   notices: 10,
   /** A notice's text, before Gram names the agent around it. */
   notice: 1_000,
+  /** Times a turn puts the agent back in the thread's mode before Gram stops the turn. */
+  modeCorrections: 5,
   /** Distinct drops logged per session. */
   loggedDrops: 64,
   /** An update kind's name in a log line. */
