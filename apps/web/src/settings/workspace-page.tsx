@@ -27,15 +27,12 @@ import { Button } from "@/components/ui/button";
 import { oneOf } from "@/lib/one-of";
 import { cn } from "@/lib/utils";
 import { Expand } from "@/motion";
-import { AddRepository } from "@/new-thread/add-repository";
 import { AutonomyChip } from "@/orchestration/autonomy-chip";
 import { EnvironmentField } from "@/orchestration/environment-field";
-import { RepositoryChecklist } from "@/orchestration/repository-checklist";
 import { ModelsAllowedBy } from "@/composer/models";
 import { SwitchOrchestratorAction } from "@/orchestration/switch-orchestrator";
-import { ProjectScriptsEditor } from "@/scripts/project-scripts-editor";
+import { ProjectScriptsEditor, ScriptsFileNote } from "@/scripts/project-scripts-editor";
 import { useThreadsStore } from "@/stores/threads";
-import { parentFolder } from "@/orchestration/workspace-repos";
 import { pauseText } from "@/thread/orchestration-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
@@ -61,6 +58,7 @@ import { WorkerModeField } from "./worker-mode-field";
 import { useWorkspaceChanges } from "./workspace-actions";
 import { WorkspaceBrowserFields } from "./workspace-browser-field";
 import { WorkspaceConnectorsField } from "./workspace-connectors-field";
+import { WorkspaceReposField } from "./workspace-repos-field";
 import {
   autonomyLevel,
   draftOfWorkspace,
@@ -146,13 +144,16 @@ export function WorkspaceSettingsPage({
         testId="workspace-scripts"
       >
         {state.workspace.projectIds.map((projectId) => (
-          <div key={projectId} className="flex flex-col gap-2">
-            {state.workspace.projectIds.length > 1 && (
-              <p className="text-meta font-medium">{projectNameOf(projects, projectId)}</p>
-            )}
-            <ProjectScriptsEditor projectId={projectId} />
-          </div>
+          <ProjectScriptsEditor
+            key={projectId}
+            projectId={projectId}
+            label={
+              state.workspace.projectIds.length > 1 ? projectNameOf(projects, projectId) : undefined
+            }
+            note={false}
+          />
         ))}
+        <ScriptsFileNote projects={state.workspace.projectIds.length} />
       </SettingsGroup>
       <AutonomySection state={state} changes={changes} />
       <SettingsGroup
@@ -350,9 +351,7 @@ function Basics({
   const { workspace } = state;
   const homeId = useId();
   const [error, setError] = useState<string>();
-  const [ticking, setTicking] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const home = projects.find((project) => project.id === workspace.homeProjectId)?.root;
+  const [registering, setRegistering] = useState(false);
   const nameOf = (id: ProjectId) => projectNameOf(projects, id);
 
   const toggle = (projectId: ProjectId, included: boolean) => {
@@ -382,36 +381,25 @@ function Basics({
       label="Basics"
       description="The workspace's name and the repositories it covers."
       keywords={["name", "repositories", "home repository"]}
+      testId="workspace-basics"
     >
       <NameField state={state} changes={changes} />
-      <Field label="Repositories" description="Where the orchestrator may start workers.">
-        <RepositoryChecklist
-          testId="workspace-repos"
-          className="flex flex-col gap-1"
-          projects={projects}
-          picked={workspace.projectIds}
-          onToggle={toggle}
-          onPendingChange={setTicking}
-          empty={<p className="text-meta text-muted-foreground">No repositories yet.</p>}
-        />
-        <AddRepository
-          defaultPath={home === undefined ? undefined : parentFolder(home)}
-          disabled={changes.busy || ticking}
-          onPendingChange={setAdding}
-          onAdded={(project) =>
-            changes.saveWorkspace(
-              withWorkspaceRepo(workspace, project.id),
-              `Added ${project.name}`,
-              setError,
-            )
-          }
-        />
-        {error !== undefined && (
-          <p role="alert" className="text-meta text-destructive">
-            {error}
-          </p>
-        )}
-      </Field>
+      <WorkspaceReposField
+        workspace={workspace}
+        projects={projects}
+        busy={changes.busy}
+        error={error}
+        onToggle={toggle}
+        registering={registering}
+        onRegisteringChange={setRegistering}
+        onAdded={(project) =>
+          changes.saveWorkspace(
+            withWorkspaceRepo(workspace, project.id),
+            `Added ${project.name}`,
+            setError,
+          )
+        }
+      />
       {workspace.projectIds.length > 1 && (
         <Field
           label="Home repository"
@@ -423,7 +411,7 @@ function Basics({
             data-testid="workspace-home"
             className={inputCls}
             value={workspace.homeProjectId}
-            disabled={changes.busy || adding}
+            disabled={changes.busy || registering}
             onChange={(event) => {
               const homeProjectId = oneOf(workspace.projectIds, event.target.value);
               if (homeProjectId === undefined) return;

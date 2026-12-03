@@ -140,20 +140,89 @@ describe("a workspace's settings page", () => {
   it("removes a repository with Undo, but keeps the home repository", async () => {
     const { api, state, stored } = await mount();
     await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
-    const repos = await screen.findByTestId("workspace-repos");
-    const box = (name: string) =>
-      within(repos)
-        .getAllByRole("checkbox")
-        .find((each) => each.closest("label")?.textContent?.includes(name))!;
-    await waitFor(() => expect(box("api")).toBeDefined());
-    fireEvent.click(box("web"));
+    const repos = within(await screen.findByTestId("workspace-repos"));
+    fireEvent.click(repos.getByRole("button", { name: "Remove web" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
       "The home repository stays. Make another one home first.",
     );
-    fireEvent.click(box("api"));
+    fireEvent.click(repos.getByRole("button", { name: "Remove api" }));
     await waitFor(async () => expect((await stored()).workspace.projectIds).toEqual(["p-web"]));
     await undoLast();
     expect((await stored()).workspace.projectIds).toEqual(["p-web", "p-api"]);
+  });
+
+  it("keeps the repositories it could add behind Add repository, filtered as typed", async () => {
+    const { api, state, stored } = await mount();
+    const docs = (await api.listProjects()).find((project) => project.id === "p-docs")!;
+    const others = Array.from({ length: 12 }, (_, i) => ({
+      name: `repo-${i}`,
+      root: `/synthetic/repo-${i}`,
+    }));
+    vi.spyOn(api, "listRepositories").mockResolvedValue({
+      repos: [
+        { name: "web", root: "/synthetic/web", projectId: "p-web" as ProjectId },
+        { name: "api", root: "/synthetic/api", projectId: "p-api" as ProjectId },
+        { name: docs.name, root: docs.root, projectId: docs.id },
+        ...others,
+      ],
+    });
+    await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
+    expect(
+      within(await screen.findByTestId("workspace-repos")).getAllByRole("listitem"),
+    ).toHaveLength(2);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+
+    const toggle = screen.getByTestId("workspace-add-repo");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const filter = await screen.findByRole("searchbox", { name: "Filter repositories" });
+    expect(document.activeElement).toBe(filter);
+    // Only what isn't in the workspace yet.
+    expect(screen.getAllByRole("checkbox")).toHaveLength(13);
+    fireEvent.change(filter, { target: { value: docs.name } });
+    const [box] = screen.getAllByRole("checkbox");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+    fireEvent.click(box!);
+    await waitFor(async () =>
+      expect((await stored()).workspace.projectIds).toEqual(["p-web", "p-api", "p-docs"]),
+    );
+    fireEvent.change(filter, { target: { value: "nothing-like-it" } });
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("folds each project's found scripts to one line until opened", async () => {
+    const { api, state } = await mount();
+    const names = ["dev", "build", "test", "lint", "typecheck", "format", "e2e", "clean", "bench"];
+    const own = api.projectScripts.bind(api);
+    vi.spyOn(api, "projectScripts").mockImplementation(async (projectId) => {
+      const real = await own(projectId);
+      const taken = new Set(real.scripts.map((script) => script.name));
+      return {
+        ...real,
+        suggestions: names
+          .filter((name) => projectId === "p-web" && !taken.has(name))
+          .map((name) => ({ name, command: `pnpm run ${name}`, source: "package.json" as const })),
+      };
+    });
+    const save = vi.spyOn(api, "saveProjectScripts");
+    await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
+    const toggle = await screen.findByRole("button", { name: "Found in this project · 9" });
+    expect(screen.getAllByTestId("project-scripts-editor")).toHaveLength(2);
+    expect(screen.queryAllByTestId("script-suggestion")).toHaveLength(0);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.getAllByTestId("script-suggestion")).toHaveLength(9));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Filter found scripts" }), {
+      target: { value: "LINT" },
+    });
+    expect(screen.getAllByTestId("script-suggestion")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Add lint" }));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith("p-web", [{ name: "lint", command: "pnpm run lint" }]),
+    );
+    expect(await screen.findAllByTestId("project-script")).toHaveLength(1);
   });
 
   it("pauses with Undo, and resumes without one", async () => {
