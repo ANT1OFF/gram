@@ -17,6 +17,7 @@ import { record, text } from "../acp/json.ts";
 import { makeAcpMapper } from "../acp/mapper.ts";
 import {
   antigravityMode,
+  antigravityModeOf,
   antigravityModels,
   antigravityToolName,
   autoAnswer,
@@ -34,7 +35,7 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
   steerInterrupt: true,
   planMode: true,
   approvalScopes: ["once"],
-  userQuestions: false,
+  userQuestions: true,
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
@@ -106,7 +107,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
   updateMethods: ["session/update"],
   commandsOf,
   appToolsServer: () => `gram${randomBytes(4).toString("hex")}`,
-  mapper: (sessionId, newMessageId, server) =>
+  mapper: (sessionId, newMessageId, server, log) =>
     makeAcpMapper({
       agent: "antigravity",
       sessionId,
@@ -114,26 +115,18 @@ const ANTIGRAVITY: AcpAgentSpec = {
       toolOf: (update) => toolFor(antigravityToolName(update), record(update["rawInput"]), server),
       outputOf: outputText,
       refusal: "Antigravity declined to continue.",
-      extension: (update, turn) => {
-        if (update["sessionUpdate"] !== "usage_update") return;
-        const used = update["used"];
-        const size = update["size"];
-        if (typeof used === "number") turn.setContextTokens(used);
-        if (typeof size === "number") turn.setContextWindow(size);
-      },
       promptUsage,
+      log,
     }),
   autoAnswer,
   sessionParams: (options) => {
-    const instructions = options.instructions?.trim();
     const extra = options.additionalDirectories ?? [];
-    return {
-      ...(extra.length === 0 ? {} : { additionalDirectories: extra }),
-      ...(instructions === undefined || instructions === ""
-        ? {}
-        : { _meta: { antigravity: { systemPrompt: { append: instructions } } } }),
-    };
+    return extra.length === 0 ? {} : { additionalDirectories: extra };
   },
+  instructionsMeta: (instructions) => ({
+    _meta: { antigravity: { systemPrompt: { append: instructions } } },
+  }),
+  modeOf: antigravityModeOf,
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, call }) =>
@@ -173,6 +166,9 @@ const ANTIGRAVITY: AcpAgentSpec = {
           });
         },
         setModel: (next) => applyModel(next.model, next.variant),
+        modelReported: (next) => {
+          model = next;
+        },
       };
     }),
 };

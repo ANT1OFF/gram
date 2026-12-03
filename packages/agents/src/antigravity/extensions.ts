@@ -57,6 +57,24 @@ export const antigravityMode = (
   return "default";
 };
 
+const ANTIGRAVITY_MODES: Readonly<Record<string, PermissionMode>> = {
+  default: "default",
+  "accept-edits": "acceptEdits",
+  auto: "auto",
+  plan: "plan",
+};
+
+/**
+ * The Gram mode Antigravity's own mode stands for when it moved there itself; `undefined` when it is
+ * the mode Gram put it in for `current` (`antigravityMode`), or one Gram doesn't know.
+ */
+export const antigravityModeOf = (
+  modeId: string,
+  current: PermissionMode,
+  gate: OutwardGate | undefined,
+): PermissionMode | undefined =>
+  antigravityMode(current, gate) === modeId ? undefined : ANTIGRAVITY_MODES[modeId];
+
 const EDIT_KEYS = ["Path", "TargetFile", "AbsolutePath", "file_path"];
 
 /** Antigravity's own name for a call: its `name`, else the ACP title it opened with. */

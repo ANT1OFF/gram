@@ -1,6 +1,6 @@
 import type { MessageId, TokenUsage } from "@gram/contracts";
 
-import { count, type Json, record, text } from "../acp/json.ts";
+import { type AcpLog, count, type Json, record, text } from "../acp/json.ts";
 import { makeAcpMapper, type AcpMapper } from "../acp/mapper.ts";
 
 export { optionFor, scopeOf, type PermissionOption } from "../acp/permissions.ts";
@@ -159,6 +159,8 @@ export interface GrokMapperOptions {
   readonly newMessageId: () => MessageId;
   /** The Grok Build session this thread runs; updates for any other are ignored. */
   readonly sessionId: string;
+  /** Where an update the mapper drops is noted. */
+  readonly log?: AcpLog;
 }
 
 export type GrokMapper = AcpMapper;
@@ -176,6 +178,7 @@ export const makeGrokMapper = (options: GrokMapperOptions): GrokMapper =>
     toolOf: (update) => toolFor(grokToolName(update), record(update["rawInput"])),
     outputOf: outputText,
     refusal: "Grok declined to continue.",
+    ...(options.log === undefined ? {} : { log: options.log }),
     extension: (update, turn) => {
       if (update["sessionUpdate"] === "response_completed") {
         const usage = record(update["usage"]);
@@ -190,6 +193,7 @@ export const makeGrokMapper = (options: GrokMapperOptions): GrokMapper =>
           turnUsage(usage),
           typeof ticks === "number" && Number.isFinite(ticks) && ticks >= 0 ? ticks / USD_TICKS : 0,
         );
-      }
+      } else return false;
+      return true;
     },
   });

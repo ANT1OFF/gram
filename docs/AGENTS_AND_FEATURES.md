@@ -466,8 +466,10 @@ Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
 [the embedded web app](EMBEDDED_WEB_APP.md). A role's standing instructions reach it through its
-system prompt (`_meta.rules`), and Gram's app tools, the thread's MCP server lists, its slash
-commands, attachments (images inline) and its past sessions all work as for the other agents.
+system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
+Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
+and its past sessions all work as for the other agents. What the shared ACP harness shows besides
+is under [Antigravity](#antigravity).
 
 For xAI's API on a key instead, add a gateway on `https://api.x.ai/v1` in Settings → Gateways.
 Codex and OpenCode are offered its models there (Claude Code isn't: xAI no longer serves the
@@ -523,9 +525,27 @@ tokens and the context it fills; Antigravity reports no price and no plan quota 
 Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
 hand its session to another agent, and runs on no gateway profile; a deployment can admit it as
 orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
-it through its system prompt (`_meta.antigravity.systemPrompt.append`). A sandbox that holds no
+it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
+else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key
 only once a session finds no sign-in, so a key you keep for other tools never replaces your plan.
+
+Both ACP agents get what the shared harness takes from ACP v1, where the CLI sends it:
+
+- **Plans.** A plan, or each of several identified plans, shows as the thread's plan; a Markdown
+  plan shows its checklist (`- [ ]`, `- [x]`) only.
+- **Questions.** A form the agent asks for (`elicitation/create`) is a question card: an enum's
+  choices, Yes or No, or free text, and an optional field may be left blank. It is always the
+  person's to answer, in every mode, Bypass included, and an answer to it never approves a call.
+  Stopping the turn withdraws it. A URL request is refused, as Gram can't open one safely.
+- **Mode and model.** A move the agent makes itself into a stricter mode (or out of plan mode into
+  Ask) becomes the thread's; a looser one is the agent's alone, and Gram keeps answering by the
+  thread's mode. A model the agent switches to becomes the thread's.
+- **Compaction, notices and cost.** A compaction shows as compacting; a failed one says so. A
+  notice shows as one. A session price in US dollars is the thread's cost.
+- **Subagents.** A child session at work is one of the thread's background tasks. Its own
+  messages and calls aren't shown, and Gram can't stop one. A call it asks about is answered by
+  the thread's mode only when it works in the thread's folders; otherwise it comes as a card.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
