@@ -14,6 +14,7 @@ import {
   rolesOf,
   type CompanionSkin,
 } from "./companion-skin";
+import { DotFace } from "./dot-face";
 import { KitFace } from "./kit/kit-face";
 import type { RiveFailure } from "./rive-driver";
 import { riveSkinsOn } from "./skin-store";
@@ -113,7 +114,7 @@ function SvgFace({ svg, signals, size }: { svg: string; signals: AvatarSignals; 
 }
 
 /**
- * The companion drawn in `skin`: Gram's parameter renderer, a skin's own faces (SVGs as inert
+ * The companion drawn in `skin`: Gram's parameter renderer, its dot figure (Mote), a skin's own faces (SVGs as inert
  * `<img>`s from blob URLs, never inlined), or a Rive file where this build draws Rive. Whatever
  * can't draw (a Rive file that fails or keeps the GPU busy at rest, Lottie, a render error) draws
  * the skin's fallback, Pebble unless it names its own, so the companion is never blank.
@@ -168,6 +169,13 @@ export function CompanionFigure({
               size={size}
               intensity={intensity}
             />
+          ),
+        };
+      case "dots":
+        return {
+          kind: "dots",
+          node: (
+            <DotFace roles={rolesOf(skin)} signals={signals} size={size} intensity={intensity} />
           ),
         };
       case "faces": {

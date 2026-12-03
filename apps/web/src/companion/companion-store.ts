@@ -210,7 +210,7 @@ export const useCompanion = create<CompanionState>()(
       workspaceId: undefined,
       all: true,
       sendTo: undefined,
-      skin: "pebble",
+      skin: "mote",
       focuses: [],
       focus: undefined,
       pings: true,
@@ -294,7 +294,15 @@ export const useCompanion = create<CompanionState>()(
     }),
     {
       name: "gram.companion",
-      version: 1,
+      version: 2,
+      migrate: (stored, version) =>
+        version < 2 &&
+        stored !== null &&
+        typeof stored === "object" &&
+        "skin" in stored &&
+        stored.skin === "pebble"
+          ? { ...stored, skin: "mote" }
+          : stored,
       storage: createJSONStorage(() => globalThis.localStorage),
       partialize: ({
         on,

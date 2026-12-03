@@ -22,6 +22,8 @@ const LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
 const ALTERNATE_SIZE = 512;
 /** The macOS menu bar's icon height in points; its template ships at 1× and 2×. */
 const MENU_BAR_SIZE = 16;
+/** Up to this size the companion ICO draws its 5×5 face, which stays legible where the 9×9 blurs. */
+const COMPANION_SMALL_MAX = 32;
 
 function main() {
   if (!process.versions.electron) {
@@ -266,8 +268,20 @@ async function generate(BrowserWindow, nativeImage) {
     nativeImage,
     path.join(ASSETS, "companion-icons", "companion.svg"),
   );
+  const companionSmall = await rasterise(
+    BrowserWindow,
+    nativeImage,
+    path.join(ASSETS, "companion-icons", "companion-small.svg"),
+  );
   const companionSet = new Map(
-    SIZES.map((size) => [size, companion.resize({ width: size, height: size, quality: "best" })]),
+    SIZES.map((size) => [
+      size,
+      (size <= COMPANION_SMALL_MAX ? companionSmall : companion).resize({
+        width: size,
+        height: size,
+        quality: "best",
+      }),
+    ]),
   );
   fs.writeFileSync(
     path.join(WEB, "app-icons", "companion.png"),
