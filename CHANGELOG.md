@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.51.0](https://github.com/ANT1OFF/gram/compare/v1.50.0...v1.51.0) (2026-12-03)
+
+
+### Features
+
+* a lazy copy past its cap turns the files asked for longest ago back into stand-ins ([#1217](https://github.com/ANT1OFF/gram/issues/1217)) ([128db5c](https://github.com/ANT1OFF/gram/commit/128db5c35661126b9cfa7132bfec0c54aa69a855))
+* a machine's shared-folder copy knows stand-ins, and no round carries one ([#1211](https://github.com/ANT1OFF/gram/issues/1211)) ([9d3a71c](https://github.com/ANT1OFF/gram/commit/9d3a71c40aa27188564813cf8152a63ad3f3facd))
+* a write over a stand-in is told to its writer and the orchestrator ([#1218](https://github.com/ANT1OFF/gram/issues/1218)) ([0ae25c4](https://github.com/ANT1OFF/gram/commit/0ae25c463c98d4ea3943754df24b5713d7e128dd))
+* **composer:** drag a file from Files or the diff into the composer as a mention ([#1199](https://github.com/ANT1OFF/gram/issues/1199)) ([58740e1](https://github.com/ANT1OFF/gram/commit/58740e199bf6bbe89af169149fff74bdaa42962d))
+* **composer:** note a passage of a reply, doc or file for the agent ([#1203](https://github.com/ANT1OFF/gram/issues/1203)) ([a2a94ff](https://github.com/ANT1OFF/gram/commit/a2a94ff98bed6961427425111a3bce083e172d96))
+* count someone as present only on recent input, not window focus ([#1194](https://github.com/ANT1OFF/gram/issues/1194)) ([b366f8e](https://github.com/ANT1OFF/gram/commit/b366f8e6469e24cd9bf49ce9b0cb2d06dc954ecd))
+* **embed:** an embedding app's pages and commands in the palette ([#1201](https://github.com/ANT1OFF/gram/issues/1201)) ([7ca777f](https://github.com/ANT1OFF/gram/commit/7ca777fd928e0807f9b8edaf495388bd77bad6ba))
+* **kit:** pending feedback by how long an action takes ([#1204](https://github.com/ANT1OFF/gram/issues/1204)) ([f6a19e1](https://github.com/ANT1OFF/gram/commit/f6a19e14d41114de88a5231753665e7e06afa70c))
+* lazy rounds for a machine that names shared-lazy, off by default ([#1212](https://github.com/ANT1OFF/gram/issues/1212)) ([8616e8b](https://github.com/ANT1OFF/gram/commit/8616e8b86cf81b85c27fe13da5cf7875169af668))
+* **palette:** a miss offers the next step ([#1197](https://github.com/ANT1OFF/gram/issues/1197)) ([6a23427](https://github.com/ANT1OFF/gram/commit/6a2342748bea78aff8db51f207d16fe917681f29))
+* **pr:** ask the agent to fix a failing check ([#1195](https://github.com/ANT1OFF/gram/issues/1195)) ([715ea51](https://github.com/ANT1OFF/gram/commit/715ea519ca765295c21424fe83b81df74a8a202e))
+* shared_get brings shared-folder files and waits for unwritten ones, in place of shared_wait ([#1210](https://github.com/ANT1OFF/gram/issues/1210)) ([3688069](https://github.com/ANT1OFF/gram/commit/3688069f17d5128f49d40c456e8faf619bfe6dea))
+* shared_get fetches on a lazy machine, and a moved stand-in is never a delete ([#1213](https://github.com/ANT1OFF/gram/issues/1213)) ([53917d0](https://github.com/ANT1OFF/gram/commit/53917d08206d3f48b5107c85ca4c157956f9b3df))
+* shared_restore, shared_rm and shared_archive for the shared folder ([#1207](https://github.com/ANT1OFF/gram/issues/1207)) ([42a8ec4](https://github.com/ANT1OFF/gram/commit/42a8ec45b8c14dd25ded3d72cd18f2d68ab5bbea))
+* **sidebar:** hold row order while the pointer is over the sidebar ([#1196](https://github.com/ANT1OFF/gram/issues/1196)) ([0dea283](https://github.com/ANT1OFF/gram/commit/0dea2837ba11827c63bbba076087663c216bc7fc))
+* start a task from an issue, a PR or a branch ([#1198](https://github.com/ANT1OFF/gram/issues/1198)) ([82b27af](https://github.com/ANT1OFF/gram/commit/82b27af323f3fd86c3e51ab0247502eed9cb37f2))
+* the shared folder's log is its listing, read by shared_ls and shared_history ([#1202](https://github.com/ANT1OFF/gram/issues/1202)) ([78bf848](https://github.com/ANT1OFF/gram/commit/78bf848a1ef8b6607840054ca70e9ebdffb1b263))
+* the shared folder's stand-in format for files a machine doesn't hold ([#1209](https://github.com/ANT1OFF/gram/issues/1209)) ([5dbb36f](https://github.com/ANT1OFF/gram/commit/5dbb36fb7de77822509c6349837428e13517ede2))
+* the shared-folder files a message names reach its thread's machine before it ([#1215](https://github.com/ANT1OFF/gram/issues/1215)) ([2751ebb](https://github.com/ANT1OFF/gram/commit/2751ebbd4ecfe0df3182e50e95446f9de8484e3e))
+
+
+### Bug Fixes
+
+* a placed shared-folder file can't be written through a leftover probe name or an open handle ([#1208](https://github.com/ANT1OFF/gram/issues/1208)) ([f869197](https://github.com/ANT1OFF/gram/commit/f869197a6c2c28e5a07c1fe39abd3f5c5db9d5a3))
+* a PR chip across repositories stays one line, and a row's chips fold into "+N" when they don't fit ([#1206](https://github.com/ANT1OFF/gram/issues/1206)) ([ea7c34d](https://github.com/ANT1OFF/gram/commit/ea7c34dca5f2ec893131cf2647cb6a2cf3e05a50))
+* a stand-in's removal is confirmed across restarts, so a move racing the first walk never deletes ([#1214](https://github.com/ANT1OFF/gram/issues/1214)) ([42550ce](https://github.com/ANT1OFF/gram/commit/42550ce6135c26147240786625fb848e06f16d3b))
+* the shared folder's store of earlier versions makes its own room ([#1186](https://github.com/ANT1OFF/gram/issues/1186)) ([cb8155b](https://github.com/ANT1OFF/gram/commit/cb8155b3eb61978755d844e5dc2ae0b77ae2d2ca))
+
 ## [1.50.0](https://github.com/ANT1OFF/gram/compare/v1.49.0...v1.50.0) (2026-12-01)
 
 
