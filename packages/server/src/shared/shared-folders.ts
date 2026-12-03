@@ -40,7 +40,8 @@ import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { namedSharedPaths } from "../runtime/named-shared.ts";
-import { sharedLog } from "./shared-log.ts";
+import { replacedNotices } from "./replaced-notice.ts";
+import { sharedLog, soleThreadOf } from "./shared-log.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
@@ -475,6 +476,15 @@ export const makeSharedFolders = (
                   },
                 )
           ).pipe(Effect.ensuring(kept.ended));
+          if (done.replacedUnseen.length > 0) {
+            const writer = soleThreadOf(
+              yield* (versions?.threads ?? Effect.succeed([])).pipe(Effect.orElseSucceed(() => [])),
+              hostId,
+              workspaceId,
+            );
+            for (const notice of replacedNotices(workspaceId, hostId, writer, done.replacedUnseen))
+              yield* PubSub.publish(noticeHub, notice);
+          }
           for (const path of done.evicted)
             if ((pinned.get(key)?.get(path) ?? Number.POSITIVE_INFINITY) < started)
               pinned.get(key)?.delete(path);

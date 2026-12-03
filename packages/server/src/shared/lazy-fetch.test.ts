@@ -2,6 +2,7 @@ import { HostId, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import {
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -562,5 +563,35 @@ describe.skipIf(process.platform !== "linux")("a lazy machine's copy at its cap"
         }),
       ),
     );
+  });
+});
+
+describe("a write over a stand-in", () => {
+  it("goes up as the file, and the round names it with the version it replaced", async () => {
+    const { server, round, first } = await setUp(["a.png"]);
+    await appendFile(join(dir, "host", "a.png"), "a line");
+    const done = await round(first.base);
+    expect(await text(server.root, "a.png")).toBe("a line");
+    expect(done.replacedUnseen).toEqual([{ path: "a.png", replaced: sha(`${BIG}a.png`) }]);
+    expect((await round(done.base)).replacedUnseen).toEqual([]);
+  });
+
+  it("isn't named when the machine fetched the file first", async () => {
+    const { server, host, round, first } = await setUp(["a.png"]);
+    const fetched = await run(
+      syncRound(
+        server,
+        { ...host, placeStandIns: () => Effect.succeed([]) },
+        first.base,
+        undefined,
+        {
+          lazy: { pinned: new Set(["a.png"]) },
+        },
+      ),
+    );
+    await appendFile(join(dir, "host", "a.png"), " and a line");
+    const done = await round(fetched.base);
+    expect(await text(server.root, "a.png")).toBe(`${BIG}a.png and a line`);
+    expect(done.replacedUnseen).toEqual([]);
   });
 });

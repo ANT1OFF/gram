@@ -389,7 +389,9 @@ of 40 to 160 KiB, 240 frames of 300 to 600 KiB), a fresh machine downloads:
   bodies stay, and only the order of eviction loses it.
 - A copied stand-in reads as a moved one, so removing the original after a copy puts it back.
 - A write to a path that holds only a stand-in (`>>` included) makes a new file that goes up as the
-  whole file. The version it replaces is kept and restorable; telling the writer is next.
+  whole file: a write after the fact can't be told from a replace. The version it replaces is kept,
+  and the writing thread and the orchestrator are told by name, with `shared_restore` to bring it
+  back. Whether to hold such a write back instead is open.
 
 ## Decided here, and why
 
