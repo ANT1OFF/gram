@@ -79,8 +79,14 @@ export const sharedOnHost = (root: string): HostShared<InvalidState> => {
     read: (workspaceId, path, offset, length) =>
       treeOf(workspaceId).pipe(Effect.flatMap((tree) => tree.read(path, offset, length))),
     write: (workspaceId, write) =>
-      treeOf(workspaceId).pipe(Effect.flatMap((tree) => tree.write(write))),
+      treeOf(workspaceId).pipe(
+        Effect.flatMap((tree) => tree.write(write)),
+        Effect.map(({ placed }) => ({ placed })),
+      ),
     remove: (workspaceId, path, ifMatch) =>
-      treeOf(workspaceId).pipe(Effect.flatMap((tree) => tree.remove(path, ifMatch))),
+      treeOf(workspaceId).pipe(
+        Effect.flatMap((tree) => tree.remove(path, ifMatch)),
+        Effect.map(({ removed }) => ({ removed })),
+      ),
   };
 };

@@ -309,12 +309,16 @@ const inFolder = (input: string, places: SharedPlaces) => {
 
 const SharedPathInput = Schema.NonEmptyString.check(Schema.isMaxLength(1_100));
 
+const afterIn = (after: string | undefined, places: SharedPlaces) =>
+  after === undefined ? {} : { after: inFolder(after, places) };
+
 /**
  * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
  * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
  * what is there and what to tidy. They only read: no folder is made or opened, on the control
  * plane or the caller's machine, so a path is `<shared>/…`, relative, or under the control plane's
- * own copy.
+ * own copy. `shared_restore`, for both, puts a version back, keeping what it replaces first;
+ * `shared_rm` and `shared_archive`, for the orchestrator alone, take files out of every copy.
  */
 export const sharedManageTools = (
   store: Pick<ThreadStoreShape, "getThread">,
@@ -345,7 +349,7 @@ export const sharedManageTools = (
       name: "shared_ls",
       class: "read",
       description:
-        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `next` is the next page's `offset`.",
+        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `archived` lists what was archived; `next` is the next page's `offset`.",
     },
     audience,
     rejectExcessProperties: true,
@@ -353,6 +357,7 @@ export const sharedManageTools = (
       prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_100))),
       sort: Schema.optionalKey(Schema.Literals(["size", "age", "read"])),
       writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+      archived: Schema.optionalKey(Schema.Boolean),
       limit: Schema.optionalKey(Schema.Int),
       offset: Schema.optionalKey(Schema.Int),
     }),
@@ -370,7 +375,7 @@ export const sharedManageTools = (
       name: "shared_history",
       class: "read",
       description:
-        "A shared-folder path's versions, newest first, and whether the store still keeps each.",
+        "A shared-folder path's versions, newest first, and whether the store still keeps each to restore.",
     },
     audience,
     rejectExcessProperties: true,
@@ -385,5 +390,102 @@ export const sharedManageTools = (
       ),
   });
 
-  return [ls, history];
+  const restore = defineAppTool({
+    descriptor: {
+      name: "shared_restore",
+      class: "self",
+      description:
+        "Put back a shared-folder `path` at `version` (default: before its delete), or what is archived under `prefix` (`after` continues a batch); what it replaces is kept first.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      path: Schema.optionalKey(SharedPathInput),
+      version: Schema.optionalKey(Schema.Int),
+      prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        if (
+          (input.path === undefined) === (input.prefix === undefined) ||
+          (input.prefix !== undefined && input.version !== undefined) ||
+          (input.path !== undefined && input.after !== undefined)
+        )
+          return yield* new AppToolError({
+            tool: "shared_restore",
+            message:
+              "Name either a `path` (with an optional `version`) or a `prefix` (with an optional `after`), not both.",
+          });
+        return yield* withFolder("shared_restore", threadId, (thread, places) =>
+          folders!.manage.restore(
+            thread,
+            input.path === undefined
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
+              : {
+                  path: inFolder(input.path, places),
+                  ...(input.version === undefined ? {} : { version: input.version }),
+                },
+          ),
+        );
+      }),
+  });
+
+  const rm = defineAppTool({
+    descriptor: {
+      name: "shared_rm",
+      class: "self",
+      description:
+        "Delete shared-folder `paths` or a `prefix` on every machine; restorable up to 14 days, less if the store of versions fills.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      paths: Schema.optionalKey(
+        Schema.Array(SharedPathInput).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+      ),
+      prefix: Schema.optionalKey(SharedPathInput),
+      after: Schema.optionalKey(SharedPathInput),
+    }),
+    handle: (threadId, input) =>
+      Effect.gen(function* () {
+        if (
+          (input.paths === undefined) === (input.prefix === undefined) ||
+          (input.paths !== undefined && input.after !== undefined)
+        )
+          return yield* new AppToolError({
+            tool: "shared_rm",
+            message: "Name either `paths` or a `prefix` (with an optional `after`).",
+          });
+        return yield* withFolder("shared_rm", threadId, (thread, places) =>
+          folders!.manage.remove(
+            thread,
+            input.paths === undefined
+              ? { prefix: inFolder(input.prefix!, places), ...afterIn(input.after, places) }
+              : { paths: input.paths.map((path) => inFolder(path, places)) },
+          ),
+        );
+      }),
+  });
+
+  const archive = defineAppTool({
+    descriptor: {
+      name: "shared_archive",
+      class: "self",
+      description:
+        "Take a shared-folder `prefix` off every machine; `shared_restore {prefix}` puts it back, up to 30 days, less if the store of versions fills.",
+    },
+    audience: ["orchestrator"],
+    rejectExcessProperties: true,
+    input: Schema.Struct({ prefix: SharedPathInput, after: Schema.optionalKey(SharedPathInput) }),
+    handle: (threadId, input) =>
+      withFolder("shared_archive", threadId, (thread, places) =>
+        folders!.manage.archive(thread, {
+          prefix: inFolder(input.prefix, places),
+          ...afterIn(input.after, places),
+        }),
+      ),
+  });
+
+  return [ls, history, restore, rm, archive];
 };

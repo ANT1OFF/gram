@@ -243,6 +243,106 @@ Phases 1 to 3 each stand alone and leave a working folder. Phase 2 is the larges
 weeks. Phase 4 waits on phase 3. Lazy machines (phase 2) also end a full re-copy each time a
 machine without a disk of its own resumes.
 
+## Tools that write
+
+Built in phase 1. `shared_restore` is for the orchestrator and workers. `shared_rm` and
+`shared_archive` are the orchestrator's alone, because who wrote a version is inferred (the one
+unfinished thread on the writing machine), never recorded by the writer.
+
+**What always holds**, each kept in one place in the code:
+
+1. **No step destroys bytes it hasn't checked.** Every write and delete in a copy of the folder,
+   a sync's and a tool's, on the control plane and on a machine, first moves the file out of its
+   path by one rename into a bin in the trash marked held. It hashes the file there, and goes on
+   only if that is the hash it was decided for. Any other file is put back.
+2. **Nothing is ever placed over a file.** A file gets its place by a hard link, which fails when
+   the name is taken. A file another writer made meanwhile stays, and the step is refused. The
+   name the file came in under is removed at once, under the same lock. Each upload comes in under
+   a name of its own, never opened over an existing file, and what a stop left of earlier uploads
+   is unlinked when the folder is first opened. So nothing can write to a placed file through
+   another name.
+3. **A delete is carried out only on the hash it was decided for**, in the round's plan and again
+   in the folder.
+4. **A path is in the folder by its real folders when the step acts**: plain folders, each spelled
+   exactly as the folder has it, held open for the step. A name the folder has in another spelling
+   (case, Unicode form) is refused, never taken as absent.
+5. **A destructive step follows a record on disk that undoes or explains it.** A held bin's name
+   says its file is out of its path, and the folder's next opening puts it back. A body is flushed
+   to disk, the file and then its folder, before the store counts it as kept. A tool's tombstone
+   is committed to disk before the file moves.
+6. **The store drops nothing it can't account for**: nothing before the folder has been listed
+   since the store started, and never a path's latest version, a body the last listing found on
+   disk, or one a job or a tool's call under way holds.
+7. **What a tool says is restorable is in the store, by its hash.** A file is deleted only once
+   its body is kept, and an archived file is listed only while the store holds that body.
+
+**`shared_rm` and `shared_archive`, per file at version S:**
+
+1. The store keeps S's body from the file, flushed to disk, or the file is left and reported.
+2. The log gets the tombstone, in a commit that is on disk before the next step.
+3. The folder takes the file out and hashes it. If it is S, it stays in the trash. If it is
+   another file, it goes back, the log gets S's entry again, and the file is reported as changed.
+
+A stop after step 2 leaves the file in place, and the next listing logs it back. A stop during
+step 3 leaves the file held, and the folder's next opening puts it back. After step 3 the file is
+in the trash and S is in the store.
+
+**`shared_restore` of version T over the current version C:**
+
+1. T's body is found: in the store, hashed before it is trusted, or else as a private copy of a
+   file the trash holds for that path that hashes to T, which takes no room in the store.
+2. The store keeps C's body from the file, flushed to disk, or nothing is touched.
+3. The folder takes the current file out and hashes it. If it is C, T gets the path by a hard
+   link, and C stays in the trash. If it is another file, or a file was made at the path
+   meanwhile, nothing is replaced and the restore is refused.
+4. The log gets the restore entry.
+
+The restored file and the one it replaces are both counted against the folder's room, and a
+restore never makes room by emptying the trash. A stop during step 3 leaves C held, or T in
+place with C held: the folder's next opening puts C back unless the path has a file, and the
+next listing logs what the path holds.
+
+**How long.** A deleted version is kept at most fourteen days and an archived one at most thirty.
+When the store needs room it drops earlier versions sooner, those replaced longest ago first, an
+archived one counting as replaced sixteen days later than it was, as phase 0 decided. Nothing a call has kept is dropped before the call
+ends. The tools say "at most", `shared_ls {archived: true}` lists only what the store holds now,
+and a restore whose body is gone says so.
+
+**With the sync:**
+
+- A tombstone stands for the one version it removed. A round reads the tombstones after listing
+  both sides.
+- For a path the control plane lacks, the tombstone's rule comes first. A machine holding exactly
+  the removed version has it deleted, however many such deletes there are and whatever the two
+  last agreed. So has a machine that missed the last changes: one still holding what the two last
+  agreed, when that is one of the path's twenty latest earlier versions whose body the store
+  holds. Nothing is lost by that delete, and the tool's delete isn't undone by a machine that was
+  away. A machine holding anything else holds an edit, which goes up.
+- When the tombstones can't be read in time, the round leaves every file the control plane lacks
+  as it is, neither deleted nor copied up, and counts each as still owed.
+
+**Not covered:**
+
+- A path being replaced is absent for as long as hashing the old file takes: a hard link can't
+  replace, and Node has no call that swaps two names. A listing of the same folder looks at the
+  path again once the step is done, so no round takes the gap for a delete.
+- Linux names a held folder by its handle, so a folder swapped for a link during a step leads
+  nowhere else. macOS has no such name in Node: the folder is checked again after each move,
+  which finds a swap but doesn't prevent one. Only a process that can already write the user's
+  files can make one.
+- A file system without hard links (FAT, exFAT) gets a look and then a rename in place of the
+  link. That is used only when a link beside the file fails the same way; a link refused for
+  another reason fails the step.
+- A file a round replaces on the control plane waits in the store's staging until the store has
+  kept it, and a restart empties staging, as phase 0 built it. A stop in between loses that copy
+  when the store didn't already hold the version.
+- A writer that keeps a file open can still write to it after it was taken out. Those bytes are
+  in the trash's copy, not in the hash the step took.
+- A machine's mirror keeps no versions. A file a round replaces there is dropped once the round
+  has checked that it is the version it had seen.
+- Other log entries are committed as the rest of the app's are (`synchronous=NORMAL`). A power
+  loss can drop one, and the next listing logs what the folder holds.
+
 ## Decided here, and why
 
 - **No FUSE, mount or shim.** None works across macOS, Linux and containers without privileges.

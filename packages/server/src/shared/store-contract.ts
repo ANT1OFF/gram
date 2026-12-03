@@ -1,9 +1,10 @@
 import type { HostId, WorkspaceId } from "@gram/contracts";
 import type { SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
-import type { SharedRefused, SharedStoreAccess } from "./store-actions.ts";
+import type { SharedToolDelete } from "./shared-log.ts";
+import type { SharedRefused, SharedStoreAccess, SharedStoreChanging } from "./store-actions.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
-import type { SetAside, SharedTree } from "./tree.ts";
+import type { SharedTree } from "./tree.ts";
 
 /** What the store is short of, for a notice: it couldn't keep a body, or it is past its ceiling. */
 export type SharedStoreTrouble = "failing" | "full";
@@ -43,14 +44,15 @@ export interface SharedStore {
    * threads changed. It stops when the workspace is removed or the server stops.
    */
   readonly watch: (workspaceId: WorkspaceId, tree: SharedTree) => Effect.Effect<void>;
-  /** Moves a file a write replaces in `workspaceId`'s folder aside for the store, by a rename. */
-  readonly setAside: (
+  /**
+   * Moves the file a round's write replaced in `workspaceId`'s folder, held in its trash at
+   * `held`, into the store's staging; answers where, or `undefined` when staging has no room.
+   */
+  readonly claimReplaced: (
     workspaceId: WorkspaceId,
-    absolute: string,
+    held: string,
     size: number,
-  ) => Promise<SetAside | undefined>;
-  /** Told where the control plane's folder put a file a round deleted, for the store to copy. */
-  readonly trashed: (absolute: string, kept: string) => void;
+  ) => Promise<string | undefined>;
   /** Wraps one round's sides with `hostId`, the control plane's being `tree`; never waits on the store. */
   readonly forRound: (
     hostId: HostId,
@@ -62,6 +64,14 @@ export interface SharedStore {
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
+   * For each path whose latest entry is a tool's delete (`shared_rm`, `shared_archive`), what it
+   * removed; `undefined` when the log can't be read in time, which a round takes as not knowing,
+   * not as none.
+   */
+  readonly intended: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<ReadonlyMap<string, SharedToolDelete> | undefined>;
+  /**
    * Runs `use` in the workspace's store worker, on the log as it is now and when the folder was
    * last listed into it; fails when the store isn't running for the workspace or is too far
    * behind to take it.
@@ -69,6 +79,14 @@ export interface SharedStore {
   readonly act: <A>(
     workspaceId: WorkspaceId,
     use: (access: SharedStoreAccess) => Effect.Effect<A, SharedRefused>,
+  ) => Effect.Effect<A, SharedRefused>;
+  /**
+   * As `act`, for a tool that writes: `use` runs once a listing has brought the log in step with
+   * the control plane's folder, and may keep bodies and log what it does.
+   */
+  readonly change: <A>(
+    workspaceId: WorkspaceId,
+    use: (access: SharedStoreChanging) => Effect.Effect<A, SharedRefused>,
   ) => Effect.Effect<A, SharedRefused>;
 }
 

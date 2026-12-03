@@ -1375,18 +1375,19 @@ threads, which have no workspace, and memory updates get no shared folder.
   one of the workspace's unfinished threads is on that machine, whether it was part of a conflict,
   whether it is a refused delete's copy back, and whether its body is kept).
   - **What a round replaces is never lost to a slow store.** When a round overwrites a file in the
-    control plane's folder, the old file is given a second name in the store's `staged/` folder by
-    a hard link on the same disk, made under the folder's lock just before the new file is renamed
-    over it. That is an instant with no copy, the path is never absent, and a crash leaves the
-    folder as it was. A writer that still has the old file open can change it after that, so the
-    store keeps a private copy of it, hashed before it is named by its hash, never the staged
-    file itself. A file a round deletes goes to the folder's
-    trash as before, and the store copies it from there. The round never waits for the store:
-    one worker per workspace hashes, deduplicates and logs what rounds hand it, in order, from a
-    queue of at most 1,000 changes and 512 MB set aside. Past either, a change is logged without
-    its body, or not at all, with a warning and a notice. Staging is counted at its size on disk
-    each time, so a file an open writer keeps growing still counts. A hash a machine sends is used
-    only if it is a SHA-256 in hex.
+    control plane's folder, the old file is first moved out of its path into the folder's trash
+    and hashed there, and only the version the round had seen is replaced (any other is put
+    back). Once the new file is in place the old one moves on to the store's `staged/` folder,
+    or stays in the trash when staging has no room, and the store copies it from there. A stop
+    while the old file is out of its path puts it back when the folder is next opened. A writer
+    that still has the old file open can change it after that, so the store keeps a private copy
+    of it, hashed before it is named by its hash, never the staged file itself. A file a round
+    deletes goes to the folder's trash, checked the same way, and the store copies it from there.
+    The round never waits for the store: one worker per workspace hashes, deduplicates and logs
+    what rounds hand it, in order, from a queue of at most 1,000 changes and 512 MB staged. Past
+    the queue, a change is logged without its body, or not at all, with a warning and a notice.
+    Staging is counted at its size on disk each time, so a file an open writer keeps growing still
+    counts. A hash a machine sends is used only if it is a SHA-256 in hex.
   - **Conflicts.** When both sides changed a file, the loser and then the winner are logged, both
     marked, so the latest entry for a path is always what the folder holds. When the control
     plane's write wins, the round reads the machine's version into the store before it overwrites
@@ -1408,7 +1409,9 @@ threads, which have no workspace, and memory updates get no shared folder.
     never dropped, and the log marks a dropped version as not kept. At each start and hourly the
     store removes copies a crash cut off before they were kept (they never count as held),
     finishes a removal a crash cut short and marks not kept any body the log claims but it
-    lacks. Only when the current
+    lacks. It drops nothing before it has listed the folder since it started, and never a body
+    that listing found on disk. Each listing keeps again the body of a current version the store
+    has lost. Only when the current
     versions alone fill it does it log changes without their bodies, which can't be restored,
     and tell the orchestrator and you once.
   - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged
@@ -1441,9 +1444,31 @@ threads, which have no workspace, and memory updates get no shared folder.
     first).
   - `shared_history {path, limit, offset}` lists a path's versions, newest first, and whether the
     store still keeps each earlier one's body.
+  - `shared_ls {archived: true}` lists what `shared_archive` took out, while the store still
+    holds its body.
   - An answer holds at most 500 rows and 48,000 bytes as UTF-8 JSON, envelope included; `next`
     is the `offset` of the rest. Unknown fields, a `..` in any spelling and over-long paths are refused, and a refusal
     never repeats an absolute path.
+  - `shared_restore {path, version}` (the orchestrator and workers) puts a version back, by
+    default the last before a delete, and `shared_restore {prefix}` what is archived under a
+    folder. `shared_rm {paths | prefix}` and `shared_archive {prefix}` (the orchestrator alone:
+    who wrote a file is inferred, never recorded, so it grants no right to take it out of every
+    copy) take files out of every copy. A call tries at most 500 files and names where to go on
+    (`after`). An answer takes at most 48,000 bytes as UTF-8 JSON.
+  - A deleted version is kept at most 14 days and an archived one at most 30. The store drops
+    earlier versions sooner when it needs room, those replaced longest ago first. A file is
+    deleted only once the store holds its body, flushed to disk.
+  - Every write and delete in a copy of the folder, a sync's too, moves the file out of its path
+    into the trash and hashes it there before it goes on, and puts any other file back. A file is
+    given its place by a hard link, which never replaces one, and the name it came in under is
+    removed at once. So a restore that races a writer is
+    refused and the writer's file stays. The path is absent while the old file is hashed. What
+    always holds, each step's order and what a stop at each leaves are in
+    [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
+  - A round deletes from a machine the version a tool removed, however many there are, and an
+    old copy a machine that was away still holds as the two last agreed it, when the store holds
+    that version. Anything else a machine holds for that path is an edit and goes up. If the round can't read
+    what the tools deleted, it leaves every file the control plane lacks and counts it as owed.
   - Once a week while the folder is past half of what a copy takes in (1 GB or 2,500 files), the
     orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last
     written and read, and the largest that has gone a week unwritten and unread as the one to take
