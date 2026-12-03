@@ -208,12 +208,14 @@ export const heldFiles = (deps: {
       constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0),
     );
     try {
-      const opened = await handle.stat();
+      const [opened, top] = await Promise.all([handle.stat(), realPath(base)]);
       const stillThere = async () => {
-        const named = await lstatIfThere(at);
-        if (named?.isDirectory() !== true) return false;
+        const [named, real] = await Promise.all([
+          lstatIfThere(at),
+          realPath(at).catch(() => undefined),
+        ]);
+        if (named?.isDirectory() !== true || real === undefined) return false;
         if (named.ino !== opened.ino || named.dev !== opened.dev) return false;
-        const [real, top] = await Promise.all([realPath(at), realPath(base)]);
         return real === top || isStrictlyInside(top, real);
       };
       if (!opened.isDirectory() || !(await stillThere()))
