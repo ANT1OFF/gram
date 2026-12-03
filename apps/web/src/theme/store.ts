@@ -44,6 +44,7 @@ export function createThemeStore(storage?: StateStorage) {
           gradientDepth: state.gradientDepth,
           gradientMatch: state.gradientMatch,
           gradientTexture: state.gradientTexture,
+          gradientCards: state.gradientCards,
           gradientColors: state.gradientColors,
           chartColors: state.chartColors,
           customPalettes: state.customPalettes,

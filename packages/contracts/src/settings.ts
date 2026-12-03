@@ -128,6 +128,8 @@ export const AppearanceSettings = Schema.Struct({
   gradientDepth: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Literal("auto")])),
   /** Whether the page, surfaces and accent lean toward the gradient. On when absent. */
   gradientMatch: Schema.optionalKey(Schema.Boolean),
+  /** How solid cards are over a gradient, 30 to 100 percent. Nearly solid when absent. */
+  gradientCards: Schema.optionalKey(Schema.Number),
   /** What is laid over a gradient (`GRADIENT_TEXTURES` in `@gram/themes`). `grain` when absent. */
   gradientTexture: Schema.optionalKey(
     Schema.Literals(["smooth", "grain", "stipple", "lines", "linen"]),

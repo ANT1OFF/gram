@@ -21,6 +21,7 @@ export function useThemePrefs(): ThemePrefs {
   const gradientDepth = useThemeStore((s) => s.gradientDepth);
   const gradientMatch = useThemeStore((s) => s.gradientMatch);
   const gradientTexture = useThemeStore((s) => s.gradientTexture);
+  const gradientCards = useThemeStore((s) => s.gradientCards);
   const gradientColors = useThemeStore((s) => s.gradientColors);
   const chartColors = useThemeStore((s) => s.chartColors);
   return effectivePrefs(
@@ -39,6 +40,7 @@ export function useThemePrefs(): ThemePrefs {
       ...(gradientDepth !== undefined ? { gradientDepth } : {}),
       ...(gradientMatch !== undefined ? { gradientMatch } : {}),
       ...(gradientTexture ? { gradientTexture } : {}),
+      ...(gradientCards !== undefined ? { gradientCards } : {}),
       ...(gradientColors ? { gradientColors } : {}),
       ...(chartColors !== undefined ? { chartColors } : {}),
     },

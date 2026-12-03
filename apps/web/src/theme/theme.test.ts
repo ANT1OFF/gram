@@ -95,6 +95,12 @@ describe("themeAttributes", () => {
     expect(attrs["data-mode"]).toBe("light");
   });
 
+  it("keeps how solid cards are over a gradient within its range", () => {
+    expect(sanitizePrefs({ gradientCards: 5 })).toEqual({ gradientCards: 30 });
+    expect(sanitizePrefs({ gradientCards: 61.4 })).toEqual({ gradientCards: 61 });
+    expect(sanitizePrefs({ gradientCards: "solid" })).toEqual({});
+  });
+
   it("keeps only the look's parts it knows", () => {
     expect(
       sanitizePrefs({ accent: "neon", backdrop: "moon", surfaces: "clear", sidebar: "inset" }),

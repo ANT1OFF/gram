@@ -7,6 +7,7 @@ import {
   customFrom,
   customGradient,
   DEFAULT_GRADIENT_TEXTURE,
+  GRADIENT_CARDS,
   derivePalette,
   GRADIENT_TEXTURES,
   GRADIENTS,
@@ -100,6 +101,7 @@ export function LookRows({
             depth: prefs.gradientDepth ?? "auto",
             match: prefs.gradientMatch ?? true,
             texture: prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
+            cards: prefs.gradientCards ?? GRADIENT_CARDS.default,
           },
           prefs.accent !== undefined && prefs.accent !== "palette",
         )
@@ -149,6 +151,7 @@ export function LookRows({
             onChange={(gradientMatch) => switchTheme({ gradientMatch })}
             testId="gradient-match"
           />
+          <Cards value={prefs.gradientCards} floor={shown?.cardsFloor ?? GRADIENT_CARDS.least} />
           <Choice
             label="Texture"
             description="A fine pattern over the gradient, or none. Grain keeps a long gradient from banding."
@@ -164,7 +167,11 @@ export function LookRows({
       {backdrop !== "off" && (
         <Choice
           label="Surfaces"
-          description="How much of the background shows through cards, the sidebar and the title bar."
+          description={
+            gradient
+              ? "How much of the gradient shows through the sidebar and the title bar."
+              : "How much of the background shows through cards, the sidebar and the title bar."
+          }
           keywords={["transparency", "frosted", "glass", "see-through"]}
           value={prefs.surfaces ?? "solid"}
           options={SURFACES_IDS}
@@ -281,6 +288,41 @@ function Depth({
         />
         <span className="w-16 text-right text-meta text-muted-foreground tabular-nums">
           {auto ? `Auto ${percent}%` : `${percent}%`}
+        </span>
+      </div>
+    </SettingRow>
+  );
+}
+
+function Cards({ value, floor }: { value: number | undefined; floor: number }) {
+  const id = useId();
+  const percent = Math.max(floor, value ?? GRADIENT_CARDS.default);
+  return (
+    <SettingRow
+      nested
+      label="Cards"
+      description={`From see-through to solid over the gradient. Text on them needs at least ${floor}%.`}
+      keywords={["card", "opacity", "solid", "see-through", "transparent", "panel", "gradient"]}
+      htmlFor={id}
+      testId="gradient-cards"
+      {...(value === undefined
+        ? {}
+        : { onReset: () => switchTheme({ gradientCards: GRADIENT_CARDS.default }) })}
+    >
+      <div className="flex items-center gap-3">
+        <input
+          id={id}
+          type="range"
+          min={GRADIENT_CARDS.least}
+          max={GRADIENT_CARDS.most}
+          step={1}
+          value={percent}
+          aria-valuetext={`${percent} % solid`}
+          className="w-36 accent-primary"
+          onChange={(event) => setWithoutCrossfade({ gradientCards: Number(event.target.value) })}
+        />
+        <span className="w-16 text-right text-meta text-muted-foreground tabular-nums">
+          {percent}%
         </span>
       </div>
     </SettingRow>

@@ -27,6 +27,12 @@ export type GradientTexture = (typeof GRADIENT_TEXTURES)[number];
 
 export const DEFAULT_GRADIENT_TEXTURE: GradientTexture = "smooth";
 
+/**
+ * How solid cards are over a gradient, in percent: from see-through, where the gradient shows in
+ * the card, to one even colour that sits on it. Gram's default is nearly solid.
+ */
+export const GRADIENT_CARDS = { least: 30, most: 100, default: 96 } as const;
+
 /** The colours of a gradient a person makes: top to bottom, and a glow low on the right. */
 export interface CustomGradient {
   readonly top: string;

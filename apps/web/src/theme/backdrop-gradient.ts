@@ -10,7 +10,8 @@ import {
   isGradientId,
   paletteCss,
   readableDepth,
-  surfaceAlphaOver,
+  leastSurfaceAlpha,
+  GRADIENT_CARDS,
   SURFACES_IDS,
   withGradient,
   type CustomGradient,
@@ -73,7 +74,6 @@ export const TEXTURE_LAYERS: Readonly<Record<GradientTexture, readonly string[]>
 
 const THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD = { solid: 1, frosted: 0.4, clear: 0.2 } as const;
 
-const CARD_SOLID_OVER_A_GRADIENT = { solid: 1, frosted: 0.96, clear: 0.9 } as const;
 const CARD_LIFT_SHADOW = {
   light: "0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px -10px rgb(0 0 0 / 0.28)",
   dark: "0 2px 6px rgb(0 0 0 / 0.22), 0 16px 40px -10px rgb(0 0 0 / 0.5)",
@@ -97,6 +97,8 @@ export interface GradientLook {
   readonly match: boolean;
   /** What is laid over the gradient. */
   readonly texture: GradientTexture;
+  /** How solid cards are over the gradient, in percent (`GRADIENT_CARDS`). */
+  readonly cards: number;
 }
 
 export interface ShownGradient {
@@ -111,6 +113,10 @@ export interface ShownGradient {
   readonly palette: Palette;
   readonly matched: boolean;
   readonly texture: GradientTexture;
+  /** How solid cards are asked to be, in percent. */
+  readonly cards: number;
+  /** The least solid, in percent, at which text on a card still reads over this gradient. */
+  readonly cardsFloor: number;
 }
 
 /** What `gradient` looks like over `palette` with `look`: its depth, its stops and the palette. */
@@ -124,24 +130,34 @@ export function showGradient(
   const readable = readableDepth(gradient, palette.mode, [colors.fg, colors["fg-muted"]]);
   const depth = look.depth === "auto" ? readable : look.depth / 100;
   const shown = gradientAt(gradient, palette.mode, depth);
-  const { texture } = look;
+  const { texture, cards } = look;
   const calm = gradientAt(gradient, palette.mode, 0);
-  if (!look.match)
-    return { gradient: shown, calm, depth, readable, palette, matched: false, texture };
-  const leaned = withGradient(palette, shown);
+  const leaned = look.match ? withGradient(palette, shown) : palette;
+  const drawnPalette =
+    look.match && accented
+      ? {
+          ...leaned,
+          seeds: { ...leaned.seeds, accent: palette.seeds.accent, accent2: palette.seeds.accent2 },
+        }
+      : leaned;
+  const drawnColors = derivePalette(drawnPalette).colors;
+  const eased = liftedForPageText(shown, calm, {
+    main: drawnColors.fg,
+    quiet: drawnColors["fg-muted"],
+  });
+  const cardsFloor = Math.ceil(
+    leastSurfaceAlpha(drawnColors, gradientPixels(eased), GRADIENT_CARDS.least / 100) * 100,
+  );
   return {
     gradient: shown,
     calm,
     depth,
     readable,
-    matched: true,
+    palette: drawnPalette,
+    matched: look.match,
     texture,
-    palette: accented
-      ? {
-          ...leaned,
-          seeds: { ...leaned.seeds, accent: palette.seeds.accent, accent2: palette.seeds.accent2 },
-        }
-      : leaned,
+    cards,
+    cardsFloor,
   };
 }
 
@@ -150,9 +166,8 @@ export function showGradient(
  * gradient is never washed with the page colour. Past the depth page text reads on, only the
  * stops that text cannot be read on give way, toward their own hue (`liftedForPageText`). The
  * sidebar, the title bar and panels follow the gradient stop by stop as a thin veil
- * (`--chrome-follow`), so text on them reads as page text does. Cards do not: a card is one even
- * colour, nearly opaque whatever Surfaces says, with a shadow under it, so it sits on the gradient
- * and the gradient does not run through it.
+ * (`--chrome-follow`), so text on them reads as page text does. A card is one even colour with a
+ * shadow under it, as solid as the person asks (`cards`) and never less than its text needs.
  */
 export function gradientStyle(scene: string, shown: ShownGradient, surfaces: string): string {
   const level = oneOf(SURFACES_IDS, surfaces) ?? "solid";
@@ -161,10 +176,7 @@ export function gradientStyle(scene: string, shown: ShownGradient, surfaces: str
     main: colors.fg,
     quiet: colors["fg-muted"],
   });
-  const alpha = Math.max(
-    CARD_SOLID_OVER_A_GRADIENT[level],
-    surfaceAlphaOver(colors, gradientPixels(drawn), level),
-  );
+  const alpha = Math.max(shown.cards / 100, shown.cardsFloor / 100);
   const lift = CARD_LIFT_SHADOW[shown.palette.mode];
   const chrome = surfaceFollowing(
     drawn,

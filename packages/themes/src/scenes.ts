@@ -111,7 +111,20 @@ export function surfaceAlphaOver(
   surfaces: SurfacesId,
   target = 4.5,
 ): number {
-  return least(SURFACE_OPACITY[surfaces], (value) =>
+  return leastSurfaceAlpha(colors, pixels, SURFACE_OPACITY[surfaces], target);
+}
+
+/**
+ * The least opacity from `from` up at which the text on cards, the sidebar and the title bar holds
+ * `target` over `pixels`.
+ */
+export function leastSurfaceAlpha(
+  colors: BackdropColors,
+  pixels: readonly string[],
+  from: number,
+  target = 4.5,
+): number {
+  return least(from, (value) =>
     holds(
       CARD_TEXT.map((key) => colors[key]),
       pixels.flatMap((pixel) => [
