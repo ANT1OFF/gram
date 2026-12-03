@@ -6,8 +6,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { randomUUID } from "node:crypto";
@@ -25,6 +24,7 @@ import type { SharedRefused } from "../shared/shared-store.ts";
 import type { SharedFoldersShape } from "../shared/shared-folders.ts";
 import { SHARED_UNSENT_NAMED } from "../shared/sync.ts";
 import { defineAppTool } from "./definition.ts";
+import { sharedGetTool } from "./shared-get.ts";
 
 const MAX_FILES = 8;
 
@@ -156,10 +156,6 @@ export const sendFileTool = (
       }),
   });
 
-/** The longest `shared_wait` waits. */
-export const SHARED_WAIT_MAX_SECONDS = 300;
-const SHARED_WAIT_DEFAULT_SECONDS = 60;
-const SHARED_POLL = Duration.seconds(1);
 const UNSENT_NAMED_DEFAULT = 20;
 
 const none = (tool: string) =>
@@ -168,16 +164,17 @@ const none = (tool: string) =>
 const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date(ms).toISOString());
 
 /**
- * `shared_status` and `shared_wait`: the state of a thread's copy of the workspace's shared folder,
- * and a wait for one file to be there, on the control plane and in the thread's own copy.
+ * `shared_status` and `shared_get`: the state of a thread's copy of the workspace's shared folder,
+ * and files brought into it, waited for when they aren't written yet.
  */
 export const sharedFolderTools = (
   store: Pick<ThreadStoreShape, "getThread">,
   folders:
-    | (Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf"> &
+    | (Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf" | "filesUnder"> &
         Partial<Pick<SharedFoldersShape, "manage">>)
     | undefined,
-  pollEvery: Duration.Input = SHARED_POLL,
+  pollEvery?: Duration.Input,
+  arrivesWithin?: Duration.Input,
 ) => {
   const threadOf = (tool: string, threadId: ThreadId) =>
     store
@@ -238,64 +235,7 @@ export const sharedFolderTools = (
       }),
   });
 
-  const wait = defineAppTool({
-    descriptor: {
-      name: "shared_wait",
-      class: "self",
-      description: `Wait up to \`timeoutSeconds\` (default ${SHARED_WAIT_DEFAULT_SECONDS}, max ${SHARED_WAIT_MAX_SECONDS}) for a shared-folder file (\`<shared>/…\` or a path) to reach the control plane and this thread's copy.`,
-    },
-    input: Schema.Struct({
-      path: Schema.NonEmptyString,
-      timeoutSeconds: Schema.optionalKey(
-        Schema.Number.check(
-          Schema.isGreaterThanOrEqualTo(0),
-          Schema.isLessThanOrEqualTo(SHARED_WAIT_MAX_SECONDS),
-        ),
-      ),
-    }),
-    handle: (threadId, input) =>
-      Effect.gen(function* () {
-        const tool = "shared_wait";
-        const thread = yield* threadOf(tool, threadId);
-        if (folders === undefined) return yield* none(tool);
-        const places = yield* folders.placesOf(thread);
-        if (places === undefined) return yield* none(tool);
-        const named = input.path.trim();
-        const local = named.startsWith("<shared>/")
-          ? sharedHere(join(places.here, named.slice("<shared>/".length)), places)
-          : sharedHere(named, places);
-        if (local === undefined || local === places.here)
-          return yield* new AppToolError({
-            tool,
-            message: `${named} isn't a file in the shared folder: name it as \`<shared>/…\` or by its path under ${places.there ?? places.here}.`,
-          });
-        const path = relative(places.here, local).split(sep).join("/");
-        const seconds = input.timeoutSeconds ?? SHARED_WAIT_DEFAULT_SECONDS;
-        const until = (yield* Clock.currentTimeMillis) + seconds * 1000;
-        for (;;) {
-          const where = yield* folders.arrival(thread, path);
-          if (where === undefined) return yield* none(tool);
-          if (where.held !== undefined)
-            return { path: `<shared>/${path}`, arrived: false, held: where.held };
-          if (where.sha256 !== undefined && where.there !== false) {
-            yield* folders.manage?.noteRead(thread, path) ?? Effect.void;
-            return { path: `<shared>/${path}`, arrived: true, sha256: where.sha256 };
-          }
-          if ((yield* Clock.currentTimeMillis) >= until)
-            return {
-              path: `<shared>/${path}`,
-              arrived: false,
-              waitedSeconds: seconds,
-              ...(where.sha256 === undefined
-                ? { onControlPlane: false }
-                : { onControlPlane: true, inThisCopy: false }),
-            };
-          yield* Effect.sleep(pollEvery);
-        }
-      }),
-  });
-
-  return [status, wait];
+  return [status, sharedGetTool(store, folders, pollEvery, arrivesWithin)];
 };
 
 const inFolder = (input: string, places: SharedPlaces) => {

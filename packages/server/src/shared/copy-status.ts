@@ -235,7 +235,25 @@ export const copyStatus = (
       return { sha256, there: last?.agreed[path] === sha256 && !last.remote.has(path) };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
-  return { statusOf, arrival };
+  const filesUnder = (
+    thread: Thread,
+    prefix: string,
+  ): Effect.Effect<ReadonlyArray<string> | undefined> =>
+    Effect.gen(function* () {
+      const workspaceId = workspaceOf(thread);
+      if (workspaceId === undefined) return undefined;
+      const listing = yield* (yield* treeOf(workspaceId)).list;
+      const parts = prefix === "" ? [] : prefix.split("/");
+      return listing.entries
+        .map((entry) => entry.path)
+        .filter((path) => {
+          const of = path.split("/");
+          return of.length > parts.length && parts.every((part, at) => of[at] === part);
+        })
+        .toSorted();
+    }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
+  return { statusOf, arrival, filesUnder };
 };
 
 const NAMED_IN_REPORT = 10;
@@ -267,7 +285,7 @@ export const unarrivedFiles = (
     if (status.owedUp === 0) return undefined;
     const named = status.unsent.slice(0, NAMED_IN_REPORT).map((path) => `<shared>/${path}`);
     const more = status.owedUp - named.length;
-    return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_wait\` waits for one.`;
+    return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_get\` waits for them.`;
   });
 
 /** The folder a thread's session is given, with the state of that copy for its note. */

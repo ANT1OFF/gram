@@ -1442,8 +1442,8 @@ threads, which have no workspace, and memory updates get no shared folder.
   name that a case-insensitive file system matches only by another spelling counts as gone.
   - `shared_ls {prefix, sort, writer, limit, offset}` lists every file whether or not it is on
     the caller's machine: size, writer (the thread the round put the change down to, a
-    description, not a right), when written, when a tool last read it (`shared_wait` counts as a
-    read until files are fetched on demand), whether the caller's copy holds it, and how many
+    description, not a right), when written, when a tool last read it (`shared_get` counts as a
+    read), whether the caller's copy holds it, and how many
     versions it has. `sort` is `size` (largest first), `age` (oldest first) or `read` (never read
     first).
   - `shared_history {path, limit, offset}` lists a path's versions, newest first, and whether the
@@ -1483,10 +1483,13 @@ threads, which have no workspace, and memory updates get no shared folder.
   `shared_status` gives the same numbers, which version of the folder its copy is in step with
   (`version: "812 of 814"`; a copy on the control plane's machine is always at the latest), how many of the machine's own files haven't left it and
   the first of their names, and whether a limit is hit or a round's deletes were refused.
-  `shared_wait {path, timeoutSeconds}` (at most 300 seconds) waits until a file, named as
-  `<shared>/…` or by its path on the thread's machine, is on the control plane and, for a thread
-  on another machine, in that machine's copy at the same hash; it answers whether it arrived, or
-  why a held file never will. The numbers are what the last round with that machine found, kept in
+  `shared_get {paths | prefix, waitSeconds}` brings files, named as `<shared>/…` or by their path on
+  the thread's machine (or every file under `prefix`, up to 100 a call), into the thread's copy and
+  answers once each is there at the control plane's hash: for a thread on another machine it runs
+  that machine's round, for up to 30 seconds a file. `waitSeconds` (at most 300) first waits for a
+  path nobody has written yet; without it such a path is answered as not there at once. It answers
+  for each file whether it is here, or on the control plane but not yet here, or why a held file
+  never will be. It took the place of `shared_wait`. The numbers are what the last round with that machine found, kept in
   memory, so after Gram restarts they wait for the next round.
 - **A report waits for its files.** When a worker on another machine reports, Gram first brings
   that machine's copy in step (for up to 30 seconds). If files written there still haven't reached

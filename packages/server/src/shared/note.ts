@@ -41,7 +41,7 @@ const copyStateLine = (status: SharedNoteStatus): string => {
       ...limits,
     ].join(" ");
   const waits =
-    "`shared_wait` waits for a file another thread says it wrote; `shared_status` says how far along this copy is.";
+    "`shared_get` waits for files another thread says it wrote; `shared_status` says how far along this copy is.";
   const arrived = status.arrived;
   const behind = arrived === undefined || arrived < status.files;
   const state = !behind

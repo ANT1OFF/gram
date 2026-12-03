@@ -315,11 +315,13 @@ const blockersOf = (
   }
   if (ctx.decision === "REVIEW_REQUIRED") out.push({ kind: "approvalMissing" });
   if (ctx.armed !== undefined && ctx.armed.reviewPolicy !== "solo") {
-    if (!(
-      ctx.bot?.verdict === "approved" &&
-      ctx.bot.onHead &&
-      approvingBotOnHead(input.badge, input.bots)
-    ))
+    if (
+      !(
+        ctx.bot?.verdict === "approved" &&
+        ctx.bot.onHead &&
+        approvingBotOnHead(input.badge, input.bots)
+      )
+    )
       out.push({ kind: "botApprovalMissing" });
   }
   if (ctx.checks.state === "pending") out.push({ kind: "checksPending" });
