@@ -3,6 +3,7 @@ import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 
 import { useApi } from "@/api/context";
+import { presence } from "@/desktop/presence";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
@@ -11,31 +12,31 @@ import { attentionOf, savedAcknowledgements, useAttentionStore } from "./attenti
 
 /**
  * The attention the user is looking at: the focused pane's, while the thread grid is on screen and
- * the window has focus. Off the grid (`/`, `/new`, `/settings`) the focused pane isn't visible, so
- * nothing counts as seen.
+ * the person is in the window (`isPresent`: focus alone isn't enough). Off the grid (`/`, `/new`,
+ * `/settings`) the focused pane isn't visible, so nothing counts as seen.
  */
 export function focusedAttention({
   gridShown,
-  hasFocus,
+  present,
   loaded,
   focusedThread,
   byId,
 }: {
   gridShown: boolean;
-  hasFocus: boolean;
+  present: boolean;
   loaded: boolean;
   focusedThread: ThreadId | null | undefined;
   byId: Readonly<Record<string, ThreadSummary>>;
 }): { readonly threadId: ThreadId; readonly key: string } | undefined {
-  if (!gridShown || !hasFocus || !loaded || !focusedThread) return undefined;
+  if (!gridShown || !present || !loaded || !focusedThread) return undefined;
   const summary = byId[focusedThread];
   const attention = summary === undefined ? undefined : attentionOf(summary);
   return attention === undefined ? undefined : { threadId: focusedThread, key: attention.key };
 }
 
 /**
- * Mount once: loads the acknowledgements saved in settings, and while a thread pane is on screen in
- * a focused window counts the focused thread's attention as seen, now and whenever it changes, so a
+ * Mount once: loads the acknowledgements saved in settings, and while a thread pane is on screen and
+ * the person is in the window counts the focused thread's attention as seen, now and whenever it changes, so a
  * red build on the thread you're looking at never nags. Acknowledgements are saved in settings so
  * they survive a restart.
  */
@@ -52,7 +53,7 @@ export function useAcknowledgeAttention() {
       const { grid } = useLayoutStore.getState();
       const seen = focusedAttention({
         gridShown,
-        hasFocus: document.hasFocus(),
+        present: presence().present(),
         loaded: useAttentionStore.getState().loaded,
         focusedThread: grid.panes[grid.focused],
         byId: useThreadsStore.getState().byId,
@@ -76,12 +77,12 @@ export function useAcknowledgeAttention() {
     const unsubscribeThreads = useThreadsStore.subscribe((s, prev) => {
       if (s.byId !== prev.byId) check();
     });
-    window.addEventListener("focus", check);
+    const unsubscribePresence = presence().subscribe(check);
     return () => {
       unsubscribeSettings();
       unsubscribeLayout();
       unsubscribeThreads();
-      window.removeEventListener("focus", check);
+      unsubscribePresence();
     };
   }, [api, gridShown]);
 }

@@ -29,6 +29,7 @@ import { PortChips } from "@/components/port-chips";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer/composer";
+import { useReturns } from "@/desktop/presence";
 import { EditBanner } from "@/composer/edit-banner";
 import { UndoLine } from "@/inbox/inbox-line";
 import { useShortcut } from "@/keyboard/registry";
@@ -202,11 +203,13 @@ export function ThreadView({
   const traceShown = tracing !== undefined && trace !== undefined;
   const stream = useOrchestratorStream(summary?.thread, top);
   const shown = stream?.plan.messages ?? top;
+  const returns = useReturns();
   const unreadFrom = useUnseenFrom(
     threadId,
     shown,
     summary?.thread.lastViewedAt,
     summary !== undefined && phase !== "loading",
+    returns,
   );
   const chapters = useStable(
     useMemo(() => chaptersOf(shown), [shown]),

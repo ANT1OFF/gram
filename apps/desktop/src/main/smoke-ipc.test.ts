@@ -98,6 +98,7 @@ it("answers startup reads without automatic checks or a signed updater", () => {
   expect(call(Channels.keepInTrayGet)).toBe(false);
   expect(call(Channels.notificationStatusGet)).toEqual({ supported: false, last: null });
   expect(call(Channels.notificationStatusSettings)).toBe(false);
+  expect(call(Channels.systemPresenceGet)).toBeNull();
   expect(call(Channels.launchAtLoginGet)).toBeNull();
   expect(call(Channels.launchAtLoginSet, true)).toBeNull();
   expect(call(Channels.launchAtLoginGet)).toBeNull();

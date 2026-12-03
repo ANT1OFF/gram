@@ -18,8 +18,9 @@ export const SHARED_FILES_MAX = 5_000;
 export const SHARED_FOLDER_MAX_BYTES = 2 * 2 ** 30;
 /**
  * The most bytes of earlier versions the control plane's store keeps for one workspace, beside the
- * folder and apart from its `SHARED_FOLDER_MAX_BYTES`: past it a change is still logged, but its
- * body isn't kept, so it can't be restored. It never holds back a file's sync.
+ * folder and apart from its `SHARED_FOLDER_MAX_BYTES`. At it the store drops the earlier versions
+ * replaced longest ago, never a file's current one; only when nothing is left to drop is a change
+ * logged without its body, which then can't be restored. It never holds back a file's sync.
  */
 export const SHARED_STORE_MAX_BYTES = 4 * 2 ** 30;
 /**

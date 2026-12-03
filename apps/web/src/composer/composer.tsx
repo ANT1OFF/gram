@@ -31,7 +31,6 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactElement,
@@ -141,6 +140,7 @@ import {
   STOP_QUIET,
 } from "./styles";
 import { StashMenu, stashesQueryKey } from "./stash-menu";
+import { useComposerDrop } from "./use-composer-drop";
 import { useMentions } from "./use-mentions";
 import { clickDelivery, useHeldDelivery } from "./use-mod-held";
 import { useTypingPresence } from "./typing-presence";
@@ -202,9 +202,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       clearTimeout(hintTimer.current);
     };
   }, []);
-  const [dragging, setDragging] = useState(false);
   const phone = usePhone();
-  const dragDepth = useRef(0);
   const sendHint = useShortcutHint("composer.send");
   const newDraftHint = useShortcutHint("composer.sendNewDraft");
   const stopHint = useShortcutHint("composer.stop");
@@ -849,22 +847,14 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     else mentions.onPaste();
   };
 
-  const onDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    dragDepth.current = 0;
-    setDragging(false);
-    attachments.add(event.dataTransfer.files);
-  };
-  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    dragDepth.current += 1;
-    setDragging(true);
-  };
-  const onDragLeave = () => {
-    if (dragDepth.current === 0) return;
-    dragDepth.current -= 1;
-    if (dragDepth.current === 0) setDragging(false);
-  };
+  const drop = useComposerDrop({
+    threadId,
+    root,
+    field: fieldRef,
+    attach: attachments.add,
+    setText,
+    hint: flash,
+  });
 
   const model = summary?.thread.model;
   const models = useModels(model?.agent ?? "claude", model?.profileId);
@@ -1127,12 +1117,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         from={handoff}
         onArrived={() => useSlabHandoff.getState().done()}
         data-surface="composer"
-        data-dragging={dragging ? "true" : undefined}
         className={cn(SLAB, "group/composer @container/composer thread-column")}
-        onDragOver={(event) => event.preventDefault()}
-        onDragEnter={onDragEnter}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
+        {...drop.props}
       >
         {(running || background) && <RunningEdge moving={focused} />}
         {menuOpen &&

@@ -1,6 +1,6 @@
 import type { FsFile, ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { FileCode, FolderOpen, History, SquareArrowUpRightExit, X } from "lucide-react";
+import { AtSign, FileCode, FolderOpen, History, SquareArrowUpRightExit, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { shikiLanguage } from "@/lib/code-highlighting";
 
@@ -8,6 +8,7 @@ import { useApi } from "@/api/context";
 import { CodeBlockContent } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { SelectionNote } from "@/composer/selection-note";
+import { mentionInMessage, pathDragProps } from "@/composer/path-drag";
 import {
   revealLabel,
   useOpenInEditor,
@@ -200,7 +201,11 @@ export function FilePreview({
     >
       <div className="flex items-center gap-1.5 border-b border-border px-2 py-1 text-meta">
         <FileCode aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate font-mono" title={path}>
+        <span
+          className="min-w-0 flex-1 truncate font-mono"
+          title={path}
+          {...pathDragProps({ threadId, path, kind: "file" })}
+        >
           {relative}
         </span>
         {markdown && (
@@ -226,6 +231,16 @@ export function FilePreview({
         )}
         {actions}
         {file && <span className="shrink-0 text-muted-foreground">{formatSize(file.size)}</span>}
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Mention in message"
+          title="Mention in message"
+          onClick={() => mentionInMessage(threadId, path, "file")}
+        >
+          <AtSign />
+        </Button>
         {local && (
           <>
             <Button

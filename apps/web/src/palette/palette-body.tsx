@@ -25,6 +25,7 @@ import {
   useThreadsTitle,
   useThreadsWorkspaceNoun,
 } from "@/embed/store";
+import { embedPaletteItems } from "./embed-palette";
 import { showInbox } from "@/inbox/inbox-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
 import { useOpenBoard } from "@/orchestration/open-board";
@@ -43,6 +44,7 @@ import { agentLabel } from "@/agents/agent-display";
 import { openInNewWindow } from "@/desktop/open-in-new-window";
 import { focusOtherWindow } from "@/desktop/open-thread";
 import { prefillDraftProject } from "@/composer/draft-prefill";
+import { prItems, useAssignedIssueItems } from "./github-items";
 import { useStashMenuStore } from "@/composer/stash-store";
 import { shortcutHint } from "@/keyboard/bindings";
 import { formatKeys, keyLabel } from "@/keyboard/registry";
@@ -166,6 +168,7 @@ export function PaletteBody({
   const navigate = useNavigate();
   const openSettings = useOpenSettings();
   const embedNavigation = shownNavigation(useEmbedShell((s) => s.navigation));
+  const embedPalette = useEmbedShell((s) => s.palette);
   const hostAttention = useEmbedShell((s) => s.attention !== undefined);
   const hostSettings = useEmbedShell((s) => s.settings);
   const workspaceNoun = useThreadsWorkspaceNoun();
@@ -412,20 +415,8 @@ export function PaletteBody({
       run: () => openFeatureSheet(workspaceId, feature),
     }),
   );
-  const prs: PaletteItem[] = recent.flatMap((summary) => {
-    const pr = summary.git?.pr;
-    if (pr === undefined) return [];
-    return [
-      {
-        id: `pr:${summary.thread.id}`,
-        label: `#${pr.number} ${pr.title}`,
-        hint: `${projectNameOf(projects, summary.thread.projectId)} · ${summary.thread.title}`,
-        keywords: `${pr.url} pull request`,
-        scope: threadScope(summary.thread),
-        run: () => goTo(summary.thread.id),
-      },
-    ];
-  });
+  const prs = prItems(recent, projects, goTo);
+  const issues = useAssignedIssueItems(recent, goTo);
 
   const openHit = (hit: ThreadSearchHit) => {
     if (focusOtherWindow(hit.threadId)) return;
@@ -554,18 +545,8 @@ export function PaletteBody({
       run: go("go:threads", () => void navigate({ to: "/threads" })),
     },
   ];
-  const embedDestinations: PaletteItem[] = embedNavigation.flatMap((group) =>
-    group.items.map((item) => {
-      const id = `go:embed:${group.id}/${item.id}`;
-      return {
-        id,
-        label: item.label,
-        ...(group.label === undefined ? {} : { hint: group.label, keywords: group.label }),
-        icon: "command" as const,
-        run: go(id, () => void navigate({ to: item.to })),
-      };
-    }),
-  );
+  const embed = embedPaletteItems(embedNavigation, embedPalette, (to) => void navigate({ to }));
+  const embedDestinations = embed.destinations;
   const embedPaths = new Set(
     embedNavigation.flatMap((group) => group.items.map((item) => item.to)),
   );
@@ -584,6 +565,7 @@ export function PaletteBody({
   const touch = isTouch();
   const panelBarred = useLayoutStore((s) => s.panelBarred === true);
   const actions: PaletteItem[] = [
+    ...embed.actions,
     ...(scriptThread === undefined
       ? []
       : [
@@ -1026,11 +1008,16 @@ export function PaletteBody({
                     query,
                     {
                       destinations,
+                      places: embed.places,
+                      ...(embedPalette.placesLabel === undefined
+                        ? {}
+                        : { placesLabel: embedPalette.placesLabel }),
                       threads,
                       history,
                       workers,
                       features,
                       prs,
+                      issues,
                       projects: projectItems,
                       docs: docItems,
                       actions,

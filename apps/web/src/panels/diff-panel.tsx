@@ -402,7 +402,7 @@ function DiffBody({
   panelRef: RefObject<HTMLElement | null>;
   request?: PanelTarget;
 }) {
-  const { root, actions } = useDiffFileActions(threadId);
+  const { root, actions, dragOf } = useDiffFileActions(threadId);
   const review = useDiffReviewState(threadId, query.data);
   const starting = useThreadsStore((s) => s.byId[threadId]?.status === "starting");
   const focusPath = request && checkoutRelative(request.target, root);
@@ -552,6 +552,7 @@ function DiffBody({
               setJump({ path, key: --jumpSeq, index: (next === -1 ? hunks.length : next) - 0.5 });
             }}
             className="w-52 shrink-0 overflow-y-auto border-r border-border"
+            dragOf={dragOf}
           />
         )}
         <div data-testid="diff-files" className="min-h-0 min-w-0 flex-1 overflow-y-auto">

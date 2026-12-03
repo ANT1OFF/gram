@@ -38,6 +38,8 @@ export interface AppApi {
     state?: {
       readonly visible?: boolean;
       readonly focused?: boolean;
+      /** With `focused: false` while the window still has focus: how long ago the person left it. */
+      readonly idleMs?: number;
       readonly focusedThreadId?: ThreadId | null;
     },
   ): Promise<void>;
