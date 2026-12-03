@@ -1,6 +1,7 @@
 import type { PlanItem, ThreadId, ThreadSummary } from "@gram/contracts";
 import { useState, type ReactNode } from "react";
 
+import { useExternalSync } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
@@ -15,6 +16,7 @@ import { CompanionIcon } from "./companion-glyphs";
 
 import {
   activeTool,
+  activityKeys,
   endingKey,
   hostLabel,
   topLineOf,
@@ -35,6 +37,11 @@ const placePeek = (peek: HTMLDivElement | null) => {
     .closest<HTMLElement>("[data-placement]")
     ?.dataset["placement"]?.startsWith("below");
   const fit = () => {
+    peek.hidden = row.offsetHeight === 0;
+    if (peek.hidden) {
+      if (bubble !== null) bubble.style.minHeight = "";
+      return;
+    }
     const top = row.offsetTop + row.offsetHeight;
     peek.style.top = `${top}px`;
     peek.style.maxHeight = `calc(100% - ${top + PEEK_FOOT}px)`;
@@ -81,10 +88,9 @@ interface PeekProps {
   busy: ActiveTool | undefined;
   own: ActiveTool | undefined;
   icons: ReactNode;
-  iconsShown: boolean;
 }
 
-function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsShown }: PeekProps) {
+function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons }: PeekProps) {
   const line = topLineOf({
     needs: [],
     step: own ?? busy,
@@ -104,6 +110,16 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsSho
   const shown = open || pinned;
   const hasMore =
     hosts.length > 0 || tasks.length > 0 || plan !== undefined || (todos?.length ?? 0) > 0;
+  const keys = activityKeys(tasks, plan);
+  const seen = useCompanion((s) => s.seen);
+  const watching = useCompanion(
+    (s) => s.side.activity && s.side.tab === "activity" && !s.side.minimised,
+  );
+  const fresh = keys.filter((key) => !seen.includes(key));
+  const freshKey = fresh.join("\n");
+  useExternalSync(() => {
+    if (watching && freshKey !== "") useCompanion.getState().see(freshKey.split("\n"));
+  }, [watching, freshKey]);
   return (
     <div
       className="contents"
@@ -114,12 +130,7 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsSho
         if (event.pointerType === "mouse") leave();
       }}
     >
-      <div
-        className={cn(
-          "flex min-w-0 shrink-0 items-center gap-1.5",
-          line === undefined && !hasMore && !iconsShown && "hidden",
-        )}
-      >
+      <div className="companion-toprow flex min-w-0 shrink-0 items-center gap-1.5">
         <button
           type="button"
           data-testid="companion-topline"
@@ -153,13 +164,17 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsSho
           )}
         </button>
         {icons}
-        {line !== undefined && (
+        {fresh.length > 0 && !watching && (
           <CompanionIcon
             kind="activity"
             label="Show activity"
+            mark="new"
             testId="companion-activity"
-            live={line.tone === "working"}
-            onClick={() => useCompanion.getState().showSide("activity", { activity: true })}
+            live={line?.tone === "working"}
+            onClick={() => {
+              useCompanion.getState().see(keys);
+              useCompanion.getState().showSide("activity", { activity: true });
+            }}
             className="data-[live]:text-status-working"
           />
         )}
@@ -178,6 +193,38 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, iconsSho
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The composer's way to Activity while anything runs or is planned, shown on hover, for when
+ * nothing in it is new and the top row has no Activity icon.
+ */
+export function ActivityTool({
+  threadId,
+  busy,
+  plan,
+  tasks,
+}: {
+  threadId: ThreadId;
+  busy: ActiveTool | undefined;
+  plan: CompanionPlan | undefined;
+  tasks: readonly CompanionTask[];
+}) {
+  const step = activeTool(useThreadFeed(threadId, (s) => s.messages)) ?? busy;
+  if (step === undefined && plan === undefined && tasks.length === 0) return null;
+  return (
+    <CompanionIcon
+      kind="activity"
+      label="Show activity"
+      testId="companion-activity-tool"
+      live={step !== undefined && step.waiting !== true}
+      onClick={() => {
+        useCompanion.getState().see(activityKeys(tasks, plan));
+        useCompanion.getState().showSide("activity", { activity: true });
+      }}
+      className="companion-tool data-[live]:text-status-working"
+    />
   );
 }
 

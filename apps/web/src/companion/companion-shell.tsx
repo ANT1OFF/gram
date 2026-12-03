@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
-import { useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
+import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
@@ -18,7 +18,8 @@ import { useThreadsStore } from "@/stores/threads";
 import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
 import { AskSlot, AskStack } from "./companion-asks";
-import { LookIcon, ScreenNote, useLookShown } from "./companion-look";
+import { CompanionIcon } from "./companion-glyphs";
+import { LookingMark, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
@@ -28,7 +29,7 @@ import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import * as Side from "./companion-side";
-import { Peek } from "./companion-peek";
+import { ActivityTool, Peek } from "./companion-peek";
 import {
   avatarState,
   hostThreads,
@@ -46,6 +47,7 @@ import {
   withEndings,
   excerpt,
   answerIn,
+  replyKey,
   type ActiveTool,
   type CompanionPlan,
   type CompanionTask,
@@ -239,15 +241,19 @@ function Bubble({
   const api = useApi();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [talk, setTalk] = useState(false);
   const [inside, setInside] = useState(false);
+  const [left, setLeft] = useState(false);
   const [atNewest, setAtNewest] = useState(true);
-  const shrink = useDebounced(expanded && !inside && atNewest, SHRINK_MS);
-  if (shrink && expanded && !inside && atNewest) setExpanded(false);
+  const fold = useDebounced(talk && left && atNewest, FOLD_MS);
+  if (fold && talk && left && atNewest) setTalk(false);
+  const toggleTalk = () => {
+    setTalk(!talk);
+    setLeft(false);
+    setAtNewest(true);
+  };
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
-  const folded = useCompanion((s) => Side.sideFolded(s.side, side.tabs));
-  const looks = useLookShown() && target !== undefined;
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const asked = useMemo(() => newestFirst(needs), [needs]);
   const byId = useThreadsStore((s) => s.byId);
@@ -290,16 +296,27 @@ function Bubble({
       data-thread-id={target?.thread.id}
       data-pointer-inside={inside || undefined}
       aria-label="Gram companion"
+      data-talk={talk || undefined}
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") setInside(true);
+        if (event.pointerType !== "mouse") return;
+        setInside(true);
+        setLeft(false);
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") setInside(false);
+        if (event.pointerType !== "mouse") return;
+        setInside(false);
+        setLeft(true);
       }}
-      style={sizedStyle(sized)}
+      style={
+        talk || target === undefined
+          ? sizedStyle(sized)
+          : sized === undefined
+            ? undefined
+            : { width: sized.width, maxWidth: "none" }
+      }
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
-      <ResizeGrip surface="chat" />
+      {(talk || target === undefined) && <ResizeGrip surface="chat" />}
       <div ref={setSlot} className="contents" />
       <AskStack needs={asked} namesWorkspace={all} />
       <Peek
@@ -309,10 +326,17 @@ function Bubble({
         tasks={open}
         plan={plan}
         busy={busy}
-        iconsShown={looks || folded}
         icons={
           <>
-            {looks && <LookIcon />}
+            {target !== undefined && (
+              <ReplyIcon
+                threadId={target.thread.id}
+                focused={focus !== undefined}
+                talk={talk}
+                onToggle={toggleTalk}
+              />
+            )}
+            <LookingMark />
             <Side.SideChip {...side} />
           </>
         }
@@ -320,21 +344,21 @@ function Bubble({
       {focus !== undefined && <FocusTop focus={focus} />}
       <div
         className={cn(
-          "flex min-h-0 flex-col gap-2 overflow-y-auto",
-          sized !== undefined && "flex-1",
+          "flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden",
+          sized !== undefined && (talk || target === undefined) && "flex-1",
         )}
       >
         {focus !== undefined && target === undefined ? null : target !== undefined ? (
-          <Exchange
-            sized={sized !== undefined}
-            summary={target}
-            expanded={expanded}
-            onExpand={() => setExpanded(true)}
-            onAtNewest={setAtNewest}
-            onOpen={openFull}
-            tasks={tasks}
-            focused={focus !== undefined}
-          />
+          talk && (
+            <Exchange
+              sized={sized !== undefined}
+              summary={target}
+              onAtNewest={setAtNewest}
+              onOpen={openFull}
+              tasks={tasks}
+              focused={focus !== undefined}
+            />
+          )
         ) : workspace !== undefined ? (
           <div className="flex flex-col items-start gap-2 text-body text-muted-foreground">
             <span>No orchestrator runs in {workspace.workspace.name} yet.</span>
@@ -355,6 +379,12 @@ function Bubble({
             summary={target}
             placeholder={
               focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
+            }
+            tools={
+              <>
+                <TalkTool threadId={target.thread.id} talk={talk} onToggle={toggleTalk} />
+                <ActivityTool threadId={target.thread.id} busy={busy} plan={plan} tasks={open} />
+              </>
             }
             to={
               focus === undefined && all && workspace !== undefined
@@ -377,13 +407,68 @@ function Bubble({
   );
 }
 
-const SHRINK_MS = 600;
+const FOLD_MS = 900;
+
+const useHistory = (threadId: ThreadId, focused: boolean) => {
+  const messages = useThreadFeed(threadId, (s) => s.messages);
+  return focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
+};
+
+function ReplyIcon({
+  threadId,
+  focused,
+  talk,
+  onToggle,
+}: {
+  threadId: ThreadId;
+  focused: boolean;
+  talk: boolean;
+  onToggle: () => void;
+}) {
+  const key = replyKey(threadId, useHistory(threadId, focused));
+  const fresh = useCompanion((s) => key !== undefined && !s.seen.includes(key));
+  useExternalSync(() => {
+    if (talk && fresh && key !== undefined) useCompanion.getState().see([key]);
+  }, [talk, fresh, key]);
+  if (!fresh && !talk) return null;
+  return (
+    <CompanionIcon
+      kind="reply"
+      label={talk ? "Fold the talk" : "New reply"}
+      mark={fresh && !talk ? "new" : undefined}
+      pressed={talk}
+      testId="companion-reply-icon"
+      onClick={onToggle}
+    />
+  );
+}
+
+function TalkTool({
+  threadId,
+  talk,
+  onToggle,
+}: {
+  threadId: ThreadId;
+  talk: boolean;
+  onToggle: () => void;
+}) {
+  const any = useThreadFeed(threadId, (s) => s.messages.length > 0);
+  if (!any) return null;
+  return (
+    <CompanionIcon
+      kind="reply"
+      label={talk ? "Fold the talk" : "Show the talk"}
+      pressed={talk}
+      testId="companion-talk"
+      onClick={onToggle}
+      className="companion-tool"
+    />
+  );
+}
 
 function Exchange({
   sized,
   summary,
-  expanded,
-  onExpand,
   onAtNewest,
   onOpen,
   tasks,
@@ -393,53 +478,28 @@ function Exchange({
   tasks: readonly CompanionTask[];
   sized: boolean;
   summary: ThreadSummary;
-  expanded: boolean;
-  onExpand: () => void;
   onAtNewest: (atNewest: boolean) => void;
   onOpen: (threadId?: ThreadId) => void;
 }) {
   const threadId = summary.thread.id;
-  const messages = useThreadFeed(threadId, (s) => s.messages);
-  const history = focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
+  const history = useHistory(threadId, focused);
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const reportNewest = useLatest(onAtNewest);
-  const settling = useRef(false);
-  const wasExpanded = useRef(expanded);
-  useLayoutSync(() => {
-    const element = scroller.current;
-    const shrinking = wasExpanded.current && !expanded;
-    wasExpanded.current = expanded;
-    if (!shrinking || element === null) return;
-    pinned.current = true;
-    settling.current = getComputedStyle(element)
-      .transitionDuration.split(",")
-      .some((each) => Number.parseFloat(each) > 0);
-    element.scrollTop = element.scrollHeight;
-  }, [expanded]);
   useSubscription(() => {
     const element = scroller.current;
     if (element === null) return undefined;
     const toEnd = () => {
-      if (!pinned.current && !settling.current) return;
+      if (!pinned.current) return;
       element.scrollTop = newestReplyTop(element) ?? element.scrollHeight;
     };
-    const settled = () => {
-      settling.current = false;
-      toEnd();
-    };
     const onScroll = () => {
-      if (settling.current) return;
       const at = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
       if (at !== pinned.current) reportNewest.current(at);
       pinned.current = at;
     };
     const observer = new ResizeObserver(toEnd);
-    const box = new ResizeObserver(() => {
-      if (settling.current) toEnd();
-    });
-    box.observe(element);
     const watchAll = () => {
       for (const child of element.children) observer.observe(child);
       toEnd();
@@ -450,14 +510,11 @@ function Exchange({
     });
     added.observe(element, { childList: true });
     element.addEventListener("scroll", onScroll, { passive: true });
-    element.addEventListener("transitionend", settled);
     watchAll();
     return () => {
       observer.disconnect();
-      box.disconnect();
       added.disconnect();
       element.removeEventListener("scroll", onScroll);
-      element.removeEventListener("transitionend", settled);
     };
   }, [reportNewest]);
   return (
@@ -465,11 +522,9 @@ function Exchange({
       <div
         ref={scroller}
         data-testid="companion-history"
-        data-expanded={expanded || undefined}
-        onWheel={sized ? undefined : onExpand}
         className={cn(
-          "flex flex-col gap-2 overflow-y-auto overscroll-contain text-body leading-relaxed [overflow-anchor:none] transition-[max-height] duration-(--dur-move-base) ease-in-out motion-reduce:transition-none",
-          sized ? "min-h-0 flex-1" : expanded ? "max-h-104" : "max-h-48",
+          "flex flex-col gap-2 overflow-y-auto overscroll-contain text-body leading-relaxed [overflow-anchor:none]",
+          sized ? "min-h-0 flex-1" : "max-h-104",
         )}
       >
         {withEndings(history, tasks).map((row) => {

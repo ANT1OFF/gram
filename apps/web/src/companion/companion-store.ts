@@ -160,6 +160,9 @@ export interface CompanionState {
   /** Blocked or failed tasks the person put away, by their ending, so a new failure shows again. */
   readonly dismissed: readonly string[];
   dismiss(key: string): void;
+  /** What the person has seen, by key: replies as `reply:<thread>:<message>`, activity as its state. */
+  readonly seen: readonly string[];
+  see(keys: readonly string[]): void;
   setSize(surface: SizedSurface, size: SurfaceSize | undefined): void;
   showSheet(sheet: CompanionSheet | undefined): void;
   /** The panel beside the chat. Not kept. */
@@ -191,6 +194,8 @@ export interface CompanionState {
   link(setup: { workspaceId: string; skin: string; pings: boolean }): void;
   setListening(listening: boolean): void;
 }
+
+const SEEN_KEPT = 300;
 
 /**
  * Companion mode, kept across launches. Only the window changes: threads, workers and what a host
@@ -226,6 +231,12 @@ export const useCompanion = create<CompanionState>()(
         set((s) => ({
           dismissed: [...s.dismissed.filter((each) => each !== key), key].slice(-100),
         })),
+      seen: [],
+      see: (keys) =>
+        set((s) => {
+          const fresh = keys.filter((key) => !s.seen.includes(key));
+          return fresh.length === 0 ? {} : { seen: [...s.seen, ...fresh].slice(-SEEN_KEPT) };
+        }),
       setSize: (surface, size) =>
         set((s) => {
           const { [surface]: _gone, ...rest } = s.sizes;
@@ -295,11 +306,13 @@ export const useCompanion = create<CompanionState>()(
         pings,
         sizes,
         dismissed,
+        seen,
         backdrop,
         focuses,
         focus,
         globalKeys,
       }) => ({
+        seen,
         focuses,
         focus,
         globalKeys: {
@@ -328,11 +341,13 @@ export const useCompanion = create<CompanionState>()(
           pings,
           sizes,
           dismissed,
+          seen,
           backdrop,
           focuses,
           focus,
           globalKeys,
         } = (stored ?? {}) as {
+          seen?: unknown;
           focuses?: unknown;
           focus?: unknown;
           globalKeys?: { summon?: unknown; talk?: unknown };
@@ -368,6 +383,9 @@ export const useCompanion = create<CompanionState>()(
           },
           dismissed: Array.isArray(dismissed)
             ? dismissed.filter((each): each is string => typeof each === "string")
+            : [],
+          seen: Array.isArray(seen)
+            ? seen.filter((each): each is string => typeof each === "string").slice(-SEEN_KEPT)
             : [],
           sizes: {
             ...(chat === undefined ? {} : { chat }),

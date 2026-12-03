@@ -392,8 +392,31 @@
     inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
     0 8px 24px color-mix(in oklab, black 35%, transparent);
 }
+/* The top row is there only while one of its icons has something to show. */
+.companion-toprow:not(:has(.companion-icon, .companion-top-mark)) {
+  display: none;
+}
+
+/* The composer's own buttons (the talk, a look, what goes with a message) keep their place but
+   show only while the pointer is over the bubble, or while one is on. */
+.companion-tool {
+  opacity: 0;
+  transition: opacity var(--dur-fast, 120ms) ease-out;
+}
+.companion-panel:hover .companion-tool,
+.companion-tool:focus-visible,
+.companion-tool[aria-pressed="true"],
+.companion-tool.companion-tool-on {
+  opacity: 1;
+}
+@media (hover: none) {
+  .companion-tool {
+    opacity: 1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .companion-topline > * {
+  .companion-topline > *,
+  .companion-tool {
     transition: none;
   }
 }

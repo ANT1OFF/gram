@@ -11,7 +11,9 @@ export type CompanionGlyphKind =
   | "capture"
   | "ask"
   | "approval"
-  | "panel";
+  | "panel"
+  | "reply"
+  | "screen";
 
 /** A glyph's mark: `needs` is the amber needs-you dot, `new` a neutral one for something unseen. */
 export type CompanionGlyphMark = "needs" | "new";
@@ -24,6 +26,8 @@ const GRID: Record<CompanionGlyphKind, readonly string[]> = {
   ask: [".###.", "....#", "..##.", ".....", "..#.."],
   approval: [".....", "....#", "...#.", "#.#..", ".#..."],
   panel: ["#####", "#..##", "#..##", "#..##", "#####"],
+  reply: [".###.", "#...#", "#...#", ".###.", "#...."],
+  screen: [".....", ".###.", "#.#.#", ".###.", "....."],
 };
 
 const PITCH = 3;
