@@ -315,13 +315,14 @@ const afterIn = (after: string | undefined, places: SharedPlaces) =>
 /**
  * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
  * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
- * what is there and what to tidy. `shared_restore`, for both, puts a version back, keeping what
- * it replaces; `shared_rm` and `shared_archive`, for the orchestrator alone, take files out of
- * every copy, restorable for 14 and 30 days.
+ * what is there and what to tidy. They only read: no folder is made or opened, on the control
+ * plane or the caller's machine, so a path is `<shared>/…`, relative, or under the control plane's
+ * own copy. `shared_restore`, for both, puts a version back, keeping what it replaces first;
+ * `shared_rm` and `shared_archive`, for the orchestrator alone, take files out of every copy.
  */
 export const sharedManageTools = (
   store: Pick<ThreadStoreShape, "getThread">,
-  folders: Pick<SharedFoldersShape, "placesOf" | "manage"> | undefined,
+  folders: Pick<SharedFoldersShape, "manage"> | undefined,
 ) => {
   const withFolder = <A>(
     tool: string,
@@ -335,9 +336,9 @@ export const sharedManageTools = (
           Effect.mapError(() => new AppToolError({ tool, message: `unknown thread ${threadId}` })),
         );
       if (folders === undefined) return yield* none(tool);
-      const places = yield* folders.placesOf(thread);
-      if (places === undefined) return yield* none(tool);
-      return yield* use(thread, places).pipe(
+      const here = yield* folders.manage.rootOf(thread);
+      if (here === undefined) return yield* none(tool);
+      return yield* use(thread, { here, there: undefined, inStep: Effect.void }).pipe(
         Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
       );
     });

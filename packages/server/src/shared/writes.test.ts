@@ -244,6 +244,7 @@ const bareStore = (
     const manage = sharedManage({
       store,
       log,
+      rootOf: () => Effect.succeed(root),
       folderOf: () => Effect.succeed(root),
       rounds: new Map(),
       threads: Effect.succeed(threads),

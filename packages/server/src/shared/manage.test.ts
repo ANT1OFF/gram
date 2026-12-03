@@ -6,7 +6,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  stat,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -75,7 +85,7 @@ const put = async (root: string, path: string, text: string) => {
 };
 
 /** The folders with a log, the worker on `REMOTE`, the orchestrator on the control plane. */
-const setUp = (options: { every?: Duration.Input; maxBytes?: number } = {}) =>
+const setUp = (options: { every?: Duration.Input; maxBytes?: number; opened?: boolean } = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO workspaces (id, created_at, data) VALUES (${WS}, 1, '{}')`;
@@ -97,8 +107,11 @@ const setUp = (options: { every?: Duration.Input; maxBytes?: number } = {}) =>
         ...(options.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
       },
     );
-    const own = (yield* f.folderOf(WS))!;
-    yield* f.forSession(worker);
+    const own = join(dir, "data", "shared", WS);
+    if (options.opened !== false) {
+      yield* f.folderOf(WS);
+      yield* f.forSession(worker);
+    }
     const there = join(dir, "host", WS);
     const log = sharedLog(sql);
     const inStep = Effect.gen(function* () {
@@ -119,6 +132,12 @@ const setUp = (options: { every?: Duration.Input; maxBytes?: number } = {}) =>
         .run(input);
     return { f, own, there, log, sql, inStep, latest, logged, call };
   });
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
 
 const objects = () => join(dir, "data", SHARED_STORE_DIR, WS, "objects");
 
@@ -260,7 +279,7 @@ describe("shared_history", () => {
 });
 
 describe("an edit the store's listing can't see", () => {
-  it("is checked by shared_history against the file's bytes, and named by shared_ls", async () => {
+  it("is named in both tools' answers, which never read a file's bytes to answer", async () => {
     await run(
       Effect.gen(function* () {
         const s = yield* setUp();
@@ -270,22 +289,128 @@ describe("an edit the store's listing can't see", () => {
           await utimes(file, 1_700_000_000, 1_700_000_000);
         });
         yield* s.logged("plan.md", "aaaa");
-        const before = (yield* s.call("shared_history", ORCHESTRATOR, { path: "plan.md" })) as {
-          onDisk?: string;
-        };
-        expect(before.onDisk).toBe("the latest version");
         // Same size, same time: only the bytes differ.
         yield* promised(async () => {
           await writeFile(file, "bbbb");
           await utimes(file, 1_700_000_000, 1_700_000_000);
         });
-        const after = (yield* s.call("shared_history", ORCHESTRATOR, { path: "plan.md" })) as {
-          onDisk?: string;
+        for (const [name, input] of [
+          ["shared_ls", {}],
+          ["shared_history", { path: "plan.md" }],
+        ] as const) {
+          const answer = (yield* s.call(name, ORCHESTRATOR, input)) as Record<string, unknown>;
+          expect(answer["seen"], name).toBeDefined();
+          expect(answer["onDisk"], name).toBeUndefined();
+        }
+      }),
+    );
+  });
+});
+
+describe("what the review of #1202 found", () => {
+  it("1. a read makes no folder, on the control plane or the caller's machine, and starts nothing", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp({ opened: false });
+        for (const [name, caller] of [
+          ["shared_ls", ORCHESTRATOR],
+          ["shared_ls", WORKER],
+          ["shared_history", WORKER],
+        ] as const) {
+          const answer = yield* s
+            .call(name, caller, name === "shared_ls" ? {} : { path: "a.md" })
+            .pipe(Effect.flip);
+          expect(answer).toMatchObject({ _tag: "AppToolError" });
+        }
+        expect(yield* promised(() => exists(join(dir, "data", "shared")))).toBe(false);
+        expect(yield* promised(() => exists(join(dir, "data", SHARED_STORE_DIR)))).toBe(false);
+        expect(yield* promised(() => exists(join(dir, "host")))).toBe(false);
+      }),
+    );
+  });
+
+  it("2. shared_history answers without reading the file, however large", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        const file = join(s.own, "huge.bin");
+        yield* promised(() => writeFile(file, "small at first"));
+        yield* s.logged("huge.bin", "small at first");
+        // Sparse, so no disk is used: the sync holds it back, and hashing it takes seconds.
+        yield* promised(() => truncate(file, 8 * 2 ** 30));
+        const started = Date.now();
+        yield* s.call("shared_history", ORCHESTRATOR, { path: "huge.bin" });
+        expect(Date.now() - started).toBeLessThan(2_000);
+      }),
+    );
+  }, 30_000);
+
+  it("3. never calls a listing complete that left a file out", async () => {
+    await run(
+      Effect.gen(function* () {
+        const own = join(dir, "data", "shared", WS);
+        yield* promised(async () => {
+          await put(own, "readable.md", "r");
+          await put(own, "unreadable.md", "u");
+          await chmod(join(own, "unreadable.md"), 0o000);
+        });
+        const s = yield* setUp();
+        const answer = (yield* eventually(
+          s.call("shared_ls", ORCHESTRATOR, {}),
+          (listed) => (listed as { listedAt?: string }).listedAt !== undefined,
+        ).pipe(Effect.ensuring(promised(() => chmod(join(own, "unreadable.md"), 0o600))))) as {
+          incomplete?: string;
         };
-        expect(after.onDisk).toBeDefined();
-        expect(after.onDisk).not.toBe("the latest version");
-        const listed = (yield* s.call("shared_ls", ORCHESTRATOR, {})) as { seen?: string };
-        expect(listed.seen).toBeDefined();
+        expect(answer.incomplete).toBeDefined();
+      }),
+    );
+  });
+
+  it("5. never calls a listing complete while a logged file is held back from it", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        const file = join(s.own, "grows.bin");
+        yield* promised(() => writeFile(file, "small at first"));
+        yield* s.logged("grows.bin", "small at first");
+        // Past the sharing limit, so the listing holds it back and its log entry goes stale.
+        yield* promised(() => truncate(file, 65 * 2 ** 20));
+        const answer = (yield* eventually(
+          s.call("shared_ls", ORCHESTRATOR, {}),
+          (listed) => (listed as { incomplete?: string }).incomplete !== undefined,
+          3_000,
+        )) as { incomplete?: string };
+        expect(answer.incomplete).toBeDefined();
+      }),
+    );
+  });
+
+  it("4. keeps every answer within its bytes, ids of any length notwithstanding", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* setUp();
+        yield* promised(() => put(s.own, "ids.md", "x"));
+        yield* s.logged("ids.md", "x");
+        yield* s.log.append(WS, {
+          path: "ids.md",
+          sha256: sha("x"),
+          size: 1,
+          at: Date.now(),
+          hostId: HostId.make("h".repeat(60_000)),
+          threadId: ThreadId.make("t".repeat(60_000)),
+          conflict: false,
+          refused: false,
+          kept: false,
+        });
+        for (const [name, input] of [
+          ["shared_ls", {}],
+          ["shared_history", { path: "ids.md" }],
+        ] as const) {
+          const answer = yield* s.call(name, ORCHESTRATOR, input);
+          expect(Buffer.byteLength(JSON.stringify(answer), "utf8"), name).toBeLessThanOrEqual(
+            SHARED_LIST_BYTES_MAX,
+          );
+        }
       }),
     );
   });

@@ -622,6 +622,11 @@ export const makeSharedFolders = (
     const manage = sharedManage({
       store,
       log,
+      rootOf: (workspaceId) =>
+        treeOf(workspaceId).pipe(
+          Effect.map((tree) => tree.root),
+          Effect.catchCause(() => Effect.succeed(undefined)),
+        ),
       folderOf,
       rounds: lastRound,
       threads: versions?.threads ?? Effect.succeed([]),

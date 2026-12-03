@@ -311,8 +311,11 @@ export const makeSharedStore = (
         tryAgainAt.set(workspaceId, again);
         for (const sha256 of again.keys()) if (inStore.has(sha256)) again.delete(sha256);
         const local = yield* Effect.cached(soleThread(undefined, workspaceId));
+        let left = tree.unread();
         for (const entry of listing.entries) {
-          if (!carried(entry.path) || marked(workspaceId, entry.path)) continue;
+          if (!carried(entry.path)) continue;
+          if (marked(workspaceId, entry.path)) left += 1;
+          if (marked(workspaceId, entry.path)) continue;
           const logged = state.latest.get(entry.path)?.sha256 === entry.sha256;
           if (logged && (inStore.has(entry.sha256) || began < (again.get(entry.sha256) ?? 0)))
             continue;
@@ -324,16 +327,20 @@ export const makeSharedStore = (
             rows: logged ? [] : [{ sha256: entry.sha256, size: entry.size, thread: local }],
           });
           if (!going) return false;
+          if (state.latest.get(entry.path)?.sha256 !== entry.sha256) left += 1;
         }
         if (!listing.complete) {
           settled(false);
           return true;
         }
         const there = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
+        const held = new Set(listing.held);
         for (const [path, was] of state.latest) {
+          if (was.sha256 !== undefined && held.has(path)) left += 1;
           if (was.sha256 === undefined || there.has(path) || !carried(path)) continue;
-          if (marked(workspaceId, path)) continue;
-          if (!(yield* Effect.promise(() => goneByName(tree.root, path)))) continue;
+          const gone = yield* Effect.promise(() => goneByName(tree.root, path));
+          if (marked(workspaceId, path) || !gone) left += 1;
+          if (marked(workspaceId, path) || !gone) continue;
           const going = yield* run(workspaceId, tree, {
             path,
             bodies: [],
@@ -341,7 +348,7 @@ export const makeSharedStore = (
           });
           if (!going) return false;
         }
-        settled(true);
+        settled(left === 0);
         return true;
       }).pipe(
         Effect.catchCause((cause) =>
