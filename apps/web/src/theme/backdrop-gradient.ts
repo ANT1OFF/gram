@@ -7,12 +7,14 @@ import {
   gradientPixels,
   isGradientId,
   paletteCss,
-  pixelLevels,
+  pageTextReadsOn,
   readableDepth,
+  surfaceAlphaOver,
   SURFACES_IDS,
   withGradient,
   type CustomGradient,
   type Gradient,
+  type GradientTexture,
   type Palette,
 } from "@gram/themes";
 
@@ -21,7 +23,52 @@ import { oneOf } from "@/lib/one-of";
 const STYLE_ID = "gram-backdrop-style";
 const LAYER_ID = "gram-backdrop";
 
-const GREY_GRAIN_AGAINST_BANDING = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.1 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>") 0 0 / 240px 240px`;
+const svg = (size: number, body: string) =>
+  `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}'>${body}</svg>") 0 0 / ${size}px ${size}px`;
+
+const GRAIN = svg(
+  240,
+  "<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.1 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/>",
+);
+const FAINT_GRAIN = svg(
+  240,
+  "<filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0 0.5 0 0 0 0.05 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/>",
+);
+const STIPPLE = svg(
+  36,
+  [
+    [3, 5, 1],
+    [14, 2, 0],
+    [25, 8, 1],
+    [33, 20, 0],
+    [8, 17, 0],
+    [19, 14, 1],
+    [29, 29, 1],
+    [5, 30, 1],
+    [16, 26, 0],
+    [23, 21, 0],
+    [11, 9, 1],
+    [31, 3, 0],
+  ]
+    .map(
+      ([x, y, light]) =>
+        `<circle cx='${x}' cy='${y}' r='.9' fill='${light ? "white" : "black"}' fill-opacity='${light ? 0.16 : 0.1}'/>`,
+    )
+    .join(""),
+);
+const LIGHT_THREAD = "rgba(255, 255, 255, 0.07)";
+const DARK_THREAD = "rgba(0, 0, 0, 0.05)";
+const threads = (angle: number, pitch: number) =>
+  `repeating-linear-gradient(${angle}deg, ${LIGHT_THREAD} 0 1px, transparent 1px ${pitch}px, ${DARK_THREAD} ${pitch}px ${pitch + 1}px, transparent ${pitch + 1}px ${pitch * 2}px)`;
+
+/** What each texture lays over the gradient, as CSS background layers; none for `smooth`. */
+export const TEXTURE_LAYERS: Readonly<Record<GradientTexture, readonly string[]>> = {
+  smooth: [],
+  grain: [GRAIN],
+  stipple: [STIPPLE, FAINT_GRAIN],
+  lines: [threads(90, 4), FAINT_GRAIN],
+  linen: [threads(0, 3), threads(90, 9), FAINT_GRAIN],
+};
 
 const rgba = (hex: string, alpha: number) => {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
@@ -39,6 +86,8 @@ export interface GradientLook {
   readonly depth: number | "auto";
   /** Lean the page, surfaces and accent toward the gradient. */
   readonly match: boolean;
+  /** What is laid over the gradient. */
+  readonly texture: GradientTexture;
 }
 
 export interface ShownGradient {
@@ -50,6 +99,7 @@ export interface ShownGradient {
   /** The palette as drawn: leaned toward the gradient when `match` is on. */
   readonly palette: Palette;
   readonly matched: boolean;
+  readonly texture: GradientTexture;
 }
 
 /** What `gradient` looks like over `palette` with `look`: its depth, its stops and the palette. */
@@ -63,13 +113,15 @@ export function showGradient(
   const readable = readableDepth(gradient, palette.mode, [colors.fg, colors["fg-muted"]]);
   const depth = look.depth === "auto" ? readable : look.depth / 100;
   const shown = gradientAt(gradient, palette.mode, depth);
-  if (!look.match) return { gradient: shown, depth, readable, palette, matched: false };
+  const { texture } = look;
+  if (!look.match) return { gradient: shown, depth, readable, palette, matched: false, texture };
   const leaned = withGradient(palette, shown);
   return {
     gradient: shown,
     depth,
     readable,
     matched: true,
+    texture,
     palette: accented
       ? {
           ...leaned,
@@ -79,20 +131,32 @@ export function showGradient(
   };
 }
 
-/** The palette, the levels over the gradient and the gradient itself, as one stylesheet. */
+/**
+ * The palette, the surfaces' opacity over the gradient and the gradient itself, as one stylesheet.
+ * The gradient is never washed: it is drawn at the depth asked. Cards, the sidebar and the title
+ * bar take the opacity their text needs over it. Where the depth is past what page text reads on,
+ * text that sits on the gradient itself gets an outline in the page colour (`--page-text-halo`).
+ */
 export function gradientStyle(scene: string, shown: ShownGradient, surfaces: string): string {
   const level = oneOf(SURFACES_IDS, surfaces) ?? "solid";
   const { colors } = derivePalette(shown.palette);
-  const { scrim, alpha } = pixelLevels(colors, gradientPixels(shown.gradient), 0, level);
+  const pixels = gradientPixels(shown.gradient);
+  const alpha = surfaceAlphaOver(colors, pixels, level);
+  const page = colors["surface-2"];
+  const halo = pageTextReadsOn(colors, pixels)
+    ? "none"
+    : [2, 5, 10].map((blur) => `0 0 ${blur}px ${page}`).join(", ");
   const leaned = shown.matched ? paletteCss(shown.palette, { within: { backdrop: scene } }) : "";
+  const layers = [...TEXTURE_LAYERS[shown.texture], gradientCss(shown.gradient)];
   return (
     leaned +
     `:root[data-backdrop="${scene}"] {` +
     ` --thread-bg: transparent;` +
     ` --surface-3: ${rgba(colors["surface-3"], alpha)};` +
     ` --surface-alpha: ${alpha};` +
-    ` --backdrop-scrim: ${rgba(colors["surface-2"], scrim)}; }` +
-    `#${LAYER_ID} { background: ${GREY_GRAIN_AGAINST_BANDING}, ${gradientCss(shown.gradient)}; }`
+    ` --page-text-halo: ${halo};` +
+    ` --page-text-outline: ${halo === "none" ? "0" : `2.5px ${page}`}; }` +
+    `#${LAYER_ID} { background: ${layers.join(", ")}; }`
   );
 }
 

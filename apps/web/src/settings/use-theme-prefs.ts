@@ -20,6 +20,7 @@ export function useThemePrefs(): ThemePrefs {
   const sidebarIcons = useThemeStore((s) => s.sidebarIcons);
   const gradientDepth = useThemeStore((s) => s.gradientDepth);
   const gradientMatch = useThemeStore((s) => s.gradientMatch);
+  const gradientTexture = useThemeStore((s) => s.gradientTexture);
   const gradientColors = useThemeStore((s) => s.gradientColors);
   const chartColors = useThemeStore((s) => s.chartColors);
   return effectivePrefs(
@@ -37,6 +38,7 @@ export function useThemePrefs(): ThemePrefs {
       ...(sidebarIcons ? { sidebarIcons } : {}),
       ...(gradientDepth !== undefined ? { gradientDepth } : {}),
       ...(gradientMatch !== undefined ? { gradientMatch } : {}),
+      ...(gradientTexture ? { gradientTexture } : {}),
       ...(gradientColors ? { gradientColors } : {}),
       ...(chartColors !== undefined ? { chartColors } : {}),
     },

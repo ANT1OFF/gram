@@ -128,6 +128,10 @@ export const AppearanceSettings = Schema.Struct({
   gradientDepth: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Literal("auto")])),
   /** Whether the page, surfaces and accent lean toward the gradient. On when absent. */
   gradientMatch: Schema.optionalKey(Schema.Boolean),
+  /** What is laid over a gradient (`GRADIENT_TEXTURES` in `@gram/themes`). `grain` when absent. */
+  gradientTexture: Schema.optionalKey(
+    Schema.Literals(["smooth", "grain", "stipple", "lines", "linen"]),
+  ),
   /** The person's own gradient: top, middle, bottom and glow, as `#rrggbb` joined by commas. */
   gradientColors: Schema.optionalKey(Schema.String),
   /**

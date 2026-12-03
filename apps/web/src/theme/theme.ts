@@ -2,6 +2,8 @@ import {
   ACCENT_SEPARATOR,
   CHART_SLOTS,
   CUSTOM_GRADIENT_KEYS,
+  GRADIENT_TEXTURES,
+  type GradientTexture,
   isAccentId,
   isGradientId,
   isSceneId,
@@ -63,6 +65,8 @@ export interface ThemePrefs {
   gradientDepth?: number | "auto";
   /** Whether the page, surfaces and accent lean toward the gradient. On when absent. */
   gradientMatch?: boolean;
+  /** What is laid over a gradient. Gram's default is `grain`. */
+  gradientTexture?: GradientTexture;
   /** The person's own gradient: top, middle, bottom and glow, `#rrggbb` joined by commas. */
   gradientColors?: string;
   /** Chart colours, `#rrggbb` or empty for the default, joined by commas; empty is the defaults. */
@@ -226,6 +230,8 @@ export function sanitizePrefs(input: unknown): Partial<ThemePrefs> {
   else if (typeof depth === "number" && Number.isFinite(depth))
     out.gradientDepth = Math.round(Math.min(100, Math.max(0, depth)));
   if (typeof raw["gradientMatch"] === "boolean") out.gradientMatch = raw["gradientMatch"];
+  if (oneOf(GRADIENT_TEXTURES, raw["gradientTexture"]))
+    out.gradientTexture = raw["gradientTexture"];
   const colors = raw["gradientColors"];
   if (typeof colors === "string" && parseGradientColors(colors))
     out.gradientColors = formatGradientColors(parseGradientColors(colors)!);

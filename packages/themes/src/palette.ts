@@ -37,6 +37,11 @@ export interface Palette {
   /** The palette to switch to when the other mode is requested. */
   pairId?: string;
   seeds: SeedTokens;
+  /**
+   * The colour of cards and menus (`surface-3`) where the palette gives its own. Left out, it is
+   * white in light and a step above the lighter surface in dark.
+   */
+  card?: string;
 }
 
 export const SEMANTIC_COLOR_KEYS = [
@@ -161,7 +166,11 @@ export function derivePalette(palette: Palette, contrast: Contrast = "standard")
   const surface2 = s.bg;
   const lighterSurface = luminance(surface1) > luminance(surface2) ? surface1 : surface2;
   const raisedStep = hexToOklch(lighterSurface).l < 0.3 ? 0.055 : 0.035;
-  const surface3 = dark ? shiftLightness(lighterSurface, raisedStep) : "#ffffff";
+  const surface3 = palette.card
+    ? normalizeHex(palette.card)
+    : dark
+      ? shiftLightness(lighterSurface, raisedStep)
+      : "#ffffff";
   const darkerSurface = luminance(surface1) < luminance(surface2) ? surface1 : surface2;
   const plainHover = mix(dark ? surface2 : darkerSurface, s.text, 0.07);
   const surfaceHover = dark

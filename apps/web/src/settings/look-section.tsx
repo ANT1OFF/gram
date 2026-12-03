@@ -6,7 +6,9 @@ import {
   CUSTOM_GRADIENT_KEYS,
   customFrom,
   customGradient,
+  DEFAULT_GRADIENT_TEXTURE,
   derivePalette,
+  GRADIENT_TEXTURES,
   GRADIENTS,
   gradientAt,
   gradientCss,
@@ -21,6 +23,7 @@ import {
   type Palette,
   type SceneId,
   type SurfacesId,
+  type GradientTexture,
 } from "@gram/themes";
 import { useId, useState, type ReactNode } from "react";
 
@@ -58,6 +61,14 @@ const ICON_LABELS: Record<SidebarIconsPref, string> = { plain: "Plain", accent: 
 
 const CHOSEN = "ring-2 ring-foreground ring-offset-2 ring-offset-card";
 
+const TEXTURE_LABELS: Record<GradientTexture, string> = {
+  smooth: "Smooth",
+  grain: "Fine grain",
+  stipple: "Stipple",
+  lines: "Fine lines",
+  linen: "Linen",
+};
+
 const GRADIENT_KEY_LABELS: Record<keyof CustomGradient, string> = {
   top: "Top",
   middle: "Middle",
@@ -85,7 +96,11 @@ export function LookRows({
       ? showGradient(
           palette,
           gradient,
-          { depth: prefs.gradientDepth ?? "auto", match: prefs.gradientMatch ?? true },
+          {
+            depth: prefs.gradientDepth ?? "auto",
+            match: prefs.gradientMatch ?? true,
+            texture: prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
+          },
           prefs.accent !== undefined && prefs.accent !== "palette",
         )
       : undefined;
@@ -128,11 +143,20 @@ export function LookRows({
           <Toggle
             nested
             label="Colours from the gradient"
-            description="The page, surfaces and accent lean toward the gradient."
+            description="Cards, quieter text and the accent take the gradient's colour."
             keywords={["match", "tint", "accent", "gradient"]}
             checked={prefs.gradientMatch ?? true}
             onChange={(gradientMatch) => switchTheme({ gradientMatch })}
             testId="gradient-match"
+          />
+          <Choice
+            label="Texture"
+            description="A fine pattern over the gradient. Grain also keeps a long gradient from banding."
+            keywords={["grain", "noise", "stipple", "lines", "linen", "pattern", "gradient"]}
+            value={prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE}
+            options={GRADIENT_TEXTURES}
+            labels={TEXTURE_LABELS}
+            onSelect={(gradientTexture) => switchTheme({ gradientTexture })}
           />
         </>
       )}
@@ -237,7 +261,7 @@ function Depth({
     <SettingRow
       nested
       label="Depth"
-      description={`How much of the gradient's own light and dark shows. Text reads up to ${Math.round(readable * 100)}%.`}
+      description={`How much of its own light and dark shows. Past ${Math.round(readable * 100)}%, text off cards gets an outline.`}
       keywords={["strength", "intensity", "contrast", "gradient"]}
       htmlFor={id}
       testId="gradient-depth"

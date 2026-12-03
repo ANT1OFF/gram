@@ -36,6 +36,7 @@ export function appearanceFromPrefs(prefs: ThemePrefs): Appearance {
     ...(prefs.sidebarIcons ? { sidebarIcons: prefs.sidebarIcons } : {}),
     ...(prefs.gradientDepth !== undefined ? { gradientDepth: prefs.gradientDepth } : {}),
     ...(prefs.gradientMatch !== undefined ? { gradientMatch: prefs.gradientMatch } : {}),
+    ...(prefs.gradientTexture ? { gradientTexture: prefs.gradientTexture } : {}),
     ...(prefs.gradientColors ? { gradientColors: prefs.gradientColors } : {}),
     ...(prefs.chartColors !== undefined ? { chartColors: prefs.chartColors } : {}),
   };

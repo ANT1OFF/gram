@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { composite, contrastRatio } from "./color.ts";
+import { composite, contrastRatio, hexToOklch } from "./color.ts";
 import {
   customGradient,
   GRADIENTS,
@@ -13,7 +13,7 @@ import {
 } from "./gradients.ts";
 import { derivePalette } from "./palette.ts";
 import { PRESET_PALETTES } from "./presets.ts";
-import { pixelLevels, SURFACES_IDS } from "./scenes.ts";
+import { pageTextReadsOn, surfaceAlphaOver, SURFACES_IDS } from "./scenes.ts";
 
 const vivid = customGradient({
   top: "#ff0055",
@@ -23,8 +23,9 @@ const vivid = customGradient({
 });
 
 describe("gradients", () => {
-  // As the app draws it: the gradient at the depth Auto picks and at full depth, the palette leaned
-  // toward it or not, and the wash and surfaces the levels give it.
+  // As the app draws it, with no wash over the gradient: at the depth Auto picks, text on the page
+  // itself reads; at that depth and at full depth, with the palette leaned toward the gradient or
+  // not, text on cards and on the sidebar reads at the opacity the levels give them.
   it.each(PRESET_PALETTES.map((palette) => [palette.id, palette] as const))(
     "keeps text at the contrast target over every gradient in %s",
     (_, palette) => {
@@ -34,21 +35,20 @@ describe("gradients", () => {
         const auto = readableDepth(gradient, palette.mode, [base.fg, base["fg-muted"]]);
         for (const depth of [auto, 1]) {
           const shown = gradientAt(gradient, palette.mode, depth);
+          const pixels = gradientPixels(shown);
+          if (depth === auto && auto > 0 && !pageTextReadsOn(base, pixels, 4.5))
+            failures.push(`${gradient.id} page text at Auto`);
           for (const leaned of [palette, withGradient(palette, shown)]) {
             const { colors } = derivePalette(leaned);
-            const pixels = gradientPixels(shown);
             for (const surfaces of SURFACES_IDS) {
-              const { scrim, alpha } = pixelLevels(colors, pixels, 0, surfaces);
-              for (const pixel of pixels) {
-                const page = composite(colors["surface-2"], scrim, pixel);
-                const card = composite(colors["surface-3"], alpha, page);
-                for (const key of ["fg", "fg-muted"] as const)
-                  if (contrastRatio(colors[key], page) < 4.5)
-                    failures.push(`${gradient.id} ${depth} page ${key}`);
-                for (const key of ["fg", "fg-muted", "fg-subtle", "accent-text"] as const)
-                  if (contrastRatio(colors[key], card) < 4.5)
-                    failures.push(`${gradient.id} ${depth} ${surfaces} card ${key}`);
-              }
+              const alpha = surfaceAlphaOver(colors, pixels, surfaces);
+              for (const pixel of pixels)
+                for (const surface of ["surface-3", "surface-1"] as const) {
+                  const under = composite(colors[surface], alpha, pixel);
+                  for (const key of ["fg", "fg-muted", "fg-subtle", "accent-text"] as const)
+                    if (contrastRatio(colors[key], under) < 4.5)
+                      failures.push(`${gradient.id} ${depth} ${surfaces} ${surface} ${key}`);
+                }
             }
           }
         }
@@ -56,6 +56,17 @@ describe("gradients", () => {
       expect([...new Set(failures)]).toEqual([]);
     },
   );
+
+  it("tints a card toward the gradient and keeps it a light card in light, a dark one in dark", () => {
+    for (const palette of PRESET_PALETTES.filter((p) => p.id.startsWith("neutral")))
+      for (const gradient of GRADIENTS) {
+        const leaned = withGradient(palette, gradientAt(gradient, palette.mode, 1));
+        const card = hexToOklch(derivePalette(leaned).colors["surface-3"]);
+        expect(card.c).toBeGreaterThan(0.01);
+        if (palette.mode === "light") expect(card.l).toBeGreaterThan(0.94);
+        else expect(card.l).toBeLessThan(0.4);
+      }
+  });
 
   it("draws each gradient exactly as made at full depth in its own mode", () => {
     for (const gradient of GRADIENTS) expect(gradientAt(gradient, gradient.mode, 1)).toBe(gradient);

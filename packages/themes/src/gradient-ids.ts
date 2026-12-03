@@ -17,6 +17,16 @@ export type GradientId = (typeof GRADIENT_IDS)[number];
 export const isGradientId = (value: unknown): value is GradientId =>
   typeof value === "string" && (GRADIENT_IDS as readonly string[]).includes(value);
 
+/**
+ * What is laid over a gradient: nothing, or a fine pattern drawn in code. `grain`, the default,
+ * also keeps a long shallow gradient from banding.
+ */
+export const GRADIENT_TEXTURES = ["smooth", "grain", "stipple", "lines", "linen"] as const;
+
+export type GradientTexture = (typeof GRADIENT_TEXTURES)[number];
+
+export const DEFAULT_GRADIENT_TEXTURE: GradientTexture = "grain";
+
 /** The colours of a gradient a person makes: top to bottom, and a glow low on the right. */
 export interface CustomGradient {
   readonly top: string;

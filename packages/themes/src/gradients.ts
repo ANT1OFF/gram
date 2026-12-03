@@ -350,10 +350,20 @@ export function gradientCss(gradient: Gradient): string {
 const moreColourful = (from: { l: number; c: number; h: number }) =>
   oklchToHex({ l: from.l, c: Math.min(0.08, Math.max(from.c * 2, 0.025)), h: from.h });
 
+const CARD_LIGHTNESS_IN_LIGHT = 0.968;
+const CARD_STEP_ABOVE_PAGE_IN_DARK = 0.055;
+const CARD_LIGHTEST_IN_DARK = 0.34;
+const CARD_CHROMA = { least: 0.012, most: 0.03 } as const;
+const SURFACE_CHROMA = 0.018;
+const QUIET_TEXT_CHROMA = 0.05;
+const MAIN_TEXT_CHROMA = 0.012;
+
 /**
  * The palette leaned toward a gradient: its page and surface colours mixed with the gradient's
- * own, and its accent taken from the gradient's most colourful stop. The derivation still holds
- * every token to the contrast targets, so only the seeds move.
+ * own, its cards and its quieter text given the hue of the gradient's most colourful stop, and its
+ * accent taken from that stop. Lightness stays the mode's: a light card in light, a dark one in
+ * dark, and main text near black or near white. The derivation still holds every token to the
+ * contrast targets, so only the seeds and the card move.
  */
 export function withGradient(palette: Palette, shown: Gradient): Palette {
   const pixels = gradientPixels(shown);
@@ -367,13 +377,23 @@ export function withGradient(palette: Palette, shown: Gradient): Palette {
     c: Math.min(0.13, Math.max(0.06, c * 1.3)),
     h,
   });
+  const bg = mix(palette.seeds.bg, moreColourful(average), 0.45);
+  const hued = (hex: string, chroma: number) => oklchToHex({ l: hexToOklch(hex).l, c: chroma, h });
   return {
     ...palette,
+    card: oklchToHex({
+      l: dark
+        ? Math.min(CARD_LIGHTEST_IN_DARK, hexToOklch(bg).l + CARD_STEP_ABOVE_PAGE_IN_DARK)
+        : CARD_LIGHTNESS_IN_LIGHT,
+      c: Math.min(CARD_CHROMA.most, Math.max(CARD_CHROMA.least, c * 0.6)),
+      h,
+    }),
     seeds: {
       ...palette.seeds,
-      bg: mix(palette.seeds.bg, moreColourful(average), 0.45),
-      surface: mix(palette.seeds.surface, moreColourful(top), 0.4),
-      muted: mix(palette.seeds.muted, moreColourful(average), 0.15),
+      bg,
+      surface: hued(mix(palette.seeds.surface, moreColourful(top), 0.4), SURFACE_CHROMA),
+      text: hued(palette.seeds.text, MAIN_TEXT_CHROMA),
+      muted: hued(palette.seeds.muted, QUIET_TEXT_CHROMA),
       accent,
       accent2: accent,
     },

@@ -1,5 +1,6 @@
 import {
   ACCENT_SEPARATOR,
+  DEFAULT_GRADIENT_TEXTURE,
   isAccentId,
   isGradientId,
   isSceneId,
@@ -18,7 +19,7 @@ const CHART_STYLE_ID = "gram-chart-colors";
 /** The person's choices for a gradient and for chart colours, beside the theme's attributes. */
 export type LookChoices = Pick<
   ThemePrefs,
-  "gradientDepth" | "gradientMatch" | "gradientColors" | "chartColors"
+  "gradientDepth" | "gradientMatch" | "gradientTexture" | "gradientColors" | "chartColors"
 >;
 
 /** The palette `attrs` render, the accent laid over it where the id names one. */
@@ -93,7 +94,11 @@ export function syncLookStyle(
         asked() === scene ? palette : undefined,
         scene,
         loaded.gradientFor(scene, parseGradientColors(choices.gradientColors)),
-        { depth: choices.gradientDepth ?? "auto", match: choices.gradientMatch ?? true },
+        {
+          depth: choices.gradientDepth ?? "auto",
+          match: choices.gradientMatch ?? true,
+          texture: choices.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
+        },
         attrs["data-surfaces"],
         attrs["data-palette"].includes(ACCENT_SEPARATOR),
       );

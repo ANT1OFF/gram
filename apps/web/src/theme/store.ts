@@ -43,6 +43,7 @@ export function createThemeStore(storage?: StateStorage) {
           sidebarIcons: state.sidebarIcons,
           gradientDepth: state.gradientDepth,
           gradientMatch: state.gradientMatch,
+          gradientTexture: state.gradientTexture,
           gradientColors: state.gradientColors,
           chartColors: state.chartColors,
           customPalettes: state.customPalettes,
