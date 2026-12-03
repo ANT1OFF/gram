@@ -6447,6 +6447,26 @@ export const SHOTS: readonly Shot[] = [
     element: (page) => page.getByTestId("transcript"),
   },
   {
+    name: "orchestrator-merged-lines",
+    title:
+      "The realistic orchestrator's morning merges opened: a flat line for each finished feature",
+    open: async (page) => {
+      const made = await openRealisticMorning(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openOrchestrator(page, made.orchestratorThreadId);
+      await page.getByLabel("Message", { exact: true }).waitFor();
+      const run = page
+        .getByTestId("update-run")
+        .filter({ has: page.getByTestId("update-run-words").getByText(/^\d+ merged$/) });
+      await run.getByTestId("update-run-toggle").click();
+      const lines = run.locator('[data-testid="feature-card"][data-flat="true"]');
+      await expect(lines.first()).toBeVisible();
+      await run.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.mouse.move(700, 890);
+    },
+    element: (page) => page.getByTestId("transcript"),
+  },
+  {
     name: "workers-list",
     title: "⌘J: every worker of the workspace, in the right panel's Workers tab",
     open: async (page) => {

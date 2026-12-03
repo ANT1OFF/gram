@@ -378,8 +378,8 @@ export function PaletteBody({
   const workerItem = (summary: ThreadSummary): PaletteItem => ({
     id: `worker:${summary.thread.id}`,
     label: summary.thread.title,
-    hint: `${summary.thread.spawnedBy?.feature ?? ""} · ${statusWord(summary, statusWords)}`,
-    keywords: `${summary.thread.checkout.branch ?? ""} ${workspaceNames.get(summary.thread.workspaceId) ?? ""}`,
+    hint: statusWord(summary, statusWords),
+    keywords: `${summary.thread.spawnedBy?.feature ?? ""} ${summary.thread.checkout.branch ?? ""} ${workspaceNames.get(summary.thread.workspaceId) ?? ""}`,
     dot: paletteDot(statusWord(summary, statusWords)),
     scope: threadScope(summary.thread),
     beside: () => {

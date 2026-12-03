@@ -220,7 +220,6 @@ function ReportItem({ report }: { report: DigestReport }) {
     <li className="flex flex-col gap-0.5">
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta">
         <StatePill state={presentReportState(report.state)} />
-        <span className="text-muted-foreground">{report.feature}</span>
         <ThreadLink threadId={report.threadId}>{report.title}</ThreadLink>
       </span>
       <WorkerText
@@ -443,7 +442,6 @@ export function DigestDetails({ digest, text }: { digest: OrchestrationDigest; t
                 key={change.threadId}
                 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-meta"
               >
-                <span className="text-muted-foreground">{change.feature}</span>
                 <ThreadLink threadId={change.threadId}>{change.title}</ThreadLink>
                 <span className={toneOf(presentState(change.to).tone).className}>
                   {changeText(change)}

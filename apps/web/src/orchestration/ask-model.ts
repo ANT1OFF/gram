@@ -234,7 +234,12 @@ const whoOf = (entries: readonly InboxEntry[]): string => {
 
 const contextOf = (group: InboxGroup): string => {
   const [first] = group.entries;
-  const where = first.feature ?? (first.orchestrator === true ? "orchestrator" : undefined);
+  const several = new Set(group.entries.map((entry) => entry.threadId)).size > 1;
+  const feature =
+    several && group.entries.every((entry) => entry.feature === first.feature)
+      ? first.feature
+      : undefined;
+  const where = feature ?? (first.orchestrator === true ? "orchestrator" : undefined);
   return [...(where === undefined ? [] : [where]), whoOf(group.entries)].join(" · ");
 };
 
@@ -481,9 +486,7 @@ export const workerAskOf = (workspaceId: WorkspaceId, question: WorkerQuestion):
     extras: [],
     members: [{ title: question.title }],
     count: 1,
-    context: [question.feature === "" ? undefined : question.feature, question.title]
-      .filter((part) => part !== undefined)
-      .join(" · "),
+    context: question.title || question.feature,
   };
   const options = question.options ?? [];
   if (question.multiSelect === true) {
