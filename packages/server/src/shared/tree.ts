@@ -13,17 +13,15 @@ import {
   type SharedPart,
 } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { constants, existsSync, type Stats } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import {
   copyFile,
-  link,
   lstat,
   mkdir,
   open,
   readdir,
   readFile,
-  rename,
   rm,
   rmdir,
   utimes,
@@ -31,10 +29,19 @@ import {
 } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { isStrictlyInside, realPath } from "@gram/git";
+import { isStrictlyInside } from "@gram/git";
 import { DAY_MS } from "../zone-time.ts";
 import { bytesOf } from "./bytes.ts";
 import { withFolderLock } from "./folder-lock.ts";
+import {
+  HELD,
+  heldFiles,
+  lstatIfThere,
+  type HeldBin,
+  type LeftInTrash,
+  nameUnlessTaken,
+  syncFolder,
+} from "./held-files.ts";
 import { KNOWN_HASHES, type Known, readKnownHashes, writeKnownHashes } from "./known-hashes.ts";
 import { bytesUnder, sharedRoom } from "./room.ts";
 
@@ -46,17 +53,6 @@ const TRASH_BY_DELETE_TIME = `${SHARED_RESERVED_PREFIX}trash`;
 export const SHARED_TRASH_KEEP_MS = 7 * DAY_MS;
 const TRASH_PRUNE_EVERY_MS = 60 * 60 * 1000;
 const MAX_DEPTH = 32;
-/**
- * What a trash bin's name ends with while the file in it is only held: taken out of its path by a
- * write or a delete that hasn't finished. The name loses it once the step is done, and a bin still
- * carrying it when the folder is next opened is put back.
- */
-const HELD = ".held";
-const PROC_FDS = "/proc/self/fd";
-/** Whether a folder held open can be named by its handle, so a step on it can't be led elsewhere. */
-const NAMES_BY_HANDLE = process.platform === "linux" && existsSync(PROC_FDS);
-const NO_HARD_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
-const NO_FOLDER_FLUSH = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
 /** What a write refused for want of room starts with, as a host of any release words it. */
 export const SHARED_FOLDER_FULL = "The shared folder is full";
 const MAX_HELD = SHARED_FILES_MAX;
@@ -90,13 +86,7 @@ export interface SetAside {
 }
 
 /** A file a write or delete took out of its path and left in the folder's trash. */
-export interface SharedDisplaced {
-  /** Where in the trash it is. */
-  readonly at: string;
-  /** The hash of its bytes, read once it was there; absent when it couldn't be read. */
-  readonly sha256: string | undefined;
-  readonly size: number;
-}
+export type SharedDisplaced = LeftInTrash;
 
 /** What became of a write's last part. */
 export interface SharedPlaced {
@@ -251,96 +241,9 @@ export const hashFile = async (path: string): Promise<string> => {
 };
 
 /**
- * Flushes `folder`'s own entries to disk, so a name made, moved or removed in it survives a power
- * loss. A file system with no such flush has nothing more to give; any other failure is one.
- */
-export const syncFolder = async (folder: string): Promise<void> => {
-  const handle = await open(folder, constants.O_RDONLY);
-  try {
-    await handle.sync();
-  } catch (error) {
-    if (!NO_FOLDER_FLUSH.has(codeOf(error) ?? "")) throw error;
-  } finally {
-    await handle.close();
-  }
-};
-
-const lstatIfThere = (path: string): Promise<Stats | undefined> =>
-  lstat(path).catch((error: unknown) => {
-    if (codeOf(error) === "ENOENT") return undefined;
-    throw error;
-  });
-
-/**
- * Gives the file `from` the name `to` as well, unless something has that name: `false` then. A
- * hard link, which never replaces what is there. Where the file system has no hard links, it looks
- * and then renames, and `from` is gone when it answers `true`.
- */
-const nameUnlessTaken = async (from: string, to: string): Promise<boolean> => {
-  try {
-    await link(from, to);
-    return true;
-  } catch (error) {
-    if (codeOf(error) === "EEXIST") return false;
-    if (!NO_HARD_LINKS.has(codeOf(error) ?? "")) throw error;
-  }
-  if ((await lstatIfThere(to)) !== undefined) return false;
-  await rename(from, to);
-  return true;
-};
-
-/** The hash and size of the plain file at `path`, read through one handle; none for anything else. */
-const hashOfPlainFile = async (
-  path: string,
-): Promise<{ readonly sha256: string; readonly size: number } | undefined> => {
-  if ((await lstatIfThere(path))?.isFile() !== true) return undefined;
-  const handle = await open(
-    path,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-  ).catch(() => undefined);
-  if (handle === undefined) return undefined;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) return undefined;
-    const hash = createHash("sha256");
-    for await (const chunk of bytesOf(handle.createReadStream({ autoClose: false })))
-      hash.update(chunk);
-    return { sha256: hash.digest("hex"), size: info.size };
-  } finally {
-    await handle.close();
-  }
-};
-
-interface Taking {
-  /** The paths a write or delete has taken its file out of and not yet finished with. */
-  readonly now: Set<string>;
-  /** The listings now walking the folder, each with the paths taken since it began. */
-  readonly walks: Set<Set<string>>;
-}
-const takings = new Map<string, Taking>();
-/** What is being taken out of its path in the folder at `base`, by any tree over it here. */
-const takingIn = (base: string): Taking => {
-  let taking = takings.get(base);
-  if (taking === undefined) {
-    taking = { now: new Set(), walks: new Set() };
-    takings.set(base, taking);
-  }
-  return taking;
-};
-
-/** A folder inside the shared folder, held open while a step works in it. */
-interface HeldFolder {
-  /** How the step names it: by the handle where the system allows, else by its path. */
-  readonly at: string;
-  /** Whether its path still names the folder that was opened. */
-  readonly stillThere: () => Promise<boolean>;
-  readonly close: () => Promise<void>;
-}
-
-/**
  * The shared folder at `root` on this machine; `maxBytes` the most a sync fills it to.
  *
- * Every write and delete, a sync's and a tool's alike, changes a path in one way (`take`, `place`):
+ * Every write and delete, a sync's and a tool's alike, changes a path in one way (`heldFiles`):
  *
  * - The path's folder is reached through plain folders, each spelled exactly as the folder has it,
  *   and held open; a path that only matches through another spelling (case, Unicode form) is
@@ -374,7 +277,6 @@ export const sharedTree = (
   } = {},
 ): SharedTree => {
   const base = resolve(root);
-  const taking = takingIn(base);
   const now = options.now ?? Date.now;
   const trashAt = join(base, TRASH_BY_DELETE_TIME);
   const room = sharedRoom(base, maxBytes, {
@@ -503,210 +405,25 @@ export const sharedTree = (
     return sha256;
   };
 
-  const hold = async (path: string, make: boolean): Promise<HeldFolder | undefined> => {
-    let at = base;
-    for (const part of path.split("/").slice(0, -1)) {
-      const next = join(at, part);
-      let info = await lstatIfThere(next);
-      if (info === undefined) {
-        if (!make) return undefined;
-        await mkdir(next, { mode: 0o700 }).catch((error: unknown) => {
-          if (codeOf(error) !== "EEXIST") throw error;
-        });
-        info = await lstat(next);
-      }
-      if (!info.isDirectory()) throw invalid(`${path} goes through something that isn't a folder`);
-      if (!(await readdir(at)).includes(part))
-        throw invalid(`${path} isn't spelled as the folder has it`);
-      at = next;
-    }
-    const handle = await open(
-      at,
-      constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0),
-    );
-    try {
-      const opened = await handle.stat();
-      const stillThere = async () => {
-        const named = await lstatIfThere(at);
-        if (named?.isDirectory() !== true) return false;
-        if (named.ino !== opened.ino || named.dev !== opened.dev) return false;
-        const [real, top] = await Promise.all([realPath(at), realPath(base)]);
-        return real === top || isStrictlyInside(top, real);
-      };
-      if (!opened.isDirectory() || !(await stillThere()))
-        throw invalid(`${path} isn't inside the shared folder`);
-      return {
-        at: NAMES_BY_HANDLE ? join(PROC_FDS, String(handle.fd)) : at,
-        stillThere,
-        close: () => handle.close(),
-      };
-    } catch (error) {
-      await handle.close();
-      throw error;
-    }
-  };
-
-  const plainFileAt = async (
-    folder: HeldFolder,
-    name: string,
-    path: string,
-  ): Promise<Stats | undefined> => {
-    const info = await lstatIfThere(join(folder.at, name));
-    if (info === undefined) return undefined;
-    if (!(await readdir(folder.at)).includes(name))
-      throw invalid(`${path} isn't spelled as the folder has it`);
-    if (!info.isFile()) throw invalid(`${path} isn't a plain file`);
-    return info;
-  };
-
-  const heldBin = async (path: string) => {
-    const trash = (await trashFolderNeverALink(true))!;
-    const name = `${now()}-${randomBytes(4).toString("hex")}`;
-    const bin = join(trash, `${name}${HELD}`);
-    await mkdir(bin, { mode: 0o700 });
-    const file = join(bin, ...path.split("/"));
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    return {
-      file,
-      /** Where the file is once `settle` has made the bin an ordinary one of the trash. */
-      settled: join(trash, name, ...path.split("/")),
-      settle: async () => {
-        await syncFolder(dirname(file));
-        await rename(bin, join(trash, name));
-        await syncFolder(trash);
-      },
-      drop: () => rm(bin, { recursive: true, force: true }),
-    };
-  };
-  type HeldBin = Awaited<ReturnType<typeof heldBin>>;
-
-  /**
-   * Moves the plain file `name` in `folder` into a held bin and hashes it there. `undefined` when
-   * it is `expected`'s file and the folder is still where it was: the caller goes on, and settles
-   * or drops the bin. Otherwise the file is put back and nothing has changed, or, when its name
-   * was taken meanwhile, it stays in the trash and is answered.
-   */
-  const take = async (
-    folder: HeldFolder,
-    name: string,
-    path: string,
-    expected: string,
-    bin: HeldBin,
-  ): Promise<{ readonly unchanged: true } | { readonly left: SharedDisplaced } | undefined> => {
-    taking.now.add(path);
-    for (const walk of taking.walks) walk.add(path);
-    await rename(join(folder.at, name), bin.file).catch(async (error: unknown) => {
-      await bin.drop().catch(() => undefined);
-      throw error;
-    });
-    forget(path);
-    const size = (await lstat(bin.file)).size;
-    room.trashed(size);
-    let held: Awaited<ReturnType<typeof hashOfPlainFile>>;
-    try {
-      held = await hashOfPlainFile(bin.file);
-      if (held?.sha256 === expected && (await folder.stillThere())) return undefined;
-    } catch (error) {
-      await putBack(folder, name, bin, undefined).catch(() => undefined);
-      throw error;
-    }
-    return putBack(folder, name, bin, held);
-  };
-
-  const putBack = async (
-    folder: HeldFolder,
-    name: string,
-    bin: HeldBin,
-    held: { readonly sha256: string; readonly size: number } | undefined,
-  ): Promise<{ readonly unchanged: true } | { readonly left: SharedDisplaced }> => {
-    const target = join(folder.at, name);
-    const info = await lstat(bin.file);
-    const back =
-      (NAMES_BY_HANDLE || (await folder.stillThere())) &&
-      (info.isFile()
-        ? await nameUnlessTaken(bin.file, target)
-        : (await lstatIfThere(target)) === undefined &&
-          (await rename(bin.file, target).then(() => true)));
-    if (back) {
-      await bin.drop();
-      room.trashed(-info.size);
-      return { unchanged: true };
-    }
-    await bin.settle();
-    return { left: { at: bin.settled, sha256: held?.sha256, size: info.size } };
-  };
-
-  /**
-   * What a step that was cut off left held: each file goes back to its path unless the path has a
-   * file again, and the bin then becomes an ordinary one of the trash, or is removed when empty.
-   */
-  const putBackWhatWasHeld = async () => {
-    const trash = await trashFolderNeverALink(false).catch(() => undefined);
-    if (trash === undefined) return;
-    const names = (await readdir(trash).catch(() => [])).filter((name) => name.endsWith(HELD));
-    for (const name of names) {
-      const bin = join(trash, name);
-      let left = 0;
-      const walk = async (at: string, prefix: string, depth: number): Promise<void> => {
-        if (depth > MAX_DEPTH) return;
-        for (const entry of await readdir(at, { withFileTypes: true }).catch(() => [])) {
-          const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-          const file = join(at, entry.name);
-          if (entry.isDirectory()) {
-            await walk(file, path, depth + 1);
-            continue;
-          }
-          const back = await (async () => {
-            if (!entry.isFile() || !isSharedPath(path)) return false;
-            const folder = await hold(path, true);
-            if (folder === undefined) return false;
-            try {
-              const target = join(folder.at, path.split("/").at(-1)!);
-              const there = await lstatIfThere(target);
-              const held = await lstat(file);
-              if (there !== undefined) return there.ino === held.ino && there.dev === held.dev;
-              return await nameUnlessTaken(file, target);
-            } finally {
-              await folder.close();
-            }
-          })().catch(() => false);
-          if (back) await rm(file, { force: true });
-          else left += 1;
-        }
-      };
-      await walk(bin, "", 0);
-      if (left === 0) await rm(bin, { recursive: true, force: true }).catch(() => undefined);
-      else await rename(bin, join(trash, name.slice(0, -HELD.length))).catch(() => undefined);
-    }
-    if (names.length > 0) await room.countTrash();
-  };
+  const hand = heldFiles({
+    base,
+    now,
+    trash: trashFolderNeverALink,
+    moved: (bytes) => room.trashed(bytes),
+    forget,
+  });
+  const { taking } = hand;
 
   let recovered: Promise<void> | undefined;
   const afterRecovery = () =>
-    (recovered ??= withFolderLock(base, putBackWhatWasHeld).catch(() => {
+    (recovered ??= withFolderLock(base, async () => {
+      await hand.putBackAll();
+      await room.countTrash();
+    }).catch(() => {
       recovered = undefined;
     }));
 
-  const trashed = attempt("Couldn't list the shared folder's trash", async () => {
-    const found = new Map<string, string[]>();
-    const trash = await trashFolderNeverALink(false);
-    if (trash === undefined) return found;
-    const walk = async (folder: string, prefix: string, depth: number): Promise<void> => {
-      if (depth > MAX_DEPTH) return;
-      for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
-        const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-        if (entry.isDirectory()) await walk(join(folder, entry.name), path, depth + 1);
-        else if (entry.isFile())
-          found.set(path, [...(found.get(path) ?? []), join(folder, entry.name)]);
-      }
-    };
-    for (const bin of (await readdir(trash)).toSorted().toReversed()) {
-      if (bin.endsWith(HELD)) continue;
-      const at = join(trash, bin);
-      if ((await lstat(at).catch(() => undefined))?.isDirectory() === true) await walk(at, "", 0);
-    }
-    return found;
-  });
+  const trashed = attempt("Couldn't list the shared folder's trash", hand.trashIndex);
 
   const openFolder = attempt("Couldn't make the shared folder", async () => {
     await mkdir(base, { recursive: true, mode: 0o700 });
@@ -853,11 +570,7 @@ export const sharedTree = (
       `${SHARED_FOLDER_FULL} (${Math.round(maxBytes / 2 ** 20)} MB here), so ${path} isn't taken in`,
     );
 
-  /**
-   * Gives the whole, checked file at `incoming` its place at `path`, if what is there has the hash
-   * `ifMatch`, holding the folder's lock.
-   */
-  const place = async (
+  const placeHoldingTheLock = async (
     request: SharedWrite,
     incoming: string,
     careful: SharedCareful | undefined,
@@ -865,11 +578,11 @@ export const sharedTree = (
     const { path, size, sha256, ifMatch } = request;
     const name = path.split("/").at(-1)!;
     const absolute = join(base, ...path.split("/"));
-    const folder = await hold(path, ifMatch === SHARED_ABSENT);
+    const folder = await hand.folder(path, ifMatch === SHARED_ABSENT);
     if (folder === undefined) return { placed: false };
     try {
       const target = join(folder.at, name);
-      const there = await plainFileAt(folder, name, path);
+      const there = await hand.plainFileIn(folder, name, path);
       const placedAs = async () => {
         const info = await lstat(target);
         knowAs(path, { size: info.size, mtimeMs: info.mtimeMs, sha256 });
@@ -892,16 +605,17 @@ export const sharedTree = (
       if ((await hashOf(absolute, path)) !== ifMatch) return { placed: false };
       const kept = careful !== undefined;
       if (!room.within(kept ? 0 : there.size)) throw full(path);
-      const bin = await heldBin(path);
-      const refused = await take(folder, name, path, ifMatch, bin);
+      const bin = await hand.bin(path);
+      const refused = await hand.take(folder, name, path, ifMatch, bin);
       if (refused !== undefined)
         return "left" in refused ? { placed: false, displaced: refused.left } : { placed: false };
+      const old = { sha256: ifMatch, size: there.size };
       const taken = await nameUnlessTaken(incoming, target).catch(async (error: unknown) => {
-        await putBack(folder, name, bin, { sha256: ifMatch, size: there.size });
+        await hand.putBack(folder, name, bin, old);
         throw error;
       });
       if (!taken) {
-        const back = await putBack(folder, name, bin, { sha256: ifMatch, size: there.size });
+        const back = await hand.putBack(folder, name, bin, old);
         return "left" in back ? { placed: false, displaced: back.left } : { placed: false };
       }
       room.release(incoming, size);
@@ -976,7 +690,7 @@ export const sharedTree = (
         if ((await hashFile(incoming)) !== sha256) throw invalid(`${path} didn't arrive whole`);
         const seconds = mtimeMs / 1000;
         await utimes(incoming, seconds, seconds);
-        return await withFolderLock(base, () => place(request, incoming, careful));
+        return await withFolderLock(base, () => placeHoldingTheLock(request, incoming, careful));
       } finally {
         await rm(incoming, { force: true });
         room.release(incoming);
@@ -990,23 +704,23 @@ export const sharedTree = (
       const absolute = await resolveIn(path);
       return withFolderLock(base, async () => {
         const name = path.split("/").at(-1)!;
-        const folder = await hold(path, false);
+        const folder = await hand.folder(path, false);
         if (folder === undefined) return { removed: true };
         let bin: HeldBin;
         try {
-          const there = await plainFileAt(folder, name, path);
+          const there = await hand.plainFileIn(folder, name, path);
           if (there === undefined) return { removed: true };
           if ((await hashOf(absolute, path)) !== ifMatch) return { removed: false };
-          bin = await heldBin(path);
-          const refused = await take(folder, name, path, ifMatch, bin);
+          bin = await hand.bin(path);
+          const refused = await hand.take(folder, name, path, ifMatch, bin);
           if (refused !== undefined)
             return "left" in refused
               ? { removed: false, displaced: refused.left }
               : { removed: false };
           await bin.settle().catch(async (error: unknown) => {
-            await putBack(folder, name, bin, { sha256: ifMatch, size: there.size }).catch(
-              () => undefined,
-            );
+            await hand
+              .putBack(folder, name, bin, { sha256: ifMatch, size: there.size })
+              .catch(() => undefined);
             throw error;
           });
         } catch (error) {

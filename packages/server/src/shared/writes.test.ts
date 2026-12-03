@@ -49,7 +49,12 @@ const files = vi.hoisted(() => ({
   /** Run before or after a rename or a link, with its two paths. */
   move: undefined as
     | undefined
-    | ((when: "before" | "after", op: "rename" | "link", from: string, to: string) => Promise<void>),
+    | ((
+        when: "before" | "after",
+        op: "rename" | "link",
+        from: string,
+        to: string,
+      ) => Promise<void>),
   /** Run before a file or folder opened at `path` is flushed to disk; may throw. */
   flush: undefined as undefined | ((path: string) => void | Promise<void>),
 }));
@@ -455,7 +460,9 @@ describe("a restore that a writer races", () => {
           files.move = undefined;
           await writeFile(join(s.root, "plan.md"), "written meanwhile");
         };
-        const refused = yield* s.manage.restore(orchestrator, { path: "plan.md" }).pipe(Effect.flip);
+        const refused = yield* s.manage
+          .restore(orchestrator, { path: "plan.md" })
+          .pipe(Effect.flip);
         expect(files.move).toBeUndefined();
         expect(refused._tag).toBe("SharedRefused");
         expect(yield* promised(() => readFile(join(s.root, "plan.md"), "utf8"))).toBe(
@@ -759,7 +766,9 @@ describe("the store's sweeps and a tool's call", () => {
               return promised(() => holds("first", bare)).pipe(
                 Effect.tap((there) => Effect.sync(() => whileUnlisted.push(there))),
                 Effect.andThen(
-                  Effect.fail(new InvalidState({ message: "synthetic: the folder can't be listed" })),
+                  Effect.fail(
+                    new InvalidState({ message: "synthetic: the folder can't be listed" }),
+                  ),
                 ),
               );
             }),
@@ -792,9 +801,9 @@ describe("a stop in the middle of a delete", () => {
               files.move = undefined;
               await cp(s.root, stopped, { recursive: true });
             };
-            expect(
-              yield* s.manage.remove(orchestrator, { paths: ["notes/a.md"] }),
-            ).toMatchObject({ deleted: 1 });
+            expect(yield* s.manage.remove(orchestrator, { paths: ["notes/a.md"] })).toMatchObject({
+              deleted: 1,
+            });
             expect(yield* s.latest("notes/a.md")).toMatchObject({ cause: "rm" });
           }),
         );

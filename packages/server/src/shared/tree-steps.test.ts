@@ -21,11 +21,19 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sharedTree, type SharedTree } from "./tree.ts";
 
-/** Run before or after one of the tree's own renames or links, with its two paths. */
+/** Hooks into the tree's own file calls. */
 const moves = vi.hoisted(() => ({
+  /** Run before or after one of its renames or links, with the two paths. */
   on: undefined as
     | undefined
-    | ((when: "before" | "after", op: "rename" | "link", from: string, to: string) => Promise<void>),
+    | ((
+        when: "before" | "after",
+        op: "rename" | "link",
+        from: string,
+        to: string,
+      ) => Promise<void>),
+  /** Run once a folder at `path` has been read. */
+  read: undefined as undefined | ((path: string) => void),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof FsPromises>();
@@ -36,7 +44,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       await real[op](from, to);
       await moves.on?.("after", op, from, to);
     };
-  return { ...real, rename: watched("rename"), link: watched("link") };
+  const watchedReaddir = (async (...args: Parameters<typeof real.readdir>) => {
+    const names = await real.readdir(...args);
+    moves.read?.(String(args[0]));
+    return names;
+  }) as typeof real.readdir;
+  return { ...real, rename: watched("rename"), link: watched("link"), readdir: watchedReaddir };
 });
 
 let dir: string;
@@ -45,6 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   moves.on = undefined;
+  moves.read = undefined;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -201,8 +215,16 @@ describe("a write that replaces a file", () => {
     moves.on = async (when, op, _from, to) => {
       if (when !== "after" || op !== "rename" || !intoHeld(to)) return;
       moves.on = undefined;
+      // The other listing reads the folder while a.txt is held out of it.
+      const walked = new Promise<void>((done) => {
+        moves.read = (path) => {
+          if (path !== root) return;
+          moves.read = undefined;
+          done();
+        };
+      });
       listing = run(other.list);
-      await new Promise((walked) => setTimeout(walked, 50));
+      await walked;
     };
     expect(await run(tree.write(writing("a.txt", "new", sha("old"))))).toEqual({
       placed: true,
@@ -276,27 +298,28 @@ describe("a delete", () => {
   });
 });
 
-describe("a stop between two moves", () => {
-  const stopAt = async (
-    when: "before" | "after",
-    which: (op: "rename" | "link", from: string, to: string) => boolean,
-    step: (tree: SharedTree) => Effect.Effect<unknown, unknown>,
-  ) => {
-    const root = join(dir, "folder");
-    const stopped = join(dir, "stopped");
-    await put(root, "notes/a.txt", "old");
-    const tree = sharedTree(root);
-    await run(tree.list);
-    moves.on = async (at, op, from, to) => {
-      if (at !== when || !which(op, from, to)) return;
-      moves.on = undefined;
-      await cp(root, stopped, { recursive: true });
-    };
-    await run(step(tree));
-    expect(await exists(stopped)).toBe(true);
-    return { root, stopped };
+/** Runs `step` on a folder with one file, copying the folder as a stop at the named move leaves it. */
+const stopAt = async (
+  when: "before" | "after",
+  which: (op: "rename" | "link", from: string, to: string) => boolean,
+  step: (tree: SharedTree) => Effect.Effect<unknown, unknown>,
+) => {
+  const root = join(dir, "folder");
+  const stopped = join(dir, "stopped");
+  await put(root, "notes/a.txt", "old");
+  const tree = sharedTree(root);
+  await run(tree.list);
+  moves.on = async (at, op, from, to) => {
+    if (at !== when || !which(op, from, to)) return;
+    moves.on = undefined;
+    await cp(root, stopped, { recursive: true });
   };
+  await run(step(tree));
+  expect(await exists(stopped)).toBe(true);
+  return { root, stopped };
+};
 
+describe("a stop between two moves", () => {
   it("after a write took the old file leaves it held, and the next opening puts it back", async () => {
     const { stopped } = await stopAt(
       "after",

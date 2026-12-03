@@ -6,7 +6,8 @@ import { constants } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SharedSide } from "./sync.ts";
-import { hashFile, type SetAside, type SharedTree, syncFolder } from "./tree.ts";
+import { syncFolder } from "./held-files.ts";
+import { hashFile, type SetAside, type SharedTree } from "./tree.ts";
 
 /** Where the control plane keeps each workspace's bodies, by hash, under its data folder. */
 export const SHARED_STORE_DIR = "shared-store";
@@ -168,10 +169,6 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
     return info.size;
   };
 
-  /**
-   * Whether the store holds `sha256`'s body whole and on disk: hashed and flushed the first time
-   * this process meets it, and dropped when its bytes aren't its name's.
-   */
   const holdsSound = async (workspaceId: WorkspaceId, sha256: string): Promise<boolean> => {
     if (!isSha256(sha256)) return false;
     const target = join(objectsOf(workspaceId), sha256);
@@ -321,6 +318,10 @@ export const storeBodies = (dataDir: string, maxBytes: number) => {
   return {
     claim,
     keep,
+    /**
+     * Whether the store holds `sha256`'s body whole and on disk: hashed and flushed the first
+     * time this process meets it, and dropped when its bytes aren't its name's.
+     */
     holdsSound,
     used,
     present,

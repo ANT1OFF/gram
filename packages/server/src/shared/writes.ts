@@ -67,6 +67,8 @@ const whyNotWritten = (cause: Cause.Cause<unknown>) => {
   return "it isn't a plain file reached through plain folders inside the shared folder, or couldn't be written (the app's log says why)";
 };
 
+const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+
 /**
  * An answer cut to `bytesMax` bytes of UTF-8 JSON, envelope included: entries come off the end of
  * its longest `lists` until it fits, and `unnamed` counts what each list then leaves out.
@@ -76,7 +78,6 @@ export const answerWithinBytes = (
   lists: Readonly<Record<string, ReadonlyArray<unknown>>>,
   bytesMax: number,
 ): Record<string, unknown> => {
-  const bytesOf = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
   const shown = new Map(Object.entries(lists).map(([key, list]) => [key, [...list]]));
   const sizes = new Map([...shown].map(([key, list]) => [key, list.map(bytesOf)]));
   const made = () => {
@@ -146,10 +147,6 @@ const writeBody = (
     }).pipe(Effect.ensuring(Effect.promise(() => handle.close())));
   });
 
-/**
- * A file a step took out of `path` and couldn't put back, because another writer took the name
- * meanwhile: kept in the store under the hash its bytes have and logged as a version of its own.
- */
 const keepAndLogLeft = (
   access: SharedStoreChanging,
   path: string,
@@ -180,12 +177,6 @@ const keepAndLogLeft = (
       : "another writer replaced it meanwhile: the version in between is in the folder's trash, which the store had no room for";
   });
 
-/**
- * Puts `version` back at its path, in this order, so that no step loses bytes if the next never
- * runs: find its body; keep the current version's body in the store, flushed; let the tree
- * replace the file, which it does only if the file it takes out hashes to that current version;
- * log the restore.
- */
 const restoreOne = (
   access: SharedStoreChanging,
   thread: Thread,
@@ -280,14 +271,37 @@ export const restorableArchives = (
     return found.toSorted((a, b) => a.entry.path.localeCompare(b.entry.path));
   });
 
+const batchOf = <A>(sorted: ReadonlyArray<A>, pathOf: (each: A) => string, after?: string) => {
+  const rest =
+    after === undefined ? sorted : sorted.filter((each) => pathOf(each).localeCompare(after) > 0);
+  const batch = rest.slice(0, SHARED_TOOL_FILES_MAX);
+  const left = rest.length - batch.length;
+  return {
+    batch,
+    more: left === 0 ? {} : { left, after: named(pathOf(batch.at(-1)!)) },
+  };
+};
+
 /**
  * `shared_restore`, `shared_rm` and `shared_archive` over `changing`, which runs each in the
- * workspace's store worker once a listing has logged what the folder holds.
+ * workspace's store worker once a listing has logged what the folder holds. Each step is in an
+ * order that loses no bytes if the next never runs.
  *
- * A delete or an archive of a file at version S goes: keep S's body in the store, flushed to
- * disk, or leave the file; log the tombstone, in a commit that is on disk before the next step;
- * let the tree move the file to the trash, which it does only if the file it takes hashes to S.
- * A file that turns out to be another is put back, and the log gets S's entry again.
+ * A delete or an archive of a file at version S: keep S's body in the store, flushed to disk, or
+ * leave the file; log the tombstone, in a commit that is on disk before the next step; let the
+ * tree move the file to the trash, which it does only if the file it takes hashes to S. A file
+ * that turns out to be another is put back, and the log gets S's entry again.
+ *
+ * A restore of version T over the current version C: find T's body, in the store or as a copy of
+ * the trash's; keep C's body in the store, flushed; let the tree replace the file, which it does
+ * only if the file it takes out hashes to C, and by a link that can't land on another file;
+ * log the restore.
+ *
+ * A file a step took out and couldn't put back, because another writer took the name meanwhile,
+ * is kept in the store under the hash its bytes have and logged as a version of its own.
+ *
+ * A call tries at most `SHARED_TOOL_FILES_MAX` files, in path order past `after`, and says how to
+ * go on.
  */
 export const sharedWrites = (deps: {
   readonly changing: Changing;
@@ -301,18 +315,6 @@ export const sharedWrites = (deps: {
 }) => {
   const afterOf = (after: string | undefined) =>
     after === undefined ? Effect.succeed(undefined) : deps.pathOf(after);
-
-  /** The first `SHARED_TOOL_FILES_MAX` of `sorted` past `after`, and how to go on from there. */
-  const batchOf = <A>(sorted: ReadonlyArray<A>, pathOf: (each: A) => string, after?: string) => {
-    const rest =
-      after === undefined ? sorted : sorted.filter((each) => pathOf(each).localeCompare(after) > 0);
-    const batch = rest.slice(0, SHARED_TOOL_FILES_MAX);
-    const left = rest.length - batch.length;
-    return {
-      batch,
-      more: left === 0 ? {} : { left, after: named(pathOf(batch.at(-1)!)) },
-    };
-  };
 
   const restore = (thread: Thread, target: SharedRestoreTarget) =>
     deps.changing(thread, (access, workspaceId) =>
@@ -431,14 +433,16 @@ export const sharedWrites = (deps: {
                 ])
                 .pipe(Effect.orDie);
               if (!logged) return yield* refuse("The workspace is gone.");
-              const removed = yield* access.tree.remove(path, sha256).pipe(
-                Effect.catchCause((failed) =>
-                  Effect.logWarning("shared folder: a tool couldn't take a file out").pipe(
-                    Effect.annotateLogs({ path, cause: String(failed) }),
-                    Effect.as({ removed: false as const, failed: whyNotWritten(failed) }),
+              const removed = yield* access.tree
+                .remove(path, sha256)
+                .pipe(
+                  Effect.catchCause((failed) =>
+                    Effect.logWarning("shared folder: a tool couldn't take a file out").pipe(
+                      Effect.annotateLogs({ path, cause: String(failed) }),
+                      Effect.as({ removed: false as const, failed: whyNotWritten(failed) }),
+                    ),
                   ),
-                ),
-              );
+                );
               if (removed.removed) {
                 taken.push(named(path));
                 continue;

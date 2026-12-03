@@ -398,12 +398,14 @@ describe("a round cut by its budget", () => {
   });
 });
 
+const listingOf = (entries: ReadonlyArray<{ path: string; sha256: string }>) => ({
+  entries: entries.map((entry) => ({ ...entry, size: 1, mtimeMs: 1 })),
+  held: [],
+  complete: true,
+});
+
 describe("a file an agent's tool deleted", () => {
-  const listed = (entries: ReadonlyArray<{ path: string; sha256: string }>) => ({
-    entries: entries.map((entry) => ({ ...entry, size: 1, mtimeMs: 1 })),
-    held: [],
-    complete: true,
-  });
+  const listed = listingOf;
   const none = listed([]);
   const removedB = new Map([["plan.md", "B"]]);
 
@@ -417,21 +419,21 @@ describe("a file an agent's tool deleted", () => {
     expect(planRound(none, holdsB, { files: {} }, removedB).steps).toEqual(deleteB);
     // Another version is an edit and goes up: one the machine never got the removed version
     // over, one it went back to, and one on a machine with no record.
-    for (const agreed of [{ "plan.md": "A" }, { "plan.md": "B" }, {}])
-      expect(planRound(none, holdsA, { files: agreed }, removedB).steps).toMatchObject(copyUp);
+    for (const files of [{ "plan.md": "A" }, { "plan.md": "B" }, {}])
+      expect(planRound(none, holdsA, { files }, removedB).steps).toMatchObject(copyUp);
   });
 
   it("is deleted however many there are, where a lost copy's deletes would be refused", () => {
-    const many = Array.from({ length: SHARED_DELETE_FREE + 5 }, (_, i) => ({
+    const frames = Array.from({ length: SHARED_DELETE_FREE + 5 }, (_, i) => ({
       path: `frames/${i}.png`,
       sha256: `hash-${i}`,
     }));
-    const agreed = Object.fromEntries(many.map((each) => [each.path, each.sha256]));
-    const removed = new Map(many.map((each) => [each.path, each.sha256]));
-    const plan = planRound(none, listed(many), { files: agreed }, removed);
+    const files = Object.fromEntries(frames.map((each) => [each.path, each.sha256]));
+    const removed = new Map(frames.map((each) => [each.path, each.sha256]));
+    const plan = planRound(none, listed(frames), { files }, removed);
     expect(plan.refused).toEqual([]);
-    expect(plan.steps.filter((step) => step.kind === "delete")).toHaveLength(many.length);
-    expect(planRound(none, listed(many), { files: agreed }).refused).toHaveLength(1);
+    expect(plan.steps.filter((step) => step.kind === "delete")).toHaveLength(frames.length);
+    expect(planRound(none, listed(frames), { files }).refused).toHaveLength(1);
   });
 
   it("is left alone, and counted as still owed, by a round that can't read what the tools deleted", async () => {
@@ -440,9 +442,9 @@ describe("a file an agent's tool deleted", () => {
     await put(host.root, "both.md", "edited on the machine", 2_000_000_000);
     await put(server.root, "both.md", "on both");
     const there = await run(host.list);
-    const agreed = there.entries.find((entry) => entry.path === "agreed.md")!;
+    const both = there.entries.find((entry) => entry.path === "agreed.md")!;
     const base = {
-      files: { "agreed.md": agreed.sha256 },
+      files: { "agreed.md": both.sha256 },
       server: (await run(server.list)).mirror,
       host: there.mirror,
     };
@@ -457,7 +459,7 @@ describe("a file an agent's tool deleted", () => {
     expect((await run(server.list)).entries.map((entry) => entry.path)).toEqual(["both.md"]);
     expect(done).toMatchObject({ deleted: 0, deferred: 2, unsent: 2 });
     expect(done.unsentPaths.toSorted()).toEqual(["agreed.md", "new.md"]);
-    expect(done.base.files["agreed.md"]).toBe(agreed.sha256);
+    expect(done.base.files["agreed.md"]).toBe(both.sha256);
     // A file both hold still goes up.
     expect(await text(server.root, "both.md")).toBe("edited on the machine");
   });

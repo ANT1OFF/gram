@@ -27,6 +27,43 @@ export interface SweepGuard {
 }
 
 /**
+ * The `SweepGuard` a store keeps: `onDisk` holds, by workspace, the hashes its last listing of the
+ * folder found, set by each listing before it keeps or drops anything; `holding` holds hashes for
+ * work under way until what it answers is run.
+ */
+export const sweepHolds = () => {
+  const onDisk = new Map<WorkspaceId, ReadonlySet<string>>();
+  const heldByWork = new Map<WorkspaceId, Map<string, number>>();
+  const holding = (workspaceId: WorkspaceId, sha256s: ReadonlyArray<string>) => {
+    let held = heldByWork.get(workspaceId);
+    if (held === undefined) {
+      held = new Map();
+      heldByWork.set(workspaceId, held);
+    }
+    for (const sha256 of sha256s) held.set(sha256, (held.get(sha256) ?? 0) + 1);
+    const mine = held;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      for (const sha256 of sha256s) {
+        const left = (mine.get(sha256) ?? 1) - 1;
+        if (left > 0) mine.set(sha256, left);
+        else mine.delete(sha256);
+      }
+    };
+  };
+  return {
+    onDisk,
+    holding,
+    listed: (workspaceId: WorkspaceId) => onDisk.has(workspaceId),
+    holds: (workspaceId: WorkspaceId, sha256: string) =>
+      onDisk.get(workspaceId)?.has(sha256) === true ||
+      heldByWork.get(workspaceId)?.has(sha256) === true,
+  } satisfies SweepGuard & Record<string, unknown>;
+};
+
+/**
  * How the store makes room and ages out what it keeps: it drops earlier versions' bodies, those
  * replaced longest ago first (what an archive took out counting as replaced as much later as it is
  * kept longer), and never a body any path's latest entry names, whatever its kept mark, nor one
@@ -113,9 +150,7 @@ export const storeSweep = (
      */
     aged: (workspaceId: WorkspaceId, now: number) =>
       repair(workspaceId).pipe(
-        Effect.andThen(
-          sweep(workspaceId, "age", (replaced) => replaced < now - keepFor),
-        ),
+        Effect.andThen(sweep(workspaceId, "age", (replaced) => replaced < now - keepFor)),
       ),
     /**
      * For `keep`: room for `wanted` more bytes, down to the target. Nothing is dropped for a body
