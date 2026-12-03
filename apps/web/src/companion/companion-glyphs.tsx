@@ -13,7 +13,8 @@ export type CompanionGlyphKind =
   | "approval"
   | "panel"
   | "reply"
-  | "screen";
+  | "screen"
+  | "working";
 
 /** A glyph's mark: `needs` is the amber needs-you dot, `new` a neutral one for something unseen. */
 export type CompanionGlyphMark = "needs" | "new";
@@ -28,6 +29,13 @@ const GRID: Record<CompanionGlyphKind, readonly string[]> = {
   panel: ["#####", "#..##", "#..##", "#..##", "#####"],
   reply: [".###.", "#...#", "#...#", ".###.", "#...."],
   screen: [".....", ".###.", "#.#.#", ".###.", "....."],
+  working: [".###.", "#...#", "#...#", "#...#", ".###."],
+};
+
+const BREATH_MS = 1200;
+
+const DELAY: Partial<Record<CompanionGlyphKind, (x: number, y: number) => number>> = {
+  working: (x, y) => Math.round(((Math.atan2(y - 2, x - 2) + Math.PI) / (2 * Math.PI)) * BREATH_MS),
 };
 
 const PITCH = 3;
@@ -37,7 +45,7 @@ const MARK_CELL = 4;
 /**
  * One of the companion's glyphs: lit dots on a 5×5 grid whose unlit dots stay as a faint ghost.
  * With a mark the grid's top-right dot becomes the badge; `live` lets Activity's columns breathe
- * and only moves where motion is on.
+ * and Working's ring fade round in turn, opacity only and only where motion is on.
  */
 export function CompanionGlyph({
   kind,
@@ -72,7 +80,11 @@ export function CompanionGlyph({
             <circle
               key={`${x}${y}`}
               className="companion-glyph-on"
-              style={live ? { animationDelay: `${x * 140 - y * 60}ms` } : undefined}
+              style={
+                live
+                  ? { animationDelay: `${DELAY[kind]?.(x, y) ?? x * 140 - y * 60}ms` }
+                  : undefined
+              }
               cx={cx}
               cy={cy}
               r={1}

@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // Companion mode: the whole window becomes one avatar and its bubble, a message from the bubble
 // reaches the thread itself, and the same keys bring the full app back with the message in it.
@@ -297,6 +297,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
       parts,
     );
   await send([bashStep("the build", "input-available")]);
+  await page.evaluate(() => window.gramMock!.simulateStatus("t-flaky" as never, "running"));
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
   const activity = page.getByTestId("companion-activity-tool");
@@ -328,6 +329,62 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await chip.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(chip).toHaveCount(0);
+});
+
+const openWithRun = async (page: Page) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-docs");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  const threadId = (await bubble.getAttribute("data-thread-id"))!;
+  await page.evaluate(
+    ([id, sent]) => {
+      window.gramMock!.simulateMessage(
+        id as never,
+        { id: "m-companion-working", role: "assistant", parts: sent } as never,
+      );
+      window.gramMock!.simulateStatus(id as never, "running");
+    },
+    [threadId, [bashStep("the build", "input-available")]] as const,
+  );
+  await page.mouse.move(5, 790);
+  const working = bubble.getByTestId("companion-working");
+  await expect(working).toHaveAttribute("data-running", "true");
+  return working;
+};
+
+const glyphMotion = (working: Locator) =>
+  working.evaluate((element) => {
+    const glyph = element.querySelector("svg.companion-glyph");
+    const lit = glyph?.querySelector(".companion-glyph-on");
+    return {
+      kind: glyph?.getAttribute("data-kind"),
+      ghosts: glyph?.querySelectorAll(".companion-glyph-ghost").length ?? 0,
+      opacity: getComputedStyle(element).opacity,
+      animation: lit === null || lit === undefined ? "" : getComputedStyle(lit).animationName,
+    };
+  });
+
+test("while a run goes on, the top line shows the working glyph at rest, its ring fading round", async ({
+  page,
+}) => {
+  const working = await openWithRun(page);
+  await expect.poll(async () => (await glyphMotion(working)).opacity).toBe("1");
+  const motion = await glyphMotion(working);
+  expect(motion.kind).toBe("working");
+  expect(motion.ghosts).toBeGreaterThan(0);
+  expect(motion.animation).toBe("companion-glyph-breathe");
+});
+
+test("the system's reduced motion keeps the working glyph still", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const working = await openWithRun(page);
+  await expect.poll(async () => (await glyphMotion(working)).opacity).toBe("1");
+  const motion = await glyphMotion(working);
+  expect(motion.kind).toBe("working");
+  expect(motion.animation).toBe("none");
 });
 
 test("asks open a decision view in place of the chat, step one by one, and answer in place", async ({

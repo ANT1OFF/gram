@@ -371,11 +371,12 @@
 }
 
 /* The bubble's top line: empty until the pointer is over the bubble, except an ask, which shows at
-   rest. Its overlay sits over the chat inside the bubble, so the chat and the window never move. */
+   rest, and its working glyph, which shows at rest while a run goes on. Its overlay sits over the chat inside the bubble, so the chat and the window never move. */
 .companion-topline > * {
   opacity: 0;
   transition: opacity var(--dur-fast, 120ms) ease-out;
 }
+.companion-topline > .companion-top-mark,
 .companion-panel:hover .companion-topline > *,
 .companion-topline[data-rest] > *,
 .companion-topline[aria-expanded="true"] > *,

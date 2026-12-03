@@ -12,7 +12,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { openTask, useCompanion } from "./companion-store";
 import { X } from "lucide-react";
 
-import { CompanionIcon } from "./companion-glyphs";
+import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
 
 import {
   activeTool,
@@ -59,7 +59,12 @@ const placePeek = (peek: HTMLDivElement | null) => {
   };
 };
 
-const TOP_DOT = { needs: "needs", working: "working", stuck: "error", quiet: "idle" } as const;
+const TOP_TONE = {
+  needs: "text-status-needs",
+  working: "text-status-working",
+  stuck: "text-destructive",
+  quiet: "text-muted-foreground",
+} as const;
 
 export function Peek(props: Omit<PeekProps, "own" | "todos"> & { threadId: ThreadId | undefined }) {
   const { threadId, ...rest } = props;
@@ -88,12 +93,15 @@ interface PeekProps {
   busy: ActiveTool | undefined;
   own: ActiveTool | undefined;
   icons: ReactNode;
+  working: boolean;
 }
 
-function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons }: PeekProps) {
+function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working }: PeekProps) {
+  const step = own ?? busy;
+  const running = working && step?.waiting !== true;
   const line = topLineOf({
     needs: [],
-    step: own ?? busy,
+    step,
     plan,
     tasks: needs.length > 0 ? tasks.filter((task) => task.phase !== "needs") : tasks,
   });
@@ -150,8 +158,22 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons }: PeekPr
           className="companion-topline flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-meta text-muted-foreground outline-none focus-visible:focus-ring"
         >
           {line !== undefined && (
-            <span className="flex min-w-0 flex-1 items-center gap-1.5">
-              <StatusDot state={TOP_DOT[line.tone]} still={line.tone !== "working"} />
+            <>
+              <span
+                data-testid="companion-working"
+                data-running={running || undefined}
+                className={cn(
+                  "grid size-4 shrink-0 place-items-center",
+                  TOP_TONE[line.tone],
+                  (running || line.tone === "needs") && "companion-top-mark",
+                )}
+              >
+                <CompanionGlyph
+                  kind={line.tone === "needs" ? "ask" : "working"}
+                  mark={line.tone === "needs" ? "needs" : undefined}
+                  live={running}
+                />
+              </span>
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate",
@@ -160,7 +182,7 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons }: PeekPr
               >
                 {line.text}
               </span>
-            </span>
+            </>
           )}
         </button>
         {icons}
@@ -202,23 +224,24 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons }: PeekPr
  */
 export function ActivityTool({
   threadId,
-  busy,
+  working,
   plan,
   tasks,
 }: {
   threadId: ThreadId;
-  busy: ActiveTool | undefined;
+  working: boolean;
   plan: CompanionPlan | undefined;
   tasks: readonly CompanionTask[];
 }) {
-  const step = activeTool(useThreadFeed(threadId, (s) => s.messages)) ?? busy;
-  if (step === undefined && plan === undefined && tasks.length === 0) return null;
+  const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
+  const live = working || (step !== undefined && step.waiting !== true);
+  if (!live && step === undefined && plan === undefined && tasks.length === 0) return null;
   return (
     <CompanionIcon
       kind="activity"
       label="Show activity"
       testId="companion-activity-tool"
-      live={step !== undefined && step.waiting !== true}
+      live={live}
       onClick={() => {
         useCompanion.getState().see(activityKeys(tasks, plan));
         useCompanion.getState().showSide("activity", { activity: true });
