@@ -450,3 +450,20 @@ describe("a move racing the first listing after a restart", () => {
     );
   });
 });
+
+describe("a record written before rounds kept the machine's stand-ins", () => {
+  it("holds for one round every file the machine lost, so a racing move still deletes nothing", async () => {
+    const { server, round, first } = await setUp(["z/a.png"]);
+    const { remote: _, ...older } = first.base;
+    const hidden = join(dir, "host", ".moving");
+    await mkdir(hidden, { recursive: true });
+    await rename(join(dir, "host", "z", standInName("a.png")), join(hidden, "a.png.gram-remote"));
+    const unseen = await round(older);
+    expect(unseen.deleted).toBe(0);
+    expect(unseen.base.remote).toEqual([]);
+    await mkdir(join(dir, "host", "a"), { recursive: true });
+    await rename(join(hidden, "a.png.gram-remote"), join(dir, "host", "a", standInName("a.png")));
+    expect((await round(unseen.base)).deleted).toBe(0);
+    expect(await text(server.root, "z/a.png")).toBe(`${BIG}z/a.png`);
+  });
+});

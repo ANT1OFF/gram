@@ -18,7 +18,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -299,7 +299,6 @@ export const makeSharedFolders = (
             server: named("server"),
             host: named("host"),
             remote: paths("remote"),
-            vanishing: paths("vanishing"),
           };
         } catch {
           return NO_BASE;
@@ -310,9 +309,13 @@ export const makeSharedFolders = (
       Effect.tryPromise(async () => {
         const file = baseFile(hostId, workspaceId);
         await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-        await writeFile(`${file}.partial`, JSON.stringify(base), {
-          mode: 0o600,
-        });
+        const partial = await open(`${file}.partial`, "w", 0o600);
+        try {
+          await partial.writeFile(JSON.stringify(base));
+          await partial.sync();
+        } finally {
+          await partial.close();
+        }
         await rename(`${file}.partial`, file);
       });
 

@@ -48,10 +48,11 @@ export interface SharedBase {
   readonly files: Readonly<Record<string, string>>;
   readonly server?: string | undefined;
   readonly host?: string | undefined;
-  /** The paths the machine held as stand-ins when the round ended. */
+  /**
+   * The paths the machine held as stand-ins when the round ended; absent from a base written
+   * before rounds kept it, which says nothing about which paths were stand-ins.
+   */
   readonly remote?: ReadonlyArray<string> | undefined;
-  /** Of those, the ones the last round found gone and held, for the next round to confirm. */
-  readonly vanishing?: ReadonlyArray<string> | undefined;
 }
 
 /** Two sides that have never agreed on anything: a first copy, which deletes nothing. */
@@ -102,6 +103,7 @@ export interface SharedPlan {
   readonly agreed: Readonly<Record<string, string>>;
   /** Stand-ins the machine had at the last round and lacks now, held this round to be sure. */
   readonly vanishing: ReadonlyArray<string>;
+
   /**
    * The machine's files the round leaves as they are because it couldn't read what the tools
    * deleted: each is still owed, either up or a delete.
@@ -181,8 +183,7 @@ export const planRound = (
   const sameCopies = base.server === server.mirror && base.host === host.mirror;
   const agreed = sameCopies ? base.files : {};
   const gone: GoneStandIns = {
-    were: new Set(sameCopies ? (base.remote ?? []) : []),
-    seenOnce: new Set(sameCopies ? (base.vanishing ?? []) : []),
+    were: !sameCopies ? new Set() : base.remote === undefined ? "unknown" : new Set(base.remote),
     now: [],
   };
   const bodies = lazy === undefined ? undefined : lazyBodies(server, host, lazy);
@@ -217,8 +218,7 @@ export const planRound = (
 };
 
 interface GoneStandIns {
-  readonly were: ReadonlySet<string>;
-  readonly seenOnce: ReadonlySet<string>;
+  readonly were: ReadonlySet<string> | "unknown";
   readonly now: string[];
 }
 
@@ -277,7 +277,8 @@ const planFiles = (
       if (was !== undefined) settled[path] = was;
       continue;
     }
-    if (h === undefined && s !== undefined && gone.were.has(path) && !gone.seenOnce.has(path)) {
+    const wasStandIn = gone.were === "unknown" ? was === s?.sha256 : gone.were.has(path);
+    if (h === undefined && s !== undefined && wasStandIn) {
       if (was !== undefined) settled[path] = was;
       gone.now.push(path);
       continue;
@@ -682,8 +683,7 @@ export const syncRound = (
         files: next,
         server: onServer.mirror,
         host: onHost.mirror,
-        ...(remote.size === 0 ? {} : { remote: [...remote].toSorted() }),
-        ...(plan.vanishing.length === 0 ? {} : { vanishing: plan.vanishing }),
+        remote: [...remote].toSorted(),
       },
       copied,
       copiedUp,
