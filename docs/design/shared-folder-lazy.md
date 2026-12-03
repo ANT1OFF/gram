@@ -391,7 +391,7 @@ of 40 to 160 KiB, 240 frames of 300 to 600 KiB), a fresh machine downloads:
 - A write to a path that holds only a stand-in (`>>` included) makes a new file that goes up as the
   whole file: a write after the fact can't be told from a replace. The version it replaces is kept,
   and the writing thread and the orchestrator are told by name, with `shared_restore` to bring it
-  back. Whether to hold such a write back instead is open.
+  back. Decided 3 December 2026: such a write stays an edit, with the notice, rather than held back.
 
 ## Decided here, and why
 
