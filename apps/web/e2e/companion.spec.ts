@@ -148,6 +148,7 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
   await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
+  await page.getByTestId("companion-bubble").hover();
   await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toBeVisible();
   await expect(bubble.getByTestId("companion-task")).toHaveCount(0);
@@ -304,6 +305,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(activity).toHaveAccessibleName("Show activity");
   await expect(activity).toHaveAttribute("data-live", "true");
   await expect(page.getByTestId("companion-side")).toBeHidden();
+  await page.getByTestId("companion-bubble").hover();
   await activity.click();
 
   const side = page.getByTestId("companion-side");
@@ -433,6 +435,7 @@ test("asks stack at the top of the chat, newest first, folded to one card until 
   const cards = stack.getByTestId("companion-ask");
   await expect(cards).toHaveCount(1);
 
+  await page.getByTestId("companion-bubble").hover();
   await bubble.getByTestId("companion-talk").click();
   const top = (await stack.boundingBox())!;
   const history = (await bubble.getByTestId("companion-history").boundingBox())!;
@@ -519,6 +522,7 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
+  await page.getByTestId("companion-bubble").hover();
   await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const before = (await bubble.boundingBox())!;
@@ -538,6 +542,7 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.reload();
   await page.getByTestId("companion-avatar").click();
   await expect(bubble).toBeVisible();
+  await page.getByTestId("companion-bubble").hover();
   await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const kept = (await bubble.boundingBox())!;

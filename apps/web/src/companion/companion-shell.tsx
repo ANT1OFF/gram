@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
-import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
+import { useExternalSync, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
@@ -248,13 +248,11 @@ function Bubble({
   const [talk, setTalk] = useState(false);
   const [inside, setInside] = useState(false);
   const [left, setLeft] = useState(false);
-  const [atNewest, setAtNewest] = useState(true);
-  const fold = useDebounced(talk && left && atNewest, FOLD_MS);
-  if (fold && talk && left && atNewest) setTalk(false);
+  const fold = useDebounced(talk && left, FOLD_MS);
+  if (fold && talk && left) setTalk(false);
   const toggleTalk = () => {
     setTalk(!talk);
     setLeft(false);
-    setAtNewest(true);
   };
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
@@ -358,7 +356,6 @@ function Bubble({
             <Exchange
               sized={sized !== undefined}
               summary={target}
-              onAtNewest={setAtNewest}
               onOpen={openFull}
               tasks={tasks}
               focused={focus !== undefined}
@@ -479,7 +476,6 @@ function TalkTool({
 function Exchange({
   sized,
   summary,
-  onAtNewest,
   onOpen,
   tasks,
   focused = false,
@@ -488,7 +484,6 @@ function Exchange({
   tasks: readonly CompanionTask[];
   sized: boolean;
   summary: ThreadSummary;
-  onAtNewest: (atNewest: boolean) => void;
   onOpen: (threadId?: ThreadId) => void;
 }) {
   const threadId = summary.thread.id;
@@ -496,7 +491,6 @@ function Exchange({
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const reportNewest = useLatest(onAtNewest);
   useSubscription(() => {
     const element = scroller.current;
     if (element === null) return undefined;
@@ -506,7 +500,6 @@ function Exchange({
     };
     const onScroll = () => {
       const at = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
-      if (at !== pinned.current) reportNewest.current(at);
       pinned.current = at;
     };
     const observer = new ResizeObserver(toEnd);
@@ -526,7 +519,7 @@ function Exchange({
       added.disconnect();
       element.removeEventListener("scroll", onScroll);
     };
-  }, [reportNewest]);
+  }, []);
   return (
     <>
       <div

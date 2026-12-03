@@ -393,7 +393,10 @@ export function Say({
         >
           <Plus />
         </Button>
-        <span className="flex shrink-0 items-center gap-0.5 self-center empty:hidden">
+        <span
+          data-testid="companion-tools"
+          className="companion-tools flex shrink-0 items-center gap-0.5 self-center empty:hidden"
+        >
           {tools}
           <LookTool />
           {(sees || allowedShown) && (
