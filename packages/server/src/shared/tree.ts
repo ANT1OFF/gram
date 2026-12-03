@@ -80,6 +80,8 @@ export interface SharedTree {
    * apart, and the files on their way in, which hold their own.
    */
   readonly list: Effect.Effect<SharedListing, InvalidState>;
+  /** How many plain files the last `list` left out because it couldn't read their bytes. */
+  readonly unread: () => number;
   readonly read: (
     path: string,
     offset: number,
@@ -144,6 +146,28 @@ export const copyBounded = async (from: FileHandle, into: string, size: number) 
   } finally {
     await target.close();
   }
+};
+
+/**
+ * Whether nothing is at `path` under `root` by that exact spelling, in every part: on a file
+ * system that matches names without regard to case or normalization, a file or a folder above it
+ * renamed to another spelling leaves the old path gone, though it still opens.
+ */
+export const goneByName = async (root: string, path: string): Promise<boolean> => {
+  const absolute = join(root, ...path.split("/"));
+  const there = await lstat(absolute).then(
+    () => true,
+    (error: unknown) => (codeOf(error) === "ENOENT" ? false : undefined),
+  );
+  if (there !== true) return there === false;
+  let folder = root;
+  for (const part of path.split("/")) {
+    const names = await readdir(folder).catch(() => undefined);
+    if (names === undefined) return false;
+    if (!names.includes(part)) return true;
+    folder = join(folder, part);
+  }
+  return false;
 };
 
 /** A file's SHA-256, read without following a link. */
@@ -311,6 +335,7 @@ export const sharedTree = (
     return base;
   });
 
+  let lastUnread = 0;
   const list = attempt("Couldn't list the shared folder", async () => {
     const mirror = await mirrorNameMadeIfLost();
     await knownFromDisk();
@@ -318,6 +343,7 @@ export const sharedTree = (
     const held: string[] = [];
     const seen = new Set<string>();
     let complete = true;
+    let unread = 0;
     const hold = (path: string) => {
       if (held.length < MAX_HELD) held.push(path);
       else complete = false;
@@ -363,6 +389,7 @@ export const sharedTree = (
           continue;
         }
         const sha256 = await hashOf(absolute, path).catch(() => undefined);
+        if (sha256 === undefined) unread += 1;
         if (sha256 === undefined || sha256 === SHARED_ABSENT) continue;
         seen.add(path);
         entries.push({ path, size: info.size, mtimeMs: info.mtimeMs, sha256 });
@@ -382,6 +409,7 @@ export const sharedTree = (
         knownChanged = true;
       });
     }
+    lastUnread = unread;
     return { entries, held, complete, mirror };
   });
 
@@ -589,5 +617,14 @@ export const sharedTree = (
       }
     });
 
-  return { root: base, open: openFolder, list, read, write, remove, snapshot };
+  return {
+    root: base,
+    open: openFolder,
+    list,
+    unread: () => lastUnread,
+    read,
+    write,
+    remove,
+    snapshot,
+  };
 };

@@ -5,7 +5,7 @@ import type { PrGlyphEntry } from "@/components/pr-glyph";
 import { prGlyphOf, type PrGlyphSource } from "@/components/pr-glyph-model";
 import type { ReviewGlyphState } from "@/components/review-glyph";
 
-import { foldMergedChips, prChipsOf, prChipTone } from "./overview-pr-chips-model";
+import { chipsThatFit, foldMergedChips, prChipsOf, prChipTone } from "./overview-pr-chips-model";
 
 const entry = (
   number: number,
@@ -234,23 +234,58 @@ describe("a row's chips across repositories", () => {
     expect(chips.map((chip) => chip.repo)).toEqual([undefined, undefined]);
   });
 
-  it("names each PR's repository in place of its number once they span two", () => {
-    const chips = prChipsOf([inRepo("acme/web", 1109), inRepo("acme/api", 412)], []);
-    expect(chips.map((chip) => chip.repo)).toEqual(["web", "api"]);
-    expect(chips[1]!.label.startsWith("api: ")).toBe(true);
-  });
-
-  it("keeps the number beside a repository that has two of them", () => {
+  it("names each PR's repository once they span two, its whole name in the chip's", () => {
     const chips = prChipsOf(
       [inRepo("acme/web", 1109), inRepo("acme/api", 412), inRepo("Acme/API", 413)],
       [],
     );
-    expect(chips.map((chip) => chip.repo)).toEqual(["web", "api #412", "API #413"]);
+    expect(chips.map((chip) => chip.repo)).toEqual(["web", "api", "API"]);
+    expect(chips[1]!.label).toMatch(/^PR acme\/api#412 /);
   });
 
   it("leaves a closed PR out of the count", () => {
     const closed = { ...inRepo("acme/api", 9), glyph: prGlyphOf({ state: "CLOSED" }) };
     const chips = prChipsOf([inRepo("acme/web", 1109), closed], []);
     expect(chips.map((chip) => chip.repo)).toEqual([undefined]);
+  });
+});
+
+// Chips 100, 80 and 80 wide, their repositories' names 30 of that; a "+N" 20; gaps of 4.
+const fit = (room: number, more: Partial<Parameters<typeof chipsThatFit>[0]> = {}) =>
+  chipsThatFit({
+    chips: [100, 80, 80],
+    floors: [70, 50, 50],
+    rest: [],
+    plus: 20,
+    gap: 4,
+    room,
+    folded: 0,
+    ...more,
+  });
+
+describe("how many chips fit a row's line", () => {
+  it("draws every chip that fits whole and folds the rest into the count", () => {
+    expect(fit(268)).toBe(3);
+    expect(fit(267)).toBe(2);
+    expect(fit(208)).toBe(2);
+    expect(fit(207)).toBe(1);
+  });
+
+  it("leaves room for the count when chips were already past the first three", () => {
+    expect(fit(268, { folded: 1 })).toBe(2);
+  });
+
+  it("leaves room for the merged count and the run chip", () => {
+    expect(fit(268, { rest: [30] })).toBe(2);
+  });
+
+  it("keeps the first chip without its repository's name, else folds it too", () => {
+    expect(fit(124)).toBe(1);
+    expect(fit(94)).toBe(1);
+    expect(fit(93)).toBe(0);
+  });
+
+  it("keeps a lone PR's chip however short the line", () => {
+    expect(fit(10, { chips: [100], floors: [70] })).toBe(1);
   });
 });

@@ -52,7 +52,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
-import { sendFileTool, sharedFolderTools } from "./file-tools.ts";
+import { sendFileTool, sharedFolderTools, sharedManageTools } from "./file-tools.ts";
 import { sentFromMachinesHere } from "./sent-from-machines.ts";
 import { threadPlacesHere } from "../preview/places.ts";
 import { setPlanTool } from "./plan-tool.ts";
@@ -751,6 +751,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         showPanelTool(hub),
         sendFileTool(runtimes, store, sentFromMachines),
         ...sharedFolderTools(store, sharedFolders),
+        ...sharedManageTools(store, sharedFolders),
         showMockTool(runtimes, store, placesOf),
         ...sessionAppTools(runtimes, store),
         moveToWorktreeTool(runtimes, store, checkouts),
