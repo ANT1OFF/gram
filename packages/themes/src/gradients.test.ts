@@ -7,13 +7,14 @@ import {
   gradientAt,
   gradientCss,
   gradientPixels,
+  liftedForPageText,
   readableDepth,
   withGradient,
   type Gradient,
 } from "./gradients.ts";
 import { derivePalette } from "./palette.ts";
 import { PRESET_PALETTES } from "./presets.ts";
-import { pageTextReadsOn, surfaceAlphaOver, SURFACES_IDS } from "./scenes.ts";
+import { surfaceAlphaOver, SURFACES_IDS } from "./scenes.ts";
 
 const vivid = customGradient({
   top: "#ff0055",
@@ -23,32 +24,39 @@ const vivid = customGradient({
 });
 
 describe("gradients", () => {
-  // As the app draws it, with no wash over the gradient: at the depth Auto picks, text on the page
-  // itself reads; at that depth and at full depth, with the palette leaned toward the gradient or
-  // not, text on cards and on the sidebar reads at the opacity the levels give them.
+  // As the app draws it, with no wash over the gradient: at the depth Auto picks it is untouched
+  // and page text reads at 4.5:1. Past that, only the stops text cannot be read on give way, until
+  // main text holds 4.5:1 and quiet text 3:1 on the page (and so under the sidebar's thin veil).
+  // Text on cards holds 4.5:1 at the opacity the levels give them, with the palette leaned or not.
   it.each(PRESET_PALETTES.map((palette) => [palette.id, palette] as const))(
-    "keeps text at the contrast target over every gradient in %s",
+    "keeps text readable over every gradient in %s",
     (_, palette) => {
       const failures: string[] = [];
       const base = derivePalette(palette).colors;
       for (const gradient of [...GRADIENTS, vivid] as Gradient[]) {
         const auto = readableDepth(gradient, palette.mode, [base.fg, base["fg-muted"]]);
+        const calm = gradientAt(gradient, palette.mode, 0);
         for (const depth of [auto, 1]) {
           const shown = gradientAt(gradient, palette.mode, depth);
-          const pixels = gradientPixels(shown);
-          if (depth === auto && auto > 0 && !pageTextReadsOn(base, pixels, 4.5))
-            failures.push(`${gradient.id} page text at Auto`);
           for (const leaned of [palette, withGradient(palette, shown)]) {
             const { colors } = derivePalette(leaned);
+            const text = { main: colors.fg, quiet: colors["fg-muted"] };
+            const drawn = liftedForPageText(shown, calm, text);
+            if (leaned === palette && depth === auto && auto > 0 && drawn !== shown)
+              expect(gradientCss(drawn)).toBe(gradientCss(shown));
+            const pixels = gradientPixels(drawn);
+            for (const pixel of drawn.layers.flatMap((layer) => layer.stops.map((s) => s[1]))) {
+              if (contrastRatio(text.main, pixel) < 4.5) failures.push(`${gradient.id} page main`);
+              if (contrastRatio(text.quiet, pixel) < 3) failures.push(`${gradient.id} page quiet`);
+            }
             for (const surfaces of SURFACES_IDS) {
               const alpha = surfaceAlphaOver(colors, pixels, surfaces);
-              for (const pixel of pixels)
-                for (const surface of ["surface-3", "surface-1"] as const) {
-                  const under = composite(colors[surface], alpha, pixel);
-                  for (const key of ["fg", "fg-muted", "fg-subtle", "accent-text"] as const)
-                    if (contrastRatio(colors[key], under) < 4.5)
-                      failures.push(`${gradient.id} ${depth} ${surfaces} ${surface} ${key}`);
-                }
+              for (const pixel of pixels) {
+                const card = composite(colors["surface-3"], alpha, pixel);
+                for (const key of ["fg", "fg-muted", "fg-subtle", "accent-text"] as const)
+                  if (contrastRatio(colors[key], card) < 4.5)
+                    failures.push(`${gradient.id} ${depth} ${surfaces} card ${key}`);
+              }
             }
           }
         }

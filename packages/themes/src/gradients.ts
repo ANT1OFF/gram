@@ -324,6 +324,59 @@ export function readableDepth(
   return Math.floor(lo * 100) / 100;
 }
 
+const perStop = (
+  gradient: Gradient,
+  other: Gradient,
+  each: (stop: GradientStop, twin: GradientStop) => GradientStop,
+): Gradient => ({
+  ...gradient,
+  layers: gradient.layers.map((layer, l) => ({
+    ...layer,
+    stops: layer.stops.map((stop, i) => each(stop, other.layers[l]?.stops[i] ?? stop)),
+  })),
+});
+
+const LIFT_STEPS = 25;
+
+/**
+ * `shown` with each stop that page text cannot be read on moved toward the same stop of `calm`
+ * (the gradient at depth 0, where text always reads), only as far as that text needs: `main` text
+ * to `targets.main`, `quiet` text to `targets.quiet`. Stops text already reads on stay as they
+ * are, so a gradient keeps its light and its mid tones and only its far end gives way.
+ */
+export function liftedForPageText(
+  shown: Gradient,
+  calm: Gradient,
+  text: { readonly main: string; readonly quiet: string },
+  targets: { readonly main: number; readonly quiet: number } = { main: 4.5, quiet: 3 },
+): Gradient {
+  const reads = (color: string) =>
+    contrastRatio(text.main, color) >= targets.main &&
+    contrastRatio(text.quiet, color) >= targets.quiet;
+  return perStop(shown, calm, ([at, color, alpha], [, calmColor]) => {
+    for (let step = 0; step <= LIFT_STEPS; step++) {
+      const moved = mix(color, calmColor, step / LIFT_STEPS);
+      if (reads(moved)) return [at, moved, alpha];
+    }
+    return [at, calmColor, alpha];
+  });
+}
+
+/**
+ * A surface that follows a gradient: at each stop the surface's own lightness and a little of the
+ * stop's hue, at `alpha`. Laid over the gradient it continues it, where one flat colour would sit
+ * on it as a slab.
+ */
+export function surfaceFollowing(shown: Gradient, surface: string, alpha: number): Gradient {
+  const { l } = hexToOklch(surface);
+  return perStop(shown, shown, ([at, color, stopAlpha]) => {
+    const { c, h } = hexToOklch(color);
+    return [at, oklchToHex({ l, c: Math.min(c, FOLLOWING_SURFACE_CHROMA), h }), stopAlpha * alpha];
+  });
+}
+
+const FOLLOWING_SURFACE_CHROMA = 0.035;
+
 const num = (value: number) => Number(value.toFixed(3));
 const stopCss = ([at, color, alpha]: GradientStop) => {
   const hex = normalizeHex(color);

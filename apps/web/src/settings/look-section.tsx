@@ -151,7 +151,7 @@ export function LookRows({
           />
           <Choice
             label="Texture"
-            description="A fine pattern over the gradient. Grain also keeps a long gradient from banding."
+            description="A fine pattern over the gradient, or none. Grain keeps a long gradient from banding."
             keywords={["grain", "noise", "stipple", "lines", "linen", "pattern", "gradient"]}
             value={prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE}
             options={GRADIENT_TEXTURES}
@@ -261,7 +261,7 @@ function Depth({
     <SettingRow
       nested
       label="Depth"
-      description={`How much of its own light and dark shows. Past ${Math.round(readable * 100)}%, text off cards gets an outline.`}
+      description={`How much of its own light and dark shows. Past ${Math.round(readable * 100)}%, its far end eases so text reads.`}
       keywords={["strength", "intensity", "contrast", "gradient"]}
       htmlFor={id}
       testId="gradient-depth"

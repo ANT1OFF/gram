@@ -136,30 +136,19 @@
 :root[data-backdrop]:not([data-backdrop="off"])[data-mode="dark"]:not([data-contrast="more"]) {
   --edge-group: color-mix(in srgb, var(--fg) 10%, transparent);
 }
-/* Over a gradient drawn deeper than page text reads on (theme/backdrop-gradient.ts), text that
-   sits on the gradient itself takes an outline in the page colour, so the gradient stays as it
-   was made and is not washed. Text on a card, a menu, the sidebar or the title bar takes none:
-   those surfaces carry their own opacity. */
-:root[data-backdrop]:not([data-backdrop="off"]) main {
-  text-shadow: var(--page-text-halo, none);
-  -webkit-text-stroke: var(--page-text-outline, 0);
-  paint-order: stroke fill;
-}
+/* Over a gradient the sidebar, the title bar and panels follow it (`--chrome-follow`, written
+   with the gradient at run time): the surface's own lightness with each stop's hue, fixed to the
+   window as the gradient is, so the chrome continues the gradient and does not sit on it as one
+   flat colour. */
 :root[data-backdrop]:not([data-backdrop="off"])
-  main
-  :is(
-    [data-surface],
-    .bg-card,
-    .bg-surface-3,
-    .bg-popover,
-    .bg-background,
-    .bg-primary,
-    input,
-    textarea,
-    pre
-  ) {
-  text-shadow: none;
-  -webkit-text-stroke: 0;
+  :is([data-surface="chrome"], [data-surface="titlebar"], .bg-sidebar, .bg-panel) {
+  background-image: var(--chrome-follow, none);
+  background-attachment: fixed;
+}
+:root[data-backdrop]:not([data-backdrop="off"]):not([data-surfaces="solid"])
+  :is(.bg-sidebar, .bg-panel) {
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
 }
 @media (forced-colors: active) {
   #gram-backdrop {

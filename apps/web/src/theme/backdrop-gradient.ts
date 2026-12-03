@@ -5,9 +5,10 @@ import {
   gradientAt,
   gradientCss,
   gradientPixels,
+  liftedForPageText,
+  surfaceFollowing,
   isGradientId,
   paletteCss,
-  pageTextReadsOn,
   readableDepth,
   surfaceAlphaOver,
   SURFACES_IDS,
@@ -70,6 +71,8 @@ export const TEXTURE_LAYERS: Readonly<Record<GradientTexture, readonly string[]>
   linen: [threads(0, 3), threads(90, 9), FAINT_GRAIN],
 };
 
+const THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD = { solid: 1, frosted: 0.4, clear: 0.2 } as const;
+
 const rgba = (hex: string, alpha: number) => {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
   return alpha >= 1 ? hex : `rgba(${r}, ${g}, ${b}, ${alpha})`;
@@ -92,6 +95,8 @@ export interface GradientLook {
 
 export interface ShownGradient {
   readonly gradient: Gradient;
+  /** The same gradient at depth 0, where text always reads: what a too-dark stop gives way to. */
+  readonly calm: Gradient;
   /** The depth drawn, 0..1. */
   readonly depth: number;
   /** The deepest the palette's text reads on unwashed, 0..1. */
@@ -114,10 +119,13 @@ export function showGradient(
   const depth = look.depth === "auto" ? readable : look.depth / 100;
   const shown = gradientAt(gradient, palette.mode, depth);
   const { texture } = look;
-  if (!look.match) return { gradient: shown, depth, readable, palette, matched: false, texture };
+  const calm = gradientAt(gradient, palette.mode, 0);
+  if (!look.match)
+    return { gradient: shown, calm, depth, readable, palette, matched: false, texture };
   const leaned = withGradient(palette, shown);
   return {
     gradient: shown,
+    calm,
     depth,
     readable,
     matched: true,
@@ -132,30 +140,36 @@ export function showGradient(
 }
 
 /**
- * The palette, the surfaces' opacity over the gradient and the gradient itself, as one stylesheet.
- * The gradient is never washed: it is drawn at the depth asked. Cards, the sidebar and the title
- * bar take the opacity their text needs over it. Where the depth is past what page text reads on,
- * text that sits on the gradient itself gets an outline in the page colour (`--page-text-halo`).
+ * The palette, the surfaces over the gradient and the gradient itself, as one stylesheet. The
+ * gradient is never washed with the page colour. Past the depth page text reads on, only the
+ * stops that text cannot be read on give way, toward their own hue (`liftedForPageText`). The
+ * sidebar, the title bar and panels follow the gradient stop by stop as a thin veil
+ * (`--chrome-follow`), so text on them reads as page text does, and cards take the opacity their
+ * text needs over it.
  */
 export function gradientStyle(scene: string, shown: ShownGradient, surfaces: string): string {
   const level = oneOf(SURFACES_IDS, surfaces) ?? "solid";
   const { colors } = derivePalette(shown.palette);
-  const pixels = gradientPixels(shown.gradient);
-  const alpha = surfaceAlphaOver(colors, pixels, level);
-  const page = colors["surface-2"];
-  const halo = pageTextReadsOn(colors, pixels)
-    ? "none"
-    : [2, 5, 10].map((blur) => `0 0 ${blur}px ${page}`).join(", ");
+  const drawn = liftedForPageText(shown.gradient, shown.calm, {
+    main: colors.fg,
+    quiet: colors["fg-muted"],
+  });
+  const alpha = surfaceAlphaOver(colors, gradientPixels(drawn), level);
+  const chrome = surfaceFollowing(
+    drawn,
+    colors["surface-1"],
+    THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD[level],
+  );
   const leaned = shown.matched ? paletteCss(shown.palette, { within: { backdrop: scene } }) : "";
-  const layers = [...TEXTURE_LAYERS[shown.texture], gradientCss(shown.gradient)];
+  const layers = [...TEXTURE_LAYERS[shown.texture], gradientCss(drawn)];
   return (
     leaned +
     `:root[data-backdrop="${scene}"] {` +
     ` --thread-bg: transparent;` +
     ` --surface-3: ${rgba(colors["surface-3"], alpha)};` +
     ` --surface-alpha: ${alpha};` +
-    ` --page-text-halo: ${halo};` +
-    ` --page-text-outline: ${halo === "none" ? "0" : `2.5px ${page}`}; }` +
+    ` --chrome-bg: transparent;` +
+    ` --chrome-follow: ${gradientCss(chrome)}; }` +
     `#${LAYER_ID} { background: ${layers.join(", ")}; }`
   );
 }
