@@ -73,6 +73,7 @@ import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import { sharedFolderNote, type SharedNoteStatus } from "../shared/note.ts";
+import { withNamedSharedFiles } from "./named-shared.ts";
 import type { WorkerHostsShape } from "../host/worker-host.ts";
 import { attachedRulesFor } from "./attached-rules.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
@@ -136,6 +137,8 @@ export interface SessionLifecycleDeps {
   ) => Effect.Effect<
     { readonly path: string; readonly status: SharedNoteStatus | undefined } | undefined
   >;
+  /** Brings the shared-folder files `text` names to the thread's machine before it is delivered. */
+  readonly namedShared?: (thread: Thread, text: string, steer: boolean) => Effect.Effect<void>;
   /** The machines a thread's attached repos are on, to read their rules for its session. */
   readonly workerHosts: Pick<WorkerHostsShape, "get">;
 }
@@ -191,6 +194,7 @@ const sessionLifecycle = ({
   markShutdownFailed,
   currentAppTools,
   sharedFolder,
+  namedShared,
   workerHosts,
 }: SessionLifecycleDeps & {
   readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
@@ -689,7 +693,10 @@ const sessionLifecycle = ({
           rt,
           Effect.gen(function* () {
             hooks.admitted(session.reattached === true);
-            rt.session = session;
+            rt.session =
+              namedShared === undefined
+                ? session
+                : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
             if (arrival.marker !== undefined)
               yield* appendDataPart(
