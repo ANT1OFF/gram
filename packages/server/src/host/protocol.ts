@@ -83,7 +83,7 @@ import type { HostThreadPlaces } from "./thread-places.ts";
 import type { HostCheckRequest, HostChecks } from "./checks.ts";
 import type { HostFiles } from "./files.ts";
 import type { HostFolders } from "./folders.ts";
-import { type HostShared, sharedOf } from "../shared/host-shared.ts";
+import { type HostShared, sharedCalls, sharedServed } from "../shared/host-shared.ts";
 import { type HostSessionCarry, sessionCarryCalls, sessionCarryServed } from "./session-carry.ts";
 import { NOT_A_CLAUDE_TOKEN } from "./host-config.ts";
 import type { HostGit } from "./git.ts";
@@ -296,14 +296,7 @@ const handlersFor = (host: HostService) => {
       "host.attachments.put": ({ threadId, name, data }) =>
         host.attachments.put(threadId, name, data),
       "host.attachments.remove": ({ threadId }) => host.attachments.remove(threadId),
-      "host.shared.open": ({ workspaceId }) => sharedOf(host.shared).open(workspaceId),
-      "host.shared.list": ({ workspaceId }) => sharedOf(host.shared).list(workspaceId),
-      "host.shared.read": ({ workspaceId, path, offset, length }) =>
-        sharedOf(host.shared).read(workspaceId, path, offset, length),
-      "host.shared.write": ({ workspaceId, ...write }) =>
-        sharedOf(host.shared).write(workspaceId, write),
-      "host.shared.remove": ({ workspaceId, path, ifMatch }) =>
-        sharedOf(host.shared).remove(workspaceId, path, ifMatch),
+      ...sharedServed(host.shared),
       ...sessionCarryServed(host.sessionCarry),
       "host.threadPlaces.make": ({ threadId, files }) =>
         host.threadPlaces === undefined
@@ -1189,16 +1182,11 @@ export const connectHost = (
             : unavailable(HOST_NOT_ANSWERING),
         ),
       );
-    const shared: HostShared<InvalidState | HostFailed | HostUnavailable> = {
-      open: (workspaceId) => sharedCall(client["host.shared.open"]({ workspaceId })),
-      list: (workspaceId) => sharedCall(client["host.shared.list"]({ workspaceId })),
-      read: (workspaceId, path, offset, length) =>
-        sharedCall(client["host.shared.read"]({ workspaceId, path, offset, length })),
-      write: (workspaceId, write) =>
-        sharedCall(client["host.shared.write"]({ workspaceId, ...write })),
-      remove: (workspaceId, path, ifMatch) =>
-        sharedCall(client["host.shared.remove"]({ workspaceId, path, ifMatch })),
-    };
+    const shared: HostShared<InvalidState | HostFailed | HostUnavailable> = sharedCalls(
+      client,
+      sharedCall,
+      hostServes(hello, "shared-lazy"),
+    );
     const threadPlaces: HostThreadPlaces = {
       make: (threadId, laid) =>
         invalidCall(client["host.threadPlaces.make"]({ threadId, files: laid })),

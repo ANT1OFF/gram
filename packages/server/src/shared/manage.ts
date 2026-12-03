@@ -201,8 +201,10 @@ export const sharedManage = (deps: {
   const hereFor = (thread: Thread, workspaceId: WorkspaceId) => {
     const checkout = effectiveCheckout(thread);
     if (isLocalHost(checkout)) return () => true;
-    const agreed = deps.rounds.get(keyOf(hostOf(checkout), workspaceId))?.agreed ?? {};
-    return (version: SharedVersion) => agreed[version.path] === version.sha256;
+    const last = deps.rounds.get(keyOf(hostOf(checkout), workspaceId));
+    const agreed = last?.agreed ?? {};
+    return (version: SharedVersion) =>
+      agreed[version.path] === version.sha256 && last?.remote.has(version.path) !== true;
   };
 
   const ls = (thread: Thread, query: SharedLsQuery) =>
