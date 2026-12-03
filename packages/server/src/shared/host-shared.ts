@@ -4,6 +4,7 @@ import { isSharedWorkspaceId, type SharedListing, type SharedPart } from "@gram/
 import * as Effect from "effect/Effect";
 import { join, resolve } from "node:path";
 import type { SharedSide } from "./sync.ts";
+import { withStandIns } from "./stand-in-tree.ts";
 import { sharedTree, type SharedTree, type SharedWrite } from "./tree.ts";
 
 /** A machine's shared-folder mirrors, by workspace; `E` is how a call fails. */
@@ -47,28 +48,33 @@ export const sideOf = <E>(shared: HostShared<E>, workspaceId: WorkspaceId): Shar
   remove: (path, ifMatch) => shared.remove(workspaceId, path, ifMatch),
 });
 
-/** A tree for each workspace under `root`, made as each is first named. */
-export const sharedTrees = (
+/** A tree for each workspace under `root`, made as each is first named, as `kind` makes it. */
+export const sharedTrees = <T extends SharedTree>(
   root: string,
-  optionsOf: (workspaceId: string) => Parameters<typeof sharedTree>[2] = () => ({}),
+  optionsOf: (workspaceId: string) => Parameters<typeof sharedTree>[2],
+  kind: (tree: SharedTree) => T,
 ) => {
   const base = resolve(root);
-  const trees = new Map<string, SharedTree>();
-  return (workspaceId: string): Effect.Effect<SharedTree, InvalidState> => {
+  const trees = new Map<string, T>();
+  return (workspaceId: string): Effect.Effect<T, InvalidState> => {
     if (!isSharedWorkspaceId(workspaceId))
       return Effect.fail(new InvalidState({ message: `Not a workspace id: ${workspaceId}` }));
     let tree = trees.get(workspaceId);
     if (tree === undefined) {
-      tree = sharedTree(join(base, workspaceId), undefined, optionsOf(workspaceId));
+      tree = kind(sharedTree(join(base, workspaceId), undefined, optionsOf(workspaceId)));
       trees.set(workspaceId, tree);
     }
     return Effect.succeed(tree);
   };
 };
 
-/** This machine's mirrors under `root`, as its host serves them. */
+/**
+ * This machine's mirrors under `root`, as its host serves them: each knows stand-ins, so a file a
+ * lazy round left on the control plane is listed as `remote`, never as missing, whether or not
+ * this host still names `shared-lazy`.
+ */
 export const sharedOnHost = (root: string): HostShared<InvalidState> => {
-  const treeOf = sharedTrees(root);
+  const treeOf = sharedTrees(root, () => ({}), withStandIns);
   return {
     open: (workspaceId) =>
       treeOf(workspaceId).pipe(

@@ -206,14 +206,17 @@ export const makeSharedFolders = (
   },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) =>
-      versions === undefined
-        ? {}
-        : {
-            claimReplaced: (held, size) =>
-              store?.claimReplaced(WorkspaceId.make(workspaceId), held, size) ??
-              Promise.resolve(undefined),
-          },
+    const treeOf = sharedTrees(
+      join(dataDir, "shared"),
+      (workspaceId) =>
+        versions === undefined
+          ? {}
+          : {
+              claimReplaced: (held, size) =>
+                store?.claimReplaced(WorkspaceId.make(workspaceId), held, size) ??
+                Promise.resolve(undefined),
+            },
+      (tree) => tree,
     );
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();

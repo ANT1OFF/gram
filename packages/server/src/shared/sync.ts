@@ -10,6 +10,7 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { SharedToolDelete } from "./shared-log.ts";
+import { standingFor } from "./stand-in.ts";
 import type { SharedWrite } from "./tree.ts";
 
 /** What agents' tools deleted on purpose, by path; `"unknown"` when it couldn't be read. */
@@ -72,6 +73,8 @@ export type SharedStep =
       readonly on: "server" | "host";
       readonly path: string;
       readonly ifMatch: string;
+      /** It drops a stand-in on the machine, never a file: nothing is lost by it. */
+      readonly standIn?: true;
     };
 
 export interface SharedPlan {
@@ -138,6 +141,12 @@ export const tooManyDeletes = (
  * nothing. A machine holding anything else holds an edit, which goes up. `"unknown"` means the
  * tombstones couldn't be read: then the round leaves every file the control plane lacks as it is,
  * neither deleted nor copied up, and names them in `unread`.
+ *
+ * A stand-in's name (`stand-in.ts`) is never carried, from either side, and a path whose stand-in
+ * the machine lists as a plain file (a host from before stand-ins) is held there. A `remote` entry,
+ * a stand-in on the machine, never goes up: the control plane's version comes down over it, or,
+ * when the control plane has none, the stand-in is dropped, a delete that loses nothing and so
+ * counts toward no refusal.
  */
 export const planRound = (
   server: SharedListing,
@@ -153,6 +162,7 @@ export const planRound = (
     const paths = first.steps.flatMap((step) =>
       step.kind === "delete" &&
       step.on === on &&
+      step.standIn !== true &&
       !(on === "host" && intended !== "unknown" && intended.has(step.path))
         ? [step.path]
         : [],
@@ -175,24 +185,39 @@ const planFiles = (
   const onServer = byPath(server);
   const onHost = byPath(host);
   const held = new Set([...server.held, ...host.held]);
+  for (const path of [...host.entries.map((entry) => entry.path), ...host.held]) {
+    const beside = standingFor(path);
+    if (beside !== undefined) held.add(beside);
+  }
   const paths = new Set([...onServer.keys(), ...onHost.keys(), ...Object.keys(base)]);
   const steps: SharedStep[] = [];
   const settled: Record<string, string> = {};
   const unread: string[] = [];
   for (const path of [...paths].toSorted()) {
     const was = base[path];
-    if (held.has(path) || isSharedHeldName(path)) {
+    const s = onServer.get(path);
+    const h = onHost.get(path);
+    if (
+      held.has(path) ||
+      isSharedHeldName(path) ||
+      standingFor(path) !== undefined ||
+      s?.remote === true
+    ) {
       if (was !== undefined) settled[path] = was;
       continue;
     }
-    const s = onServer.get(path);
-    const h = onHost.get(path);
     if ((s === undefined && !server.complete) || (h === undefined && !host.complete)) {
       if (was !== undefined) settled[path] = was;
       continue;
     }
-    if (s?.sha256 === h?.sha256) {
+    if (s?.sha256 === h?.sha256 && h?.remote !== true) {
       if (s !== undefined) settled[path] = s.sha256;
+      continue;
+    }
+    if (h?.remote === true) {
+      if (s !== undefined)
+        steps.push({ kind: "copy", from: "server", entry: s, ifMatch: h.sha256 });
+      else steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256, standIn: true });
       continue;
     }
     if (s === undefined && h !== undefined && intended === "unknown") {
