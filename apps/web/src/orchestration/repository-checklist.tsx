@@ -31,9 +31,24 @@ export const checklistRows = (
   return [...extra, ...reconciled];
 };
 
+/** From how many rows a searchable checklist offers its filter. */
+export const FILTER_FROM = 8;
+
+/** The rows whose name or folder holds `query`, ignoring case. */
+export const filterRows = (rows: readonly RepositoryCandidate[], query: string) => {
+  const wanted = query.trim().toLowerCase();
+  return wanted === ""
+    ? rows
+    : rows.filter(
+        (repo) =>
+          repo.name.toLowerCase().includes(wanted) || repo.root.toLowerCase().includes(wanted),
+      );
+};
+
 /**
  * A workspace's repositories as checkboxes: the known ones, then every repository found directly in
- * the default folder and the clone folder. Ticking one Gram doesn't know yet adds it first.
+ * the default folder and the clone folder. Ticking one Gram doesn't know yet adds it first. A
+ * searchable one with many rows offers a filter above them.
  */
 export function RepositoryChecklist({
   projects,
@@ -45,6 +60,7 @@ export function RepositoryChecklist({
   className,
   empty,
   hidePicked = false,
+  searchable = false,
 }: {
   projects: readonly Project[];
   picked: readonly ProjectId[];
@@ -58,6 +74,8 @@ export function RepositoryChecklist({
   empty: ReactNode;
   /** Lists only what isn't picked, for a form that shows its picks on their own. */
   hidePicked?: boolean;
+  /** Offers a filter over the rows from `FILTER_FROM` of them, focused as it mounts. */
+  searchable?: boolean;
 }) {
   const home = useHome();
   const api = useApi();
@@ -68,12 +86,15 @@ export function RepositoryChecklist({
   });
   const [adding, setAdding] = useState<string>();
   const [error, setError] = useState<string>();
+  const [query, setQuery] = useState("");
   useEffect(() => onPendingChange?.(adding !== undefined), [adding, onPendingChange]);
 
   const all = checklistRows(data?.repos ?? [], projects, picked);
-  const rows = hidePicked
+  const listed = hidePicked
     ? all.filter((repo) => repo.projectId === undefined || !picked.includes(repo.projectId))
     : all;
+  const filtering = searchable && listed.length >= FILTER_FROM;
+  const rows = filtering ? filterRows(listed, query) : listed;
 
   const add = (root: string) => {
     if (adding !== undefined) return;
@@ -90,37 +111,54 @@ export function RepositoryChecklist({
   };
 
   if (data === undefined) return null;
-  if (rows.length === 0) return empty;
+  if (listed.length === 0) return empty;
   return (
     <>
-      <ul data-testid={testId} className={className}>
-        {rows.map((repo, i) => (
-          <li key={repo.projectId ?? repo.root}>
-            <label
-              title={repo.root}
-              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent/30"
-            >
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                {...(autofocus && i === 0 ? { "data-autofocus": true } : {})}
-                checked={repo.projectId !== undefined && picked.includes(repo.projectId)}
-                disabled={adding === repo.root}
-                onChange={(event) => {
-                  const included = event.target.checked;
-                  if (repo.projectId !== undefined) onToggle(repo.projectId, included);
-                  else if (included) add(repo.root);
-                }}
-              />
-              <FolderGit2 aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
-              <span className="shrink-0">{repo.name}</span>
-              <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">
-                {folderPlace(repo.root, home)}
-              </span>
-            </label>
-          </li>
-        ))}
-      </ul>
+      {filtering && (
+        <input
+          type="search"
+          aria-label="Filter repositories"
+          placeholder={`Filter ${listed.length} repositories`}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          className="h-7 w-full max-w-sm rounded-md border border-input bg-transparent px-2 text-meta outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      )}
+      {rows.length === 0 ? (
+        <p className="px-1 text-meta text-muted-foreground">No repository matches “{query}”.</p>
+      ) : (
+        <ul data-testid={testId} className={className}>
+          {rows.map((repo, i) => (
+            <li key={repo.projectId ?? repo.root}>
+              <label
+                title={repo.root}
+                className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent/30"
+              >
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  {...(autofocus && i === 0 ? { "data-autofocus": true } : {})}
+                  checked={repo.projectId !== undefined && picked.includes(repo.projectId)}
+                  disabled={adding === repo.root}
+                  onChange={(event) => {
+                    const included = event.target.checked;
+                    if (repo.projectId !== undefined) onToggle(repo.projectId, included);
+                    else if (included) add(repo.root);
+                  }}
+                />
+                <FolderGit2 aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+                <span className="shrink-0">{repo.name}</span>
+                <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">
+                  {folderPlace(repo.root, home)}
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
       {error !== undefined && <FormError message={error} />}
     </>
   );

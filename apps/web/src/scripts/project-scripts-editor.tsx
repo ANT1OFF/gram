@@ -6,8 +6,8 @@ import {
   type ProjectScript,
   type ScriptSuggestion,
 } from "@gram/contracts";
-import { Pencil, Trash2, X } from "lucide-react";
-import { useId, useState, type KeyboardEvent } from "react";
+import { ChevronRight, Pencil, Trash2, X } from "lucide-react";
+import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { SHORTCUT_CATALOG } from "@/keyboard/catalog";
@@ -62,15 +62,61 @@ const scriptOf = (draft: Draft): ProjectScript => ({
   ...(draft.shortcut === undefined ? {} : { shortcut: draft.shortcut }),
 });
 
+const FILTER_FROM = 8;
+
+/** The found scripts whose name or command holds `query`, ignoring case. */
+export const filterSuggestions = (suggestions: readonly ScriptSuggestion[], query: string) => {
+  const wanted = query.trim().toLowerCase();
+  return wanted === ""
+    ? suggestions
+    : suggestions.filter(
+        (suggestion) =>
+          suggestion.name.toLowerCase().includes(wanted) ||
+          suggestion.command.toLowerCase().includes(wanted),
+      );
+};
+
+/** Where scripts are saved, and that only a person runs one. */
+export function ScriptsFileNote({ projects = 1 }: { projects?: number }) {
+  return (
+    <p className="text-meta text-muted-foreground">
+      Saved in <code className="font-mono">{SCRIPTS_FILE}</code> in{" "}
+      {projects > 1 ? "each project's folder" : "the project's folder"}, which you can also edit by
+      hand. Only your click or key runs one; agents can't.
+    </p>
+  );
+}
+
 /**
  * A project's scripts to add, edit and remove, with one-click Add for what its `package.json` and
- * Makefile name. Every change saves to `.gram/scripts.json` at once; nothing here runs a script.
+ * Makefile name, folded under "Found in this project" until opened. Every change saves to
+ * `.gram/scripts.json` at once; nothing here runs a script.
  */
-export function ProjectScriptsEditor({ projectId }: { projectId: ProjectId }) {
+export function ProjectScriptsEditor({
+  projectId,
+  label,
+  foundOpen = false,
+  note = true,
+}: {
+  projectId: ProjectId;
+  /** The project's name, for a list of several: on the line with its actions while it has none. */
+  label?: ReactNode;
+  /** Whether "Found in this project" starts open. */
+  foundOpen?: boolean;
+  /** Whether to say where scripts are saved, left off where a list of several says it once. */
+  note?: boolean;
+}) {
   const { data, isPending, isError } = useProjectScripts(projectId);
   const { save, saving, error, reset } = useSaveProjectScripts(projectId);
   const [editing, setEditing] = useState<number | "new">();
+  const [query, setQuery] = useState("");
+  const [showFound, setShowFound] = useState(foundOpen);
+  const foundId = useId();
   const scripts = data?.scripts ?? [];
+  const heading =
+    label === undefined ? undefined : (
+      <span className="min-w-24 truncate font-medium">{label}</span>
+    );
 
   const write = async (next: readonly ProjectScript[]) => {
     reset();
@@ -82,15 +128,27 @@ export function ProjectScriptsEditor({ projectId }: { projectId: ProjectId }) {
     }
   };
 
-  if (isPending) return <p className="text-meta text-muted-foreground">Loading scripts…</p>;
-  if (isError || data === undefined)
-    return <p className="text-meta text-danger-text">Couldn't read this project's scripts.</p>;
+  if (isPending || isError || data === undefined)
+    return (
+      <p className="flex flex-wrap items-center gap-x-3 text-meta">
+        {heading}
+        {isPending ? (
+          <span className="text-muted-foreground">Loading scripts…</span>
+        ) : (
+          <span className="text-danger-text">Couldn't read this project's scripts.</span>
+        )}
+      </p>
+    );
 
   const add = (suggestion: ScriptSuggestion) =>
     void write([...scripts, { name: suggestion.name, command: suggestion.command }]);
+  const headingAbove = scripts.length > 0 || editing === "new";
+  const found = data.suggestions;
+  const shown = found.length >= FILTER_FROM ? filterSuggestions(found, query) : found;
 
   return (
-    <div data-testid="project-scripts-editor" className="flex flex-col gap-3 text-reading">
+    <div data-testid="project-scripts-editor" className="flex flex-col gap-2 text-reading">
+      {headingAbove && heading}
       {data.problem !== undefined && (
         <p role="alert" className="text-meta text-danger-text">
           {data.problem} Saving here replaces it.
@@ -116,7 +174,7 @@ export function ProjectScriptsEditor({ projectId }: { projectId: ProjectId }) {
               <li
                 key={script.name}
                 data-testid="project-script"
-                className="flex items-center gap-2 py-1.5"
+                className="flex items-center gap-2 py-1"
               >
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="flex items-center gap-2">
@@ -155,7 +213,7 @@ export function ProjectScriptsEditor({ projectId }: { projectId: ProjectId }) {
           )}
         </ul>
       )}
-      {editing === "new" ? (
+      {editing === "new" && (
         <ScriptForm
           others={scripts}
           saving={saving}
@@ -164,60 +222,96 @@ export function ProjectScriptsEditor({ projectId }: { projectId: ProjectId }) {
             if (await write([...scripts, next])) setEditing(undefined);
           }}
         />
-      ) : (
-        <Button
-          size="sm"
-          variant="outline"
-          className="w-fit"
-          data-testid="add-project-script"
-          disabled={saving}
-          onClick={() => setEditing("new")}
-        >
-          Add project script
-        </Button>
       )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {!headingAbove && heading}
+        {editing !== "new" && (
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="add-project-script"
+            disabled={saving}
+            onClick={() => setEditing("new")}
+          >
+            Add project script
+          </Button>
+        )}
+        {found.length > 0 && (
+          <button
+            type="button"
+            data-testid="script-suggestions-toggle"
+            aria-expanded={showFound}
+            aria-controls={foundId}
+            onClick={() => setShowFound(!showFound)}
+            className="flex min-h-7 items-center gap-1 rounded-sm px-1 text-meta text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn(
+                "size-icon-chip shrink-0 transition-transform duration-(--dur-fast)",
+                showFound && "rotate-90",
+              )}
+            />
+            Found in this project · {found.length}
+          </button>
+        )}
+      </div>
       {error !== undefined && (
         <p role="alert" className="text-meta text-danger-text">
           {error}
         </p>
       )}
-      {data.suggestions.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <p className={LABEL}>Found in this project</p>
-          <ul data-testid="script-suggestions" className="flex flex-col">
-            {data.suggestions.map((suggestion) => (
-              <li
-                key={`${suggestion.source}:${suggestion.name}`}
-                data-testid="script-suggestion"
-                className="flex items-center gap-2 py-1"
-              >
-                <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <span className="truncate">{suggestion.name}</span>
-                  <span className="truncate font-mono text-meta text-muted-foreground">
-                    {suggestion.command}
-                  </span>
-                </div>
-                <span className="shrink-0 text-meta text-muted-foreground">
-                  {suggestion.source}
-                </span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  aria-label={`Add ${suggestion.name}`}
-                  disabled={saving}
-                  onClick={() => add(suggestion)}
+      {found.length > 0 && showFound && (
+        <div id={foundId} className="flex flex-col gap-1">
+          {found.length >= FILTER_FROM && (
+            <input
+              type="search"
+              aria-label="Filter found scripts"
+              placeholder={`Filter ${found.length} scripts`}
+              autoComplete="off"
+              spellCheck={false}
+              className="h-7 w-full max-w-sm rounded-md border border-input bg-transparent px-2 text-meta outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
+          {shown.length === 0 ? (
+            <p className="px-1 text-meta text-muted-foreground">
+              No found script matches “{query}”.
+            </p>
+          ) : (
+            <ul data-testid="script-suggestions" className="flex max-h-72 flex-col overflow-y-auto">
+              {shown.map((suggestion) => (
+                <li
+                  key={`${suggestion.source}:${suggestion.name}`}
+                  data-testid="script-suggestion"
+                  className="flex min-h-7 items-center gap-2 rounded-md px-1 hover:bg-accent/30"
                 >
-                  Add
-                </Button>
-              </li>
-            ))}
-          </ul>
+                  <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                    <span className="shrink-0">{suggestion.name}</span>
+                    <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">
+                      {suggestion.command}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-meta text-muted-foreground phone:hidden">
+                    {suggestion.source}
+                  </span>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={`Add ${suggestion.name}`}
+                    disabled={saving}
+                    onClick={() => add(suggestion)}
+                  >
+                    Add
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
-      <p className="text-meta text-muted-foreground">
-        Saved in <code className="font-mono">{SCRIPTS_FILE}</code> in the project's folder, which
-        you can also edit by hand. Only your click or key runs one; agents can't.
-      </p>
+      {note && <ScriptsFileNote />}
     </div>
   );
 }

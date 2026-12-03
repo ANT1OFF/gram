@@ -29,7 +29,7 @@ export function ProjectScriptsDialog({
       onClose={onClose}
       className="w-[min(40rem,92vw)]"
     >
-      <ProjectScriptsEditor projectId={projectId} />
+      <ProjectScriptsEditor projectId={projectId} foundOpen />
       <div className="flex justify-end">
         <Dialog.Close render={<Button type="button" size="sm" variant="outline" />}>
           Done

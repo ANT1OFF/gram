@@ -18,6 +18,7 @@ import { PATH_MENTION_SHOTS } from "./path-mention-shots";
 import { SELECTION_NOTE_SHOTS } from "./selection-note-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
+import { WORKSPACE_SETTINGS_SHOTS } from "./workspace-settings-shots";
 
 // The screens `bun run --filter @gram/web pr:shots` can capture for a PR's before/after images.
 // The working tree's list drives both runs: the base checkout serves the app, these drive it. So a
@@ -3158,6 +3159,7 @@ export const SHOTS: readonly Shot[] = [
   ...MACHINE_MARKER_SHOTS,
   ...SENT_WORKER_SHOTS,
   ...START_FROM_SHOTS,
+  ...WORKSPACE_SETTINGS_SHOTS,
   ...OLDER_SERVER_SHOTS,
   ...KEPT_WORK_GONE_SHOTS,
   ...PHONE_ACCESS_SHOTS,
