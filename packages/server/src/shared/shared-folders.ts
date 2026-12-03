@@ -39,6 +39,7 @@ import { sharedTrees, sideOf } from "./host-shared.ts";
 import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
+import { namedSharedPaths } from "../runtime/named-shared.ts";
 import { sharedLog } from "./shared-log.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
@@ -71,6 +72,11 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
+/**
+ * How long a message to a thread on another machine waits for the shared-folder files it names to
+ * reach that machine before it is delivered without them.
+ */
+export const SHARED_NAMED_WAIT = Duration.seconds(30);
 /**
  * How long a stop's flush spends sending the machine's files up, across its workspaces, counted
  * from when it is asked: waiting for a round under way, listing and copying all come out of it.
@@ -149,6 +155,13 @@ export interface SharedFoldersShape {
    */
   readonly pin: (thread: Thread, paths: ReadonlyArray<string>) => Effect.Effect<void>;
   /**
+   * Before `text` reaches a thread on another machine: the files it names as `<shared>/…` that the
+   * control plane has and that machine doesn't hold at that version are pinned and brought there,
+   * round after round, for at most `SHARED_NAMED_WAIT`. Never fails: what didn't arrive in time
+   * follows, and `shared_get` waits for it.
+   */
+  readonly bringNamed: (thread: Thread, text: string) => Effect.Effect<void>;
+  /**
    * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
    * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
    */
@@ -206,6 +219,7 @@ export const makeSharedFolders = (
     readonly round: Duration.Input;
     readonly firstCopy: Duration.Input;
     readonly flushSends?: Duration.Input;
+    readonly named?: Duration.Input;
     readonly flushGivesUp?: Duration.Input;
   } = {
     round: SHARED_ROUND_WAIT,
@@ -659,6 +673,33 @@ export const makeSharedFolders = (
         pinned.set(key, set);
       });
 
+    const bringNamed: SharedFoldersShape["bringNamed"] = (thread, text) =>
+      Effect.gen(function* () {
+        const workspaceId = thread.workspaceId;
+        const checkout = effectiveCheckout(thread);
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        if (isLocalHost(checkout) || thread.role === "dream") return;
+        const named = namedSharedPaths(text);
+        if (named.length === 0) return;
+        const behind = Effect.filter(named, (path) =>
+          arrival(thread, path).pipe(
+            Effect.map((at) => at?.sha256 !== undefined && at.held === undefined && !at.there),
+          ),
+        );
+        const waiting = yield* behind;
+        if (waiting.length === 0) return;
+        yield* pin(thread, waiting);
+        const hostId = hostOf(checkout);
+        const until =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(waits.named ?? SHARED_NAMED_WAIT);
+        while ((yield* Clock.currentTimeMillis) < until) {
+          const left = until - (yield* Clock.currentTimeMillis);
+          const done = yield* round(hostId, workspaceId).pipe(Effect.timeoutOption(left));
+          if (done._tag === "None" || done.value === undefined) return;
+          if ((yield* behind).length === 0) return;
+        }
+      }).pipe(Effect.catchCause(() => Effect.void));
+
     const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
 
     const manage = sharedManage({
@@ -684,6 +725,7 @@ export const makeSharedFolders = (
       arrival,
       filesUnder,
       pin,
+      bringNamed,
       forSession,
       folderOf,
       flush,

@@ -467,3 +467,25 @@ describe("a record written before rounds kept the machine's stand-ins", () => {
     expect(await text(server.root, "z/a.png")).toBe(`${BIG}z/a.png`);
   });
 });
+
+describe("files a message names", () => {
+  it("reach a lazy machine before the message does", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "handoff/frames.bin", BIG));
+          yield* Effect.promise(() => put(own, "other.bin", `${BIG}other`));
+          const mirror = (yield* folders.forSession(thread))!;
+          expect(yield* Effect.promise(() => exists(mirror, "handoff/frames.bin"))).toBe(false);
+          yield* folders.bringNamed(thread, "Start from <shared>/handoff/frames.bin.");
+          expect(yield* Effect.promise(() => text(mirror, "handoff/frames.bin"))).toBe(BIG);
+          expect(yield* Effect.promise(() => exists(mirror, "other.bin"))).toBe(false);
+          expect(yield* folders.arrival(thread, "handoff/frames.bin")).toMatchObject({
+            there: true,
+          });
+        }),
+      ),
+    );
+  });
+});

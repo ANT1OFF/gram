@@ -962,6 +962,7 @@ const make = Effect.gen(function* () {
       shutdownFailed = true;
     },
     sharedFolder: (thread) => sessionFolder(sharedFolders, thread),
+    ...(sharedFolders === undefined ? {} : { namedShared: sharedFolders.bringNamed }),
     workerHosts,
     currentAppTools: () => appTools,
   });
