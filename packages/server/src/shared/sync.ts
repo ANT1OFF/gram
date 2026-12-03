@@ -5,13 +5,14 @@ import {
   type SharedEntry,
   type SharedListing,
   type SharedPart,
+  SHARED_FOLDER_MAX_BYTES,
   type SharedStandInPlace,
 } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { SharedToolDelete } from "./shared-log.ts";
-import { lazyBodies, SHARED_LAZY_SMALL_BYTES, type SharedLazy } from "./lazy.ts";
+import { lazyBodies, SHARED_LAZY_SMALL_BYTES, type SharedLazy, smallBodies } from "./lazy.ts";
 import { standingFor } from "./stand-in.ts";
 import type { SharedWrite } from "./tree.ts";
 
@@ -84,6 +85,8 @@ export type SharedStep =
       readonly kind: "standIn";
       readonly entry: SharedEntry;
       readonly ifMatch: string;
+      /** In place of the machine's own unchanged file at `ifMatch`, the copy being past its cap. */
+      readonly evict?: true;
     }
   | {
       readonly kind: "delete";
@@ -168,6 +171,11 @@ export const tooManyDeletes = (
  * `tooManyDeletes` as any delete on the machine does, past a tool's own deletes, so they can't
  * hide a loss on the control plane; a refused one leaves the stand-in and what was agreed for it.
  * When the tools' deletes can't be read, no stand-in is dropped.
+ *
+ * Once what a lazy machine keeps would pass its cap (`SharedLazy.capBytes`), files go back to
+ * stand-ins: only files the two sides agree on and neither changed, none the round brings or sends,
+ * none it is sent at once for being small, those asked for longest ago first and never asked for
+ * before any. The machine checks each is still that version before it lets it go (`evict`).
  */
 export const planRound = (
   server: SharedListing,
@@ -197,7 +205,8 @@ export const planRound = (
     const why = tooManyDeletes(paths, agreed);
     if (why !== undefined) refused.push({ on, paths, why });
   }
-  if (refused.length === 0) return { ...first, refused, agreed };
+  if (refused.length === 0)
+    return withLeastAskedEvictedPastCap({ ...first, refused, agreed }, server, host, lazy);
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
   const standIns = new Set(
@@ -211,7 +220,56 @@ export const planRound = (
     const was = agreed[path];
     if (was !== undefined) again.settled[path] = was;
   }
-  return { ...again, refused, agreed: kept };
+  return withLeastAskedEvictedPastCap({ ...again, refused, agreed: kept }, server, host, lazy);
+};
+
+const withLeastAskedEvictedPastCap = (
+  plan: SharedPlan,
+  server: SharedListing,
+  host: SharedListing,
+  lazy: SharedLazy | undefined,
+): SharedPlan => {
+  if (lazy === undefined) return plan;
+  const cap = lazy.capBytes ?? SHARED_FOLDER_MAX_BYTES;
+  const onServer = byPath(server);
+  const kept = new Map<string, number>();
+  for (const entry of host.entries) if (entry.remote !== true) kept.set(entry.path, entry.size);
+  const touched = new Set<string>();
+  for (const step of plan.steps) {
+    const path = step.kind === "delete" ? step.path : step.entry.path;
+    touched.add(path);
+    if (step.kind === "copy" && step.from === "server") kept.set(path, step.entry.size);
+    if (step.kind === "delete" && step.on === "host") kept.delete(path);
+  }
+  let bytes = [...kept.values()].reduce((sum, size) => sum + size, 0);
+  if (bytes <= cap) return plan;
+  const small = smallBodies(server);
+  const asked = (path: string) => lazy.askedAt?.get(path) ?? Number.NEGATIVE_INFINITY;
+  const candidates = host.entries
+    .filter((entry) => {
+      const s = onServer.get(entry.path);
+      return (
+        entry.remote !== true &&
+        s !== undefined &&
+        s.sha256 === entry.sha256 &&
+        plan.settled[entry.path] === entry.sha256 &&
+        !touched.has(entry.path) &&
+        !small.has(entry.path)
+      );
+    })
+    .toSorted((a, b) => asked(a.path) - asked(b.path) || b.size - a.size);
+  const steps: SharedStep[] = [...plan.steps];
+  for (const entry of candidates) {
+    if (bytes <= cap) break;
+    steps.push({
+      kind: "standIn",
+      entry: onServer.get(entry.path)!,
+      ifMatch: entry.sha256,
+      evict: true,
+    });
+    bytes -= entry.size;
+  }
+  return { ...plan, steps };
 };
 
 interface GoneStandIns {
@@ -408,6 +466,8 @@ export interface SharedRound {
   readonly remote: ReadonlyArray<string>;
   /** The paths the machine holds as files once the round is done, as far as it knows. */
   readonly here: ReadonlyArray<string>;
+  /** The files the round turned back into stand-ins, the machine's copy being past its cap. */
+  readonly evicted: ReadonlyArray<string>;
 }
 
 /**
@@ -451,13 +511,14 @@ const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 
 const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
 const stageOf = (step: SharedStep) => {
   if (step.kind === "delete") return 0;
-  if (step.kind === "standIn") return 3;
+  if (step.kind === "standIn") return step.evict === true ? 2 : 4;
   if (step.from === "host") return 1;
-  return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 2 : 4;
+  return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 3 : 5;
 };
 
 /**
- * Deletes, then every copy from the machine, then copies to it of files of
+ * Deletes, then every copy from the machine, then evictions of a lazy machine past its cap, then
+ * copies to it of files of
  * `SHARED_LAZY_SMALL_BYTES` or less, then a lazy machine's stand-ins, then the larger copies to it;
  * each copy by size class (up to 64 KiB, up to 1 MiB, larger), newest first within one, and of
  * the same time the smaller first.
@@ -527,6 +588,7 @@ export const syncRound = (
     );
     const remote = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [e.path] : [])));
     const here = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [] : [e.path])));
+    const evicted: string[] = [];
     if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
@@ -632,18 +694,21 @@ export const syncRound = (
           return;
         }
         const placed = yield* host.placeStandIns!(
-          steps.map(({ entry: { path, sha256, size, mtimeMs }, ifMatch }) => ({
+          steps.map(({ entry: { path, sha256, size, mtimeMs }, ifMatch, evict }) => ({
             path,
             sha256,
             size,
             mtimeMs,
             ifMatch,
+            ...(evict === true ? { evict } : {}),
           })),
         ).pipe(Effect.catch(() => Effect.succeed<ReadonlyArray<boolean>>([])));
         for (const [index, step] of steps.entries()) {
           if (placed[index] === true) {
             next[step.entry.path] = step.entry.sha256;
             remote.add(step.entry.path);
+            here.delete(step.entry.path);
+            if (step.evict === true) evicted.push(step.entry.path);
           } else {
             keepBase(step.entry.path);
             deferred += 1;
@@ -694,5 +759,6 @@ export const syncRound = (
       refused: plan.refused,
       remote: [...remote],
       here: [...here],
+      evicted,
     };
   });

@@ -93,6 +93,11 @@ export const SharedStandInPlace = Schema.Struct({
   version: Schema.optionalKey(Schema.Int),
   writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   ifMatch: Schema.String,
+  /**
+   * In place of the machine's file at `ifMatch`'s version, which goes once the stand-in is there:
+   * a lazy copy past its cap. A file of any other version stays.
+   */
+  evict: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SharedStandInPlace = typeof SharedStandInPlace.Type;
 

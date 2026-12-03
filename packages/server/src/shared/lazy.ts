@@ -12,7 +12,26 @@ export const SHARED_LAZY_SMALL_TOTAL = 64 * 2 ** 20;
 export interface SharedLazy {
   /** Paths the machine asked for (`shared_get`, files named in a brief): always brought. */
   readonly pinned: ReadonlySet<string>;
+  /** When each pinned path was last asked for, in epoch milliseconds: what eviction goes by. */
+  readonly askedAt?: ReadonlyMap<string, number>;
+  /** The most bytes of files the machine's copy keeps before it evicts; `SHARED_FOLDER_MAX_BYTES`. */
+  readonly capBytes?: number;
 }
+
+/** The control plane's files of `SHARED_LAZY_SMALL_BYTES` or less a lazy machine is sent at once. */
+export const smallBodies = (server: SharedListing): ReadonlySet<string> => {
+  const wanted = new Set<string>();
+  let room = SHARED_LAZY_SMALL_TOTAL;
+  const small = server.entries
+    .filter((entry) => entry.size <= SHARED_LAZY_SMALL_BYTES)
+    .toSorted((a, b) => b.mtimeMs - a.mtimeMs || (a.path < b.path ? -1 : 1));
+  for (const entry of small) {
+    if (entry.size > room) break;
+    room -= entry.size;
+    wanted.add(entry.path);
+  }
+  return wanted;
+};
 
 /**
  * The paths whose bodies a lazy machine gets: every file it already holds as a body (a mirror from
@@ -31,14 +50,6 @@ export const lazyBodies = (
   for (const entry of server.entries)
     if (Buffer.byteLength(standInName(entry.path.split("/").at(-1)!)) > NAME_MOST_BYTES)
       wanted.add(entry.path);
-  let room = SHARED_LAZY_SMALL_TOTAL;
-  const small = server.entries
-    .filter((entry) => entry.size <= SHARED_LAZY_SMALL_BYTES)
-    .toSorted((a, b) => b.mtimeMs - a.mtimeMs || (a.path < b.path ? -1 : 1));
-  for (const entry of small) {
-    if (entry.size > room) break;
-    room -= entry.size;
-    wanted.add(entry.path);
-  }
+  for (const path of smallBodies(server)) wanted.add(path);
   return wanted;
 };

@@ -5,11 +5,12 @@ import {
   chmod,
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
+  readdir,
   rename,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -515,6 +516,49 @@ describe("files a message names that can't arrive", () => {
           listed.count = 0;
           yield* folders.bringNamed(thread, "Read <shared>/big.bin first.");
           expect(listed.count).toBe(1);
+        }),
+      ),
+    );
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("a lazy machine's copy at its cap", () => {
+  it("lets the file asked for longest ago go when shared_get brings another, and doesn't bring it back", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const shared = sharedOnHost(join(dir, "machine"), { lazy: true });
+          const folders = yield* makeSharedFolders(
+            join(dir, "data"),
+            { get: (id) => Effect.succeed({ id, shared } as unknown as WorkerHost) },
+            "1 hour",
+            { round: "10 seconds", firstCopy: "10 seconds", capBytes: BIG.length * 2 + 10 },
+          );
+          const tools = sharedFolderTools(store, folders, "20 millis", "5 seconds");
+          const get = (path: string) =>
+            tools
+              .find((tool) => tool.descriptor.name === "shared_get")!
+              .handle(THREAD, { paths: [path] }, {});
+          const own = (yield* folders.folderOf(WS))!;
+          for (const path of ["one.bin", "two.bin", "three.bin"])
+            yield* Effect.promise(async () => {
+              await put(own, path, `${BIG}${path}`);
+              await utimes(join(own, path), 1_700_000_000, 1_700_000_000);
+            });
+          const mirror = (yield* folders.forSession(thread))!;
+          yield* get("one.bin");
+          yield* Effect.sleep("5 millis");
+          yield* get("two.bin");
+          yield* Effect.sleep("5 millis");
+          expect(yield* get("three.bin")).toMatchObject({ files: [{ here: true }] });
+          const places = (yield* folders.placesOf(thread))!;
+          yield* places.inStep;
+          expect(yield* Effect.promise(() => exists(mirror, "one.bin"))).toBe(false);
+          expect(yield* Effect.promise(() => exists(mirror, standInName("one.bin")))).toBe(true);
+          expect(yield* Effect.promise(() => text(mirror, "three.bin"))).toBe(`${BIG}three.bin`);
+          yield* places.inStep;
+          expect(yield* Effect.promise(() => exists(mirror, "one.bin"))).toBe(false);
+          expect(yield* Effect.promise(() => text(own, "one.bin"))).toBe(`${BIG}one.bin`);
         }),
       ),
     );

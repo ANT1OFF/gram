@@ -1,6 +1,7 @@
 # A lazy shared folder
 
-Status: a design for review, 2 December 2026. Nothing here is built except phase 0. It follows
+Status: phases 0 to 2 are built, phase 2 behind the `shared-lazy` host feature, which is off by
+default (3 December 2026; see [phase 2 as built](#phase-2-as-built)). The rest is a design. It follows
 [the shared folder rethink](shared-folder-rethink.md), whose decisions it keeps: fourteen days
 of earlier versions, feature folders that close with their feature, evidence with the thread.
 That note's "store with versions and a view per machine" is the shape; this note settles where
@@ -343,6 +344,52 @@ and a restore whose body is gone says so.
   has checked that it is the version it had seen.
 - Other log entries are committed as the rest of the app's are (`synchronous=NORMAL`). A power
   loss can drop one, and the next listing logs what the folder holds.
+
+## Phase 2 as built
+
+A host started with `GRAM_HOST_SHARED_LAZY=1` names `shared-lazy` and keeps a lazy copy. Without it,
+every copy stays today's full mirror. Both kinds of machine work against the same folder.
+
+- **What a machine gets at once:** the bodies of files of 256 KiB or less (newest first, up to
+  64 MiB), of files it already holds (an existing mirror is kept as it is), of files asked for, and
+  of files whose stand-in's name would be too long to hold. Every other file gets a
+  `<name>.gram-remote` stand-in, placed 50 a round step, after the small files have come down.
+- **`shared_get {paths | prefix, waitSeconds}`** asks for files, and the machine's next rounds bring
+  them. `shared_wait` is gone. `shared_status` and the session note count stand-ins apart from
+  files that have arrived.
+- **Named files:** before a message or a brief reaches a thread on another machine, the files it
+  names as `<shared>/…` are brought there, for at most 30 seconds (10 for a steer), a second apart,
+  and only while rounds still bring them.
+- **The cache:** past the copy's cap (2 GiB), files the two sides agree on and neither changed go
+  back to stand-ins, those asked for longest ago first. Only an idle file goes: no other name, not
+  written in the last 10 minutes, and held open by no process, which only Linux can tell, so a
+  machine on another system never evicts. The file is hashed where it is, the stand-in placed
+  beside it, and the file taken out by one rename, then dropped only if it is still the very file
+  hashed and still idle; otherwise it is put back, or its path is held until it can be.
+- **What always holds:** a stand-in is never sent up as the file, and a broken or renamed one is
+  never read as a delete. A moved stand-in is put back where it stands. A stand-in's removal is a
+  delete of exactly the version it names, and only after two rounds in a row find it gone, which the
+  per-machine record keeps across restarts.
+
+Measured on one synthetic folder of 920 files and 110 MiB (640 notes of 1 to 13 KiB, 40 JSON files
+of 40 to 160 KiB, 240 frames of 300 to 600 KiB), a fresh machine downloads:
+
+|           | Bodies  | Files | Stand-ins |
+| --------- | ------- | ----- | --------- |
+| Full copy | 110 MiB | 920   | 0         |
+| Lazy copy | 8.1 MiB | 680   | 240       |
+
+**Not yet, and why:**
+
+- Changes are still found by listing both sides every 5 seconds, not pushed from the log. Laziness
+  cuts the bytes; pushing would cut the latency, and is a step of its own.
+- A fetch reads the control plane's current file, as a round's copy does, not a body by hash from
+  the store. That comes with phase 3, when the control plane's folder becomes a cache of the store.
+- What a machine asked for is kept in the control plane's memory, so a restart forgets it. The
+  bodies stay, and only the order of eviction loses it.
+- A copied stand-in reads as a moved one, so removing the original after a copy puts it back.
+- A write to a path that holds only a stand-in (`>>` included) makes a new file that goes up as the
+  whole file. The version it replaces is kept and restorable; telling the writer is next.
 
 ## Decided here, and why
 
