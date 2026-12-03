@@ -5,9 +5,10 @@ import {
   type UserInput,
 } from "@gram/contracts";
 import { ArrowUp, Plus } from "lucide-react";
-import { useRef, useState, type DragEvent, type FormEvent } from "react";
+import { useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { AttachmentChips } from "@/composer/attachment-chips";
 import { useAttachments } from "@/composer/use-attachments";
@@ -33,7 +34,8 @@ import {
   useAwarenessSettings,
 } from "./companion-awareness";
 import { OwnAsk } from "./companion-asks";
-import { AllowedLine, CaptureChip, LookAsk, SendsLine } from "./companion-look";
+import { CompanionIcon } from "./companion-glyphs";
+import { AllowedLine, CaptureChip, LookAsk, LookTool, SendsLine } from "./companion-look";
 import { useCompanion } from "./companion-store";
 import {
   commandEffect,
@@ -60,10 +62,13 @@ export function Say({
   summary,
   to,
   placeholder = "Message the orchestrator…",
+  tools,
 }: {
   summary: ThreadSummary;
   to?: SayTo | undefined;
   placeholder?: string | undefined;
+  /** Buttons for the composer's row, shown on hover beside its own. */
+  tools?: ReactNode;
 }) {
   const api = useApi();
   const setSendTo = useCompanion((s) => s.setSendTo);
@@ -86,9 +91,11 @@ export function Say({
   const [note, setNote] = useState<string | undefined>();
   const [preview, setPreview] = useState<ScreenContext | undefined>();
   const [skipScreen, setSkipScreen] = useState(false);
+  const [screenShown, setScreenShown] = useState(false);
   const lookedFor = useRef<string | undefined>(undefined);
   const heldUrl = useRef<string | undefined>(undefined);
   const sees = awareness.ambient && canSee();
+  const allowedShown = allowedHere && awareness.look === "ask" && canLook();
   useMountEffect(() => {
     input.current?.focus({ preventScroll: true });
     return () => {
@@ -173,6 +180,7 @@ export function Say({
     attachments.clear();
     holdCapture(undefined);
     setSkipScreen(false);
+    setScreenShown(false);
     lookedFor.current = undefined;
     if (to !== undefined) setSendTo(to.current);
     try {
@@ -385,6 +393,26 @@ export function Say({
         >
           <Plus />
         </Button>
+        <span className="flex shrink-0 items-center gap-0.5 self-center empty:hidden">
+          {tools}
+          <LookTool />
+          {(sees || allowedShown) && (
+            <CompanionIcon
+              kind="screen"
+              label={
+                skipScreen
+                  ? "Not sending what you're in this time"
+                  : sees
+                    ? "What your message carries of your screen"
+                    : "Looks allowed in this thread"
+              }
+              testId="companion-screen"
+              pressed={screenShown}
+              onClick={() => setScreenShown(!screenShown)}
+              className={cn("companion-tool", skipScreen && "companion-tool-on")}
+            />
+          )}
+        </span>
         <Button
           type="submit"
           size="icon-sm"
@@ -397,16 +425,14 @@ export function Say({
       </div>
       {dictation.partial !== "" && <DictationStrip partial={dictation.partial} />}
       <DictationNotes dictation={dictation} />
-      {sees && (
+      {screenShown && sees && (
         <SendsLine
           preview={preview}
           skipped={skipScreen}
           onSkip={() => setSkipScreen((now) => !now)}
         />
       )}
-      {allowedHere && awareness.look === "ask" && canLook() && (
-        <AllowedLine onStop={() => forget(threadId)} />
-      )}
+      {screenShown && allowedShown && <AllowedLine onStop={() => forget(threadId)} />}
     </form>
   );
 }

@@ -9,41 +9,45 @@ import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
 const lookable = (seen: ScreenContext | undefined): seen is ScreenContext =>
   seen !== undefined && seen.hidden !== true;
 
-/**
- * Whether the top row shows the look icon: while a capture runs, or when looking is on and the
- * window the person is in can be looked at. Where the companion may not read what they are in, it
- * can't tell, and shows it whenever looking is on.
- */
-export function useLookShown(): boolean {
+function useLookShown(): boolean {
   const { look, ambient } = useAwarenessSettings();
-  const looking = useAwareness((s) => s.looking);
   const seen = useAwareness((s) => s.seen);
   if (look === "off" || !canLook()) return false;
-  if (looking || !(ambient && canSee())) return true;
+  if (!(ambient && canSee())) return true;
   return lookable(seen);
 }
 
-/** The top row's look icon, or its looking mark while a capture runs. */
-export function LookIcon() {
+/** The top row's looking mark, there only while a capture runs. */
+export function LookingMark() {
   const looking = useAwareness((s) => s.looking);
-  const ask = useAwareness((s) => s.ask);
-  const seen = useAwareness((s) => s.seen);
-  return looking ? (
+  if (!looking) return null;
+  return (
     <span
       role="status"
       aria-label="Looking…"
       title="Looking…"
       data-testid="companion-looking"
-      className="grid size-6 shrink-0 place-items-center text-primary"
+      className="companion-top-mark grid size-6 shrink-0 place-items-center text-primary"
     >
       <CompanionGlyph kind="capture" live />
     </span>
-  ) : (
+  );
+}
+
+/** The composer's look button, while a look can be taken and none runs. */
+export function LookTool() {
+  const shown = useLookShown();
+  const looking = useAwareness((s) => s.looking);
+  const ask = useAwareness((s) => s.ask);
+  const seen = useAwareness((s) => s.seen);
+  if (!shown || looking) return null;
+  return (
     <CompanionIcon
       kind="capture"
       label={`Look at ${lookable(seen) ? screenLabel(seen) : "this"}`}
       testId="companion-look"
       onClick={ask}
+      className="companion-tool"
     />
   );
 }

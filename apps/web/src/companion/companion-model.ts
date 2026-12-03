@@ -685,6 +685,27 @@ export function historyOf(
     .slice(-limit);
 }
 
+/** The key the newest reply in `history` is seen by, if it has one. */
+export const replyKey = (
+  threadId: string,
+  history: readonly GramUIMessage[],
+): string | undefined => {
+  const reply = history.findLast((message) => message.role === "assistant");
+  return reply === undefined ? undefined : `reply:${threadId}:${reply.id}`;
+};
+
+/**
+ * The keys of what Activity shows that can be new: each task as it stands and the plan's progress.
+ * A run's current step is left out, so a run going on is not news by itself.
+ */
+export const activityKeys = (
+  tasks: readonly Pick<CompanionTask, "id" | "phase">[],
+  plan: Pick<CompanionPlan, "title" | "done" | "total"> | undefined,
+): readonly string[] => [
+  ...tasks.map((task) => `task:${task.id}:${task.phase}`),
+  ...(plan === undefined ? [] : [`plan:${plan.title}:${plan.done}/${plan.total}`]),
+];
+
 /** The bubble's one top line: what asks, else where the work stands, else how the tasks ended. */
 export interface TopLine {
   readonly tone: "needs" | "working" | "stuck" | "quiet";
