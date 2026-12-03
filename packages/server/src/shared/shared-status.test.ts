@@ -3,7 +3,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -170,72 +170,125 @@ const plain = (root: string) => sharedOnHost(root);
 
 const call = (
   tools: ReturnType<typeof sharedFolderTools>,
-  name: "shared_status" | "shared_wait",
+  name: "shared_status" | "shared_get",
   input: unknown,
 ) => tools.find((tool) => tool.descriptor.name === name)!.handle(THREAD, input, {});
 
-describe("shared_wait", () => {
-  it("answers once a file written elsewhere is on the control plane and in the caller's copy", async () => {
+describe("shared_get", () => {
+  it("answers once files written elsewhere are on the control plane and in the caller's copy", async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const f = yield* folders({ every: "20 millis" });
+          const f = yield* folders({ every: "1 hour" });
           const mirror = (yield* f.forSession(threadOn(REMOTE)))!;
           const own = (yield* f.folderOf(WS))!;
           const tools = sharedFolderTools(store, f, "20 millis");
           const waiting = yield* Effect.forkScoped(
-            call(tools, "shared_wait", { path: "<shared>/late.md", timeoutSeconds: 10 }),
+            call(tools, "shared_get", { paths: ["<shared>/late.md", "late.md"], waitSeconds: 10 }),
           );
           yield* Effect.sleep("150 millis");
           yield* write(own, "late.md", "here at last");
-          const answer = yield* Fiber.join(waiting);
-          expect(answer).toMatchObject({ arrived: true, sha256: sha("here at last") });
+          expect(yield* Fiber.join(waiting)).toEqual({
+            files: [{ path: "<shared>/late.md", here: true, sha256: sha("here at last") }],
+          });
           expect(yield* Effect.promise(() => readFile(join(mirror, "late.md"), "utf8"))).toBe(
             "here at last",
           );
           expect(
-            yield* call(tools, "shared_wait", { path: join(mirror, "late.md"), timeoutSeconds: 0 }),
-          ).toMatchObject({ arrived: true });
+            yield* call(tools, "shared_get", { paths: [join(mirror, "late.md")] }),
+          ).toMatchObject({ files: [{ here: true }] });
         }),
       ),
     );
   });
 
-  it("times out on a file that isn't there, and on one not yet in the caller's copy", async () => {
+  it("brings a file the control plane has without waitSeconds, but doesn't wait for one nobody wrote", async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const f = yield* folders({ every: "20 millis", slowWrites: (p) => p === "slow.md" });
-          yield* f.forSession(threadOn(REMOTE));
+          const f = yield* folders({ every: "1 hour" });
+          const mirror = (yield* f.forSession(threadOn(REMOTE)))!;
           const own = (yield* f.folderOf(WS))!;
+          yield* write(own, "there.md", "on the control plane");
           const tools = sharedFolderTools(store, f, "20 millis");
           expect(
-            yield* call(tools, "shared_wait", { path: "<shared>/never.md", timeoutSeconds: 0.2 }),
-          ).toMatchObject({ arrived: false, onControlPlane: false });
-          yield* write(own, "slow.md", "on its way");
-          expect(
-            yield* call(tools, "shared_wait", { path: "<shared>/slow.md", timeoutSeconds: 0.3 }),
-          ).toMatchObject({ arrived: false, onControlPlane: true, inThisCopy: false });
+            yield* call(tools, "shared_get", { paths: ["there.md", "<shared>/never.md"] }),
+          ).toEqual({
+            files: [
+              { path: "<shared>/there.md", here: true, sha256: sha("on the control plane") },
+              { path: "<shared>/never.md", here: false, onControlPlane: false },
+            ],
+          });
+          expect(yield* Effect.promise(() => readFile(join(mirror, "there.md"), "utf8"))).toBe(
+            "on the control plane",
+          );
         }),
       ),
     );
   });
 
-  it("refuses a path outside the shared folder", async () => {
+  it("says a file is on the control plane but not here when its copy doesn't arrive in time", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders({ every: "1 hour", slowWrites: (p) => p === "slow.md" });
+          yield* f.forSession(threadOn(REMOTE));
+          const own = (yield* f.folderOf(WS))!;
+          yield* write(own, "slow.md", "on its way");
+          const tools = sharedFolderTools(store, f, "20 millis", "200 millis");
+          expect(yield* call(tools, "shared_get", { paths: ["slow.md"] })).toEqual({
+            files: [{ path: "<shared>/slow.md", here: false, onControlPlane: true }],
+          });
+        }),
+      ),
+    );
+  });
+
+  it("brings every file under a prefix, and only those", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const f = yield* folders({ every: "1 hour" });
+          const mirror = (yield* f.forSession(threadOn(REMOTE)))!;
+          const own = (yield* f.folderOf(WS))!;
+          yield* Effect.promise(() => mkdir(join(own, "frames"), { recursive: true }));
+          yield* write(own, "frames/1.png", "one");
+          yield* write(own, "frames/2.png", "two");
+          yield* write(own, "framesake.md", "not under it");
+          const tools = sharedFolderTools(store, f, "20 millis");
+          const answer = yield* call(tools, "shared_get", { prefix: "<shared>/frames/" });
+          expect(answer).toEqual({
+            files: [
+              { path: "<shared>/frames/1.png", here: true, sha256: sha("one") },
+              { path: "<shared>/frames/2.png", here: true, sha256: sha("two") },
+            ],
+          });
+          expect(yield* Effect.promise(() => readFile(join(mirror, "frames/2.png"), "utf8"))).toBe(
+            "two",
+          );
+        }),
+      ),
+    );
+  });
+
+  it("refuses a path outside the shared folder, and a call naming neither paths nor a prefix", async () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const f = yield* folders();
           yield* f.forSession(threadOn(REMOTE));
           const tools = sharedFolderTools(store, f);
-          const outside = yield* call(tools, "shared_wait", { path: "/etc/hosts" }).pipe(
-            Effect.flip,
-          );
-          expect(outside._tag).toBe("AppToolError");
-          const escaping = yield* call(tools, "shared_wait", { path: "<shared>/../x" }).pipe(
-            Effect.flip,
-          );
-          expect(escaping._tag).toBe("AppToolError");
+          for (const input of [
+            { paths: ["/etc/hosts"] },
+            { paths: ["<shared>/../x"] },
+            { paths: ["a/../../x"] },
+            { prefix: "../" },
+            {},
+            { paths: ["a.md"], prefix: "b" },
+          ]) {
+            const refused = yield* call(tools, "shared_get", input).pipe(Effect.flip);
+            expect(refused._tag).toBe("AppToolError");
+          }
         }),
       ),
     );

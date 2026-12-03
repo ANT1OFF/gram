@@ -135,6 +135,14 @@ export interface SharedFoldersShape {
    */
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
   /**
+   * The files under `prefix` (relative to the folder, `""` for all of it) in the control plane's
+   * copy, by path; `undefined` for a thread with no folder, or when the copy can't be listed.
+   */
+  readonly filesUnder: (
+    thread: Thread,
+    prefix: string,
+  ) => Effect.Effect<ReadonlyArray<string> | undefined>;
+  /**
    * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
    * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
    */
@@ -617,7 +625,7 @@ export const makeSharedFolders = (
         ),
       );
 
-    const { statusOf, arrival } = copyStatus(treeOf, lastRound, store?.last);
+    const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
 
     const manage = sharedManage({
       store,
@@ -640,6 +648,7 @@ export const makeSharedFolders = (
       manage,
       statusOf,
       arrival,
+      filesUnder,
       forSession,
       folderOf,
       flush,
