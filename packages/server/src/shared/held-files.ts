@@ -1,9 +1,10 @@
 import { InvalidState } from "@gram/contracts";
-import { isSharedPath } from "@gram/contracts/server";
+import { isSharedPath, SHARED_PART_BYTES } from "@gram/contracts/server";
 import { isStrictlyInside, realPath } from "@gram/git";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, existsSync, type Stats } from "node:fs";
 import { link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { bytesOf } from "./bytes.ts";
 
@@ -42,6 +43,28 @@ export const syncFolder = async (folder: string): Promise<void> => {
   }
 };
 
+/** Copies at most `size` bytes of the open file `from` into a new file `into`, through both handles. */
+export const copyBounded = async (from: FileHandle, into: string, size: number) => {
+  const target = await open(into, "wx", 0o600);
+  try {
+    const buffer = Buffer.alloc(Math.min(size, SHARED_PART_BYTES));
+    let offset = 0;
+    while (offset < size) {
+      const { bytesRead } = await from.read(
+        buffer,
+        0,
+        Math.min(buffer.length, size - offset),
+        offset,
+      );
+      if (bytesRead === 0) break;
+      await target.write(buffer, 0, bytesRead, offset);
+      offset += bytesRead;
+    }
+  } finally {
+    await target.close();
+  }
+};
+
 /** What is at `path`, a link not followed; `undefined` when nothing is. */
 export const lstatIfThere = (path: string): Promise<Stats | undefined> =>
   lstat(path).catch((error: unknown) => {
@@ -49,22 +72,61 @@ export const lstatIfThere = (path: string): Promise<Stats | undefined> =>
     throw error;
   });
 
+const hasNoHardLinks = async (file: string): Promise<boolean> => {
+  const probe = `${file}.link-${randomBytes(4).toString("hex")}`;
+  try {
+    await link(file, probe);
+    return false;
+  } catch (error) {
+    return NO_HARD_LINKS.has(codeOf(error) ?? "");
+  } finally {
+    await rm(probe, { force: true }).catch(() => undefined);
+  }
+};
+
 /**
- * Gives the file `from` the name `to` as well, unless something has that name: `false` then. A
- * hard link, which never replaces what is there. Where the file system has no hard links, it looks
- * and then renames, and `from` is gone when it answers `true`.
+ * Moves the file `from` to the name `to`, unless something has that name: `false` then, and
+ * `from` stays. It links, which never replaces what is there, and then removes the old name at
+ * once, so the file never keeps a second name that something could later write through. Only
+ * where the file system itself has no hard links (a link beside `from` fails the same way) does it
+ * look and then rename; a link refused for any other reason fails the step.
  */
-export const nameUnlessTaken = async (from: string, to: string): Promise<boolean> => {
+export const moveUnlessTaken = async (from: string, to: string): Promise<boolean> => {
   try {
     await link(from, to);
-    return true;
   } catch (error) {
     if (codeOf(error) === "EEXIST") return false;
-    if (!NO_HARD_LINKS.has(codeOf(error) ?? "")) throw error;
+    if (!NO_HARD_LINKS.has(codeOf(error) ?? "") || !(await hasNoHardLinks(from))) throw error;
+    if ((await lstatIfThere(to)) !== undefined) return false;
+    await rename(from, to);
+    return true;
   }
-  if ((await lstatIfThere(to)) !== undefined) return false;
-  await rename(from, to);
+  await rm(from, { force: true });
   return true;
+};
+
+/** What one upload of `path` at `sha256` goes by between its parts. */
+export const uploadKey = (path: string, sha256: string) => `${path}\u0000${sha256}`;
+
+/** A name in `folder` for one upload of `path` at `sha256`, which no other upload has. */
+export const newUploadName = (folder: string, path: string, sha256: string) =>
+  join(
+    folder,
+    `${createHash("sha256").update(path).digest("hex").slice(0, 16)}-${sha256.slice(0, 16)}-${randomBytes(6).toString("hex")}`,
+  );
+
+const emptied = new Set<string>();
+
+/**
+ * Unlinks every file in `folder`, once per folder for the life of this process: what uploads a
+ * stop cut off left there, one of which may still be a second name of a file in the shared
+ * folder. Unlinking a name never changes the file.
+ */
+export const emptyOnceOfLeftovers = async (folder: string): Promise<void> => {
+  if (emptied.has(folder)) return;
+  for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => []))
+    if (!entry.isDirectory()) await rm(join(folder, entry.name), { force: true });
+  emptied.add(folder);
 };
 
 /** A file's hash and size, as read once. */
@@ -261,7 +323,7 @@ export const heldFiles = (deps: {
     const back =
       (NAMES_BY_HANDLE || (await from.stillThere())) &&
       (info.isFile()
-        ? await nameUnlessTaken(held.file, target)
+        ? await moveUnlessTaken(held.file, target)
         : (await lstatIfThere(target)) === undefined &&
           (await rename(held.file, target).then(() => true)));
     if (back) {
@@ -307,7 +369,7 @@ export const heldFiles = (deps: {
       const target = join(from.at, path.split("/").at(-1)!);
       const [there, held] = await Promise.all([lstatIfThere(target), lstat(file)]);
       if (there !== undefined) return there.ino === held.ino && there.dev === held.dev;
-      return await nameUnlessTaken(file, target);
+      return await moveUnlessTaken(file, target);
     } finally {
       await from.close();
     }

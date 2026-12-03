@@ -1,5 +1,5 @@
 /* oxlint-disable anti-slop/no-module-mocking -- runs a racing writer, or copies the folder as a stop would leave it, between two of the tree's file moves */
-import { SHARED_ABSENT } from "@gram/contracts/server";
+import { SHARED_ABSENT, SHARED_PART_BYTES } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +34,8 @@ const moves = vi.hoisted(() => ({
       ) => Promise<void>),
   /** Run once a folder at `path` has been read. */
   read: undefined as undefined | ((path: string) => void),
+  /** The error a link from `from` to `to` fails with, in place of being made. */
+  refuse: undefined as undefined | ((from: string, to: string) => string | undefined),
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof FsPromises>();
@@ -41,6 +43,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     (op: "rename" | "link") =>
     async (from: string, to: string): Promise<void> => {
       await moves.on?.("before", op, from, to);
+      const code = op === "link" ? moves.refuse?.(from, to) : undefined;
+      if (code !== undefined) throw Object.assign(new Error(`synthetic ${code}`), { code });
       await real[op](from, to);
       await moves.on?.("after", op, from, to);
     };
@@ -59,6 +63,7 @@ beforeEach(() => {
 afterEach(() => {
   moves.on = undefined;
   moves.read = undefined;
+  moves.refuse = undefined;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -252,6 +257,133 @@ describe("a write to a path that holds nothing", () => {
       placed: false,
     });
     expect(await text(join(root, "a.txt"))).toBe("made meanwhile");
+  });
+});
+
+const parts = (path: string, all: Buffer, offset: number, ifMatch: string) => ({
+  path,
+  offset,
+  data: all.subarray(offset, offset + SHARED_PART_BYTES).toString("base64"),
+  size: all.length,
+  mtimeMs: 1_800_000_000_000,
+  sha256: createHash("sha256").update(all).digest("hex"),
+  ifMatch,
+});
+const incoming = async (root: string) => readdir(join(root, ".gram-incoming")).catch(() => []);
+
+describe("the name a file comes in under", () => {
+  it("is gone once the file is placed, so no later write reaches the file through it", async () => {
+    const root = join(dir, "folder");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    let namesWhenPlaced: string[] | undefined;
+    moves.on = async (when, op, from, to) => {
+      if (when !== "after" || op !== "link" || !from.includes(".gram-incoming")) return;
+      expect(isPath(root, "p.md", to)).toBe(true);
+      moves.on = undefined;
+      // What a stop here would leave: the file in place, still named in incoming.
+      namesWhenPlaced = await incoming(root);
+      await cp(root, join(dir, "stopped"), { recursive: true });
+    };
+    expect(await run(tree.write(writing("p.md", "version X", SHARED_ABSENT)))).toEqual({
+      placed: true,
+    });
+    expect(namesWhenPlaced).toHaveLength(1);
+    expect(await incoming(root)).toEqual([]);
+    // An agent edits the file in place, and a later write of the same version, decided for
+    // another file than is there, changes nothing.
+    await writeFile(join(root, "p.md"), "an edit, not yet listed");
+    expect(await run(tree.write(writing("p.md", "version X", sha("something else"))))).toEqual({
+      placed: false,
+    });
+    expect(await text(join(root, "p.md"))).toBe("an edit, not yet listed");
+    expect(await incoming(root)).toEqual([]);
+  });
+
+  it("left as a second name of a file by a stop is unlinked when the folder is next opened, the file untouched", async () => {
+    const root = join(dir, "folder");
+    await put(root, "p.md", "version X");
+    await mkdir(join(root, ".gram-incoming"));
+    const leftover = join(root, ".gram-incoming", "left-by-a-stop");
+    await link(join(root, "p.md"), leftover);
+    await writeFile(join(root, "p.md"), "an edit, not yet listed");
+    const tree = sharedTree(root);
+    expect(await run(tree.write(writing("p.md", "version X", sha("something else"))))).toEqual({
+      placed: false,
+    });
+    expect(await text(join(root, "p.md"))).toBe("an edit, not yet listed");
+    expect(await incoming(root)).toEqual([]);
+    expect((await stat(join(root, "p.md"))).nlink).toBe(1);
+  });
+
+  it("is each upload's own: a second upload of the same file, begun while the first is placed, harms neither", async () => {
+    const root = join(dir, "folder");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    const all = Buffer.alloc(SHARED_PART_BYTES + 1000, 7);
+    let second: unknown;
+    moves.on = async (when, op, from) => {
+      if (when !== "after" || op !== "link" || !from.includes(".gram-incoming")) return;
+      moves.on = undefined;
+      second = await run(Effect.result(tree.write(parts("p.bin", all, 0, SHARED_ABSENT))));
+    };
+    await run(tree.write(parts("p.bin", all, 0, SHARED_ABSENT)));
+    const first = await run(tree.write(parts("p.bin", all, SHARED_PART_BYTES, SHARED_ABSENT)));
+    expect(first).toEqual({ placed: true });
+    expect(second).toMatchObject({ _tag: "Success", success: { placed: false } });
+    const live = await readFile(join(root, "p.bin"));
+    expect(live.length).toBe(all.length);
+    expect(live.equals(all)).toBe(true);
+    // The second upload's own last part finds the path taken, by the same bytes.
+    expect(await run(tree.write(parts("p.bin", all, SHARED_PART_BYTES, SHARED_ABSENT)))).toEqual({
+      placed: false,
+    });
+    expect((await readFile(join(root, "p.bin"))).equals(all)).toBe(true);
+    expect(await incoming(root)).toEqual([]);
+  });
+
+  it("refuses a later part once its upload was begun again", async () => {
+    const root = join(dir, "folder");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    const all = Buffer.alloc(SHARED_PART_BYTES + 1000, 7);
+    await run(tree.write(parts("p.bin", all, 0, SHARED_ABSENT)));
+    await run(tree.write(parts("p.bin", all, 0, SHARED_ABSENT)));
+    expect(await incoming(root)).toHaveLength(1);
+    expect(await run(tree.write(parts("p.bin", all, SHARED_PART_BYTES, SHARED_ABSENT)))).toEqual({
+      placed: true,
+    });
+    const gone = tree.write(parts("p.bin", all, SHARED_PART_BYTES, SHARED_ABSENT));
+    expect((await run(Effect.result(gone)))._tag).toBe("Failure");
+    expect((await readFile(join(root, "p.bin"))).equals(all)).toBe(true);
+  });
+});
+
+describe("where a link is refused", () => {
+  it("fails the write when the file system has hard links, never renaming over the path instead", async () => {
+    const root = join(dir, "folder");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    moves.refuse = (_from, to) => (isPath(root, "a.txt", to) ? "EPERM" : undefined);
+    const refused = await run(Effect.result(tree.write(writing("a.txt", "new", SHARED_ABSENT))));
+    expect(refused._tag).toBe("Failure");
+    expect(await exists(join(root, "a.txt"))).toBe(false);
+  });
+
+  it("looks and then renames only where no hard link can be made at all", async () => {
+    const root = join(dir, "folder");
+    await put(root, "b.txt", "there");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    moves.refuse = () => "EPERM";
+    expect(await run(tree.write(writing("a.txt", "new", SHARED_ABSENT)))).toEqual({
+      placed: true,
+    });
+    expect(await text(join(root, "a.txt"))).toBe("new");
+    expect(await run(tree.write(writing("b.txt", "new", SHARED_ABSENT)))).toEqual({
+      placed: false,
+    });
+    expect(await text(join(root, "b.txt"))).toBe("there");
   });
 });
 

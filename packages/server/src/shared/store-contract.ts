@@ -1,6 +1,7 @@
 import type { HostId, WorkspaceId } from "@gram/contracts";
 import type { SharedListing } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
+import type { SharedToolDelete } from "./shared-log.ts";
 import type { SharedRefused, SharedStoreAccess, SharedStoreChanging } from "./store-actions.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
@@ -63,13 +64,13 @@ export interface SharedStore {
   /** The workspace's latest version; `undefined` when the log can't be read in time. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
   /**
-   * For each path whose latest entry is a tool's delete (`shared_rm`, `shared_archive`), the hash
-   * of the version it removed; `undefined` when the log can't be read in time, which a round takes
-   * as not knowing, not as none.
+   * For each path whose latest entry is a tool's delete (`shared_rm`, `shared_archive`), what it
+   * removed; `undefined` when the log can't be read in time, which a round takes as not knowing,
+   * not as none.
    */
   readonly intended: (
     workspaceId: WorkspaceId,
-  ) => Effect.Effect<ReadonlyMap<string, string> | undefined>;
+  ) => Effect.Effect<ReadonlyMap<string, SharedToolDelete> | undefined>;
   /**
    * Runs `use` in the workspace's store worker, on the log as it is now and when the folder was
    * last listed into it; fails when the store isn't running for the workspace or is too far

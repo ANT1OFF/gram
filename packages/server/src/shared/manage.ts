@@ -20,7 +20,7 @@ import {
   type SharedStoreAccess,
   type SharedStoreChanging,
 } from "./shared-store.ts";
-import { restorableArchives, sharedWrites } from "./writes.ts";
+import { byPath, restorableArchives, sharedWrites } from "./writes.ts";
 
 /** The most rows one `shared_ls` or `shared_history` answer holds. */
 export const SHARED_LIST_ROWS_MAX = 500;
@@ -226,14 +226,14 @@ export const sharedManage = (deps: {
           const readOf = (path: string) => reads.get(path) ?? Number.NEGATIVE_INFINITY;
           const ordered = archived.toSorted((a, b) =>
             query.sort === "size"
-              ? b.body.size - a.body.size || a.entry.path.localeCompare(b.entry.path)
+              ? b.body.size - a.body.size || byPath(a.entry.path, b.entry.path)
               : query.sort === "age"
-                ? a.body.at - b.body.at || a.entry.path.localeCompare(b.entry.path)
+                ? a.body.at - b.body.at || byPath(a.entry.path, b.entry.path)
                 : query.sort === "read"
                   ? readOf(a.entry.path) - readOf(b.entry.path) ||
                     a.body.at - b.body.at ||
-                    a.entry.path.localeCompare(b.entry.path)
-                  : a.entry.path.localeCompare(b.entry.path),
+                    byPath(a.entry.path, b.entry.path)
+                  : byPath(a.entry.path, b.entry.path),
           );
           const from = Math.max(0, query.offset ?? 0);
           const shown = ordered

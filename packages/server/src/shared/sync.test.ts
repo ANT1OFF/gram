@@ -407,7 +407,7 @@ const listingOf = (entries: ReadonlyArray<{ path: string; sha256: string }>) => 
 describe("a file an agent's tool deleted", () => {
   const listed = listingOf;
   const none = listed([]);
-  const removedB = new Map([["plan.md", "B"]]);
+  const removedB = new Map([["plan.md", { removed: "B", earlier: ["A"] }]]);
 
   it("is deleted from a machine only at the version the tool removed, whatever the two agreed", () => {
     const holdsB = listed([{ path: "plan.md", sha256: "B" }]);
@@ -417,10 +417,19 @@ describe("a file an agent's tool deleted", () => {
     // The removed version, agreed or never agreed: deleted.
     expect(planRound(none, holdsB, { files: { "plan.md": "B" } }, removedB).steps).toEqual(deleteB);
     expect(planRound(none, holdsB, { files: {} }, removedB).steps).toEqual(deleteB);
-    // Another version is an edit and goes up: one the machine never got the removed version
-    // over, one it went back to, and one on a machine with no record.
-    for (const files of [{ "plan.md": "A" }, { "plan.md": "B" }, {}])
+    // An earlier version the store holds, still as the two agreed it: the machine missed the
+    // last change and made none, so its old copy goes too and the delete isn't undone.
+    expect(planRound(none, holdsA, { files: { "plan.md": "A" } }, removedB).steps).toEqual([
+      { kind: "delete", on: "host", path: "plan.md", ifMatch: "A" },
+    ]);
+    // Anything else is an edit and goes up: a version the machine went back to, one on a machine
+    // with no record, and an agreed one the store no longer holds.
+    for (const files of [{ "plan.md": "B" }, {}])
       expect(planRound(none, holdsA, { files }, removedB).steps).toMatchObject(copyUp);
+    const dropped = new Map([["plan.md", { removed: "B", earlier: [] }]]);
+    expect(planRound(none, holdsA, { files: { "plan.md": "A" } }, dropped).steps).toMatchObject(
+      copyUp,
+    );
   });
 
   it("is deleted however many there are, where a lost copy's deletes would be refused", () => {
@@ -429,7 +438,9 @@ describe("a file an agent's tool deleted", () => {
       sha256: `hash-${i}`,
     }));
     const files = Object.fromEntries(frames.map((each) => [each.path, each.sha256]));
-    const removed = new Map(frames.map((each) => [each.path, each.sha256]));
+    const removed = new Map(
+      frames.map((each) => [each.path, { removed: each.sha256, earlier: [] }]),
+    );
     const plan = planRound(none, listed(frames), { files }, removed);
     expect(plan.refused).toEqual([]);
     expect(plan.steps.filter((step) => step.kind === "delete")).toHaveLength(frames.length);

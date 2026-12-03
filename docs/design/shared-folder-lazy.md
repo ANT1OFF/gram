@@ -256,7 +256,11 @@ unfinished thread on the writing machine), never recorded by the writer.
    path by one rename into a bin in the trash marked held. It hashes the file there, and goes on
    only if that is the hash it was decided for. Any other file is put back.
 2. **Nothing is ever placed over a file.** A file gets its place by a hard link, which fails when
-   the name is taken. A file another writer made meanwhile stays, and the step is refused.
+   the name is taken. A file another writer made meanwhile stays, and the step is refused. The
+   name the file came in under is removed at once, under the same lock. Each upload comes in under
+   a name of its own, never opened over an existing file, and what a stop left of earlier uploads
+   is unlinked when the folder is first opened. So nothing can write to a placed file through
+   another name.
 3. **A delete is carried out only on the hash it was decided for**, in the round's plan and again
    in the folder.
 4. **A path is in the folder by its real folders when the step acts**: plain folders, each spelled
@@ -310,7 +314,10 @@ and a restore whose body is gone says so.
   both sides.
 - For a path the control plane lacks, the tombstone's rule comes first. A machine holding exactly
   the removed version has it deleted, however many such deletes there are and whatever the two
-  last agreed. A machine holding anything else holds an edit, which goes up.
+  last agreed. So has a machine that missed the last changes: one still holding what the two last
+  agreed, when that is one of the path's twenty latest earlier versions whose body the store
+  holds. Nothing is lost by that delete, and the tool's delete isn't undone by a machine that was
+  away. A machine holding anything else holds an edit, which goes up.
 - When the tombstones can't be read in time, the round leaves every file the control plane lacks
   as it is, neither deleted nor copied up, and counts each as still owed.
 
@@ -324,7 +331,11 @@ and a restore whose body is gone says so.
   which finds a swap but doesn't prevent one. Only a process that can already write the user's
   files can make one.
 - A file system without hard links (FAT, exFAT) gets a look and then a rename in place of the
-  link.
+  link. That is used only when a link beside the file fails the same way; a link refused for
+  another reason fails the step.
+- A file a round replaces on the control plane waits in the store's staging until the store has
+  kept it, and a restart empties staging, as phase 0 built it. A stop in between loses that copy
+  when the store didn't already hold the version.
 - A writer that keeps a file open can still write to it after it was taken out. Those bytes are
   in the trash's copy, not in the hash the step took.
 - A machine's mirror keeps no versions. A file a round replaces there is dropped once the round

@@ -1460,12 +1460,14 @@ threads, which have no workspace, and memory updates get no shared folder.
     deleted only once the store holds its body, flushed to disk.
   - Every write and delete in a copy of the folder, a sync's too, moves the file out of its path
     into the trash and hashes it there before it goes on, and puts any other file back. A file is
-    given its place by a hard link, which never replaces one. So a restore that races a writer is
+    given its place by a hard link, which never replaces one, and the name it came in under is
+    removed at once. So a restore that races a writer is
     refused and the writer's file stays. The path is absent while the old file is hashed. What
     always holds, each step's order and what a stop at each leaves are in
     [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
-  - A round deletes from a machine only the version a tool removed, however many there are.
-    Anything else a machine holds for that path is an edit and goes up. If the round can't read
+  - A round deletes from a machine the version a tool removed, however many there are, and an
+    old copy a machine that was away still holds as the two last agreed it, when the store holds
+    that version. Anything else a machine holds for that path is an edit and goes up. If the round can't read
     what the tools deleted, it leaves every file the control plane lacks and counts it as owed.
   - Once a week while the folder is past half of what a copy takes in (1 GB or 2,500 files), the
     orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last

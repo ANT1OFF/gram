@@ -37,6 +37,12 @@ type Changing = <A>(
 ) => Effect.Effect<A, SharedRefused>;
 
 const refuse = (message: string) => new SharedRefused({ message });
+
+/**
+ * Orders paths by their code units, so two names that differ at all are never equal: a locale's
+ * order takes a name in two Unicode forms as one, and a batch would then skip the second.
+ */
+export const byPath = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const named = (path: string) => `<shared>/${path}`;
 const iso = (ms: number) => new Date(ms).toISOString();
 const shortly = (path: string) =>
@@ -268,12 +274,12 @@ export const restorableArchives = (
       if (!(yield* access.hasBody(body.sha256))) continue;
       found.push({ entry, body });
     }
-    return found.toSorted((a, b) => a.entry.path.localeCompare(b.entry.path));
+    return found.toSorted((a, b) => byPath(a.entry.path, b.entry.path));
   });
 
 const batchOf = <A>(sorted: ReadonlyArray<A>, pathOf: (each: A) => string, after?: string) => {
   const rest =
-    after === undefined ? sorted : sorted.filter((each) => pathOf(each).localeCompare(after) > 0);
+    after === undefined ? sorted : sorted.filter((each) => byPath(pathOf(each), after) > 0);
   const batch = rest.slice(0, SHARED_TOOL_FILES_MAX);
   const left = rest.length - batch.length;
   return {
@@ -494,7 +500,7 @@ export const sharedWrites = (deps: {
       const inPrefix = deps.under(prefix);
       const live = [...latest.values()]
         .filter((entry) => entry.sha256 !== undefined && inPrefix(entry.path))
-        .toSorted((a, b) => a.path.localeCompare(b.path));
+        .toSorted((a, b) => byPath(a.path, b.path));
       const { batch, more } = batchOf(live, (entry) => entry.path, after);
       return { found: batch, missing: batch.length === 0 ? [prefix] : [], more };
     };

@@ -63,6 +63,21 @@ export const soleThreadOf = (
   return there.length === 1 ? there[0]!.id : undefined;
 };
 
+/** How many of a path's earlier versions a tool's delete names for a round. */
+export const SHARED_EARLIER_NAMED = 20;
+
+/** What a tool's delete (`shared_rm`, `shared_archive`) took out of one path. */
+export interface SharedToolDelete {
+  /** The version it removed: the hash of the last entry with a body before it. */
+  readonly removed: string;
+  /**
+   * The path's versions before that one whose bodies the store holds, the latest
+   * `SHARED_EARLIER_NAMED` of them: a copy of one of these is an old copy, and deleting it
+   * loses nothing.
+   */
+  readonly earlier: ReadonlyArray<string>;
+}
+
 /** A change to log: everything but its number, which the log gives it. */
 export type SharedChange = Omit<SharedVersion, "seq">;
 
@@ -131,11 +146,10 @@ export interface SharedLog {
   ) => Effect.Effect<Map<string, SharedVersion>, SqlError>;
   /** The workspace's latest version; 0 before any. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number, SqlError>;
-  /**
-   * For each path whose latest entry is a tool's delete (`rm`, `archive`), the version it removed:
-   * the hash of the last entry with a body before it.
-   */
-  readonly tombstones: (workspaceId: WorkspaceId) => Effect.Effect<Map<string, string>, SqlError>;
+  /** For each path whose latest entry is a tool's delete (`rm`, `archive`), what it removed. */
+  readonly tombstones: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<Map<string, SharedToolDelete>, SqlError>;
   /** Each path's latest entry that has a body: what a delete or an archive last replaced. */
   readonly lastBodies: (
     workspaceId: WorkspaceId,
@@ -223,10 +237,16 @@ export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
     sql<{
       path: string;
       sha256: string | null;
+      earlier: string;
     }>`SELECT stone.path, (SELECT body.sha256 FROM shared_log
           AS body WHERE body.workspace_id = ${workspaceId} AND body.path = stone.path
           AND body.seq < stone.seq AND body.sha256 IS NOT NULL ORDER BY body.seq DESC LIMIT 1)
-          AS sha256
+          AS sha256,
+        (SELECT json_group_array(sha256) FROM (SELECT old.sha256 FROM shared_log AS old
+          WHERE old.workspace_id = ${workspaceId} AND old.path = stone.path
+            AND old.seq < stone.seq AND old.sha256 IS NOT NULL AND old.kept = 1
+          GROUP BY old.sha256 ORDER BY MAX(old.seq) DESC LIMIT ${SHARED_EARLIER_NAMED + 1}))
+          AS earlier
       FROM shared_log AS stone
         JOIN (SELECT path, MAX(seq) AS seq FROM shared_log WHERE workspace_id = ${workspaceId}
           GROUP BY path) AS last ON last.path = stone.path AND last.seq = stone.seq
@@ -234,7 +254,17 @@ export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
         AND stone.cause IN ('rm', 'archive')`.pipe(
       Effect.map(
         (rows) =>
-          new Map(rows.flatMap((row) => (row.sha256 === null ? [] : [[row.path, row.sha256]]))),
+          new Map(
+            rows.flatMap((row) => {
+              const removed = row.sha256;
+              if (removed === null) return [];
+              const kept: unknown = JSON.parse(row.earlier);
+              const earlier = (Array.isArray(kept) ? kept : []).filter(
+                (sha256): sha256 is string => typeof sha256 === "string" && sha256 !== removed,
+              );
+              return [[row.path, { removed, earlier }] as const];
+            }),
+          ),
       ),
     ),
   lastBodies: (workspaceId) =>

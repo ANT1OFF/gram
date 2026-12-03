@@ -9,7 +9,14 @@ import {
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import type { SharedToolDelete } from "./shared-log.ts";
 import type { SharedWrite } from "./tree.ts";
+
+/** What agents' tools deleted on purpose, by path; `"unknown"` when it couldn't be read. */
+export type SharedIntended = ReadonlyMap<string, SharedToolDelete> | "unknown";
+
+const oldCopyOf = (tool: SharedToolDelete, held: string, agreed: string | undefined): boolean =>
+  held === tool.removed || (held === agreed && tool.earlier.includes(held));
 
 /** One side of a sync, the calls `SharedTree` makes, failing with anything. */
 export interface SharedSide {
@@ -123,11 +130,12 @@ export const tooManyDeletes = (
  * folder than these is no base: the round is a first copy, which carries files both ways and
  * deletes nothing. Deletes on a side that `tooManyDeletes` refuses become copies back to it.
  *
- * `intended` maps a path an agent's tool deleted on purpose to the one version it removed. That
- * rule comes before every other for a path the control plane lacks: a machine holding exactly that
- * version has it deleted, whatever the two last agreed and however many such deletes there are;
- * a machine holding anything else holds an edit, which goes up, whatever the two last agreed. So a
- * tool's delete is only ever carried out on the hash it was decided for. `"unknown"` means the
+ * `intended` maps a path an agent's tool deleted on purpose to what it removed. That rule comes
+ * before every other for a path the control plane lacks. A machine holding exactly the removed
+ * version has it deleted, whatever the two last agreed and however many such deletes there are.
+ * So has a machine that missed the last changes: one still holding what the two last agreed,
+ * when that is an earlier version of the path whose body the store holds, so the delete loses
+ * nothing. A machine holding anything else holds an edit, which goes up. `"unknown"` means the
  * tombstones couldn't be read: then the round leaves every file the control plane lacks as it is,
  * neither deleted nor copied up, and names them in `unread`.
  */
@@ -135,7 +143,7 @@ export const planRound = (
   server: SharedListing,
   host: SharedListing,
   base: SharedBase,
-  intended: ReadonlyMap<string, string> | "unknown" = new Map(),
+  intended: SharedIntended = new Map(),
 ): SharedPlan => {
   const sameCopies = base.server === server.mirror && base.host === host.mirror;
   const agreed = sameCopies ? base.files : {};
@@ -145,7 +153,7 @@ export const planRound = (
     const paths = first.steps.flatMap((step) =>
       step.kind === "delete" &&
       step.on === on &&
-      !(on === "host" && intended !== "unknown" && intended.get(step.path) === step.ifMatch)
+      !(on === "host" && intended !== "unknown" && intended.has(step.path))
         ? [step.path]
         : [],
     );
@@ -162,7 +170,7 @@ const planFiles = (
   server: SharedListing,
   host: SharedListing,
   base: Readonly<Record<string, string>>,
-  intended: ReadonlyMap<string, string> | "unknown",
+  intended: SharedIntended,
 ): Pick<SharedPlan, "steps" | "settled" | "unread"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
@@ -211,9 +219,10 @@ const planFiles = (
         ifMatch: s?.sha256 ?? SHARED_ABSENT,
         ...both,
       });
-    const removed = intended === "unknown" ? undefined : intended.get(path);
-    if (s === undefined && h !== undefined && removed !== undefined) {
-      if (removed === h.sha256) steps.push({ kind: "delete", on: "host", path, ifMatch: removed });
+    const tool = intended === "unknown" ? undefined : intended.get(path);
+    if (s === undefined && h !== undefined && tool !== undefined) {
+      if (oldCopyOf(tool, h.sha256, was))
+        steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256 });
       else toServer(h);
     } else if (serverChanged && !hostChanged) {
       if (s !== undefined) toHost(s);
@@ -357,7 +366,7 @@ export const syncRound = (
      * What agents' tools deleted on purpose (`planRound`'s `intended`), read once both sides are
      * listed, so a delete the listing already shows is never missing from it.
      */
-    readonly intended?: Effect.Effect<ReadonlyMap<string, string> | undefined>;
+    readonly intended?: Effect.Effect<ReadonlyMap<string, SharedToolDelete> | undefined>;
     /** Told the plan before any step: the shared store keeps what the steps will replace. */
     readonly planned?: (
       plan: SharedPlan,
@@ -372,7 +381,9 @@ export const syncRound = (
       concurrency: 2,
     });
     const intended =
-      options.intended === undefined ? new Map<string, string>() : yield* options.intended;
+      options.intended === undefined
+        ? new Map<string, SharedToolDelete>()
+        : yield* options.intended;
     const plan = planRound(onServer, onHost, base, intended ?? "unknown");
     if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;

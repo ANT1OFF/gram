@@ -652,6 +652,54 @@ describe("what is listed as archived", () => {
   });
 });
 
+describe("what a round is told a tool removed", () => {
+  it("names the removed version and the earlier ones the store still holds", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* bareStore();
+        yield* promised(() => put(s.root, "plan.md", "first"));
+        yield* s.logged("plan.md", "first");
+        yield* promised(() => put(s.root, "plan.md", "second"));
+        yield* s.logged("plan.md", "second");
+        yield* promised(() => put(s.root, "plan.md", "third"));
+        yield* s.manage.remove(orchestrator, { paths: ["plan.md"] });
+        // The store has dropped the first version's body: a copy of it may be the only one.
+        yield* promised(() => rm(join(objects(bare), sha("first"))));
+        yield* s.log.dropped(WS, [sha("first")]);
+        expect(yield* s.log.tombstones(WS)).toEqual(
+          new Map([["plan.md", { removed: sha("third"), earlier: [sha("second")] }]]),
+        );
+      }),
+    );
+  });
+});
+
+describe("a batch over names that differ only in their Unicode form", () => {
+  it("takes each once and goes on past the right one", async () => {
+    await run(
+      Effect.gen(function* () {
+        const s = yield* bareStore({ every: "1 hour" });
+        const composed = "old/caf\u00e9.md";
+        const decomposed = "old/cafe\u0301.md";
+        yield* promised(() => put(s.root, composed, "composed"));
+        yield* promised(() => put(s.root, decomposed, "decomposed"));
+        yield* promised(() => put(s.root, "old/z.md", "z"));
+        // Going on past the first of the two must still take the second.
+        const [first, second] = [composed, decomposed].toSorted();
+        const answer = yield* s.manage.archive(orchestrator, { prefix: "old", after: first! });
+        expect(answer).toMatchObject({ archived: 2 });
+        expect((answer as { paths: string[] }).paths).toEqual([
+          `<shared>/${second}`,
+          "<shared>/old/z.md",
+        ]);
+        expect(yield* promised(() => readdir(join(s.root, "old")))).toEqual([
+          first!.slice("old/".length),
+        ]);
+      }),
+    );
+  });
+});
+
 describe("a tool's answer", () => {
   it("takes at most the listing's bytes as UTF-8 JSON, however long and wide the names", async () => {
     await run(
