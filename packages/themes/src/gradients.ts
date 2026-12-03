@@ -403,7 +403,7 @@ export function gradientCss(gradient: Gradient): string {
 const moreColourful = (from: { l: number; c: number; h: number }) =>
   oklchToHex({ l: from.l, c: Math.min(0.08, Math.max(from.c * 2, 0.025)), h: from.h });
 
-const CARD_LIGHTNESS_IN_LIGHT = 0.968;
+const CARD_LIGHTNESS_IN_LIGHT = 0.972;
 const CARD_STEP_ABOVE_PAGE_IN_DARK = 0.055;
 const CARD_LIGHTEST_IN_DARK = 0.34;
 const CARD_CHROMA = { least: 0.012, most: 0.03 } as const;

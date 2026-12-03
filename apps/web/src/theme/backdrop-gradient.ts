@@ -73,6 +73,12 @@ export const TEXTURE_LAYERS: Readonly<Record<GradientTexture, readonly string[]>
 
 const THIN_CHROME_VEIL_SO_THE_WINDOW_IS_ONE_FIELD = { solid: 1, frosted: 0.4, clear: 0.2 } as const;
 
+const CARD_SOLID_OVER_A_GRADIENT = { solid: 1, frosted: 0.96, clear: 0.9 } as const;
+const CARD_LIFT_SHADOW = {
+  light: "0 1px 2px rgb(0 0 0 / 0.08), 0 10px 28px -10px rgb(0 0 0 / 0.28)",
+  dark: "0 2px 6px rgb(0 0 0 / 0.22), 0 16px 40px -10px rgb(0 0 0 / 0.5)",
+} as const;
+
 const rgba = (hex: string, alpha: number) => {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
   return alpha >= 1 ? hex : `rgba(${r}, ${g}, ${b}, ${alpha})`;
@@ -144,8 +150,9 @@ export function showGradient(
  * gradient is never washed with the page colour. Past the depth page text reads on, only the
  * stops that text cannot be read on give way, toward their own hue (`liftedForPageText`). The
  * sidebar, the title bar and panels follow the gradient stop by stop as a thin veil
- * (`--chrome-follow`), so text on them reads as page text does, and cards take the opacity their
- * text needs over it.
+ * (`--chrome-follow`), so text on them reads as page text does. Cards do not: a card is one even
+ * colour, nearly opaque whatever Surfaces says, with a shadow under it, so it sits on the gradient
+ * and the gradient does not run through it.
  */
 export function gradientStyle(scene: string, shown: ShownGradient, surfaces: string): string {
   const level = oneOf(SURFACES_IDS, surfaces) ?? "solid";
@@ -154,7 +161,11 @@ export function gradientStyle(scene: string, shown: ShownGradient, surfaces: str
     main: colors.fg,
     quiet: colors["fg-muted"],
   });
-  const alpha = surfaceAlphaOver(colors, gradientPixels(drawn), level);
+  const alpha = Math.max(
+    CARD_SOLID_OVER_A_GRADIENT[level],
+    surfaceAlphaOver(colors, gradientPixels(drawn), level),
+  );
+  const lift = CARD_LIFT_SHADOW[shown.palette.mode];
   const chrome = surfaceFollowing(
     drawn,
     colors["surface-1"],
@@ -170,6 +181,7 @@ export function gradientStyle(scene: string, shown: ShownGradient, surfaces: str
     ` --surface-alpha: ${alpha};` +
     ` --chrome-bg: transparent;` +
     ` --chrome-follow: ${gradientCss(chrome)}; }` +
+    `:root[data-backdrop="${scene}"] :is([data-surface="card"], .bg-card) { box-shadow: ${lift}; }` +
     `#${LAYER_ID} { background: ${layers.join(", ")}; }`
   );
 }
