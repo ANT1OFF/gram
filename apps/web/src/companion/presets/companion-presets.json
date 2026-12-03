@@ -3,6 +3,43 @@
   "presets": [
     {
       "schema": "gram.companion-skin/2",
+      "id": "mote",
+      "name": "Mote",
+      "avatar": {
+        "shape": "squircle",
+        "size": 40
+      },
+      "renderer": {
+        "kind": "dots",
+        "figure": "mote"
+      },
+      "fallback": {
+        "kind": "params",
+        "params": {
+          "shape": "squircle",
+          "eyes": "dot",
+          "mouth": "smile",
+          "accessory": "none",
+          "mark": "none"
+        }
+      },
+      "motion": {
+        "intensity": "calm"
+      },
+      "colours": {
+        "body": "fg",
+        "ink": "surface-1",
+        "accent": "accent"
+      },
+      "glass": {
+        "tint": "surface-3",
+        "alpha": 0.58,
+        "blur": 22,
+        "radius": 18
+      }
+    },
+    {
+      "schema": "gram.companion-skin/2",
       "id": "pebble",
       "name": "Pebble",
       "avatar": {

@@ -42,13 +42,36 @@ export const PEBBLE: CompanionSkin = {
 };
 
 /**
- * The skins Gram ships, Pebble first: the set in `presets/companion-presets.json`, which the
+ * Mote: Gram's dot-matrix figure and the companion's default. A soft square with a face of lit dots
+ * over a ghost of the grid; where it can't draw, a squircle with dot eyes and a smile.
+ */
+export const MOTE: CompanionSkin = {
+  schema: "gram.companion-skin/2",
+  id: "mote",
+  name: "Mote",
+  avatar: { shape: "squircle", size: 40 },
+  renderer: { kind: "dots", figure: "mote" },
+  fallback: {
+    kind: "params",
+    params: { shape: "squircle", eyes: "dot", mouth: "smile", accessory: "none", mark: "none" },
+  },
+  motion: { intensity: "calm" },
+  colours: { body: "fg", ink: "surface-1", accent: "accent" },
+  glass: GLASS,
+};
+
+/** The skin the companion wears until the person picks another. */
+export const DEFAULT_SKIN_ID = MOTE.id;
+
+/**
+ * The skins Gram ships, Mote then Pebble first: the set in `presets/companion-presets.json`, which the
  * companion studio writes. Their ids are names embedders and settings keep: a renamed one keeps its
  * old id beside the new.
  */
 export const BUILT_IN_SKINS: readonly CompanionSkin[] = [
+  SHIPPED_PRESETS.find((skin) => skin.id === MOTE.id) ?? MOTE,
   SHIPPED_PRESETS.find((skin) => skin.id === PEBBLE.id) ?? PEBBLE,
-  ...SHIPPED_PRESETS.filter((skin) => skin.id !== PEBBLE.id),
+  ...SHIPPED_PRESETS.filter((skin) => skin.id !== MOTE.id && skin.id !== PEBBLE.id),
 ];
 
 /** The body, ink and accent roles a skin paints with, its own where it names them. */

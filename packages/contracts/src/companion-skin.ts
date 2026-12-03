@@ -131,6 +131,7 @@ export const CompanionRenderer = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("params"), params: CompanionAvatarParams }),
   Schema.Struct({ kind: Schema.Literal("kit"), kit: CompanionKit }),
+  Schema.Struct({ kind: Schema.Literal("dots"), figure: Schema.Literal("mote") }),
   Schema.Struct({
     kind: Schema.Literal("rive"),
     file: CompanionAssetId,
