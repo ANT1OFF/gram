@@ -24,6 +24,9 @@ export const BackdropId = Schema.Literals([
   "cream-gold",
   "steel-night",
   "indigo-dusk",
+  "fuji-morning",
+  "persimmon-haze",
+  "kyoto-dusk",
   "custom",
 ]);
 export type BackdropId = typeof BackdropId.Type;

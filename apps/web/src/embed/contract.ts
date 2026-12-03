@@ -1013,7 +1013,10 @@ export interface LookDefaults {
     | "sandstone"
     | "cream-gold"
     | "steel-night"
-    | "indigo-dusk";
+    | "indigo-dusk"
+    | "fuji-morning"
+    | "persimmon-haze"
+    | "kyoto-dusk";
   /** How opaque cards, the sidebar and the title bar are over a picture. */
   readonly surfaces?: "solid" | "frosted" | "clear";
   /** The open sidebar flush with the window, or inset as a rounded panel apart from its edges. */

@@ -636,7 +636,7 @@ await mountGram({
   the palette's own.
 - `backdrop` is a background picture (`fjord`, `dunes`, `pines`, `coast`, `peaks`, `waves`), a
   gradient (`snow-country`, `lantern-dusk`, `harbor-dawn`, `tottori`, `deep-blue`, `ink-blue`,
-  `midnight-harbor`, `linen`, `sandstone`, `cream-gold`, `steel-night`, `indigo-dusk`) or `off`, and `surfaces` how opaque cards, the sidebar and the title bar are
+  `midnight-harbor`, `linen`, `sandstone`, `cream-gold`, `steel-night`, `indigo-dusk`, `fuji-morning`, `persimmon-haze`, `kyoto-dusk`) or `off`, and `surfaces` how opaque cards, the sidebar and the title bar are
   over it (`solid`, `frosted`, `clear`). Gram raises the wash over a picture and the surfaces'
   opacity as far as the palette's text needs to hold the contrast target over the scene. A
   gradient follows Mode: its lightness moves to that mode's end and its hues stay, as deep as the

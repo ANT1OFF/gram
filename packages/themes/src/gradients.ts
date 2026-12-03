@@ -228,6 +228,63 @@ export const GRADIENTS = [
       linear(140, "#0e0c2b", "#1a1747", "#2a2466"),
     ],
   },
+  {
+    id: "fuji-morning",
+    name: "Fuji morning",
+    mode: "light",
+    layers: [
+      linear(
+        180,
+        "#f9eee5",
+        "#f6dacd",
+        "#edc5b3",
+        "#d7b4a8",
+        "#c2bac1",
+        "#a1acc1",
+        "#8b9ab6",
+        "#6a7a9b",
+        "#53658b",
+      ),
+    ],
+  },
+  {
+    id: "persimmon-haze",
+    name: "Persimmon haze",
+    mode: "light",
+    layers: [
+      linear(
+        180,
+        "#c6cad0",
+        "#cdc4c4",
+        "#d5bbb3",
+        "#dab4a6",
+        "#e0a68f",
+        "#e3997b",
+        "#e58b64",
+        "#dd734c",
+        "#d85f3a",
+      ),
+    ],
+  },
+  {
+    id: "kyoto-dusk",
+    name: "Kyoto dusk",
+    mode: "dark",
+    layers: [
+      linear(
+        180,
+        "#101e3e",
+        "#1c335c",
+        "#294c81",
+        "#3462a0",
+        "#8c9fb3",
+        "#d9d0b7",
+        "#eecb9e",
+        "#eda772",
+        "#eb8548",
+      ),
+    ],
+  },
 ] as const satisfies readonly (Gradient & { readonly id: GradientId })[];
 
 /** A person's gradient as layers; its mode is the one its colours are nearest to. */
