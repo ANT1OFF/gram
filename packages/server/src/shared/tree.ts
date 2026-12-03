@@ -223,7 +223,9 @@ export const hashFile = async (path: string): Promise<string> => {
  *   over what is there: so a file another writer made meanwhile is never replaced. The name it
  *   came in under is removed at once, holding the lock, so nothing can write through it later.
  * - Each upload comes in under a name of its own, made new and never opened over an existing
- *   file; what a stop left of earlier uploads is unlinked when the folder is first opened.
+ *   file; what a stop left of earlier uploads is unlinked when the folder is first opened. One
+ *   part at a time writes to an upload, and its handle is closed before the next begins, so no
+ *   part can still write once the file is placed.
  * - A step cut off leaves its held bin, and the folder's next opening puts the file back unless
  *   its path has one again.
  * - The folders it changed are flushed to disk before it answers.
@@ -629,48 +631,56 @@ export const sharedTree = (
       if (bytes.length > SHARED_PART_BYTES || offset + bytes.length > size)
         throw invalid(`A part of ${path} that doesn't fit it`);
       const key = uploadKey(path, sha256);
-      const abandoned = offset === 0 ? uploads.get(key) : undefined;
-      if (abandoned !== undefined) {
-        await rm(abandoned, { force: true });
-        room.release(abandoned);
-      }
-      const incoming =
-        offset === 0 ? newUploadName(join(base, INCOMING), path, sha256) : uploads.get(key);
-      if (incoming === undefined) throw invalid(`${path}'s earlier parts aren't here`);
-      if (offset === 0) {
-        uploads.set(key, incoming);
-        await room.counted();
-        const replaced =
-          careful === undefined ? ((await lstat(absolute).catch(() => undefined))?.size ?? 0) : 0;
-        if (!room.fits(replaced, size)) {
-          if (careful === undefined) await emptyTrashOlderThan(0);
-          if (!room.fits(replaced, size)) throw full(path);
+      const whole = await withFolderLock(join(base, INCOMING, key), async () => {
+        const abandoned = offset === 0 ? uploads.get(key) : undefined;
+        if (abandoned !== undefined) {
+          await rm(abandoned, { force: true });
+          room.release(abandoned);
         }
-        room.hold(incoming, size);
-      }
-      await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
-      const handle = await open(
-        incoming,
-        offset === 0
-          ? constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)
-          : constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
-        0o600,
-      ).catch((error: unknown) => {
-        if (codeOf(error) === "ENOENT") throw invalid(`${path}'s earlier parts aren't here`);
-        throw error;
+        const incoming =
+          offset === 0 ? newUploadName(join(base, INCOMING), path, sha256) : uploads.get(key);
+        if (incoming === undefined) throw invalid(`${path}'s earlier parts aren't here`);
+        if (offset === 0) {
+          uploads.set(key, incoming);
+          await room.counted();
+          const replaced =
+            careful === undefined ? ((await lstat(absolute).catch(() => undefined))?.size ?? 0) : 0;
+          if (!room.fits(replaced, size)) {
+            if (careful === undefined) await emptyTrashOlderThan(0);
+            if (!room.fits(replaced, size)) throw full(path);
+          }
+          room.hold(incoming, size);
+        }
+        await mkdir(join(base, INCOMING), { recursive: true, mode: 0o700 });
+        const handle = await open(
+          incoming,
+          offset === 0
+            ? constants.O_WRONLY |
+                constants.O_CREAT |
+                constants.O_EXCL |
+                (constants.O_NOFOLLOW ?? 0)
+            : constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0),
+          0o600,
+        ).catch((error: unknown) => {
+          if (codeOf(error) === "ENOENT") throw invalid(`${path}'s earlier parts aren't here`);
+          throw error;
+        });
+        try {
+          const sofar = await handle.stat();
+          if (!sofar.isFile() || sofar.nlink !== 1 || sofar.size !== offset)
+            throw invalid(`${path}'s earlier parts aren't here`);
+          if (offset > 0) room.hold(incoming, size);
+          await handle.write(bytes, 0, bytes.length, offset);
+          if (offset + bytes.length < size) return undefined;
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        if (uploads.get(key) === incoming) uploads.delete(key);
+        return incoming;
       });
-      try {
-        const sofar = await handle.stat();
-        if (!sofar.isFile() || sofar.nlink !== 1 || sofar.size !== offset)
-          throw invalid(`${path}'s earlier parts aren't here`);
-        if (offset > 0) room.hold(incoming, size);
-        await handle.write(bytes, 0, bytes.length, offset);
-        if (offset + bytes.length < size) return { placed: false };
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      if (uploads.get(key) === incoming) uploads.delete(key);
+      if (whole === undefined) return { placed: false };
+      const incoming = whole;
       try {
         if ((await hashFile(incoming)) !== sha256) throw invalid(`${path} didn't arrive whole`);
         const seconds = mtimeMs / 1000;
