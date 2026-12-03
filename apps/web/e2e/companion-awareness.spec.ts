@@ -9,7 +9,12 @@ const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 interface Fake {
-  readonly calls: { focused: unknown[]; look: unknown[]; awareness: unknown[] };
+  readonly calls: {
+    focused: unknown[];
+    look: unknown[];
+    awareness: unknown[];
+    fit: { width: number; height: number }[];
+  };
   screen: { app: string; title?: string; hidden?: boolean };
   release: () => void;
 }
@@ -21,7 +26,12 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
       let hold: Promise<void> = Promise.resolve();
       let release: (() => void) | undefined;
       const fake = {
-        calls: { focused: [] as unknown[], look: [] as unknown[], awareness: [] as unknown[] },
+        calls: {
+          focused: [] as unknown[],
+          look: [] as unknown[],
+          awareness: [] as unknown[],
+          fit: [] as { width: number; height: number }[],
+        },
         screen: { app: "Firefox", title: "PR #1188" } as Record<string, unknown>,
         release: () => release?.(),
         holdNext: () => {
@@ -66,7 +76,9 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
             isWindow: true,
             open: async () => {},
             close: async () => {},
-            fit() {},
+            fit(size: { width: number; height: number }) {
+              fake.calls.fit.push(size);
+            },
             moveBy: async () => {},
             placement: async () => "top-right",
             onClosed: () => () => {},
@@ -289,4 +301,44 @@ test("the top line's peek opens under it, below Look at this, so Activity still 
 
   await bubble.getByTestId("companion-activity").click({ timeout: 5_000 });
   await expect(page.getByTestId("companion-side")).toHaveAttribute("data-tab", "activity");
+});
+
+test("with the chat at its widest, the side panel fits the window's width cap and Minimise stays reachable", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem("gram.mock.orchestration", "realistic");
+    localStorage.setItem(
+      "gram.companion",
+      JSON.stringify({ state: { sizes: { chat: { width: 760, height: 520 } } }, version: 1 }),
+    );
+  });
+  const bubble = await start(page);
+  await bubble.getByTestId("companion-activity").click();
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+
+  const cap = 1040;
+  const viewport = page.viewportSize()!;
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.fit.at(-1)?.width ?? 0),
+    )
+    .toBeGreaterThan(900);
+  const asked = await page.evaluate(
+    () => (window as unknown as { fake: Fake }).fake.calls.fit.at(-1)!.width,
+  );
+  expect(asked).toBeLessThanOrEqual(cap);
+  const left = viewport.width - cap;
+  for (const box of [
+    (await side.boundingBox())!,
+    (await side.getByRole("button", { name: "Minimise" }).boundingBox())!,
+    (await bubble.boundingBox())!,
+  ])
+    expect(box.x).toBeGreaterThanOrEqual(left);
+
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await expect(side).toHaveCount(0);
+  await bubble.getByTestId("companion-side-chip").click();
+  await expect(side).toHaveAttribute("data-tab", "activity");
 });

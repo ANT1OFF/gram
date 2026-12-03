@@ -563,6 +563,12 @@ export interface CompanionWorkspace {
 /** `CompanionWorkspaces.current` when the companion follows every workspace's orchestrator. */
 export const COMPANION_ALL_WORKSPACES = "*";
 
+/** The widest the companion's window grows, in the page's CSS pixels; the page lays out within it. */
+export const COMPANION_MAX_WIDTH = 1040;
+
+/** The tallest the companion's window grows, in the page's CSS pixels. */
+export const COMPANION_MAX_HEIGHT = 800;
+
 /**
  * The workspaces the companion can talk to, and the one it talks to now:
  * `COMPANION_ALL_WORKSPACES` when it follows them all.

@@ -27,9 +27,13 @@
   -webkit-app-region: no-drag;
 }
 
-/* In its own window the panels size to themselves; the window then grows to fit them. */
+/* In its own window the panels size to themselves and the window grows to fit them, up to the
+   widest the shell lets it grow: past that, the chat and the side panel narrow to fit inside. */
 :root[data-companion-window] .companion-beside {
-  max-width: none;
+  max-width: var(--companion-room, none);
+}
+:root[data-companion-window] .companion-beside:has(> .companion-side) > .companion-panel {
+  min-width: 17.5rem;
 }
 :root[data-companion-window] .companion-panel {
   width: 21.25rem;
@@ -64,6 +68,7 @@
 }
 :root[data-companion-window] .companion-side {
   width: 35rem;
+  min-width: 18rem;
   max-width: none;
 }
 /* A screen is shared: the icon says so whether or not the chat is open. */

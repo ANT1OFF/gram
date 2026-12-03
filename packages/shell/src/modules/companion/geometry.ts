@@ -1,5 +1,7 @@
 import {
   COMPANION_ALL_WORKSPACES,
+  COMPANION_MAX_HEIGHT,
+  COMPANION_MAX_WIDTH,
   type CompanionCorner,
   type CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
@@ -13,8 +15,6 @@ export interface Box {
 
 /** The companion window's size at rest: the icon and its margin. */
 export const RESTING_SIZE = 64;
-const MAX_HEIGHT = 800;
-const MAX_WIDTH_WITH_SIDE_PANEL = 1040;
 
 const clamp = (value: number, low: number, high: number) =>
   Math.min(Math.max(value, low), Math.max(low, high));
@@ -54,8 +54,8 @@ export function readFit(input: unknown):
   if (!isCorner(corner)) return undefined;
   const scale = "scale" in input ? input.scale : undefined;
   return {
-    width: sizeOf("width" in input ? input.width : undefined, MAX_WIDTH_WITH_SIDE_PANEL),
-    height: sizeOf("height" in input ? input.height : undefined, MAX_HEIGHT),
+    width: sizeOf("width" in input ? input.width : undefined, COMPANION_MAX_WIDTH),
+    height: sizeOf("height" in input ? input.height : undefined, COMPANION_MAX_HEIGHT),
     corner,
     ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
       ? { scale }
