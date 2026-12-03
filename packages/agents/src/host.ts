@@ -227,6 +227,11 @@ export interface OpenSessionOptions {
    */
   readonly browserAsk?: boolean;
   /**
+   * The control plane lets only a person answer the agent's forms (`QuestionRequest.personOnly`):
+   * without it, an agent that could ask one isn't offered forms at all.
+   */
+  readonly personAnswersForms?: boolean;
+  /**
    * Told each time the session reports its MCP servers, so a view with no session open can show
    * the last word. Called synchronously from the agent's message loop: it mustn't block or throw.
    * A host that doesn't report them ignores it.
