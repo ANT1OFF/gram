@@ -1,12 +1,4 @@
-import {
-  effectiveCheckout,
-  type HostId,
-  hostOf,
-  isLocalHost,
-  type Thread,
-  type ThreadId,
-  type WorkspaceId,
-} from "@gram/contracts";
+import type { HostId, Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import {
   isSharedHeldName,
   isSharedPath,
@@ -14,7 +6,6 @@ import {
   SHARED_PART_BYTES,
   SHARED_STORE_MAX_BYTES,
   type SharedEntry,
-  type SharedListing,
 } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -26,14 +17,24 @@ import * as Queue from "effect/Queue";
 import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { SqlClient } from "../platform/unstable.ts";
-import { type SharedChange, sharedLog, type SharedVersion } from "./shared-log.ts";
+import { type SharedChange, sharedLog, type SharedVersion, soleThreadOf } from "./shared-log.ts";
 import { type BodyKept, isSha256, stagedAt, storeBodies } from "./store-bodies.ts";
 import { storeSweep } from "./store-sweep.ts";
-import type { SharedPlan, SharedSide } from "./sync.ts";
-import type { SetAside, SharedTree, SharedWrite } from "./tree.ts";
+import type { SharedSide } from "./sync.ts";
+import { goneByName, type SetAside, type SharedTree, type SharedWrite } from "./tree.ts";
+import type { SharedRoundStore, SharedStore, SharedStoreTrouble } from "./store-contract.ts";
+import { asLogged, type SharedListed, storeActs } from "./store-actions.ts";
 
 export { SHARED_STORE_DIR } from "./store-bodies.ts";
 export { SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
+export { SharedRefused, type SharedStoreAccess } from "./store-actions.ts";
+export {
+  type SharedLogCount,
+  type SharedRoundStore,
+  type SharedStore,
+  type SharedStoreTrouble,
+  unkeptRound,
+} from "./store-contract.ts";
 
 /**
  * The most changes one workspace's store holds waiting to be logged: past it a change is dropped
@@ -46,73 +47,6 @@ const COUNT_WAIT = Duration.millis(200);
 const LOSER_WAIT = Duration.seconds(10);
 const LOSER_TRIES = 3;
 const FLUSH_POLL = Duration.millis(50);
-
-/** What the store is short of, for a notice: it couldn't keep a body, or it is past its ceiling. */
-export type SharedStoreTrouble = "failing" | "full";
-
-/** Where the log stood around one round, for the machine's position in it. */
-export interface SharedLogCount {
-  /** The latest version before either side was listed. */
-  readonly before: number;
-  /** The latest version once the round ended. */
-  readonly after: number;
-  /** How many of the versions between the round itself logged. */
-  readonly mine: number;
-}
-
-/** One round's sides, keeping what they place and replace, and what it was told of the plan. */
-export interface SharedRoundStore {
-  readonly server: SharedSide;
-  readonly host: SharedSide;
-  readonly planned: (
-    plan: SharedPlan,
-    server: SharedListing,
-    host: SharedListing,
-  ) => Effect.Effect<void>;
-  /** Where the log stood around the round; `undefined` when it couldn't be read in time. */
-  readonly counted: Effect.Effect<SharedLogCount | undefined>;
-  /**
-   * Run when the round ends however it ends, cut off included: hands the store what the round's
-   * copies to the machine left, so a machine's version read in for one is never dropped.
-   */
-  readonly ended: Effect.Effect<void>;
-}
-
-export interface SharedStore {
-  /**
-   * Starts the workspace's store, once the control plane's folder is there: one fiber that logs
-   * the changes rounds hand it, in order, and lists the folder every `every` for what its own
-   * threads changed. It stops when the workspace is removed or the server stops.
-   */
-  readonly watch: (workspaceId: WorkspaceId, tree: SharedTree) => Effect.Effect<void>;
-  /** Moves a file a write replaces in `workspaceId`'s folder aside for the store, by a rename. */
-  readonly setAside: (
-    workspaceId: WorkspaceId,
-    absolute: string,
-    size: number,
-  ) => Promise<SetAside | undefined>;
-  /** Told where the control plane's folder put a file a round deleted, for the store to copy. */
-  readonly trashed: (absolute: string, kept: string) => void;
-  /** Wraps one round's sides with `hostId`, the control plane's being `tree`; never waits on the store. */
-  readonly forRound: (
-    hostId: HostId,
-    workspaceId: WorkspaceId,
-    tree: SharedTree,
-    host: SharedSide,
-    options: { readonly counting: boolean; readonly enough: () => boolean },
-  ) => Effect.Effect<SharedRoundStore>;
-  /** The workspace's latest version; `undefined` when the log can't be read in time. */
-  readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number | undefined>;
-}
-
-/** A round's sides as they are, where there is no store to keep versions in. */
-export const unkeptRound = (server: SharedSide, host: SharedSide): SharedRoundStore => ({
-  server,
-  host,
-  planned: () => Effect.void,
-  ended: Effect.void,
-  counted: Effect.succeed(undefined),
-});
 
 type ThreadOf = Effect.Effect<ThreadId | undefined>;
 
@@ -134,6 +68,7 @@ interface Body {
 }
 
 interface Job {
+  readonly task?: (tree: SharedTree) => Effect.Effect<void>;
   readonly path: string;
   readonly rows: ReadonlyArray<Row>;
   readonly bodies: ReadonlyArray<Body>;
@@ -148,19 +83,10 @@ interface Kept {
 
 const carried = (path: string) => isSharedPath(path) && !isSharedHeldName(path);
 
-const codeOf = (error: unknown) =>
-  typeof error === "object" && error !== null && "code" in error ? String(error.code) : undefined;
-
 const lastPart = (write: Parameters<SharedSide["write"]>[0]) =>
   write.offset + Buffer.byteLength(write.data, "base64") >= write.size;
 
 const placingKey = (workspaceId: WorkspaceId, path: string) => `${workspaceId}\u0000${path}`;
-
-const gone = (absolute: string) =>
-  lstat(absolute).then(
-    () => false,
-    (error: unknown) => codeOf(error) === "ENOENT",
-  );
 
 /**
  * The shared folder's store on the control plane: each version's body by hash and each change in
@@ -188,6 +114,12 @@ export const makeSharedStore = (
     readonly maxBytes?: number;
     /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
     readonly keepFor?: Duration.Input;
+    /** Run with each age sweep: the folder as the log has it, for the orchestrator's tidy line. */
+    readonly swept?: (
+      workspaceId: WorkspaceId,
+      latest: ReadonlyMap<string, SharedVersion>,
+      now: number,
+    ) => Effect.Effect<void>;
   },
 ) =>
   Effect.gen(function* () {
@@ -207,17 +139,7 @@ export const makeSharedStore = (
 
     const soleThread = (hostId: HostId | undefined, workspaceId: WorkspaceId) =>
       options.threads.pipe(
-        Effect.map((threads) => {
-          const there = threads.filter((thread) => {
-            if (thread.workspaceId !== workspaceId || thread.role === "dream") return false;
-            if (thread.completedAt !== undefined) return false;
-            const checkout = effectiveCheckout(thread);
-            return hostId === undefined
-              ? isLocalHost(checkout)
-              : !isLocalHost(checkout) && hostOf(checkout) === hostId;
-          });
-          return there.length === 1 ? there[0]!.id : undefined;
-        }),
+        Effect.map((threads) => soleThreadOf(threads, hostId, workspaceId)),
         Effect.catchCause(() => Effect.succeed(undefined)),
       );
 
@@ -370,13 +292,19 @@ export const makeSharedStore = (
     const marked = (workspaceId: WorkspaceId, path: string) =>
       placing.has(placingKey(workspaceId, path));
 
+    const listed = new Map<WorkspaceId, SharedListed>();
     const pass = (workspaceId: WorkspaceId, tree: SharedTree) =>
       Effect.gen(function* () {
+        const began = yield* Clock.currentTimeMillis;
+        const settled = (complete: boolean) => listed.set(workspaceId, { at: began, complete });
         const listing = yield* tree.list;
         const state = yield* stateOf(workspaceId);
         const local = yield* Effect.cached(soleThread(undefined, workspaceId));
+        let left = tree.unread();
         for (const entry of listing.entries) {
-          if (!carried(entry.path) || marked(workspaceId, entry.path)) continue;
+          if (!carried(entry.path)) continue;
+          if (marked(workspaceId, entry.path)) left += 1;
+          if (marked(workspaceId, entry.path)) continue;
           if (state.latest.get(entry.path)?.sha256 === entry.sha256) continue;
           const going = yield* run(workspaceId, tree, {
             path: entry.path,
@@ -385,13 +313,20 @@ export const makeSharedStore = (
             rows: [{ sha256: entry.sha256, size: entry.size, thread: local }],
           });
           if (!going) return false;
+          if (state.latest.get(entry.path)?.sha256 !== entry.sha256) left += 1;
         }
-        if (!listing.complete) return true;
-        const listed = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
+        if (!listing.complete) {
+          settled(false);
+          return true;
+        }
+        const there = new Set([...listing.entries.map((e) => e.path), ...listing.held]);
+        const held = new Set(listing.held);
         for (const [path, was] of state.latest) {
-          if (was.sha256 === undefined || listed.has(path) || !carried(path)) continue;
-          if (marked(workspaceId, path)) continue;
-          if (!(yield* Effect.promise(() => gone(join(tree.root, ...path.split("/")))))) continue;
+          if (was.sha256 !== undefined && held.has(path)) left += 1;
+          if (was.sha256 === undefined || there.has(path) || !carried(path)) continue;
+          const gone = yield* Effect.promise(() => goneByName(tree.root, path));
+          if (marked(workspaceId, path) || !gone) left += 1;
+          if (marked(workspaceId, path) || !gone) continue;
           const going = yield* run(workspaceId, tree, {
             path,
             bodies: [],
@@ -399,11 +334,21 @@ export const makeSharedStore = (
           });
           if (!going) return false;
         }
+        settled(left === 0);
         return true;
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("shared folder: the store couldn't list the folder").pipe(
             Effect.annotateLogs({ workspaceId, cause: String(cause) }),
+            Effect.andThen(
+              Effect.sync(() => {
+                const before = listed.get(workspaceId);
+                listed.set(workspaceId, {
+                  ...(before?.at === undefined ? {} : { at: before.at }),
+                  complete: false,
+                });
+              }),
+            ),
             Effect.as(true),
           ),
         ),
@@ -422,6 +367,11 @@ export const makeSharedStore = (
           if (now >= nextAgeSweep) {
             yield* sweep.aged(workspaceId, now);
             nextAgeSweep = now + sweep.ageEvery;
+            if (options.swept !== undefined) {
+              const state = yield* stateOf(workspaceId).pipe(Effect.option);
+              if (state._tag === "Some")
+                yield* options.swept(workspaceId, state.value.latest, now).pipe(Effect.ignore);
+            }
           }
           if (now >= nextPass) {
             if (!(yield* pass(workspaceId, tree))) return;
@@ -432,6 +382,11 @@ export const makeSharedStore = (
             Effect.timeoutOption(Duration.millis(Math.min(nextPass, nextAgeSweep) - now)),
           );
           if (job._tag === "None") continue;
+          const { task } = job.value;
+          if (task !== undefined) {
+            yield* task(tree);
+            continue;
+          }
           const going = yield* run(workspaceId, tree, job.value).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("shared folder: the store couldn't log a change").pipe(
@@ -773,5 +728,34 @@ export const makeSharedStore = (
         return { server: serverSide, host: hostSide, planned, counted, ended };
       });
 
-    return { watch, setAside, trashed, forRound, last } satisfies SharedStore;
+    const act = storeActs({
+      offer: (workspaceId, task, giveUp) => {
+        const queue = queues.get(workspaceId);
+        return (
+          queue !== undefined &&
+          Queue.offerUnsafe(queue, { task, path: "", rows: [], bodies: [], finish: giveUp })
+        );
+      },
+      inStep: (workspaceId, tree) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(workspaceId);
+          asLogged(state.latest, yield* log.latest(workspaceId));
+          return {
+            listed: listed.get(workspaceId) ?? { complete: false },
+            tree,
+            log,
+            latest: state.latest,
+            hasBody: (sha256: string) => keptAlready(workspaceId, sha256),
+          };
+        }),
+    });
+
+    return {
+      watch,
+      setAside,
+      trashed,
+      forRound,
+      last,
+      act,
+    } satisfies SharedStore;
   });

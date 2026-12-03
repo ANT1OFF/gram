@@ -251,9 +251,13 @@ describe("PrPanel", () => {
     expect(within(panel).getByTestId("pr-merge-blocked").textContent).toContain("2 reasons");
     const next = within(panel).getByTestId("pr-next-action");
     expect(next.textContent).toContain("test (windows)");
-    // The next step is the action row's one button; the reasons above already say it's blocked.
+    // The next step leads the action row, the agent's fix beside it; the reasons above already
+    // say it's blocked.
     const row = within(within(panel).getByTestId("pr-actions")).getAllByRole("button");
-    expect(row.map((button) => button.textContent)).toEqual(["Inspect test (windows) job"]);
+    expect(row.map((button) => button.textContent)).toEqual([
+      "Inspect test (windows) job",
+      "Ask agent to fix",
+    ]);
     fireEvent.click(within(panel).getByTestId("pr-manage-toggle"));
     const order = [
       within(panel).getByRole("heading", { name: "Make the retry test deterministic" }),

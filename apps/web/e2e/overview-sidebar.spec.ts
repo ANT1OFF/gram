@@ -1295,6 +1295,9 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
   const chips = overview(page).locator(
     `[data-testid="overview-pr-chips"][data-thread-id="${made.live}"] [data-testid="overview-pr-chip"]`,
   );
+  // Wide enough for both chips: at the default width the second folds into the row's "+N".
+  await page.getByTestId("left-resize").focus();
+  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowRight");
   // At work it says what it is doing, never its card's now line; its chips take a second line
   // under its title, beside how long ago it was last active.
   await expect(worker(page, made.live).getByTestId("overview-worker-now")).toHaveCount(0);
@@ -1313,7 +1316,7 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
   await expect(chips.nth(0).locator("[data-checks]")).toHaveAttribute("data-checks", "fixing");
   await expect(chips.nth(0).locator("[data-review]")).toHaveAttribute("data-review", "blockers");
   await expect(chips.nth(0)).toHaveAccessibleName(
-    /PR #214 checks failing; its worker is fixing them.*2 blocking findings/,
+    /PR acme\/api#214 checks failing; its worker is fixing them.*2 blocking findings/,
   );
   await expect(chips.nth(1)).toHaveAttribute("data-pr", "48");
   await expect(chips.nth(1)).toHaveAttribute("data-state", "draft");
