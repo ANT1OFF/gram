@@ -1,4 +1,4 @@
-import { COMPANION_ALL_WORKSPACES, type ThreadId } from "@gram/contracts";
+import { COMPANION_ALL_WORKSPACES, COMPANION_MAX_WIDTH, type ThreadId } from "@gram/contracts";
 import { Check, Plus, X } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
@@ -18,6 +18,7 @@ import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { focusChoice } from "./companion-focus";
 import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
+import { WINDOW_INSET } from "./companion-window-fit";
 import { SkinPicker } from "./skin-picker";
 import { useAwarenessSettings } from "./companion-awareness";
 
@@ -50,9 +51,12 @@ export function useCompanionDocument(windowed: boolean): void {
 
   useLayoutSync(() => {
     if (!windowed) return undefined;
-    document.documentElement.dataset["companionWindow"] = "";
+    const root = document.documentElement;
+    root.dataset["companionWindow"] = "";
+    root.style.setProperty("--companion-room", `${COMPANION_MAX_WIDTH - 2 * WINDOW_INSET}px`);
     return () => {
-      delete document.documentElement.dataset["companionWindow"];
+      delete root.dataset["companionWindow"];
+      root.style.removeProperty("--companion-room");
     };
   }, [windowed]);
 }
