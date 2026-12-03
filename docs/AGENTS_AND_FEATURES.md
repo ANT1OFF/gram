@@ -1375,18 +1375,19 @@ threads, which have no workspace, and memory updates get no shared folder.
   one of the workspace's unfinished threads is on that machine, whether it was part of a conflict,
   whether it is a refused delete's copy back, and whether its body is kept).
   - **What a round replaces is never lost to a slow store.** When a round overwrites a file in the
-    control plane's folder, the old file is given a second name in the store's `staged/` folder by
-    a hard link on the same disk, made under the folder's lock just before the new file is renamed
-    over it. That is an instant with no copy, the path is never absent, and a crash leaves the
-    folder as it was. A writer that still has the old file open can change it after that, so the
-    store keeps a private copy of it, hashed before it is named by its hash, never the staged
-    file itself. A file a round deletes goes to the folder's
-    trash as before, and the store copies it from there. The round never waits for the store:
-    one worker per workspace hashes, deduplicates and logs what rounds hand it, in order, from a
-    queue of at most 1,000 changes and 512 MB set aside. Past either, a change is logged without
-    its body, or not at all, with a warning and a notice. Staging is counted at its size on disk
-    each time, so a file an open writer keeps growing still counts. A hash a machine sends is used
-    only if it is a SHA-256 in hex.
+    control plane's folder, the old file is first moved out of its path into the folder's trash
+    and hashed there, and only the version the round had seen is replaced (any other is put
+    back). Once the new file is in place the old one moves on to the store's `staged/` folder,
+    or stays in the trash when staging has no room, and the store copies it from there. A stop
+    while the old file is out of its path puts it back when the folder is next opened. A writer
+    that still has the old file open can change it after that, so the store keeps a private copy
+    of it, hashed before it is named by its hash, never the staged file itself. A file a round
+    deletes goes to the folder's trash, checked the same way, and the store copies it from there.
+    The round never waits for the store: one worker per workspace hashes, deduplicates and logs
+    what rounds hand it, in order, from a queue of at most 1,000 changes and 512 MB staged. Past
+    the queue, a change is logged without its body, or not at all, with a warning and a notice.
+    Staging is counted at its size on disk each time, so a file an open writer keeps growing still
+    counts. A hash a machine sends is used only if it is a SHA-256 in hex.
   - **Conflicts.** When both sides changed a file, the loser and then the winner are logged, both
     marked, so the latest entry for a path is always what the folder holds. When the control
     plane's write wins, the round reads the machine's version into the store before it overwrites
@@ -1408,7 +1409,9 @@ threads, which have no workspace, and memory updates get no shared folder.
     never dropped, and the log marks a dropped version as not kept. At each start and hourly the
     store removes copies a crash cut off before they were kept (they never count as held),
     finishes a removal a crash cut short and marks not kept any body the log claims but it
-    lacks. Only when the current
+    lacks. It drops nothing before it has listed the folder since it started, and never a body
+    that listing found on disk. Each listing keeps again the body of a current version the store
+    has lost. Only when the current
     versions alone fill it does it log changes without their bodies, which can't be restored,
     and tell the orchestrator and you once.
   - **Lifetime.** A workspace's worker stops when the workspace is removed, and nothing is logged

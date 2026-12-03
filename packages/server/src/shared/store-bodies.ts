@@ -13,10 +13,10 @@ import { hashFile, type SetAside, type SharedTree } from "./tree.ts";
 export const SHARED_STORE_DIR = "shared-store";
 
 /**
- * The most bytes of replaced files one workspace's store holds set aside at once, waiting to be
- * hashed and kept, counted as they are on disk each time (a file set aside can still grow) with
- * the machines' versions on their way in: past it a write replaces the file as it did before the
- * store, and its version is logged as not kept.
+ * The most bytes of replaced files one workspace's store holds staged at once, waiting to be
+ * hashed and kept, counted as they are on disk each time (a staged file can still grow) with
+ * the machines' versions on their way in: past it a replaced file stays in the folder's trash,
+ * and the store copies it from there.
  */
 export const SHARED_STAGING_MAX_BYTES = 512 * 2 ** 20;
 

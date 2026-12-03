@@ -89,10 +89,10 @@ const discard = (job: Job) =>
 
 /**
  * The shared folder's store on the control plane: each version's body by hash and each change in
- * the `shared_log` table. A file a round replaces keeps a second name in staging, by a hard link made
- * just before the write's rename (a delete keeps it in the folder's trash, which the store copies
- * from), so the round never waits on the
- * store and nothing is lost while it is slow; the body is hashed, deduplicated, counted against
+ * the `shared_log` table. A file a round replaces is moved into staging once the tree has taken it
+ * out, checked it and placed the new one (a delete, or a replace with staging full, keeps it in
+ * the folder's trash, which the store copies from), so the round never waits on the store and
+ * nothing is lost while it is slow; the body is hashed, deduplicated, counted against
  * `SHARED_STORE_MAX_BYTES` and logged afterwards, by one fiber per workspace, from a queue of at
  * most `SHARED_STORE_QUEUE` changes. A version whose body it couldn't keep is logged as not kept,
  * with a warning, and a notice unless only a listing raced a local writer.
