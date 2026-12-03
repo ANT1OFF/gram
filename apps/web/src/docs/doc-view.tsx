@@ -1,4 +1,4 @@
-import type { DocId, WorkspaceId } from "@gram/contracts";
+import type { DocId, ThreadId, WorkspaceId } from "@gram/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import { useRef, useState, type ComponentProps } from "react";
@@ -9,6 +9,7 @@ import { useServes } from "@/api/use-serves";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { QueryError } from "@/components/not-available";
 import { Button } from "@/components/ui/button";
+import { SelectionNote } from "@/composer/selection-note";
 import { useMountEffect } from "@/lib/effects";
 import { formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
@@ -58,10 +59,13 @@ const DOC_TABLES = { table: false } as const;
 export function DocView({
   workspaceId,
   id,
+  threadId,
   onBack,
 }: {
   workspaceId: WorkspaceId;
   id: DocId;
+  /** The thread the panel serves, whose composer a note on a selected passage goes to. */
+  threadId?: ThreadId | undefined;
   onBack: () => void;
 }) {
   const api = useApi();
@@ -72,6 +76,7 @@ export function DocView({
     api.markDocOpened(workspaceId, id).catch(() => undefined);
   });
   const ref = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const now = useNow(true, ref, 60_000);
   const [draft, setDraft] = useState<{ text: string; revision: number } | undefined>();
   const [saving, setSaving] = useState(false);
@@ -215,6 +220,7 @@ export function DocView({
       </header>
       {draft === undefined ? (
         <div
+          ref={body}
           data-transcript=""
           data-testid="doc-body"
           className="min-w-0 [&_[data-streamdown=table-cell]]:px-list [&_[data-streamdown=table-header-cell]]:px-list"
@@ -227,6 +233,13 @@ export function DocView({
               {withoutRepeatedTitle(data.content, data.title)}
             </MessageResponse>
           </div>
+          {threadId !== undefined && (
+            <SelectionNote
+              threadId={threadId}
+              container={body}
+              source={{ kind: "doc", label: data.title }}
+            />
+          )}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2">

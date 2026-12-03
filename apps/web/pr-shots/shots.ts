@@ -11,6 +11,7 @@ import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PATH_MENTION_SHOTS } from "./path-mention-shots";
+import { SELECTION_NOTE_SHOTS } from "./selection-note-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
 
@@ -6798,6 +6799,7 @@ export const SHOTS: readonly Shot[] = [
   ...MOVE_THREAD_SHOTS,
   ...PATH_MENTION_SHOTS,
   ...AGENT_CONTEXT_SHOTS,
+  ...SELECTION_NOTE_SHOTS,
 ];
 
 /**

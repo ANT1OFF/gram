@@ -71,8 +71,6 @@ import { DictationButton } from "@/dictation/dictation-button";
 import { PressScale, RingSpinner, RunningEdge, SharedSlab, Swap } from "@/motion";
 import { useServerSettings } from "@/settings-sync/store";
 import { activityLine, backgroundWorking } from "@/sidebar/status";
-import { useDiffComments, useDiffCommentsStore, withDiffComments } from "@/stores/diff-comments";
-import { usePagePicks, usePagePicksStore, withPagePicks } from "@/stores/page-picks";
 import { useDraftStore } from "@/stores/drafts";
 import { useSuggestionsStore } from "@/stores/suggestions";
 import { useThreadsStore } from "@/stores/threads";
@@ -86,8 +84,10 @@ import { ContextRing } from "./context-ring";
 import { aboveComposer } from "./above-composer";
 import { onModelPickerAsked } from "./model-picker-request";
 import { PendingRestart } from "./pending-restart";
+import { takeTray, trayHolds, useTrayCount } from "./context-tray";
 import { DiffCommentChips } from "./diff-comment-chips";
 import { PagePickChips } from "./page-pick-chips";
+import { TextNoteChips } from "./text-note-chips";
 import { ghostOf, nextWord, stepped, typeIntoField, type Ghost } from "./ghost";
 import { usePromptHistory } from "./history";
 import { useAttachments } from "./use-attachments";
@@ -189,8 +189,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const editing = useDraftStore((s) => s.edits[threadId]);
   const setText = (value: string) => useDraftStore.getState().setText(threadId, value);
   const attachments = useAttachments({ threadId });
-  const diffComments = useDiffComments(threadId);
-  const pagePicks = usePagePicks(threadId);
+  const trayCount = useTrayCount(threadId);
   const [hint, setHint] = useState<string | undefined>();
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -251,11 +250,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const activeIndex = Math.min(slashIndex, optionCount - 1);
   const menuId = `slash-menu-${threadId}`;
   const canSend =
-    !attachments.uploading &&
-    (text.trim() !== "" ||
-      attachments.ready.length > 0 ||
-      diffComments.length > 0 ||
-      pagePicks.length > 0);
+    !attachments.uploading && (text.trim() !== "" || attachments.ready.length > 0 || trayCount > 0);
 
   const root = summary === undefined ? undefined : effectiveCheckout(summary.thread).path;
   const mentions = useMentions({
@@ -401,10 +396,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     if (
       !files.active ||
       files.uploading ||
-      (typed === "" &&
-        files.ready.length === 0 &&
-        (useDiffCommentsStore.getState().byThread[threadId]?.length ?? 0) === 0 &&
-        (usePagePicksStore.getState().byThread[threadId]?.length ?? 0) === 0)
+      (typed === "" && files.ready.length === 0 && !trayHolds(threadId))
     ) {
       files.release();
       return undefined;
@@ -418,10 +410,9 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       }
       accepted.current = undefined;
     }
-    const reviewed = useDiffCommentsStore.getState().take(threadId);
-    const pickedOnPage = usePagePicksStore.getState().take(threadId);
+    const tray = takeTray(threadId);
     const input: UserInput = {
-      text: withPagePicks(pickedOnPage, withDiffComments(reviewed, typed)),
+      text: tray.message(typed),
       ...(files.ready.length > 0 ? { attachments: files.ready } : {}),
     };
     history.push(typed);
@@ -434,8 +425,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       if (!files.restore()) return;
       const since = (useDraftStore.getState().text[threadId] ?? "").trim();
       setText([typed, since].filter(Boolean).join("\n\n"));
-      useDiffCommentsStore.getState().restore(threadId, reviewed);
-      usePagePicksStore.getState().restore(threadId, pickedOnPage);
+      tray.restore();
     };
     return {
       input,
@@ -1153,6 +1143,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         )}
         <DiffCommentChips threadId={threadId} className="px-3 pt-3" />
         <PagePickChips threadId={threadId} className="px-3 pt-3" />
+        <TextNoteChips threadId={threadId} className="px-3 pt-3" />
         <AttachmentChips
           items={attachments.items}
           onRemove={attachments.remove}
