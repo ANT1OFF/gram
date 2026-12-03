@@ -1,4 +1,4 @@
-import { chartColors } from "./charts.ts";
+import { CHART_COLORS } from "./charts.ts";
 import {
   DEFAULT_LOOK_ID,
   LOOK_IDS,
@@ -125,12 +125,22 @@ export function paletteVariables(resolved: ResolvedPalette): CssVariables {
   const vars: CssVariables = {};
   for (const key of SEED_TOKEN_KEYS) vars[`--p-${key}`] = resolved.palette.seeds[key];
   for (const key of SEMANTIC_COLOR_KEYS) vars[`--${key}`] = resolved.colors[key];
-  chartColors(resolved.palette.mode, resolved.colors.accent).forEach((color, i) => {
-    vars[`--chart-${i + 1}`] = color;
-  });
   for (const key of ANSI_KEYS) {
     vars[`--ansi-${key.replace(/[A-Z]/g, (ch) => `-${ch.toLowerCase()}`)}`] = resolved.ansi[key];
   }
+  return vars;
+}
+
+/**
+ * Chart colours for a mode, `--chart-1` to `--chart-8`: the first follows the palette's accent,
+ * the rest are the mode's own. They are the same in every palette of a mode, so the stylesheet
+ * holds them once per mode and not once per palette.
+ */
+export function chartVariables(mode: Mode): CssVariables {
+  const vars: CssVariables = { "--chart-1": "var(--accent)" };
+  CHART_COLORS[mode].forEach((color, i) => {
+    vars[`--chart-${i + 2}`] = color;
+  });
   return vars;
 }
 
@@ -152,6 +162,7 @@ export function themeVariables(
   return {
     ...lookVariables(LOOKS[selection.look]),
     ...paletteVariables(derivePalette(palette, selection.contrast)),
+    ...chartVariables(palette.mode),
   };
 }
 
@@ -234,6 +245,16 @@ export function generateStylesheet(palettes: readonly Palette[] = PRESET_PALETTE
   );
   for (const palette of palettes) {
     parts.push(paletteCss(palette, { isDefault: palette.id === DEFAULT_PALETTE_ID }));
+  }
+  const defaultMode = palettes.find((palette) => palette.id === DEFAULT_PALETTE_ID)?.mode ?? "dark";
+  const otherMode: Mode = defaultMode === "dark" ? "light" : "dark";
+  for (const mode of [defaultMode, otherMode]) {
+    const selectors = [`:where([data-mode="${mode}"])`];
+    parts.push(
+      cssBlock(mode === defaultMode ? [":where(:root)", ...selectors] : selectors, {
+        ...chartVariables(mode),
+      }),
+    );
   }
   return parts.filter(Boolean).join("\n");
 }

@@ -37,7 +37,15 @@
       "diff-add-bg": "#dcebe1",
       "diff-del-bg": "#f1d9d6",
       "diff-add-fg": "#007840",
-      "diff-del-fg": "#c10007"
+      "diff-del-fg": "#c10007",
+      "chart-1": "#1b4ed8",
+      "chart-2": "#f47230",
+      "chart-3": "#00b894",
+      "chart-4": "#f2a600",
+      "chart-5": "#ee7fac",
+      "chart-6": "#008a17",
+      "chart-7": "#6a4ce2",
+      "chart-8": "#ec4647"
     }
   },
   "dark": {
@@ -77,7 +85,15 @@
       "diff-add-bg": "#232923",
       "diff-del-bg": "#2d1e1d",
       "diff-add-fg": "#a6e3a1",
-      "diff-del-fg": "#ff6467"
+      "diff-del-fg": "#ff6467",
+      "chart-1": "#346bf1",
+      "chart-2": "#e76624",
+      "chart-3": "#00a888",
+      "chart-4": "#d28e05",
+      "chart-5": "#e24d8b",
+      "chart-6": "#0aac23",
+      "chart-7": "#9887ef",
+      "chart-8": "#eb6263"
     }
   }
 }
