@@ -48,6 +48,10 @@ export interface SharedBase {
   readonly files: Readonly<Record<string, string>>;
   readonly server?: string | undefined;
   readonly host?: string | undefined;
+  /** The paths the machine held as stand-ins when the round ended. */
+  readonly remote?: ReadonlyArray<string> | undefined;
+  /** Of those, the ones the last round found gone and held, for the next round to confirm. */
+  readonly vanishing?: ReadonlyArray<string> | undefined;
 }
 
 /** Two sides that have never agreed on anything: a first copy, which deletes nothing. */
@@ -96,6 +100,8 @@ export interface SharedPlan {
   readonly refused: ReadonlyArray<SharedRefusal>;
   /** The base the steps were planned from: none for other copies, less what was refused. */
   readonly agreed: Readonly<Record<string, string>>;
+  /** Stand-ins the machine had at the last round and lacks now, held this round to be sure. */
+  readonly vanishing: ReadonlyArray<string>;
   /**
    * The machine's files the round leaves as they are because it couldn't read what the tools
    * deleted: each is still owed, either up or a delete.
@@ -174,8 +180,13 @@ export const planRound = (
 ): SharedPlan => {
   const sameCopies = base.server === server.mirror && base.host === host.mirror;
   const agreed = sameCopies ? base.files : {};
+  const gone: GoneStandIns = {
+    were: new Set(sameCopies ? (base.remote ?? []) : []),
+    seenOnce: new Set(sameCopies ? (base.vanishing ?? []) : []),
+    now: [],
+  };
   const bodies = lazy === undefined ? undefined : lazyBodies(server, host, lazy);
-  const first = planFiles(server, host, agreed, intended, bodies, pinned);
+  const first = planFiles(server, host, agreed, intended, bodies, pinned, gone);
   const refused: SharedRefusal[] = [];
   for (const on of ["server", "host"] as const) {
     const paths = first.steps.flatMap((step) =>
@@ -188,7 +199,7 @@ export const planRound = (
     const why = tooManyDeletes(paths, agreed);
     if (why !== undefined) refused.push({ on, paths, why });
   }
-  if (refused.length === 0) return { ...first, refused, agreed };
+  if (refused.length === 0) return { ...first, refused, agreed, vanishing: gone.now };
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
   const standIns = new Set(
@@ -196,13 +207,20 @@ export const planRound = (
       step.kind === "delete" && step.standIn === true && unagreed.has(step.path) ? [step.path] : [],
     ),
   );
-  const again = planFiles(server, host, kept, intended, bodies, pinned, standIns);
+  const goneAgain: GoneStandIns = { ...gone, now: [] };
+  const again = planFiles(server, host, kept, intended, bodies, pinned, goneAgain, standIns);
   for (const path of standIns) {
     const was = agreed[path];
     if (was !== undefined) again.settled[path] = was;
   }
-  return { ...again, refused, agreed: kept };
+  return { ...again, refused, agreed: kept, vanishing: goneAgain.now };
 };
+
+interface GoneStandIns {
+  readonly were: ReadonlySet<string>;
+  readonly seenOnce: ReadonlySet<string>;
+  readonly now: string[];
+}
 
 const planFiles = (
   server: SharedListing,
@@ -211,6 +229,7 @@ const planFiles = (
   intended: SharedIntended,
   bodies: ReadonlySet<string> | undefined,
   pinned: ReadonlySet<string>,
+  gone: GoneStandIns,
   keepStandIns: ReadonlySet<string> = new Set(),
 ): Pick<SharedPlan, "steps" | "settled" | "unread"> => {
   const bodyFor = (path: string) => bodies === undefined || bodies.has(path);
@@ -256,6 +275,11 @@ const planFiles = (
       s?.remote === true
     ) {
       if (was !== undefined) settled[path] = was;
+      continue;
+    }
+    if (h === undefined && s !== undefined && gone.were.has(path) && !gone.seenOnce.has(path)) {
+      if (was !== undefined) settled[path] = was;
+      gone.now.push(path);
       continue;
     }
     if ((s === undefined && !server.complete) || (h === undefined && !host.complete)) {
@@ -654,7 +678,13 @@ export const syncRound = (
       );
     }
     return {
-      base: { files: next, server: onServer.mirror, host: onHost.mirror },
+      base: {
+        files: next,
+        server: onServer.mirror,
+        host: onHost.mirror,
+        ...(remote.size === 0 ? {} : { remote: [...remote].toSorted() }),
+        ...(plan.vanishing.length === 0 ? {} : { vanishing: plan.vanishing }),
+      },
       copied,
       copiedUp,
       deleted,

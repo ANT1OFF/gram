@@ -384,3 +384,69 @@ describe("a stand-in an agent moved", () => {
     expect((await round(found.base)).deleted).toBe(0);
   });
 });
+
+describe("a move racing the first listing after a restart", () => {
+  it("is no delete when the machine's host has just started", async () => {
+    const { server, round, first } = await setUp(["z/a.png"]);
+    const restarted = withStandIns(sharedTree(join(dir, "host")));
+    const side: SharedSide = {
+      ...restarted,
+      placeStandIns: (standIns) =>
+        Effect.forEach(standIns, ({ ifMatch, ...standIn }) =>
+          restarted.placeStandIn(standIn, ifMatch).pipe(Effect.map(({ placed }) => placed)),
+        ),
+    };
+    const hidden = join(dir, "host", ".moving");
+    await mkdir(hidden, { recursive: true });
+    await rename(join(dir, "host", "z", standInName("a.png")), join(hidden, "a.png.gram-remote"));
+    const unseen = await run(
+      syncRound(server, side, first.base, undefined, { lazy: { pinned: new Set() } }),
+    );
+    expect(unseen.deleted).toBe(0);
+    await mkdir(join(dir, "host", "a"), { recursive: true });
+    await rename(join(hidden, "a.png.gram-remote"), join(dir, "host", "a", standInName("a.png")));
+    const found = await round(unseen.base);
+    expect(found.deleted).toBe(0);
+    expect(await text(server.root, "z/a.png")).toBe(`${BIG}z/a.png`);
+    expect(await exists(join(dir, "host"), standInName("z/a.png"))).toBe(true);
+  });
+
+  it("is no delete when the control plane has just started, its record read back from disk", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "z/a.png", BIG));
+          const mirror = (yield* folders.forSession(thread))!;
+          expect(yield* Effect.promise(() => exists(mirror, standInName("z/a.png")))).toBe(true);
+          yield* Effect.promise(async () => {
+            await mkdir(join(mirror, ".moving"), { recursive: true });
+            await rename(
+              join(mirror, "z", standInName("a.png")),
+              join(mirror, ".moving", "a.png.gram-remote"),
+            );
+          });
+        }),
+      ),
+    );
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, own } = yield* lazyFolders();
+          const mirror = (yield* folders.forSession(thread))!;
+          expect(yield* Effect.promise(() => text(own, "z/a.png"))).toBe(BIG);
+          yield* Effect.promise(async () => {
+            await mkdir(join(mirror, "a"), { recursive: true });
+            await rename(
+              join(mirror, ".moving", "a.png.gram-remote"),
+              join(mirror, "a", standInName("a.png")),
+            );
+          });
+          yield* (yield* folders.placesOf(thread))!.inStep;
+          expect(yield* Effect.promise(() => text(own, "z/a.png"))).toBe(BIG);
+          expect(yield* Effect.promise(() => exists(mirror, standInName("z/a.png")))).toBe(true);
+        }),
+      ),
+    );
+  });
+});

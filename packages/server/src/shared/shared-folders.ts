@@ -280,6 +280,12 @@ export const makeSharedFolders = (
           if (typeof parsed !== "object" || parsed === null || !("files" in parsed)) return NO_BASE;
           const { files } = parsed;
           if (typeof files !== "object" || files === null) return NO_BASE;
+          const paths = (key: string) => {
+            const value: unknown = (parsed as Record<string, unknown>)[key];
+            return Array.isArray(value)
+              ? value.filter((path): path is string => typeof path === "string")
+              : undefined;
+          };
           const named = (key: string) => {
             const value: unknown = (parsed as Record<string, unknown>)[key];
             return typeof value === "string" ? value : undefined;
@@ -292,6 +298,8 @@ export const makeSharedFolders = (
             ),
             server: named("server"),
             host: named("host"),
+            remote: paths("remote"),
+            vanishing: paths("vanishing"),
           };
         } catch {
           return NO_BASE;
