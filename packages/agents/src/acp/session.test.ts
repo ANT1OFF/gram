@@ -56,6 +56,7 @@ const SPEC: AcpAgentSpec = {
       log,
     }),
   autoAnswer: () => undefined,
+  modeIdFor: (mode) => (mode === "plan" ? "plan" : "default"),
   sessionParams: () => ({}),
   instructionsMeta: (instructions) => ({ _meta: { rules: instructions } }),
   transcriptToolName: () => "tool",
@@ -259,7 +260,6 @@ describe("ACP session: an agent that sends what Gram doesn't take", () => {
     const agent = fakeAgent([
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello" } },
       { sessionUpdate: "plan", entries: 3 },
-      { sessionUpdate: "current_mode_update", currentModeId: "auto" },
       { sessionUpdate: "config_option_update", configOptions: [] },
       { sessionUpdate: "subagent_update", sessionId: "child" },
       { sessionUpdate: "compaction_update", compactionId: "c", status: "in_progress" },

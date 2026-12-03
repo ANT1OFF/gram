@@ -31,6 +31,7 @@ import {
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
+import { ACP_LIMITS, budget, clip } from "./bounds.ts";
 import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
 import { type Json, record, text } from "./json.ts";
@@ -119,6 +120,15 @@ export const instructionsOf = (
   return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
     ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
     : spec.instructionsMeta(wanted);
+};
+
+const MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
+  default: "Ask",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto",
+  dontAsk: "Don't ask",
+  bypassPermissions: "Bypass",
 };
 
 /**
@@ -211,6 +221,7 @@ export const openAcpSession = (
     >();
 
     let commands: ReadonlyArray<SlashCommand> = [];
+    let modeReported: ((modeId: unknown) => void) | undefined;
     let identity: Extract<AgentEvent, { type: "identity" }> | undefined;
     const onUpdate = (params: Json) => {
       const update = record(params["update"]);
@@ -224,6 +235,8 @@ export const openAcpSession = (
       }
       if (mapper === undefined) return;
       if (text(params["sessionId"]) !== sessionId) return;
+      if (update["sessionUpdate"] === "current_mode_update")
+        return modeReported?.(update["currentModeId"]);
       emit(mapper.update(update));
     };
 
@@ -321,10 +334,13 @@ export const openAcpSession = (
     let turn: Promise<void> | undefined;
     const prompt = (input: UserInput) => {
       emit(current.started());
+      corrections.reset();
+      stopped = false;
       const running = promptOf(input)
         .then(async (content) => {
           const refused = spec.refuses?.(roots);
           if (refused !== undefined) return emit(current.ended(undefined, refused));
+          if (agentModeId !== spec.modeIdFor(mode, gate)) await putBack();
           const result = await connection.request("session/prompt", {
             sessionId: id,
             prompt: content,
@@ -346,6 +362,69 @@ export const openAcpSession = (
         if (turn === running) turn = undefined;
       });
       return running;
+    };
+
+    let modeQueue: Promise<unknown> = Promise.resolve();
+    const inMode = <T>(run: () => Promise<T>): Promise<T> => {
+      const next = modeQueue.then(run, run);
+      modeQueue = next.catch(() => undefined);
+      return next;
+    };
+    let switchingTo: PermissionMode | undefined;
+    let agentModeId: string | undefined = spec.modeIdFor(mode, gate);
+    const corrections = budget(ACP_LIMITS.modeCorrections);
+    let correcting: Promise<void> | undefined;
+    let stopped = false;
+    const putBack = (): Promise<void> => {
+      if (correcting !== undefined) return correcting;
+      const running = inMode(async () => {
+        const modeId = spec.modeIdFor(mode, gate);
+        await connection.request("session/set_mode", { sessionId: id, modeId });
+        agentModeId = modeId;
+      }).catch((error: unknown) => {
+        emit([
+          {
+            type: "notice",
+            level: "error",
+            message: `${name} didn't go back to the thread's mode: ${messageOf(error)}`,
+          },
+        ]);
+      });
+      correcting = running.finally(() => {
+        correcting = undefined;
+      });
+      return correcting;
+    };
+    modeReported = (reported) => {
+      const modeId = text(reported);
+      if (modeId === undefined || modeId === "" || modeId.length > ACP_LIMITS.text) {
+        log("dropped a current_mode_update update: it names no mode Gram can read");
+        return;
+      }
+      agentModeId = modeId;
+      if (modeId === spec.modeIdFor(mode, gate)) return;
+      if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate)) return;
+      if (!corrections.take()) {
+        if (stopped || turn === undefined) return;
+        stopped = true;
+        emit([
+          {
+            type: "notice",
+            level: "error",
+            message: `${name} kept leaving the thread's mode, so Gram stopped the turn.`,
+          },
+        ]);
+        cancel();
+        return;
+      }
+      emit([
+        {
+          type: "notice",
+          level: "warning",
+          message: `${name} moved itself to its “${clip(modeId, ACP_LIMITS.kind)}” mode; Gram put it back in ${MODE_NAMES[switchingTo ?? mode]}, the thread's mode.`,
+        },
+      ]);
+      void putBack();
     };
 
     void connection.ended.then((reason) => {
@@ -440,10 +519,17 @@ export const openAcpSession = (
       },
       setMode: (next) =>
         Effect.tryPromise({
-          try: async () => {
-            await controls.setMode(next, mode);
-            mode = next;
-          },
+          try: () =>
+            inMode(async () => {
+              switchingTo = next;
+              try {
+                await controls.setMode(next, mode);
+              } finally {
+                switchingTo = undefined;
+              }
+              mode = next;
+              agentModeId = spec.modeIdFor(next, gate);
+            }),
           catch: (error) =>
             new ModeRefused({
               mode: next,
