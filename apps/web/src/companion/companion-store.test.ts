@@ -114,3 +114,20 @@ describe("focus", () => {
     });
   });
 });
+
+const stored = (version: number, skin: string) =>
+  localStorage.setItem("gram.companion", JSON.stringify({ version, state: { skin } }));
+
+describe("the worn skin across versions", () => {
+  it("moves the old default to Mote and keeps any other pick", async () => {
+    stored(1, "pebble");
+    await useCompanion.persist.rehydrate();
+    expect(useCompanion.getState().skin).toBe("mote");
+    stored(1, "sprout");
+    await useCompanion.persist.rehydrate();
+    expect(useCompanion.getState().skin).toBe("sprout");
+    stored(2, "pebble");
+    await useCompanion.persist.rehydrate();
+    expect(useCompanion.getState().skin).toBe("pebble");
+  });
+});

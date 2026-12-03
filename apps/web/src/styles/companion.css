@@ -665,3 +665,65 @@
     fill: Highlight;
   }
 }
+
+/* Mote, the dot figure (dot-face.tsx): lit dots in the ink role over a ghost of the grid on the
+   body disc. The rim's orbit and wave rest as ghost dots, the orbit's head lit, so a still figure
+   still says what it is doing; they move, by opacity only, while Settings → Motion is full and
+   the skin isn't still. */
+.dot-face {
+  --dot-ghost: 0.2;
+}
+[data-mode="light"] .dot-face {
+  --dot-ghost: 0.26;
+}
+.dot-face .dot-ghost,
+.dot-face [data-dot-anim="wave"],
+.dot-face [data-dot-anim="orbit"]:not([data-dot-head]) {
+  opacity: var(--dot-ghost);
+}
+@keyframes dot-orbit {
+  0% {
+    opacity: 1;
+  }
+  35%,
+  100% {
+    opacity: var(--dot-ghost);
+  }
+}
+@keyframes dot-wave {
+  0%,
+  100% {
+    opacity: var(--dot-ghost);
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@keyframes dot-talk {
+  from {
+    opacity: var(--dot-ghost);
+  }
+  to {
+    opacity: 1;
+  }
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="orbit"] {
+  animation: dot-orbit 1.4s linear infinite;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="wave"] {
+  animation: dot-wave 1.6s ease-in-out infinite;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="talk"] {
+  animation: dot-talk 0.7s ease-in-out infinite alternate;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="mark"] {
+  animation: companion-glyph-breathe 420ms ease-in-out 2;
+}
+@media (forced-colors: active) {
+  .dot-face [data-dot-anim="mark"] {
+    fill: Highlight;
+  }
+}
+.dot-face [data-dot-anim="blush"] {
+  opacity: 0.5;
+}
