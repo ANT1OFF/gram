@@ -45,6 +45,11 @@ import {
 } from "../embedding/hooked-requests.ts";
 import { KEYLESS_ANSWER } from "./card-key.ts";
 import { type ApprovalReach, reachRefusal } from "./answer-reach.ts";
+import { PersonsAnswer } from "./persons-answer.ts";
+
+/** Why a form the agent asked the person to fill in took no other answer. */
+export const PERSON_ONLY_REFUSAL =
+  "Only a person answers this form, from the card itself: it is the agent's question to them.";
 
 /** Why one answer of `respondMany` wasn't given, in words a row of the inbox can show. */
 export const respondFailure = (cause: Cause.Cause<unknown>): string => {
@@ -565,6 +570,12 @@ export const makeServerApprovals = ({
         ) {
           return yield* new RequestNotFound({ threadId, requestId });
         }
+        if (waiting.kind === "question" && waiting.personOnly === true && !(yield* PersonsAnswer))
+          return yield* new InvalidState({
+            message: PERSON_ONLY_REFUSAL,
+            threadId,
+            status: rt.status,
+          });
         yield* noteAnswer(threadId, requestId, given);
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         const other = otherAnswerer(yield* ActingPerson, Option.getOrUndefined(thread)?.startedBy);

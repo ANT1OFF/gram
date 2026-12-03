@@ -11,6 +11,7 @@ import type { ThreadStoreShape } from "../../persistence/thread-store.ts";
 import { AnsweredInLocalApp } from "../../runtime/answer-reach.ts";
 import { KEYLESS_ANSWER, keylessRefusal } from "../../runtime/card-key.ts";
 import type { ThreadRuntimesShape } from "../../runtime/thread-runtimes-shape.ts";
+import { PersonsAnswer } from "../../runtime/persons-answer.ts";
 
 export { KEYLESS_ANSWER };
 
@@ -47,7 +48,12 @@ export const makeRespondHandlers = (
     ) =>
       Effect.andThen(keyless(threadId, requestId, shown), (refused) =>
         refused === undefined
-          ? answeredInLocalAppIfMarked(call, runtimes.respond(threadId, requestId, answer, shown))
+          ? answeredInLocalAppIfMarked(
+              call,
+              runtimes
+                .respond(threadId, requestId, answer, shown)
+                .pipe(Effect.provideService(PersonsAnswer, true)),
+            )
           : Effect.fail(new InvalidState({ message: refused, threadId })),
       ),
     "thread.respondMany": (
@@ -66,7 +72,10 @@ export const makeRespondHandlers = (
         const given =
           allowed.length === 0
             ? []
-            : yield* answeredInLocalAppIfMarked(call, runtimes.respondMany(allowed));
+            : yield* answeredInLocalAppIfMarked(
+                call,
+                runtimes.respondMany(allowed).pipe(Effect.provideService(PersonsAnswer, true)),
+              );
         let next = 0;
         return answers.map((each, index): RespondManyResult => {
           const refused = refusals[index];
