@@ -862,6 +862,7 @@ describe("button-pending", () => {
   it("refuses pending words swapped by hand in the kit Button's label", () => {
     const found = lint(
       `${kit}const a = <Button disabled={add.isPending}>{add.isPending ? "Adding…" : "Add server"}</Button>;
+      const g = <Button>{step === "opening" ? "Opening…" : "Open"}</Button>;
       const b = (
         <Button size="sm">
           {pending ? "Checking out…" : needsPush ? "Push and check out" : "Check out"}
@@ -871,7 +872,7 @@ describe("button-pending", () => {
       rule,
       ".tsx",
     );
-    expect(found.map((d) => d.labels[0].span.line)).toEqual([2, 5]);
+    expect(found.map((d) => d.labels[0].span.line)).toEqual([2, 3, 6]);
     expect(found[0].message).toContain("pendingLabel");
   });
 
@@ -881,6 +882,7 @@ describe("button-pending", () => {
         `${kit}const a = <Button pending={add.isPending} pendingLabel="Adding…">Add server</Button>;
         const b = <Button>{open ? "Hide" : "Show"}</Button>;
         const c = <Button>{advanced ? "Advanced options…" : "Options…"}</Button>;
+        const e = <Button>{advanced ? "Billing options…" : "Billing"}</Button>;
         const d = <p>{loading ? "Loading…" : "Done"}</p>;
       `,
         rule,

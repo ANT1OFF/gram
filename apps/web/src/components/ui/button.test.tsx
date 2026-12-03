@@ -173,3 +173,36 @@ it("runs nothing on a click while pending, and keeps its focus", async () => {
   await userEvent.setup().click(button);
   expect(onClick).not.toHaveBeenCalled();
 });
+
+it("guards a render element's own click and busy state while pending", async () => {
+  const save = vi.fn();
+  const view = render(
+    <Button
+      pending
+      pendingLabel="Saving…"
+      render={
+        <button type="button" aria-busy={false} onClick={save}>
+          Save
+        </button>
+      }
+    />,
+  );
+  const button = screen.getByRole("button");
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await userEvent.setup().click(button);
+  expect(save).not.toHaveBeenCalled();
+  // Done, its own click is back.
+  view.rerender(
+    <Button
+      pending={false}
+      pendingLabel="Saving…"
+      render={
+        <button type="button" onClick={save}>
+          Save
+        </button>
+      }
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole("button"));
+  expect(save).toHaveBeenCalledTimes(1);
+});

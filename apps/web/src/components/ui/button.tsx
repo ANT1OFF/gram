@@ -1,6 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { cloneElement, isValidElement, useState, type ReactNode } from "react";
+import { cloneElement, isValidElement, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Hint } from "@/components/hint";
 import { useDelayed } from "@/lib/timers";
@@ -62,6 +62,14 @@ export interface ButtonPending {
   readonly pendingLabel?: string | undefined;
 }
 
+interface RenderProps {
+  readonly children?: ReactNode;
+  readonly "aria-busy"?: boolean;
+  readonly onClick?: (event: MouseEvent<HTMLElement>) => void;
+}
+
+const stopWhilePending = (event: MouseEvent<HTMLElement>) => event.preventDefault();
+
 const LABEL = "col-start-1 row-start-1 inline-flex items-center justify-center gap-[inherit]";
 
 function useLabelBeforePending(label: ReactNode, pending: boolean, held: boolean): ReactNode {
@@ -111,9 +119,18 @@ function Button({
         {slow && <span className={LABEL}>{pendingLabel}</span>}
       </span>
     );
-  const labelled =
-    pendingLabel !== undefined && isValidElement(render) && labelOf(render, undefined) !== undefined
-      ? cloneElement(render, undefined, label)
+  const ownsLabel =
+    pendingLabel !== undefined &&
+    isValidElement(render) &&
+    labelOf(render, undefined) !== undefined;
+  const labelled = !isValidElement<RenderProps>(render)
+    ? render
+    : busy || ownsLabel
+      ? cloneElement(
+          render,
+          busy ? { "aria-busy": true, onClick: stopWhilePending } : undefined,
+          ...(ownsLabel ? [label] : []),
+        )
       : render;
   const button = (
     <ButtonPrimitive

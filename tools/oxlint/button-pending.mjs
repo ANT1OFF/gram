@@ -7,11 +7,23 @@ import { REPO } from "./ast.mjs";
 /** Where the kit's Button comes from: the app's own module, or the kit an embedder imports. */
 const KIT_BUTTON = /(^|\/)components\/ui\/button$|^@gram\/web\/kit(-lite)?$/;
 
-/** Words that say an action is under way: they open on a verb in -ing ("Adding…", "Checking out…"). */
-const pendingWords = (node) =>
-  (node.type === "Literal" || node.type === "StringLiteral") &&
-  typeof node.value === "string" &&
-  /^[A-Z][a-z-]*ing\b.*…\s*$/.test(node.value);
+/** The verb that says an action is under way, opening the words ("Adding…", "Checking out…"). */
+const pendingVerb = (node) =>
+  (node.type === "Literal" || node.type === "StringLiteral") && typeof node.value === "string"
+    ? /^([A-Z][a-z-]*ing)\b.*…\s*$/.exec(node.value)?.[1]?.toLowerCase()
+    : undefined;
+
+/**
+ * A condition that names an action under way: a state in -ing (`checking`, `retrying`,
+ * `isFetchingNextPage`, `step === "opening"`), `pending`, `busy` or `loading…`. So
+ * `{advanced ? "Billing options…" : "Billing"}` is a label, not a pending state.
+ */
+const PENDING_STATE = /[a-z]ing(?![a-z])|[Pp]ending|[Bb]usy|[Ll]oading/;
+
+const pendingSwap = (sourceCode, swap) =>
+  swap.type === "ConditionalExpression" &&
+  pendingVerb(swap.consequent) !== undefined &&
+  PENDING_STATE.test(sourceCode.getText(swap.test));
 
 export const buttonPending = {
   meta: {
@@ -39,8 +51,7 @@ export const buttonPending = {
         if (name.type !== "JSXIdentifier" || !buttons.has(name.name)) return;
         for (const child of node.children) {
           if (child.type !== "JSXExpressionContainer") continue;
-          const swap = child.expression;
-          if (swap.type !== "ConditionalExpression" || !pendingWords(swap.consequent)) continue;
+          if (!pendingSwap(context.sourceCode, child.expression)) continue;
           context.report({
             node: child,
             message:
