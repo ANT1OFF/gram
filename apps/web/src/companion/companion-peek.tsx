@@ -9,7 +9,9 @@ import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
 import { openTask, useCompanion } from "./companion-store";
-import { Activity, X } from "lucide-react";
+import { X } from "lucide-react";
+
+import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
 
 import {
   activeTool,
@@ -149,20 +151,14 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
           )}
         </button>
         {line !== undefined && (
-          <button
-            type="button"
-            data-testid="companion-activity"
-            data-working={line.tone === "working" || undefined}
-            aria-label="Show activity"
-            title="Show activity"
+          <CompanionIcon
+            kind="activity"
+            label="Show activity"
+            testId="companion-activity"
+            live={line.tone === "working"}
             onClick={() => useCompanion.getState().showSide("activity", { activity: true })}
-            className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-surface-2 hover:text-foreground focus-visible:focus-ring data-[working]:text-status-working"
-          >
-            <Activity
-              aria-hidden
-              className={cn("size-3.5", line.tone === "working" && "motion-safe:animate-pulse")}
-            />
-          </button>
+            className="data-[live]:text-status-working"
+          />
         )}
         {needs.length > 0 && (
           <button
@@ -171,7 +167,7 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own }: PeekProps) {
             onClick={() => useCompanion.getState().showSheet({ kind: "decide" })}
             className="companion-asks flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-meta text-status-needs outline-none hover:bg-surface-2 focus-visible:focus-ring"
           >
-            <StatusDot state="needs" still />
+            <CompanionGlyph kind="ask" mark="needs" className="size-3.5" />
             {needs.length === 1 ? "1 ask" : `${needs.length} asks`}
           </button>
         )}
