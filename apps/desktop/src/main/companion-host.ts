@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { app, type BrowserWindow } from "electron";
 
@@ -17,6 +17,7 @@ import { redactBoot } from "./boot-redaction.ts";
 import {
   companionDesktopEntry,
   companionLaunch,
+  launcherIconPath,
   ownAppImage,
   relaunchCommand,
   writesLauncher,
@@ -42,14 +43,36 @@ const openAtLastQuit = (path: string): boolean => {
     return false;
   }
 };
+const iconOutlivingTheApp = (
+  source: string,
+  kept: string,
+  log: (message: string, error?: unknown) => void,
+): string => {
+  try {
+    const bytes = readFileSync(source);
+    try {
+      if (readFileSync(kept).equals(bytes)) return kept;
+    } catch {}
+    mkdirSync(dirname(kept), { recursive: true });
+    copyFileSync(source, kept);
+    return kept;
+  } catch (error) {
+    log("companion: launcher icon", error);
+    return source;
+  }
+};
+
 const installDesktopEntry = (log: (message: string, error?: unknown) => void) => {
   if (process.platform !== "linux") return;
   if (!writesLauncher({ packaged: app.isPackaged, argv: process.argv, env: process.env })) return;
-  const dir = join(
-    process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share"),
-    "applications",
-  );
+  const dataHome = process.env["XDG_DATA_HOME"] ?? join(homedir(), ".local", "share");
+  const dir = join(dataHome, "applications");
   const path = join(dir, "gram-companion.desktop");
+  const icon = iconOutlivingTheApp(
+    companionIconPath(appIconDir()),
+    launcherIconPath(dataHome),
+    log,
+  );
   let entry: string;
   try {
     entry = companionDesktopEntry(
@@ -61,7 +84,7 @@ const installDesktopEntry = (log: (message: string, error?: unknown) => void) =>
         appImage: ownAppImage(process.env, process.execPath),
         userData: app.getPath("userData"),
       }),
-      companionIconPath(appIconDir()),
+      icon,
     );
   } catch (error) {
     log("companion: launcher entry", error);

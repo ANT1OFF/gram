@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
 
 /**
@@ -87,6 +89,10 @@ const execArg = (arg: string): string => {
     : `"${percent.replaceAll(/(["`$\\])/gu, "\\$1")}"`;
   return quoted.replaceAll("\\", "\\\\");
 };
+
+/** Where the launcher entry's icon is kept, under the data home rather than inside the app. */
+export const launcherIconPath = (dataHome: string): string =>
+  join(dataHome, "icons", "hicolor", "512x512", "apps", "gram-companion.png");
 
 /**
  * The `gram-companion.desktop` launcher entry: its own name, icon and window class. Throws when an
