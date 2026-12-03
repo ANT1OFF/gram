@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest";
 import { mockPrDetail } from "@/api/mock-git";
 
 import {
+  agentFixOf,
   blockedLineOf,
   blockerSummaryOf,
+  fixChecksMessage,
   fixConflictsMessage,
+  fixJobMessage,
   mergeBlockersOf,
   primaryBlockerAction,
   type BotSource,
@@ -90,6 +93,26 @@ describe("mergeBlockersOf", () => {
     const unlinked = mergeBlockersOf({ ...base, checkRuns: [run("local")] }, "blocked");
     expect(unlinked.map((b) => b.kind)).toEqual(["checks"]);
     expect(primaryBlockerAction(unlinked)).toBeUndefined();
+    // With nothing to open, asking the agent is still offered.
+    expect(agentFixOf(unlinked)).toMatchObject({ kind: "fixChecks" });
+  });
+
+  it("hands every failing check to the agent, required first, and nothing else", () => {
+    const blockers = mergeBlockersOf(
+      {
+        ...detail(),
+        checkRuns: [run("optional", { required: false }), run("unit", { link: "https://ci/1" })],
+      },
+      "conflicts",
+    );
+    const fix = agentFixOf(blockers);
+    expect(fix?.kind === "fixChecks" && fix.checks.map((check) => check.name)).toEqual([
+      "unit",
+      "optional",
+    ]);
+    expect(
+      agentFixOf(mergeBlockersOf({ ...detail(), checkRuns: [] }, "conflicts")),
+    ).toBeUndefined();
   });
 
   it("points at a required failing check before one GitHub merges past, and counts the rest", () => {
@@ -208,5 +231,47 @@ describe("fixConflictsMessage", () => {
     expect(fixConflictsMessage(412, "main")).toBe(
       "PR #412 has merge conflicts with main. Fetch origin, merge origin/main into this branch and resolve the conflicts, keeping both sides' intent. Run the checks that cover the files you touched, then push.",
     );
+  });
+});
+
+describe("fixChecksMessage", () => {
+  it("names every failing check with its link, and no link it can't open", () => {
+    const text = fixChecksMessage(412, [
+      { name: "unit", link: "https://github.com/example/app/actions/runs/1/job/2" },
+      { name: "local", link: "" },
+    ]);
+    expect(text).toContain("PR #412");
+    expect(text).toContain("unit: https://github.com/example/app/actions/runs/1/job/2");
+    expect(text).toMatch(/- local\n/);
+  });
+});
+
+describe("fixJobMessage", () => {
+  const job = {
+    repo: "example/app",
+    number: 7,
+    headOid: "a".repeat(40),
+    runId: "12",
+    attempt: 1,
+    jobId: "34",
+    name: "check",
+    link: "",
+    status: "completed",
+    explanation: "",
+  };
+
+  it("fences evidence so backticks in it can't end the block, and bounds its length", () => {
+    const text = fixJobMessage({
+      ...job,
+      evidence: [{ source: "log", text: "before ``` after\n" + "x".repeat(9000) }],
+    });
+    const fence = /^(`{4,})$/m.exec(text)?.[1];
+    expect(fence).toBe("````");
+    expect(text.split("\n").filter((line) => line === fence)).toHaveLength(2);
+    expect(text.length).toBeLessThan(7000);
+  });
+
+  it("leaves the block out when the job returned no evidence", () => {
+    expect(fixJobMessage({ ...job, evidence: [] })).not.toContain("```");
   });
 });

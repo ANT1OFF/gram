@@ -40,9 +40,9 @@ test("the PR overview leads with what blocks the merge and one next step", async
   await expect(reasons.first()).toHaveText("test (windows) failing");
   await expect(reasons.nth(1)).toHaveText("Changes requested by reviewer");
   const actions = panel.getByTestId("pr-actions").getByRole("button");
-  // The row is the next step alone: the reasons above already say the merge is blocked, and
-  // Merge… waits in "…", described by them.
-  await expect(actions).toHaveText(["Inspect test (windows) job"]);
+  // The row is the next step, then handing the checks to the agent: the reasons above already say
+  // the merge is blocked, and Merge… waits in "…", described by them.
+  await expect(actions).toHaveText(["Inspect test (windows) job", "Ask agent to fix"]);
   await expect(panel.getByTestId("pr-merge")).toHaveCount(0);
   await panel.getByRole("button", { name: "More PR actions" }).click();
   await expect(page.getByTestId("pr-merge-menu")).toHaveAttribute(
