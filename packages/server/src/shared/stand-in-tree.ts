@@ -9,7 +9,7 @@ import {
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { withFolderLock } from "./folder-lock.ts";
 import {
@@ -18,6 +18,7 @@ import {
   lstatIfThere,
   moveUnlessTaken,
   newUploadName,
+  syncFolder,
   takingIn,
 } from "./held-files.ts";
 import {
@@ -34,6 +35,12 @@ import { SHARED_INCOMING, SHARED_TRASH, type SharedTree } from "./tree.ts";
 export interface SharedStandInPlaced {
   readonly placed: boolean;
 }
+
+/**
+ * How a new stand-in gets its name: `moveUnlessTaken`, which never replaces what is there. A test
+ * gives one that fails.
+ */
+export type SharedStandInLink = (from: string, to: string) => Promise<boolean>;
 
 /** A machine's copy of the shared folder that knows stand-ins: `SharedTree`, and placing one. */
 export interface SharedStandInTree extends SharedTree {
@@ -66,8 +73,31 @@ const refuseStandInName = (path: string) => {
   if (standingFor(path) !== undefined)
     throw invalid(`${path} is a stand-in's name, which is never carried as a file`);
 };
+const namesIn = async (folder: HeldFolder) => new Set(await readdir(folder.at));
+
+const realFileSpelledExactly = async (
+  folder: HeldFolder,
+  names: ReadonlySet<string>,
+  path: string,
+) => {
+  const info = await lstatIfThere(join(folder.at, nameOf(path)));
+  if (info === undefined) return undefined;
+  return names.has(nameOf(path)) ? info : ("another spelling" as const);
+};
+
+const linkedIn = async (
+  link: SharedStandInLink,
+  folder: HeldFolder,
+  fresh: string,
+  name: string,
+) => {
+  if (!(await link(fresh, join(folder.at, name)))) return false;
+  await syncFolder(folder.at);
+  return true;
+};
+
 /**
- * The folder at `tree` as a machine keeps it, where a file it doesn't hold may have a stand-in
+ * The folder at `tree` as a machine keeps it, new stand-ins named by `link`, where a file it doesn't hold may have a stand-in
  * beside it (`stand-in.ts`). What always holds:
  *
  * - A stand-in is never the file. Its name is never listed, read, written or removed as a file;
@@ -75,14 +105,25 @@ const refuseStandInName = (path: string) => {
  *   up; one that isn't valid is listed as held under its own name, which holds its path: a round
  *   leaves the file alone on both sides, so a broken stand-in is never read as a delete.
  * - A real file beats a stand-in: the path is listed as the file, and a stand-in Gram wrote beside
- *   it is dropped, losing nothing.
+ *   it is dropped, losing nothing. Only a file spelled exactly as the path counts: on a file system
+ *   that matches names by case or Unicode form, another spelling is another file, and the stand-in
+ *   stays.
  * - A path is never left with neither while it had one. A stand-in is replaced through a held
- *   bin, which the folder's next opening puts back after a stop; it is dropped only once the body
- *   is in its place, or on a delete of exactly the version it names. Every path that had a
- *   stand-in, or that a step took meanwhile, is listed again under the folder's lock once the
- *   walk is done, as the steps hold that lock.
+ *   bin, put back at once when the new one can't be linked in and by the folder's next opening
+ *   after a stop; the new one is flushed to disk, and its folder after the link, before the old
+ *   one is dropped or a step answers. It is dropped only once the body is in its place, or on a
+ *   delete of exactly the version it names. Every path that had a stand-in, or that a step took
+ *   meanwhile, is listed again under the folder's lock once the walk is done, as the steps hold
+ *   that lock.
+ * - A body written over a stand-in is checked and placed under two takings of the folder's lock,
+ *   so whoever places stand-ins (a round) must not place one for the same path between them: the
+ *   round's own lock keeps that. Only a stand-in still naming the version the body replaced is
+ *   dropped after it.
  */
-export const withStandIns = (tree: SharedTree): SharedStandInTree => {
+export const withStandIns = (
+  tree: SharedTree,
+  link: SharedStandInLink = moveUnlessTaken,
+): SharedStandInTree => {
   const base = tree.root;
   const taking = takingIn(base);
   const trash = async (make: boolean) => {
@@ -97,6 +138,10 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
     return at;
   };
   const hand = heldFiles({ base, now: Date.now, trash, moved: () => {}, forget: () => {} });
+  const parsed = new Map<
+    string,
+    { readonly key: string; readonly read: SharedStandIn | "broken" }
+  >();
 
   const marked = async <A>(path: string, run: () => Promise<A>): Promise<A> => {
     taking.now.add(path);
@@ -110,19 +155,26 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
 
   const readStandIn = async (
     folder: HeldFolder,
+    names: ReadonlySet<string>,
     path: string,
   ): Promise<SharedStandIn | "broken" | undefined> => {
     const name = standInName(nameOf(path));
-    const info = await hand.plainFileIn(folder, name, standInName(path));
+    if (!names.has(name)) return undefined;
+    const info = await lstatIfThere(join(folder.at, name));
     if (info === undefined) return undefined;
-    if (info.size > STAND_IN_MAX_BYTES) return "broken";
+    if (!info.isFile() || info.size > STAND_IN_MAX_BYTES) return "broken";
+    const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+    const known = parsed.get(path);
+    if (known?.key === key) return known.read;
     const handle = await open(
       join(folder.at, name),
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
     );
     try {
       const text = (await handle.readFile()).toString("utf8");
-      return parseStandIn(standInName(path), text) ?? "broken";
+      const read = parseStandIn(standInName(path), text) ?? "broken";
+      parsed.set(path, { key, read });
+      return read;
     } finally {
       await handle.close();
     }
@@ -140,50 +192,63 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
     taking.now.delete(standInName(path));
     if (refused !== undefined) return false;
     await bin.drop();
+    parsed.delete(path);
     return true;
   };
 
-  const inFolder = <A>(
+  const inFolder = async <A>(
     path: string,
     make: boolean,
-    run: (folder: HeldFolder | undefined) => Promise<A>,
-  ): Promise<A> =>
-    withFolderLock(base, () =>
+    run: (folder: HeldFolder | undefined, names: ReadonlySet<string>) => Promise<A>,
+  ): Promise<A> => {
+    await tree.ready();
+    return withFolderLock(base, () =>
       marked(path, async () => {
         const folder = await hand.folder(path, make);
         try {
-          return await run(folder);
+          return await run(folder, folder === undefined ? new Set() : await namesIn(folder));
         } finally {
           await folder?.close();
         }
       }),
     );
+  };
 
-  const listedAgain = async (
-    path: string,
-  ): Promise<SharedEntry | "held" | "broken" | undefined> => {
-    const folder = await hand.folder(path, false);
-    if (folder === undefined) return undefined;
+  const listedAgainInOneFolder = async (
+    paths: ReadonlyArray<string>,
+    found: Map<string, SharedEntry>,
+    held: string[],
+  ) => {
+    const folder = await hand.folder(paths[0]!, false);
+    if (folder === undefined) {
+      for (const path of paths) found.delete(path);
+      return;
+    }
     try {
-      const real = await lstatIfThere(join(folder.at, nameOf(path)));
-      const standIn = await readStandIn(folder, path).catch(() => "broken" as const);
-      if (real !== undefined) {
-        if (!real.isFile() || real.size > SHARED_FILE_MAX_BYTES) return "held";
-        const part = await Effect.runPromise(tree.read(path, 0, 0)).catch(() => undefined);
-        if (part === undefined) return "held";
-        if (standIn !== undefined && standIn !== "broken")
-          await dropStandIn(folder, path, standIn).catch(() => false);
-        return { path, size: part.size, mtimeMs: real.mtimeMs, sha256: part.sha256 };
+      const names = await namesIn(folder);
+      for (const path of paths) {
+        found.delete(path);
+        const standIn = await readStandIn(folder, names, path).catch(() => "broken" as const);
+        if (standIn === "broken") held.push(standInName(path));
+        const real = await realFileSpelledExactly(folder, names, path);
+        if (real !== undefined && real !== "another spelling") {
+          if (!real.isFile() || real.size > SHARED_FILE_MAX_BYTES) {
+            held.push(path);
+            continue;
+          }
+          const part = await Effect.runPromise(tree.read(path, 0, 0)).catch(() => undefined);
+          if (part === undefined) {
+            held.push(path);
+            continue;
+          }
+          if (typeof standIn === "object")
+            await dropStandIn(folder, path, standIn).catch(() => false);
+          found.set(path, { path, size: part.size, mtimeMs: real.mtimeMs, sha256: part.sha256 });
+        } else if (typeof standIn === "object") {
+          const { size, mtimeMs, sha256 } = standIn;
+          found.set(path, { path, size, mtimeMs, sha256, remote: true });
+        }
       }
-      if (standIn === undefined) return undefined;
-      if (standIn === "broken") return "broken";
-      return {
-        path,
-        size: standIn.size,
-        mtimeMs: standIn.mtimeMs,
-        sha256: standIn.sha256,
-        remote: true,
-      };
     } finally {
       await folder.close();
     }
@@ -206,22 +271,28 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
       const of = standingFor(path) ?? path;
       if (isSharedPath(of) && !isSharedHeldName(of)) again.add(of);
     }
+    for (const path of parsed.keys()) if (!again.has(path)) parsed.delete(path);
     if (again.size === 0) return { ...listing, entries };
     const held = [...listing.held];
-    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    const found = new Map(entries.map((entry) => [entry.path, entry]));
+    const byFolder = new Map<string, string[]>();
+    for (const path of [...again].toSorted()) {
+      if (held.includes(path)) continue;
+      const parent = path.split("/").slice(0, -1).join("/");
+      byFolder.set(parent, [...(byFolder.get(parent) ?? []), path]);
+    }
     yield* attempt("Couldn't list the shared folder's stand-ins", () =>
       withFolderLock(base, async () => {
-        for (const path of [...again].toSorted()) {
-          if (held.includes(path)) continue;
-          const found = await listedAgain(path).catch(() => "held" as const);
-          if (typeof found === "object") byPath.set(path, found);
-          else byPath.delete(path);
-          if (found === "held") held.push(path);
-          if (found === "broken") held.push(standInName(path));
-        }
+        for (const paths of byFolder.values())
+          await listedAgainInOneFolder(paths, found, held).catch(() => {
+            for (const path of paths) {
+              found.delete(path);
+              held.push(path);
+            }
+          });
       }),
     );
-    return { ...listing, entries: [...byPath.values()], held };
+    return { ...listing, entries: [...found.values()], held };
   });
 
   const write: SharedTree["write"] = (request, careful) =>
@@ -229,11 +300,11 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
       yield* attempt(`Couldn't write ${request.path}`, async () => refuseStandInName(request.path));
       if (request.ifMatch === SHARED_ABSENT) return yield* tree.write(request, careful);
       const over = yield* attempt(`Couldn't write ${request.path}`, () =>
-        inFolder(request.path, false, async (folder) => {
+        inFolder(request.path, false, async (folder, names) => {
           if (folder === undefined) return false;
-          if ((await lstatIfThere(join(folder.at, nameOf(request.path)))) !== undefined)
+          if ((await realFileSpelledExactly(folder, names, request.path)) !== undefined)
             return false;
-          const standIn = await readStandIn(folder, request.path);
+          const standIn = await readStandIn(folder, names, request.path);
           return typeof standIn === "object" && standIn.sha256 === request.ifMatch;
         }),
       );
@@ -241,10 +312,11 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
       const placed = yield* tree.write({ ...request, ifMatch: SHARED_ABSENT }, careful);
       if (placed.placed)
         yield* attempt(`Couldn't write ${request.path}`, () =>
-          inFolder(request.path, false, async (folder) => {
+          inFolder(request.path, false, async (folder, names) => {
             if (folder === undefined) return;
-            const standIn = await readStandIn(folder, request.path).catch(() => undefined);
-            if (typeof standIn === "object") await dropStandIn(folder, request.path, standIn);
+            const standIn = await readStandIn(folder, names, request.path).catch(() => undefined);
+            if (typeof standIn === "object" && standIn.sha256 === request.ifMatch)
+              await dropStandIn(folder, request.path, standIn);
           }),
         );
       return placed;
@@ -254,10 +326,12 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
     Effect.gen(function* () {
       yield* attempt(`Couldn't delete ${path}`, async () => refuseStandInName(path));
       const dropped = yield* attempt(`Couldn't delete ${path}`, () =>
-        inFolder(path, false, async (folder) => {
+        inFolder(path, false, async (folder, names) => {
           if (folder === undefined) return undefined;
-          if ((await lstatIfThere(join(folder.at, nameOf(path)))) !== undefined) return undefined;
-          const standIn = await readStandIn(folder, path);
+          const real = await realFileSpelledExactly(folder, names, path);
+          if (real === "another spelling") return false;
+          if (real !== undefined) return undefined;
+          const standIn = await readStandIn(folder, names, path);
           if (standIn === undefined) return undefined;
           if (standIn === "broken" || standIn.sha256 !== ifMatch) return false;
           return dropStandIn(folder, path, standIn);
@@ -272,37 +346,46 @@ export const withStandIns = (tree: SharedTree): SharedStandInTree => {
       const text = standInText(standIn);
       if (parseStandIn(standInName(standIn.path), text) === undefined)
         throw invalid(`Not a stand-in Gram writes: ${standIn.path}`);
-      return inFolder(standIn.path, true, async (folder) => {
+      return inFolder(standIn.path, true, async (folder, names) => {
         if (folder === undefined) return { placed: false };
-        if ((await lstatIfThere(join(folder.at, nameOf(standIn.path)))) !== undefined)
+        if ((await realFileSpelledExactly(folder, names, standIn.path)) !== undefined)
           return { placed: false };
-        const was = await readStandIn(folder, standIn.path);
+        const was = await readStandIn(folder, names, standIn.path);
         if (ifMatch === SHARED_ABSENT ? was !== undefined : typeof was !== "object")
           return { placed: false };
         if (typeof was === "object" && was.sha256 !== ifMatch) return { placed: false };
         const incoming = join(base, SHARED_INCOMING);
         await mkdir(incoming, { recursive: true, mode: 0o700 });
         const fresh = newUploadName(incoming, standInName(standIn.path), standIn.sha256);
-        await writeFile(fresh, text, { flag: "wx", mode: 0o600 });
+        const handle = await open(
+          fresh,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+          0o600,
+        );
+        try {
+          await handle.writeFile(text);
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
         try {
           const name = standInName(nameOf(standIn.path));
-          if (typeof was !== "object")
-            return { placed: await moveUnlessTaken(fresh, join(folder.at, name)) };
+          if (typeof was !== "object") return { placed: await linkedIn(link, folder, fresh, name) };
+          const old = { sha256: sha(standInText(was)), size: Buffer.byteLength(standInText(was)) };
           const bin = await hand.bin(standInName(standIn.path));
-          const refused = await hand.take(
-            folder,
-            name,
-            standInName(standIn.path),
-            sha(standInText(was)),
-            bin,
-          );
+          const refused = await hand.take(folder, name, standInName(standIn.path), old.sha256, bin);
           taking.now.delete(standInName(standIn.path));
           if (refused !== undefined) return { placed: false };
-          if (await moveUnlessTaken(fresh, join(folder.at, name))) {
+          const linked = await linkedIn(link, folder, fresh, name).catch(async (error: unknown) => {
+            await hand.putBack(folder, name, bin, old).catch(() => undefined);
+            throw error;
+          });
+          if (linked) {
             await bin.drop();
+            parsed.delete(standIn.path);
             return { placed: true };
           }
-          await hand.putBack(folder, name, bin, { sha256: sha(standInText(was)), size: 0 });
+          await hand.putBack(folder, name, bin, old);
           return { placed: false };
         } finally {
           await rm(fresh, { force: true });

@@ -248,6 +248,18 @@ describe("what a lazy machine gets bodies for", () => {
     expect(bodies.has("s/1")).toBe(false);
     expect(bodies.has("s/0")).toBe(false);
   });
+
+  it("brings the body of a file whose stand-in's name would be too long to hold", () => {
+    const long = `d/${"n".repeat(250)}`;
+    const bodies = lazyBodies(
+      listingOf([entryOf(long, SHARED_LAZY_SMALL_BYTES * 8, 1)]),
+      listingOf([]),
+      {
+        pinned: new Set(),
+      },
+    );
+    expect(bodies.has(long)).toBe(true);
+  });
 });
 
 describe("a lazy machine through the shared folders", () => {

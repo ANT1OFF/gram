@@ -125,6 +125,11 @@ export interface SharedTree {
   /** Makes the folder when it isn't there; answers where it is. */
   readonly open: Effect.Effect<string, InvalidState>;
   /**
+   * Settles once the folder's first opening in this process has put back what a stop left held:
+   * what every step here waits for, and a step of another kind over the folder must too.
+   */
+  readonly ready: () => Promise<void>;
+  /**
    * Lists the folder, and counts toward its room every plain file's bytes there, listed or not
    * (held, past a cut, leftovers under Gram's own names), but the trash, which the room keeps
    * apart, and the files on their way in, which hold their own.
@@ -804,6 +809,7 @@ export const sharedTree = (
   return {
     root: base,
     open: openFolder,
+    ready: afterRecovery,
     list,
     unread: () => lastUnread,
     read,

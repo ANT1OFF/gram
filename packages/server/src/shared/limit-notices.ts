@@ -263,7 +263,7 @@ export const speakOf =
                   ...(newStandIns.length === 0
                     ? []
                     : [
-                        `In ${copy.where}, these end in \`.gram-remote\`, the name of a stand-in for a file a machine doesn't hold, and aren't stand-ins Gram wrote, so they aren't carried between machines and the file each names is left as it is there: ${namedFew(newStandIns)}. Rename one to share it; deleting a stand-in deletes the file it names.`,
+                        `In ${copy.where}, these end in \`.gram-remote\`, the name of a stand-in for a file a machine doesn't hold, and aren't stand-ins Gram wrote, so they aren't carried between machines and the file each names is left as it is there: ${namedFew(newStandIns)}. A file of your own: rename it to share it. A stand-in that was edited: put back its text, or write the file at the path it names; deleting or renaming it deletes that file on every machine.`,
                       ]),
                 ].join(" "),
               },
