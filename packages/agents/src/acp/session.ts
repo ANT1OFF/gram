@@ -35,7 +35,6 @@ import { elicitationForm, type ElicitationForm } from "./elicitation.ts";
 import { type Json, record, records, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption } from "./permissions.ts";
-import { makeSubagents } from "./subagents.ts";
 
 /** What a launch knows beside the working folder. */
 export interface AcpLaunch {
@@ -110,22 +109,24 @@ export const instructionsOf = (
     : spec.instructionsMeta(wanted);
 };
 
-const LATITUDE: Readonly<Record<PermissionMode, number>> = {
-  plan: 0,
-  default: 1,
-  acceptEdits: 2,
-  auto: 3,
-  dontAsk: 4,
-  bypassPermissions: 5,
-};
+const CARDS_EVERY_CALL: ReadonlySet<PermissionMode> = new Set(["default", "plan"]);
 
 /**
- * Whether Gram follows the agent from `current` into `reported`, a mode it moved to on its own: to
- * one that lets no more run unasked, or out of plan mode into Ask, which Gram answers alike. Gram's
- * own answers (`AcpAgentSpec.autoAnswer`) then follow it; a looser move is the agent's alone.
+ * Whether Gram follows the agent from `current` into `reported`, a mode it moved to on its own: only
+ * into Ask or Plan, where Gram lets nothing through unasked but its own app tools, as every mode
+ * does, and never out of Don't ask, whose refusals no card may turn into a yes. A mode the agent
+ * reports can so never make Gram show fewer cards than the thread's own mode would.
  */
 export const followsAgentMode = (current: PermissionMode, reported: PermissionMode): boolean =>
-  LATITUDE[reported] <= LATITUDE[current] || (current === "plan" && reported === "default");
+  reported !== current && CARDS_EVERY_CALL.has(reported) && current !== "dontAsk";
+
+const PROBE_MODES: ReadonlyArray<PermissionMode> = ["plan", "default"];
+
+/** The longest mode or model id an agent's update may name. */
+export const IDENTIFIER_MAX = 200;
+
+/** The most distinct drops a session logs; beyond them it notes only that it stopped. */
+export const LOGGED_DROPS_MAX = 64;
 
 type Waiting =
   | {
@@ -182,9 +183,13 @@ export const openAcpSession = (
       );
     };
     const logOnce = (message: string) => {
-      if (logged.has(message)) return;
+      if (logged.has(message) || logged.size > LOGGED_DROPS_MAX) return;
       logged.add(message);
-      log(message);
+      log(
+        logged.size > LOGGED_DROPS_MAX
+          ? "dropped more updates than are logged; the rest go unlogged"
+          : message,
+      );
     };
 
     let commands: ReadonlyArray<SlashCommand> = [];
@@ -192,18 +197,40 @@ export const openAcpSession = (
     let controls: AcpControls | undefined;
     let model = "";
     let switching: PermissionMode | undefined;
-    let subagents: ReturnType<typeof makeSubagents> | undefined;
+    let turn: Promise<void> | undefined;
+    let cancelling = false;
 
     const agentMode = (modeId: string | undefined) => {
-      if (modeId === undefined) return logOnce(`dropped a mode update without a mode`);
+      if (modeId === undefined || modeId === "" || modeId.length > IDENTIFIER_MAX)
+        return logOnce("dropped a mode update without a mode Gram can read");
       if (controls === undefined || spec.modeOf === undefined) return;
-      if (switching !== undefined && spec.modeOf(modeId, switching, gate) === undefined) return;
-      const reported = spec.modeOf(modeId, mode, gate);
-      if (reported === undefined || reported === mode) return;
+      const modeOf = spec.modeOf;
+      if (switching !== undefined && modeOf(modeId, switching, gate) === undefined) return;
+      const reported = modeOf(modeId, mode, gate);
+      if (reported === undefined) {
+        const known = PROBE_MODES.some((each) => modeOf(modeId, each, gate) !== undefined);
+        if (!known) logOnce("dropped a mode update for a mode Gram doesn't know");
+        return;
+      }
       if (!followsAgentMode(mode, reported))
-        return logOnce("kept Gram's mode over a looser one the agent moved to itself");
+        return logOnce("kept Gram's mode over one the agent moved to itself");
+      const from = mode;
+      const agent = controls;
       mode = reported;
       Queue.offerUnsafe(events, { type: "mode", mode: reported });
+      switching = reported;
+      void agent
+        .setMode(reported, from)
+        .catch((error: unknown) => {
+          Queue.offerUnsafe(events, {
+            type: "notice",
+            level: "error",
+            message: `${name} didn't take the mode it moved to: ${messageOf(error)}`,
+          });
+        })
+        .finally(() => {
+          if (switching === reported) switching = undefined;
+        });
     };
 
     const configChanged = (update: Json) => {
@@ -221,11 +248,13 @@ export const openAcpSession = (
         controls !== undefined &&
         reported !== undefined &&
         reported !== "" &&
+        reported.length <= IDENTIFIER_MAX &&
         reported !== model
       ) {
         model = reported;
         controls.modelReported?.(reported);
         Queue.offerUnsafe(events, { type: "model", model: reported });
+        if (identity !== undefined) identity = { ...identity, model: reported };
       }
       const modeId = current("mode");
       if (modeId !== undefined) agentMode(modeId);
@@ -242,40 +271,24 @@ export const openAcpSession = (
         }
         return;
       }
-      if (mapper === undefined || sessionId === undefined || subagents === undefined) return;
-      const from = text(params["sessionId"]);
-      if (from === undefined) return;
-      if (kind === "subagent_update") {
-        if (from !== sessionId && !subagents.known(from)) return;
-        const result = subagents.update(from, update);
-        if ("dropped" in result)
-          return logOnce(`dropped a subagent_update update: ${result.dropped}`);
-        return emit(result.events);
-      }
-      if (from !== sessionId) {
-        if (subagents.known(from)) logOnce(`a subagent's own updates aren't shown`);
-        return;
-      }
+      if (mapper === undefined || sessionId === undefined) return;
+      if (text(params["sessionId"]) !== sessionId) return;
       switch (kind) {
         case "current_mode_update":
           return agentMode(text(update["currentModeId"]));
         case "config_option_update":
           return configChanged(update);
-        case "session_message":
-        case "session_message_chunk":
-          return logOnce(`dropped a ${kind} update: messages between sessions aren't shown`);
       }
       emit(mapper.update(update));
     };
 
     const elicit = (params: Json): Promise<unknown> => {
-      const from = text(params["sessionId"]);
-      if (
-        mapper === undefined ||
-        from === undefined ||
-        (from !== sessionId && subagents?.known(from) !== true)
-      )
+      if (mapper === undefined || text(params["sessionId"]) !== sessionId)
         return Promise.reject(new AcpError(-32602, "Gram answers a form only in its own session"));
+      if (turn === undefined || cancelling) {
+        logOnce("withdrew a form asked for outside a turn or while it stopped");
+        return Promise.resolve({ action: "cancel" });
+      }
       const form = elicitationForm(params);
       if (form === undefined) {
         logOnce(`refused an elicitation Gram can't show as a form`);
@@ -284,7 +297,7 @@ export const openAcpSession = (
         );
       }
       const asking = mapper;
-      const toolCallId = from === sessionId ? text(params["toolCallId"]) : undefined;
+      const toolCallId = text(params["toolCallId"]);
       return new Promise((resolve) => {
         const requestId = RequestId.make(randomUUID());
         pending.set(requestId, { kind: "question", form, answer: resolve });
@@ -303,10 +316,9 @@ export const openAcpSession = (
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
         const from = text(params["sessionId"]);
-        const child = from !== undefined && from !== sessionId ? from : undefined;
-        const inherits = child === undefined || subagents?.inheritsFolders(child) === true;
+        const foreign = from !== undefined && from !== sessionId;
         const own = spec.autoAnswer(mode, gate, call, roots, appToolsServer);
-        const answer = own === "allow" && !inherits ? undefined : own;
+        const answer = own === "allow" && foreign ? undefined : own;
         if (answer !== undefined) {
           const option = optionFor(offered, answer, "once");
           return Promise.resolve(
@@ -319,17 +331,7 @@ export const openAcpSession = (
           const requestId = RequestId.make(randomUUID());
           pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
           if (mapper !== undefined)
-            emit(
-              mapper.permission(
-                requestId,
-                params,
-                child === undefined
-                  ? undefined
-                  : subagents?.known(child) === true
-                    ? subagents.label(child)
-                    : "A subagent",
-              ),
-            );
+            emit(mapper.permission(requestId, params, foreign ? "Another session" : undefined));
         });
       },
     };
@@ -381,7 +383,6 @@ export const openAcpSession = (
         return yield* Effect.fail(unavailable(`${name} didn't name its session.`));
     }
     const id = sessionId;
-    subagents = makeSubagents(id);
     mapper = spec.mapper(id, config.newMessageId, appToolsServer, logOnce);
     const current = mapper;
     const own = yield* spec.setUp({
@@ -400,20 +401,29 @@ export const openAcpSession = (
     identity = { type: "identity", agentSessionId: id, model: own.model, tools: [], commands };
     Queue.offerUnsafe(events, identity);
 
-    let turn: Promise<void> | undefined;
+    const settle = () => {
+      for (const each of pending.values()) each.answer(withdrawn(each));
+      pending.clear();
+    };
+
     const prompt = (input: UserInput) => {
-      emit(current.started());
+      emit(current.started(input.text));
       const running = promptOf(input)
         .then(async (content) => {
           const refused = spec.refuses?.(roots);
-          if (refused !== undefined) return emit(current.ended(undefined, refused));
+          if (refused !== undefined) {
+            settle();
+            return emit(current.ended(undefined, refused));
+          }
           const result = await connection.request("session/prompt", {
             sessionId: id,
             prompt: content,
           });
+          settle();
           emit(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
         })
         .catch((error: unknown) => {
+          settle();
           emit(
             current.ended(
               undefined,
@@ -423,18 +433,20 @@ export const openAcpSession = (
         });
       turn = running;
       void running.finally(() => {
-        if (turn === running) turn = undefined;
+        if (turn !== running) return;
+        turn = undefined;
+        cancelling = false;
       });
       return running;
     };
 
     void connection.ended.then((reason) => {
-      for (const each of pending.values()) each.answer(withdrawn(each));
-      pending.clear();
+      settle();
       Queue.offerUnsafe(events, { type: "ended", reason });
     });
 
     const cancel = () => {
+      cancelling = turn !== undefined;
       for (const [requestId, each] of pending) {
         each.answer(withdrawn(each));
         emit(current.resolved(requestId));

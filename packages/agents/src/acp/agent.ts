@@ -184,9 +184,10 @@ export const INITIALIZE_PARAMS = {
 
 /**
  * What a thread's session starts with: the ACP v1 updates and requests its harness handles. Plans
- * and plan operations (`mapper.ts`), form elicitations as questions (`elicitation.ts`), child
- * sessions (`subagents.ts`), and live notices and compaction reports. URL elicitation, the client
- * file system and terminals stay off.
+ * and plan operations (`mapper.ts`), form elicitations as questions (`elicitation.ts`), and live
+ * notices and compaction reports. Subagents stay off: their contract includes messages between
+ * sessions, which Gram has nowhere to show. URL elicitation, the client file system and terminals
+ * stay off too.
  */
 export const SESSION_INITIALIZE_PARAMS = {
   protocolVersion: 1,
@@ -195,7 +196,6 @@ export const SESSION_INITIALIZE_PARAMS = {
     terminal: false,
     plan: {},
     elicitation: { form: {} },
-    subagents: {},
     session: { notices: {}, compaction: {} },
   },
   clientInfo: CLIENT_INFO,

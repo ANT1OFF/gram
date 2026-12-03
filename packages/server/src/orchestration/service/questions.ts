@@ -40,6 +40,7 @@ import {
   type QuestionRefusal,
 } from "../worker-questions.ts";
 import { refusal, type PendingReason } from "../rules.ts";
+import { answerableForUser } from "./answerable.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import { USER_ANSWERS_MAX, userMessagesOf } from "../user-words.ts";
 import { findUserMessages } from "../../persistence/thread-store.ts";
@@ -133,19 +134,11 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           ),
         );
       }
-      if (request.kind !== "question") {
-        return yield* toolError(
-          tool,
-          refusal(
-            "wrong_kind",
-            `That request is ${request.kind === "approval" ? "an approval" : "a plan"}, and approval and plan requests are the user's at every level of autonomy. Only a question can be answered for them.`,
-          ),
-        );
-      }
+      const answerable = answerableForUser(request);
+      if ("refused" in answerable) return yield* toolError(tool, answerable.refused);
+      const asked = answerable.question;
       const answer = clipped(redactText(input.answer.trim()), WORKER_ANSWER_MAX);
-      const answers = Object.fromEntries(
-        request.questions.map((each) => [each.question, [answer]]),
-      );
+      const answers = Object.fromEntries(asked.questions.map((each) => [each.question, [answer]]));
       yield* runtimes
         .respond(target.id, request.id, { kind: "question", answers }, request.shown)
         .pipe(
@@ -169,7 +162,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
         threadId: target.id,
         requestId: request.id,
         question: clipped(
-          redactText(request.questions.map((each) => each.question).join("\n")),
+          redactText(asked.questions.map((each) => each.question).join("\n")),
           WORKER_ANSWER_MAX,
         ),
         answer,

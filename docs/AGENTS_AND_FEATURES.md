@@ -533,19 +533,24 @@ only once a session finds no sign-in, so a key you keep for other tools never re
 Both ACP agents get what the shared harness takes from ACP v1, where the CLI sends it:
 
 - **Plans.** A plan, or each of several identified plans, shows as the thread's plan; a Markdown
-  plan shows its checklist (`- [ ]`, `- [x]`) only.
+  plan shows its checklist (`- [ ]`, `- [x]`) only. Gram shows up to 16 plans and 100 items.
 - **Questions.** A form the agent asks for (`elicitation/create`) is a question card: an enum's
-  choices, Yes or No, or free text, and an optional field may be left blank. It is always the
-  person's to answer, in every mode, Bypass included, and an answer to it never approves a call.
-  Stopping the turn withdraws it. A URL request is refused, as Gram can't open one safely.
-- **Mode and model.** A move the agent makes itself into a stricter mode (or out of plan mode into
-  Ask) becomes the thread's; a looser one is the agent's alone, and Gram keeps answering by the
-  thread's mode. A model the agent switches to becomes the thread's.
-- **Compaction, notices and cost.** A compaction shows as compacting; a failed one says so. A
-  notice shows as one. A session price in US dollars is the thread's cost.
-- **Subagents.** A child session at work is one of the thread's background tasks. Its own
-  messages and calls aren't shown, and Gram can't stop one. A call it asks about is answered by
-  the thread's mode only when it works in the thread's folders; otherwise it comes as a card.
+  choices, Yes or No, or free text, held to the form's own bounds, and an optional field may be
+  left blank. Only you answer it: never Gram, in any mode, Bypass included, and never an
+  orchestrator for its worker. An answer to it never approves a call. A form still open when the
+  turn ends, or asked for while it stops, is withdrawn. A URL request is refused, as Gram can't
+  open one safely.
+- **Mode and model.** When the agent moves itself into Ask or Plan, the thread follows and the
+  agent is told so; any other mode it moves to is its own, and Gram keeps answering by the
+  thread's mode, so the agent's report never means fewer cards. A model the agent switches to
+  becomes the thread's.
+- **Compaction, notices and cost.** A compaction shows as compacting, and once done as a marker in
+  the transcript with the summary the agent kept; a failed one says so. A notice shows as one, up
+  to 10 a turn. A session price in US dollars is the thread's cost.
+
+Subagents aren't taken: ACP's subagent contract includes messages between sessions, which Gram has
+nowhere to show, so the agent reports its subagents' work through the session itself. A call any
+other session asks about always comes as a card.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).

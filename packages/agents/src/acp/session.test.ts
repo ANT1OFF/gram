@@ -14,7 +14,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import type { AgentSession, OpenSessionOptions } from "../host.ts";
+import { autoAnswer as antigravityAnswer } from "../antigravity/extensions.ts";
+import { autoAnswer as grokAnswer } from "../grok/extensions.ts";
+import type { AgentSession, OpenSessionOptions, OutwardGate } from "../host.ts";
 import { INITIALIZE_PARAMS, SESSION_INITIALIZE_PARAMS, type AcpAgentSpec } from "./agent.ts";
 import type { AcpConnection, AcpError, AcpHandlers, StartAcpAgent } from "./connection.ts";
 import { commandsOf } from "./content.ts";
@@ -22,6 +24,15 @@ import { type Json, record, text } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
 import { answerItself } from "./permissions.ts";
 import { followsAgentMode, openAcpSession } from "./session.ts";
+
+const MODES: Readonly<Record<PermissionMode, true>> = {
+  default: true,
+  acceptEdits: true,
+  plan: true,
+  auto: true,
+  dontAsk: true,
+  bypassPermissions: true,
+};
 
 const SESSION = "parent";
 const CWD = tmpdir();
@@ -159,6 +170,7 @@ const runTurn = (
   agent: ReturnType<typeof fakeAgent>,
   open: Partial<OpenSessionOptions> = {},
   respond?: Respond,
+  atTurnEnd?: () => void,
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -178,7 +190,10 @@ const runTurn = (
         const fiber = yield* Stream.runForEach(session.events, (event) =>
           Effect.gen(function* () {
             events.push(event);
-            if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            if (event.type === "turnEnd") {
+              atTurnEnd?.();
+              yield* Deferred.succeed(turnEnded, undefined);
+            }
             if (event.type === "request" && respond !== undefined) yield* respond(event, session);
           }),
         ).pipe(Effect.forkScoped);
@@ -233,17 +248,14 @@ const editIn = (path: string) => ({
 });
 
 describe("ACP session: what it advertises and sends", () => {
-  it("advertises plans, form elicitation, subagents, notices and compaction to a session only", () => {
-    const capabilities = SESSION_INITIALIZE_PARAMS.clientCapabilities;
-    expect(capabilities).toMatchObject({
+  it("advertises plans, form elicitation, notices and compaction to a session only", () => {
+    expect(SESSION_INITIALIZE_PARAMS.clientCapabilities).toEqual({
       plan: {},
       elicitation: { form: {} },
-      subagents: {},
       session: { notices: {}, compaction: {} },
       terminal: false,
       fs: { readTextFile: false, writeTextFile: false },
     });
-    expect(capabilities.elicitation).not.toHaveProperty("url");
     expect(INITIALIZE_PARAMS.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
@@ -336,6 +348,42 @@ describe("ACP session: an elicitation is a question, never an approval", () => {
     expect(agent.answers).toEqual([{ method: "elicitation/create", result: { action: "cancel" } }]);
   });
 
+  it("marks the card as the person's alone", async () => {
+    const agent = fakeAgent(async ({ ask }) => {
+      await ask("elicitation/create", FORM);
+    });
+    const events = await runTurn(agent, {}, (_event, session) => session.interrupt);
+    expect(of(events, "request")[0]?.request).toMatchObject({ kind: "question", personOnly: true });
+  });
+
+  it("withdraws a form still open when the turn ends, and one asked for while the turn stops", async () => {
+    const open = fakeAgent(async ({ ask }) => {
+      void ask("elicitation/create", FORM);
+    });
+    let atEnd: ReadonlyArray<unknown> = [];
+    const ended = await runTurn(open, {}, undefined, () => {
+      atEnd = open.answers.map((each) => each.result);
+    });
+    expect(atEnd).toEqual([{ action: "cancel" }]);
+    expect(of(ended, "request")).toHaveLength(1);
+    expect(ended).toContainEqual({
+      type: "requestResolved",
+      requestId: of(ended, "request")[0]!.request.id,
+    });
+    expect(open.answers).toEqual([{ method: "elicitation/create", result: { action: "cancel" } }]);
+
+    const stopping = fakeAgent(async ({ ask }) => {
+      await ask("session/request_permission", permissionFor(SESSION, editIn("/etc/profile")));
+      await ask("elicitation/create", FORM);
+    });
+    const stopped = await runTurn(stopping, {}, (_event, session) => session.interrupt);
+    expect(of(stopped, "request").map((event) => event.request.kind)).toEqual(["approval"]);
+    expect(stopping.answers.map((each) => each.result)).toEqual([
+      { outcome: { outcome: "cancelled" } },
+      { action: "cancel" },
+    ]);
+  });
+
   it("refuses a URL elicitation, a form for another session and one it can't draw, without a card", async () => {
     const agent = fakeAgent(async ({ ask }) => {
       await ask("elicitation/create", {
@@ -366,69 +414,51 @@ describe("ACP session: an elicitation is a question, never an approval", () => {
   });
 });
 
-describe("ACP session: subagents", () => {
-  it("lists a working child as a background task, and drops a malformed announcement", async () => {
-    const agent = fakeAgent(async ({ update }) => {
-      update({ sessionUpdate: "subagent_update", sessionId: "child", title: "Investigator" });
-      update({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "running" } });
-      update({ sessionUpdate: "subagent_update" });
-      update(
-        { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "x" } },
-        "child",
-      );
-      update({ sessionUpdate: "subagent_update", sessionId: "child", state: { state: "idle" } });
-    });
-    const events = await runTurn(agent);
-    const lists = of(events, "backgroundTasks").map((event) => event.tasks);
-    expect(lists).toHaveLength(2);
-    expect(lists[0]).toMatchObject([
-      { taskId: "child", kind: "subagent", description: "Investigator" },
-    ]);
-    expect(lists[1]).toEqual([]);
-    expect(of(events, "chunk").some((event) => JSON.stringify(event).includes('"x"'))).toBe(false);
-  });
-
-  it("answers a child's call as its own only where the child works in the thread's folders", async () => {
+describe("ACP session: another session's requests", () => {
+  it("shows a card for a call another session asks about, where the thread's own would go through", async () => {
     const inside = join(CWD, "a.ts");
-    const agent = fakeAgent(async ({ update, ask }) => {
-      update({ sessionUpdate: "subagent_update", sessionId: "same", title: "Helper" });
-      update({ sessionUpdate: "subagent_update", sessionId: "away", cwd: "/elsewhere" });
-      await ask("session/request_permission", permissionFor("same", editIn(inside)));
-      await ask("session/request_permission", permissionFor("away", editIn(inside)));
-      await ask("session/request_permission", permissionFor("never-announced", editIn(inside)));
+    const agent = fakeAgent(async ({ ask }) => {
+      await ask("session/request_permission", permissionFor("child", editIn(inside)));
       await ask("session/request_permission", permissionFor(SESSION, editIn(inside)));
+      await ask("elicitation/create", { ...FORM, sessionId: "child" });
     });
     const events = await runTurn(agent, { permissionMode: "acceptEdits" }, (event, session) =>
       session.respond(event.request.id, { kind: "approval", decision: "deny", scope: "once" }),
     );
     const cards = of(events, "request").map((event) => event.request);
-    expect(cards).toHaveLength(2);
-    expect(cards.every((card) => card.kind === "approval" && card.toolUseId === undefined)).toBe(
-      true,
-    );
-    expect(agent.answers.map((each) => record(record(each.result)["outcome"])["optionId"])).toEqual(
-      ["allow", "reject", "reject", "allow"],
-    );
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ kind: "approval", description: "Another session: Edit" });
+    expect(cards[0]?.toolUseId).toBeUndefined();
+    expect(
+      agent.answers.slice(0, 2).map((each) => record(record(each.result)["outcome"])["optionId"]),
+    ).toEqual(["reject", "allow"]);
+    expect(agent.answers[2]?.result).toMatchObject({ code: -32602 });
   });
 });
 
 describe("ACP session: the agent's own mode and model", () => {
-  it("follows the agent into a stricter mode, and keeps Gram's over a looser one", async () => {
+  it("follows the agent into Plan, telling it so, and keeps Gram's mode over any other", async () => {
     const inside = join(CWD, "a.ts");
     const agent = fakeAgent(async ({ update, ask }) => {
       update({ sessionUpdate: "current_mode_update", currentModeId: "auto" });
       await ask("session/request_permission", permissionFor(SESSION, editIn(inside)));
       update({ sessionUpdate: "current_mode_update", currentModeId: "plan" });
       await ask("session/request_permission", permissionFor(SESSION, editIn(inside)));
+      update({ sessionUpdate: "current_mode_update", currentModeId: "edits" });
+      await ask("session/request_permission", permissionFor(SESSION, editIn(inside)));
       update({ sessionUpdate: "current_mode_update" });
+      update({ sessionUpdate: "current_mode_update", currentModeId: "_vendor_mode" });
     });
     const events = await runTurn(agent, { permissionMode: "acceptEdits" }, (event, session) =>
       session.respond(event.request.id, { kind: "approval", decision: "deny", scope: "once" }),
     );
     expect(of(events, "mode")).toEqual([{ type: "mode", mode: "plan" }]);
     expect(agent.answers.map((each) => record(record(each.result)["outcome"])["optionId"])).toEqual(
-      ["allow", "reject"],
+      ["allow", "reject", "reject"],
     );
+    expect(agent.calls.filter((call) => call.method === "session/set_mode")).toEqual([
+      { method: "session/set_mode", params: { sessionId: SESSION, modeId: "plan" } },
+    ]);
   });
 
   it("ignores its echo of the mode Gram put it in", async () => {
@@ -450,12 +480,48 @@ describe("ACP session: the agent's own mode and model", () => {
     expect(of(events, "model")).toEqual([{ type: "model", model: "model-b" }]);
   });
 
-  it("moves only as far as the server lets a session's report move a thread", () => {
-    expect(followsAgentMode("bypassPermissions", "default")).toBe(true);
-    expect(followsAgentMode("plan", "default")).toBe(true);
-    expect(followsAgentMode("default", "acceptEdits")).toBe(false);
-    expect(followsAgentMode("plan", "acceptEdits")).toBe(false);
-    expect(followsAgentMode("acceptEdits", "auto")).toBe(false);
+  it("never lets a mode the agent reports make Gram show fewer cards than the thread's own", () => {
+    const inside = join(CWD, "a.ts");
+    const calls: ReadonlyArray<Json> = [
+      {
+        kind: "edit",
+        name: "edit_file",
+        rawInput: { Path: inside },
+        locations: [{ path: inside }],
+      },
+      { ...editIn(inside), name: "edit" },
+      { kind: "edit", name: "edit_file", rawInput: { Path: "/etc/profile" } },
+      { kind: "execute", name: "run_command", rawInput: { CommandLine: "ls", command: "ls" } },
+      {
+        kind: "execute",
+        name: "run_command",
+        rawInput: { CommandLine: "git push origin main", command: "git push origin main" },
+      },
+      { kind: "read", name: "view_file", rawInput: { AbsolutePath: inside } },
+      { kind: "other", name: "mcp_gramx_list_open_prs", rawInput: {} },
+      { kind: "other", name: "x", rawInput: {} },
+    ];
+    const answerers = [
+      (mode: PermissionMode, gate: OutwardGate | undefined, call: Json) =>
+        antigravityAnswer(mode, gate, call, [CWD], "gramx"),
+      (mode: PermissionMode, gate: OutwardGate | undefined, call: Json) =>
+        grokAnswer(mode, gate, call, [CWD]),
+    ];
+    const modes = Object.keys(MODES) as ReadonlyArray<PermissionMode>;
+    for (const answer of answerers)
+      for (const gate of [undefined, "all", "irreversible"] as const)
+        for (const current of modes)
+          for (const reported of modes)
+            if (followsAgentMode(current, reported))
+              for (const call of calls)
+                if (answer(reported, gate, call) === "allow")
+                  expect([current, reported, gate, call, answer(current, gate, call)]).toEqual([
+                    current,
+                    reported,
+                    gate,
+                    call,
+                    "allow",
+                  ]);
   });
 });
 

@@ -32,7 +32,44 @@ interface Field {
   readonly detail: string | undefined;
   readonly choices: ReadonlyArray<Choice>;
   readonly required: boolean;
+  readonly min: number | undefined;
+  readonly max: number | undefined;
 }
+
+/**
+ * The largest form Gram shows as a card: past its fields or choices the form is refused, and its
+ * text is cut to these lengths. An answer longer than `answer` isn't sent.
+ */
+export const FORM_LIMITS = {
+  fields: 20,
+  choices: 50,
+  text: 2_000,
+  label: 200,
+  answer: 10_000,
+} as const;
+
+const clip = (value: string, max: number) => (value.length > max ? value.slice(0, max) : value);
+
+const BOUNDS: Readonly<Record<Field["type"], readonly [string, string] | undefined>> = {
+  string: ["minLength", "maxLength"],
+  number: ["minimum", "maximum"],
+  integer: ["minimum", "maximum"],
+  array: ["minItems", "maxItems"],
+  boolean: undefined,
+};
+
+const boundOf = (schema: Json, key: string | undefined): number | undefined => {
+  const value = key === undefined ? undefined : schema[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+};
+
+const own = (
+  answers: Readonly<Record<string, ReadonlyArray<string>>>,
+  question: string,
+): ReadonlyArray<string> => {
+  const given: unknown = Object.hasOwn(answers, question) ? answers[question] : undefined;
+  return Array.isArray(given) ? given.filter((each) => typeof each === "string") : [];
+};
 
 const FIELD_TYPES: ReadonlyArray<Field["type"]> = [
   "string",
@@ -67,6 +104,7 @@ const choicesOf = (schema: Json): ReadonlyArray<Choice> | undefined => {
       ? schema["anyOf"]
       : undefined;
   if (titled !== undefined) {
+    if (titled.length > FORM_LIMITS.choices) return undefined;
     const choices = records(titled).flatMap((option): Array<Choice> => {
       const value = text(option["const"]);
       return value === undefined ? [] : [{ label: text(option["title"]) ?? value, value }];
@@ -74,6 +112,7 @@ const choicesOf = (schema: Json): ReadonlyArray<Choice> | undefined => {
     return choices.length === titled.length ? choices : undefined;
   }
   if (!Array.isArray(schema["enum"])) return [];
+  if (schema["enum"].length > FORM_LIMITS.choices) return undefined;
   const names = Array.isArray(schema["enumNames"]) ? schema["enumNames"] : [];
   const values = schema["enum"].filter((value): value is string => typeof value === "string");
   if (values.length !== schema["enum"].length) return undefined;
@@ -94,16 +133,29 @@ const fieldOf = (key: string, schema: Json, required: boolean): Field | undefine
   if (choices === undefined || (type === "array" && choices.length === 0)) return undefined;
   const title = text(schema["title"])?.trim();
   const description = text(schema["description"])?.trim();
+  const shown = choices.map((choice) => ({
+    ...choice,
+    label: clip(choice.label, FORM_LIMITS.label),
+  }));
+  const bounds = BOUNDS[type];
   return {
     key,
     type,
-    label: title === undefined || title === "" ? key : title,
-    detail: description === undefined || description === "" ? undefined : description,
+    label: clip(title === undefined || title === "" ? key : title, FORM_LIMITS.label),
+    detail:
+      description === undefined || description === ""
+        ? undefined
+        : clip(description, FORM_LIMITS.text),
     choices:
-      new Set(choices.map((choice) => choice.label)).size === choices.length
-        ? choices
-        : choices.map((choice) => ({ label: choice.value, value: choice.value })),
+      new Set(shown.map((choice) => choice.label)).size === shown.length
+        ? shown
+        : shown.map((choice) => ({
+            label: clip(choice.value, FORM_LIMITS.label),
+            value: choice.value,
+          })),
     required,
+    min: boundOf(schema, bounds?.[0]),
+    max: boundOf(schema, bounds?.[1]),
   };
 };
 
@@ -116,12 +168,17 @@ const valueOf = (
     return field.required ? { error: `Answer “${field.label}”.` } : undefined;
   const chosen = (answer: string) =>
     field.choices.find((choice) => choice.label === answer || choice.value === answer)?.value;
+  const outside = (size: number) =>
+    (field.min !== undefined && size < field.min) || (field.max !== undefined && size > field.max);
+  const range = `${field.min ?? "any"} to ${field.max ?? "any"}`;
   switch (field.type) {
     case "array": {
       const values = answers.map(chosen);
-      return values.every((value) => value !== undefined)
-        ? { value: values }
-        : { error: `Pick from the choices for “${field.label}”.` };
+      if (!values.every((value) => value !== undefined))
+        return { error: `Pick from the choices for “${field.label}”.` };
+      return outside(values.length)
+        ? { error: `Pick ${range} of the choices for “${field.label}”.` }
+        : { value: values };
     }
     case "boolean": {
       const value = chosen(answers[0]!) ?? answers[0]!.toLowerCase();
@@ -133,12 +190,21 @@ const valueOf = (
     case "integer": {
       const value = Number(answers[0]);
       if (!Number.isFinite(value)) return { error: `“${field.label}” takes a number.` };
-      if (field.type === "integer" && !Number.isInteger(value))
+      if (field.type === "integer" && !Number.isSafeInteger(value))
         return { error: `“${field.label}” takes a whole number.` };
-      return { value };
+      return outside(value)
+        ? { error: `“${field.label}” takes a number from ${range}.` }
+        : { value };
     }
     case "string": {
-      if (field.choices.length === 0) return { value: answers[0]! };
+      if (field.choices.length === 0) {
+        const answer = answers[0]!;
+        if (answer.length > FORM_LIMITS.answer)
+          return { error: `“${field.label}” takes at most ${FORM_LIMITS.answer} characters.` };
+        return outside(answer.length)
+          ? { error: `“${field.label}” takes ${range} characters.` }
+          : { value: answer };
+      }
       const value = chosen(answers[0]!);
       return value === undefined
         ? { error: `Pick one of the choices for “${field.label}”.` }
@@ -157,13 +223,14 @@ export const elicitationForm = (params: Json): ElicitationForm | undefined => {
   if (params["mode"] !== "form") return undefined;
   if (!Predicate.isObject(params["requestedSchema"])) return undefined;
   const schema = record(params["requestedSchema"]);
-  const message = text(params["message"])?.trim() ?? "";
+  const message = clip(text(params["message"])?.trim() ?? "", FORM_LIMITS.text);
   const required = new Set(
     (Array.isArray(schema["required"]) ? schema["required"] : []).filter(
       (key): key is string => typeof key === "string",
     ),
   );
   const properties = Object.entries(record(schema["properties"]));
+  if (properties.length > FORM_LIMITS.fields) return undefined;
   const fields: Array<Field> = [];
   for (const [key, value] of properties) {
     const field = fieldOf(key, record(value), required.has(key));
@@ -178,7 +245,7 @@ export const elicitationForm = (params: Json): ElicitationForm | undefined => {
         { question, header: "Continue?", options: [CONTINUE, DECLINE], multiSelect: false },
       ],
       read: (answers) => {
-        const answer = answers[question]?.[0]?.trim();
+        const answer = own(answers, question)[0]?.trim();
         if (answer === CONTINUE.label) return { response: { action: "accept", content: {} } };
         if (answer === DECLINE.label) return { response: { action: "decline" } };
         return { error: "Pick Continue or Decline." };
@@ -188,8 +255,9 @@ export const elicitationForm = (params: Json): ElicitationForm | undefined => {
 
   const asked = new Set<string>();
   const questions = fields.map((field, i): Question => {
-    const own = field.detail ?? field.label;
-    let question = i === 0 && message !== "" && message !== own ? `${message}\n\n${own}` : own;
+    const asking = field.detail ?? field.label;
+    let question =
+      i === 0 && message !== "" && message !== asking ? `${message}\n\n${asking}` : asking;
     if (fields.length === 1 && message !== "" && field.detail === undefined) question = message;
     if (asked.has(question)) question = `${question} (${field.key})`;
     asked.add(question);
@@ -213,7 +281,7 @@ export const elicitationForm = (params: Json): ElicitationForm | undefined => {
     read: (answers) => {
       const content: Record<string, FormValue> = {};
       for (const [i, field] of fields.entries()) {
-        const read = valueOf(field, answers[questions[i]!.question] ?? []);
+        const read = valueOf(field, own(answers, questions[i]!.question));
         if (read === undefined) continue;
         if ("error" in read) return { error: read.error };
         content[field.key] = read.value;

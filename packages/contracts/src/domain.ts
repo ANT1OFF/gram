@@ -1426,6 +1426,11 @@ export const QuestionRequest = Schema.Struct({
   kind: Schema.Literal("question"),
   ...requestFields,
   questions: Schema.Array(Question),
+  /**
+   * Only the person answers it: a form the agent asked for (an ACP elicitation), whose answer goes
+   * back to the agent as theirs. An orchestrator's `answer_worker` is refused it.
+   */
+  personOnly: Schema.optionalKey(Schema.Literal(true)),
 });
 export type QuestionRequest = typeof QuestionRequest.Type;
 
