@@ -3,24 +3,24 @@ import type { PlanItem, PlanItemStatus } from "@gram/contracts";
 import { type Json, record, text } from "./json.ts";
 
 /**
- * Every limit on what the ACP harness takes from an agent's display updates (plans, notices and
- * usage), in one place: past one, an update is cut down or dropped, with a log line. A period runs
- * from one turn's start to the next.
+ * Every limit on what the ACP harness takes from an agent, in one place. `frameChars` holds at the
+ * transport, before a message is parsed (`connection.ts`); the rest hold for its display updates
+ * (plans, notices and usage) before they are read (`mapper.ts`). Past one, an update is cut down or
+ * dropped with a log line, and a frame past `frameChars` ends the agent. A period runs from one
+ * turn's start to the next.
  */
 export const ACP_LIMITS = {
-  /** Plans the session keeps at once (`plan_update` ids, and the one `plan`). */
-  plans: 16,
-  /** Plan entries read from one plan, and items shown across all of them. */
+  /** One message from the agent, in characters, before it is parsed. */
+  frameChars: 32 * 1024 * 1024,
+  /** Plan entries read from a plan, and items shown. */
   planItems: 100,
-  /** Lines of a Markdown plan read for its checklist. */
-  markdownLines: 2_000,
-  /** A plan item's text, and a plan's id. */
+  /** A plan item's text. */
   text: 500,
-  /** Plan events shown in a period. */
+  /** Plans read and shown in a period; the latest past it shows when the period ends. */
   planEvents: 50,
   /** Notices shown in a period. */
   notices: 10,
-  /** A notice's text. */
+  /** A notice's text, before Gram names the agent around it. */
   notice: 1_000,
   /** The largest session price read, in US dollars. */
   costUsd: 1_000_000,
@@ -39,19 +39,23 @@ export const clip = (value: string, max: number): string =>
 export const wholeCount = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
+/** A price in US dollars Gram reads: finite, not negative, and no more than `costUsd`. */
+export const priceUsd = (amount: unknown, limits: AcpLimits = ACP_LIMITS): number | undefined =>
+  typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= limits.costUsd
+    ? amount
+    : undefined;
+
 /** A session price in US dollars from `usage_update`'s `cost`, or why it isn't one. */
 export const costUsdOf = (
   cost: unknown,
   limits: AcpLimits = ACP_LIMITS,
 ): { readonly usd: number } | { readonly dropped: string } => {
   const body = record(cost);
-  const amount = body["amount"];
-  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0)
-    return { dropped: "its cost has no amount Gram can read" };
-  if (amount > limits.costUsd) return { dropped: "its cost is past what Gram reads" };
+  const usd = priceUsd(body["amount"], limits);
+  if (usd === undefined) return { dropped: "its cost has no amount Gram reads" };
   if (text(body["currency"])?.toUpperCase() !== "USD")
     return { dropped: "its cost isn't in US dollars" };
-  return { usd: amount };
+  return { usd };
 };
 
 const PLAN_STATUS: ReadonlyMap<string, PlanItemStatus> = new Map([
@@ -67,36 +71,18 @@ export const planItemsOf = (
 ): ReadonlyArray<PlanItem> =>
   entries.slice(0, limits.planItems).flatMap((each): Array<PlanItem> => {
     const entry: Json = record(each);
-    const content = text(entry["content"])?.trim();
+    const raw = text(entry["content"]);
+    const content = raw === undefined ? undefined : clip(raw, limits.text * 2).trim();
     const status = PLAN_STATUS.get(text(entry["status"]) ?? "");
     return content === undefined || content === "" || status === undefined
       ? []
       : [{ content: clip(content, limits.text), status }];
   });
 
-const CHECKLIST_LINE = /^\s*[-*+]\s+\[([ xX])\]\s+(.+?)\s*$/;
-
-/** A Markdown plan's checklist (`- [ ]`, `- [x]`) as plan items, within the same bounds. */
-export const checklistOf = (
-  markdown: string,
-  limits: AcpLimits = ACP_LIMITS,
-): ReadonlyArray<PlanItem> =>
-  markdown
-    .split("\n", limits.markdownLines)
-    .flatMap((line): Array<PlanItem> => {
-      const match = CHECKLIST_LINE.exec(line);
-      if (match === null) return [];
-      return [
-        {
-          content: clip(match[2]!, limits.text),
-          status: match[1] === " " ? "pending" : "completed",
-        },
-      ];
-    })
-    .slice(0, limits.planItems);
-
 /** How many of a kind of event a period has shown, against its limit. */
 export interface Budget {
+  /** Whether one is left, without taking it. */
+  left(): boolean;
   /** Takes one; `false` once the period's are spent. */
   take(): boolean;
   /** A new period starts. */
@@ -106,6 +92,7 @@ export interface Budget {
 export const budget = (limit: number): Budget => {
   let spent = 0;
   return {
+    left: () => spent < limit,
     take: () => {
       if (spent >= limit) return false;
       spent += 1;
@@ -129,5 +116,27 @@ export const dropLog = (
     if (logged.has(key) || logged.size >= limits.loggedDrops) return;
     logged.add(key);
     log?.(`dropped a ${named} update: ${why}`);
+  };
+};
+
+/**
+ * An agent's notice as the thread shows it: plainly the agent's, quoted on one line under its name,
+ * so it can't pass for one of Gram's own, and never at error level, which Gram keeps for its own.
+ */
+export const agentNotice = (
+  agentName: string,
+  title: string,
+  detail: string | undefined,
+  severity: string,
+  limits: AcpLimits = ACP_LIMITS,
+): { readonly level: "info" | "warning"; readonly message: string } => {
+  const said = [title, detail]
+    .flatMap((part) => (part === undefined ? [] : [clip(part, limits.notice)]))
+    .join(": ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return {
+    level: severity === "warning" || severity === "error" ? "warning" : "info",
+    message: `${agentName} says: “${clip(said, limits.notice)}”`,
   };
 };

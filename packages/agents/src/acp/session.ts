@@ -240,6 +240,7 @@ export const openAcpSession = (
     }
     const id = sessionId;
     mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
+    if (options.resumeId !== undefined) mapper.resumed();
     const current = mapper;
     const controls = yield* spec.setUp({
       connection,

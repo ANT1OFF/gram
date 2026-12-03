@@ -42,6 +42,7 @@ const SPEC: AcpAgentSpec = {
   mapper: (sessionId, newMessageId, _server, log) =>
     makeAcpMapper({
       agent: "antigravity",
+      agentName: "Test agent",
       sessionId,
       newMessageId,
       toolOf: (update) => ({ name: text(update["title"]) ?? "tool", input: {} }),
@@ -119,11 +120,10 @@ const runTurn = (agent: ReturnType<typeof fakeAgent>, open: Partial<OpenSessionO
   );
 
 describe("ACP session: what it advertises and sends", () => {
-  it("advertises plans and notices to a session, and nothing that asks the person or allows a call", () => {
+  it("advertises notices to a session, and nothing that asks the person or allows a call", () => {
     expect(SESSION_INITIALIZE_PARAMS.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
-      plan: {},
       session: { notices: {} },
     });
     expect(INITIALIZE_PARAMS.clientCapabilities).toEqual({
@@ -168,6 +168,16 @@ describe("ACP session: what it advertises and sends", () => {
     const plain = none.calls.find((call) => call.method === "session/new")?.params;
     expect(plain).not.toHaveProperty("systemPrompt");
     expect(plain).not.toHaveProperty("_meta");
+  });
+});
+
+describe("ACP session: a reopened session's cost", () => {
+  it("counts from the first total the reopened session reports", async () => {
+    const agent = fakeAgent([
+      { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 0.25, currency: "USD" } },
+    ]);
+    const events = await runTurn(agent, { resumeId: SESSION });
+    expect(events.find((event) => event.type === "usage")).toMatchObject({ costUsd: 0 });
   });
 });
 

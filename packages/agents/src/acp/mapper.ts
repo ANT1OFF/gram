@@ -11,12 +11,12 @@ import type {
 
 import {
   ACP_LIMITS,
+  agentNotice,
   budget,
-  checklistOf,
-  clip,
   costUsdOf,
   dropLog,
   planItemsOf,
+  priceUsd,
   wholeCount,
 } from "./bounds.ts";
 import { type AcpLog, type Json, record, text } from "./json.ts";
@@ -41,6 +41,13 @@ export interface TurnControls {
 
 export interface AcpMapperOptions {
   readonly agent: AgentKind;
+  /** The agent's name, which its notices are shown under (`agentNotice`). */
+  readonly agentName: string;
+  /**
+   * Whether `usage_update`'s cumulative `cost` prices the session; `false` for an agent that prices
+   * its turns its own way (`TurnControls.setTurnUsage`), so the two never mix.
+   */
+  readonly standardCost?: boolean;
   readonly newMessageId: () => MessageId;
   /** The session this thread runs; updates for any other are ignored. */
   readonly sessionId: string;
@@ -87,6 +94,11 @@ export interface AcpMapper {
   readonly costUsd: () => number;
   /** The context window of the model the session runs on, for the usage meter. */
   setContextWindow(window: number | undefined): void;
+  /**
+   * The session was reopened, not started: the agent's cumulative cost already counts what it
+   * cost before, so the first one it reports is where this session's count starts from.
+   */
+  resumed(): void;
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
@@ -96,12 +108,6 @@ const CORE_KINDS: ReadonlySet<string> = new Set([
   "agent_thought_chunk",
   "tool_call",
   "tool_call_update",
-]);
-
-const NOTICE_LEVELS: ReadonlyMap<string, "info" | "warning" | "error"> = new Map([
-  ["info", "info"],
-  ["warning", "warning"],
-  ["error", "error"],
 ]);
 
 /**
@@ -118,9 +124,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let contextWindow: number | undefined;
   let sessionCost: number | undefined;
   let reportedCost: number | undefined;
+  let costFrom: number | "first" = 0;
+  let agentCost: number | undefined;
   const asked = new Set<RequestId>();
-  const plans = new Map<string, ReadonlyArray<PlanItem>>();
   let shownPlan = "[]";
+  let unreadPlan: ReadonlyArray<unknown> | undefined;
   const planEvents = budget(ACP_LIMITS.planEvents);
   const notices = budget(ACP_LIMITS.notices);
   const drop = dropLog(options.log);
@@ -252,60 +260,45 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     );
   };
 
-  const showPlan = (out: Array<AgentEvent>) => {
-    const items = [...plans.values()].flat().slice(0, ACP_LIMITS.planItems);
+  const showPlan = (entries: ReadonlyArray<unknown>, out: Array<AgentEvent>) => {
+    const items: ReadonlyArray<PlanItem> = planItemsOf(entries);
     const shown = JSON.stringify(items);
     if (shown === shownPlan) return;
-    if (!planEvents.take()) return drop("plan", "the turn has shown as many plans as Gram shows");
     shownPlan = shown;
     out.push({ type: "plan", items });
   };
 
-  const keepPlan = (kind: string, id: string, items: ReadonlyArray<PlanItem>) => {
-    if (!plans.has(id) && plans.size >= ACP_LIMITS.plans) {
-      drop(kind, "the session keeps as many plans as Gram shows");
-      return false;
+  const plan = (input: Json, out: Array<AgentEvent>) => {
+    const entries = input["entries"];
+    if (!Array.isArray(entries)) return drop("plan", "it has no entries");
+    if (!planEvents.take()) {
+      unreadPlan = entries;
+      return drop(
+        "plan",
+        "the turn has shown as many plans as Gram shows; the latest shows at its end",
+      );
     }
-    plans.set(id, items);
-    return true;
+    unreadPlan = undefined;
+    showPlan(entries, out);
   };
 
-  const plan = (kind: string, input: Json, out: Array<AgentEvent>) => {
-    if (kind === "plan") {
-      if (!Array.isArray(input["entries"])) return drop(kind, "it has no entries");
-      if (keepPlan(kind, "", planItemsOf(input["entries"]))) showPlan(out);
-      return;
-    }
-    const body = kind === "plan_update" ? record(input["plan"]) : input;
-    const id = text(body["planId"]);
-    if (id === undefined || id === "" || id.length > ACP_LIMITS.text)
-      return drop(kind, "it names no plan Gram can keep");
-    if (kind === "plan_removed") {
-      if (plans.delete(id)) showPlan(out);
-      return;
-    }
-    const type = text(body["type"]);
-    let items: ReadonlyArray<PlanItem>;
-    if (type === "items") {
-      if (!Array.isArray(body["entries"])) return drop(kind, "its plan has no entries");
-      items = planItemsOf(body["entries"]);
-    } else if (type === "markdown") {
-      const markdown = text(body["content"]);
-      if (markdown === undefined) return drop(kind, "its Markdown plan has no content");
-      items = checklistOf(markdown);
-      if (items.length === 0) drop(kind, "a Markdown plan without a checklist isn't shown");
-    } else return drop(kind, "its plan is of a type Gram doesn't know");
-    if (keepPlan(kind, id, items)) showPlan(out);
+  const showUnreadPlan = (out: Array<AgentEvent>) => {
+    const entries = unreadPlan;
+    unreadPlan = undefined;
+    if (entries !== undefined) showPlan(entries, out);
   };
 
   const notice = (input: Json, out: Array<AgentEvent>) => {
-    const title = text(input["title"])?.trim();
-    if (title === undefined || title === "") return drop("notice", "it has no title");
+    const title = text(input["title"]);
+    if (title === undefined || title.trim() === "") return drop("notice", "it has no title");
     if (!notices.take()) return drop("notice", "the turn has shown as many notices as Gram shows");
-    const level = NOTICE_LEVELS.get(text(input["severity"]) ?? "") ?? "info";
-    const detail = text(input["description"])?.trim();
-    const message = detail === undefined || detail === "" ? title : `${title}: ${detail}`;
-    out.push({ type: "notice", level, message: clip(message, ACP_LIMITS.notice) });
+    const shown = agentNotice(
+      options.agentName,
+      title,
+      text(input["description"]),
+      text(input["severity"]) ?? "",
+    );
+    out.push({ type: "notice", ...shown });
   };
 
   const usage = (input: Json) => {
@@ -316,9 +309,15 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     if (used !== undefined && used > 0) contextTokens = used;
     if (size !== undefined && size > 0) contextWindow = size;
     if (input["cost"] === undefined || input["cost"] === null) return;
+    if (options.standardCost === false)
+      return drop("usage_update", "the agent prices its turns its own way");
     const cost = costUsdOf(input["cost"]);
     if ("dropped" in cost) return drop("usage_update", cost.dropped);
-    sessionCost = cost.usd;
+    if (agentCost !== undefined && cost.usd < agentCost)
+      return drop("usage_update", "its cumulative cost went down");
+    agentCost = cost.usd;
+    if (costFrom === "first") costFrom = cost.usd;
+    sessionCost = cost.usd - costFrom;
     priced = true;
   };
 
@@ -327,9 +326,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     const kind = text(input["sessionUpdate"]) ?? "";
     switch (kind) {
       case "plan":
-      case "plan_update":
-      case "plan_removed":
-        plan(kind, input, out);
+        plan(input, out);
         return out;
       case "notice":
         notice(input, out);
@@ -365,7 +362,10 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
           setContextWindow: (window) => {
             if (window > 0) contextWindow = window;
           },
-          setTurnUsage: (tokens, price) => {
+          setTurnUsage: (tokens, given) => {
+            const price = given === undefined ? undefined : priceUsd(given);
+            if (given !== undefined && price === undefined)
+              drop(kind, "its price is past what Gram reads");
             if (price !== undefined) {
               costUsd += price;
               priced = true;
@@ -386,6 +386,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     result?: Json,
   ): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
+    showUnreadPlan(out);
     const t = turn;
     const interrupted = stopReason === "cancelled";
     if (t !== undefined) {
@@ -466,9 +467,10 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   return {
     update,
     started: () => {
+      const out: Array<AgentEvent> = [];
+      showUnreadPlan(out);
       planEvents.reset();
       notices.reset();
-      const out: Array<AgentEvent> = [];
       ensureTurn(out);
       return out;
     },
@@ -484,6 +486,9 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     costUsd: () => sessionCost ?? costUsd,
     setContextWindow: (window) => {
       contextWindow = window;
+    },
+    resumed: () => {
+      if (agentCost === undefined) costFrom = "first";
     },
   };
 };

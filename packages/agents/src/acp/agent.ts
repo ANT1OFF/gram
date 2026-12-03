@@ -174,16 +174,17 @@ export const INITIALIZE_PARAMS = {
 };
 
 /**
- * What a thread's session starts with: the ACP v1 updates it only shows, plans and plan operations
- * and live notices (`mapper.ts`). Nothing here asks the person or changes what Gram allows:
- * elicitation, subagents and compaction stay off, as do the client file system and terminals.
+ * What a thread's session starts with: live notices, which Gram only shows (`mapper.ts`), beside
+ * the baseline's `plan` checklists. Plan operations (`plan`) stay off, as Gram shows no Markdown
+ * plan, so the agent sends its plan as a checklist; nothing here asks the person or changes what
+ * Gram allows: elicitation, subagents and compaction stay off, as do the client file system and
+ * terminals.
  */
 export const SESSION_INITIALIZE_PARAMS = {
   protocolVersion: 1,
   clientCapabilities: {
     fs: { readTextFile: false, writeTextFile: false },
     terminal: false,
-    plan: {},
     session: { notices: {} },
   },
   clientInfo: CLIENT_INFO,
