@@ -361,8 +361,26 @@ describe("a stand-in an agent moved", () => {
   it("is a delete only when it is removed outright", async () => {
     const { server, host, round, first } = await setUp(["a.png"]);
     await rm(join(host.root, standInName("a.png")));
-    const done = await round(first.base);
+    const held = await round(first.base);
+    expect(held.deleted).toBe(0);
+    const done = await round(held.base);
     expect(done.deleted).toBe(1);
     expect(await exists(server.root, "a.png")).toBe(false);
+  });
+
+  it("is no delete when it is gone for one listing only, as a move racing the walk is", async () => {
+    const { server, host, round, first } = await setUp(["z/a.png"]);
+    const hidden = join(host.root, ".moving");
+    await mkdir(hidden, { recursive: true });
+    await rename(join(host.root, "z", standInName("a.png")), join(hidden, "a.png.gram-remote"));
+    const unseen = await round(first.base);
+    expect(unseen.deleted).toBe(0);
+    await mkdir(join(host.root, "a"), { recursive: true });
+    await rename(join(hidden, "a.png.gram-remote"), join(host.root, "a", standInName("a.png")));
+    const found = await round(unseen.base);
+    expect(found.deleted).toBe(0);
+    expect(await text(server.root, "z/a.png")).toBe(`${BIG}z/a.png`);
+    expect(await exists(host.root, standInName("z/a.png"))).toBe(true);
+    expect((await round(found.base)).deleted).toBe(0);
   });
 });

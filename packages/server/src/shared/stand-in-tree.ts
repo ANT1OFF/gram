@@ -125,7 +125,9 @@ const linkedIn = async (
  *   never a delete of the file it names: its listing puts a stand-in back at that file's path,
  *   when nothing is there, and holds the moved one where it is. So does one renamed to a name
  *   without the suffix: a file whose bytes are a stand-in's text is held, never sent up as the
- *   file it names. Only removing a stand-in deletes.
+ *   file it names. Only removing a stand-in deletes, and only once two listings in a row find it
+ *   gone with no file, stand-in or moved stand-in for its path: a move that races one listing's
+ *   walk is found by the next.
  * - A body written over a stand-in is checked and placed under two takings of the folder's lock,
  *   so whoever places stand-ins (a round) must not place one for the same path between them: the
  *   round's own lock keeps that. Only a stand-in still naming the version the body replaced is
@@ -155,6 +157,8 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
   };
   const hand = heldFiles({ base, now: Date.now, trash, moved: () => {}, forget: () => {} });
   const textRead = new Map<string, SharedStandIn | "none">();
+  let listedRemote = new Set<string>();
+  const vanishing = new Set<string>();
   const stuck = new Map<string, { readonly bin: HeldBin; readonly old: HashedFile }>();
   const putBackStuck = async () => {
     for (const [path, { bin, old }] of stuck) {
@@ -232,6 +236,8 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     if (refused !== undefined) return false;
     await bin.drop();
     parsed.delete(path);
+    listedRemote.delete(path);
+    vanishing.delete(path);
     return true;
   };
 
@@ -318,6 +324,8 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     }
     for (const path of parsed.keys()) if (!again.has(path)) parsed.delete(path);
     const renamed = new Map<string, SharedStandIn>();
+    const hashes = new Set(entries.map((entry) => entry.sha256));
+    for (const sha256 of textRead.keys()) if (!hashes.has(sha256)) textRead.delete(sha256);
     for (const entry of entries) {
       if (entry.size > STAND_IN_MAX_BYTES || entry.size < STAND_IN_MIN_BYTES) continue;
       let read = textRead.get(entry.sha256);
@@ -336,7 +344,8 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
       yield* Effect.promise(() => withFolderLock(base, putBackStuck));
       for (const path of before) if (!stuck.has(path)) again.add(path);
     }
-    if (again.size === 0 && stuck.size === 0 && renamed.size === 0) return { ...listing, entries };
+    const quiet = again.size + listedRemote.size + vanishing.size + renamed.size + stuck.size === 0;
+    if (quiet) return { ...listing, entries };
     const held = [...listing.held];
     for (const path of stuck.keys()) {
       again.delete(path);
@@ -372,6 +381,19 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
               held.push(stray.path);
             });
       }),
+    );
+    const isHeld = new Set(held);
+    for (const path of [...listedRemote, ...vanishing]) {
+      if (found.has(path) || isHeld.has(path) || isHeld.has(standInName(path)))
+        vanishing.delete(path);
+      else if (vanishing.has(path)) vanishing.delete(path);
+      else {
+        vanishing.add(path);
+        held.push(path);
+      }
+    }
+    listedRemote = new Set(
+      [...found.values()].flatMap((entry) => (entry.remote === true ? [entry.path] : [])),
     );
     const unique = [...new Set(held)];
     return {
@@ -484,7 +506,11 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
         const fresh = await freshStandIn(standIn);
         try {
           const name = standInName(nameOf(standIn.path));
-          if (typeof was !== "object") return { placed: await linkedIn(link, folder, fresh, name) };
+          if (typeof was !== "object") {
+            const placed = await linkedIn(link, folder, fresh, name);
+            if (placed) listedRemote.add(standIn.path);
+            return { placed };
+          }
           const old = { sha256: sha(standInText(was)), size: Buffer.byteLength(standInText(was)) };
           const bin = await hand.bin(standInName(standIn.path));
           const refused = await hand.take(folder, name, standInName(standIn.path), old.sha256, bin);
@@ -499,6 +525,7 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
           if (linked) {
             await bin.drop();
             parsed.delete(standIn.path);
+            listedRemote.add(standIn.path);
             return { placed: true };
           }
           await hand.putBack(folder, name, bin, old);

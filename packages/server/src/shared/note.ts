@@ -57,7 +57,7 @@ const copyStateLine = (status: SharedNoteStatus): string => {
     standIns === 0
       ? []
       : [
-          `${count(standIns)} of them aren't on this machine: each has a \`<name>.gram-remote\` file beside its path saying what it is, and \`shared_get\` brings it. Fetch a file before you move or rename it: moving or deleting a \`.gram-remote\` file deletes the file it stands for.`,
+          `${count(standIns)} of them aren't on this machine: each has a \`<name>.gram-remote\` file beside its path saying what it is, and \`shared_get\` brings it. Deleting a \`.gram-remote\` file deletes the file it stands for on every machine; a moved or renamed one is put back where it belongs, so fetch a file before you move it.`,
         ];
   const up =
     status.owedUp === undefined || status.owedUp === 0
