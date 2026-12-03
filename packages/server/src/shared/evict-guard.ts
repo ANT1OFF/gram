@@ -35,9 +35,14 @@ export const idleFile = async (info: Stats, now: number): Promise<boolean> => {
   return open !== undefined && !open.has(inodeOf(info));
 };
 
-/** Whether `info` is the same file as `before`, by its inode, size and modification time. */
+/**
+ * Whether `info` is the same file as `before`, untouched: its inode, size, modification time and
+ * change time. A write that keeps the size and sets the modification time back still moves the
+ * change time; so does a rename, so compare two stats taken on the same side of one.
+ */
 export const sameFile = (before: Stats, info: Stats): boolean =>
   info.dev === before.dev &&
   info.ino === before.ino &&
   info.size === before.size &&
-  info.mtimeMs === before.mtimeMs;
+  info.mtimeMs === before.mtimeMs &&
+  info.ctimeMs === before.ctimeMs;
