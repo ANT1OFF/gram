@@ -273,15 +273,44 @@ describe("planning a round against stand-ins", () => {
     });
   });
 
-  it("drops any number of stand-ins for files the control plane deleted, counting none as too many", () => {
-    const paths = Array.from({ length: 200 }, (_, n) => `frames/${n}.png`);
-    const plan = planRound(
-      listingOf([entryOf("notes.md", "n")]),
-      listingOf([entryOf("notes.md", "n"), ...paths.map((path) => entryOf(path, path, 1, true))]),
-      { files: Object.fromEntries(paths.map((path) => [path, sha(path)])) },
+  it("counts dropped stand-ins with the machine's other deletes, and keeps them all when that is too many", () => {
+    const frames = Array.from({ length: 150 }, (_, n) => `frames/${n}.png`);
+    const kept = Array.from({ length: 150 }, (_, n) => `frames/${n}.png`).map((p) => `${p}.txt`);
+    const agreed = Object.fromEntries(
+      [...frames, ...kept, "notes.md"].map((path) => [path, sha(path)]),
     );
+    const plan = planRound(
+      listingOf([entryOf("notes.md", "notes.md")]),
+      listingOf([
+        entryOf("notes.md", "notes.md"),
+        ...frames.map((path) => entryOf(path, path, 1, true)),
+        ...kept.map((path) => entryOf(path, path)),
+      ]),
+      { files: agreed },
+    );
+    expect(plan.refused.map((refusal) => [refusal.on, refusal.paths.length])).toEqual([
+      ["host", 300],
+    ]);
+    expect(plan.steps.filter((step) => step.kind === "delete")).toEqual([]);
+    expect(plan.steps.filter((step) => step.kind === "copy")).toHaveLength(150);
+    for (const path of frames) expect(plan.settled[path]).toBe(sha(path));
+  });
+
+  it("drops any number of stand-ins for what a tool deleted, and none when the tools' deletes can't be read", () => {
+    const frames = Array.from({ length: 200 }, (_, n) => `frames/${n}.png`);
+    const onServer = listingOf([entryOf("notes.md", "n")]);
+    const onHost = listingOf([
+      entryOf("notes.md", "n"),
+      ...frames.map((path) => entryOf(path, path, 1, true)),
+    ]);
+    const base = { files: Object.fromEntries(frames.map((path) => [path, sha(path)])) };
+    const removed = new Map(frames.map((path) => [path, { removed: sha(path), earlier: [] }]));
+    const plan = planRound(onServer, onHost, base, removed);
     expect(plan.refused).toEqual([]);
     expect(plan.steps.filter((step) => step.kind === "delete")).toHaveLength(200);
+    const blind = planRound(onServer, onHost, base, "unknown");
+    expect(blind.steps).toEqual([]);
+    expect(blind.settled[frames[0]!]).toBe(sha(frames[0]!));
   });
 
   it("carries no stand-in's name either way", () => {

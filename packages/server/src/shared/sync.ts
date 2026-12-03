@@ -145,8 +145,10 @@ export const tooManyDeletes = (
  * A stand-in's name (`stand-in.ts`) is never carried, from either side, and a path whose stand-in
  * the machine lists as a plain file (a host from before stand-ins) is held there. A `remote` entry,
  * a stand-in on the machine, never goes up: the control plane's version comes down over it, or,
- * when the control plane has none, the stand-in is dropped, a delete that loses nothing and so
- * counts toward no refusal.
+ * when the control plane has none, the stand-in is dropped. Those drops count toward
+ * `tooManyDeletes` as any delete on the machine does, past a tool's own deletes, so they can't
+ * hide a loss on the control plane; a refused one leaves the stand-in and what was agreed for it.
+ * When the tools' deletes can't be read, no stand-in is dropped.
  */
 export const planRound = (
   server: SharedListing,
@@ -162,7 +164,6 @@ export const planRound = (
     const paths = first.steps.flatMap((step) =>
       step.kind === "delete" &&
       step.on === on &&
-      step.standIn !== true &&
       !(on === "host" && intended !== "unknown" && intended.has(step.path))
         ? [step.path]
         : [],
@@ -173,7 +174,17 @@ export const planRound = (
   if (refused.length === 0) return { ...first, refused, agreed };
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
-  return { ...planFiles(server, host, kept, intended), refused, agreed: kept };
+  const standIns = new Set(
+    first.steps.flatMap((step) =>
+      step.kind === "delete" && step.standIn === true && unagreed.has(step.path) ? [step.path] : [],
+    ),
+  );
+  const again = planFiles(server, host, kept, intended, standIns);
+  for (const path of standIns) {
+    const was = agreed[path];
+    if (was !== undefined) again.settled[path] = was;
+  }
+  return { ...again, refused, agreed: kept };
 };
 
 const planFiles = (
@@ -181,6 +192,7 @@ const planFiles = (
   host: SharedListing,
   base: Readonly<Record<string, string>>,
   intended: SharedIntended,
+  keepStandIns: ReadonlySet<string> = new Set(),
 ): Pick<SharedPlan, "steps" | "settled" | "unread"> => {
   const onServer = byPath(server);
   const onHost = byPath(host);
@@ -217,7 +229,9 @@ const planFiles = (
     if (h?.remote === true) {
       if (s !== undefined)
         steps.push({ kind: "copy", from: "server", entry: s, ifMatch: h.sha256 });
-      else steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256, standIn: true });
+      else if (intended !== "unknown" && !keepStandIns.has(path))
+        steps.push({ kind: "delete", on: "host", path, ifMatch: h.sha256, standIn: true });
+      else if (was !== undefined) settled[path] = was;
       continue;
     }
     if (s === undefined && h !== undefined && intended === "unknown") {
