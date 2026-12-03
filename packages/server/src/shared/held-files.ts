@@ -27,9 +27,11 @@ const invalid = (message: string) => new InvalidState({ message });
 
 /**
  * Flushes `folder`'s own entries to disk, so a name made, moved or removed in it survives a power
- * loss. A file system with no such flush has nothing more to give; any other failure is one.
+ * loss. A system with no such flush (Windows, some file systems) has nothing more to give; any
+ * other failure is one.
  */
 export const syncFolder = async (folder: string): Promise<void> => {
+  if (process.platform === "win32") return;
   const handle = await open(folder, constants.O_RDONLY);
   try {
     await handle.sync();

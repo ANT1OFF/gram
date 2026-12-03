@@ -1440,27 +1440,28 @@ threads, which have no workspace, and memory updates get no shared folder.
   - `shared_history {path, limit, offset}` lists a path's versions, newest first, and whether the
     store still keeps each earlier one's body.
   - `shared_ls {archived: true}` lists what `shared_archive` took out, while the store still
-    holds it.
+    holds its body.
   - An answer holds at most 500 rows and 48,000 bytes as UTF-8 JSON, envelope included; `next`
     is the `offset` of the rest. Unknown fields, a `..` in any spelling and over-long paths are refused, and a refusal
     never repeats an absolute path.
   - `shared_restore {path, version}` (the orchestrator and workers) puts a version back, by
-    default the last before a delete, and `shared_restore {prefix}` everything archived under a
+    default the last before a delete, and `shared_restore {prefix}` what is archived under a
     folder. `shared_rm {paths | prefix}` and `shared_archive {prefix}` (the orchestrator alone:
     who wrote a file is inferred, never recorded, so it grants no right to take it out of every
-    copy) take files out of every copy, restorable for 14 and 30 days. Each step's order, what a
-    crash at each leaves and how the next listing repairs it are set out in
+    copy) take files out of every copy. A call tries at most 500 files and names where to go on
+    (`after`). An answer takes at most 48,000 bytes as UTF-8 JSON.
+  - A deleted version is kept at most 14 days and an archived one at most 30. The store drops
+    earlier versions sooner when it needs room, those replaced longest ago first. A file is
+    deleted only once the store holds its body, flushed to disk.
+  - Every write and delete in a copy of the folder, a sync's too, moves the file out of its path
+    into the trash and hashes it there before it goes on, and puts any other file back. A file is
+    given its place by a hard link, which never replaces one. So a restore that races a writer is
+    refused and the writer's file stays. The path is absent while the old file is hashed. What
+    always holds, each step's order and what a stop at each leaves are in
     [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
-    In short: a body is kept, flushed to disk, before anything refers to it. A remove logs its
-    tombstone before the file moves to the trash, and a restore logs itself before it writes.
-    A file a write replaces is given a second name in the trash first. Every hash is taken
-    fresh. A path's folder must really be inside the shared folder, through plain folders spelled
-    as named. A restore never empties the trash to make room, and falls back to the trash's copy
-    when the store dropped a body.
-  - A round carries a tool's delete of the version it removed to every machine, however many,
-    and to a machine back with no record that holds exactly that version. Anything else a machine
-    holds is an edit and goes up. If the tombstones can't be read in time, a round copies up
-    nothing the control plane lacks and the two never agreed on.
+  - A round deletes from a machine only the version a tool removed, however many there are.
+    Anything else a machine holds for that path is an edit and goes up. If the round can't read
+    what the tools deleted, it leaves every file the control plane lacks and counts it as owed.
   - Once a week while the folder is past half of what a copy takes in (1 GB or 2,500 files), the
     orchestrator's digest gets a tidy line: the five largest top-level folders, when each was last
     written and read, and the largest that has gone a week unwritten and unread as the one to take
