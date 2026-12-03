@@ -15,7 +15,7 @@ import {
   type SemanticColors,
 } from "@gram/themes";
 
-import { kitRolesOf, type CompanionSkin, type TokenRole } from "./companion-skin";
+import { kitRolesOf, rolesOf, type CompanionSkin, type TokenRole } from "./companion-skin";
 
 /** The contrast a skin's shapes keep against the glass, as for any glyph (WCAG 1.4.11). */
 export const SKIN_CONTRAST_MIN = 3;
@@ -138,6 +138,19 @@ export function skinContrastProblems(
       if (kit.outline === "bold" && edge < SKIN_CONTRAST_MIN)
         problems.push(
           `The outline is hard to tell from the body in ${mode} mode (${ratio(edge)}:1, needs ${SKIN_CONTRAST_MIN}:1).`,
+        );
+    }
+    if (renderer.kind === "dots") {
+      const roles = rolesOf(skin);
+      const body = contrastRatio(role(roles.body), glass);
+      const face = contrastRatio(role(roles.ink), role(roles.body));
+      if (body < SKIN_CONTRAST_MIN)
+        problems.push(
+          `The body is hard to see on the glass in ${mode} mode (${ratio(body)}:1, needs ${SKIN_CONTRAST_MIN}:1).`,
+        );
+      if (face < SKIN_CONTRAST_MIN)
+        problems.push(
+          `The face is hard to tell from the body in ${mode} mode (${ratio(face)}:1, needs ${SKIN_CONTRAST_MIN}:1).`,
         );
     }
     if (renderer.kind === "faces")

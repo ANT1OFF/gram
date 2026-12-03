@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BUILT_IN_SKINS, PEBBLE } from "../companion-skin";
+import { BUILT_IN_SKINS, DEFAULT_SKIN_ID, MOTE, PEBBLE } from "../companion-skin";
 import { skinContrastProblems } from "../skin-contrast";
 import bundle from "./companion-presets.json";
 import {
@@ -25,9 +25,9 @@ describe("the presets Gram ships", () => {
   });
 
   it("are what the picker offers, with the default icon first", () => {
-    expect(BUILT_IN_SKINS[0]?.id).toBe(PEBBLE.id);
+    expect(BUILT_IN_SKINS[0]?.id).toBe(DEFAULT_SKIN_ID);
     expect(BUILT_IN_SKINS.map((skin) => skin.id).toSorted()).toEqual(
-      [...new Set([PEBBLE.id, ...SHIPPED_PRESETS.map((skin) => skin.id)])].toSorted(),
+      [...new Set([MOTE.id, PEBBLE.id, ...SHIPPED_PRESETS.map((skin) => skin.id)])].toSorted(),
     );
   });
 });
