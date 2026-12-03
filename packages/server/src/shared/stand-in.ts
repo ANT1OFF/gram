@@ -9,6 +9,8 @@ export const STAND_IN_SUFFIX = ".gram-remote";
 
 /** The most bytes a stand-in takes: one a listing finds larger is not one Gram wrote. */
 export const STAND_IN_MAX_BYTES = 16 * 1024;
+/** The fewest bytes a stand-in takes: its fixed words alone come to more. */
+export const STAND_IN_MIN_BYTES = 200;
 
 const MACHINE_LINE = "gram-remote 1 ";
 const WRITER_MAX = 80;
@@ -107,10 +109,16 @@ export const standInText = (standIn: SharedStandIn): string => {
  * only ever compared with the control plane's own, never taken as the file's content.
  */
 export const parseStandIn = (name: string, text: string): SharedStandIn | undefined => {
+  const standIn = parseStandInText(text);
+  return standIn !== undefined && standIn.path === standingFor(name) ? standIn : undefined;
+};
+
+/**
+ * The version a stand-in's text stands for, wherever the file holding it is: `parseStandIn`
+ * without the check of its own name. What a stand-in moved or renamed by an agent still names.
+ */
+export const parseStandInText = (text: string): SharedStandIn | undefined => {
   if (Buffer.byteLength(text) > STAND_IN_MAX_BYTES) return undefined;
-  const path = standingFor(name);
-  if (path === undefined || standingFor(path) !== undefined) return undefined;
-  if (!isSharedPath(path) || isSharedHeldName(path)) return undefined;
   const lines = text.split("\n");
   const machine = lines.at(-2);
   if (lines.length !== 5 || machine?.startsWith(MACHINE_LINE) !== true) return undefined;
@@ -122,8 +130,9 @@ export const parseStandIn = (name: string, text: string): SharedStandIn | undefi
   }
   if (typeof parsed !== "object" || parsed === null || !("path" in parsed)) return undefined;
   const fields: Partial<Record<string, unknown>> = { ...parsed };
-  const { sha256, size, mtimeMs, version, writer } = fields;
-  if (fields["path"] !== path) return undefined;
+  const { path, sha256, size, mtimeMs, version, writer } = fields;
+  if (typeof path !== "string" || standingFor(path) !== undefined) return undefined;
+  if (!isSharedPath(path) || isSharedHeldName(path)) return undefined;
   if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) return undefined;
   if (!isWhole(size) || size > SHARED_FILE_MAX_BYTES) return undefined;
   if (typeof mtimeMs !== "number" || !Number.isFinite(mtimeMs) || mtimeMs < 0) return undefined;

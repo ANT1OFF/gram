@@ -171,7 +171,7 @@ export const sharedFolderTools = (
   store: Pick<ThreadStoreShape, "getThread">,
   folders:
     | (Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf" | "filesUnder"> &
-        Partial<Pick<SharedFoldersShape, "manage">>)
+        Partial<Pick<SharedFoldersShape, "manage" | "pin">>)
     | undefined,
   pollEvery?: Duration.Input,
   arrivesWithin?: Duration.Input,
@@ -216,6 +216,9 @@ export const sharedFolderTools = (
                   ? { compared: "not yet: this machine's first round is still under way" }
                   : { comparedAt: iso(state.checkedAt) }),
                 ...(state.arrived === undefined ? {} : { arrived: state.arrived }),
+                ...(state.standIns === undefined || state.standIns === 0
+                  ? {}
+                  : { standIns: state.standIns }),
                 ...(state.owedDown === undefined ? {} : { stillToArrive: state.owedDown }),
                 ...(state.owedUp === undefined
                   ? state.checkedAt === undefined

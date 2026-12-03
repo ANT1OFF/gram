@@ -41,7 +41,7 @@ export const sharedGetTool = (
   store: Pick<ThreadStoreShape, "getThread">,
   folders:
     | (Pick<SharedFoldersShape, "arrival" | "placesOf" | "filesUnder"> &
-        Partial<Pick<SharedFoldersShape, "manage">>)
+        Partial<Pick<SharedFoldersShape, "manage" | "pin">>)
     | undefined,
   pollEvery: Duration.Input = Duration.seconds(1),
   arrivesWithin: Duration.Input = SHARED_GET_ARRIVES_WITHIN,
@@ -158,6 +158,7 @@ export const sharedGetTool = (
           asked.push(...under.slice(0, SHARED_GET_FILES_MAX));
           more = Math.max(0, under.length - SHARED_GET_FILES_MAX);
         }
+        yield* folders.pin?.(thread, asked) ?? Effect.void;
         const files = yield* bring(folders, thread, places, asked, input.waitSeconds ?? 0);
         return {
           files,

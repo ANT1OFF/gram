@@ -7,6 +7,7 @@ export interface SharedNoteStatus {
   readonly hostId?: string;
   readonly checkedAt?: number;
   readonly arrived?: number;
+  readonly standIns?: number;
   readonly owedUp?: number;
   readonly inStepAt?: number;
   readonly atLimit: ReadonlyArray<"files" | "bytes">;
@@ -43,19 +44,26 @@ const copyStateLine = (status: SharedNoteStatus): string => {
   const waits =
     "`shared_get` waits for files another thread says it wrote; `shared_status` says how far along this copy is.";
   const arrived = status.arrived;
-  const behind = arrived === undefined || arrived < status.files;
+  const standIns = status.standIns ?? 0;
+  const behind = arrived === undefined || arrived + standIns < status.files;
   const state = !behind
     ? status.inStepAt === undefined
       ? `It holds ${filesOf(status)}; this machine's copy had them all as of ${clockUtc(status.checkedAt ?? 0)}, and changes go both ways within seconds while it is connected.`
       : `It holds ${filesOf(status)}, complete here as of ${clockUtc(status.inStepAt)}. Changes go both ways within seconds while this machine is connected.`
     : arrived === undefined
       ? `This machine's copy is still arriving: ${filesOf(status)} in all, old and large files last.`
-      : `This machine's copy is still arriving: ${count(arrived)} of ${filesOf(status)}; old and large files come last.`;
+      : `This machine's copy is still arriving: ${count(arrived + standIns)} of ${filesOf(status)}; old and large files come last.`;
+  const lazy =
+    standIns === 0
+      ? []
+      : [
+          `${count(standIns)} of them aren't on this machine: each has a \`<name>.gram-remote\` file beside its path saying what it is, and \`shared_get\` brings it. Fetch a file before you move or rename it: moving or deleting a \`.gram-remote\` file deletes the file it stands for.`,
+        ];
   const up =
     status.owedUp === undefined || status.owedUp === 0
       ? []
       : [`${count(status.owedUp)} of this machine's files haven't reached the other copies yet.`];
-  return [state, ...up, ...limits, waits].join(" ");
+  return [state, ...lazy, ...up, ...limits, waits].join(" ");
 };
 
 /**

@@ -26,8 +26,10 @@ import {
 } from "./held-files.ts";
 import {
   parseStandIn,
+  parseStandInText,
   type SharedStandIn,
   STAND_IN_MAX_BYTES,
+  STAND_IN_MIN_BYTES,
   standInName,
   standInText,
   standingFor,
@@ -119,6 +121,11 @@ const linkedIn = async (
  *   delete of exactly the version it names. Every path that had a stand-in, or that a step took
  *   meanwhile, is listed again under the folder's lock once the walk is done, as the steps hold
  *   that lock.
+ * - A stand-in an agent moved or renamed (its text names another path than its name does) is
+ *   never a delete of the file it names: its listing puts a stand-in back at that file's path,
+ *   when nothing is there, and holds the moved one where it is. So does one renamed to a name
+ *   without the suffix: a file whose bytes are a stand-in's text is held, never sent up as the
+ *   file it names. Only removing a stand-in deletes.
  * - A body written over a stand-in is checked and placed under two takings of the folder's lock,
  *   so whoever places stand-ins (a round) must not place one for the same path between them: the
  *   round's own lock keeps that. Only a stand-in still naming the version the body replaced is
@@ -147,6 +154,7 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     return at;
   };
   const hand = heldFiles({ base, now: Date.now, trash, moved: () => {}, forget: () => {} });
+  const textRead = new Map<string, SharedStandIn | "none">();
   const stuck = new Map<string, { readonly bin: HeldBin; readonly old: HashedFile }>();
   const putBackStuck = async () => {
     for (const [path, { bin, old }] of stuck) {
@@ -156,7 +164,9 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
         await hand.putBack(folder, standInName(nameOf(path)), bin, old);
         stuck.delete(path);
       } catch {
-        continue;
+        const binGone = (await lstatIfThere(bin.file).catch(() => "unknown")) === undefined;
+        const names = await namesIn(folder).catch(() => new Set<string>());
+        if (binGone && names.has(standInName(nameOf(path)))) stuck.delete(path);
       } finally {
         await folder.close();
       }
@@ -164,7 +174,11 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
   };
   const parsed = new Map<
     string,
-    { readonly key: string; readonly read: SharedStandIn | "broken" }
+    {
+      readonly key: string;
+      readonly read: SharedStandIn | "broken";
+      readonly stray?: SharedStandIn;
+    }
   >();
 
   const marked = async <A>(path: string, run: () => Promise<A>): Promise<A> => {
@@ -197,7 +211,8 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     try {
       const text = (await handle.readFile()).toString("utf8");
       const read = parseStandIn(standInName(path), text) ?? "broken";
-      parsed.set(path, { key, read });
+      const stray = read === "broken" ? parseStandInText(text) : undefined;
+      parsed.set(path, { key, read, ...(stray === undefined ? {} : { stray }) });
       return read;
     } finally {
       await handle.close();
@@ -242,6 +257,7 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     paths: ReadonlyArray<string>,
     found: Map<string, SharedEntry>,
     held: string[],
+    strays: Map<string, SharedStandIn>,
   ) => {
     const folder = await hand.folder(paths[0]!, false);
     if (folder === undefined) {
@@ -253,7 +269,12 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
       for (const path of paths) {
         found.delete(path);
         const standIn = await readStandIn(folder, names, path).catch(() => "broken" as const);
-        if (standIn === "broken") held.push(standInName(path));
+        if (standIn === "broken") {
+          held.push(standInName(path));
+          const stray = parsed.get(path)?.stray;
+          if (stray !== undefined && stray.path !== path && !strays.has(stray.path))
+            strays.set(stray.path, stray);
+        }
         const real = await realFileSpelledExactly(folder, names, path);
         if (real !== undefined && real !== "another spelling") {
           if (!real.isFile() || real.size > SHARED_FILE_MAX_BYTES) {
@@ -296,12 +317,26 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
       if (isSharedPath(of) && !isSharedHeldName(of)) again.add(of);
     }
     for (const path of parsed.keys()) if (!again.has(path)) parsed.delete(path);
+    const renamed = new Map<string, SharedStandIn>();
+    for (const entry of entries) {
+      if (entry.size > STAND_IN_MAX_BYTES || entry.size < STAND_IN_MIN_BYTES) continue;
+      let read = textRead.get(entry.sha256);
+      if (read === undefined) {
+        const part = yield* tree
+          .read(entry.path, 0, entry.size)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (part?.sha256 !== entry.sha256) continue;
+        read = parseStandInText(Buffer.from(part.data, "base64").toString("utf8")) ?? "none";
+        textRead.set(entry.sha256, read);
+      }
+      if (read !== "none") renamed.set(entry.path, read);
+    }
     if (stuck.size > 0) {
       const before = [...stuck.keys()];
       yield* Effect.promise(() => withFolderLock(base, putBackStuck));
       for (const path of before) if (!stuck.has(path)) again.add(path);
     }
-    if (again.size === 0 && stuck.size === 0) return { ...listing, entries };
+    if (again.size === 0 && stuck.size === 0 && renamed.size === 0) return { ...listing, entries };
     const held = [...listing.held];
     for (const path of stuck.keys()) {
       again.delete(path);
@@ -309,6 +344,10 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     }
     const found = new Map(entries.map((entry) => [entry.path, entry]));
     for (const path of stuck.keys()) found.delete(path);
+    for (const path of renamed.keys()) {
+      found.delete(path);
+      held.push(path);
+    }
     const byFolder = new Map<string, string[]>();
     for (const path of [...again].toSorted()) {
       if (held.includes(path)) continue;
@@ -317,13 +356,21 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     }
     yield* attempt("Couldn't list the shared folder's stand-ins", () =>
       withFolderLock(base, async () => {
+        const strays = new Map<string, SharedStandIn>();
+        for (const [path, standIn] of renamed)
+          if (standIn.path !== path && !strays.has(standIn.path)) strays.set(standIn.path, standIn);
         for (const paths of byFolder.values())
-          await listedAgainInOneFolder(paths, found, held).catch(() => {
+          await listedAgainInOneFolder(paths, found, held, strays).catch(() => {
             for (const path of paths) {
               found.delete(path);
               held.push(path);
             }
           });
+        for (const stray of strays.values())
+          if (!found.has(stray.path) && !held.includes(stray.path))
+            await putBackStray(stray, found).catch(() => {
+              held.push(stray.path);
+            });
       }),
     );
     const unique = [...new Set(held)];
@@ -381,6 +428,46 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
       return yield* tree.remove(path, ifMatch);
     });
 
+  const freshStandIn = async (standIn: SharedStandIn) => {
+    const incoming = join(base, SHARED_INCOMING);
+    await mkdir(incoming, { recursive: true, mode: 0o700 });
+    const fresh = newUploadName(incoming, standInName(standIn.path), standIn.sha256);
+    const handle = await open(
+      fresh,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+    try {
+      await handle.writeFile(standInText(standIn));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return fresh;
+  };
+
+  const putBackStray = async (standIn: SharedStandIn, found: Map<string, SharedEntry>) => {
+    const folder = await hand.folder(standIn.path, true);
+    if (folder === undefined) return;
+    try {
+      const names = await namesIn(folder);
+      if ((await lstatIfThere(join(folder.at, nameOf(standIn.path)))) !== undefined) return;
+      if ((await lstatIfThere(join(folder.at, standInName(nameOf(standIn.path))))) !== undefined)
+        return;
+      if (names.has(standInName(nameOf(standIn.path)))) return;
+      const fresh = await freshStandIn(standIn);
+      try {
+        if (!(await linkedIn(link, folder, fresh, standInName(nameOf(standIn.path))))) return;
+      } finally {
+        await rm(fresh, { force: true });
+      }
+      const { path, size, mtimeMs, sha256 } = standIn;
+      found.set(path, { path, size, mtimeMs, sha256, remote: true });
+    } finally {
+      await folder.close();
+    }
+  };
+
   const placeStandIn: SharedStandInTree["placeStandIn"] = (standIn, ifMatch) =>
     attempt(`Couldn't place a stand-in for ${standIn.path}`, async () => {
       const text = standInText(standIn);
@@ -394,20 +481,7 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
         if (ifMatch === SHARED_ABSENT ? was !== undefined : typeof was !== "object")
           return { placed: false };
         if (typeof was === "object" && was.sha256 !== ifMatch) return { placed: false };
-        const incoming = join(base, SHARED_INCOMING);
-        await mkdir(incoming, { recursive: true, mode: 0o700 });
-        const fresh = newUploadName(incoming, standInName(standIn.path), standIn.sha256);
-        const handle = await open(
-          fresh,
-          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
-          0o600,
-        );
-        try {
-          await handle.writeFile(text);
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
+        const fresh = await freshStandIn(standIn);
         try {
           const name = standInName(nameOf(standIn.path));
           if (typeof was !== "object") return { placed: await linkedIn(link, folder, fresh, name) };

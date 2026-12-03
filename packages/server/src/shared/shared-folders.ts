@@ -143,6 +143,12 @@ export interface SharedFoldersShape {
     prefix: string,
   ) => Effect.Effect<ReadonlyArray<string> | undefined>;
   /**
+   * Asks for `paths`' bodies on the machine a thread runs on: a lazy copy brings them in its
+   * rounds from then on, in place of their stand-ins, and so does a copy whose stand-in beside a
+   * path isn't one Gram wrote. Nothing for a thread on this machine.
+   */
+  readonly pin: (thread: Thread, paths: ReadonlyArray<string>) => Effect.Effect<void>;
+  /**
    * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
    * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
    */
@@ -630,6 +636,18 @@ export const makeSharedFolders = (
         ),
       );
 
+    const pin: SharedFoldersShape["pin"] = (thread, paths) =>
+      Effect.sync(() => {
+        const workspaceId = thread.workspaceId;
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        const checkout = effectiveCheckout(thread);
+        if (isLocalHost(checkout)) return;
+        const key = keyOf(hostOf(checkout), workspaceId);
+        const set = pinned.get(key) ?? new Set<string>();
+        for (const path of paths) set.add(path);
+        pinned.set(key, set);
+      });
+
     const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
 
     const manage = sharedManage({
@@ -654,6 +672,7 @@ export const makeSharedFolders = (
       statusOf,
       arrival,
       filesUnder,
+      pin,
       forSession,
       folderOf,
       flush,
