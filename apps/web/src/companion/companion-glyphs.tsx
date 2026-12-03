@@ -4,7 +4,14 @@ import { Hint } from "@/components/hint";
 import { cn } from "@/lib/utils";
 
 /** What the companion can show beside its top line, each only while it is relevant. */
-export type CompanionGlyphKind = "activity" | "focus" | "nudge" | "capture" | "ask" | "approval";
+export type CompanionGlyphKind =
+  | "activity"
+  | "focus"
+  | "nudge"
+  | "capture"
+  | "ask"
+  | "approval"
+  | "panel";
 
 /** A glyph's mark: `needs` is the amber needs-you dot, `new` a neutral one for something unseen. */
 export type CompanionGlyphMark = "needs" | "new";
@@ -16,6 +23,7 @@ const GRID: Record<CompanionGlyphKind, readonly string[]> = {
   capture: ["##.##", "#...#", "..#..", "#...#", "##.##"],
   ask: [".###.", "....#", "..##.", ".....", "..#.."],
   approval: [".....", "....#", "...#.", "#.#..", ".#..."],
+  panel: ["#####", "#..##", "#..##", "#..##", "#####"],
 };
 
 const PITCH = 3;

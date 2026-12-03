@@ -247,6 +247,32 @@ test("with both turned off, nothing of the screen is read and there is no look",
   expect(await calls(page)).toEqual({ focused: 0, look: 0 });
 });
 
+test("Look is an icon in the top row that shows only while the window it would look at can be looked at", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  const look = bubble.getByTestId("companion-look");
+  await expect(look).toBeVisible();
+  await expect(look).toHaveAccessibleName("Look at Firefox — PR #1188");
+  await expect(look).toHaveText("");
+  const line = (await bubble.getByTestId("companion-topline").boundingBox())!;
+  const icon = (await look.boundingBox())!;
+  expect(Math.abs(icon.y + icon.height / 2 - (line.y + line.height / 2))).toBeLessThan(4);
+
+  const input = bubble.getByLabel("Message the orchestrator");
+  const into = async (screen: { app: string; title?: string; hidden?: boolean }) => {
+    await page.evaluate((now) => {
+      (window as unknown as { fake: Fake }).fake.screen = now;
+    }, screen);
+    await input.blur();
+    await input.focus();
+  };
+  await into({ app: "1Password", hidden: true });
+  await expect(look).toHaveCount(0);
+  await into({ app: "Firefox", title: "PR #1188" });
+  await expect(look).toBeVisible();
+});
+
 test("the top line's peek opens under it, below Look at this, so Activity still opens the side panel", async ({
   page,
 }) => {

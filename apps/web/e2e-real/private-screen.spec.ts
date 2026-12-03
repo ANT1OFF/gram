@@ -46,7 +46,7 @@ const say = async (text: string) => {
 };
 
 const allow = async () => {
-  await page.getByTestId("companion-asks").click();
+  await page.getByTestId("companion-ask").first().click();
   const decide = page.getByTestId("companion-decide");
   await decide
     .getByRole("button", { name: /^Allow/ })
@@ -91,7 +91,7 @@ test("an agent starts an app on its own screen and types there, and the companio
   await page.screenshot({ path: testInfo.outputPath("typed.png") });
 
   await side.getByRole("button", { name: "Minimise" }).click();
-  await expect(page.getByTestId("companion-side-chip")).toContainText("Screen · live");
+  await expect(page.getByTestId("companion-side-chip")).toHaveAccessibleName("Show Screen · live");
   await page.getByTestId("companion-side-chip").click();
   await expect(side).toBeVisible();
 

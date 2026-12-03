@@ -32,6 +32,7 @@ import {
   useAwareness,
   useAwarenessSettings,
 } from "./companion-awareness";
+import { OwnAsk } from "./companion-asks";
 import { AllowedLine, CaptureChip, LookAsk, SendsLine } from "./companion-look";
 import { useCompanion } from "./companion-store";
 import {
@@ -77,6 +78,7 @@ export function Say({
   const allowedHere = useAwareness((s) => s.allowed.includes(threadId));
   const allow = useAwareness((s) => s.allow);
   const forget = useAwareness((s) => s.forget);
+  const setSeen = useAwareness((s) => s.setSeen);
   const [capture, setCapture] = useState<{ file: File; url: string } | undefined>();
   const [asking, setAsking] = useState<
     { label: string | undefined; worded: string | undefined } | undefined
@@ -298,12 +300,14 @@ export function Say({
         </label>
       )}
       {asking !== undefined && (
-        <LookAsk
-          label={asking.label}
-          waiting={asking.worded !== undefined}
-          keep={awareness.keep}
-          onAnswer={(choice) => void answer(choice)}
-        />
+        <OwnAsk>
+          <LookAsk
+            label={asking.label}
+            waiting={asking.worded !== undefined}
+            keep={awareness.keep}
+            onAnswer={(choice) => void answer(choice)}
+          />
+        </OwnAsk>
       )}
       {note !== undefined && (
         <span role="status" className="px-2 pt-1 text-meta text-muted-foreground">
@@ -353,7 +357,11 @@ export function Say({
           }}
           onFocus={() => {
             setListening(text.trim() !== "");
-            if (sees) void screenNow().then(setPreview);
+            if (sees)
+              void screenNow().then((now) => {
+                setPreview(now);
+                setSeen(now);
+              });
           }}
           onBlur={() => setListening(false)}
           onKeyDown={(event) => {

@@ -3,31 +3,48 @@ import { Eye, Lock, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-import { canLook, useAwareness, useAwarenessSettings } from "./companion-awareness";
+import { canLook, canSee, useAwareness, useAwarenessSettings } from "./companion-awareness";
+import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
 
-/** The chat's header: "Look at this", or the looking mark while a capture runs. */
-export function LookHeader() {
-  const { look } = useAwarenessSettings();
+const lookable = (seen: ScreenContext | undefined): seen is ScreenContext =>
+  seen !== undefined && seen.hidden !== true;
+
+/**
+ * Whether the top row shows the look icon: while a capture runs, or when looking is on and the
+ * window the person is in can be looked at. Where the companion may not read what they are in, it
+ * can't tell, and shows it whenever looking is on.
+ */
+export function useLookShown(): boolean {
+  const { look, ambient } = useAwarenessSettings();
+  const looking = useAwareness((s) => s.looking);
+  const seen = useAwareness((s) => s.seen);
+  if (look === "off" || !canLook()) return false;
+  if (looking || !(ambient && canSee())) return true;
+  return lookable(seen);
+}
+
+/** The top row's look icon, or its looking mark while a capture runs. */
+export function LookIcon() {
   const looking = useAwareness((s) => s.looking);
   const ask = useAwareness((s) => s.ask);
-  if (look === "off" || !canLook()) return null;
-  return (
-    <div className="flex items-center justify-end" aria-live="polite">
-      {looking ? (
-        <span
-          data-testid="companion-looking"
-          className="flex h-6 items-center gap-1 rounded-full border border-primary px-2 text-meta text-primary"
-        >
-          <Eye aria-hidden className="size-icon-chip" />
-          Looking…
-        </span>
-      ) : (
-        <Button type="button" size="xs" variant="ghost" data-testid="companion-look" onClick={ask}>
-          <Eye aria-hidden />
-          Look at this
-        </Button>
-      )}
-    </div>
+  const seen = useAwareness((s) => s.seen);
+  return looking ? (
+    <span
+      role="status"
+      aria-label="Looking…"
+      title="Looking…"
+      data-testid="companion-looking"
+      className="grid size-6 shrink-0 place-items-center text-primary"
+    >
+      <CompanionGlyph kind="capture" live />
+    </span>
+  ) : (
+    <CompanionIcon
+      kind="capture"
+      label={`Look at ${lookable(seen) ? screenLabel(seen) : "this"}`}
+      testId="companion-look"
+      onClick={ask}
+    />
   );
 }
 

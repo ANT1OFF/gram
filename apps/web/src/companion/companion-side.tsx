@@ -11,6 +11,7 @@ import { useServerPage, type ServerPage } from "@/panels/server-preview";
 import { useServerBrowser } from "@/settings/use-diagnostics";
 
 import { ActivityList, activityLine, useActivity } from "./companion-activity";
+import { CompanionIcon } from "./companion-glyphs";
 import type { CompanionTask } from "./companion-model";
 import { MockSheet, usePick } from "./companion-sheet";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
@@ -149,35 +150,30 @@ function LiveDot() {
   return <span aria-hidden className="size-2 shrink-0 rounded-full bg-status-working" />;
 }
 
+/** Whether the panel is folded away with something to bring back, which its top-row icon shows. */
+export const sideFolded = (side: Pick<CompanionSide, "minimised">, tabs: readonly SideTab[]) =>
+  side.minimised && tabs.length > 0;
+
 /**
- * The chip the panel folds to, at the top of the chat. It says a screen is still live while the
- * panel is away, and brings the panel back.
+ * The top-row icon the panel folds to. Its mark says a screen is still live while the panel is
+ * away, and it brings the panel back.
  */
 export function SideChip({ tabs, screen }: SideView) {
   const side = useCompanion((s) => s.side);
   const showSide = useCompanion((s) => s.showSide);
-  if (!side.minimised || tabs.length === 0) return null;
+  if (!sideFolded(side, tabs)) return null;
   const tab = side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
   if (tab === undefined) return null;
   const live = screen?.screen != null;
   return (
-    <button
-      type="button"
-      data-testid="companion-side-chip"
+    <CompanionIcon
+      kind="panel"
+      label={`Show ${live ? "Screen · live" : TAB_NAME[tab]}`}
+      mark={live ? "new" : undefined}
+      live={live}
+      testId="companion-side-chip"
       onClick={() => showSide(live ? "screen" : tab)}
-      className="companion-inset flex w-full min-w-0 items-center gap-2 rounded-xl px-2.5 py-1.5 text-left hover:bg-surface-2"
-    >
-      {live && <LiveDot />}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-meta font-semibold">
-          {live ? "Screen · live" : TAB_NAME[tab]}
-        </span>
-        {live && screen !== undefined && (
-          <span className="truncate text-meta text-subtle">{screenLine(screen)}</span>
-        )}
-      </span>
-      <span className="shrink-0 text-meta text-link">Show</span>
-    </button>
+    />
   );
 }
 
