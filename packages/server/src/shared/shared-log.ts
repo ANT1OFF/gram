@@ -1,4 +1,12 @@
-import { HostId, ThreadId, type WorkspaceId } from "@gram/contracts";
+import {
+  effectiveCheckout,
+  HostId,
+  hostOf,
+  isLocalHost,
+  type Thread,
+  ThreadId,
+  type WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { SqlClient, SqlError } from "../platform/unstable.ts";
 
@@ -23,6 +31,26 @@ export interface SharedVersion {
   /** Whether the store holds the body: never for a delete, and not for a version it couldn't keep. */
   readonly kept: boolean;
 }
+
+/**
+ * The thread a change on `hostId` (absent for the control plane's own machine) is put down to: the
+ * workspace's one unfinished thread there, or none when there are several or none.
+ */
+export const soleThreadOf = (
+  threads: ReadonlyArray<Thread>,
+  hostId: HostId | undefined,
+  workspaceId: WorkspaceId,
+): ThreadId | undefined => {
+  const there = threads.filter((thread) => {
+    if (thread.workspaceId !== workspaceId || thread.role === "dream") return false;
+    if (thread.completedAt !== undefined) return false;
+    const checkout = effectiveCheckout(thread);
+    return hostId === undefined
+      ? isLocalHost(checkout)
+      : !isLocalHost(checkout) && hostOf(checkout) === hostId;
+  });
+  return there.length === 1 ? there[0]!.id : undefined;
+};
 
 /** A change to log: everything but its number, which the log gives it. */
 export type SharedChange = Omit<SharedVersion, "seq">;
@@ -88,6 +116,29 @@ export interface SharedLog {
   ) => Effect.Effect<Map<string, SharedVersion>, SqlError>;
   /** The workspace's latest version; 0 before any. */
   readonly last: (workspaceId: WorkspaceId) => Effect.Effect<number, SqlError>;
+  /** How many entries with a body each of `paths` has. */
+  readonly versionCounts: (
+    workspaceId: WorkspaceId,
+    paths: ReadonlyArray<string>,
+  ) => Effect.Effect<Map<string, number>, SqlError>;
+  /** A path's entries, newest first, `limit` of them from `offset`, and how many it has in all. */
+  readonly historyPage: (
+    workspaceId: WorkspaceId,
+    path: string,
+    offset: number,
+    limit: number,
+  ) => Effect.Effect<
+    { readonly entries: ReadonlyArray<SharedVersion>; readonly total: number },
+    SqlError
+  >;
+  /** Records that a tool read `path` at `at`. */
+  readonly read: (
+    workspaceId: WorkspaceId,
+    path: string,
+    at: number,
+  ) => Effect.Effect<void, SqlError>;
+  /** When a tool last read each path it has read. */
+  readonly reads: (workspaceId: WorkspaceId) => Effect.Effect<Map<string, number>, SqlError>;
   /** A path's entries, oldest first. */
   readonly history: (
     workspaceId: WorkspaceId,
@@ -139,6 +190,36 @@ export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
         kept
       FROM shared_log WHERE workspace_id = ${workspaceId} GROUP BY path`.pipe(
       Effect.map((rows) => new Map(rows.map((row) => [row.path, versionOf(row)]))),
+    ),
+  versionCounts: (workspaceId, paths) =>
+    sql<{ path: string; versions: number }>`SELECT path, COUNT(sha256) AS versions
+      FROM shared_log WHERE workspace_id = ${workspaceId}
+        AND path IN (SELECT value FROM json_each(${JSON.stringify(paths)}))
+      GROUP BY path`.pipe(
+      Effect.map((rows) => new Map(rows.map((row) => [row.path, Number(row.versions)]))),
+    ),
+  historyPage: (workspaceId, path, offset, limit) =>
+    Effect.all([
+      sql<Row>`SELECT seq, path, sha256, size, at, host_id, thread_id, conflict, refused, kept
+        FROM shared_log WHERE workspace_id = ${workspaceId} AND path = ${path}
+        ORDER BY seq DESC LIMIT ${limit} OFFSET ${offset}`,
+      sql<{ total: number }>`SELECT COUNT(*) AS total FROM shared_log
+        WHERE workspace_id = ${workspaceId} AND path = ${path}`,
+    ]).pipe(
+      Effect.map(([rows, [count]]) => ({
+        entries: rows.map(versionOf),
+        total: Number(count?.total ?? 0),
+      })),
+    ),
+  read: (workspaceId, path, at) =>
+    sql`INSERT INTO shared_reads (workspace_id, path, at)
+      SELECT ${workspaceId}, ${path}, ${at}
+      WHERE EXISTS (SELECT 1 FROM workspaces WHERE id = ${workspaceId})
+      ON CONFLICT (workspace_id, path) DO UPDATE SET at = MAX(at, excluded.at)`.pipe(Effect.asVoid),
+  reads: (workspaceId) =>
+    sql<{ path: string; at: number }>`SELECT path, at FROM shared_reads
+      WHERE workspace_id = ${workspaceId}`.pipe(
+      Effect.map((rows) => new Map(rows.map((row) => [row.path, Number(row.at)]))),
     ),
   last: (workspaceId) =>
     sql<{ seq: number | null }>`SELECT MAX(seq) AS seq FROM shared_log

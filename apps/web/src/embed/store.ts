@@ -12,6 +12,7 @@ import type {
   ShellNavigationPlacement,
   ShellNewEntry,
   ShellPageProps,
+  ShellPalette,
   ShellPanel,
   ShellEnvironments,
   ShellRepositories,
@@ -46,6 +47,8 @@ export interface EmbedShellState {
   readonly machines: ShellMachines;
   /** The prompt box's model list as the embedding app narrows it; every model while empty. */
   readonly models: ShellModels;
+  /** The pages and commands the embedding app adds to the palette; none while empty. */
+  readonly palette: ShellPalette;
   /** What New starts in place of Gram's menu; the menu while undefined. */
   readonly newEntry: ShellNewEntry | undefined;
   /** Mounted by an app in front of Gram on a server with hosted features on. Set once, at mount. */
@@ -87,6 +90,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   threadsPage: {},
   machines: {},
   models: {},
+  palette: {},
   roleAgents: [],
   newEntry: undefined,
   home: undefined,
@@ -112,6 +116,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   threadsPage: {},
   machines: {},
   models: {},
+  palette: {},
   roleAgents: [],
   newEntry: undefined,
   home: undefined,

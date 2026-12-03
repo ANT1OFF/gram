@@ -734,6 +734,46 @@ export interface ShellFreshSession {
 }
 
 /** What the embedding app adds to Gram's shell. Everything is optional. */
+/**
+ * A row the embedding app adds to the palette (⌘K): one of its pages to go to, or a command. It
+ * goes to `to`, a path under the app, or calls `run`.
+ */
+export type ShellPaletteEntry = ShellPaletteEntryBase &
+  (
+    | { readonly to: string; readonly run?: undefined }
+    | { readonly to?: undefined; readonly run: () => void }
+  );
+
+export interface ShellPaletteEntryBase {
+  /** Stable among the app's entries. */
+  readonly id: string;
+  readonly label: string;
+  /** Said after the label, quieter: what it is or where ("Agent", "Settings"). */
+  readonly hint?: string;
+  /** Other words that find it, not shown: "theme" for a page called Appearance. */
+  readonly keywords?: readonly string[];
+}
+
+/**
+ * What the embedding app adds to the palette beyond its navigation groups' rows, which the
+ * palette already lists under Go to.
+ */
+export interface ShellPalette {
+  /**
+   * Pages to find by name, too many for Go to: each of the app's own records, a settings row. Once
+   * something is typed, those that match are listed under `placesLabel`, after Go to and before
+   * the threads, four and a Show more. With nothing typed they are not listed.
+   */
+  readonly places?: readonly ShellPaletteEntry[];
+  /** The heading of `places`. "Pages" when left out. */
+  readonly placesLabel?: string;
+  /**
+   * Commands, listed with Gram's own under Commands: behind `>` and the Actions filter, first.
+   * The app's own words ("New dashboard", "Run Release notes").
+   */
+  readonly actions?: readonly ShellPaletteEntry[];
+}
+
 export interface ShellContributions {
   /** Pages beside Gram's own. Read once, when the app mounts. */
   readonly routes?: readonly ShellRoute[];
@@ -744,6 +784,8 @@ export interface ShellContributions {
   readonly home?: ShellHome;
   /** Groups of destinations. Replaceable later through `GramHandle.update`. */
   readonly navigation?: readonly ShellNavigationGroup[];
+  /** Pages and commands the palette lists beside Gram's own. Replaceable through `GramHandle.update`. */
+  readonly palette?: ShellPalette;
   /**
    * A switcher of the embedding app's own (organisations, workspaces on other servers), drawn at
    * the head of the sidebar and, while that is hidden, at the start of the title bar. Replaceable
@@ -1057,7 +1099,8 @@ export interface GramHandle {
   readonly shell: "on" | "off";
   /**
    * Replaces what `next` names of the navigation groups, the switcher, the thread list, the
-   * right panel's pages, the attention count, the sidebar's look, the tab's title and the model list, and leaves
+   * right panel's pages, the attention count, the sidebar's look, the tab's title, the model list and
+   * the palette's pages and commands, and leaves
    * what it doesn't name as it is: `update({ navigation })` changes counts and keeps the
    * switcher. A key given as `undefined` takes that part away. Routes stay as mounted.
    */
@@ -1074,6 +1117,7 @@ export interface GramHandle {
       | "sidebar"
       | "document"
       | "models"
+      | "palette"
     >,
   ): void;
   /** Moves the window to a path under the app. */

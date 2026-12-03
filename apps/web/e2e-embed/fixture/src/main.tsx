@@ -686,6 +686,10 @@ mountGram({
     ],
     home: { title: "Home", component: Home },
     navigation: [BUILD, GOVERN],
+    palette: {
+      placesLabel: "Agents",
+      places: [{ id: "a-7", label: "Agent a-7", hint: "Agent", to: "/govern/agents/a-7" }],
+    },
     workspaceSwitcher: Switcher,
     // `?switcher-titlebar`: the switcher kept to the title bar, out of the navigation.
     ...(new URLSearchParams(location.search).has("switcher-titlebar")

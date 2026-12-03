@@ -20,7 +20,8 @@ import { imageMediaType } from "../fs/images.ts";
 import type { HostFileReads } from "../host/file-reads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
-import { sharedHere } from "../shared/copy-status.ts";
+import { type SharedPlaces, sharedHere } from "../shared/copy-status.ts";
+import type { SharedRefused } from "../shared/shared-store.ts";
 import type { SharedFoldersShape } from "../shared/shared-folders.ts";
 import { SHARED_UNSENT_NAMED } from "../shared/sync.ts";
 import { defineAppTool } from "./definition.ts";
@@ -172,7 +173,10 @@ const iso = (ms: number | undefined) => (ms === undefined ? undefined : new Date
  */
 export const sharedFolderTools = (
   store: Pick<ThreadStoreShape, "getThread">,
-  folders: Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf"> | undefined,
+  folders:
+    | (Pick<SharedFoldersShape, "statusOf" | "arrival" | "placesOf"> &
+        Partial<Pick<SharedFoldersShape, "manage">>)
+    | undefined,
   pollEvery: Duration.Input = SHARED_POLL,
 ) => {
   const threadOf = (tool: string, threadId: ThreadId) =>
@@ -273,8 +277,10 @@ export const sharedFolderTools = (
           if (where === undefined) return yield* none(tool);
           if (where.held !== undefined)
             return { path: `<shared>/${path}`, arrived: false, held: where.held };
-          if (where.sha256 !== undefined && where.there !== false)
+          if (where.sha256 !== undefined && where.there !== false) {
+            yield* folders.manage?.noteRead(thread, path) ?? Effect.void;
             return { path: `<shared>/${path}`, arrived: true, sha256: where.sha256 };
+          }
           if ((yield* Clock.currentTimeMillis) >= until)
             return {
               path: `<shared>/${path}`,
@@ -290,4 +296,94 @@ export const sharedFolderTools = (
   });
 
   return [status, wait];
+};
+
+const inFolder = (input: string, places: SharedPlaces) => {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/") && !trimmed.startsWith("~")) return trimmed;
+  if (trimmed.split(/[/\\]/).includes("..")) return trimmed;
+  const local = sharedHere(trimmed, places);
+  if (local === undefined || local === places.here) return trimmed;
+  return relative(places.here, local).split(sep).join("/");
+};
+
+const SharedPathInput = Schema.NonEmptyString.check(Schema.isMaxLength(1_100));
+
+/**
+ * `shared_ls` and `shared_history`: the whole shared folder and a path's versions as the log has
+ * them, whether or not they are on the caller's machine, for the orchestrator and workers to see
+ * what is there and what to tidy. They only read: no folder is made or opened, on the control
+ * plane or the caller's machine, so a path is `<shared>/…`, relative, or under the control plane's
+ * own copy.
+ */
+export const sharedManageTools = (
+  store: Pick<ThreadStoreShape, "getThread">,
+  folders: Pick<SharedFoldersShape, "manage"> | undefined,
+) => {
+  const withFolder = <A>(
+    tool: string,
+    threadId: ThreadId,
+    use: (thread: Thread, places: SharedPlaces) => Effect.Effect<A, SharedRefused>,
+  ) =>
+    Effect.gen(function* () {
+      const thread = yield* store
+        .getThread(threadId)
+        .pipe(
+          Effect.mapError(() => new AppToolError({ tool, message: `unknown thread ${threadId}` })),
+        );
+      if (folders === undefined) return yield* none(tool);
+      const here = yield* folders.manage.rootOf(thread);
+      if (here === undefined) return yield* none(tool);
+      return yield* use(thread, { here, there: undefined, inStep: Effect.void }).pipe(
+        Effect.mapError((refused) => new AppToolError({ tool, message: refused.message })),
+      );
+    });
+  const audience = ["orchestrator", "worker"] as const;
+
+  const ls = defineAppTool({
+    descriptor: {
+      name: "shared_ls",
+      class: "read",
+      description:
+        "The shared folder as its log has it, here or not: size, writer, written, last read, versions. `sort` by size, age or read to find what to tidy; `next` is the next page's `offset`.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      prefix: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1_100))),
+      sort: Schema.optionalKey(Schema.Literals(["size", "age", "read"])),
+      writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+      limit: Schema.optionalKey(Schema.Int),
+      offset: Schema.optionalKey(Schema.Int),
+    }),
+    handle: (threadId, input) =>
+      withFolder("shared_ls", threadId, (thread, places) =>
+        folders!.manage.ls(thread, {
+          ...input,
+          ...(input.prefix === undefined ? {} : { prefix: inFolder(input.prefix, places) }),
+        }),
+      ),
+  });
+
+  const history = defineAppTool({
+    descriptor: {
+      name: "shared_history",
+      class: "read",
+      description:
+        "A shared-folder path's versions, newest first, and whether the store still keeps each.",
+    },
+    audience,
+    rejectExcessProperties: true,
+    input: Schema.Struct({
+      path: SharedPathInput,
+      limit: Schema.optionalKey(Schema.Int),
+      offset: Schema.optionalKey(Schema.Int),
+    }),
+    handle: (threadId, input) =>
+      withFolder("shared_history", threadId, (thread, places) =>
+        folders!.manage.history(thread, { ...input, path: inFolder(input.path, places) }),
+      ),
+  });
+
+  return [ls, history];
 };

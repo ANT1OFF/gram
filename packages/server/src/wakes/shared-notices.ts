@@ -11,7 +11,8 @@ import { SharedFolders, type SharedNotice } from "../shared/shared-folders.ts";
 /**
  * Tells a workspace's orchestrator (a note in its next digest, which wakes it) and the person who
  * may read the workspace (a notification on the orchestrator's thread) what its shared folder's
- * sync found: a limit near or hit, files held back, deletes refused. `SharedFolders` says each
+ * sync found: a limit near or hit, files held back, deletes refused; the weekly tidy line goes to
+ * the orchestrator alone. `SharedFolders` says each
  * once per change of state; this only carries it, as a paused orchestration is told.
  */
 export const tellSharedNotice = (
@@ -25,6 +26,7 @@ export const tellSharedNotice = (
     );
     if (state === undefined) return;
     yield* orchestration.addNote(notice.workspaceId, notice.text, notice.title);
+    if (notice.kind === "tidy") return;
     const holder = state.workspace.orchestratorThreadId;
     const event = {
       type: "notify" as const,

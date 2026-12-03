@@ -2,6 +2,7 @@ import type { ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 
 import { useApi } from "@/api/context";
+import { pathDragProps } from "@/composer/path-drag";
 import { cn } from "@/lib/utils";
 
 import { fileIcon } from "./file-icon";
@@ -92,6 +93,7 @@ export function RootMatches({
             data-path={full}
             tabIndex={-1}
             className="group/row outline-none"
+            {...pathDragProps({ threadId, path: full, kind: "file" })}
             onClick={(event) => {
               event.stopPropagation();
               select(threadId, full);
