@@ -107,8 +107,14 @@ export function CheckoutPrDialog({
           <Dialog.Close render={<Button type="button" variant="ghost" size="sm" />}>
             Cancel
           </Dialog.Close>
-          <Button type="submit" size="sm" disabled={pending || !ref || selected === undefined}>
-            {pending ? "Checking out…" : "Check out"}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!ref || selected === undefined}
+            pending={pending}
+            pendingLabel="Checking out…"
+          >
+            Check out
           </Button>
         </div>
       </form>

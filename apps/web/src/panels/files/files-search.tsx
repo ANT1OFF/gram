@@ -111,10 +111,11 @@ export function FilesSearchResults({
           size="xs"
           variant="ghost"
           className="m-1 self-start"
-          disabled={results.isFetchingNextPage}
+          pending={results.isFetchingNextPage}
+          pendingLabel="Loading…"
           onClick={() => void results.fetchNextPage()}
         >
-          {results.isFetchingNextPage ? "Loading…" : "Load more results"}
+          Load more results
         </Button>
       )}
     </div>

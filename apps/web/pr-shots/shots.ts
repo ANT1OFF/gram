@@ -10,6 +10,7 @@ import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
+import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
 import { PALETTE_NEXT_SHOTS } from "./palette-next-shots";
 import { openRealisticMorning, seedMockSettings } from "./realistic";
 import { SIDEBAR_ORDER_SHOTS } from "./sidebar-order-shots";
@@ -6772,6 +6773,7 @@ export const SHOTS: readonly Shot[] = [
   ...NAVIGATION_SHOTS,
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
+  ...PENDING_BUTTON_SHOTS,
   ...PALETTE_NEXT_SHOTS,
   ...PATH_MENTION_SHOTS,
   ...AGENT_CONTEXT_SHOTS,

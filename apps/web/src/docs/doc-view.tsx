@@ -284,10 +284,12 @@ export function DocView({
               type="button"
               size="sm"
               data-testid="doc-save"
-              disabled={saving || draft.text === data.content}
+              disabled={draft.text === data.content}
+              pending={saving}
+              pendingLabel="Saving…"
               onClick={() => void save()}
             >
-              {saving ? "Saving…" : "Save"}
+              Save
             </Button>
           </div>
         </div>

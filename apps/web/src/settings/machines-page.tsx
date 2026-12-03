@@ -23,9 +23,8 @@ import { cn } from "@/lib/utils";
 import { Dialog, DialogShell } from "@/thread/dialog-shell";
 
 import { copyText } from "./copy-text";
-import { phoneAccess, PhoneAccessError } from "./phone-access-api";
-import { PHONE_ACCESS_KEY, TailscaleChecklist } from "./phone-access-page";
 import { MachineSignIn, SignInButton } from "./machine-sign-in";
+import { TailscaleStep } from "./machines-tailscale-step";
 import {
   type JoinedMachine,
   type JoinLink,
@@ -605,10 +604,12 @@ function UpdateDialog({
             {run?.phase !== "done" && (
               <Button
                 size="sm"
-                disabled={run?.phase === "running" || command === undefined}
+                disabled={command === undefined}
+                pending={run?.phase === "running"}
+                pendingLabel="Updating…"
                 onClick={() => void update()}
               >
-                {run?.phase === "running" ? "Updating…" : "Update over SSH"}
+                Update over SSH
               </Button>
             )}
           </div>
@@ -709,8 +710,14 @@ function SshJoin({
                 <option key={host} value={host} />
               ))}
             </datalist>
-            <Button type="submit" size="sm" disabled={busy || target.trim() === ""}>
-              {busy ? "Installing…" : "Add over SSH"}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={target.trim() === ""}
+              pending={busy}
+              pendingLabel="Installing…"
+            >
+              Add over SSH
             </Button>
           </span>
         </form>
@@ -740,67 +747,6 @@ function SshJoin({
         </div>
       )}
     </div>
-  );
-}
-
-function TailscaleStep({ onReady }: { onReady: () => void }) {
-  const queryClient = useQueryClient();
-  const status = useQuery({
-    queryKey: PHONE_ACCESS_KEY,
-    queryFn: phoneAccess.status,
-    retry: false,
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const tailscale = status.data?.tailscale;
-  const enable = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const next = await phoneAccess.enable();
-      queryClient.setQueryData(PHONE_ACCESS_KEY, next);
-      if (next.origin === undefined)
-        setError(next.problem ?? "Access over Tailscale didn't start.");
-      else onReady();
-    } catch (e) {
-      setError(e instanceof PhoneAccessError ? e.message : "Couldn't reach Gram's server");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <>
-      {tailscale !== undefined && tailscale.state !== "ready" ? (
-        <TailscaleChecklist
-          state={tailscale}
-          checking={status.isFetching}
-          onCheck={() => void status.refetch()}
-        />
-      ) : (
-        <Alert>
-          <CircleAlert aria-hidden />
-          <AlertDescription>
-            Other machines reach this one over your tailnet, at the same address phone access uses.
-            Turn on access over Tailscale to add one; you can turn it off again in Phone access.
-          </AlertDescription>
-        </Alert>
-      )}
-      {(error !== undefined || status.isError) && (
-        <p role="alert" className="text-meta text-destructive">
-          {error ?? "Couldn't read Tailscale's state."}
-        </p>
-      )}
-      <div className="flex justify-end gap-2">
-        <Dialog.Close render={<Button type="button" variant="ghost" size="sm" />}>
-          Close
-        </Dialog.Close>
-        {tailscale?.state === "ready" && (
-          <Button size="sm" disabled={busy} onClick={() => void enable()}>
-            {busy ? "Turning on…" : "Turn on access over Tailscale"}
-          </Button>
-        )}
-      </div>
-    </>
   );
 }
 

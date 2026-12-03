@@ -139,7 +139,9 @@ export function SavedWorkLine({ threadId }: { threadId: ThreadId }) {
           size="xs"
           variant="outline"
           data-testid="feature-card-resume"
-          disabled={resuming || !canResume}
+          disabled={!canResume}
+          pending={resuming}
+          pendingLabel="Resuming…"
           focusableWhenDisabled
           title={
             !canResume
@@ -152,7 +154,7 @@ export function SavedWorkLine({ threadId }: { threadId: ThreadId }) {
           }
           onClick={() => void resume()}
         >
-          {resuming ? "Resuming…" : "Resume worker"}
+          Resume worker
         </Button>
       )}
       {failed !== undefined && <span className="basis-full text-foreground">{failed}</span>}

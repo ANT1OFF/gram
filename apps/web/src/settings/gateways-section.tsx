@@ -1,5 +1,4 @@
 import {
-  gatewayModelUsable,
   helperChoice,
   NO_KEYRING_MESSAGE,
   OPENROUTER_BASE_URL,
@@ -8,7 +7,7 @@ import {
   type SetKeyResult,
   type VaultInfo,
 } from "@gram/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ExternalLink,
@@ -36,6 +35,7 @@ import { Toggle, WhyDisabled } from "./fields";
 import { RowContextMenu, RowMenuButton, type RowAction } from "./row-menu";
 import { SettingsGroup } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
+import { Models, plural, useInvalidateProfiles } from "./gateway-models";
 
 const OPENCODE = "OpenCode";
 const labelCls = "text-meta font-medium text-muted-foreground";
@@ -56,21 +56,9 @@ export function profileIdFor(name: string, taken: ReadonlySet<string>): ProfileI
   return ProfileId.make(id);
 }
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-
 interface AddOutcome {
   readonly profileId: ProfileId;
   readonly result?: SetKeyResult;
-}
-
-function useInvalidateProfiles() {
-  const queryClient = useQueryClient();
-  return async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["profiles"] }),
-      queryClient.invalidateQueries({ queryKey: ["models"] }),
-    ]);
-  };
 }
 
 /** Settings → Gateways: OpenAI-compatible gateway profiles for non-Claude agents and helper calls. */
@@ -769,62 +757,6 @@ function ImportKey({ profile, vault }: { profile: GatewayProfile; vault: VaultIn
     </div>
   );
 }
-
-function Models({ profile }: { profile: GatewayProfile }) {
-  const api = useApi();
-  const invalidate = useInvalidateProfiles();
-  const keySet = profile.keyRef !== "";
-  const discover = useMutation({
-    mutationFn: () => api.discoverProfileModels(profile.id),
-    onSuccess: invalidate,
-  });
-  const count = profile.models.length;
-
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-meta text-muted-foreground">{plural(count, "model")}</span>
-        <WhyDisabled reason={keySet ? undefined : "Set a key first."}>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!keySet || discover.isPending}
-            onClick={() => discover.mutate()}
-          >
-            {discover.isPending && <Spinner data-icon="inline-start" />}
-            {discover.isPending ? "Discovering…" : "Discover models"}
-          </Button>
-        </WhyDisabled>
-      </div>
-      {discover.error && (
-        <p role="alert" className="text-reading text-destructive">
-          {errorMessage(discover.error)}
-        </p>
-      )}
-      {count > 0 && (
-        <ul aria-label={`Models for ${profile.name}`} className="flex flex-wrap gap-1">
-          {profile.models.map((model) => {
-            const usable = gatewayModelUsable(model);
-            return (
-              <li key={model.id}>
-                <Badge
-                  variant="outline"
-                  className={cn("font-mono", !usable && "text-muted-foreground line-through")}
-                  title={usable ? undefined : NOT_FOR_AGENTS}
-                >
-                  {model.name}
-                </Badge>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-const NOT_FOR_AGENTS =
-  "Not offered to agents: the gateway says it isn't a chat model with tools, or is deprecated or restricted";
 
 function HelperModel({ profile }: { profile: GatewayProfile }) {
   if (profile.default !== true || profile.models.length === 0) return null;

@@ -185,8 +185,13 @@ export function CreatePrDialog({ threadId, onClose }: { threadId: ThreadId; onCl
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" disabled={pending || title.trim() === ""}>
-            {pending ? "Creating…" : needsPush ? "Push and create" : "Create PR"}
+          <Button
+            type="submit"
+            disabled={title.trim() === ""}
+            pending={pending}
+            pendingLabel="Creating…"
+          >
+            {needsPush ? "Push and create" : "Create PR"}
           </Button>
         </div>
       </form>
