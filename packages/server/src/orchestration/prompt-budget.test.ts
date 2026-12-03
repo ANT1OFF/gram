@@ -134,10 +134,15 @@ const ROLES: ReadonlyArray<Role> = ["orchestrator", "worker", "plain"];
  * which about 800 are the `sandbox` choices it takes as `spawn_worker` does, its description cut
  * from 900 characters to 350 first, with what moved and what didn't left to the result. Measured
  * without it at 57,576 and with it at 58,663.
+ * The orchestrator's and the worker's raised by 678 on 2026-12-02, on purpose, for `shared_ls` and
+ * `shared_history`, which read the shared folder from its log so the orchestrator and workers can
+ * see what is there and what to tidy without the user: one sentence each and their inputs' length
+ * limits and paging, which bound what a call takes and answers; not bound for plain threads.
+ * Measured then at 59,341 and 40,408.
  */
 const BUDGET: Readonly<Record<Role, number>> = {
-  orchestrator: 58_697,
-  worker: 39_730,
+  orchestrator: 59_375,
+  worker: 40_408,
   plain: 22_580,
 };
 

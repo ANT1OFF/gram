@@ -3446,6 +3446,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 "dream_watermarks",
                 "dream_cursors",
                 "shared_log",
+                "shared_reads",
               ]) {
                 yield* sql`DELETE FROM ${sql(table)} WHERE workspace_id = ${id}`;
               }
