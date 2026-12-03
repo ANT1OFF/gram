@@ -151,7 +151,8 @@
       "files": ["apps/web/src/**", "apps/web/e2e-embed/**"],
       "rules": {
         "gram/lucide-stroke": "error",
-        "gram/link-not-button": "error"
+        "gram/link-not-button": "error",
+        "gram/button-pending": "error"
       }
     },
     {

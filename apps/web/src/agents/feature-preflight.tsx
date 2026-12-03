@@ -136,10 +136,11 @@ export function HarnessPreflightNote({
               type="button"
               size="xs"
               variant="ghost"
-              disabled={retrying}
+              pending={retrying}
+              pendingLabel="Checking…"
               onClick={() => void retry()}
             >
-              {retrying ? "Checking…" : "Retry check"}
+              Retry check
             </Button>
           )}
         </p>

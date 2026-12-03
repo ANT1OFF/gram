@@ -44,6 +44,12 @@ export const SharedEntry = Schema.Struct({
   size: Schema.Int,
   mtimeMs: Schema.Number,
   sha256: Schema.String,
+  /**
+   * The machine doesn't hold the file: a stand-in beside its path names this version, which a
+   * sync may bring down but never copies up. Sent only by a host that keeps stand-ins; a control
+   * plane built before it ignores it.
+   */
+  remote: Schema.optionalKey(Schema.Literal(true)),
 });
 export type SharedEntry = typeof SharedEntry.Type;
 
@@ -71,6 +77,29 @@ export const SharedPart = Schema.Struct({
   sha256: Schema.String,
 });
 export type SharedPart = typeof SharedPart.Type;
+
+/** The most stand-ins one `host.shared.standIns` places. */
+export const SHARED_STAND_INS_AT_ONCE = 200;
+
+/**
+ * A stand-in a lazy round asks a machine to place beside `path`, in place of no stand-in when
+ * `ifMatch` is `SHARED_ABSENT`, else of the one for that version; never over a file.
+ */
+export const SharedStandInPlace = Schema.Struct({
+  path: Schema.String,
+  sha256: Schema.String,
+  size: Schema.Int,
+  mtimeMs: Schema.Number,
+  version: Schema.optionalKey(Schema.Int),
+  writer: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  ifMatch: Schema.String,
+  /**
+   * In place of the machine's file at `ifMatch`'s version, which goes once the stand-in is there:
+   * a lazy copy past its cap. A file of any other version stays.
+   */
+  evict: Schema.optionalKey(Schema.Literal(true)),
+});
+export type SharedStandInPlace = typeof SharedStandInPlace.Type;
 
 /** A `sha256` that says the file must not be there. */
 export const SHARED_ABSENT = "absent";

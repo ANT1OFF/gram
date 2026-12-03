@@ -155,10 +155,12 @@ export function ChunkedPatch({
       size="xs"
       variant={kind === undefined ? "outline" : "ghost"}
       disabled={hunks.isFetching}
+      pending={hunks.isFetching && !loaded}
+      pendingLabel="Loading hunks…"
       onClick={load}
     >
       <ScrollText data-icon="inline-start" />
-      {hunks.isFetching && !loaded ? "Loading hunks…" : `Load first ${CHUNK_HUNKS} hunks`}
+      {`Load first ${CHUNK_HUNKS} hunks`}
     </Button>
   );
   const summaryButton = kind !== undefined && summarized === undefined && (
@@ -166,11 +168,12 @@ export function ChunkedPatch({
       type="button"
       size="xs"
       variant="outline"
-      disabled={summary.isFetching}
+      pending={summary.isFetching}
+      pendingLabel="Summarizing…"
       onClick={summarize}
     >
       <ListTree data-icon="inline-start" />
-      {summary.isFetching ? "Summarizing…" : "Summarize changes"}
+      Summarize changes
     </Button>
   );
 
@@ -243,10 +246,11 @@ export function ChunkedPatch({
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={hunks.isFetchingNextPage}
+                pending={hunks.isFetchingNextPage}
+                pendingLabel="Loading…"
                 onClick={() => void hunks.fetchNextPage()}
               >
-                {hunks.isFetchingNextPage ? "Loading…" : "Load more"}
+                Load more
               </Button>
             )
           )}

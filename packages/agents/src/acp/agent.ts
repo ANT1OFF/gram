@@ -11,7 +11,7 @@ import type * as Effect from "effect/Effect";
 
 import type { AgentConnectors, OpenSessionOptions, OutwardGate } from "../host.ts";
 import { AcpError, type AcpConnection, type StartAcpAgent } from "./connection.ts";
-import { type Json, record } from "./json.ts";
+import { type AcpLog, type Json, record } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 
 /** Where an ACP agent runs, and how it starts; tests stand in `start`. */
@@ -86,11 +86,15 @@ export interface AcpAgentSpec {
   /** Notifications that carry `session/update`s. */
   readonly updateMethods: ReadonlyArray<string>;
   readonly commandsOf: (update: Json) => ReadonlyArray<SlashCommand>;
-  /** The session's mapper, given the name Gram's app tools server took in it. */
+  /**
+   * The session's mapper, given the name Gram's app tools server took in it, and where it notes an
+   * update it dropped.
+   */
   readonly mapper: (
     sessionId: string,
     newMessageId: () => MessageId,
     appToolsServer: string,
+    log: AcpLog,
   ) => AcpMapper;
   /** The name Gram's app tools server takes in a session the agent runs. */
   readonly appToolsServer: () => string;
@@ -102,12 +106,27 @@ export interface AcpAgentSpec {
     roots: ReadonlyArray<string>,
     appToolsServer: string,
   ) => "allow" | "deny" | undefined;
-  /** What `session/new`, `session/resume` and `session/load` carry beside the folder and servers. */
+  /**
+   * What `session/new`, `session/resume` and `session/load` carry beside the folder, the servers and
+   * the thread's instructions.
+   */
   readonly sessionParams: (options: OpenSessionOptions) => Json;
+  /**
+   * The thread's instructions the agent's own way, for an agent that doesn't advertise ACP's client
+   * system prompt (`sessionCapabilities.systemPrompt`); one that does gets them as its `append`.
+   */
+  readonly instructionsMeta: (instructions: string) => Json;
   /** A replayed call's name in a past session's transcript. */
   readonly transcriptToolName: (update: Json) => string;
   /** `session/load` answers for any id, so a replay with nothing in it is a session never had. */
   readonly loadAnswersAnyId?: boolean;
+  /**
+   * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
+   * `session/set_mode`, and what an echo of it (`current_mode_update`) names.
+   */
+  readonly modeIdFor: (mode: PermissionMode, gate: OutwardGate | undefined) => string;
+  /** How long a correction back to the thread's mode may take; `ACP_LIMITS.modeCorrectionMs`. */
+  readonly modeCorrectionMs?: number;
   /** Puts the open session in the thread's mode and model, and reads the agent's own controls. */
   readonly setUp: (opened: AcpOpened) => Effect.Effect<AcpControls, AgentUnavailable>;
 }
@@ -151,8 +170,56 @@ export const acpFailure = (spec: AcpAgentSpec, what: string, error: unknown) => 
 
 const CLIENT_INFO = { name: "gram", version: "1" } as const;
 
+/**
+ * What a short-lived agent (listing models, sessions or plan usage, reading a past session) starts
+ * with: it shows no update, so it advertises nothing beyond the protocol's baseline.
+ */
 export const INITIALIZE_PARAMS = {
   protocolVersion: 1,
   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
   clientInfo: CLIENT_INFO,
 };
+
+/**
+ * What a thread's session starts with: live notices, which Gram only shows (`mapper.ts`), beside
+ * the baseline's `plan` checklists. Plan operations (`plan`) stay off, as Gram shows no Markdown
+ * plan, so the agent sends its plan as a checklist; nothing here asks the person or changes what
+ * Gram allows: elicitation, subagents and compaction stay off, as do the client file system and
+ * terminals.
+ */
+export const SESSION_INITIALIZE_PARAMS = {
+  protocolVersion: 1,
+  clientCapabilities: {
+    fs: { readTextFile: false, writeTextFile: false },
+    terminal: false,
+    session: { notices: {} },
+  },
+  clientInfo: CLIENT_INFO,
+};
+
+/**
+ * `SESSION_INITIALIZE_PARAMS` with form elicitation on, for a session `formsOffered` says may ask
+ * the person forms. URL elicitation stays off.
+ */
+export const FORMS_INITIALIZE_PARAMS = {
+  ...SESSION_INITIALIZE_PARAMS,
+  clientCapabilities: {
+    ...SESSION_INITIALIZE_PARAMS.clientCapabilities,
+    elicitation: { form: {} },
+  },
+};
+
+/**
+ * Whether a session offers its agent forms: only where the agent's are shown as cards
+ * (`AgentCapabilities.userQuestions`), the control plane lets only a person answer them
+ * (`OpenSessionOptions.personAnswersForms`), and the session may wait on the person
+ * (`noBlockingAsk` off). A control plane or host built before forms never sets the second, so its
+ * sessions never get one.
+ */
+export const formsOffered = (
+  spec: Pick<AcpAgentSpec, "capabilities">,
+  options: Pick<OpenSessionOptions, "personAnswersForms" | "noBlockingAsk">,
+): boolean =>
+  spec.capabilities.userQuestions &&
+  options.personAnswersForms === true &&
+  options.noBlockingAsk !== true;

@@ -1,5 +1,5 @@
 import { APP_ICONS, type AppIconId } from "@gram/contracts";
-import { derivePalette, PRESET_PALETTES, type Palette, type SemanticColors } from "@gram/themes";
+import { derivePalette, type Palette, type SemanticColors } from "@gram/themes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, CircleDashed, CircleDot, Play, SquareTerminal } from "lucide-react";
 import {
@@ -22,35 +22,23 @@ import { GlideItem, GlideList } from "@/motion/glide";
 import { NumberTicker } from "@/motion/number-ticker";
 import { PressScale } from "@/motion/press-scale";
 import { ChoiceCheck } from "@/components/choice-check";
+import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { SegmentSlab } from "@/motion/segment-slab";
 import { Shimmer } from "@/motion/shimmer";
 import { Spinner } from "@/motion/spinner";
 import { NAVIGATION_POSITIONS, useNavigationLayout, useNavigationStore } from "@/stores/navigation";
+import { renderedPalette } from "@/theme/backdrop";
 import { useThemeStore } from "@/theme/store";
-import { useSystemPrefs } from "@/theme/system";
-import {
-  CONTRAST_PREFS,
-  DENSITY_PREFS,
-  MODE_PREFS,
-  MOTION_PREFS,
-  themeAttributes,
-  type ThemePrefs,
-} from "@/theme/theme";
+import { CONTRAST_PREFS, DENSITY_PREFS, MODE_PREFS, MOTION_PREFS } from "@/theme/theme";
 import { switchTheme, type Point } from "@/theme/transition";
 
-import {
-  LONG_COPY,
-  OPTION_GROUP,
-  SEGMENT,
-  SEGMENT_ROOMY,
-  SEGMENT_SLAB,
-  SettingRow,
-} from "./fields";
+import { LONG_COPY, OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
 import { FontsSection } from "./fonts-section";
 import { LookRows } from "./look-section";
+import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
 import { PaletteEditor } from "./palette-editor";
 import { hostTheme } from "@/theme/host-theme";
-import { effectivePrefs, lookDefaults } from "@/theme/look-defaults";
+import { lookDefaults } from "@/theme/look-defaults";
 
 import { paletteChoices, type PaletteChoice } from "./palette-choices";
 import { ReadingSection } from "./reading-section";
@@ -62,44 +50,6 @@ function originOf(event: MouseEvent<HTMLElement>): Point {
   if (event.detail > 0) return { x: event.clientX, y: event.clientY };
   const rect = event.currentTarget.getBoundingClientRect();
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-}
-
-function useThemePrefs(): ThemePrefs {
-  const look = useThemeStore((s) => s.look);
-  const palette = useThemeStore((s) => s.palette);
-  const mode = useThemeStore((s) => s.mode);
-  const density = useThemeStore((s) => s.density);
-  const contrast = useThemeStore((s) => s.contrast);
-  const motion = useThemeStore((s) => s.motion);
-  const accent = useThemeStore((s) => s.accent);
-  const backdrop = useThemeStore((s) => s.backdrop);
-  const surfaces = useThemeStore((s) => s.surfaces);
-  const sidebar = useThemeStore((s) => s.sidebar);
-  const sidebarIcons = useThemeStore((s) => s.sidebarIcons);
-  return effectivePrefs(
-    {
-      look,
-      palette,
-      mode,
-      density,
-      contrast,
-      motion,
-      ...(accent ? { accent } : {}),
-      ...(backdrop ? { backdrop } : {}),
-      ...(surfaces ? { surfaces } : {}),
-      ...(sidebar ? { sidebar } : {}),
-      ...(sidebarIcons ? { sidebarIcons } : {}),
-    },
-    hostTheme(),
-  );
-}
-
-function useThemeAttributes() {
-  const prefs = useThemePrefs();
-  const customPalettes = useThemeStore((s) => s.customPalettes);
-  const system = useSystemPrefs();
-  const palettes: readonly Palette[] = [...PRESET_PALETTES, ...customPalettes];
-  return { prefs, palettes, attrs: themeAttributes(prefs, system, palettes) };
 }
 
 /**
@@ -186,8 +136,14 @@ const READING_KEYWORDS = ["transcript", "conversation", "text size", "line width
 const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "color", "seed"];
 
 function LookSection() {
-  const { prefs, attrs } = useThemeAttributes();
-  return <LookRows prefs={prefs} mode={attrs["data-mode"] === "light" ? "light" : "dark"} />;
+  const { prefs, attrs, palettes } = useThemeAttributes();
+  return (
+    <LookRows
+      prefs={prefs}
+      mode={attrs["data-mode"] === "light" ? "light" : "dark"}
+      palette={renderedPalette(attrs, palettes)}
+    />
+  );
 }
 
 function ThemeRows() {

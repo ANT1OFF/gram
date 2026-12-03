@@ -482,7 +482,7 @@ describe("the read-only tools' answers", () => {
       Effect.gen(function* () {
         const s = yield* setUp();
         for (const [name, input] of [
-          ["shared_ls", { prefix: "", archived: true }],
+          ["shared_ls", { prefix: "", everything: true }],
           ["shared_history", { path: "a.md", force: true }],
           ["shared_history", { path: `${s.own}/notes/../../outside.md` }],
           ["shared_history", { path: "<shared>/../outside.md" }],

@@ -3,9 +3,14 @@ import { request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 import type { McpEndpoint, RemoteAppTools } from "@gram/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import { DAY_MS } from "../zone-time.ts";
 import * as Predicate from "effect/Predicate";
@@ -53,33 +58,86 @@ const untimedFetch = (input: string | URL, init?: RequestInit): Promise<Response
   });
 
 /**
+ * How a session's first reach of its app tools is tried: each handshake (`initialize`, then
+ * `tools/list`) may take `attemptMs`, and one that fails is tried again up to `attempts` in all,
+ * `backoffMs` apart at first and doubling. A joined machine's route to the server drops for a few
+ * seconds to a few minutes while the network in between is redeployed; the SDK's own single 60 s
+ * try left the session unopened and its thread in error ("MCP error -32001: Request timed out")
+ * though the route came back minutes later. A handshake has no side effects and no turn has
+ * started, so trying it again repeats nothing. 20 s, 5 tries and 5 s doubling stay under 3 minutes.
+ */
+export interface AppToolsHandshake {
+  readonly attemptMs: number;
+  readonly attempts: number;
+  readonly backoffMs: number;
+}
+
+export const APP_TOOLS_HANDSHAKE: AppToolsHandshake = {
+  attemptMs: 20_000,
+  attempts: 5,
+  backoffMs: 5_000,
+};
+
+const TOKEN_REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
+
+const codeOf = (error: Error): number | undefined =>
+  "code" in error && typeof error.code === "number" ? error.code : undefined;
+
+const refused = (error: Error): boolean => {
+  const code = codeOf(error);
+  return (
+    error instanceof StreamableHTTPError && code !== undefined && TOKEN_REFUSED_STATUSES.has(code)
+  );
+};
+
+const asError = (error: unknown): Error =>
+  error instanceof Error ? error : new Error(String(error));
+
+const handshake = (endpoint: McpEndpoint, attemptMs: number) =>
+  Effect.tryPromise({
+    try: async () => {
+      const client = new Client({ name: "gram-host", version: "1.0.0" });
+      const transport = new StreamableHTTPClientTransport(new URL(endpoint.url), {
+        requestInit: { headers: { ...endpoint.headers } },
+        fetch: untimedFetch,
+      });
+      try {
+        await client.connect(transport, { timeout: attemptMs });
+        const listed = await client.listTools(undefined, { timeout: attemptMs });
+        return { client, listed };
+      } catch (error) {
+        await client.close().catch(() => undefined);
+        throw error;
+      }
+    },
+    catch: asError,
+  });
+
+/**
  * A thread's app tools as the server's MCP endpoint serves them, for a session the host opens: the
  * tools it lists now, and each call made to it. The endpoint's bearer token stays in this process;
  * the agent sees an in-process server. The connection closes with the scope.
  */
 export const appToolsAt = (
   endpoint: McpEndpoint,
+  timing: AppToolsHandshake = APP_TOOLS_HANDSHAKE,
 ): Effect.Effect<RemoteAppTools, Error, Scope.Scope> =>
   Effect.gen(function* () {
-    const client = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: async () => {
-          const next = new Client({ name: "gram-host", version: "1.0.0" });
-          const transport = new StreamableHTTPClientTransport(new URL(endpoint.url), {
-            requestInit: { headers: { ...endpoint.headers } },
-            fetch: untimedFetch,
-          });
-          await next.connect(transport);
-          return next;
-        },
-        catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-      }),
-      (open) => Effect.promise(() => open.close().catch(() => undefined)),
+    const { client, listed } = yield* Effect.acquireRelease(
+      handshake(endpoint, timing.attemptMs).pipe(
+        Effect.tapError((error) =>
+          Effect.logInfo("app tools: a handshake failed").pipe(
+            Effect.annotateLogs({ error: error.name, code: codeOf(error) ?? "" }),
+          ),
+        ),
+        Effect.retry({
+          times: Math.max(0, timing.attempts - 1),
+          schedule: Schedule.exponential(Duration.millis(timing.backoffMs)),
+          while: (error) => !refused(error),
+        }),
+      ),
+      (open) => Effect.promise(() => open.client.close().catch(() => undefined)),
     );
-    const listed = yield* Effect.tryPromise({
-      try: () => client.listTools(),
-      catch: (error) => (error instanceof Error ? error : new Error(String(error))),
-    });
     return {
       tools: listed.tools.map((tool) => ({
         name: tool.name,

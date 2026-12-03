@@ -118,9 +118,11 @@ export function NativeUpdatesSection({
           size="sm"
           variant={step ? "ghost" : "default"}
           disabled={busy}
+          pending={state.status === "checking"}
+          pendingLabel="Checking…"
           onClick={() => void nativeUpdates.check(channel)}
         >
-          {state.status === "checking" ? "Checking…" : "Check for updates"}
+          Check for updates
         </Button>
         {step && (
           <Button

@@ -17,6 +17,7 @@ import {
   locked,
   feedLocked,
   replyOf,
+  restsAfterExit,
 } from "./runtime-state.ts";
 import {
   MACHINE_RESTART_KEY,
@@ -67,18 +68,22 @@ import type { McpConnection } from "../app-tools/mcp-tokens.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
-import type { SessionPolicies } from "./session-policy.ts";
+import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import { sharedFolderNote, type SharedNoteStatus } from "../shared/note.ts";
+import { withNamedSharedFiles } from "./named-shared.ts";
 import type { WorkerHostsShape } from "../host/worker-host.ts";
 import { attachedRulesFor } from "./attached-rules.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
 import { scopedKeepingFailure } from "./session-scope.ts";
 
 const SETTLED: AgentEvent = { type: "status", status: "idle" };
+
+const MACHINE_WAIT_DETAIL =
+  "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
 const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
@@ -136,6 +141,8 @@ export interface SessionLifecycleDeps {
   ) => Effect.Effect<
     { readonly path: string; readonly status: SharedNoteStatus | undefined } | undefined
   >;
+  /** Brings the shared-folder files `text` names to the thread's machine before it is delivered. */
+  readonly namedShared?: (thread: Thread, text: string, steer: boolean) => Effect.Effect<void>;
   /** The machines a thread's attached repos are on, to read their rules for its session. */
   readonly workerHosts: Pick<WorkerHostsShape, "get">;
 }
@@ -191,6 +198,7 @@ const sessionLifecycle = ({
   markShutdownFailed,
   currentAppTools,
   sharedFolder,
+  namedShared,
   workerHosts,
 }: SessionLifecycleDeps & {
   readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
@@ -377,6 +385,7 @@ const sessionLifecycle = ({
         yield* setRetrying(rt, false);
         const turnId = rt.turn?.id;
         const endedMidTurn = stopping === undefined && turnId !== undefined;
+        const atRest = restsAfterExit(rt, !stopping && !restart && Exit.isSuccess(exit));
         const kept = (yield* store.getThread(rt.threadId).pipe(Effect.option)).pipe(
           Option.flatMap((thread) => Option.fromUndefinedOr(thread.lastError)),
         );
@@ -389,6 +398,7 @@ const sessionLifecycle = ({
           : Option.none();
         const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
         const exitError =
+          !atRest &&
           stopping === undefined &&
           !carriesOn &&
           !interrupted &&
@@ -437,7 +447,7 @@ const sessionLifecycle = ({
           case "rewind":
             return;
           case undefined: {
-            if (restart?.kind === "rest") {
+            if (restart?.kind === "rest" || atRest) {
               rt.endedReason = undefined;
               return yield* setStatus(rt, "cold");
             }
@@ -609,6 +619,7 @@ const sessionLifecycle = ({
                     ),
                   },
                 }),
+            onMachineWait: locked(rt, setStatus(rt, "starting", MACHINE_WAIT_DETAIL)),
             ...(directories === undefined ? {} : { additionalDirectories: directories }),
             ...(sessionAppTools === undefined ? {} : { appTools: sessionAppTools }),
             ...(Option.isSome(mcp) ? { mcp: mcp.value } : {}),
@@ -633,10 +644,7 @@ const sessionLifecycle = ({
               ? { untrustedTree: true }
               : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
-            ...(policy.mcpAllowlist === undefined ? {} : { mcpAllowlist: policy.mcpAllowlist }),
-            ...(policy.mcpDenylist === undefined ? {} : { mcpDenylist: policy.mcpDenylist }),
-            ...(policy.mcpServer === undefined ? {} : { mcpServer: policy.mcpServer }),
-            ...(policy.mcpNoneWithoutToolSearch === true ? { mcpNoneWithoutToolSearch: true } : {}),
+            ...mcpOptionsOf(policy),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),
             browser: policy.browser === true && thread.role !== "dream",
@@ -645,6 +653,7 @@ const sessionLifecycle = ({
               : { browserSurfaces: policy.browserSurfaces }),
             ...(policy.browserScope === undefined ? {} : { browserScope: policy.browserScope }),
             ...(policy.browserAsk === true ? { browserAsk: true } : {}),
+            personAnswersForms: true,
             onConnectorsSeen: (seen) => {
               recordSeen(seenConnectors.record(seen));
             },
@@ -689,7 +698,10 @@ const sessionLifecycle = ({
           rt,
           Effect.gen(function* () {
             hooks.admitted(session.reattached === true);
-            rt.session = session;
+            rt.session =
+              namedShared === undefined
+                ? session
+                : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
             if (arrival.marker !== undefined)
               yield* appendDataPart(

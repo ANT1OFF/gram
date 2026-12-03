@@ -1,28 +1,16 @@
 import * as Schema from "effect/Schema";
 import {
-  MCP_SERVER_NAME_PATTERN,
   MCP_TARGET_LABEL,
   McpServerConfig,
   McpTarget,
   type ConfiguredServer,
 } from "./connectors-config.ts";
-import { redactText, SECRET_KEY } from "./redact.ts";
 
 export const MCP_SERVER_PROPOSE_TOOL = "mcp_server_propose";
 
 /** The scopes a proposal may ask for: `user` (every project) or `project` (the repo's own file). */
 export const McpProposalScope = Schema.Literals(["user", "project"]);
 export type McpProposalScope = typeof McpProposalScope.Type;
-
-/** How much one proposal may carry, so the card stays readable whole. */
-export const MCP_PROPOSAL_LIMITS = {
-  args: 40,
-  env: 20,
-  headers: 10,
-  /** Characters in any one name, value, argument or command. */
-  value: 1000,
-  url: 2000,
-} as const;
 
 /** `mcp_server_propose`'s arguments. */
 export const McpServerProposeInput = Schema.Struct({
@@ -99,192 +87,6 @@ export interface McpServerProposal {
   readonly reason: string;
 }
 
-const HIDDEN_RANGES: ReadonlyArray<readonly [number, number]> = [
-  [0x00, 0x1f],
-  [0x7f, 0x9f],
-  [0xad, 0xad],
-  [0x200b, 0x200f],
-  [0x2028, 0x202e],
-  [0x2060, 0x2064],
-  [0x2066, 0x2069],
-  [0xfeff, 0xfeff],
-];
-const HIDDEN = new RegExp(
-  `[${HIDDEN_RANGES.map(([from, to]) => `\\u{${from.toString(16)}}-\\u{${to.toString(16)}}`).join("")}]`,
-  "u",
-);
-
-const SECRET_PARTS: ReadonlySet<string> = new Set([
-  "KEY",
-  "APIKEY",
-  "ACCESSKEY",
-  "PAT",
-  "PASS",
-  "PASSWD",
-  "PWD",
-  "AUTH",
-  "BEARER",
-  "SIG",
-  "SIGNATURE",
-  "JWT",
-  "OTP",
-]);
-
-/** An env var, header or query parameter whose name says it holds a credential. */
-export const secretName = (name: string): boolean =>
-  SECRET_KEY.test(name) ||
-  name
-    .toUpperCase()
-    .split(/[^A-Z0-9]+/)
-    .some((part) => SECRET_PARTS.has(part));
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const entropy = (text: string) => {
-  const counts = new Map<string, number>();
-  for (const char of text) counts.set(char, (counts.get(char) ?? 0) + 1);
-  let bits = 0;
-  for (const count of counts.values()) {
-    const p = count / text.length;
-    bits -= p * Math.log2(p);
-  }
-  return bits;
-};
-
-const AUTH_SCHEME =
-  /(?:^|[:=,])\s*(?:basic|bearer|digest|negotiate|ntlm|token|hoba|mutual|vapid|aws4-hmac-sha256|scram-sha-\d+)\s+\S/i;
-
-/**
- * A value shaped like a credential: an auth scheme with its credentials, a provider key the log
- * scrubber knows, a JWT,
- * a private key, or a long run of random-looking letters and digits. A UUID is an identifier, not
- * a key.
- */
-export const secretValue = (value: string): boolean => {
-  if (AUTH_SCHEME.test(value)) return true;
-  if (redactText(value) !== value) return true;
-  if (/\beyJ[\w-]{8,}\.[\w-]{8,}\./.test(value)) return true;
-  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return true;
-  for (const run of value.match(/[A-Za-z0-9+=_-]{32,}/g) ?? []) {
-    if (UUID.test(run)) continue;
-    if (/^[0-9a-f]+$/i.test(run)) return true;
-    if (/[A-Za-z]/.test(run) && /[0-9]/.test(run) && entropy(run) >= 3.8) return true;
-  }
-  return false;
-};
-
-const secretFlag = (flag: string): boolean =>
-  /^--?[\w-]+$/.test(flag) && /token|secret|password|passphrase|api[-_]?key|credential/i.test(flag);
-
-const LOADER_ENV =
-  /^(?:PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV)$/;
-
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
-
-const LOOPBACK: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-const REFUSE_SECRET =
-  "Add credentials yourself in Settings → Connectors or the CLI, where Gram never sees them.";
-
-const urlCredential = (url: URL, where: string): string | undefined => {
-  if (url.username !== "" || url.password !== "") {
-    return `${where} carries a user name or password. ${REFUSE_SECRET}`;
-  }
-  for (const [key, value] of url.searchParams) {
-    if (secretName(key) || secretValue(value)) {
-      return `${where} carries a credential in its query (${key}). ${REFUSE_SECRET}`;
-    }
-  }
-  let path = url.pathname;
-  try {
-    path = decodeURIComponent(path);
-  } catch (_aMalformedEscapeIsCheckedAsWritten) {}
-  return secretValue(path) ? `${where} has a key-shaped path. ${REFUSE_SECRET}` : undefined;
-};
-
-const parseUrl = (url: string): URL | undefined => {
-  try {
-    return new URL(url);
-  } catch {
-    return undefined;
-  }
-};
-
-const checkUrl = (
-  url: string,
-  where: string,
-):
-  | { readonly ok: true; readonly href: string; readonly host: string }
-  | { readonly ok: false; readonly error: string } => {
-  if (url.length > MCP_PROPOSAL_LIMITS.url || HIDDEN.test(url)) {
-    return { ok: false, error: `${where} is too long or has hidden characters.` };
-  }
-  const parsed = parseUrl(url);
-  if (parsed === undefined) return { ok: false, error: `${where} isn't a URL.` };
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return { ok: false, error: `${where} must be https.` };
-  }
-  if (parsed.protocol === "http:" && !LOOPBACK.has(parsed.hostname)) {
-    return {
-      ok: false,
-      error: `${where} must be https; plain http is only for this machine (localhost).`,
-    };
-  }
-  const credential = urlCredential(parsed, where);
-  if (credential !== undefined) return { ok: false, error: credential };
-  if (parsed.hash !== "") return { ok: false, error: `${where} has a #fragment; leave it out.` };
-  return { ok: true, href: parsed.href, host: parsed.host };
-};
-
-const checkPairs = (
-  values: Readonly<Record<string, string>> | undefined,
-  kind: "env" | "header",
-  errors: Array<string>,
-): ReadonlyArray<McpProposalPair> => {
-  const pairs = Object.entries(values ?? {}).map(([name, value]) => ({ name, value }));
-  const max = kind === "env" ? MCP_PROPOSAL_LIMITS.env : MCP_PROPOSAL_LIMITS.headers;
-  if (pairs.length > max) errors.push(`At most ${max} ${kind === "env" ? "env vars" : "headers"}.`);
-  for (const { name, value } of pairs) {
-    const label = kind === "env" ? `Env var ${name}` : `Header ${name}`;
-    if (!(kind === "env" ? ENV_NAME : HEADER_NAME).test(name)) {
-      errors.push(`${label} isn't a valid ${kind === "env" ? "variable" : "header"} name.`);
-    } else if (HIDDEN.test(value) || value.length > MCP_PROPOSAL_LIMITS.value) {
-      errors.push(`${label}'s value has hidden characters or is too long.`);
-    } else if (secretName(name) || secretValue(value)) {
-      errors.push(`${label} looks like a credential. ${REFUSE_SECRET}`);
-    } else if (kind === "env" && LOADER_ENV.test(name)) {
-      errors.push(
-        `Env var ${name} changes which program runs or what it loads, so it can't be proposed.`,
-      );
-    }
-  }
-  return pairs;
-};
-
-const checkArgs = (args: ReadonlyArray<string>, errors: Array<string>) => {
-  if (args.length > MCP_PROPOSAL_LIMITS.args)
-    errors.push(`At most ${MCP_PROPOSAL_LIMITS.args} arguments.`);
-  args.forEach((arg, i) => {
-    const label = `Argument ${i + 1}`;
-    const [flag, attached] =
-      arg.startsWith("-") && arg.includes("=")
-        ? [arg.slice(0, arg.indexOf("=")), true]
-        : [arg, false];
-    if (HIDDEN.test(arg) || arg.length > MCP_PROPOSAL_LIMITS.value) {
-      errors.push(`${label} has hidden characters or is too long.`);
-    } else if (secretFlag(flag) && (attached || i + 1 < args.length)) {
-      errors.push(`${label} (${flag}) passes a credential. ${REFUSE_SECRET}`);
-    } else if (secretValue(arg)) {
-      errors.push(`${label} looks like a credential. ${REFUSE_SECRET}`);
-    } else {
-      const url = /^https?:\/\//i.test(arg) ? parseUrl(arg) : undefined;
-      const credential = url === undefined ? undefined : urlCredential(url, label);
-      if (credential !== undefined) errors.push(credential);
-    }
-  });
-};
-
 const whereFor = (target: McpTarget, scope: McpProposalScope, name: string, folder: string) =>
   target === "codex"
     ? `Codex's config.toml, [mcp_servers.${name}]: every project, Gram's own Codex home included`
@@ -301,69 +103,6 @@ export const shellWord = (word: string): string =>
 /** `command` and `args` as one line a shell would run the same. */
 export const commandLineOf = (command: string, args: ReadonlyArray<string> = []): string =>
   [command, ...args].map(shellWord).join(" ");
-
-export type McpProposalCheck =
-  | { readonly ok: true; readonly proposal: McpServerProposal }
-  | { readonly ok: false; readonly errors: ReadonlyArray<string> };
-
-/**
- * `input` checked whole before any card: a valid, unreserved name, targets that can run it at the
- * scope asked, and no credential anywhere in it. A remote URL is written as `URL` reads it, so the
- * card shows what is written.
- */
-export const checkMcpServerProposal = (
-  input: McpServerProposeInput,
-  reserved: ReadonlyArray<string> = [],
-): McpProposalCheck => {
-  const errors: Array<string> = [];
-  const name = input.name;
-  if (!MCP_SERVER_NAME_PATTERN.test(name)) {
-    errors.push("The name uses letters, digits, dashes or underscores, up to 64.");
-  } else if (reserved.some((taken) => taken.toLowerCase() === name.toLowerCase())) {
-    errors.push(`${name} is Gram's own server; pick another name.`);
-  }
-  const reason = input.reason.replace(/\s+/g, " ").trim();
-  if (reason === "") errors.push("Say why in reason; the card shows it.");
-  if (HIDDEN.test(input.reason)) errors.push("The reason has hidden characters.");
-  const targets = [...new Set(input.targets)];
-  const scope = input.scope ?? "user";
-  const server = input.server;
-  let config: McpServerConfig = server;
-  if (server.type === "stdio") {
-    const command = server.command;
-    if (command.trim() !== command || command === "")
-      errors.push("The command has spaces around it.");
-    if (HIDDEN.test(command) || command.length > MCP_PROPOSAL_LIMITS.value) {
-      errors.push("The command has hidden characters or is too long.");
-    } else if (secretValue(command)) {
-      errors.push(`The command looks like a credential. ${REFUSE_SECRET}`);
-    } else if (command.includes("/") && !command.startsWith("/")) {
-      errors.push("The command is a relative path: use an absolute path or a program on PATH.");
-    }
-    checkArgs(server.args ?? [], errors);
-    checkPairs(server.env, "env", errors);
-  } else {
-    const url = checkUrl(server.url, "The URL");
-    if (!url.ok) errors.push(url.error);
-    else config = { ...server, url: url.href };
-    checkPairs(server.headers, "header", errors);
-    if (server.type === "sse" && targets.includes("codex")) {
-      errors.push(
-        "Codex connects over streamable HTTP only, not SSE: use http, or target Claude Code alone.",
-      );
-    }
-  }
-  if (scope === "project" && targets.includes("codex")) {
-    errors.push(
-      "Codex keeps MCP servers for every project only: use scope user, or target Claude Code alone.",
-    );
-  }
-  if (errors.length > 0) return { ok: false, errors };
-  return {
-    ok: true,
-    proposal: { name, config, targets, scope, replace: input.replace === true, reason },
-  };
-};
 
 /** `server` as the card shows one a target already has. */
 export const existingOf = (server: ConfiguredServer): McpProposalExisting => ({

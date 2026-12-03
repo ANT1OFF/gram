@@ -18,7 +18,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -39,7 +39,9 @@ import { sharedTrees, sideOf } from "./host-shared.ts";
 import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
-import { sharedLog } from "./shared-log.ts";
+import { namedSharedPaths } from "../runtime/named-shared.ts";
+import { replacedNotices } from "./replaced-notice.ts";
+import { sharedLog, soleThreadOf } from "./shared-log.ts";
 import { makeSharedStore, unkeptRound } from "./shared-store.ts";
 export type { SharedNotice } from "./limit-notices.ts";
 export type { SharedArrival, SharedPlaces, SharedStatus } from "./copy-status.ts";
@@ -71,6 +73,15 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
 const AWAY_ROUNDS = 60;
+/**
+ * How long a message to a thread on another machine waits for the shared-folder files it names to
+ * reach that machine before it is delivered without them.
+ */
+export const SHARED_NAMED_WAIT = Duration.seconds(30);
+/** How long a message mid-turn (a steer) waits for the files it names, at most. */
+export const SHARED_NAMED_STEER_WAIT = Duration.seconds(10);
+/** The pause between the rounds that bring a message's named files. */
+export const SHARED_NAMED_GAP = Duration.seconds(1);
 /**
  * How long a stop's flush spends sending the machine's files up, across its workspaces, counted
  * from when it is asked: waiting for a round under way, listing and copying all come out of it.
@@ -135,8 +146,34 @@ export interface SharedFoldersShape {
    */
   readonly arrival: (thread: Thread, path: string) => Effect.Effect<SharedArrival | undefined>;
   /**
-   * The read-only tools' answers from the log, `shared_ls` and `shared_history`, and a tool's read
-   * of a path recorded.
+   * The files under `prefix` (relative to the folder, `""` for all of it) in the control plane's
+   * copy, by path; `undefined` for a thread with no folder, or when the copy can't be listed.
+   */
+  readonly filesUnder: (
+    thread: Thread,
+    prefix: string,
+  ) => Effect.Effect<ReadonlyArray<string> | undefined>;
+  /**
+   * Asks for `paths`' bodies on the machine a thread runs on: a lazy copy brings them in its
+   * rounds from then on, in place of their stand-ins, and so does a copy whose stand-in beside a
+   * path isn't one Gram wrote. Nothing for a thread on this machine.
+   */
+  readonly pin: (thread: Thread, paths: ReadonlyArray<string>) => Effect.Effect<void>;
+  /**
+   * Before `text` reaches a thread on another machine: the files it names as `<shared>/…` that the
+   * control plane has and that machine doesn't hold at that version are pinned and brought there,
+   * round after round, `SHARED_NAMED_GAP` apart, for at most `within` (`SHARED_NAMED_WAIT`): until
+   * they are there, a whole round brings none of them, or a stop's flush begins. Never fails: what
+   * didn't arrive in time follows, and `shared_get` waits for it.
+   */
+  readonly bringNamed: (
+    thread: Thread,
+    text: string,
+    within?: Duration.Input,
+  ) => Effect.Effect<void>;
+  /**
+   * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
+   * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
    */
   readonly manage: SharedManage;
 }
@@ -192,6 +229,8 @@ export const makeSharedFolders = (
     readonly round: Duration.Input;
     readonly firstCopy: Duration.Input;
     readonly flushSends?: Duration.Input;
+    readonly named?: Duration.Input;
+    readonly capBytes?: number;
     readonly flushGivesUp?: Duration.Input;
   } = {
     round: SHARED_ROUND_WAIT,
@@ -200,24 +239,31 @@ export const makeSharedFolders = (
   budget: Pick<SharedBudget, "steps" | "within"> = SHARED_ROUND_BUDGET,
   versions?: Pick<
     Parameters<typeof makeSharedStore>[1],
-    "sql" | "threads" | "maxBytes" | "keepFor"
+    "sql" | "threads" | "maxBytes" | "keepFor" | "archiveKeepFor"
   > & {
     readonly every?: Duration.Input;
   },
 ) =>
   Effect.gen(function* () {
-    const treeOf = sharedTrees(join(dataDir, "shared"), (workspaceId) => ({
-      setAside: (absolute, size) =>
-        store?.setAside(WorkspaceId.make(workspaceId), absolute, size) ??
-        Promise.resolve(undefined),
-      trashed: (absolute, kept) => store?.trashed(absolute, kept),
-    }));
+    const treeOf = sharedTrees(
+      join(dataDir, "shared"),
+      (workspaceId) =>
+        versions === undefined
+          ? {}
+          : {
+              claimReplaced: (held, size) =>
+                store?.claimReplaced(WorkspaceId.make(workspaceId), held, size) ??
+                Promise.resolve(undefined),
+            },
+      (tree) => tree,
+    );
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();
     const mirrors = yield* FiberMap.make<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
+    const pinned = new Map<string, Map<string, number>>();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -259,6 +305,12 @@ export const makeSharedFolders = (
           if (typeof parsed !== "object" || parsed === null || !("files" in parsed)) return NO_BASE;
           const { files } = parsed;
           if (typeof files !== "object" || files === null) return NO_BASE;
+          const paths = (key: string) => {
+            const value: unknown = (parsed as Record<string, unknown>)[key];
+            return Array.isArray(value)
+              ? value.filter((path): path is string => typeof path === "string")
+              : undefined;
+          };
           const named = (key: string) => {
             const value: unknown = (parsed as Record<string, unknown>)[key];
             return typeof value === "string" ? value : undefined;
@@ -271,6 +323,7 @@ export const makeSharedFolders = (
             ),
             server: named("server"),
             host: named("host"),
+            remote: paths("remote"),
           };
         } catch {
           return NO_BASE;
@@ -281,9 +334,13 @@ export const makeSharedFolders = (
       Effect.tryPromise(async () => {
         const file = baseFile(hostId, workspaceId);
         await mkdir(join(file, ".."), { recursive: true, mode: 0o700 });
-        await writeFile(`${file}.partial`, JSON.stringify(base), {
-          mode: 0o600,
-        });
+        const partial = await open(`${file}.partial`, "w", 0o600);
+        try {
+          await partial.writeFile(JSON.stringify(base));
+          await partial.sync();
+        } finally {
+          await partial.close();
+        }
         await rename(`${file}.partial`, file);
       });
 
@@ -361,6 +418,7 @@ export const makeSharedFolders = (
       hostId: HostId,
       workspaceId: WorkspaceId,
       kind: { readonly flushUntil: number } | undefined = undefined,
+      until?: number,
     ) =>
       rounds.withLock(
         keyOf(hostId, workspaceId),
@@ -387,8 +445,20 @@ export const makeSharedFolders = (
                   own.side,
                   there.side,
                   base,
-                  { ...budget, enough: () => isFlushing(key) },
-                  { planned: kept.planned },
+                  {
+                    ...budget,
+                    enough: () => isFlushing(key),
+                    ...(until === undefined ? {} : { until }),
+                  },
+                  {
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                    lazy: {
+                      pinned: new Set(pinned.get(key)?.keys()),
+                      askedAt: pinned.get(key) ?? new Map(),
+                      ...(waits.capBytes === undefined ? {} : { capBytes: waits.capBytes }),
+                    },
+                  },
                 )
               : syncRound(
                   own.side,
@@ -399,9 +469,25 @@ export const makeSharedFolders = (
                     within: Duration.infinity,
                     until: kind.flushUntil,
                   },
-                  { upOnly: true, planned: kept.planned },
+                  {
+                    upOnly: true,
+                    planned: kept.planned,
+                    ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                  },
                 )
           ).pipe(Effect.ensuring(kept.ended));
+          if (done.replacedUnseen.length > 0) {
+            const writer = soleThreadOf(
+              yield* (versions?.threads ?? Effect.succeed([])).pipe(Effect.orElseSucceed(() => [])),
+              hostId,
+              workspaceId,
+            );
+            for (const notice of replacedNotices(workspaceId, hostId, writer, done.replacedUnseen))
+              yield* PubSub.publish(noticeHub, notice);
+          }
+          for (const path of done.evicted)
+            if ((pinned.get(key)?.get(path) ?? Number.POSITIVE_INFINITY) < started)
+              pinned.get(key)?.delete(path);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
@@ -607,7 +693,55 @@ export const makeSharedFolders = (
         ),
       );
 
-    const { statusOf, arrival } = copyStatus(treeOf, lastRound, store?.last);
+    const pin: SharedFoldersShape["pin"] = (thread, paths) =>
+      Effect.gen(function* () {
+        const workspaceId = thread.workspaceId;
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        const checkout = effectiveCheckout(thread);
+        if (isLocalHost(checkout)) return;
+        const key = keyOf(hostOf(checkout), workspaceId);
+        const asked = pinned.get(key) ?? new Map<string, number>();
+        const now = yield* Clock.currentTimeMillis;
+        for (const path of paths) asked.set(path, now);
+        pinned.set(key, asked);
+      });
+
+    const bringNamed: SharedFoldersShape["bringNamed"] = (
+      thread,
+      text,
+      within = waits.named ?? SHARED_NAMED_WAIT,
+    ) =>
+      Effect.gen(function* () {
+        const workspaceId = thread.workspaceId;
+        const checkout = effectiveCheckout(thread);
+        if (workspaceId === undefined || !isSharedWorkspaceId(workspaceId)) return;
+        if (isLocalHost(checkout) || thread.role === "dream") return;
+        const named = namedSharedPaths(text);
+        if (named.length === 0) return;
+        const behind = Effect.filter(named, (path) =>
+          arrival(thread, path).pipe(
+            Effect.map((at) => at?.sha256 !== undefined && at.held === undefined && !at.there),
+          ),
+        );
+        const waiting = yield* behind;
+        if (waiting.length === 0) return;
+        yield* pin(thread, waiting);
+        const hostId = hostOf(checkout);
+        const key = keyOf(hostId, workspaceId);
+        const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
+        let left = waiting.length;
+        while ((yield* Clock.currentTimeMillis) < until && !isFlushing(key)) {
+          const done = yield* round(hostId, workspaceId, undefined, until);
+          if (done === undefined) return;
+          const still = (yield* behind).length;
+          if (still === 0 || (still >= left && !done.cut)) return;
+          left = still;
+          const rest = until - (yield* Clock.currentTimeMillis);
+          yield* Effect.sleep(Math.max(0, Math.min(rest, Duration.toMillis(SHARED_NAMED_GAP))));
+        }
+      }).pipe(Effect.catchCause(() => Effect.void));
+
+    const { statusOf, arrival, filesUnder } = copyStatus(treeOf, lastRound, store?.last);
 
     const manage = sharedManage({
       store,
@@ -617,14 +751,22 @@ export const makeSharedFolders = (
           Effect.map((tree) => tree.root),
           Effect.catchCause(() => Effect.succeed(undefined)),
         ),
+      folderOf,
       rounds: lastRound,
       threads: versions?.threads ?? Effect.succeed([]),
+      ...(versions?.keepFor === undefined ? {} : { keepFor: versions.keepFor }),
+      ...(versions?.archiveKeepFor === undefined
+        ? {}
+        : { archiveKeepFor: versions.archiveKeepFor }),
     });
 
     return SharedFolders.of({
       manage,
       statusOf,
       arrival,
+      filesUnder,
+      pin,
+      bringNamed,
       forSession,
       folderOf,
       flush,

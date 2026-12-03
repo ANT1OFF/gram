@@ -4,11 +4,15 @@ import type {
   ApprovalRequest,
   GramUIMessageChunk,
   MessageId,
+  PlanItem,
+  Question,
+  QuestionRequest,
   RequestId,
   TokenUsage,
 } from "@gram/contracts";
 
-import { type Json, record, text } from "./json.ts";
+import { ACP_LIMITS, agentNotice, budget, dropLog, planItemsOf } from "./bounds.ts";
+import { type AcpLog, type Json, record, text } from "./json.ts";
 import { offeredOptions, scopeOf } from "./permissions.ts";
 
 /** A call as Gram's cards draw it. */
@@ -30,6 +34,8 @@ export interface TurnControls {
 
 export interface AcpMapperOptions {
   readonly agent: AgentKind;
+  /** The agent's name, which its notices are shown under (`agentNotice`). */
+  readonly agentName: string;
   readonly newMessageId: () => MessageId;
   /** The session this thread runs; updates for any other are ignored. */
   readonly sessionId: string;
@@ -39,10 +45,15 @@ export interface AcpMapperOptions {
   readonly outputOf: (update: Json) => string;
   /** The error a turn the agent declined ends with. */
   readonly refusal: string;
-  /** An update ACP doesn't define, or one the agent reads its own way. */
-  readonly extension?: (update: Json, controls: TurnControls) => void;
+  /**
+   * An update ACP doesn't define, or one the agent reads its own way, during a turn; `true` when it
+   * took it, so the mapper doesn't log it as dropped.
+   */
+  readonly extension?: (update: Json, controls: TurnControls) => boolean;
   /** The usage the answer to `session/prompt` carries, when the agent reports it there. */
   readonly promptUsage?: (result: Json) => TokenUsage | undefined;
+  /** Where an update the mapper drops is noted (`dropLog`). */
+  readonly log?: AcpLog;
 }
 
 interface Turn {
@@ -63,8 +74,24 @@ export interface AcpMapper {
    * `error`.
    */
   ended(stopReason: string | undefined, error?: string, result?: Json): ReadonlyArray<AgentEvent>;
+  /**
+   * The agent's process ended mid-turn: its open calls fail, its message finishes, and its usage
+   * and cards are settled, with no turn end, which the session's end stands for.
+   */
+  exited(): ReadonlyArray<AgentEvent>;
   /** A `session/request_permission`, shown as an approval card under `requestId`. */
   permission(requestId: RequestId, params: Json): ReadonlyArray<AgentEvent>;
+  /**
+   * An `elicitation/create` form, shown as a question card under `requestId` that only a person
+   * answers (`QuestionRequest.personOnly`), beside the call `toolCallId` when it is the turn's,
+   * with a field-less form's `message` (`QuestionRequest.formMessage`).
+   */
+  question(
+    requestId: RequestId,
+    questions: ReadonlyArray<Question>,
+    toolCallId: string | undefined,
+    message?: string,
+  ): ReadonlyArray<AgentEvent>;
   /** The card for `requestId` was answered, or its turn ended. */
   resolved(requestId: RequestId): ReadonlyArray<AgentEvent>;
   /** The session's prices summed so far, in US dollars. */
@@ -74,6 +101,13 @@ export interface AcpMapper {
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
+
+const CORE_KINDS: ReadonlySet<string> = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
 
 /**
  * An ACP agent's updates as Gram's events: one assistant message per turn, its thinking and text
@@ -88,6 +122,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let contextTokens: number | undefined;
   let contextWindow: number | undefined;
   const asked = new Set<RequestId>();
+  let shownPlan: string | undefined;
+  let unreadPlan: ReadonlyArray<PlanItem> | undefined;
+  const planEvents = budget(ACP_LIMITS.planEvents);
+  const notices = budget(ACP_LIMITS.notices);
+  const drop = dropLog(options.log);
 
   const chunk = (t: Turn, c: GramUIMessageChunk): AgentEvent => ({
     type: "chunk",
@@ -216,11 +255,63 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     );
   };
 
+  const showPlan = (items: ReadonlyArray<PlanItem>, out: Array<AgentEvent>) => {
+    const shown = JSON.stringify(items);
+    if (shown === shownPlan) return;
+    shownPlan = shown;
+    out.push({ type: "plan", items });
+  };
+
+  const plan = (input: Json, out: Array<AgentEvent>) => {
+    const entries = input["entries"];
+    if (!Array.isArray(entries)) return drop("plan", "it has no entries");
+    if (!planEvents.take()) {
+      unreadPlan = planItemsOf(entries);
+      return drop(
+        "plan",
+        "the turn has shown as many plans as Gram shows; the latest shows at its end",
+      );
+    }
+    unreadPlan = undefined;
+    showPlan(planItemsOf(entries), out);
+  };
+
+  const showUnreadPlan = (out: Array<AgentEvent>) => {
+    const items = unreadPlan;
+    unreadPlan = undefined;
+    if (items !== undefined) showPlan(items, out);
+  };
+
+  const notice = (input: Json, out: Array<AgentEvent>) => {
+    const title = text(input["title"]);
+    if (title === undefined || title.trim() === "") return drop("notice", "it has no title");
+    if (!notices.take()) return drop("notice", "the turn has shown as many notices as Gram shows");
+    const shown = agentNotice(
+      options.agentName,
+      title,
+      text(input["description"]),
+      text(input["severity"]) ?? "",
+    );
+    out.push({ type: "notice", ...shown });
+  };
+
   const update = (input: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
+    const kind = text(input["sessionUpdate"]) ?? "";
+    switch (kind) {
+      case "plan":
+        plan(input, out);
+        return out;
+      case "notice":
+        notice(input, out);
+        return out;
+    }
     const t = turn;
-    if (t === undefined) return out;
-    switch (input["sessionUpdate"]) {
+    if (t === undefined) {
+      if (!CORE_KINDS.has(kind)) drop(kind, "it came outside a turn");
+      return out;
+    }
+    switch (kind) {
       case "agent_message_chunk":
         append("text", text(record(input["content"])["text"]) ?? "", out);
         break;
@@ -233,8 +324,8 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       case "tool_call_update":
         finishTool(input, out);
         break;
-      default:
-        options.extension?.(input, {
+      default: {
+        const handled = options.extension?.(input, {
           endStep: () => endStep(t, out),
           setContextTokens: (tokens) => {
             if (tokens > 0) contextTokens = tokens;
@@ -250,19 +341,16 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
             pendingUsage = tokens;
           },
         });
+        if (handled !== true) drop(kind, "Gram doesn't show it");
         break;
+      }
     }
     return out;
   };
 
-  const ended = (
-    stopReason: string | undefined,
-    error?: string,
-    result?: Json,
-  ): ReadonlyArray<AgentEvent> => {
-    const out: Array<AgentEvent> = [];
+  const flush = (out: Array<AgentEvent>, interrupted: boolean, result?: Json) => {
+    showUnreadPlan(out);
     const t = turn;
-    const interrupted = stopReason === "cancelled";
     if (t !== undefined) {
       for (const [id, tool] of t.tools) {
         if (tool.done) continue;
@@ -282,7 +370,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     }
     const reported = result === undefined ? undefined : options.promptUsage?.(result);
     if (reported !== undefined) pendingUsage = reported;
-    if (pendingUsage !== undefined)
+    if (pendingUsage !== undefined) {
       out.push({
         type: "usage",
         tokens: pendingUsage,
@@ -290,9 +378,20 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
         ...(contextTokens === undefined ? {} : { contextTokens }),
         ...(contextWindow === undefined ? {} : { contextWindow }),
       });
+    }
     pendingUsage = undefined;
     for (const id of asked) out.push({ type: "requestResolved", requestId: id });
     asked.clear();
+  };
+
+  const ended = (
+    stopReason: string | undefined,
+    error?: string,
+    result?: Json,
+  ): ReadonlyArray<AgentEvent> => {
+    const out: Array<AgentEvent> = [];
+    const interrupted = stopReason === "cancelled";
+    flush(out, interrupted, result);
     if (error !== undefined) out.push({ type: "turnEnd", reason: "error", error });
     else if (interrupted) out.push({ type: "turnEnd", reason: "interrupted" });
     else if (stopReason === "max_turn_requests") out.push({ type: "turnEnd", reason: "maxTurns" });
@@ -334,15 +433,47 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     return out;
   };
 
+  const question = (
+    requestId: RequestId,
+    questions: ReadonlyArray<Question>,
+    toolCallId: string | undefined,
+    message?: string,
+  ): ReadonlyArray<AgentEvent> => {
+    const request: QuestionRequest = {
+      kind: "question",
+      id: requestId,
+      personOnly: true,
+      ...(message === undefined ? {} : { formMessage: message }),
+      ...(toolCallId !== undefined && turn?.tools.has(toolCallId) === true
+        ? { toolUseId: toolCallId }
+        : {}),
+      questions,
+    };
+    asked.add(requestId);
+    return [
+      { type: "request", request },
+      { type: "status", status: "awaitingInput" },
+    ];
+  };
+
   return {
     update,
     started: () => {
       const out: Array<AgentEvent> = [];
+      showUnreadPlan(out);
+      planEvents.reset();
+      notices.reset();
       ensureTurn(out);
       return out;
     },
     ended,
+    exited: () => {
+      const out: Array<AgentEvent> = [];
+      flush(out, false);
+      return out;
+    },
     permission,
+    question,
     resolved: (requestId) => {
       if (!asked.delete(requestId)) return [];
       return [

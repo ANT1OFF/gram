@@ -1,4 +1,4 @@
-import type { Thread, WorkerError } from "@gram/contracts";
+import { isProviderRefusal, type Thread, type WorkerError } from "@gram/contracts";
 
 /** A thread's `lastError` as the ledger and the `workerError` wake carry it. */
 export const workerErrorOf = (thread: Thread): WorkerError | undefined => {
@@ -9,6 +9,7 @@ export const workerErrorOf = (thread: Thread): WorkerError | undefined => {
     ...(error.httpStatus === undefined ? {} : { httpStatus: error.httpStatus }),
     text: error.text,
     ...(error.machineLost === undefined ? {} : { lostMachine: true as const }),
+    ...(isProviderRefusal(error) ? { refused: true as const } : {}),
     ...(error.action === undefined ? {} : { action: error.action }),
   };
 };

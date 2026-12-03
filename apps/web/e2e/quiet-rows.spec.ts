@@ -115,11 +115,17 @@ test("a feature with nothing to report is one line, and one that waits keeps its
 }) => {
   await openRealistic(page);
   // The morning's three workers at work, each alone on its feature with no PR yet: a line each,
-  // its name, its worker and what the worker does, with no box and no stage line.
+  // its worker and what the worker does, with no box and no stage line. The feature's name isn't
+  // written beside the worker's title, which says the same; its sheet is the line's last button.
   const calm = page.locator('[data-testid="feature-card"][data-calm="true"]');
   await expect(calm).toHaveCount(3);
   const first = calm.first();
   await expect(first.getByTestId("worker-link")).toBeVisible();
+  const feature = await first.getAttribute("data-feature");
+  await expect(first).not.toContainText(feature!);
+  await expect(first.getByTestId("feature-card-open")).toHaveAccessibleName(
+    `Open feature ${feature}`,
+  );
   await expect(first.getByTestId("feature-card-now")).not.toBeEmpty();
   await expect(first.getByTestId("feature-card-stations")).toHaveCount(0);
   expect(await first.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("0px");

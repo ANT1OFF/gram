@@ -1,10 +1,20 @@
+import { CHART_SLOTS, chartColors } from "./charts.ts";
 import { derivePalette, type Mode, type Palette, type SemanticColors } from "./palette.ts";
 import { DEFAULT_PALETTE_ID, PRESET_PALETTES } from "./presets.ts";
 
-/** One mode of the default pair: the preset's id and every semantic colour it derives. */
+/** The names of the chart colours in `palette.json`: `chart-1` to `chart-8`. */
+export const CHART_COLOR_KEYS: readonly string[] = Array.from(
+  { length: CHART_SLOTS },
+  (_, slot) => `chart-${slot + 1}`,
+);
+
+/**
+ * One mode of the default pair: the preset's id, every semantic colour it derives, and its chart
+ * colours as `chart-1` (the accent) to `chart-8`.
+ */
 export interface PaletteDataMode {
   id: string;
-  colors: SemanticColors;
+  colors: SemanticColors & Record<string, string>;
 }
 
 /**
@@ -30,7 +40,15 @@ export function defaultPaletteData(): PaletteData {
   }
   const byMode = (mode: Mode): PaletteDataMode => {
     const palette = chosen.mode === mode ? chosen : pair;
-    return { id: palette.id, colors: derivePalette(palette).colors };
+    const { colors } = derivePalette(palette);
+    const charts = chartColors(mode, colors.accent);
+    return {
+      id: palette.id,
+      colors: {
+        ...colors,
+        ...Object.fromEntries(CHART_COLOR_KEYS.map((key, slot) => [key, charts[slot]!])),
+      },
+    };
   };
   return { defaultPaletteId: DEFAULT_PALETTE_ID, light: byMode("light"), dark: byMode("dark") };
 }

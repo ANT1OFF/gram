@@ -103,6 +103,22 @@ const clashes = (page: Page) =>
     return found;
   });
 
+/**
+ * The bar's fold once it has held for a few frames. The bar refits a frame after what it carries
+ * changes (a route, Conversation only), so a fold read sooner can be one it is about to leave.
+ */
+const settledFold = (page: Page) =>
+  page.getByTestId("shell-titlebar").evaluate(async (bar) => {
+    let last = bar.getAttribute("data-fold");
+    for (let still = 0; still < 5;) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = bar.getAttribute("data-fold");
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
+    return last;
+  });
+
 /** Each kind of thread the bar carries, with Conversation only off and on. */
 const expectFitsForEach = async (page: Page, threads: readonly string[]) => {
   for (const threadId of threads) {
@@ -113,6 +129,7 @@ const expectFitsForEach = async (page: Page, threads: readonly string[]) => {
       const toggle = page.getByTestId("shell-titlebar").getByTestId("conversation-only");
       const menu = page.getByTestId("titlebar-overflow");
       // Folded, the switch is View ▸ Conversation only in the "…".
+      await settledFold(page);
       if ((await toggle.getAttribute("aria-pressed")) !== String(on)) {
         if (await toggle.isVisible()) await toggle.click();
         else {
@@ -159,7 +176,7 @@ for (const width of [1024, 1440]) {
     // Settings is at the bar's left, or folded from there into the "…".
     await routeTo(page, `/t/${made.inReview}`);
     await expect(bar).toHaveAttribute("data-carries", "thread");
-    if ((await bar.getAttribute("data-fold")) === "4") {
+    if ((await settledFold(page)) === "4") {
       await expect(bar.getByTestId("top-left-nav")).toBeHidden();
       await page.getByTestId("titlebar-overflow").click();
       await expect(page.getByTestId("phone-menu-settings")).toBeVisible();

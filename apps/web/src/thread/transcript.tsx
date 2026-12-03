@@ -941,14 +941,13 @@ export function Transcript({
                       <Button
                         variant="ghost"
                         size="sm"
-                        disabled={loadingEarlier}
+                        pending={loadingEarlier}
+                        pendingLabel="Loading earlier messages…"
                         onClick={() => onLoadEarlier?.(true)}
                       >
-                        {loadingEarlier
-                          ? "Loading earlier messages…"
-                          : earlierFailed
-                            ? "Couldn't load earlier messages. Try again"
-                            : "Show earlier messages"}
+                        {earlierFailed
+                          ? "Couldn't load earlier messages. Try again"
+                          : "Show earlier messages"}
                       </Button>
                     </div>
                   ) : null}

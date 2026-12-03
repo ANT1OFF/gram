@@ -8,10 +8,19 @@ import {
 } from "@gram/contracts";
 import { isSharedHeldName, isSharedPath, isSharedWorkspaceId } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { keyOf, type SharedRoundsSeen } from "./copy-status.ts";
 import type { SharedLog, SharedVersion } from "./shared-log.ts";
-import { SharedRefused, type SharedStore, type SharedStoreAccess } from "./shared-store.ts";
+import {
+  SHARED_ARCHIVE_KEEP_FOR,
+  SHARED_STORE_KEEP_FOR,
+  SharedRefused,
+  type SharedStore,
+  type SharedStoreAccess,
+  type SharedStoreChanging,
+} from "./shared-store.ts";
+import { byPath, restorableArchives, sharedWrites } from "./writes.ts";
 
 /** The most rows one `shared_ls` or `shared_history` answer holds. */
 export const SHARED_LIST_ROWS_MAX = 500;
@@ -28,6 +37,8 @@ export interface SharedLsQuery {
   readonly sort?: "size" | "age" | "read";
   /** A thread id, or `me`. */
   readonly writer?: string;
+  /** List what `shared_archive` took out, while it can be restored, in place of the live files. */
+  readonly archived?: boolean;
   readonly limit?: number;
   /** Where to start in the sorted listing: the last answer's `next`. */
   readonly offset?: number;
@@ -132,18 +143,28 @@ const bounded = (value: number | undefined, fallback: number) =>
   Math.max(1, Math.min(value ?? fallback, SHARED_LIST_ROWS_MAX));
 
 /**
- * The read-only tools' answers on a workspace's shared folder, from the log as it is, in the store
- * worker, with when the store last listed the folder into it. They change nothing: the store's own
- * listing, every few seconds, is what brings the log in step with the folder.
+ * The tools' work on a workspace's shared folder. The read-only ones answer from the log as it
+ * is, in the store worker, with when the store last listed the folder into it. They change
+ * nothing: the store's own listing, every few seconds, is what brings the log in step with the
+ * folder. The ones that write (`sharedWrites`) start the folder and its store as a session does,
+ * and act once a listing has logged what the folder holds.
  */
 export const sharedManage = (deps: {
   readonly store: SharedStore | undefined;
   readonly log: SharedLog | undefined;
   /** Where the control plane's copy of a workspace's folder is, without making or opening it. */
   readonly rootOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
+  /** Starts the workspace's folder and store, as a session's does: for the tools that write. */
+  readonly folderOf: (workspaceId: WorkspaceId) => Effect.Effect<string | undefined>;
   readonly rounds: SharedRoundsSeen;
   readonly threads: Effect.Effect<ReadonlyArray<Thread>>;
+  readonly keepFor?: Duration.Input;
+  readonly archiveKeepFor?: Duration.Input;
 }) => {
+  const keepMs = Duration.toMillis(Duration.fromInputUnsafe(deps.keepFor ?? SHARED_STORE_KEEP_FOR));
+  const archiveKeepMs = Duration.toMillis(
+    Duration.fromInputUnsafe(deps.archiveKeepFor ?? SHARED_ARCHIVE_KEEP_FOR),
+  );
   const titles = deps.threads.pipe(
     Effect.map((threads) => new Map(threads.map((thread) => [thread.id, thread.title]))),
     Effect.catchCause(() => Effect.succeed(new Map<ThreadId, string>())),
@@ -162,11 +183,28 @@ export const sharedManage = (deps: {
       return yield* store.act(workspaceId, (access) => use(access, workspaceId));
     });
 
+  const changing = <A>(
+    thread: Thread,
+    use: (access: SharedStoreChanging, workspaceId: WorkspaceId) => Effect.Effect<A, SharedRefused>,
+  ) =>
+    Effect.gen(function* () {
+      const workspaceId = workspaceOf(thread);
+      if (workspaceId === undefined) return yield* refuse("This thread has no shared folder.");
+      const store = deps.store;
+      if (store === undefined)
+        return yield* refuse("This server keeps no log of the shared folder to change it by.");
+      if ((yield* deps.folderOf(workspaceId)) === undefined)
+        return yield* refuse("The shared folder can't be opened just now; the app's log says why.");
+      return yield* store.change(workspaceId, (access) => use(access, workspaceId));
+    });
+
   const hereFor = (thread: Thread, workspaceId: WorkspaceId) => {
     const checkout = effectiveCheckout(thread);
     if (isLocalHost(checkout)) return () => true;
-    const agreed = deps.rounds.get(keyOf(hostOf(checkout), workspaceId))?.agreed ?? {};
-    return (version: SharedVersion) => agreed[version.path] === version.sha256;
+    const last = deps.rounds.get(keyOf(hostOf(checkout), workspaceId));
+    const agreed = last?.agreed ?? {};
+    return (version: SharedVersion) =>
+      agreed[version.path] === version.sha256 && last?.here.has(version.path) === true;
   };
 
   const ls = (thread: Thread, query: SharedLsQuery) =>
@@ -177,6 +215,52 @@ export const sharedManage = (deps: {
         const inPrefix = under(prefix);
         const titled = yield* titles;
         const reads = yield* access.log.reads(workspaceId).pipe(Effect.orDie);
+        if (query.archived === true) {
+          const now = yield* Clock.currentTimeMillis;
+          const bodies = yield* access.log.lastBodies(workspaceId).pipe(Effect.orDie);
+          const archived = (yield* restorableArchives(
+            access,
+            bodies,
+            inPrefix,
+            (at) => at + archiveKeepMs,
+            now,
+          )).filter(({ body }) => writer === undefined || body.threadId === writer);
+          const readOf = (path: string) => reads.get(path) ?? Number.NEGATIVE_INFINITY;
+          const ordered = archived.toSorted((a, b) =>
+            query.sort === "size"
+              ? b.body.size - a.body.size || byPath(a.entry.path, b.entry.path)
+              : query.sort === "age"
+                ? a.body.at - b.body.at || byPath(a.entry.path, b.entry.path)
+                : query.sort === "read"
+                  ? readOf(a.entry.path) - readOf(b.entry.path) ||
+                    a.body.at - b.body.at ||
+                    byPath(a.entry.path, b.entry.path)
+                  : byPath(a.entry.path, b.entry.path),
+          );
+          const from = Math.max(0, query.offset ?? 0);
+          const shown = ordered
+            .slice(from, from + bounded(query.limit, ROWS_DEFAULT))
+            .map(({ entry, body }) => {
+              const by = writerOf(titled, body.threadId);
+              const archivedBy = writerOf(titled, entry.threadId);
+              return {
+                path: named(entry.path),
+                size: body.size,
+                ...(by === undefined ? {} : { writer: by }),
+                written: iso(body.at),
+                archivedAt: iso(entry.at),
+                ...(archivedBy === undefined ? {} : { archivedBy }),
+                restorableAtMostUntil: iso(entry.at + archiveKeepMs),
+              };
+            });
+          return answerWithinBytes(shown, from, ordered.length, (rows, next) => ({
+            archived: rows,
+            total: archived.length,
+            bytes: archived.reduce((sum, { body }) => sum + body.size, 0),
+            ...(next === undefined ? {} : { next }),
+            ...listedOf(access.listed),
+          }));
+        }
         const here = hereFor(thread, workspaceId);
         const live = [...access.latest.values()].filter(
           (entry) =>
@@ -248,7 +332,14 @@ export const sharedManage = (deps: {
           const current = entry.seq === latest.seq;
           return {
             version: entry.seq,
-            change: entry.sha256 === undefined ? "deleted" : "written",
+            change:
+              entry.sha256 === undefined
+                ? entry.cause === "archive"
+                  ? "archived"
+                  : "deleted"
+                : entry.cause === "restore"
+                  ? "restored"
+                  : "written",
             at: iso(entry.at),
             ...(entry.sha256 === undefined
               ? {}
@@ -286,7 +377,23 @@ export const sharedManage = (deps: {
     return workspaceId === undefined ? Effect.succeed(undefined) : deps.rootOf(workspaceId);
   };
 
-  return { ls, history, noteRead: noteToolRead, rootOf };
+  const writes = sharedWrites({
+    changing,
+    pathOf: sharedPathOf,
+    prefixOf: (input) =>
+      prefixOf(input).pipe(
+        Effect.filterOrFail(
+          (prefix) => prefix !== "",
+          () => refuse("Name a folder (or file) in the shared folder, not the whole of it."),
+        ),
+      ),
+    under,
+    keepMs,
+    archiveKeepMs,
+    bytesMax: SHARED_LIST_BYTES_MAX,
+  });
+
+  return { ls, history, noteRead: noteToolRead, rootOf, ...writes };
 };
 
 export type SharedManage = ReturnType<typeof sharedManage>;

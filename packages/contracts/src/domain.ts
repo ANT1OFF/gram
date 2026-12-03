@@ -1432,6 +1432,18 @@ export const QuestionRequest = Schema.Struct({
   kind: Schema.Literal("question"),
   ...requestFields,
   questions: Schema.Array(Question),
+  /**
+   * A form the agent asked the person to fill in (an ACP elicitation): only a person's own answer
+   * reaches it, never an orchestrator's, a helper's or a hook's. Only a session the control plane
+   * opened with `HostSessionOpen.personAnswersForms` asks one, so a peer that would drop this field
+   * never gets one.
+   */
+  personOnly: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The agent's message over a form with no fields (`personOnly`), drawn as the agent's words in
+   * the card, apart from Gram's own step that continues or declines it.
+   */
+  formMessage: Schema.optionalKey(Schema.String),
 });
 export type QuestionRequest = typeof QuestionRequest.Type;
 

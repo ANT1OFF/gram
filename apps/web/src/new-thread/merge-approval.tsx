@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion";
-import { SEGMENT, SEGMENT_SLAB, SEGMENT_TRACK } from "@/settings/fields";
+import { SEGMENT, SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { useWorkspaceChanges } from "@/settings/workspace-actions";
 import { autonomyNeedsConfirm } from "@/settings/workspace-settings-model";
 

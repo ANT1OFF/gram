@@ -1,3 +1,4 @@
+import { CHART_COLORS } from "./charts.ts";
 import {
   DEFAULT_LOOK_ID,
   LOOK_IDS,
@@ -130,6 +131,19 @@ export function paletteVariables(resolved: ResolvedPalette): CssVariables {
   return vars;
 }
 
+/**
+ * Chart colours for a mode, `--chart-1` to `--chart-8`: the first follows the palette's accent,
+ * the rest are the mode's own. They are the same in every palette of a mode, so the stylesheet
+ * holds them once per mode and not once per palette.
+ */
+export function chartVariables(mode: Mode): CssVariables {
+  const vars: CssVariables = { "--chart-1": "var(--accent)" };
+  CHART_COLORS[mode].forEach((color, i) => {
+    vars[`--chart-${i + 2}`] = color;
+  });
+  return vars;
+}
+
 export interface ThemeSelection {
   look: LookId;
   palette: string;
@@ -148,6 +162,7 @@ export function themeVariables(
   return {
     ...lookVariables(LOOKS[selection.look]),
     ...paletteVariables(derivePalette(palette, selection.contrast)),
+    ...chartVariables(palette.mode),
   };
 }
 
@@ -187,10 +202,16 @@ export function generateThemeCss(
 export const SAFE_PALETTE_ID = /^[A-Za-z0-9_.:~-]{1,200}$/;
 
 /** The `[data-palette]` blocks for a palette at standard and more contrast. */
-export function paletteCss(palette: Palette, { isDefault = false } = {}): string {
+export function paletteCss(
+  palette: Palette,
+  { isDefault = false, within }: { isDefault?: boolean; within?: { backdrop: string } } = {},
+): string {
   if (!SAFE_PALETTE_ID.test(palette.id))
     throw new Error(`Not a palette id: ${JSON.stringify(palette.id)}`);
-  const selector = `[data-palette="${palette.id}"]`;
+  if (within && !SAFE_PALETTE_ID.test(within.backdrop))
+    throw new Error(`Not a backdrop id: ${JSON.stringify(within.backdrop)}`);
+  const scope = within ? `[data-backdrop="${within.backdrop}"]` : "";
+  const selector = `${scope}[data-palette="${palette.id}"]`;
   return (
     cssBlock(
       isDefault ? [":where(:root)", selector] : [selector],
@@ -224,6 +245,16 @@ export function generateStylesheet(palettes: readonly Palette[] = PRESET_PALETTE
   );
   for (const palette of palettes) {
     parts.push(paletteCss(palette, { isDefault: palette.id === DEFAULT_PALETTE_ID }));
+  }
+  const defaultMode = palettes.find((palette) => palette.id === DEFAULT_PALETTE_ID)?.mode ?? "dark";
+  const otherMode: Mode = defaultMode === "dark" ? "light" : "dark";
+  for (const mode of [defaultMode, otherMode]) {
+    const selectors = [`:where([data-mode="${mode}"])`];
+    parts.push(
+      cssBlock(mode === defaultMode ? [":where(:root)", ...selectors] : selectors, {
+        ...chartVariables(mode),
+      }),
+    );
   }
   return parts.filter(Boolean).join("\n");
 }

@@ -555,6 +555,11 @@ const sharedReads = Effect.gen(function* () {
   )`;
 });
 
+const sharedLogCause = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE shared_log ADD COLUMN cause TEXT`;
+});
+
 export const migrations = {
   "0001_baseline": baseline,
   "0002_merge_freezes": mergeFreezes,
@@ -578,6 +583,7 @@ export const migrations = {
   "0020_wait_wakes": waitWakes,
   "0021_shared_log": sharedLog,
   "0022_shared_reads": sharedReads,
+  "0023_shared_log_cause": sharedLogCause,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

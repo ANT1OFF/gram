@@ -8,10 +8,17 @@ import { openPanelTab } from "../e2e/panel-tab";
 import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
+import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
+import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
+import { PALETTE_NEXT_SHOTS } from "./palette-next-shots";
+import { openRealisticMorning, seedMockSettings } from "./realistic";
+import { SIDEBAR_ORDER_SHOTS } from "./sidebar-order-shots";
 import { PATH_MENTION_SHOTS } from "./path-mention-shots";
+import { SELECTION_NOTE_SHOTS } from "./selection-note-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
+import { WORKSPACE_SETTINGS_SHOTS } from "./workspace-settings-shots";
 
 // The screens `bun run --filter @gram/web pr:shots` can capture for a PR's before/after images.
 // The working tree's list drives both runs: the base checkout serves the app, these drive it. So a
@@ -50,22 +57,7 @@ const FLAKY_AT_APPROVAL_MS = 38_000;
 /** How long that turn took in all, once its approval is allowed. */
 export const FLAKY_DONE_MS = 72_000;
 
-/**
- * Merges `patch` into the mock's settings before each load. The mock keeps them in sessionStorage
- * and fills a partial save in from the defaults; merging keeps what an earlier seed set.
- */
-export const seedMockSettings = (page: Page, patch: Record<string, unknown>) =>
-  page.addInitScript((seed) => {
-    const key = "gram.mock.settings";
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? "{}") as Record<string, unknown>;
-    for (const [field, value] of Object.entries(seed)) {
-      saved[field] = {
-        ...(saved[field] as object | undefined),
-        ...(value as object),
-      };
-    }
-    sessionStorage.setItem(key, JSON.stringify(saved));
-  }, patch);
+export { seedMockSettings };
 
 /**
  * Dismisses the setup banner when it still shows. Shown once, it folds to the title bar's chip at
@@ -1414,20 +1406,6 @@ const EMPTY_STATE_SHOTS: readonly Shot[] = [
     },
   },
 ];
-
-/** The realistic morning (`mock-realistic.ts`) on `/`, the right panel closed; what it made. */
-const openRealisticMorning = async (page: Page) => {
-  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
-  await seedMockSettings(page, { panel: { open: false } });
-  await page.setViewportSize({ width: 1728, height: 1095 });
-  await page.goto("/");
-  await page.getByTestId("app-shell").waitFor();
-  return page.evaluate(async () => {
-    const made = await window.gramMock!.startedRealistic();
-    if (made === undefined) throw new Error("the mock did not start with the realistic scenario");
-    return made;
-  });
-};
 
 /**
  * The realistic orchestrator's update that holds its check on #142, opened to the tool calls and
@@ -3181,6 +3159,7 @@ export const SHOTS: readonly Shot[] = [
   ...MACHINE_MARKER_SHOTS,
   ...SENT_WORKER_SHOTS,
   ...START_FROM_SHOTS,
+  ...WORKSPACE_SETTINGS_SHOTS,
   ...OLDER_SERVER_SHOTS,
   ...KEPT_WORK_GONE_SHOTS,
   ...PHONE_ACCESS_SHOTS,
@@ -3189,6 +3168,7 @@ export const SHOTS: readonly Shot[] = [
   ...REVIEW_SHOTS,
   ...STATE_TRUTH_SHOTS,
   ...SNOOZE_SHOTS,
+  ...SIDEBAR_ORDER_SHOTS,
   ...NOTICE_SHOTS,
   ...PANEL_TAB_SHOTS,
   ...COMPOSER_TOOLBAR_SHOTS,
@@ -6467,6 +6447,26 @@ export const SHOTS: readonly Shot[] = [
     element: (page) => page.getByTestId("transcript"),
   },
   {
+    name: "orchestrator-merged-lines",
+    title:
+      "The realistic orchestrator's morning merges opened: a flat line for each finished feature",
+    open: async (page) => {
+      const made = await openRealisticMorning(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await openOrchestrator(page, made.orchestratorThreadId);
+      await page.getByLabel("Message", { exact: true }).waitFor();
+      const run = page
+        .getByTestId("update-run")
+        .filter({ has: page.getByTestId("update-run-words").getByText(/^\d+ merged$/) });
+      await run.getByTestId("update-run-toggle").click();
+      const lines = run.locator('[data-testid="feature-card"][data-flat="true"]');
+      await expect(lines.first()).toBeVisible();
+      await run.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await page.mouse.move(700, 890);
+    },
+    element: (page) => page.getByTestId("transcript"),
+  },
+  {
     name: "workers-list",
     title: "⌘J: every worker of the workspace, in the right panel's Workers tab",
     open: async (page) => {
@@ -6795,7 +6795,11 @@ export const SHOTS: readonly Shot[] = [
   ...NAVIGATION_SHOTS,
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
+  ...PENDING_BUTTON_SHOTS,
+  ...PALETTE_NEXT_SHOTS,
   ...PATH_MENTION_SHOTS,
+  ...AGENT_CONTEXT_SHOTS,
+  ...SELECTION_NOTE_SHOTS,
 ];
 
 /**

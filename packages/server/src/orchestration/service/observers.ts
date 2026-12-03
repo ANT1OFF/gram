@@ -53,6 +53,7 @@ import {
   modeAfterDowngrade,
   overlapPairs,
   baseMovedText,
+  pendingKind,
   requestWakeMs,
   USER_HOLD_IDLE_MS,
   userHoldLapsesAt,
@@ -829,16 +830,15 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       const thread = yield* findThread(threadId);
       if (seen === undefined || workspaceId === undefined || request === undefined) return;
       const pendingMs = (yield* Clock.currentTimeMillis) - seen.at;
-      const dueAfter = requestWakeMs(request.kind);
-      if (pendingMs <= dueAfter) {
+      const dueAfter = requestWakeMs(pendingKind(request));
+      if (pendingMs <= dueAfter)
         return yield* armRequestTimer(threadId, requestId, dueAfter - pendingMs);
-      }
       yield* wakeFor(
         workspaceId,
         {
           type: "requestPending",
           worker: thread?.title ?? threadId,
-          kind: request.kind,
+          kind: pendingKind(request),
           pendingMs,
         },
         thread,

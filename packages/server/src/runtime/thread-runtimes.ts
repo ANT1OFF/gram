@@ -111,7 +111,7 @@ import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
 import { makeThreadLifecycle, makeCloseMethods } from "./thread-lifecycle.ts";
 import { makeAgentEvents } from "./agent-events.ts";
-import { sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
+import { SHARED_NAMED_STEER_WAIT, sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
 import { EventSink } from "../embedding/event-sink.ts";
 import { makeHookedRequests } from "../embedding/hooked-requests.ts";
@@ -962,6 +962,12 @@ const make = Effect.gen(function* () {
       shutdownFailed = true;
     },
     sharedFolder: (thread) => sessionFolder(sharedFolders, thread),
+    ...(sharedFolders === undefined
+      ? {}
+      : {
+          namedShared: (thread, text, steer) =>
+            sharedFolders.bringNamed(thread, text, steer ? SHARED_NAMED_STEER_WAIT : undefined),
+        }),
     workerHosts,
     currentAppTools: () => appTools,
   });

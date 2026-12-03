@@ -29,6 +29,24 @@ export const isSpendCap = (failure: {
   readonly httpStatus?: number | undefined;
 }): boolean => failure.kind === "costGuard" && failure.httpStatus === 402;
 
+const SAFETY_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "cyberPolicy",
+  "misalignmentPolicyViolation",
+]);
+
+/**
+ * The provider's safety policy refused the turn, by the agent's code for it (Codex's `cyberPolicy`:
+ * "This content was flagged for possible cybersecurity risk"): the model API worked and declined
+ * the request itself. Not a crash: the session is still there and takes the next message, but the
+ * same request sent again is refused again, so it is never retried as it was. Told by the agent's
+ * code, so joined machines of any release carry it.
+ */
+export const isProviderRefusal = (failure: {
+  readonly retryable: boolean;
+  readonly code?: string | undefined;
+}): boolean =>
+  !failure.retryable && failure.code !== undefined && SAFETY_REFUSAL_CODES.has(failure.code);
+
 /**
  * A gateway's refusal of a model it grants the caller no use of ("This agent is not allowed to use
  * the model …"), a `modelUnavailable` failure that its status (403) would read as a refused key.

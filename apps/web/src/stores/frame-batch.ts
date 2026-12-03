@@ -26,26 +26,32 @@ const nextTask: Schedule = (run) => {
  * The next frame, or 50 ms where frames are late. A hidden window draws no frames and holds its
  * timers to a second or more, while its events (a notification to raise, the dock badge) must
  * still land at once: there, and once the window hides, the batch runs in a task of its own.
+ * Whichever of these comes first runs it, once: the others are cancelled.
  */
 export const nextFrame: Schedule = (run) => {
   if (typeof document === "undefined" || typeof requestAnimationFrame !== "function") {
     const timer = setTimeout(run, 0);
     return () => clearTimeout(timer);
   }
-  if (document.visibilityState === "hidden") return nextTask(run);
+  if (document.hidden) return nextTask(run);
   let cancelTask: (() => void) | undefined;
-  const hidden = () => {
-    if (document.visibilityState === "hidden") cancelTask ??= nextTask(run);
+  const once = () => {
+    cancel();
+    run();
   };
-  const frame = requestAnimationFrame(run);
-  const timer = setTimeout(run, FALLBACK_MS);
+  const hidden = () => {
+    if (document.hidden) cancelTask ??= nextTask(once);
+  };
+  const frame = requestAnimationFrame(once);
+  const timer = setTimeout(once, FALLBACK_MS);
   document.addEventListener("visibilitychange", hidden);
-  return () => {
+  const cancel = () => {
     cancelAnimationFrame(frame);
     clearTimeout(timer);
     cancelTask?.();
     document.removeEventListener("visibilitychange", hidden);
   };
+  return cancel;
 };
 
 export interface FrameBatch<T> {

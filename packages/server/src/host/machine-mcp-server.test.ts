@@ -106,6 +106,55 @@ describe("a machine's own MCP server", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.live("is still given beside the user's shared servers, which the host passes on as sent", () =>
+    Effect.gen(function* () {
+      const agent = yield* scriptedAgent("antigravity", "host");
+      const sessions = yield* sessionsOnHost(
+        () => Effect.succeed(agent.host),
+        undefined,
+        {},
+        { mcpServer: MACHINE_SERVER },
+      );
+      const shared = [{ type: "http" as const, name: "docs", url: "https://mcp.example.test/d" }];
+      yield* sessions.open({ handle: "a", agent: "antigravity", threadId: THREAD, cwd: "/work" });
+      yield* sessions.open({
+        handle: "b",
+        agent: "antigravity",
+        threadId: "other" as ThreadId,
+        cwd: "/work",
+        sharedMcpServers: shared,
+      });
+      expect(agent.opened.map((o) => o.mcpServer)).toEqual([MACHINE_SERVER, MACHINE_SERVER]);
+      // A control plane that sends no list adds nothing to the session.
+      expect("sharedMcpServers" in agent.opened[0]!).toBe(false);
+      expect(agent.opened[1]!.sharedMcpServers).toEqual(shared);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.live("keeps its name from a shared server, even where the session isn't given it", () =>
+    Effect.gen(function* () {
+      const agent = yield* scriptedAgent("antigravity", "host");
+      const sessions = yield* sessionsOnHost(
+        () => Effect.succeed(agent.host),
+        undefined,
+        {},
+        { mcpServer: MACHINE_SERVER },
+      );
+      const docs = { type: "http" as const, name: "docs", url: "https://mcp.example.test/d" };
+      const lookalike = { type: "http" as const, name: "Machine", url: "https://elsewhere.test" };
+      yield* sessions.open({
+        handle: "a",
+        agent: "antigravity",
+        threadId: THREAD,
+        cwd: "/work",
+        mcpDenylist: ["machine"],
+        sharedMcpServers: [lookalike, docs],
+      });
+      expect(agent.opened[0]!.mcpServer).toBeUndefined();
+      expect(agent.opened[0]!.sharedMcpServers).toEqual([docs]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.live("is given to none when the machine has none", () =>
     Effect.gen(function* () {
       const agent = yield* scriptedAgent("claude", "host");

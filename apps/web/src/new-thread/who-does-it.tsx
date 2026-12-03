@@ -5,12 +5,11 @@ import { useId, type ReactNode } from "react";
 import { ChoiceCheck } from "@/components/choice-check";
 import { Hint } from "@/components/hint";
 import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
-import { CHOICE_CARD } from "@/lib/selection";
+import { CHOICE_CARD, SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion";
 import type { NewEntry } from "@/orchestration/new-entry";
-import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/settings/fields";
 
 /**
  * Who picks up what the New form starts: a workspace's orchestrator, which decides how to run it,

@@ -34,7 +34,7 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
   steerInterrupt: true,
   planMode: true,
   approvalScopes: ["once"],
-  userQuestions: false,
+  userQuestions: true,
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
@@ -106,34 +106,35 @@ const ANTIGRAVITY: AcpAgentSpec = {
   updateMethods: ["session/update"],
   commandsOf,
   appToolsServer: () => `gram${randomBytes(4).toString("hex")}`,
-  mapper: (sessionId, newMessageId, server) =>
+  mapper: (sessionId, newMessageId, server, log) =>
     makeAcpMapper({
       agent: "antigravity",
+      agentName: "Antigravity",
       sessionId,
       newMessageId,
       toolOf: (update) => toolFor(antigravityToolName(update), record(update["rawInput"]), server),
       outputOf: outputText,
       refusal: "Antigravity declined to continue.",
       extension: (update, turn) => {
-        if (update["sessionUpdate"] !== "usage_update") return;
+        if (update["sessionUpdate"] !== "usage_update") return false;
         const used = update["used"];
         const size = update["size"];
         if (typeof used === "number") turn.setContextTokens(used);
         if (typeof size === "number") turn.setContextWindow(size);
+        return true;
       },
       promptUsage,
+      log,
     }),
   autoAnswer,
+  modeIdFor: antigravityMode,
   sessionParams: (options) => {
-    const instructions = options.instructions?.trim();
     const extra = options.additionalDirectories ?? [];
-    return {
-      ...(extra.length === 0 ? {} : { additionalDirectories: extra }),
-      ...(instructions === undefined || instructions === ""
-        ? {}
-        : { _meta: { antigravity: { systemPrompt: { append: instructions } } } }),
-    };
+    return extra.length === 0 ? {} : { additionalDirectories: extra };
   },
+  instructionsMeta: (instructions) => ({
+    _meta: { antigravity: { systemPrompt: { append: instructions } } },
+  }),
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, call }) =>

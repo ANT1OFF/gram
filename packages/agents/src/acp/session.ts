@@ -6,31 +6,59 @@ import {
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
+  type SessionMcpServer,
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
+import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
   baseMessageOf,
-  INITIALIZE_PARAMS,
+  FORMS_INITIALIZE_PARAMS,
+  formsOffered,
   messageOf,
+  SESSION_INITIALIZE_PARAMS,
   signInProblem,
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
-import { AcpError, type AcpHandlers } from "./connection.ts";
+import { ACP_LIMITS, budget, dropLog, quotable } from "./bounds.ts";
+import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
+import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitation.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption } from "./permissions.ts";
+
+type Waiting =
+  | {
+      readonly kind: "approval";
+      readonly options: ReadonlyArray<PermissionOption>;
+      readonly answer: (result: Json) => void;
+    }
+  | {
+      readonly kind: "form";
+      readonly form: ElicitationForm;
+      readonly answer: (result: Json) => void;
+    };
+
+const WITHDRAWN: Readonly<Record<Waiting["kind"], Json>> = {
+  approval: { outcome: { outcome: "cancelled" } },
+  form: { action: "cancel" },
+};
+
+const isForm = (waiting: Waiting) => waiting.kind === "form";
 
 /** What a launch knows beside the working folder. */
 export interface AcpLaunch {
@@ -72,7 +100,17 @@ export const launchAcp = (
     });
   });
 
-const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
+const acpServerOf = (server: SessionMcpServer) =>
+  server.type === "http"
+    ? { type: "http", name: server.name, url: server.url, headers: [] }
+    : { name: server.name, command: server.command, args: [...server.args], env: [] };
+
+/**
+ * The servers an ACP session is given: Gram's app tools, the session's one `mcpServer`, and the
+ * shared servers it keeps. Nothing from the user's own CLI configs: the agent runs in a home Gram
+ * owns, so these are all it has.
+ */
+export const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcp === undefined
     ? []
     : [
@@ -86,7 +124,81 @@ const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcpServer === undefined
     ? []
     : [{ type: "http", name: options.mcpServer.name, url: options.mcpServer.url, headers: [] }]),
+  ...sharedServersFor(options, [appToolsServer]).map(acpServerOf),
 ];
+
+/**
+ * The thread's instructions as `session/new`, `session/resume` and `session/load` carry them: ACP's
+ * client system prompt, appended to the agent's own, where the agent advertises it, else the
+ * agent's own way (`AcpAgentSpec.instructionsMeta`).
+ */
+export const instructionsOf = (
+  spec: Pick<AcpAgentSpec, "instructionsMeta">,
+  capabilities: Json,
+  instructions: string | undefined,
+): Json => {
+  const wanted = instructions?.trim();
+  if (wanted === undefined || wanted === "") return {};
+  return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
+    ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
+    : spec.instructionsMeta(wanted);
+};
+
+const MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
+  default: "Ask",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto",
+  dontAsk: "Don't ask",
+  bypassPermissions: "Bypass",
+};
+
+/**
+ * Text from the agent with each address, command, argument and header or env value of `servers`
+ * replaced by its server's name, as written and as JSON escapes it, so an agent that echoes the
+ * config it was given never puts it in a log, an event or a thread. A one-character value is
+ * replaced only where it stands quoted on its own (`"x"`), so ordinary words survive.
+ */
+export const scrubberFor = (servers: ReadonlyArray<Record<string, unknown>>) => {
+  const values = servers.flatMap((server) => {
+    const name = String(server["name"]);
+    const pairs = [server["headers"], server["env"]].flatMap((list) =>
+      Array.isArray(list) ? list.map((pair) => record(pair)["value"]) : [],
+    );
+    const args: ReadonlyArray<unknown> = Array.isArray(server["args"]) ? server["args"] : [];
+    return [server["url"], server["command"], ...args, ...pairs].flatMap((value) =>
+      typeof value === "string" && value !== "" ? [[value, name] as const] : [],
+    );
+  });
+  const forms = values
+    .flatMap(([value, name]) => {
+      const escaped = JSON.stringify(value).slice(1, -1);
+      return [
+        [`"${escaped}"`, `"<${name}>"`],
+        ...(value.length > 1
+          ? [[escaped, `<${name}>`] as const, [value, `<${name}>`] as const]
+          : []),
+      ] as const;
+    })
+    .toSorted((a, b) => b[0].length - a[0].length);
+  return (said: string): string =>
+    forms.reduce((scrubbed, [form, name]) => scrubbed.replaceAll(form, name), said);
+};
+
+/** `error` with its message through `scrubberFor(servers)`. */
+export const withoutServerConfig = (
+  error: AgentUnavailable,
+  servers: ReadonlyArray<Record<string, unknown>>,
+): AgentUnavailable => {
+  const message = scrubberFor(servers)(error.message);
+  return message === error.message
+    ? error
+    : new AgentUnavailable({
+        agent: error.agent,
+        message,
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
+      });
+};
 
 /**
  * A thread's session on `spec`'s agent: one agent process of its own, driven over the Agent Client
@@ -107,7 +219,7 @@ export const openAcpSession = (
     if (options.model?.profileId !== undefined)
       return yield* Effect.fail(unavailable(`${name} runs on its own sign-in, not a gateway.`));
 
-    const events = yield* Queue.unbounded<AgentEvent>();
+    const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
     const emit = (out: ReadonlyArray<AgentEvent>) => {
       for (const event of out) Queue.offerUnsafe(events, event);
     };
@@ -117,12 +229,36 @@ export const openAcpSession = (
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const appToolsServer = spec.appToolsServer();
-    const pending = new Map<
-      RequestId,
-      { options: ReadonlyArray<PermissionOption>; answer: (result: Json) => void }
-    >();
+    const runLog = yield* FiberSet.makeRuntime();
+    const log = (message: string) => {
+      runLog(
+        Effect.logWarning(`ACP: ${message}`).pipe(
+          Effect.annotateLogs({ agent: spec.kind, threadId: options.threadId }),
+        ),
+      );
+    };
+    const pending = new Map<RequestId, Waiting>();
+    const forms = formsOffered(spec, options);
+    let takingForms = false;
+    let closed = false;
+    let formsThisTurn = 0;
+    const dropForm = dropLog(log);
+    const withdraw = (which: (waiting: Waiting) => boolean = () => true) => {
+      for (const [requestId, waiting] of pending) {
+        if (!which(waiting)) continue;
+        pending.delete(requestId);
+        waiting.answer(WITHDRAWN[waiting.kind]);
+        if (mapper !== undefined) emit(mapper.resolved(requestId));
+      }
+    };
+    const endForms = () => {
+      takingForms = false;
+      withdraw(isForm);
+    };
 
     let commands: ReadonlyArray<SlashCommand> = [];
+    let modeReported: ((modeId: unknown) => void) | undefined;
+    let openingModeId: string | undefined;
     let identity: Extract<AgentEvent, { type: "identity" }> | undefined;
     const onUpdate = (params: Json) => {
       const update = record(params["update"]);
@@ -136,7 +272,37 @@ export const openAcpSession = (
       }
       if (mapper === undefined) return;
       if (text(params["sessionId"]) !== sessionId) return;
+      if (update["sessionUpdate"] === "current_mode_update") {
+        if (modeReported !== undefined) return modeReported(update["currentModeId"]);
+        const modeId = text(update["currentModeId"]);
+        if (modeId !== undefined) openingModeId = modeId;
+        return;
+      }
       emit(mapper.update(update));
+    };
+
+    const elicit = (params: Json): Promise<unknown> => {
+      const form = forms ? elicitationForm(params, name) : undefined;
+      if (mapper === undefined || text(params["sessionId"]) !== sessionId || form === undefined) {
+        dropForm("elicitation/create", "it is no form of this session's that Gram can show");
+        return Promise.reject(new AcpError(-32602, "Gram takes only forms it can show"));
+      }
+      const open = [...pending.values()].filter(isForm).length;
+      if (closed || !takingForms || open >= FORM_LIMITS.open) {
+        dropForm("elicitation/create", "it came outside a turn or past the forms open at once");
+        return Promise.resolve(WITHDRAWN.form);
+      }
+      if (formsThisTurn >= FORM_LIMITS.perTurn) {
+        dropForm("elicitation/create", "it came past the forms a turn may ask");
+        return Promise.resolve(WITHDRAWN.form);
+      }
+      formsThisTurn += 1;
+      const asking = mapper;
+      return new Promise((resolve) => {
+        const requestId = RequestId.make(randomUUID());
+        pending.set(requestId, { kind: "form", form, answer: resolve });
+        emit(asking.question(requestId, form.questions, text(params["toolCallId"]), form.message));
+      });
     };
 
     const handlers: AcpHandlers = {
@@ -144,6 +310,7 @@ export const openAcpSession = (
         if (spec.updateMethods.includes(method)) onUpdate(params);
       },
       request: (method, params) => {
+        if (method === "elicitation/create") return elicit(params);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
         const call = record(params["toolCall"]);
@@ -159,7 +326,7 @@ export const openAcpSession = (
         }
         return new Promise((resolve) => {
           const requestId = RequestId.make(randomUUID());
-          pending.set(requestId, { options: offered, answer: resolve });
+          pending.set(requestId, { kind: "approval", options: offered, answer: resolve });
           if (mapper !== undefined) emit(mapper.permission(requestId, params));
         });
       },
@@ -172,26 +339,33 @@ export const openAcpSession = (
     });
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
-        pending.clear();
+        takingForms = false;
+        withdraw();
         await connection.stop();
       }),
     );
 
+    const mcpServers = mcpServersOf(options, appToolsServer);
+    const scrub = scrubberFor(mcpServers);
     const call = (what: string, method: string, params: Record<string, unknown>) =>
       Effect.tryPromise({
         try: () => connection.request(method, params),
-        catch: (error) => acpFailure(spec, what, error),
+        catch: (error) => withoutServerConfig(acpFailure(spec, what, error), mcpServers),
       });
 
     const initialized = record(
-      yield* call(`${name} didn't start`, "initialize", INITIALIZE_PARAMS),
+      yield* call(
+        `${name} didn't start`,
+        "initialize",
+        forms ? FORMS_INITIALIZE_PARAMS : SESSION_INITIALIZE_PARAMS,
+      ),
     );
     const capabilities = record(initialized["agentCapabilities"]);
     const base = {
       cwd: options.cwd,
-      mcpServers: mcpServersOf(options, appToolsServer),
+      mcpServers,
       ...spec.sessionParams(options),
+      ...instructionsOf(spec, capabilities, options.instructions),
     };
     let opened: Json;
     if (options.resumeId !== undefined) {
@@ -211,7 +385,7 @@ export const openAcpSession = (
         return yield* Effect.fail(unavailable(`${name} didn't name its session.`));
     }
     const id = sessionId;
-    mapper = spec.mapper(id, config.newMessageId, appToolsServer);
+    mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
     const current = mapper;
     const controls = yield* spec.setUp({
       connection,
@@ -228,23 +402,37 @@ export const openAcpSession = (
     Queue.offerUnsafe(events, identity);
 
     let turn: Promise<void> | undefined;
+    let cancelled = false;
     const prompt = (input: UserInput) => {
       emit(current.started());
+      corrections.reset();
+      stopped = false;
+      cancelled = false;
+      takingForms = !closed;
+      formsThisTurn = 0;
+      const ended = (out: ReadonlyArray<AgentEvent>) => {
+        endForms();
+        emit(out);
+      };
       const running = promptOf(input)
         .then(async (content) => {
           const refused = spec.refuses?.(roots);
-          if (refused !== undefined) return emit(current.ended(undefined, refused));
+          if (refused !== undefined) return ended(current.ended(undefined, refused));
+          if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
+          if (cancelled) return ended(current.ended("cancelled"));
           const result = await connection.request("session/prompt", {
             sessionId: id,
             prompt: content,
           });
-          emit(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
+          ended(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
         })
         .catch((error: unknown) => {
-          emit(
+          ended(
             current.ended(
               undefined,
-              signInProblem(spec, baseMessageOf(error)) ? spec.signInMessage : messageOf(error),
+              signInProblem(spec, baseMessageOf(error))
+                ? spec.signInMessage
+                : scrub(messageOf(error)),
             ),
           );
         });
@@ -255,18 +443,122 @@ export const openAcpSession = (
       return running;
     };
 
+    let modeQueue: Promise<unknown> = Promise.resolve();
+    const inMode = <T>(run: () => Promise<T>): Promise<T> => {
+      const next = modeQueue.then(run, run);
+      modeQueue = next.catch(() => undefined);
+      return next;
+    };
+    let switchingTo: PermissionMode | undefined;
+    let agentModeId: string | undefined = openingModeId ?? spec.modeIdFor(mode, gate);
+    let reports = 0;
+    const corrections = budget(ACP_LIMITS.modeCorrections);
+    const dropMode = dropLog(log);
+    let correcting: Promise<void> | undefined;
+    let again = false;
+    let stopped = false;
+    const setAgentMode = async (modeId: string) => {
+      const before = reports;
+      await connection.request("session/set_mode", { sessionId: id, modeId });
+      if (reports === before) agentModeId = modeId;
+    };
+    const correctionMs = spec.modeCorrectionMs ?? ACP_LIMITS.modeCorrectionMs;
+    const withinCorrectionTime = (waiting: Promise<void>): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        waiting,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, correctionMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+    const correct = (): Promise<void> =>
+      inMode(async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("it didn't answer in time")), correctionMs);
+        });
+        try {
+          await Promise.race([setAgentMode(spec.modeIdFor(mode, gate)), late]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }).catch((error: unknown) => {
+        emit([
+          {
+            type: "notice",
+            level: "error",
+            message: `${name} didn't go back to the thread's mode: ${messageOf(error)}`,
+          },
+        ]);
+      });
+    const putBack = (): Promise<void> => {
+      if (correcting !== undefined) {
+        again = true;
+        return correcting;
+      }
+      const running = (async () => {
+        do {
+          again = false;
+          await correct();
+        } while (again && agentModeId !== spec.modeIdFor(mode, gate));
+      })();
+      correcting = running.finally(() => {
+        correcting = undefined;
+      });
+      return correcting;
+    };
+    modeReported = (reported) => {
+      const modeId = text(reported);
+      if (modeId === undefined || modeId === "" || modeId.length > ACP_LIMITS.text)
+        return dropMode("current_mode_update", "it names no mode Gram can read");
+      reports += 1;
+      agentModeId = modeId;
+      if (modeId === spec.modeIdFor(mode, gate)) return;
+      if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate)) return;
+      if (!corrections.take()) {
+        if (stopped || turn === undefined) return;
+        stopped = true;
+        emit([
+          {
+            type: "notice",
+            level: "error",
+            message: `${name} kept leaving the thread's mode, so Gram stopped the turn.`,
+          },
+        ]);
+        cancel();
+        return;
+      }
+      emit([
+        {
+          type: "notice",
+          level: "warning",
+          message: `${name} moved itself to its “${quotable(modeId, ACP_LIMITS.kind)}” mode; Gram is putting it back in ${MODE_NAMES[mode]}, the thread's mode.`,
+        },
+      ]);
+      void putBack();
+    };
+
     void connection.ended.then((reason) => {
-      for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
-      pending.clear();
-      Queue.offerUnsafe(events, { type: "ended", reason });
+      closed = true;
+      takingForms = false;
+      withdraw();
+      const atRest = turn === undefined && connection.exitedCleanly?.() === true;
+      emit(current.exited());
+      if (reason === OVERSIZED_FRAME)
+        Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
+      Queue.offerUnsafe(events, {
+        type: "ended",
+        reason: reason === undefined ? reason : scrub(reason),
+        ...(atRest ? { clean: true } : {}),
+      });
+      Queue.endUnsafe(events);
     });
 
     const cancel = () => {
-      for (const [requestId, each] of pending) {
-        each.answer({ outcome: { outcome: "cancelled" } });
-        emit(current.resolved(requestId));
-      }
-      pending.clear();
+      cancelled = true;
+      takingForms = false;
+      withdraw();
       connection.notify("session/cancel", { sessionId: id });
     };
 
@@ -278,7 +570,7 @@ export const openAcpSession = (
             Queue.offerUnsafe(events, {
               type: "notice",
               level: "error",
-              message: `${what}: ${messageOf(error)}`,
+              message: `${what}: ${scrub(messageOf(error))}`,
             });
           },
         ),
@@ -313,9 +605,21 @@ export const openAcpSession = (
         const waiting = pending.get(requestId);
         if (waiting === undefined)
           return Effect.fail(new AnswerUndelivered({ message: `${name} isn't asking that now.` }));
+        if (waiting.kind === "form") {
+          if (answer.kind !== "question")
+            return Effect.fail(
+              new AnswerUndelivered({ message: `${name} asked for a form, not an approval.` }),
+            );
+          const read = waiting.form.read(answer.answers);
+          if ("error" in read) return Effect.fail(new AnswerUndelivered({ message: read.error }));
+          pending.delete(requestId);
+          waiting.answer(read.response);
+          emit(current.resolved(requestId));
+          return Effect.void;
+        }
         if (answer.kind !== "approval")
           return Effect.fail(
-            new AnswerUndelivered({ message: `${name} only asks for approvals.` }),
+            new AnswerUndelivered({ message: `${name} asked for an approval, not a form.` }),
           );
         const option = optionFor(
           waiting.options,
@@ -338,10 +642,22 @@ export const openAcpSession = (
       },
       setMode: (next) =>
         Effect.tryPromise({
-          try: async () => {
-            await controls.setMode(next, mode);
-            mode = next;
-          },
+          try: () =>
+            inMode(async () => {
+              switchingTo = next;
+              const before = reports;
+              try {
+                await controls.setMode(next, mode);
+              } catch (error) {
+                if (agentModeId !== spec.modeIdFor(mode, gate)) void putBack();
+                throw error;
+              } finally {
+                switchingTo = undefined;
+              }
+              mode = next;
+              if (reports === before) agentModeId = spec.modeIdFor(next, gate);
+              else if (agentModeId !== spec.modeIdFor(next, gate)) void putBack();
+            }),
           catch: (error) =>
             new ModeRefused({
               mode: next,

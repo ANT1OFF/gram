@@ -1,7 +1,15 @@
 import {
   ACCENT_SEPARATOR,
+  CHART_SLOTS,
+  CUSTOM_GRADIENT_KEYS,
+  GRADIENT_CARDS,
+  GRADIENT_TEXTURES,
+  type GradientTexture,
   isAccentId,
+  isGradientId,
   isSceneId,
+  type CustomGradient,
+  type GradientId,
   SURFACES_IDS,
   type AccentId,
   type SceneId,
@@ -29,7 +37,7 @@ export type DensityPref = Density;
 /** `system` is standard contrast unless the OS asks for more. */
 export type ContrastPref = "system" | "more";
 
-export type BackdropPref = "off" | SceneId;
+export type BackdropPref = "off" | SceneId | GradientId | "custom";
 export type SidebarPref = "flush" | "inset";
 export type SidebarIconsPref = "plain" | "accent";
 
@@ -54,7 +62,45 @@ export interface ThemePrefs {
   sidebar?: SidebarPref;
   /** The sidebar's icons in their row's colour or in the accent. Gram's is `plain`. */
   sidebarIcons?: SidebarIconsPref;
+  /** How far a gradient keeps its own lightness, 0 to 100, or `auto`: the deepest text reads on. */
+  gradientDepth?: number | "auto";
+  /** Whether the page, surfaces and accent lean toward the gradient. On when absent. */
+  gradientMatch?: boolean;
+  /** How solid cards are over a gradient, in percent. Gram's default is nearly solid. */
+  gradientCards?: number;
+  /** What is laid over a gradient. Gram's default is `smooth`. */
+  gradientTexture?: GradientTexture;
+  /** The person's own gradient: top, middle, bottom and glow, `#rrggbb` joined by commas. */
+  gradientColors?: string;
+  /** Chart colours, `#rrggbb` or empty for the default, joined by commas; empty is the defaults. */
+  chartColors?: string;
 }
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** The person's own gradient from its stored form, or nothing when any colour is not `#rrggbb`. */
+export function parseGradientColors(value: string | undefined): CustomGradient | undefined {
+  const parts = (value ?? "").split(",").map((part) => part.trim().toLowerCase());
+  if (parts.length !== CUSTOM_GRADIENT_KEYS.length || !parts.every((part) => HEX.test(part)))
+    return undefined;
+  const [top = "", middle = "", bottom = "", glow = ""] = parts;
+  return { top, middle, bottom, glow };
+}
+
+export const formatGradientColors = (colors: CustomGradient) =>
+  CUSTOM_GRADIENT_KEYS.map((key) => colors[key]).join(",");
+
+/** The chart colours from their stored form: one entry per slot, `null` for the default. */
+export function parseChartColors(value: string | undefined): (string | null)[] {
+  const parts = (value ?? "").split(",").slice(0, CHART_SLOTS);
+  return Array.from({ length: CHART_SLOTS }, (_, i) => {
+    const part = parts[i]?.trim().toLowerCase() ?? "";
+    return HEX.test(part) ? part : null;
+  });
+}
+
+export const formatChartColors = (colors: readonly (string | null)[]) =>
+  colors.some(Boolean) ? colors.map((color) => color ?? "").join(",") : "";
 
 export const SIDEBAR_PREFS = ["flush", "inset"] as const satisfies readonly SidebarPref[];
 export const SIDEBAR_ICON_PREFS = [
@@ -175,7 +221,30 @@ export function sanitizePrefs(input: unknown): Partial<ThemePrefs> {
   else if (raw["contrast"] === "standard") out.contrast = "system";
   if (oneOf(MOTION_PREFS, raw["motion"])) out.motion = raw["motion"];
   if (raw["accent"] === "palette" || isAccentId(raw["accent"])) out.accent = raw["accent"];
-  if (raw["backdrop"] === "off" || isSceneId(raw["backdrop"])) out.backdrop = raw["backdrop"];
+  if (
+    raw["backdrop"] === "off" ||
+    raw["backdrop"] === "custom" ||
+    isSceneId(raw["backdrop"]) ||
+    isGradientId(raw["backdrop"])
+  )
+    out.backdrop = raw["backdrop"];
+  const depth = raw["gradientDepth"];
+  if (depth === "auto") out.gradientDepth = "auto";
+  else if (typeof depth === "number" && Number.isFinite(depth))
+    out.gradientDepth = Math.round(Math.min(100, Math.max(0, depth)));
+  if (typeof raw["gradientMatch"] === "boolean") out.gradientMatch = raw["gradientMatch"];
+  const cards = raw["gradientCards"];
+  if (typeof cards === "number" && Number.isFinite(cards))
+    out.gradientCards = Math.round(
+      Math.min(GRADIENT_CARDS.most, Math.max(GRADIENT_CARDS.least, cards)),
+    );
+  if (oneOf(GRADIENT_TEXTURES, raw["gradientTexture"]))
+    out.gradientTexture = raw["gradientTexture"];
+  const colors = raw["gradientColors"];
+  if (typeof colors === "string" && parseGradientColors(colors))
+    out.gradientColors = formatGradientColors(parseGradientColors(colors)!);
+  const charts = raw["chartColors"];
+  if (typeof charts === "string") out.chartColors = formatChartColors(parseChartColors(charts));
   if (oneOf(SURFACES_IDS, raw["surfaces"])) out.surfaces = raw["surfaces"];
   if (oneOf(SIDEBAR_PREFS, raw["sidebar"])) out.sidebar = raw["sidebar"];
   if (oneOf(SIDEBAR_ICON_PREFS, raw["sidebarIcons"])) out.sidebarIcons = raw["sidebarIcons"];

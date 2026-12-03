@@ -1,4 +1,4 @@
-import type { HostId, Thread, ThreadId, WorkspaceId } from "@gram/contracts";
+import type { HostId, Thread, WorkspaceId } from "@gram/contracts";
 import {
   isSharedHeldName,
   isSharedPath,
@@ -16,18 +16,35 @@ import * as FiberMap from "effect/FiberMap";
 import * as Queue from "effect/Queue";
 import { lstat, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { durableCommit } from "../persistence/durable-commit.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { type SharedChange, sharedLog, type SharedVersion, soleThreadOf } from "./shared-log.ts";
-import { type BodyKept, isSha256, stagedAt, storeBodies } from "./store-bodies.ts";
-import { storeSweep } from "./store-sweep.ts";
+import { type BodyKept, isSha256, storeBodies } from "./store-bodies.ts";
+import {
+  handedToStore,
+  type StoreBody as Body,
+  type StoreJob as Job,
+  type StoreRow as Row,
+} from "./store-handing.ts";
+import { storeSweep, sweepHolds } from "./store-sweep.ts";
 import type { SharedSide } from "./sync.ts";
-import { goneByName, type SetAside, type SharedTree, type SharedWrite } from "./tree.ts";
+import { goneByName, type SharedTree } from "./tree.ts";
 import type { SharedRoundStore, SharedStore, SharedStoreTrouble } from "./store-contract.ts";
-import { asLogged, type SharedListed, storeActs } from "./store-actions.ts";
+import {
+  asLogged,
+  type SharedListed,
+  type SharedStoreChanging,
+  storeActs,
+  storeWrites,
+} from "./store-actions.ts";
 
 export { SHARED_STORE_DIR } from "./store-bodies.ts";
-export { SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
-export { SharedRefused, type SharedStoreAccess } from "./store-actions.ts";
+export { SHARED_ARCHIVE_KEEP_FOR, SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
+export {
+  SharedRefused,
+  type SharedStoreAccess,
+  type SharedStoreChanging,
+} from "./store-actions.ts";
 export {
   type SharedLogCount,
   type SharedRoundStore,
@@ -43,39 +60,11 @@ export {
 export const SHARED_STORE_QUEUE = 1_000;
 
 const COUNT_WAIT = Duration.millis(200);
+const WAIT_FOR_WHAT_TOOLS_DELETED = Duration.seconds(2);
 
 const LOSER_WAIT = Duration.seconds(10);
 const LOSER_TRIES = 3;
 const FLUSH_POLL = Duration.millis(50);
-
-type ThreadOf = Effect.Effect<ThreadId | undefined>;
-
-interface Row {
-  readonly sha256: string | undefined;
-  readonly size: number;
-  readonly hostId?: HostId;
-  readonly thread: ThreadOf;
-  readonly conflict?: boolean;
-  readonly refused?: boolean;
-  readonly unlessLatest?: boolean;
-  readonly loser?: boolean;
-  readonly winnerAgain?: boolean;
-}
-
-interface Body {
-  readonly sha256: string;
-  readonly from: { readonly take: SetAside } | { readonly copy: string };
-}
-
-interface Job {
-  readonly task?: (tree: SharedTree) => Effect.Effect<void>;
-  readonly path: string;
-  readonly rows: ReadonlyArray<Row>;
-  readonly bodies: ReadonlyArray<Body>;
-  readonly onlyIfCopied?: boolean;
-  readonly logged?: () => void;
-  readonly finish?: () => void;
-}
 
 interface Kept {
   readonly latest: Map<string, SharedVersion>;
@@ -88,15 +77,29 @@ const lastPart = (write: Parameters<SharedSide["write"]>[0]) =>
 
 const placingKey = (workspaceId: WorkspaceId, path: string) => `${workspaceId}\u0000${path}`;
 
+const discard = (job: Job) =>
+  Effect.gen(function* () {
+    for (const body of job.bodies)
+      if ("take" in body.from) {
+        const { take } = body.from;
+        yield* Effect.promise(() => take.drop());
+      }
+    job.finish?.();
+  });
+
 /**
  * The shared folder's store on the control plane: each version's body by hash and each change in
- * the `shared_log` table. A file a round replaces keeps a second name in staging, by a hard link made
- * just before the write's rename (a delete keeps it in the folder's trash, which the store copies
- * from), so the round never waits on the
- * store and nothing is lost while it is slow; the body is hashed, deduplicated, counted against
+ * the `shared_log` table. A file a round replaces is moved into staging once the tree has taken it
+ * out, checked it and placed the new one (a delete, or a replace with staging full, keeps it in
+ * the folder's trash, which the store copies from), so the round never waits on the store and
+ * nothing is lost while it is slow; the body is hashed, deduplicated, counted against
  * `SHARED_STORE_MAX_BYTES` and logged afterwards, by one fiber per workspace, from a queue of at
  * most `SHARED_STORE_QUEUE` changes. A version whose body it couldn't keep is logged as not kept,
  * with a warning, and a notice unless only a listing raced a local writer.
+ *
+ * Nothing is dropped from the store before the folder has been listed since it started, and
+ * never a body that listing saw on disk or that a job or a tool's call under way holds
+ * (`SweepGuard`). Each listing also keeps again the body of a current version the store lacks.
  */
 export const makeSharedStore = (
   dataDir: string,
@@ -114,6 +117,8 @@ export const makeSharedStore = (
     readonly maxBytes?: number;
     /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
     readonly keepFor?: Duration.Input;
+    /** How long what an archive took out is kept; `SHARED_ARCHIVE_KEEP_FOR` unless given. */
+    readonly archiveKeepFor?: Duration.Input;
     /** Run with each age sweep: the folder as the log has it, for the orchestrator's tidy line. */
     readonly swept?: (
       workspaceId: WorkspaceId,
@@ -132,7 +137,11 @@ export const makeSharedStore = (
     const kept = new Map<WorkspaceId, Kept>();
     const placing = new Map<string, number>();
     const every = Duration.toMillis(Duration.fromInputUnsafe(options.every));
-    const sweep = storeSweep(log, bodies, options.keepFor);
+    const guard = sweepHolds();
+    const { onDisk, holding } = guard;
+    const sweep = storeSweep(log, bodies, guard, options.keepFor, options.archiveKeepFor);
+    const tryAgainAt = new Map<WorkspaceId, Map<string, number>>();
+    const heldByCall = new Map<WorkspaceId, Array<() => void>>();
 
     const said = (workspaceId: WorkspaceId, trouble: SharedStoreTrouble, holds: boolean) =>
       options.trouble(workspaceId, trouble, holds).pipe(Effect.ignore);
@@ -155,16 +164,6 @@ export const makeSharedStore = (
         else placing.delete(key);
       };
     };
-
-    const discard = (job: Job) =>
-      Effect.gen(function* () {
-        for (const body of job.bodies)
-          if ("take" in body.from) {
-            const { take } = body.from;
-            yield* Effect.promise(() => take.drop());
-          }
-        job.finish?.();
-      });
 
     const submit = (workspaceId: WorkspaceId, job: Job) =>
       Effect.suspend(() => {
@@ -214,10 +213,12 @@ export const makeSharedStore = (
         const state = yield* stateOf(workspaceId);
         const outcome = new Map<string, BodyKept>();
         const keptNow: string[] = [];
-        const roomFor = sweep.roomFor(workspaceId, [
+        const letGo = holding(workspaceId, [
           ...job.bodies.map((each) => each.sha256),
           ...job.rows.flatMap((row) => (row.sha256 === undefined ? [] : [row.sha256])),
         ]);
+        yield* Effect.addFinalizer(() => Effect.sync(letGo));
+        const roomFor = sweep.roomFor(workspaceId);
         for (const body of job.bodies) {
           const done = yield* bodies
             .keep(
@@ -287,30 +288,43 @@ export const makeSharedStore = (
             );
         }
         return true;
-      }).pipe(Effect.ensuring(Effect.sync(() => job.finish?.())));
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => job.finish?.())));
 
     const marked = (workspaceId: WorkspaceId, path: string) =>
       placing.has(placingKey(workspaceId, path));
 
     const listed = new Map<WorkspaceId, SharedListed>();
+    const listedNow = new Set<WorkspaceId>();
     const pass = (workspaceId: WorkspaceId, tree: SharedTree) =>
       Effect.gen(function* () {
         const began = yield* Clock.currentTimeMillis;
-        const settled = (complete: boolean) => listed.set(workspaceId, { at: began, complete });
+        listedNow.delete(workspaceId);
+        const settled = (complete: boolean) => {
+          listed.set(workspaceId, { at: began, complete });
+          listedNow.add(workspaceId);
+        };
         const listing = yield* tree.list;
         const state = yield* stateOf(workspaceId);
+        onDisk.set(workspaceId, new Set(listing.entries.map((entry) => entry.sha256)));
+        const inStore = yield* Effect.tryPromise(() => bodies.present(workspaceId));
+        const again = tryAgainAt.get(workspaceId) ?? new Map<string, number>();
+        tryAgainAt.set(workspaceId, again);
+        for (const sha256 of again.keys()) if (inStore.has(sha256)) again.delete(sha256);
         const local = yield* Effect.cached(soleThread(undefined, workspaceId));
         let left = tree.unread();
         for (const entry of listing.entries) {
           if (!carried(entry.path)) continue;
           if (marked(workspaceId, entry.path)) left += 1;
           if (marked(workspaceId, entry.path)) continue;
-          if (state.latest.get(entry.path)?.sha256 === entry.sha256) continue;
+          const logged = state.latest.get(entry.path)?.sha256 === entry.sha256;
+          if (logged && (inStore.has(entry.sha256) || began < (again.get(entry.sha256) ?? 0)))
+            continue;
+          if (logged) again.set(entry.sha256, began + sweep.ageEvery);
           const going = yield* run(workspaceId, tree, {
             path: entry.path,
             onlyIfCopied: true,
             bodies: [{ sha256: entry.sha256, from: { copy: entry.path } }],
-            rows: [{ sha256: entry.sha256, size: entry.size, thread: local }],
+            rows: logged ? [] : [{ sha256: entry.sha256, size: entry.size, thread: local }],
           });
           if (!going) return false;
           if (state.latest.get(entry.path)?.sha256 !== entry.sha256) left += 1;
@@ -364,6 +378,11 @@ export const makeSharedStore = (
         for (;;) {
           if (!(yield* stillThere(workspaceId))) return;
           const now = yield* Clock.currentTimeMillis;
+          if (now >= nextPass) {
+            if (!(yield* pass(workspaceId, tree))) return;
+            nextPass = (yield* Clock.currentTimeMillis) + every;
+            continue;
+          }
           if (now >= nextAgeSweep) {
             yield* sweep.aged(workspaceId, now);
             nextAgeSweep = now + sweep.ageEvery;
@@ -372,11 +391,6 @@ export const makeSharedStore = (
               if (state._tag === "Some")
                 yield* options.swept(workspaceId, state.value.latest, now).pipe(Effect.ignore);
             }
-          }
-          if (now >= nextPass) {
-            if (!(yield* pass(workspaceId, tree))) return;
-            nextPass = (yield* Clock.currentTimeMillis) + every;
-            continue;
           }
           const job = yield* Queue.take(queue).pipe(
             Effect.timeoutOption(Duration.millis(Math.min(nextPass, nextAgeSweep) - now)),
@@ -428,14 +442,8 @@ export const makeSharedStore = (
         }).pipe(Effect.ensuring(Deferred.succeed(ready, undefined)));
       });
 
-    const setAside: SharedStore["setAside"] = (workspaceId, absolute, size) =>
-      queues.has(workspaceId)
-        ? bodies.setAside(workspaceId, absolute, size)
-        : Promise.resolve(undefined);
-    const inTrash = new Map<string, string>();
-    const trashed: SharedStore["trashed"] = (absolute, keptAt) => {
-      inTrash.set(absolute, keptAt);
-    };
+    const claimReplaced: SharedStore["claimReplaced"] = (workspaceId, held, size) =>
+      queues.has(workspaceId) ? bodies.claim(workspaceId, held, size) : Promise.resolve(undefined);
     const behind = (effect: Effect.Effect<unknown>) => Effect.asVoid(Effect.forkIn(effect, scope));
     const putOff = new Map<string, number>();
 
@@ -502,15 +510,17 @@ export const makeSharedStore = (
               }
           });
 
-        const replacedSize = (path: string, aside: string | undefined) =>
-          aside === undefined
-            ? Effect.succeed(onServer.get(path)?.size ?? 0)
-            : Effect.promise(() =>
-                lstat(aside).then(
-                  (info) => info.size,
-                  () => 0,
-                ),
-              );
+        const { placedAndHanded, removedAndHanded } = handedToStore({
+          hostId,
+          tree,
+          mark: (path) => mark(workspaceId, path),
+          submitted,
+          local,
+          remote,
+          conflicts,
+          refusedBack,
+          onServer,
+        });
 
         const serverSide: SharedSide = {
           ...tree,
@@ -525,87 +535,6 @@ export const makeSharedStore = (
               return yield* Effect.uninterruptible(removedAndHanded(path, ifMatch));
             }),
         };
-
-        const placedAndHanded = (write: SharedWrite) =>
-          Effect.gen(function* () {
-            const unmark = mark(workspaceId, write.path);
-            const done = yield* tree.write(write).pipe(Effect.onError(() => Effect.sync(unmark)));
-            if (!done.placed) {
-              unmark();
-              return done;
-            }
-            const conflict = conflicts.has(write.path);
-            const aside = done.setAside;
-            const replaced: Row[] =
-              write.ifMatch === SHARED_ABSENT
-                ? []
-                : [
-                    {
-                      sha256: write.ifMatch,
-                      size: yield* replacedSize(write.path, aside),
-                      thread: local,
-                      unlessLatest: !conflict,
-                      conflict,
-                    },
-                  ];
-            yield* submitted({
-              path: write.path,
-              finish: unmark,
-              bodies: [
-                ...(aside === undefined
-                  ? []
-                  : [{ sha256: write.ifMatch, from: { take: stagedAt(aside) } }]),
-                { sha256: write.sha256, from: { copy: write.path } },
-              ],
-              rows: [
-                ...replaced,
-                {
-                  sha256: write.sha256,
-                  size: write.size,
-                  hostId,
-                  thread: remote,
-                  conflict,
-                  refused: refusedBack.has(write.path),
-                },
-              ],
-            });
-            return { placed: true };
-          });
-
-        const removedAndHanded = (path: string, ifMatch: string) =>
-          Effect.gen(function* () {
-            const unmark = mark(workspaceId, path);
-            const done = yield* tree
-              .remove(path, ifMatch)
-              .pipe(Effect.onError(() => Effect.sync(unmark)));
-            if (!done.removed) {
-              unmark();
-              return done;
-            }
-            const absolute = join(tree.root, ...path.split("/"));
-            const trashedAt = inTrash.get(absolute);
-            inTrash.delete(absolute);
-            yield* submitted({
-              path,
-              finish: unmark,
-              bodies:
-                trashedAt === undefined ? [] : [{ sha256: ifMatch, from: { copy: trashedAt } }],
-              rows: [
-                ...(trashedAt === undefined
-                  ? []
-                  : [
-                      {
-                        sha256: ifMatch,
-                        size: onServer.get(path)?.size ?? 0,
-                        thread: local,
-                        unlessLatest: true,
-                      },
-                    ]),
-                { sha256: undefined, size: 0, hostId, thread: remote, unlessLatest: true },
-              ],
-            });
-            return { removed: true };
-          });
 
         const waiting = new Map<string, Job>();
         const flushWaiting = Effect.gen(function* () {
@@ -728,14 +657,19 @@ export const makeSharedStore = (
         return { server: serverSide, host: hostSide, planned, counted, ended };
       });
 
+    const offer = (
+      workspaceId: WorkspaceId,
+      task: (tree: SharedTree) => Effect.Effect<void>,
+      giveUp: () => void,
+    ) => {
+      const queue = queues.get(workspaceId);
+      return (
+        queue !== undefined &&
+        Queue.offerUnsafe(queue, { task, path: "", rows: [], bodies: [], finish: giveUp })
+      );
+    };
     const act = storeActs({
-      offer: (workspaceId, task, giveUp) => {
-        const queue = queues.get(workspaceId);
-        return (
-          queue !== undefined &&
-          Queue.offerUnsafe(queue, { task, path: "", rows: [], bodies: [], finish: giveUp })
-        );
-      },
+      offer,
       inStep: (workspaceId, tree) =>
         Effect.gen(function* () {
           const state = yield* stateOf(workspaceId);
@@ -749,13 +683,51 @@ export const makeSharedStore = (
           };
         }),
     });
+    const change = storeActs<SharedStoreChanging>({
+      offer,
+      inStep: (workspaceId, tree) =>
+        Effect.gen(function* () {
+          const state = yield* stateOf(workspaceId);
+          asLogged(state.latest, yield* log.latest(workspaceId));
+          if (!(yield* pass(workspaceId, tree)) || !listedNow.has(workspaceId)) return undefined;
+          return {
+            listed: listed.get(workspaceId) ?? { complete: false },
+            tree,
+            log,
+            latest: state.latest,
+            hasBody: (sha256: string) => keptAlready(workspaceId, sha256),
+            writes: storeWrites({
+              workspaceId,
+              tree,
+              latest: state.latest,
+              log,
+              bodies,
+              sweep,
+              hold: (sha256s) => {
+                const held = heldByCall.get(workspaceId) ?? [];
+                held.push(holding(workspaceId, sha256s));
+                heldByCall.set(workspaceId, held);
+              },
+              durably: (effect) => durableCommit(options.sql, effect),
+            }),
+          };
+        }),
+      after: (workspaceId) => {
+        for (const release of heldByCall.get(workspaceId) ?? []) release();
+        heldByCall.delete(workspaceId);
+      },
+    });
+
+    const intended: SharedStore["intended"] = (workspaceId) =>
+      within(WAIT_FOR_WHAT_TOOLS_DELETED, log.tombstones(workspaceId));
 
     return {
+      intended,
       watch,
-      setAside,
-      trashed,
+      claimReplaced,
       forRound,
       last,
       act,
+      change,
     } satisfies SharedStore;
   });

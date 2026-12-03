@@ -1,4 +1,5 @@
 import type {
+  SessionMcpServer,
   AgentCapabilities,
   AgentEvent,
   AgentKind,
@@ -75,6 +76,12 @@ export interface OpenSessionOptions {
    * `onWait` reports the wait without opening a session or sending a provider request.
    */
   readonly waitForPreviousSession?: { readonly onWait: Effect.Effect<void> };
+  /**
+   * Runs when the open failed on the link to a joined machine, before any turn, and Gram waits for
+   * the machine to dial in again to try once more: the start says it is waiting. Stays on the
+   * control plane; a host never sees it.
+   */
+  readonly onMachineWait?: Effect.Effect<void>;
   /** With `resumeId`: continue in a new agent session instead of appending to the original. */
   readonly fork?: boolean;
   /** With `resumeId`: keep the conversation only up to and including this message UUID (rewind). */
@@ -167,6 +174,13 @@ export interface OpenSessionOptions {
    */
   readonly mcpServer?: { readonly name: string; readonly url: string };
   /**
+   * The user's shared MCP servers (`SharedMcpServer`) the session takes, decided before they are
+   * sent (`sharedServersForSession`: its machine, role, confinement and lists). The host leaves out
+   * one whose name a server it adds holds (`sharedServersFor`). A host that can't add a server
+   * ignores them.
+   */
+  readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer>;
+  /**
    * MCP servers the session leaves out, entries as `mcpAllowlist` takes them; a server both lists
    * name is left out. Gram's own server is never on it. A host that can't leave a server
    * out ignores it, and says so where the set is edited.
@@ -220,6 +234,11 @@ export interface OpenSessionOptions {
    * extension's) offers only a one-time yes. A host without it ignores it.
    */
   readonly browserAsk?: boolean;
+  /**
+   * The control plane lets only a person answer the agent's forms (`QuestionRequest.personOnly`):
+   * without it, an agent that could ask one isn't offered forms at all.
+   */
+  readonly personAnswersForms?: boolean;
   /**
    * Told each time the session reports its MCP servers, so a view with no session open can show
    * the last word. Called synchronously from the agent's message loop: it mustn't block or throw.

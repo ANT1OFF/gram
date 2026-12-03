@@ -8,6 +8,7 @@ import {
   closeMenus,
   openBarSubmenu,
   openContents,
+  openContentsByKeyboard,
   titlebarMore,
 } from "./titlebar-menu";
 import { threadRow } from "./thread-row";
@@ -180,7 +181,7 @@ if (phase !== "before") {
             otherMarkColor: getComputedStyle(other.firstElementChild!).backgroundColor,
           };
         });
-        expect(rest.height).toBe(24);
+        expect(rest.height).toBe(8);
         expect(rest.width).toBeGreaterThanOrEqual(80);
         expect(rest.railRight).toBeLessThanOrEqual(rest.readingLeft);
         if (before) {
@@ -198,14 +199,20 @@ if (phase !== "before") {
         }
         await capture("wide-rest");
         await second.hover();
-        await expect(hint).toHaveText("Compare SQLite and plain files");
+        await expect(hint).toContainText("Compare SQLite and plain files");
+        await expect(hint).toContainText("Prompt 2 of 8");
+        // The pointer's neighbours grow too, a step less, so where a click lands reads before it.
+        const neighbour = await rail
+          .getByRole("button", { name: "Record the migration decision", exact: true })
+          .evaluate((el) => el.firstElementChild!.getBoundingClientRect().width);
+        expect(neighbour).toBeGreaterThan(rest.otherMarkWidth);
         await capture("wide-hover");
         await page.mouse.move(0, 0);
         await expect(hint).toHaveCount(0);
         await first.focus();
         await page.keyboard.press("Tab");
         await expect(second).toBeFocused();
-        await expect(hint).toHaveText("Compare SQLite and plain files");
+        await expect(hint).toContainText("Compare SQLite and plain files");
         const focus = await second.evaluate((el) => ({
           outline: getComputedStyle(el).outlineStyle,
           width: Number.parseFloat(getComputedStyle(el).outlineWidth),
@@ -323,13 +330,7 @@ for (const provider of ["claude", "codex"] as const) {
     await expect(more).toBeFocused();
     // By keyboard: the "…" opens on its first item, End reaches View, whose first item is the
     // thread's Contents, and Enter opens each.
-    await more.press("ArrowDown");
-    await page.keyboard.press("End");
-    await expect(page.getByTestId("menu-view")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("menu-contents")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(menu).toBeVisible();
+    await openContentsByKeyboard(page);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(menu).toBeHidden();
@@ -359,7 +360,7 @@ for (const provider of ["claude", "codex"] as const) {
     expect(currentTone.selected).not.toBe(currentTone.other);
     expect(currentTone.selectedWidth).toBeGreaterThan(currentTone.otherWidth);
     await active.hover();
-    await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toHaveText(
+    await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toContainText(
       "Choose a storage format",
     );
     await active.focus();
@@ -367,7 +368,7 @@ for (const provider of ["claude", "codex"] as const) {
     await expect(
       rail.getByRole("button", { name: "Compare SQLite and plain files", exact: true }),
     ).toBeFocused();
-    await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toHaveText(
+    await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toContainText(
       "Compare SQLite and plain files",
     );
     await rail

@@ -25,6 +25,7 @@ import { actorEventsOf } from "../rpc/actor-guard.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { AnswerNote } from "./event-sink.ts";
 import { ActingPerson } from "./person.ts";
+import { PersonsAnswer } from "../runtime/persons-answer.ts";
 import { ActingInWindow, keepsARule, WINDOW_REFUSAL } from "../rpc/window-reach.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import {
@@ -236,6 +237,7 @@ export const answerAsk = (
     }
     const failed = yield* asActor(deps.runtimes.respond(threadId, requestId, answer, shown)).pipe(
       Effect.provideService(AnswerProofRef, proof),
+      Effect.provideService(PersonsAnswer, true),
       Effect.as(undefined),
       Effect.catch((error) => Effect.succeed(error)),
       Effect.catchCause((cause) =>

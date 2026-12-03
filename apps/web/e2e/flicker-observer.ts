@@ -147,8 +147,11 @@ export function installFlickerObserver(
   const textOf = (element: Element) => (element.textContent ?? "").replace(/\s+/g, " ").trim();
   /**
    * An element's identity across remounts: its `data-testid` and what names one of many (a row's
-   * key or thread, a label, a link), else the start of its text. It is read only for elements just
-   * added or removed and for those sharing a removed one's `data-testid`, never for the whole page.
+   * key or thread, a tool call, a label, a link), else the start of its text. One with neither (a
+   * glyph, a status mark) is told apart by the identified element it is in, so one tool card's mark
+   * going and another card's coming is not one mark coming back. `parent` is where it was, for one
+   * just removed. It is read only for elements just added or removed and for those sharing a
+   * removed one's `data-testid`, never for the whole page.
    */
   const NAMES = [
     "data-key",
@@ -156,15 +159,22 @@ export function installFlickerObserver(
     "data-message-id",
     "data-workspace-id",
     "data-doc-id",
+    "data-tool-call-id",
     "aria-label",
     "href",
   ];
-  const identity = (element: Element) => {
+  const identity = (
+    element: Element,
+    parent: Element | null = element.parentElement,
+  ): string | null => {
     const testId = element.getAttribute("data-testid");
     if (testId === null) return null;
     const names = NAMES.map((attribute) => element.getAttribute(attribute) ?? "");
-    const named = names.some((name) => name !== "");
-    return `${testId}\u0000${named ? names.join("\u0001") : textOf(element).slice(0, 60)}`;
+    if (names.some((name) => name !== "")) return `${testId}\u0000${names.join("\u0001")}`;
+    const text = textOf(element).slice(0, 60);
+    if (text !== "") return `${testId}\u0000${text}`;
+    const owner = parent?.closest("[data-testid]") ?? null;
+    return `${testId}\u0000\u0002${owner === null ? "" : identity(owner)}`;
   };
   const LIST =
     'ul, ol, [role="list"], [role="listbox"], [role="grid"], [role="tree"], [role="table"], [role="feed"]';
@@ -180,9 +190,13 @@ export function installFlickerObserver(
   const emptied = new WeakMap<Element, number>();
   const counts = new WeakMap<Element, number>();
 
-  const each = (node: Node, visit: (element: Element) => void) => {
+  const each = (
+    node: Node,
+    visit: (element: Element, parent?: Element | null) => void,
+    parent?: Element | null,
+  ) => {
     if (!(node instanceof win.Element)) return;
-    visit(node);
+    visit(node, parent);
     for (const inner of node.querySelectorAll("[data-testid]")) visit(inner);
   };
 
@@ -198,10 +212,14 @@ export function installFlickerObserver(
         if (list !== null) listDirty.add(list);
       }
       for (const node of mutation.removedNodes)
-        each(node, (element) => {
-          const key = identity(element);
-          if (key !== null && !removed.has(key)) removed.set(key, { at: now });
-        });
+        each(
+          node,
+          (element, parent) => {
+            const key = identity(element, parent ?? element.parentElement);
+            if (key !== null && !removed.has(key)) removed.set(key, { at: now });
+          },
+          target,
+        );
       for (const node of mutation.addedNodes) each(node, (element) => added.add(element));
     }
   }).observe(doc, { subtree: true, childList: true, characterData: true });

@@ -66,7 +66,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/inbox-set-aside.ts": 1,
       "apps/web/src/orchestration/ledger-watch.ts": 1,
       "apps/web/src/orchestration/needs-you-store.ts": 1,
-      "apps/web/src/orchestration/overview-pr-chips.tsx": 1,
       "apps/web/src/orchestration/overview-rail.tsx": 2,
       "apps/web/src/orchestration/overview-sidebar.tsx": 1,
       "apps/web/src/orchestration/stuck-card.tsx": 1,
@@ -132,6 +131,16 @@ export const ALLOWLISTS = {
       "apps/web/src/views/quiet-mode.ts": 1,
       "apps/web/src/views/shell-layout.ts": 1,
       "apps/web/src/worktrees/worktrees-dialog.tsx": 2,
+    },
+  },
+  // Pending words swapped by hand in a Button's label (`button-pending.mjs`). `owners` is the
+  // kit's Button; `pending` maps each file not moved onto its `pending` prop yet to how many swaps
+  // it has, and the test fails when a file has more or fewer.
+  "button-pending": {
+    owners: ["apps/web/src/components/ui/button.tsx"],
+    pending: {
+      "apps/web/src/composer/model-select.tsx": 1,
+      "apps/web/src/composer/worktree-fields.tsx": 2,
     },
   },
   "settings-entry": {
@@ -456,7 +465,6 @@ export const MAX_LINES = {
     "apps/web/src/palette/palette-body.tsx": 1532,
     "apps/web/src/panels/pr-panel.tsx": 761,
     "apps/web/src/settings/ai-helpers-section.tsx": 722,
-    "apps/web/src/settings/appearance-section.tsx": 703,
     "apps/web/src/settings/gateways-section.tsx": 808,
     "apps/web/src/settings/machines-page.tsx": 1122,
     "apps/web/src/settings/routines-section.tsx": 760,
@@ -466,7 +474,7 @@ export const MAX_LINES = {
     "apps/web/src/thread/message-block.test.tsx": 1538,
     "apps/web/src/thread/orchestration-cards.tsx": 947,
     "apps/web/src/thread/request-cards.test.tsx": 1253,
-    "apps/web/src/thread/request-cards.tsx": 1663,
+    "apps/web/src/thread/request-cards.tsx": 1638,
     "apps/web/src/thread/thread-view.tsx": 947,
     "apps/web/src/thread/transcript.tsx": 1094,
     "packages/agents/src/claude/mapper.test.ts": 2134,

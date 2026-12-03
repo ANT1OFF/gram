@@ -3,6 +3,7 @@ import * as Struct from "effect/Struct";
 import { fieldsOf } from "./untyped-fields.ts";
 import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
+import { BackdropId } from "./backdrop.ts";
 import { ChimeSound } from "./chime.ts";
 import { CompanionSettings, CompanionSettingsPatch } from "./companion-awareness.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
@@ -78,6 +79,8 @@ export const LogLevel = Schema.Literals(["error", "warn", "info", "debug", "trac
 export type LogLevel = typeof LogLevel.Type;
 
 /** Accents laid over the palette (`ACCENTS` in `@gram/themes`); `palette` keeps the palette's own. */
+export { BackdropId } from "./backdrop.ts";
+
 export const AccentId = Schema.Literals([
   "palette",
   "ink",
@@ -92,18 +95,6 @@ export const AccentId = Schema.Literals([
   "navy",
 ]);
 export type AccentId = typeof AccentId.Type;
-
-/** A background picture (`SCENES` in `@gram/themes`), or none. */
-export const BackdropId = Schema.Literals([
-  "off",
-  "fjord",
-  "dunes",
-  "pines",
-  "coast",
-  "peaks",
-  "waves",
-]);
-export type BackdropId = typeof BackdropId.Type;
 
 export const AppearanceSettings = Schema.Struct({
   look: Look,
@@ -125,6 +116,26 @@ export const AppearanceSettings = Schema.Struct({
   sidebar: Schema.optionalKey(Schema.Literals(["flush", "inset"])),
   /** The sidebar's icons in their row's colour, or in the accent. */
   sidebarIcons: Schema.optionalKey(Schema.Literals(["plain", "accent"])),
+  /**
+   * How far a gradient keeps its own lightness, 0 to 100, or `auto` (as when absent): the deepest
+   * at which the palette's text reads on it unwashed.
+   */
+  gradientDepth: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Literal("auto")])),
+  /** Whether the page, surfaces and accent lean toward the gradient. On when absent. */
+  gradientMatch: Schema.optionalKey(Schema.Boolean),
+  /** How solid cards are over a gradient, 30 to 100 percent. Nearly solid when absent. */
+  gradientCards: Schema.optionalKey(Schema.Number),
+  /** What is laid over a gradient (`GRADIENT_TEXTURES` in `@gram/themes`). `grain` when absent. */
+  gradientTexture: Schema.optionalKey(
+    Schema.Literals(["smooth", "grain", "stipple", "lines", "linen"]),
+  ),
+  /** The person's own gradient: top, middle, bottom and glow, as `#rrggbb` joined by commas. */
+  gradientColors: Schema.optionalKey(Schema.String),
+  /**
+   * Chart colours apps embedding Gram draw series in, `--chart-1` to `--chart-8`: `#rrggbb` or an
+   * empty slot for the default, joined by commas. Empty or absent is the defaults.
+   */
+  chartColors: Schema.optionalKey(Schema.String),
   /**
    * Dollar cost for threads on a gateway profile's own API key. Off when absent: subscriptions are
    * limits, which the usage meter shows, not bills.
@@ -366,6 +377,13 @@ export const AgentSettings = Schema.Struct({
    * running app-servers too.
    */
   codexRuntime: Schema.optionalKey(RuntimeSourceChoice),
+  /**
+   * The MCP servers Gram gives every agent it runs, each a `SharedMcpServer`, read through
+   * `sharedMcpServersOf`, which decodes them: kept undecoded here so their schema stays out of the
+   * first paint. Not in `SettingsPatch`: only `connectors.shared.set` changes it, from this
+   * computer's app.
+   */
+  sharedMcpServers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
 
 const MaxAgeDays = Schema.Int.check(Schema.isGreaterThan(0));

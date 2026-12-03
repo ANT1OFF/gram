@@ -95,6 +95,7 @@ const stalled = (visibility: DocumentVisibilityState) => {
   vi.stubGlobal("cancelAnimationFrame", () => {});
   let state = visibility;
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => state === "hidden");
   return {
     hide: () => {
       state = "hidden";
@@ -117,6 +118,31 @@ describe("nextFrame", () => {
     const run = vi.fn();
     nextFrame(run);
     await ran(run);
+  });
+
+  it("runs once, at the frame or the fallback timer, whichever comes first", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let frame: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {
+      frame = undefined;
+    });
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => false);
+    const run = vi.fn();
+    nextFrame(run);
+    frame?.(0);
+    vi.advanceTimersByTime(1_000);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    // Frames late: the timer runs it, and the frame that comes after doesn't again.
+    const late = vi.fn();
+    nextFrame(late);
+    vi.advanceTimersByTime(1_000);
+    frame?.(0);
+    expect(late).toHaveBeenCalledTimes(1);
   });
 
   it("runs a batch at once when its window hides before the frame", async () => {

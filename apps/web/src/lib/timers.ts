@@ -12,6 +12,23 @@ export function useDebounced<T>(value: T, ms: number): T {
 }
 
 /**
+ * `on`, once it has stayed on for `ms`; off again at once: a pending action's words, shown only when
+ * the action is slow enough to need them.
+ */
+export function useDelayed(on: boolean, ms: number): boolean {
+  const [reached, setReached] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    const timer = setTimeout(() => setReached(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setReached(false);
+    };
+  }, [on, ms]);
+  return on && reached;
+}
+
+/**
  * A mark shown for `ms` and then cleared, such as "Copied": `flash(value)` shows `value`, and a
  * second flash restarts the time.
  */

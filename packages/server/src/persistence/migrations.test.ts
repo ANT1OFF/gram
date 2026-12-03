@@ -85,6 +85,7 @@ describe("migration ordering gate", () => {
         [20, "wait_wakes"],
         [21, "shared_log"],
         [22, "shared_reads"],
+        [23, "shared_log_cause"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),

@@ -62,6 +62,11 @@ describe("the ask stack's asks", () => {
     expect(askOf(solo!).context).toBe("Title of s");
   });
 
+  it("names one worker by its title alone, and its feature only over several of its workers", () => {
+    const [one] = groupInbox([entry("a", "mail", push("r-a"))]);
+    expect(askOf(one!).context).toBe("Title of a");
+  });
+
   it("makes equal pushes one ask that shows the exact command and answers them all", () => {
     const [group] = groupInbox([
       entry("a", "mail", push("r-a")),
@@ -194,6 +199,29 @@ describe("the ask stack's asks", () => {
     );
     expect(plan.options.map((option) => option.label)).toEqual(["Review"]);
     expect(plan.options.map((option) => option.action.kind)).toEqual(["open"]);
+  });
+
+  it("answers an agent's form only on its own card, never in place", () => {
+    const form: PendingRequest = {
+      kind: "question",
+      id: "f" as RequestId,
+      personOnly: true,
+      formMessage: "Drop the production database now?",
+      questions: [
+        {
+          question: "Continue Antigravity's form, or decline it?",
+          header: "Continue?",
+          multiSelect: false,
+          options: [
+            { label: "Continue", description: "Tell the agent to go on" },
+            { label: "Decline", description: "Tell the agent no" },
+          ],
+        },
+      ],
+    };
+    const ask = askOf(groupInbox([entry("a", "db", form)])[0]!);
+    expect(ask.options.map((option) => option.action.kind)).toEqual(["open"]);
+    expect(replyAction(ask, "Continue")).toBeUndefined();
   });
 
   it("picks a question's choices before Send answer, and acts on an approval's verbs", () => {

@@ -32,7 +32,6 @@ import {
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
 
 import { useApi } from "@/api/context";
 import { openContentUrl } from "@/api/open-external";
@@ -48,6 +47,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { useRevealStore } from "@/stores/reveal";
 import { useThreadsStore } from "@/stores/threads";
 
+import { useTrayUnfold } from "./tray-unfold";
 import { DismissForm, Ended } from "./waiting-ended";
 import {
   copyTextOf,
@@ -596,26 +596,6 @@ export function WaitingTray({ threadId }: { threadId: ThreadId }) {
     </div>
   );
 }
-
-/**
- * Asks a thread's tray to unfold: the workspace head's badge opens the orchestrator with its tray
- * open. An ask waits until a tray of that thread takes it, since the pane may not be open yet.
- */
-export const useTrayUnfold = create<{
-  readonly asked: Readonly<Record<string, number>>;
-  readonly unfold: (threadId: ThreadId) => void;
-  /** The tray has unfolded for the ask `nonce`; a newer one is kept. */
-  readonly taken: (threadId: ThreadId, nonce: number) => void;
-}>((set) => ({
-  asked: {},
-  unfold: (threadId) => set((s) => ({ asked: { ...s.asked, [threadId]: Date.now() } })),
-  taken: (threadId, nonce) =>
-    set((s) => {
-      if (s.asked[threadId] !== nonce) return {};
-      const { [threadId]: _taken, ...rest } = s.asked;
-      return { asked: rest };
-    }),
-}));
 
 function useAdditions(count: number): number {
   const [seen, setSeen] = useState({ count, additions: 0 });

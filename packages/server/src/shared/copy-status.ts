@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import { isAbsolute, join, relative } from "node:path";
 import { expandHome } from "../fs/folders.ts";
 import type { SharedLogCount } from "./shared-store.ts";
+import { standingFor } from "./stand-in.ts";
 import type { SharedRound } from "./sync.ts";
 import type { SharedTree } from "./tree.ts";
 
@@ -74,6 +75,11 @@ export interface SharedStatus {
   readonly version?: number;
   /** The folder's latest version, of which `version` is one; absent when the log can't be read. */
   readonly versions?: number;
+  /**
+   * Of `files`, how many the machine holds as a stand-in (`<name>.gram-remote`) rather than the
+   * file: a lazy machine's, fetched with `shared_get`. Absent for the control plane's own copy.
+   */
+  readonly standIns?: number;
 }
 
 /** Where one file stands for a thread, as `SharedFoldersShape.arrival` answers. */
@@ -89,7 +95,15 @@ export interface SharedArrival {
 /** What the last round with a machine found, by `keyOf`: its status, and what the two agreed. */
 export type SharedRoundsSeen = Map<
   string,
-  Omit<SharedStatus, "hostId"> & { readonly agreed: Readonly<Record<string, string>> }
+  Omit<SharedStatus, "hostId"> & {
+    readonly agreed: Readonly<Record<string, string>>;
+    /** The paths the machine holds as stand-ins, not as the file. */
+    readonly remote: ReadonlySet<string>;
+    /** The paths the machine holds as files. */
+    readonly here: ReadonlySet<string>;
+    /** What the machine's own listing held back: names a round never carries from there. */
+    readonly heldThere: ReadonlySet<string>;
+  }
 >;
 
 /** One machine and workspace's key in `SharedRoundsSeen`, and in the service's other maps. */
@@ -136,6 +150,10 @@ export const rememberRound = (
     refused: done.refused.length > 0,
     ...(version === undefined ? {} : { version }),
     agreed: done.base.files,
+    remote: new Set(done.remote),
+    here: new Set(done.here),
+    heldThere: new Set(host.listing?.held ?? []),
+    standIns: done.remote.length,
   });
 };
 
@@ -183,11 +201,11 @@ export const copyStatus = (
       const hostId = hostOf(checkout);
       const last = seen.get(keyOf(hostId, workspaceId));
       if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId, ...of };
-      const { agreed: _agreed, ...status } = last;
+      const { agreed: _agreed, remote: _remote, here: _here, heldThere: _held, ...status } = last;
       return {
         ...status,
         hostId,
-        arrived: Math.max(0, last.files - (last.owedDown ?? 0)),
+        arrived: Math.max(0, last.files - (last.owedDown ?? 0) - last.remote.size),
         ...of,
       };
     }).pipe(
@@ -205,6 +223,10 @@ export const copyStatus = (
       if (workspaceId === undefined) return undefined;
       if (!isSharedPath(path))
         return { held: "Gram never carries this name: a link, .git, HEAD or a .gram- name" };
+      if (standingFor(path) !== undefined)
+        return {
+          held: "a name ending in .gram-remote is a stand-in's, for a file a machine doesn't hold, so it is never carried",
+        };
       if (isSharedHeldName(path))
         return {
           held: "the name may hold a secret or has a part that starts with a dot, so it stays on the machine where it was written",
@@ -221,11 +243,34 @@ export const copyStatus = (
           held: `it is over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so it stays on the machine where it was written`,
         };
       if (!remote) return { sha256 };
-      const agreed = seen.get(keyOf(hostOf(checkout), workspaceId))?.agreed[path];
-      return { sha256, there: agreed === sha256 };
+      const last = seen.get(keyOf(hostOf(checkout), workspaceId));
+      if (last?.heldThere.has(path) === true)
+        return {
+          sha256,
+          held: "the machine's copy holds this path back: something that isn't a plain file is there, or a stand-in couldn't be put back, so nothing is fetched over it",
+        };
+      return { sha256, there: last?.agreed[path] === sha256 && last.here.has(path) };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
-  return { statusOf, arrival };
+  const filesUnder = (
+    thread: Thread,
+    prefix: string,
+  ): Effect.Effect<ReadonlyArray<string> | undefined> =>
+    Effect.gen(function* () {
+      const workspaceId = workspaceOf(thread);
+      if (workspaceId === undefined) return undefined;
+      const listing = yield* (yield* treeOf(workspaceId)).list;
+      const parts = prefix === "" ? [] : prefix.split("/");
+      return listing.entries
+        .map((entry) => entry.path)
+        .filter((path) => {
+          const of = path.split("/");
+          return of.length > parts.length && parts.every((part, at) => of[at] === part);
+        })
+        .toSorted();
+    }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
+  return { statusOf, arrival, filesUnder };
 };
 
 const NAMED_IN_REPORT = 10;
@@ -257,7 +302,7 @@ export const unarrivedFiles = (
     if (status.owedUp === 0) return undefined;
     const named = status.unsent.slice(0, NAMED_IN_REPORT).map((path) => `<shared>/${path}`);
     const more = status.owedUp - named.length;
-    return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_wait\` waits for one.`;
+    return `${status.owedUp.toLocaleString("en-US")} ${status.owedUp === 1 ? "file" : "files"} the worker wrote to the shared folder hadn't reached the control plane yet: ${named.join(", ")}${more > 0 ? ` and ${more.toLocaleString("en-US")} more` : ""}. They follow while its machine is connected; \`shared_get\` waits for them.`;
   });
 
 /** The folder a thread's session is given, with the state of that copy for its note. */

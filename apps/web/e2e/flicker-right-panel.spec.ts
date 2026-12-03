@@ -54,3 +54,36 @@ test("an edit to the tree keeps the diff on screen until the newer one comes", a
   expect(loading.filter(Boolean)).toEqual([]);
   expect((await flickers(page)).last).toEqual([]);
 });
+
+test("a tab opened in the right panel takes its whole height from the first frame", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  const panel = page.getByTestId("right-panel");
+  await expect(panel.getByRole("tab", { name: "Diff", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  // Each frame after the switch, the height of every top-level tab panel that takes room. Base UI
+  // keeps the outgoing panel mounted while it ends; beside the new one it halved the column.
+  const heights = await panel.evaluate(async (el) => {
+    const shown = () =>
+      [...el.querySelectorAll<HTMLElement>('[data-slot="tabs-content"]')]
+        .filter((tab) => tab.parentElement?.closest('[data-slot="tabs-content"]') === null)
+        .map((tab) => tab.getBoundingClientRect().height)
+        .filter((height) => height > 0);
+    const pr = [...el.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === "PR",
+    );
+    pr!.click();
+    const seen: number[][] = [];
+    for (let i = 0; i < 6; i++) {
+      await new Promise((done) => requestAnimationFrame(done));
+      seen.push(shown());
+    }
+    return seen;
+  });
+  const settled = heights.at(-1)!;
+  expect(settled).toHaveLength(1);
+  expect(heights).toEqual(heights.map(() => settled));
+});

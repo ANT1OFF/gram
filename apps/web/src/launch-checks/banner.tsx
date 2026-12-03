@@ -204,8 +204,14 @@ export function LaunchChecksBanner() {
         >
           Details
         </Link>
-        <Button size="sm" variant="ghost" disabled={checking} onClick={() => void runRecheck()}>
-          {checking ? "Checking…" : "Re-check"}
+        <Button
+          size="sm"
+          variant="ghost"
+          pending={checking}
+          pendingLabel="Checking…"
+          onClick={() => void runRecheck()}
+        >
+          Re-check
         </Button>
         <Button size="sm" variant="ghost" onClick={dismiss}>
           Dismiss

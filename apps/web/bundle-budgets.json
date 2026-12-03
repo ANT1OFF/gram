@@ -1,15 +1,18 @@
 {
-  "firstPaintKb": 2229,
+  "firstPaintKb": 2098,
   "lazyChunkKb": 1000,
   "kitLiteKb": 215,
   "routeKb": {
     "default": 140,
-    "t/$threadId": 920,
-    "settings.agents": 266,
-    "new": 409,
-    "w/$workspaceId.memory": 320,
+    "t/$threadId": 1044,
+    "settings.agents": 296,
+    "new": 420,
+    "w/$workspaceId.memory": 401,
     "settings.workspaces_.$workspaceId": 336,
-    "index": 232,
-    "new-task": 200
+    "index": 242,
+    "new-task": 200,
+    "settings.ai-helpers": 160,
+    "new-workspace": 159,
+    "settings.machines": 149
   }
 }

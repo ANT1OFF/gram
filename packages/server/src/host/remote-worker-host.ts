@@ -548,6 +548,7 @@ export const machineWorkerHost = (
               currentAttachments(machine, connection),
               carriedFrom,
               machine.unreachable,
+              machine.connection === undefined ? undefined : { dialed: machine.connection },
             );
             wrapped.set(agent, through);
             return through;

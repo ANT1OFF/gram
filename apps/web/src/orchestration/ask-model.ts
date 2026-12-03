@@ -234,7 +234,12 @@ const whoOf = (entries: readonly InboxEntry[]): string => {
 
 const contextOf = (group: InboxGroup): string => {
   const [first] = group.entries;
-  const where = first.feature ?? (first.orchestrator === true ? "orchestrator" : undefined);
+  const several = new Set(group.entries.map((entry) => entry.threadId)).size > 1;
+  const feature =
+    several && group.entries.every((entry) => entry.feature === first.feature)
+      ? first.feature
+      : undefined;
+  const where = feature ?? (first.orchestrator === true ? "orchestrator" : undefined);
   return [...(where === undefined ? [] : [where]), whoOf(group.entries)].join(" · ");
 };
 
@@ -248,12 +253,14 @@ export const workerQuestionId = (workspaceId: WorkspaceId, question: WorkerQuest
 
 /**
  * Whether the stack answers `request` in place. What needs reading in full (an issue report, a
- * plan, several questions or choices) is answered in its thread instead: a worker's opens there,
- * and an orchestrator's stays in its own request cards.
+ * plan, several questions or choices, an agent's form) is answered in its thread instead: a
+ * worker's opens there, and an orchestrator's stays in its own request cards. An agent's form
+ * (`personOnly`) is only ever answered on its own card, which shows what the agent asked and says
+ * the agent wrote it.
  */
 export const answersInPlace = (request: PendingRequest): boolean => {
   if (request.kind === "approval") return !mustReadDetails(request);
-  if (request.kind === "plan") return false;
+  if (request.kind === "plan" || request.personOnly === true) return false;
   const [question, ...more] = request.questions;
   return question !== undefined && more.length === 0 && !question.multiSelect;
 };
@@ -481,9 +488,7 @@ export const workerAskOf = (workspaceId: WorkspaceId, question: WorkerQuestion):
     extras: [],
     members: [{ title: question.title }],
     count: 1,
-    context: [question.feature === "" ? undefined : question.feature, question.title]
-      .filter((part) => part !== undefined)
-      .join(" · "),
+    context: question.title || question.feature,
   };
   const options = question.options ?? [];
   if (question.multiSelect === true) {

@@ -16,6 +16,7 @@ import {
   AgentUnavailable,
   connectorListed,
   NotFound,
+  type SessionMcpServer,
 } from "@gram/contracts";
 import {
   HostFailed,
@@ -170,6 +171,13 @@ export const takesMachineServer = (
   (request.mcpAllowlist === undefined || connectorListed(request.mcpAllowlist, server)) &&
   !connectorListed(request.mcpDenylist ?? [], server);
 
+/** `shared` without an entry named as the machine's own server, which keeps its name whether or not a session is given it. */
+export const withoutNameOf = (
+  machine: MachineMcpServer,
+  shared: ReadonlyArray<SessionMcpServer>,
+): ReadonlyArray<SessionMcpServer> =>
+  shared.filter((server) => server.name.toLowerCase() !== machine.name.toLowerCase());
+
 const optionsFor = (
   request: HostSessionOpen,
   remoteAppTools: RemoteAppTools | undefined,
@@ -182,6 +190,11 @@ const optionsFor = (
     ...(machineMcpServer !== undefined && takesMachineServer(request, machineMcpServer)
       ? { mcpServer: { name: machineMcpServer.name, url: machineMcpServer.url } }
       : {}),
+    ...(machineMcpServer === undefined || request.sharedMcpServers === undefined
+      ? {}
+      : {
+          sharedMcpServers: withoutNameOf(machineMcpServer, request.sharedMcpServers),
+        }),
     ...(waitForPrevious === true ? { waitForPreviousSession: { onWait: Effect.void } } : {}),
     ...(mcp === undefined ? {} : { mcp: { url: mcp.url, headers: mcp.headers } }),
     ...(remoteAppTools === undefined ? {} : { remoteAppTools }),
