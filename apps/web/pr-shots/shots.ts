@@ -11,6 +11,7 @@ import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { openRealisticMorning, seedMockSettings } from "./realistic";
 import { SIDEBAR_ORDER_SHOTS } from "./sidebar-order-shots";
+import { PATH_MENTION_SHOTS } from "./path-mention-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
 
@@ -6768,6 +6769,7 @@ export const SHOTS: readonly Shot[] = [
   ...NAVIGATION_SHOTS,
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
+  ...PATH_MENTION_SHOTS,
 ];
 
 /**

@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { useApi } from "@/api/context";
+import { pathDragProps } from "@/composer/path-drag";
 import { errorMessage } from "@/api/errors";
 import { folderAccessDenial } from "@/api/folder-access";
 import { FolderAccessRecovery } from "@/components/folder-access-recovery";
@@ -334,6 +335,7 @@ function TreeRow({
       data-path={entry.path}
       tabIndex={active === entry.path ? 0 : -1}
       className="group/row outline-none"
+      {...pathDragProps({ threadId, path: entry.path, kind: isDir ? "dir" : "file" })}
       onFocus={(event) => {
         if (event.target === event.currentTarget) setActive(entry.path);
       }}
