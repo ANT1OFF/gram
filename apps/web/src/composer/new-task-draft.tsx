@@ -10,7 +10,6 @@ import {
 } from "@gram/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
@@ -87,6 +86,10 @@ import {
 } from "./draft-prefill";
 import { inOpenFence } from "./mention";
 import { MentionMenu } from "./mention-menu";
+import { OrchestratorMoveNotes } from "./orchestrator-move-notes";
+import { withStartFrom } from "./start-from";
+import { StartFromField, StartFromQuote } from "./start-from-lazy";
+import { prefillStartFrom, useStartFrom } from "./start-from-prefill";
 import { enterSends } from "./send-key";
 import { useAttachments } from "./use-attachments";
 import { useMentions } from "./use-mentions";
@@ -170,6 +173,7 @@ export function NewTaskDraft({
     return () => useTaskDraftStore.getState().show(undefined);
   }, [showing]);
   const repos = target === undefined ? [] : taskRepos(target, workspaces, projects);
+  const startFrom = useStartFrom(repos[0]?.repoRoot ?? "");
   const workspace =
     target?.kind === "workspace"
       ? workspaces.find((state) => state.workspace.id === target.workspaceId)
@@ -352,18 +356,19 @@ export function NewTaskDraft({
     focusIfConnected(formRef.current?.querySelector('textarea[aria-label="What needs doing"]'));
   }, []);
 
+  const taskText = withStartFrom(startFrom.pick, prompt, { nameCheckout: true });
   const sendValid =
     sendTo !== undefined &&
     target !== undefined &&
     sendProject !== undefined &&
-    prompt.trim() !== "" &&
+    taskText !== "" &&
     !attachments.uploading &&
     attachments.ready.length === 0 &&
     !sendCheck.isFetching &&
     !sendBlocked;
   const valid =
     target !== undefined &&
-    prompt.trim() !== "" &&
+    taskText !== "" &&
     !attachments.uploading &&
     selection.data !== undefined &&
     !selection.isFetching &&
@@ -395,7 +400,7 @@ export function NewTaskDraft({
           workspaceId: target.workspaceId,
           projectId: sendProject,
           target: sendTo,
-          text: prompt.trim(),
+          text: taskText,
           clientRequestId: draftId,
         });
       try {
@@ -434,7 +439,7 @@ export function NewTaskDraft({
       const thread = await api.startTask({
         target: { workspaceId: target.workspaceId },
         input: {
-          text: prompt.trim(),
+          text: taskText,
           ...(attachments.ready.length > 0 ? { attachments: attachments.ready } : {}),
         },
         selection: shown,
@@ -471,6 +476,7 @@ export function NewTaskDraft({
   const toOneOff = () => {
     if (attachments.uploading) return;
     carryDraft({ text: prompt, draftId, attachments: attachments.ready });
+    prefillStartFrom(startFrom.pick && { kind: "pick", pick: startFrom.pick });
     prefillDraftProject(repos[0]?.root);
     useTaskDraftStore.getState().rememberEntry("oneOff");
     void navigate({ to: "/new" });
@@ -524,6 +530,12 @@ export function NewTaskDraft({
           disabled={attachments.uploading}
           goal={
             <div className="flex flex-col gap-2">
+              <StartFromField
+                repoPath={repos[0]?.repoRoot ?? ""}
+                value={startFrom.pick}
+                onChange={startFrom.setPick}
+                pending={startFrom.note}
+              />
               <span className={labelCls}>What needs doing</span>
               <div
                 className={SLAB}
@@ -542,6 +554,7 @@ export function NewTaskDraft({
                     onChoose={mentions.choose}
                   />
                 )}
+                <StartFromQuote pick={startFrom.pick} />
                 <AttachmentChips
                   items={attachments.items}
                   onRemove={attachments.remove}
@@ -743,23 +756,11 @@ export function NewTaskDraft({
         )}
 
         <div className="flex flex-col gap-3">
-          {orchestratorModel !== undefined && selection.data?.orchestratorFrom !== undefined && (
-            <p data-testid="task-orchestrator-line" className="text-meta text-muted-foreground">
-              {selection.data.orchestratorFresh === true
-                ? `The orchestrator starts fresh on ${agentLabel(orchestratorModel.agent)} · ${nameOf(orchestratorModel)} as this task starts. It saves to memory first; its conversation stays above a divider, and ${nameOf(selection.data.orchestratorFrom)}'s tool output and cache are left behind.`
-                : `The orchestrator moves from ${agentLabel(selection.data.orchestratorFrom.agent)} · ${nameOf(selection.data.orchestratorFrom)} to ${agentLabel(orchestratorModel.agent)} · ${nameOf(orchestratorModel)} as the task starts.`}
-            </p>
-          )}
-          {selection.data?.orchestratorNote !== undefined && (
-            <p
-              role="status"
-              data-testid="task-orchestrator-note"
-              className="flex items-start gap-1.5 text-meta text-warning"
-            >
-              <TriangleAlert aria-hidden className="mt-px size-icon-row shrink-0" />
-              <span>{selection.data.orchestratorNote}</span>
-            </p>
-          )}
+          <OrchestratorMoveNotes
+            model={orchestratorModel}
+            selection={selection.data}
+            nameOf={nameOf}
+          />
           {orchestratorModel !== undefined && (
             <HarnessPreflightNote
               result={preflight.result}
@@ -802,7 +803,7 @@ export function NewTaskDraft({
                 data-checking={checking === undefined ? undefined : ""}
                 aria-label={checking === undefined ? undefined : `${submitLabel}, ${checking}`}
                 title={
-                  checking === undefined && !sending && prompt.trim() === ""
+                  checking === undefined && !sending && taskText === ""
                     ? "Say what needs doing first"
                     : undefined
                 }

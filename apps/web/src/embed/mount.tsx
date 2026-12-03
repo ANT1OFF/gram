@@ -129,6 +129,7 @@ export const mountGram: MountGram = async (options) => {
       threadsPage: shell.threadsPage ?? {},
       machines: shell.machines ?? {},
       models: shell.models ?? {},
+      palette: shell.palette ?? {},
       newEntry: shell.newEntry,
       toolCards: shell.toolCards ?? [],
       home: shell.home?.component,
@@ -176,6 +177,7 @@ export const mountGram: MountGram = async (options) => {
           ...("sidebar" in next ? { sidebar: next.sidebar ?? {} } : {}),
           ...("document" in next ? { document: next.document ?? {} } : {}),
           ...("models" in next ? { models: next.models ?? {} } : {}),
+          ...("palette" in next ? { palette: next.palette ?? {} } : {}),
         });
       },
       navigate: (to) => router.navigate({ to }),

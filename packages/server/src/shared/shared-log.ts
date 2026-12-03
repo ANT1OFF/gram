@@ -65,6 +65,23 @@ export interface SharedLog {
   ) => Effect.Effect<number | undefined, SqlError>;
   /** Marks every entry of `sha256` as kept, once its body is in the store. */
   readonly kept: (workspaceId: WorkspaceId, sha256: string) => Effect.Effect<void, SqlError>;
+  /**
+   * The hashes no path's latest entry names, kept or not, each with when it was last replaced,
+   * oldest first: the bodies the store may drop.
+   */
+  readonly earlier: (
+    workspaceId: WorkspaceId,
+  ) => Effect.Effect<
+    ReadonlyArray<{ readonly sha256: string; readonly replaced: number }>,
+    SqlError
+  >;
+  /** Marks every entry of each of `sha256s` as not kept, once the store is to drop its body. */
+  readonly dropped: (
+    workspaceId: WorkspaceId,
+    sha256s: ReadonlyArray<string>,
+  ) => Effect.Effect<void, SqlError>;
+  /** The hashes with an entry marked kept. */
+  readonly claimed: (workspaceId: WorkspaceId) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   /** Each path's latest entry, deletes included. */
   readonly latest: (
     workspaceId: WorkspaceId,
@@ -94,6 +111,29 @@ export const sharedLog = (sql: SqlClient.SqlClient): SharedLog => ({
   kept: (workspaceId, sha256) =>
     sql`UPDATE shared_log SET kept = 1
       WHERE workspace_id = ${workspaceId} AND sha256 = ${sha256} AND kept = 0`.pipe(Effect.asVoid),
+  earlier: (workspaceId) =>
+    sql<{ sha256: string; replaced: number }>`SELECT sha256, MAX(replaced) AS replaced
+      FROM (SELECT sha256, LEAD(at) OVER (PARTITION BY path ORDER BY seq) AS replaced
+        FROM shared_log WHERE workspace_id = ${workspaceId})
+      WHERE sha256 IS NOT NULL
+      GROUP BY sha256
+      HAVING COUNT(replaced) = COUNT(*)
+      ORDER BY replaced, sha256`.pipe(
+      Effect.map((rows) =>
+        rows.map((row) => ({ sha256: row.sha256, replaced: Number(row.replaced) })),
+      ),
+    ),
+  dropped: (workspaceId, sha256s) =>
+    sql`UPDATE shared_log SET kept = 0
+      WHERE workspace_id = ${workspaceId} AND kept = 1
+        AND sha256 IN (SELECT value FROM json_each(${JSON.stringify(sha256s)}))`.pipe(
+      Effect.asVoid,
+    ),
+  claimed: (workspaceId) =>
+    sql<{ sha256: string }>`SELECT DISTINCT sha256 FROM shared_log
+      WHERE workspace_id = ${workspaceId} AND kept = 1 AND sha256 IS NOT NULL`.pipe(
+      Effect.map((rows) => rows.map((row) => row.sha256)),
+    ),
   latest: (workspaceId) =>
     sql<Row>`SELECT MAX(seq) AS seq, path, sha256, size, at, host_id, thread_id, conflict, refused,
         kept

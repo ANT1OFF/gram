@@ -28,10 +28,12 @@ import { join } from "node:path";
 import type { SqlClient } from "../platform/unstable.ts";
 import { type SharedChange, sharedLog, type SharedVersion } from "./shared-log.ts";
 import { type BodyKept, isSha256, stagedAt, storeBodies } from "./store-bodies.ts";
+import { storeSweep } from "./store-sweep.ts";
 import type { SharedPlan, SharedSide } from "./sync.ts";
 import type { SetAside, SharedTree, SharedWrite } from "./tree.ts";
 
 export { SHARED_STORE_DIR } from "./store-bodies.ts";
+export { SHARED_STORE_KEEP_FOR } from "./store-sweep.ts";
 
 /**
  * The most changes one workspace's store holds waiting to be logged: past it a change is dropped
@@ -184,6 +186,8 @@ export const makeSharedStore = (
     ) => Effect.Effect<void>;
     readonly every: Duration.Input;
     readonly maxBytes?: number;
+    /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
+    readonly keepFor?: Duration.Input;
   },
 ) =>
   Effect.gen(function* () {
@@ -196,6 +200,7 @@ export const makeSharedStore = (
     const kept = new Map<WorkspaceId, Kept>();
     const placing = new Map<string, number>();
     const every = Duration.toMillis(Duration.fromInputUnsafe(options.every));
+    const sweep = storeSweep(log, bodies, options.keepFor);
 
     const said = (workspaceId: WorkspaceId, trouble: SharedStoreTrouble, holds: boolean) =>
       options.trouble(workspaceId, trouble, holds).pipe(Effect.ignore);
@@ -287,12 +292,17 @@ export const makeSharedStore = (
         const state = yield* stateOf(workspaceId);
         const outcome = new Map<string, BodyKept>();
         const keptNow: string[] = [];
+        const roomFor = sweep.roomFor(workspaceId, [
+          ...job.bodies.map((each) => each.sha256),
+          ...job.rows.flatMap((row) => (row.sha256 === undefined ? [] : [row.sha256])),
+        ]);
         for (const body of job.bodies) {
           const done = yield* bodies
             .keep(
               workspaceId,
               body.sha256,
               "take" in body.from ? { take: body.from.take.path } : { copy: body.from.copy, tree },
+              roomFor,
             )
             .pipe(
               Effect.catchCause((cause) =>
@@ -405,16 +415,21 @@ export const makeSharedStore = (
     const worker = (workspaceId: WorkspaceId, tree: SharedTree, queue: Queue.Queue<Job>) =>
       Effect.gen(function* () {
         let nextPass = 0;
+        let nextAgeSweep = 0;
         for (;;) {
           if (!(yield* stillThere(workspaceId))) return;
           const now = yield* Clock.currentTimeMillis;
+          if (now >= nextAgeSweep) {
+            yield* sweep.aged(workspaceId, now);
+            nextAgeSweep = now + sweep.ageEvery;
+          }
           if (now >= nextPass) {
             if (!(yield* pass(workspaceId, tree))) return;
             nextPass = (yield* Clock.currentTimeMillis) + every;
             continue;
           }
           const job = yield* Queue.take(queue).pipe(
-            Effect.timeoutOption(Duration.millis(nextPass - now)),
+            Effect.timeoutOption(Duration.millis(Math.min(nextPass, nextAgeSweep) - now)),
           );
           if (job._tag === "None") continue;
           const going = yield* run(workspaceId, tree, job.value).pipe(
