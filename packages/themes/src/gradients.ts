@@ -215,6 +215,34 @@ const DEPTH_ZERO_LIGHTNESS_BAND = {
 } as const;
 const BAND_MAX_CHROMA = { light: 0.1, dark: 0.12 } as const;
 
+const AUTO_DEPTH_TEXT_TARGET = { light: 4.5, dark: 6.5 } as const;
+const DARK_YELLOW = { from: 60, to: 125, kept: 0.3 } as const;
+const DARK_NEUTRAL_BELOW = 0.012;
+const DARK_NEUTRAL_HUE_ALONE = 265;
+const DARK_LEAST_CHROMA = 0.024;
+
+function movedHue(mode: Mode, c: number, h: number, nearestHue: number | undefined) {
+  if (mode === "light") return { c, h };
+  if (c < DARK_NEUTRAL_BELOW)
+    return { c: DARK_LEAST_CHROMA, h: nearestHue ?? DARK_NEUTRAL_HUE_ALONE };
+  const yellow = h > DARK_YELLOW.from && h < DARK_YELLOW.to;
+  return {
+    c: Math.max(c, DARK_LEAST_CHROMA),
+    h: yellow ? DARK_YELLOW.from + (h - DARK_YELLOW.from) * DARK_YELLOW.kept : h,
+  };
+}
+
+function hueOfNearestColouredStop(stops: readonly GradientStop[], index: number) {
+  for (let away = 1; away < stops.length; away++)
+    for (const at of [index - away, index + away]) {
+      const stop = stops[at];
+      if (!stop) continue;
+      const { c, h } = hexToOklch(stop[1]);
+      if (c >= DARK_NEUTRAL_BELOW) return h;
+    }
+  return undefined;
+}
+
 /**
  * `gradient` for `mode` at `depth` (0..1): each stop keeps its hue and chroma and its place in the
  * gradient's order of lightness, and its lightness moves into the mode's band. Depth widens the
@@ -234,18 +262,24 @@ export function gradientAt(gradient: Gradient, mode: Mode, depth: number): Gradi
   const band = DEPTH_ZERO_LIGHTNESS_BAND[mode];
   const width = band.width + ((own ? span : Math.min(span, 0.45)) - band.width) * d;
   const edge = own ? band.edge + ((mode === "light" ? hi : lo) - band.edge) * d : band.edge;
-  const move = (color: string) => {
+  const move = (color: string, nearestHue: number | undefined) => {
     const { l, c, h } = hexToOklch(color);
     const t = Math.min(1, Math.max(0, (l - lo) / span));
     const lightness = mode === "light" ? edge - (1 - t) * width : edge + t * width;
-    return oklchToHex({ l: lightness, c: Math.min(c, BAND_MAX_CHROMA[mode]), h });
+    return oklchToHex({
+      l: lightness,
+      ...movedHue(mode, Math.min(c, BAND_MAX_CHROMA[mode]), h, nearestHue),
+    });
   };
   return {
     ...gradient,
     mode,
     layers: gradient.layers.map((layer) => ({
       ...layer,
-      stops: layer.stops.map(([at, color, alpha]) => [at, move(color), alpha] as const),
+      stops: layer.stops.map(
+        ([at, color, alpha], index) =>
+          [at, move(color, hueOfNearestColouredStop(layer.stops, index)), alpha] as const,
+      ),
     })),
   };
 }
@@ -272,7 +306,7 @@ export function readableDepth(
   gradient: Gradient,
   mode: Mode,
   texts: readonly string[],
-  target = 4.5,
+  target: number = AUTO_DEPTH_TEXT_TARGET[mode],
 ): number {
   const reads = (depth: number) =>
     gradientPixels(gradientAt(gradient, mode, depth)).every((pixel) =>

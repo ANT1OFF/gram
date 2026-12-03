@@ -131,6 +131,11 @@
   -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
   backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
 }
+/* In dark a card's fill is its edge: it sits a step off the page. Over a picture or gradient the
+   page under it changes from top to bottom, so the step can vanish; a faint outline holds it. */
+:root[data-backdrop]:not([data-backdrop="off"])[data-mode="dark"]:not([data-contrast="more"]) {
+  --edge-group: color-mix(in srgb, var(--fg) 10%, transparent);
+}
 @media (forced-colors: active) {
   #gram-backdrop {
     display: none;
