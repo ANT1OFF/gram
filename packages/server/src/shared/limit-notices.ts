@@ -1,4 +1,4 @@
-import type { HostId, WorkspaceId } from "@gram/contracts";
+import type { HostId, ThreadId, WorkspaceId } from "@gram/contracts";
 import {
   isSharedHeldName,
   isSharedPath,
@@ -21,7 +21,7 @@ export interface SharedNotice {
   readonly workspaceId: WorkspaceId;
   /** The machine whose copy it is about; absent for the control plane's own copy. */
   readonly hostId?: HostId;
-  readonly kind: "files" | "bytes" | "held" | "refused" | "store" | "tidy";
+  readonly kind: "files" | "bytes" | "held" | "refused" | "store" | "tidy" | "replaced";
   /**
    * `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held`, `refused`, `store` and
    * `tidy` are news. `tidy` is for the orchestrator alone, which tidies without the person.
@@ -29,6 +29,9 @@ export interface SharedNotice {
   readonly level: "near" | "limit" | "news";
   readonly title: string;
   readonly text: string;
+  /** The thread the notice is also for, in its own words (`toThread`): one whose write it names. */
+  readonly threadId?: ThreadId;
+  readonly toThread?: string;
 }
 
 const LEVELS = ["ok", "near", "limit"] as const;

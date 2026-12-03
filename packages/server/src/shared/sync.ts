@@ -105,6 +105,11 @@ export interface SharedPlan {
   /** The base the steps were planned from: none for other copies, less what was refused. */
   readonly agreed: Readonly<Record<string, string>>;
   /**
+   * Paths the machine held as stand-ins at the last round and now holds a file of its own at,
+   * going up in place of the version it never had: written by path, `>>` included.
+   */
+  readonly overStandIns?: ReadonlyArray<string>;
+  /**
    * The machine's files the round leaves as they are because it couldn't read what the tools
    * deleted: each is still owed, either up or a delete.
    */
@@ -205,8 +210,28 @@ export const planRound = (
     const why = tooManyDeletes(paths, agreed);
     if (why !== undefined) refused.push({ on, paths, why });
   }
+  const overStandIns =
+    gone.were === "unknown"
+      ? []
+      : host.entries.flatMap((entry) => {
+          const was = agreed[entry.path];
+          const s = server.entries.find((candidate) => candidate.path === entry.path);
+          return entry.remote !== true &&
+            gone.were !== "unknown" &&
+            gone.were.has(entry.path) &&
+            was !== undefined &&
+            entry.sha256 !== was &&
+            s?.sha256 === was
+            ? [entry.path]
+            : [];
+        });
   if (refused.length === 0)
-    return withLeastAskedEvictedPastCap({ ...first, refused, agreed }, server, host, lazy);
+    return withLeastAskedEvictedPastCap(
+      { ...first, refused, agreed, overStandIns },
+      server,
+      host,
+      lazy,
+    );
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
   const standIns = new Set(
@@ -220,7 +245,12 @@ export const planRound = (
     const was = agreed[path];
     if (was !== undefined) again.settled[path] = was;
   }
-  return withLeastAskedEvictedPastCap({ ...again, refused, agreed: kept }, server, host, lazy);
+  return withLeastAskedEvictedPastCap(
+    { ...again, refused, agreed: kept, overStandIns },
+    server,
+    host,
+    lazy,
+  );
 };
 
 const withLeastAskedEvictedPastCap = (
@@ -468,6 +498,11 @@ export interface SharedRound {
   readonly here: ReadonlyArray<string>;
   /** The files the round turned back into stand-ins, the machine's copy being past its cap. */
   readonly evicted: ReadonlyArray<string>;
+  /**
+   * Of `planRound`'s `overStandIns`, the files the round sent up: each replaced, on every machine,
+   * a version the writing machine held only as a stand-in.
+   */
+  readonly replacedUnseen: ReadonlyArray<{ readonly path: string; readonly replaced: string }>;
 }
 
 /**
@@ -589,6 +624,7 @@ export const syncRound = (
     const remote = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [e.path] : [])));
     const here = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [] : [e.path])));
     const evicted: string[] = [];
+    const sentUp = new Set<string>();
     if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
@@ -643,8 +679,10 @@ export const syncRound = (
           if (placed) {
             next[step.entry.path] = step.entry.sha256;
             copied += 1;
-            if (up(step)) copiedUp += 1;
-            else {
+            if (up(step)) {
+              copiedUp += 1;
+              sentUp.add(step.entry.path);
+            } else {
               remote.delete(step.entry.path);
               here.add(step.entry.path);
             }
@@ -760,5 +798,10 @@ export const syncRound = (
       remote: [...remote],
       here: [...here],
       evicted,
+      replacedUnseen: (plan.overStandIns ?? []).flatMap((path) =>
+        sentUp.has(path) && plan.agreed[path] !== undefined
+          ? [{ path, replaced: plan.agreed[path] }]
+          : [],
+      ),
     };
   });
