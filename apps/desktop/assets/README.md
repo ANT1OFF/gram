@@ -36,6 +36,12 @@ Outputs:
   loads the chosen one from the packaged web root into the Dock (macOS) or every window's taskbar
   icon (Windows, Linux) at launch and on change. The choice is saved in `app-icon.json` in the
   app's user data folder.
+- `../../web/public/app-icons/companion.png`, `companion.ico`, `companionTemplate.png` and
+  `companionTemplate@2x.png`: the companion's own icon, from `companion-icons/companion.svg` and
+  `companion-icons/companion-template.svg`. A variant of the Gift rune, so it reads as Gram's
+  while telling the companion apart. The PNG goes on the companion's window, tray icon and
+  `gram-companion.desktop` launcher; the ICO on its Windows taskbar group; the black template, at
+  16 pt, in macOS's menu bar.
 - `gram-icon-preview.png`: a contact sheet of all four on light and dark, 16–256px at actual
   size and 512px at 50%.
 

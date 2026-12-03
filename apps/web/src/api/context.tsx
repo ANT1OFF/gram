@@ -18,7 +18,8 @@ export function useApi(): Api {
 }
 
 /**
- * The RPC client on the page's own origin by default (`/ws`; proxied to the headless server in dev),
+ * The RPC client on the page's own origin by default (`/ws`, `/ws/companion` in the desktop
+ * companion's window; proxied to the headless server in dev),
  * or wherever `setServerBase` put the server; the in-memory mock with `VITE_API=mock`, or when
  * asked for by `kind`. Each is loaded lazily so the other stays out of the bundle
  * path.
@@ -45,5 +46,5 @@ export async function createApi(
     return mock;
   }
   const { createRpcApi } = await import("./rpc");
-  return createRpcApi(socketUrl(location), session);
+  return createRpcApi(socketUrl(location, window.gram?.companion?.isWindow === true), session);
 }

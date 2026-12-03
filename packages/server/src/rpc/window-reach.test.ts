@@ -20,6 +20,7 @@ const WINDOW_OPEN = new Set([
   "browserView.control",
   "browserView.input",
   "browserView.subscribe",
+  "companion.describeSkin",
   "composer.drafts",
   "connectors.catalogue",
   "connectors.configured",

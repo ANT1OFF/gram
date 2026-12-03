@@ -834,7 +834,18 @@ export interface ShellContributions {
    * Read once, when the app mounts.
    */
   readonly roleAgents?: readonly ShellAgent[];
+  /**
+   * Companion avatars beside Gram's own, each a `gram.companion-skin/2` document (the JSON of a
+   * `.gramskin`, its SVG files inline under `assets`). Each passes the same checks as one a
+   * person imports (the schema, the SVG sanitiser, the size caps and 3:1 contrast against the
+   * glass), and one that fails is left out with a console warning. Rive skins are taken only by a
+   * build with Rive skins on. None by default. Read once, when the app mounts.
+   */
+  readonly companionSkins?: readonly CompanionSkinDocument[];
 }
+
+/** A `gram.companion-skin/2` document as JSON; Gram checks it before drawing it. */
+export type CompanionSkinDocument = { readonly schema: string } & Readonly<Record<string, unknown>>;
 
 /** The server one mount talks to. */
 export interface GramServer {
@@ -1006,6 +1017,12 @@ export interface LookDefaults {
    * sidebar at the window's left, always shown. Settings → Appearance → Navigation wins over it.
    */
   readonly navigation?: NavigationDefaults;
+  /**
+   * The companion avatar, by its skin id: a built-in (`pebble`, `gram`, `sprout`, `beacon`) or
+   * one of `shell.companionSkins`. Left out, or an id no skin has, it is Pebble. Settings →
+   * Appearance → Companion wins over it.
+   */
+  readonly companion?: string;
 }
 
 /** Where the main navigation sits and how it shows. Each value left out keeps Gram's own. */

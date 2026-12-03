@@ -585,6 +585,51 @@ await mountGram({
 
 Leave `defaults.navigation` out and the navigation is Gram's own sidebar, always shown.
 
+### The companion's avatar
+
+`defaults.companion` names the skin the companion avatar draws, as your app's default, and
+`shell.companionSkins` adds skins of your own beside the set Gram ships (`companion-presets.json`).
+Both are off unless you set them: left out, the avatar is Pebble and the companion button offers
+only Gram's. Companion mode is not offered inside an embedding app, so these apply where Gram runs
+as itself.
+
+```ts
+await mountGram({
+  element,
+  defaults: { companion: "moss" },
+  shell: {
+    companionSkins: [
+      {
+        schema: "gram.companion-skin/2",
+        id: "moss",
+        name: "Moss",
+        avatar: { shape: "circle", size: 40 },
+        renderer: {
+          kind: "params",
+          params: { shape: "blob", eyes: "arc", mouth: "smile", accessory: "leaf", mark: "state" },
+        },
+        motion: { intensity: "calm" },
+        colours: { body: "accent", ink: "on-accent", accent: "fg" },
+        glass: { tint: "surface-3", alpha: 0.58, blur: 22, radius: 18 },
+      },
+    ],
+  },
+});
+```
+
+- A skin is a `gram.companion-skin/2` document, the JSON of a `.gramskin` with its SVG files
+  inline under `assets` (`{ kind: "svg", svg }`). It names theme roles (`fg`, `accent`,
+  `on-accent`, …), never colours, so it follows the palette and Mode. Needs you and errors keep
+  Gram's colours.
+- Each skin passes the same checks as one a person imports: the schema with no unknown fields,
+  the SVG sanitiser (no script, event handlers, external links or styles that fetch), the size caps
+  (64 KB an SVG, 512 KB a skin, 16 files) and 3:1 contrast against the glass in light and dark. One
+  that fails is left out with a console warning naming why; the others still apply.
+- Rive skins (`renderer.kind: "rive"`) are taken only by a build with them on; elsewhere they are
+  left out. Lottie skins are not drawn yet.
+- `shell.companionSkins` is read once, when the app mounts, and only where hosted features are on.
+  A person's pick in the companion button's setup wins over `defaults.companion`.
+
 ### Inside another app's window
 
 `chrome: "pane"` mounts the app as a pane of another app's window, whose own sidebar and title bar

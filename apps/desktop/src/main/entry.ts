@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { app } from "electron";
 
 import { LINUX_HOST_SWITCHES } from "@gram/server/host/launch-args";
+import { installBootRedaction } from "./boot-redaction.ts";
 import { shippedTarget } from "./shipped-target.ts";
+
+installBootRedaction(process.stderr);
 
 const shipped = (name: string) => join(app.getAppPath(), "out", "server", name);
 
@@ -26,7 +29,9 @@ const relaunchWithSwitches = (): never => {
 };
 
 const target = shippedTarget(process.argv[1], shipped("gram-host.js"), shipped("native-probe.js"));
-if (target === undefined) {
+if (process.argv.includes("--gram-companion-process")) {
+  require(join(__dirname, "companion-process.js"));
+} else if (target === undefined) {
   require(join(__dirname, "index.js"));
 } else {
   if (
