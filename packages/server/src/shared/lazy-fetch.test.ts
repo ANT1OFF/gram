@@ -1,0 +1,386 @@
+import { HostId, type Thread, ThreadId, WorkspaceId } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sharedFolderTools } from "../app-tools/file-tools.ts";
+import type { WorkerHost } from "../host/worker-host.ts";
+import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { moveUnlessTaken } from "./held-files.ts";
+import { sharedCalls, sharedOnHost } from "./host-shared.ts";
+import { SHARED_LAZY_SMALL_BYTES } from "./lazy.ts";
+import { sharedFolderNote } from "./note.ts";
+import { makeSharedFolders } from "./shared-folders.ts";
+import { type SharedStandIn, standInName, standInText } from "./stand-in.ts";
+import { standInsLinkedBy, withStandIns } from "./stand-in-tree.ts";
+import {
+  inRoundOrder,
+  NO_BASE,
+  SHARED_STAND_INS_A_STEP,
+  type SharedSide,
+  type SharedStep,
+  syncRound,
+} from "./sync.ts";
+import { sharedTree } from "./tree.ts";
+
+// A lazy machine fetching what it holds as stand-ins, and what the review of lazy rounds asked of it.
+
+let dir: string;
+const MACHINE = HostId.make("machine-1");
+const WS = WorkspaceId.make("ws-1");
+const THREAD = ThreadId.make("t-1");
+const thread = {
+  id: THREAD,
+  workspaceId: WS,
+  checkout: { path: "/work", hostId: MACHINE },
+} as unknown as Thread;
+const store: Pick<ThreadStoreShape, "getThread"> = { getThread: () => Effect.succeed(thread) };
+const BIG = "x".repeat(SHARED_LAZY_SMALL_BYTES + 1);
+
+const run = <A>(effect: Effect.Effect<A, unknown>) => Effect.runPromise(effect);
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const put = async (root: string, path: string, text: string) => {
+  const file = join(root, ...path.split("/"));
+  await mkdir(join(file, ".."), { recursive: true });
+  await writeFile(file, text);
+};
+const exists = (root: string, path: string) =>
+  stat(join(root, ...path.split("/"))).then(
+    () => true,
+    () => false,
+  );
+const text = (root: string, path: string) => readFile(join(root, ...path.split("/")), "utf8");
+const standInOf = (path: string, body: string): SharedStandIn => ({
+  path,
+  sha256: sha(body),
+  size: Buffer.byteLength(body),
+  mtimeMs: 1_790_000_000_000,
+});
+
+const entry = (path: string, size: number) => ({ path, size, mtimeMs: 1, sha256: sha(path) });
+
+const calls = () => {
+  const asked: string[] = [];
+  const client = new Proxy(
+    {},
+    {
+      get: (_, name: string) => (payload: unknown) => {
+        asked.push(name);
+        return Effect.succeed(name === "host.shared.standIns" ? { placed: [true] } : payload);
+      },
+    },
+  ) as Parameters<typeof sharedCalls>[0];
+  return { asked, client };
+};
+
+const setUp = async (paths: ReadonlyArray<string>) => {
+  const server = sharedTree(join(dir, "server"));
+  const host = withStandIns(sharedTree(join(dir, "host")));
+  await run(host.open);
+  for (const path of paths) await put(server.root, path, `${BIG}${path}`);
+  const side: SharedSide = {
+    ...host,
+    placeStandIns: (standIns) =>
+      Effect.forEach(standIns, ({ ifMatch, ...standIn }) =>
+        host.placeStandIn(standIn, ifMatch).pipe(Effect.map(({ placed }) => placed)),
+      ),
+  };
+  const round = (base: Parameters<typeof syncRound>[2]) =>
+    run(syncRound(server, side, base, undefined, { lazy: { pinned: new Set() } }));
+  const first = await round(NO_BASE);
+  expect(first.remote.toSorted()).toEqual([...paths].toSorted());
+  return { server, host, round, first };
+};
+
+const deletesNothing = async (
+  moves: ReadonlyArray<readonly [string, string]>,
+  paths: ReadonlyArray<string>,
+  standInBack = true,
+) => {
+  const { server, host, round, first } = await setUp(paths);
+  for (const [from, to] of moves) {
+    await mkdir(join(host.root, ...to.split("/").slice(0, -1)), { recursive: true });
+    await rename(join(host.root, ...from.split("/")), join(host.root, ...to.split("/")));
+  }
+  const done = await round(first.base);
+  expect(done.deleted).toBe(0);
+  for (const path of paths) {
+    expect(await text(server.root, path)).toBe(`${BIG}${path}`);
+    expect(await exists(host.root, standInName(path))).toBe(standInBack);
+  }
+  const again = await round(done.base);
+  expect(again.deleted + again.copied).toBe(0);
+  return host;
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gram-lazy-fetch-"));
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+const lazyFolders = () =>
+  Effect.gen(function* () {
+    const shared = sharedOnHost(join(dir, "machine"), { lazy: true });
+    const folders = yield* makeSharedFolders(
+      join(dir, "data"),
+      { get: (id) => Effect.succeed({ id, shared } as unknown as WorkerHost) },
+      "1 hour",
+      { round: "10 seconds", firstCopy: "10 seconds" },
+    );
+    const tools = sharedFolderTools(store, folders, "20 millis", "5 seconds");
+    const call = (name: "shared_get" | "shared_status", input: unknown) =>
+      tools.find((tool) => tool.descriptor.name === name)!.handle(THREAD, input, {});
+    return { folders, call, own: (yield* folders.folderOf(WS))! };
+  });
+
+describe("shared_get on a lazy machine", () => {
+  it("brings the body in place of its stand-in, and the machine keeps it from then on", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, call, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "frames/1.png", BIG));
+          const mirror = (yield* folders.forSession(thread))!;
+          expect(yield* Effect.promise(() => exists(mirror, "frames/1.png"))).toBe(false);
+          expect(yield* call("shared_get", { paths: ["<shared>/frames/1.png"] })).toEqual({
+            files: [{ path: "<shared>/frames/1.png", here: true, sha256: sha(BIG) }],
+          });
+          expect(yield* Effect.promise(() => text(mirror, "frames/1.png"))).toBe(BIG);
+          expect(yield* Effect.promise(() => exists(mirror, standInName("frames/1.png")))).toBe(
+            false,
+          );
+          yield* Effect.promise(() => put(own, "frames/1.png", `${BIG}2`));
+          yield* (yield* folders.placesOf(thread))!.inStep;
+          expect(yield* Effect.promise(() => text(mirror, "frames/1.png"))).toBe(`${BIG}2`);
+        }),
+      ),
+    );
+  });
+
+  it("counts stand-ins apart from what has arrived, and the note says how to fetch them", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, call, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "a.png", BIG));
+          yield* Effect.promise(() => put(own, "b.md", "small"));
+          const mirror = (yield* folders.forSession(thread))!;
+          const status = (yield* folders.statusOf(thread))!;
+          expect(status).toMatchObject({ files: 2, arrived: 1, standIns: 1 });
+          expect(yield* call("shared_status", {})).toMatchObject({ arrived: 1, standIns: 1 });
+          const note = sharedFolderNote(mirror, status);
+          expect(note).not.toContain("still arriving");
+          expect(note).toContain(".gram-remote");
+        }),
+      ),
+    );
+  });
+
+  it("brings a file whose stand-in beside it isn't one Gram wrote, and leaves that one as it is", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, call, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "a.png", BIG));
+          const mirror = (yield* folders.forSession(thread))!;
+          yield* Effect.promise(() => writeFile(join(mirror, standInName("a.png")), "my edit"));
+          yield* (yield* folders.placesOf(thread))!.inStep;
+          expect(yield* call("shared_get", { paths: ["a.png"] })).toMatchObject({
+            files: [{ here: true }],
+          });
+          expect(yield* Effect.promise(() => text(mirror, "a.png"))).toBe(BIG);
+          expect(yield* Effect.promise(() => text(mirror, standInName("a.png")))).toBe("my edit");
+          expect(yield* Effect.promise(() => text(own, "a.png"))).toBe(BIG);
+        }),
+      ),
+    );
+  });
+
+  it("answers held, fetching nothing, for a path the machine's copy holds back", async () => {
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, call, own } = yield* lazyFolders();
+          yield* Effect.promise(() => put(own, "a.png", BIG));
+          const mirror = (yield* folders.forSession(thread))!;
+          yield* Effect.promise(async () => {
+            await mkdir(join(mirror, "a.png", "inside"), { recursive: true });
+          });
+          yield* (yield* folders.placesOf(thread))!.inStep;
+          const answer = yield* call("shared_get", { paths: ["a.png"] });
+          expect(answer).toMatchObject({ files: [{ here: false, held: expect.any(String) }] });
+          expect(yield* Effect.promise(() => text(own, "a.png"))).toBe(BIG);
+        }),
+      ),
+    );
+  });
+});
+
+describe("a lazy round, from its review", () => {
+  it("copies small files down before it places stand-ins", () => {
+    const steps: SharedStep[] = [
+      { kind: "standIn", entry: entry("big", SHARED_LAZY_SMALL_BYTES * 4), ifMatch: "absent" },
+      {
+        kind: "copy",
+        from: "server",
+        entry: entry("large", SHARED_LAZY_SMALL_BYTES * 2),
+        ifMatch: "absent",
+      },
+      { kind: "copy", from: "server", entry: entry("brief.md", 100), ifMatch: "absent" },
+    ];
+    expect(
+      inRoundOrder(steps).map((step) => (step.kind === "delete" ? "" : step.entry.path)),
+    ).toEqual(["brief.md", "big", "large"]);
+  });
+
+  it("places stand-ins a few at a step, so the budget is checked between them", async () => {
+    const server = sharedTree(join(dir, "server"));
+    const host = withStandIns(sharedTree(join(dir, "host")));
+    await run(host.open);
+    const count = SHARED_STAND_INS_A_STEP + 10;
+    for (let n = 0; n < count; n += 1) await put(server.root, `f/${n}.png`, `${BIG}${n}`);
+    const side: SharedSide = {
+      ...host,
+      placeStandIns: (standIns) =>
+        Effect.forEach(standIns, ({ ifMatch, ...standIn }) =>
+          host.placeStandIn(standIn, ifMatch).pipe(Effect.map(({ placed }) => placed)),
+        ),
+    };
+    const done = await run(
+      syncRound(
+        server,
+        side,
+        NO_BASE,
+        { steps: 1, within: "1 minute" },
+        {
+          lazy: { pinned: new Set() },
+        },
+      ),
+    );
+    expect(done.remote).toHaveLength(SHARED_STAND_INS_A_STEP);
+    expect(done.left).toBe(10);
+  });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "stops holding a path once its stand-in is back, though its bin couldn't be dropped",
+    async () => {
+      const root = join(dir, "host");
+      const lockedOut = async () => {
+        await chmod(root, 0o500);
+        throw Object.assign(new Error("synthetic: the disk failed"), { code: "EIO" });
+      };
+      const host = standInsLinkedBy(sharedTree(root), lockedOut);
+      await run(host.open);
+      const old = standInOf("big.bin", "one");
+      await run(standInsLinkedBy(sharedTree(root), moveUnlessTaken).placeStandIn(old, "absent"));
+      try {
+        await run(Effect.exit(host.placeStandIn(standInOf("big.bin", "two"), old.sha256)));
+      } finally {
+        await chmod(root, 0o700);
+      }
+      const trash = join(root, ".gram-trash");
+      const [bin] = (await readdir(trash)).filter((name) => name.endsWith(".held"));
+      await rename(join(trash, bin!, standInName("big.bin")), join(root, standInName("big.bin")));
+      await rm(join(trash, bin!), { recursive: true });
+      const listing = await run(host.list);
+      expect(listing.held).not.toContain("big.bin");
+      expect(listing.entries).toEqual([
+        expect.objectContaining({ path: "big.bin", sha256: old.sha256, remote: true }),
+      ]);
+      expect(await text(root, standInName("big.bin"))).toBe(standInText(old));
+    },
+  );
+});
+
+describe("the hello's gate on stand-ins", () => {
+  it("asks a host for stand-ins only when its hello names shared-lazy", async () => {
+    const full = calls();
+    expect(sharedCalls(full.client, (call) => call, false).placeStandIns).toBeUndefined();
+    const lazy = calls();
+    const shared = sharedCalls(lazy.client, (call) => call, true);
+    expect(
+      await run(
+        shared.placeStandIns!(WS, [
+          { path: "a", sha256: sha("a"), size: 1, mtimeMs: 1, ifMatch: "absent" },
+        ]),
+      ),
+    ).toEqual([true]);
+    expect(lazy.asked).toEqual(["host.shared.standIns"]);
+  });
+});
+
+describe("a stand-in an agent moved", () => {
+  it("within its folder is no delete: the stand-in comes back, and the moved one is held", async () => {
+    const host = await deletesNothing(
+      [[standInName("frames/a.png"), standInName("frames/b.png")]],
+      ["frames/a.png"],
+    );
+    expect((await run(host.list)).held).toContain(standInName("frames/b.png"));
+  });
+
+  it("across folders is no delete", async () => {
+    await deletesNothing(
+      [[standInName("frames/a.png"), standInName("old/a.png")]],
+      ["frames/a.png"],
+    );
+  });
+
+  it("with its whole folder renamed is no delete, for any number of them", async () => {
+    const paths = Array.from({ length: 30 }, (_, n) => `frames/${n}.png`);
+    const { server, host, round, first } = await setUp(paths);
+    await rename(join(host.root, "frames"), join(host.root, "archived"));
+    const done = await round(first.base);
+    expect(done.deleted).toBe(0);
+    expect(done.refused).toEqual([]);
+    expect((await readdir(join(server.root, "frames"))).length).toBe(30);
+    expect((await readdir(join(host.root, "frames"))).length).toBe(30);
+  });
+
+  it("renamed to another name without its suffix is held, never sent up as a file", async () => {
+    const host = await deletesNothing([[standInName("a.png"), "a.png.txt"]], ["a.png"]);
+    expect((await run(host.list)).held).toContain("a.png.txt");
+  });
+
+  it("renamed to its own path is held, never sent up over the file it stands for", async () => {
+    const host = await deletesNothing([[standInName("b.png"), "b.png"]], ["b.png"], false);
+    expect((await run(host.list)).held).toContain("b.png");
+  });
+
+  it("is a delete only when it is removed outright", async () => {
+    const { server, host, round, first } = await setUp(["a.png"]);
+    await rm(join(host.root, standInName("a.png")));
+    const held = await round(first.base);
+    expect(held.deleted).toBe(0);
+    const done = await round(held.base);
+    expect(done.deleted).toBe(1);
+    expect(await exists(server.root, "a.png")).toBe(false);
+  });
+
+  it("is no delete when it is gone for one listing only, as a move racing the walk is", async () => {
+    const { server, host, round, first } = await setUp(["z/a.png"]);
+    const hidden = join(host.root, ".moving");
+    await mkdir(hidden, { recursive: true });
+    await rename(join(host.root, "z", standInName("a.png")), join(hidden, "a.png.gram-remote"));
+    const unseen = await round(first.base);
+    expect(unseen.deleted).toBe(0);
+    await mkdir(join(host.root, "a"), { recursive: true });
+    await rename(join(hidden, "a.png.gram-remote"), join(host.root, "a", standInName("a.png")));
+    const found = await round(unseen.base);
+    expect(found.deleted).toBe(0);
+    expect(await text(server.root, "z/a.png")).toBe(`${BIG}z/a.png`);
+    expect(await exists(host.root, standInName("z/a.png"))).toBe(true);
+    expect((await round(found.base)).deleted).toBe(0);
+  });
+});

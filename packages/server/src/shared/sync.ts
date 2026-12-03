@@ -5,14 +5,13 @@ import {
   type SharedEntry,
   type SharedListing,
   type SharedPart,
-  SHARED_STAND_INS_AT_ONCE,
   type SharedStandInPlace,
 } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { SharedToolDelete } from "./shared-log.ts";
-import { lazyBodies, type SharedLazy } from "./lazy.ts";
+import { lazyBodies, SHARED_LAZY_SMALL_BYTES, type SharedLazy } from "./lazy.ts";
 import { standingFor } from "./stand-in.ts";
 import type { SharedWrite } from "./tree.ts";
 
@@ -171,11 +170,12 @@ export const planRound = (
   base: SharedBase,
   intended: SharedIntended = new Map(),
   lazy?: SharedLazy,
+  pinned: ReadonlySet<string> = lazy?.pinned ?? new Set(),
 ): SharedPlan => {
   const sameCopies = base.server === server.mirror && base.host === host.mirror;
   const agreed = sameCopies ? base.files : {};
   const bodies = lazy === undefined ? undefined : lazyBodies(server, host, lazy);
-  const first = planFiles(server, host, agreed, intended, bodies);
+  const first = planFiles(server, host, agreed, intended, bodies, pinned);
   const refused: SharedRefusal[] = [];
   for (const on of ["server", "host"] as const) {
     const paths = first.steps.flatMap((step) =>
@@ -196,7 +196,7 @@ export const planRound = (
       step.kind === "delete" && step.standIn === true && unagreed.has(step.path) ? [step.path] : [],
     ),
   );
-  const again = planFiles(server, host, kept, intended, bodies, standIns);
+  const again = planFiles(server, host, kept, intended, bodies, pinned, standIns);
   for (const path of standIns) {
     const was = agreed[path];
     if (was !== undefined) again.settled[path] = was;
@@ -210,6 +210,7 @@ const planFiles = (
   base: Readonly<Record<string, string>>,
   intended: SharedIntended,
   bodies: ReadonlySet<string> | undefined,
+  pinned: ReadonlySet<string>,
   keepStandIns: ReadonlySet<string> = new Set(),
 ): Pick<SharedPlan, "steps" | "settled" | "unread"> => {
   const bodyFor = (path: string) => bodies === undefined || bodies.has(path);
@@ -220,9 +221,13 @@ const planFiles = (
     const beside = standingFor(entry.path);
     if (beside !== undefined) held.add(beside);
   }
+  const brokenBeside = new Set<string>();
   for (const path of host.held) {
     const beside = standingFor(path);
-    if (beside !== undefined && !onHost.has(beside)) held.add(beside);
+    if (beside !== undefined && !onHost.has(beside)) {
+      held.add(beside);
+      brokenBeside.add(beside);
+    }
   }
   const paths = new Set([...onServer.keys(), ...onHost.keys(), ...Object.keys(base)]);
   const steps: SharedStep[] = [];
@@ -232,6 +237,18 @@ const planFiles = (
     const was = base[path];
     const s = onServer.get(path);
     const h = onHost.get(path);
+    if (
+      s !== undefined &&
+      s.remote !== true &&
+      pinned.has(path) &&
+      brokenBeside.has(path) &&
+      !server.held.includes(path) &&
+      !host.held.includes(path)
+    ) {
+      steps.push({ kind: "copy", from: "server", entry: s, ifMatch: SHARED_ABSENT });
+      if (was !== undefined) settled[path] = was;
+      continue;
+    }
     if (
       held.has(path) ||
       isSharedHeldName(path) ||
@@ -367,7 +384,15 @@ export interface SharedRound {
   readonly refused: ReadonlyArray<SharedRefusal>;
   /** The paths the machine holds as stand-ins once the round is done, as far as it knows. */
   readonly remote: ReadonlyArray<string>;
+  /** The paths the machine holds as files once the round is done, as far as it knows. */
+  readonly here: ReadonlyArray<string>;
 }
+
+/**
+ * How many stand-ins one step of a round places: few enough that a step, two flushes to disk
+ * each, ends well inside the round's budget on a slow disk.
+ */
+export const SHARED_STAND_INS_A_STEP = 50;
 
 /** How many of the machine's unsent files a round names. */
 export const SHARED_UNSENT_NAMED = 50;
@@ -402,11 +427,16 @@ const up = (step: SharedStep) => step.kind === "copy" && step.from === "host";
 const KIB = 1024;
 const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 1 : 2);
 const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
-const stageOf = (step: SharedStep) =>
-  step.kind === "delete" ? 0 : step.kind === "standIn" ? 2 : step.from === "host" ? 1 : 3;
+const stageOf = (step: SharedStep) => {
+  if (step.kind === "delete") return 0;
+  if (step.kind === "standIn") return 3;
+  if (step.from === "host") return 1;
+  return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 2 : 4;
+};
 
 /**
- * Deletes, then every copy from the machine, then a lazy machine's stand-ins, then copies to it;
+ * Deletes, then every copy from the machine, then copies to it of files of
+ * `SHARED_LAZY_SMALL_BYTES` or less, then a lazy machine's stand-ins, then the larger copies to it;
  * each copy by size class (up to 64 KiB, up to 1 MiB, larger), newest first within one, and of
  * the same time the smaller first.
  */
@@ -423,7 +453,7 @@ export const inRoundOrder = (steps: ReadonlyArray<SharedStep>): SharedStep[] =>
  * One round between the control plane's copy and a machine's mirror. The whole plan is made, and
  * `tooManyDeletes` decided on it, before any step; then the steps start in `inRoundOrder` until
  * the budget runs out: the deletes, then the copies up, then a lazy machine's stand-ins, in
- * batches of `SHARED_STAND_INS_AT_ONCE` a step each, then the copies down, each stage and size
+ * batches of `SHARED_STAND_INS_A_STEP` a step each, then the copies down, each stage and size
  * class within it done before the next starts, and `SHARED_COPIES_AT_ONCE` copies of files over
  * 64 KiB at a time. A step never tried keeps what was agreed for its path, as a deferred one does,
  * and a copy under way when the budget ran out still finishes, so a cut round's base implies no
@@ -465,8 +495,16 @@ export const syncRound = (
         ? new Map<string, SharedToolDelete>()
         : yield* options.intended;
     const lazy = host.placeStandIns === undefined ? undefined : options.lazy;
-    const plan = planRound(onServer, onHost, base, intended ?? "unknown", lazy);
+    const plan = planRound(
+      onServer,
+      onHost,
+      base,
+      intended ?? "unknown",
+      lazy,
+      options.lazy?.pinned,
+    );
     const remote = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [e.path] : [])));
+    const here = new Set(onHost.entries.flatMap((e) => (e.remote === true ? [] : [e.path])));
     if (options.planned !== undefined) yield* options.planned(plan, onServer, onHost);
     const planned = yield* Clock.currentTimeMillis;
     const next: Record<string, string> = { ...plan.settled };
@@ -522,7 +560,10 @@ export const syncRound = (
             next[step.entry.path] = step.entry.sha256;
             copied += 1;
             if (up(step)) copiedUp += 1;
-            else remote.delete(step.entry.path);
+            else {
+              remote.delete(step.entry.path);
+              here.add(step.entry.path);
+            }
           } else {
             keepBase(step.entry.path);
             deferred += 1;
@@ -535,7 +576,10 @@ export const syncRound = (
             .pipe(Effect.catch(() => Effect.succeed({ removed: false })));
           if (removed) {
             deleted += 1;
-            if (step.on === "host") remote.delete(step.path);
+            if (step.on === "host") {
+              remote.delete(step.path);
+              here.delete(step.path);
+            }
           } else {
             keepBase(step.path);
             deferred += 1;
@@ -595,8 +639,8 @@ export const syncRound = (
             owe(step);
           }
         else
-          for (let at = 0; at < standIns.length; at += SHARED_STAND_INS_AT_ONCE)
-            yield* placeStandIns(standIns.slice(at, at + SHARED_STAND_INS_AT_ONCE));
+          for (let at = 0; at < standIns.length; at += SHARED_STAND_INS_A_STEP)
+            yield* placeStandIns(standIns.slice(at, at + SHARED_STAND_INS_A_STEP));
         continue;
       }
       let at = 0;
@@ -622,5 +666,6 @@ export const syncRound = (
       owedDown,
       refused: plan.refused,
       remote: [...remote],
+      here: [...here],
     };
   });

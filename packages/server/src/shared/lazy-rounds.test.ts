@@ -111,7 +111,9 @@ describe("a lazy round", () => {
     await rm(join(host.root, standInName("a.png")));
     await rm(join(host.root, standInName("b.png")));
     await put(server.root, "b.png", `${BIG}new`);
-    const second = await lazyRound(first.base);
+    const held = await lazyRound(first.base);
+    expect(held.deleted).toBe(0);
+    const second = await lazyRound(held.base);
     expect(await exists(server.root, "a.png")).toBe(false);
     expect(await text(server.root, "b.png")).toBe(`${BIG}new`);
     expect(second.remote).toEqual(["b.png"]);
@@ -139,7 +141,9 @@ describe("a lazy round", () => {
     for (let n = 0; n < 40; n += 1) await put(server.root, `frames/${n}.png`, `${BIG}${n}`);
     const first = await lazyRound(NO_BASE);
     await rm(join(host.root, "frames"), { recursive: true });
-    const second = await lazyRound(first.base);
+    const held = await lazyRound(first.base);
+    expect(held.deleted + held.refused.length).toBe(0);
+    const second = await lazyRound(held.base);
     expect(second.refused.map((refusal) => refusal.on)).toEqual(["server"]);
     expect((await readdir(join(server.root, "frames"))).length).toBe(40);
     expect((await readdir(join(host.root, "frames"))).length).toBe(40);

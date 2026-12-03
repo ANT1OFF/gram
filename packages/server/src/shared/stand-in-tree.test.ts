@@ -92,12 +92,14 @@ describe("a copy with stand-ins", () => {
     expect(listing.held).toEqual([]);
   });
 
-  it("holds the path of a stand-in that was edited or renamed, never taking it as gone", async () => {
+  it("holds the path of a stand-in that was edited or renamed, and puts a renamed one back where it stands", async () => {
     const edited = standInOf("edited.png", "a");
     await put(host.root, standInName("edited.png"), `${standInText(edited)}my note\n`);
     await put(host.root, standInName("renamed.png"), standInText(standInOf("other.png", "b")));
     const listing = await run(host.list);
-    expect(listing.entries).toEqual([]);
+    expect(listing.entries).toEqual([
+      expect.objectContaining({ path: "other.png", sha256: sha("b"), remote: true }),
+    ]);
     expect(listing.held.toSorted()).toEqual([
       standInName("edited.png"),
       standInName("renamed.png"),
@@ -221,7 +223,9 @@ describe("a round with a copy that has stand-ins", () => {
     await rm(join(host.root, standInName("a.png")));
     await rm(join(host.root, standInName("b.png")));
     await put(server.root, "b.png", "two");
-    await round(agreed);
+    const held = await round(agreed);
+    expect(await exists(server.root, "a.png")).toBe(true);
+    await round(held.base);
     expect(await exists(server.root, "a.png")).toBe(false);
     expect(await text(server.root, "b.png")).toBe("two");
     expect(await text(host.root, "b.png")).toBe("two");

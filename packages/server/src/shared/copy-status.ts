@@ -75,6 +75,11 @@ export interface SharedStatus {
   readonly version?: number;
   /** The folder's latest version, of which `version` is one; absent when the log can't be read. */
   readonly versions?: number;
+  /**
+   * Of `files`, how many the machine holds as a stand-in (`<name>.gram-remote`) rather than the
+   * file: a lazy machine's, fetched with `shared_get`. Absent for the control plane's own copy.
+   */
+  readonly standIns?: number;
 }
 
 /** Where one file stands for a thread, as `SharedFoldersShape.arrival` answers. */
@@ -94,6 +99,10 @@ export type SharedRoundsSeen = Map<
     readonly agreed: Readonly<Record<string, string>>;
     /** The paths the machine holds as stand-ins, not as the file. */
     readonly remote: ReadonlySet<string>;
+    /** The paths the machine holds as files. */
+    readonly here: ReadonlySet<string>;
+    /** What the machine's own listing held back: names a round never carries from there. */
+    readonly heldThere: ReadonlySet<string>;
   }
 >;
 
@@ -142,6 +151,9 @@ export const rememberRound = (
     ...(version === undefined ? {} : { version }),
     agreed: done.base.files,
     remote: new Set(done.remote),
+    here: new Set(done.here),
+    heldThere: new Set(host.listing?.held ?? []),
+    standIns: done.remote.length,
   });
 };
 
@@ -189,11 +201,11 @@ export const copyStatus = (
       const hostId = hostOf(checkout);
       const last = seen.get(keyOf(hostId, workspaceId));
       if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId, ...of };
-      const { agreed: _agreed, remote: _remote, ...status } = last;
+      const { agreed: _agreed, remote: _remote, here: _here, heldThere: _held, ...status } = last;
       return {
         ...status,
         hostId,
-        arrived: Math.max(0, last.files - (last.owedDown ?? 0)),
+        arrived: Math.max(0, last.files - (last.owedDown ?? 0) - last.remote.size),
         ...of,
       };
     }).pipe(
@@ -232,7 +244,12 @@ export const copyStatus = (
         };
       if (!remote) return { sha256 };
       const last = seen.get(keyOf(hostOf(checkout), workspaceId));
-      return { sha256, there: last?.agreed[path] === sha256 && !last.remote.has(path) };
+      if (last?.heldThere.has(path) === true)
+        return {
+          sha256,
+          held: "the machine's copy holds this path back: something that isn't a plain file is there, or a stand-in couldn't be put back, so nothing is fetched over it",
+        };
+      return { sha256, there: last?.agreed[path] === sha256 && last.here.has(path) };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
   const filesUnder = (
