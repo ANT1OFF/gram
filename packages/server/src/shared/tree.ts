@@ -571,6 +571,7 @@ export const sharedTree = (
       /** Where the file is once `settle` has made the bin an ordinary one of the trash. */
       settled: join(trash, name, ...path.split("/")),
       settle: async () => {
+        await syncFolder(dirname(file));
         await rename(bin, join(trash, name));
         await syncFolder(trash);
       },
@@ -594,7 +595,10 @@ export const sharedTree = (
   ): Promise<{ readonly unchanged: true } | { readonly left: SharedDisplaced } | undefined> => {
     taking.now.add(path);
     for (const walk of taking.walks) walk.add(path);
-    await rename(join(folder.at, name), bin.file);
+    await rename(join(folder.at, name), bin.file).catch(async (error: unknown) => {
+      await bin.drop().catch(() => undefined);
+      throw error;
+    });
     forget(path);
     const size = (await lstat(bin.file)).size;
     room.trashed(size);
@@ -903,17 +907,20 @@ export const sharedTree = (
       room.release(incoming, size);
       const replaced = (await lstat(bin.file)).size;
       await placedAs();
+      const claimed = kept
+        ? undefined
+        : await options.claimReplaced?.(bin.file, replaced).catch(() => undefined);
+      if (!kept && (claimed !== undefined || options.claimReplaced === undefined)) {
+        await bin.drop();
+        room.untrashed(replaced);
+      } else await bin.settle();
       await syncFolder(dirname(absolute));
-      if (!kept) {
-        const claimed = await options.claimReplaced?.(bin.file, replaced).catch(() => undefined);
-        if (claimed !== undefined || options.claimReplaced === undefined) {
-          await bin.drop();
-          room.untrashed(replaced);
-          return claimed === undefined ? { placed: true } : { placed: true, setAside: claimed };
-        }
-      }
-      await bin.settle();
+      if (claimed !== undefined) return { placed: true, setAside: claimed };
+      if (!kept && options.claimReplaced === undefined) return { placed: true };
       return { placed: true, displaced: { at: bin.settled, sha256: ifMatch, size: replaced } };
+    } catch (error) {
+      recovered = undefined;
+      throw error;
     } finally {
       taking.now.delete(path);
       await folder.close();
@@ -996,11 +1003,19 @@ export const sharedTree = (
             return "left" in refused
               ? { removed: false, displaced: refused.left }
               : { removed: false };
+          await bin.settle().catch(async (error: unknown) => {
+            await putBack(folder, name, bin, { sha256: ifMatch, size: there.size }).catch(
+              () => undefined,
+            );
+            throw error;
+          });
+        } catch (error) {
+          recovered = undefined;
+          throw error;
         } finally {
           taking.now.delete(path);
           await folder.close();
         }
-        await bin.settle();
         let emptied = dirname(absolute);
         while (isStrictlyInside(base, emptied)) {
           const gone = await rmdir(emptied).then(

@@ -277,14 +277,11 @@ export const makeSharedStore = (
         const state = yield* stateOf(workspaceId);
         const outcome = new Map<string, BodyKept>();
         const keptNow: string[] = [];
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(
-            holding(workspaceId, [
-              ...job.bodies.map((each) => each.sha256),
-              ...job.rows.flatMap((row) => (row.sha256 === undefined ? [] : [row.sha256])),
-            ]),
-          ),
-        );
+        const letGo = holding(workspaceId, [
+          ...job.bodies.map((each) => each.sha256),
+          ...job.rows.flatMap((row) => (row.sha256 === undefined ? [] : [row.sha256])),
+        ]);
+        yield* Effect.addFinalizer(() => Effect.sync(letGo));
         const roomFor = sweep.roomFor(workspaceId);
         for (const body of job.bodies) {
           const done = yield* bodies
