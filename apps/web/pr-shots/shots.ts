@@ -8,6 +8,7 @@ import { openPanelTab } from "../e2e/panel-tab";
 import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
+import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PATH_MENTION_SHOTS } from "./path-mention-shots";
 import { SELECTION_NOTE_SHOTS } from "./selection-note-shots";
@@ -6797,6 +6798,7 @@ export const SHOTS: readonly Shot[] = [
   ...WORKER_HEAD_SHOTS,
   ...MOVE_THREAD_SHOTS,
   ...PATH_MENTION_SHOTS,
+  ...AGENT_CONTEXT_SHOTS,
   ...SELECTION_NOTE_SHOTS,
 ];
 

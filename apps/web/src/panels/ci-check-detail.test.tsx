@@ -69,6 +69,30 @@ describe("CI job detail", () => {
     ]);
   });
 
+  it("asks the agent to fix a failing job with its step and the evidence shown, not a passing one", async () => {
+    const send = vi.fn(async () => ({ queued: true }) as never);
+    renderWithApi(<CiCheckDetail {...props} />, {
+      prCheckDiagnostic: async () => diagnostic,
+      send,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect check job" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ask agent to fix" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const [thread, { text }] = send.mock.calls[0] as unknown as [ThreadId, { text: string }];
+    expect(thread).toBe(T);
+    for (const part of ["check", "#7", props.check.link, "Run tests", diagnostic.evidence[0]!.text])
+      expect(text).toContain(part);
+    expect((await screen.findByRole("status")).textContent).toBe("Queued for the agent");
+    cleanup();
+
+    renderWithApi(<CiCheckDetail {...props} check={{ ...props.check, status: "pending" }} />, {
+      prCheckDiagnostic: async () => ({ ...diagnostic, status: "in_progress" }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Inspect check job" }));
+    await screen.findByText(diagnostic.explanation);
+    expect(screen.queryByRole("button", { name: "Ask agent to fix" })).toBeNull();
+  });
+
   for (const [status, conclusion, explanation] of [
     ["completed", "cancelled", "GitHub records cancellation; reason unknown."],
     ["queued", undefined, "GitHub records this job as waiting to start."],

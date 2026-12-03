@@ -355,8 +355,7 @@ function PrDetailView({ threadId, detail }: { threadId: ThreadId; detail: PrDeta
           0,
         );
         return;
-      case "openCheck":
-      case "fixConflicts":
+      default:
         return;
     }
   };

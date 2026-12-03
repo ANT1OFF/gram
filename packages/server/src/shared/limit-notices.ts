@@ -20,8 +20,11 @@ export interface SharedNotice {
   readonly workspaceId: WorkspaceId;
   /** The machine whose copy it is about; absent for the control plane's own copy. */
   readonly hostId?: HostId;
-  readonly kind: "files" | "bytes" | "held" | "refused" | "store";
-  /** `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held`, `refused`, `store` are news. */
+  readonly kind: "files" | "bytes" | "held" | "refused" | "store" | "tidy";
+  /**
+   * `near` past `SHARED_NEAR_SHARE` of a limit, `limit` at it; `held`, `refused`, `store` and
+   * `tidy` are news. `tidy` is for the orchestrator alone, which tidies without the person.
+   */
   readonly level: "near" | "limit" | "news";
   readonly title: string;
   readonly text: string;
