@@ -29,10 +29,10 @@ import {
 import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
-import { HostId, ProfileId, RequestId, TerminalId, ThreadId, WorkspaceId } from "../ids.ts";
+import { HostId, ProfileId, RequestId, TerminalId, ThreadId } from "../ids.ts";
 import { hostSessionCarryRpcs } from "./host-session-carry.ts";
 import { hostThreadPlacesRpcs } from "./host-thread-places.ts";
-import { SHARED_PART_BYTES, SharedListing, SharedPart } from "../shared-folder.ts";
+import { hostSharedRpcs } from "./host-shared.ts";
 import { TerminalEvent, TerminalInfo, TerminalOpened } from "../terminal.ts";
 import { FileImage } from "../thread-ui.ts";
 import { WorktreeList } from "../worktrees.ts";
@@ -655,45 +655,7 @@ export const HostRpcs = RpcGroup.make(
   }),
   Rpc.make("host.attachments.remove", { payload: { threadId: ThreadId } }),
   ...hostSessionCarryRpcs(readErrors),
-  Rpc.make("host.shared.open", {
-    payload: { workspaceId: WorkspaceId },
-    success: Schema.Struct({ path: Schema.String }),
-    error: readErrors,
-  }),
-  Rpc.make("host.shared.list", {
-    payload: { workspaceId: WorkspaceId },
-    success: SharedListing,
-    error: readErrors,
-  }),
-  Rpc.make("host.shared.read", {
-    payload: {
-      workspaceId: WorkspaceId,
-      path: Schema.String,
-      offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      length: PositiveInt.check(Schema.isLessThanOrEqualTo(SHARED_PART_BYTES)),
-    },
-    success: SharedPart,
-    error: readErrors,
-  }),
-  Rpc.make("host.shared.write", {
-    payload: {
-      workspaceId: WorkspaceId,
-      path: Schema.String,
-      offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      data: Schema.String,
-      size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-      mtimeMs: Schema.Number,
-      sha256: Schema.String,
-      ifMatch: Schema.String,
-    },
-    success: Schema.Struct({ placed: Schema.Boolean }),
-    error: readErrors,
-  }),
-  Rpc.make("host.shared.remove", {
-    payload: { workspaceId: WorkspaceId, path: Schema.String, ifMatch: Schema.String },
-    success: Schema.Struct({ removed: Schema.Boolean }),
-    error: readErrors,
-  }),
+  ...hostSharedRpcs(readErrors),
   ...hostThreadPlacesRpcs(readErrors),
   Rpc.make("host.ports.scan", { success: HostPortScan, error: HostFailed }),
   Rpc.make("host.loopback.open", {

@@ -63,6 +63,13 @@ export const hostShared = (env: NodeJS.ProcessEnv = process.env, home = homedir(
 };
 
 /**
+ * Whether the host keeps lazy copies of shared folders (`shared-lazy`): `GRAM_HOST_SHARED_LAZY=1`,
+ * set by a deployment that switches it on. Off by default, so a copy stays a full mirror.
+ */
+export const hostSharedLazy = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env["GRAM_HOST_SHARED_LAZY"] === "1";
+
+/**
  * Where the host keeps its clones of the repositories workers placed on it work in:
  * `GRAM_HOST_REPOS` when set, otherwise `repos` in the host's own folder.
  */

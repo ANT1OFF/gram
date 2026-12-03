@@ -38,6 +38,7 @@ import {
   hostAttachments,
   hostIdentity,
   hostShared,
+  hostSharedLazy,
   hostHome,
   hostRepos,
   readClaudeToken,
@@ -303,20 +304,25 @@ const hostService = (
         platform: process.platform,
         pid: process.pid,
         ...(RELEASE === undefined ? {} : { release: RELEASE }),
-        features: HOST_FEATURES.filter(
-          (feature) =>
-            (feature !== "agent-codex" || runsCodex) &&
-            (feature !== "agent-opencode-sessions" || runsOpenCode) &&
-            (feature !== "agent-grok" || runsGrok) &&
-            (feature !== "agent-antigravity" || runsAntigravity),
-        ),
+        features: [
+          ...HOST_FEATURES.filter(
+            (feature) =>
+              (feature !== "agent-codex" || runsCodex) &&
+              (feature !== "agent-opencode-sessions" || runsOpenCode) &&
+              (feature !== "agent-grok" || runsGrok) &&
+              (feature !== "agent-antigravity" || runsAntigravity),
+          ),
+          ...(hostId !== LOCAL_HOST_ID && hostSharedLazy() ? (["shared-lazy"] as const) : []),
+        ],
         ...disk,
       },
       files: filesOn(proc),
       folders,
       reads: fileReadsOn(proc, secretPathsFrom(process.env, hostHome())),
       attachments: yield* attachmentsOnHost(hostAttachments()),
-      shared: sharedOnHost(hostShared()),
+      shared: sharedOnHost(hostShared(), {
+        lazy: hostId !== LOCAL_HOST_ID && hostSharedLazy(),
+      }),
       sessionCarry: sessionCarryOn(sessionCarryRootsFrom(process.env, homedir(), hostHome())),
       appTools: yield* makeAppToolsTunnel,
       loopback: hostLoopback(),

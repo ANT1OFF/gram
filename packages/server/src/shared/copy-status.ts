@@ -90,7 +90,11 @@ export interface SharedArrival {
 /** What the last round with a machine found, by `keyOf`: its status, and what the two agreed. */
 export type SharedRoundsSeen = Map<
   string,
-  Omit<SharedStatus, "hostId"> & { readonly agreed: Readonly<Record<string, string>> }
+  Omit<SharedStatus, "hostId"> & {
+    readonly agreed: Readonly<Record<string, string>>;
+    /** The paths the machine holds as stand-ins, not as the file. */
+    readonly remote: ReadonlySet<string>;
+  }
 >;
 
 /** One machine and workspace's key in `SharedRoundsSeen`, and in the service's other maps. */
@@ -137,6 +141,7 @@ export const rememberRound = (
     refused: done.refused.length > 0,
     ...(version === undefined ? {} : { version }),
     agreed: done.base.files,
+    remote: new Set(done.remote),
   });
 };
 
@@ -184,7 +189,7 @@ export const copyStatus = (
       const hostId = hostOf(checkout);
       const last = seen.get(keyOf(hostId, workspaceId));
       if (last === undefined) return { ...(yield* listedHere(workspaceId)), hostId, ...of };
-      const { agreed: _agreed, ...status } = last;
+      const { agreed: _agreed, remote: _remote, ...status } = last;
       return {
         ...status,
         hostId,
@@ -226,8 +231,8 @@ export const copyStatus = (
           held: `it is over ${mib(SHARED_FILE_MAX_BYTES)} MiB, so it stays on the machine where it was written`,
         };
       if (!remote) return { sha256 };
-      const agreed = seen.get(keyOf(hostOf(checkout), workspaceId))?.agreed[path];
-      return { sha256, there: agreed === sha256 };
+      const last = seen.get(keyOf(hostOf(checkout), workspaceId));
+      return { sha256, there: last?.agreed[path] === sha256 && !last.remote.has(path) };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
   const filesUnder = (

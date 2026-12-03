@@ -321,9 +321,9 @@ describe("planning a round against stand-ins", () => {
       listingOf([entryOf(`${name}x`, "h")]),
       NO_BASE,
     );
-    expect(plan.steps.map((step) => (step.kind === "copy" ? step.entry.path : step.path))).toEqual([
-      `${name}x`,
-    ]);
+    expect(
+      plan.steps.map((step) => (step.kind === "delete" ? step.path : step.entry.path)),
+    ).toEqual([`${name}x`]);
   });
 });
 

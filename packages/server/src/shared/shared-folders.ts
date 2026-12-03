@@ -232,6 +232,7 @@ export const makeSharedFolders = (
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
+    const pinned = new Map<string, Set<string>>();
     const noticeHub = yield* PubSub.unbounded<SharedNotice>();
     const toldFile = join(basesDir, TOLD_FILE);
     const told = new Map<string, string>(
@@ -405,6 +406,7 @@ export const makeSharedFolders = (
                   {
                     planned: kept.planned,
                     ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
+                    lazy: { pinned: pinned.get(key) ?? new Set() },
                   },
                 )
               : syncRound(
