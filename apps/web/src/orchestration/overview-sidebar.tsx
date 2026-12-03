@@ -469,7 +469,7 @@ export function OverviewSidebar({
         </div>
         <EmbedNavigation placement="main" />
         {threadsListed && (
-          <OrderHeld value={hold.held}>
+          <OrderHeld value={hold.store}>
             <Orchestrators />
           </OrderHeld>
         )}

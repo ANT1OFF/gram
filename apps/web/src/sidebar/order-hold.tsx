@@ -1,4 +1,11 @@
-import { createContext, useContext, useState, type FocusEvent, type PointerEvent } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type FocusEvent,
+  type PointerEvent,
+} from "react";
 
 /**
  * `items` in the order `shown` had them: rows already on screen keep their places, a row that left
@@ -26,7 +33,15 @@ export function heldOrder<T>(
   return kept;
 }
 
-const Held = createContext(false);
+/** Whether a list's order is held, kept outside React so a change re-renders only the lists. */
+export interface OrderHoldStore {
+  readonly held: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+const NEVER: OrderHoldStore = { held: () => false, subscribe: () => () => {} };
+
+const Held = createContext<OrderHoldStore>(NEVER);
 
 /** Hands a list's hold (`useOrderHold`) to the `useHeldOrder` lists inside it. */
 export const OrderHeld = Held.Provider;
@@ -35,24 +50,43 @@ export const OrderHeld = Held.Provider;
  * Holds the order of the sidebar's lists while the pointer is over them, or the keyboard's focus is
  * in them, so a row doesn't slide from under a click when a worker starts or asks. Each row still
  * shows its state as it changes; the new order lands when the pointer and focus leave. Spread
- * `handlers` on the lists' container and give `held` to `OrderHeld` inside it.
+ * `handlers` on the lists' container and give `store` to `OrderHeld` inside it. The container
+ * itself never re-renders for it.
  */
-export function useOrderHold(): { readonly held: boolean; readonly handlers: OrderHoldHandlers } {
-  const [pointer, setPointer] = useState(false);
-  const [keyboard, setKeyboard] = useState(false);
-  return {
-    held: pointer || keyboard,
-    handlers: {
+export function useOrderHold(): {
+  readonly store: OrderHoldStore;
+  readonly handlers: OrderHoldHandlers;
+} {
+  const [hold] = useState(() => {
+    let pointer = false;
+    let keyboard = false;
+    const listeners = new Set<() => void>();
+    const set = (next: { pointer?: boolean; keyboard?: boolean }) => {
+      const was = pointer || keyboard;
+      pointer = next.pointer ?? pointer;
+      keyboard = next.keyboard ?? keyboard;
+      if ((pointer || keyboard) !== was) for (const listener of listeners) listener();
+    };
+    const store: OrderHoldStore = {
+      held: () => pointer || keyboard,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+    const handlers: OrderHoldHandlers = {
       onPointerEnter: (event) => {
-        if (event.pointerType !== "touch") setPointer(true);
+        if (event.pointerType !== "touch") set({ pointer: true });
       },
-      onPointerLeave: () => setPointer(false),
-      onFocus: (event) => setKeyboard(focusVisible(event.target)),
+      onPointerLeave: () => set({ pointer: false }),
+      onFocus: (event) => set({ keyboard: focusVisible(event.target) }),
       onBlur: (event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setKeyboard(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) set({ keyboard: false });
       },
-    },
-  };
+    };
+    return { store, handlers };
+  });
+  return hold;
 }
 
 export interface OrderHoldHandlers {
@@ -72,7 +106,8 @@ const focusVisible = (target: Element): boolean => {
 
 /** `items` as the sidebar shows them: as given, or in the order they had while the hold is on. */
 export function useHeldOrder<T>(items: readonly T[], key: (item: T) => string): readonly T[] {
-  const held = useContext(Held);
+  const store = useContext(Held);
+  const held = useSyncExternalStore(store.subscribe, store.held, store.held);
   const [state, setState] = useState({ items, held, shown: items });
   if (state.items !== items || state.held !== held) {
     const shown = held ? heldOrder(state.shown, items, key) : items;

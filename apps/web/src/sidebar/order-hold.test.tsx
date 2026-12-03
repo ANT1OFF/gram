@@ -31,7 +31,7 @@ function Sidebar({ items }: { items: readonly { id: string }[] }) {
   const hold = useOrderHold();
   return (
     <div data-testid="lists" {...hold.handlers}>
-      <OrderHeld value={hold.held}>
+      <OrderHeld value={hold.store}>
         <List items={items} />
       </OrderHeld>
     </div>
