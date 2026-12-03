@@ -69,7 +69,7 @@ import {
   type OverviewWorkerRow,
   type ReportNext,
 } from "./overview-model";
-import { shownPrNumbers, useWorkerPrChips, WorkerPrChips } from "./overview-pr-chips";
+import { shownPrNumbers, useChipsFit, useWorkerPrChips, WorkerPrChips } from "./overview-pr-chips";
 import {
   CURRENT_ROW,
   ROW,
@@ -223,6 +223,7 @@ export function WorkerRow({
   const hasChips = prChips.length > 0 || runs.length > 0;
   const room = useRef<HTMLSpanElement>(null);
   const roomAt = useRoomAt(room, isWide && hasChips);
+  const { ghost: chipsRoom, fit } = useChipsFit(room);
   const openOwnPr =
     isWide && onOpen !== undefined
       ? () => {
@@ -380,7 +381,7 @@ export function WorkerRow({
                   runs={runs}
                   dense
                   ghost
-                  ghostRef={room}
+                  ghostRef={chipsRoom}
                   foldMerged
                   className="h-lh shrink-0 items-center"
                 />
@@ -400,6 +401,7 @@ export function WorkerRow({
                   runs={runs}
                   dense
                   ghost
+                  ghostRef={chipsRoom}
                   foldMerged
                   className="h-lh shrink-0 items-center"
                 />
@@ -427,6 +429,7 @@ export function WorkerRow({
             foldMerged
             className={WIDE_CHIPS}
             style={roomAt}
+            fit={fit}
             onOpenOwn={openOwnPr}
           />
         )}
@@ -443,6 +446,7 @@ export function WorkerRow({
           card={card}
           dense
           foldMerged
+          fit={fit}
           className={WORKER_CHIPS}
         />
       )
