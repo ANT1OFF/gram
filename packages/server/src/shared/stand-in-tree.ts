@@ -10,13 +10,15 @@ import {
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, readdir, rm } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { idleFile, sameFile } from "./evict-guard.ts";
 import { withFolderLock } from "./folder-lock.ts";
 import {
   type HashedFile,
   type HeldBin,
   type HeldFolder,
+  hashOfPlainFile,
   heldFiles,
   lstatIfThere,
   moveUnlessTaken,
@@ -59,10 +61,15 @@ export interface SharedStandInTree extends SharedTree {
     ifMatch: string,
   ) => Effect.Effect<SharedStandInPlaced, InvalidState>;
   /**
-   * Turns the file at `standIn.path` back into a stand-in, when it is still `ifMatch`'s version:
-   * the stand-in is placed beside it first, then the file is taken out into a held bin and hashed
-   * there, and dropped only if it is that version; any other file is put back and the stand-in
-   * taken away again. An edit the machine hasn't sent is never lost to it.
+   * Turns the file at `standIn.path` back into a stand-in. What always holds, after any step, stop
+   * or race: the path has the file or a valid stand-in for `ifMatch`'s version, which the control
+   * plane has, and no bytes the machine hasn't sent are dropped. So it refuses unless the file is
+   * `ifMatch`'s version and idle (`idleFile`: no other name, not written lately, no process holds
+   * it open, which only Linux can tell, so nothing is evicted elsewhere). It hashes the file where
+   * it is, places the stand-in beside it, takes the file out by one rename into a held bin, and
+   * drops it only if it is still the very file hashed and still idle. Any other outcome puts the
+   * file back and takes the stand-in away; a file that can't be put back keeps its stand-in and
+   * holds its path until a listing puts it back.
    */
   readonly evict: (
     standIn: SharedStandIn,
@@ -166,18 +173,21 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
   };
   const hand = heldFiles({ base, now: Date.now, trash, moved: () => {}, forget: () => {} });
   const textRead = new Map<string, SharedStandIn | "none">();
-  const stuck = new Map<string, { readonly bin: HeldBin; readonly old: HashedFile }>();
+  const stuck = new Map<
+    string,
+    { readonly bin: HeldBin; readonly old: HashedFile; readonly name: string }
+  >();
   const putBackStuck = async () => {
-    for (const [path, { bin, old }] of stuck) {
+    for (const [path, { bin, old, name }] of stuck) {
       const folder = await hand.folder(path, false).catch(() => undefined);
       if (folder === undefined) continue;
       try {
-        await hand.putBack(folder, standInName(nameOf(path)), bin, old);
+        await hand.putBack(folder, name, bin, old);
         stuck.delete(path);
       } catch {
         const binGone = (await lstatIfThere(bin.file).catch(() => "unknown")) === undefined;
         const names = await namesIn(folder).catch(() => new Set<string>());
-        if (binGone && names.has(standInName(nameOf(path)))) stuck.delete(path);
+        if (binGone && names.has(name)) stuck.delete(path);
       } finally {
         await folder.close();
       }
@@ -508,7 +518,7 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
           if (refused !== undefined) return { placed: false };
           const linked = await linkedIn(link, folder, fresh, name).catch(async (error: unknown) => {
             await hand.putBack(folder, name, bin, old).catch(() => {
-              stuck.set(standIn.path, { bin, old });
+              stuck.set(standIn.path, { bin, old, name });
             });
             throw error;
           });
@@ -529,34 +539,50 @@ export const standInsLinkedBy = (tree: SharedTree, link: SharedStandInLink): Sha
     attempt(`Couldn't put back a stand-in for ${standIn.path}`, async () => {
       if (parseStandIn(standInName(standIn.path), standInText(standIn)) === undefined)
         throw invalid(`Not a stand-in Gram writes: ${standIn.path}`);
-      return inFolder(standIn.path, false, async (folder, names) => {
-        if (folder === undefined) return { placed: false };
-        const real = await realFileSpelledExactly(folder, names, standIn.path);
-        if (real === undefined || real === "another spelling" || !real.isFile())
-          return { placed: false };
-        if ((await readStandIn(folder, names, standIn.path)) !== undefined)
-          return { placed: false };
+      const path = standIn.path;
+      return inFolder(path, false, async (folder, names) => {
+        const refused = { placed: false };
+        if (folder === undefined) return refused;
+        const before = await realFileSpelledExactly(folder, names, path);
+        if (before === undefined || before === "another spelling") return refused;
+        if (!(await idleFile(before, Date.now()))) return refused;
+        if ((await readStandIn(folder, names, path)) !== undefined) return refused;
+        const body = join(folder.at, nameOf(path));
+        const hashed = await hashOfPlainFile(body);
+        const after = await lstatIfThere(body);
+        if (hashed?.sha256 !== ifMatch || after === undefined || !sameFile(before, after))
+          return refused;
         const fresh = await freshStandIn(standIn);
-        const name = standInName(nameOf(standIn.path));
         try {
-          if (!(await linkedIn(link, folder, fresh, name))) return { placed: false };
+          if (!(await linkedIn(link, folder, fresh, standInName(nameOf(path))))) return refused;
         } finally {
           await rm(fresh, { force: true });
         }
-        const bin = await hand.bin(standIn.path);
-        const refused = await hand
-          .take(folder, nameOf(standIn.path), standIn.path, ifMatch, bin)
-          .catch(async (error: unknown) => {
-            await dropStandIn(folder, standIn.path, standIn).catch(() => false);
-            throw error;
-          });
-        if (refused !== undefined) {
-          await dropStandIn(folder, standIn.path, standIn);
-          return { placed: false };
+        const bin = await hand.bin(path);
+        const moved = await marked(path, async () => {
+          await rename(body, bin.file);
+          return lstat(bin.file);
+        }).catch(async (error: unknown) => {
+          await bin.drop().catch(() => undefined);
+          if ((await lstatIfThere(body)) !== undefined)
+            await dropStandIn(folder, path, standIn).catch(() => false);
+          throw error;
+        });
+        const stillIdle = sameFile(after, moved) && (await idleFile(moved, Date.now()));
+        if (stillIdle) {
+          await bin.drop();
+          await syncFolder(folder.at);
+          return { placed: true };
         }
-        await bin.drop();
-        await syncFolder(folder.at);
-        return { placed: true };
+        const back = await link(bin.file, body).catch(() => undefined);
+        if (back === undefined) {
+          stuck.set(path, { bin, old: hashed, name: nameOf(path) });
+          return refused;
+        }
+        if (back) await bin.drop();
+        else await bin.settle();
+        await dropStandIn(folder, path, standIn).catch(() => false);
+        return refused;
       });
     });
 

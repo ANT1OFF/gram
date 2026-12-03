@@ -511,13 +511,14 @@ const sizeClass = (size: number) => (size <= 64 * KIB ? 0 : size <= KIB * KIB ? 
 const classOf = (step: SharedStep) => (step.kind === "copy" ? sizeClass(step.entry.size) : 0);
 const stageOf = (step: SharedStep) => {
   if (step.kind === "delete") return 0;
-  if (step.kind === "standIn") return 3;
+  if (step.kind === "standIn") return step.evict === true ? 2 : 4;
   if (step.from === "host") return 1;
-  return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 2 : 4;
+  return step.entry.size <= SHARED_LAZY_SMALL_BYTES ? 3 : 5;
 };
 
 /**
- * Deletes, then every copy from the machine, then copies to it of files of
+ * Deletes, then every copy from the machine, then evictions of a lazy machine past its cap, then
+ * copies to it of files of
  * `SHARED_LAZY_SMALL_BYTES` or less, then a lazy machine's stand-ins, then the larger copies to it;
  * each copy by size class (up to 64 KiB, up to 1 MiB, larger), newest first within one, and of
  * the same time the smaller first.

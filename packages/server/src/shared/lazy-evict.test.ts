@@ -57,9 +57,10 @@ const lazyRound = (
   );
 
 const FILES = ["a.bin", "b.bin", "c.bin", "d.bin", "e.bin"];
+const LONG_AGO = 1_700_000_000;
 
 const fullMirrorOfFive = async () => {
-  for (const path of FILES) await put(server.root, path, `${BIG}${path}`);
+  for (const path of FILES) await put(server.root, path, `${BIG}${path}`, LONG_AGO);
   return run(syncRound(server, host, NO_BASE));
 };
 
@@ -75,7 +76,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-describe("a lazy copy past its cap", () => {
+describe.skipIf(process.platform !== "linux")("a lazy copy past its cap", () => {
   it("turns the files asked for longest ago back into stand-ins until it is within its cap", async () => {
     const full = await fullMirrorOfFive();
     const askedAt = new Map([

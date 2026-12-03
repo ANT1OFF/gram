@@ -361,8 +361,11 @@ every copy stays today's full mirror. Both kinds of machine work against the sam
   names as `<shared>/…` are brought there, for at most 30 seconds (10 for a steer), a second apart,
   and only while rounds still bring them.
 - **The cache:** past the copy's cap (2 GiB), files the two sides agree on and neither changed go
-  back to stand-ins, those asked for longest ago first. The stand-in is placed first, and the file
-  is hashed in a held bin before it goes, so an edit not yet sent is never lost.
+  back to stand-ins, those asked for longest ago first. Only an idle file goes: no other name, not
+  written in the last 10 minutes, and held open by no process, which only Linux can tell, so a
+  machine on another system never evicts. The file is hashed where it is, the stand-in placed
+  beside it, and the file taken out by one rename, then dropped only if it is still the very file
+  hashed and still idle; otherwise it is put back, or its path is held until it can be.
 - **What always holds:** a stand-in is never sent up as the file, and a broken or renamed one is
   never read as a delete. A moved stand-in is put back where it stands. A stand-in's removal is a
   delete of exactly the version it names, and only after two rounds in a row find it gone, which the
@@ -385,6 +388,8 @@ of 40 to 160 KiB, 240 frames of 300 to 600 KiB), a fresh machine downloads:
 - What a machine asked for is kept in the control plane's memory, so a restart forgets it. The
   bodies stay, and only the order of eviction loses it.
 - A copied stand-in reads as a moved one, so removing the original after a copy puts it back.
+- A write to a path that holds only a stand-in (`>>` included) makes a new file that goes up as the
+  whole file. The version it replaces is kept and restorable; telling the writer is next.
 
 ## Decided here, and why
 

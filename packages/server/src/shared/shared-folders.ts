@@ -475,7 +475,9 @@ export const makeSharedFolders = (
                   },
                 )
           ).pipe(Effect.ensuring(kept.ended));
-          for (const path of done.evicted) pinned.get(key)?.delete(path);
+          for (const path of done.evicted)
+            if ((pinned.get(key)?.get(path) ?? Number.POSITIVE_INFINITY) < started)
+              pinned.get(key)?.delete(path);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
