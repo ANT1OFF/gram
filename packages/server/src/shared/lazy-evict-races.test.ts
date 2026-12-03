@@ -145,3 +145,62 @@ describe.skipIf(process.platform !== "linux")(
     });
   },
 );
+
+const sameSizeEdit = async (file: string) => {
+  const was = await stat(file);
+  const handle = await open(file, "r+");
+  try {
+    await handle.write("EDITED", 0);
+  } finally {
+    await handle.close();
+  }
+  await utimes(file, was.atime, was.mtime);
+};
+
+describe.skipIf(process.platform !== "linux")("an edit that keeps a file's size and time", () => {
+  it("made after the hash and before the take is kept on the machine, not evicted", async () => {
+    let first = true;
+    const { host, round } = machine(async (from, to) => {
+      if (first && to.endsWith(".gram-remote")) {
+        first = false;
+        await sameSizeEdit(join(dir, "host", "a.bin"));
+      }
+      return moveUnlessTaken(from, to);
+    });
+    const full = await twoFilesMirrored(host);
+    await utimes(join(dir, "host", "a.bin"), LONG_AGO, LONG_AGO);
+    const done = await round(full.base);
+    expect(done.evicted).not.toContain("a.bin");
+    expect(await text(host.root, "a.bin")).toMatch(/^EDITED/);
+    expect(await exists(host.root, standInName("a.bin"))).toBe(false);
+  });
+
+  it("made after the take and before the check is kept on the machine, not evicted", async () => {
+    let first = true;
+    const host = standInsLinkedBy(sharedTree(join(dir, "host")), moveUnlessTaken, async (held) => {
+      if (!first) return;
+      first = false;
+      await sameSizeEdit(held);
+    });
+    const side: SharedSide = {
+      ...host,
+      placeStandIns: (standIns) =>
+        Effect.forEach(standIns, ({ ifMatch, evict, ...standIn }) =>
+          (evict === true ? host.evict : host.placeStandIn)(standIn, ifMatch).pipe(
+            Effect.map(({ placed }) => placed),
+            Effect.orElseSucceed(() => false),
+          ),
+        ),
+    };
+    const full = await twoFilesMirrored(host);
+    await utimes(join(dir, "host", "a.bin"), LONG_AGO, LONG_AGO);
+    const lazy = (base: SharedBase, capBytes: number) =>
+      run(syncRound(server, side, base, undefined, { lazy: { pinned: new Set(), capBytes } }));
+    const done = await lazy(full.base, BIG.length + 100);
+    const edited = (await text(host.root, "a.bin").catch(() => "")).startsWith("EDITED");
+    const other = (await text(host.root, "b.bin").catch(() => "")).startsWith("EDITED");
+    expect(edited || other).toBe(true);
+    expect(done.deleted).toBe(0);
+    expect(done.evicted).toEqual([]);
+  });
+});
