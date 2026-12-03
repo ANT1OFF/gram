@@ -2408,6 +2408,15 @@ Codex app's service, so remove it (`claude mcp remove <name> -s user`); Claude t
 Chrome. Settings → Connectors' copy to another agent now makes a command relative to an absolute
 `cwd` absolute, and asks for the full path when there's no absolute `cwd` to go by.
 
+**Present, not just focused.** Gram counts you as there only while a window is on screen,
+focused and touched (a key, a click, a scroll, the pointer moving) in the last 3 minutes, and, in the
+desktop app, the system doesn't say the machine is asleep, locked, switched to another user or
+idle. Only then are asks and alerts kept off the desktop, a red build counted as seen, and a thread
+counted as looked at. Walk away with Gram in front and an ask raises its notification as usual;
+one that came in the minutes before you left without touching the window is raised then. The
+time away counts from your last input, so **Since you left** and the "New" line cover it, and
+both are worked out again when you come back.
+
 Notifications retain sanitized history and quiet startup diagnostics; saved
 notifications omit sensitive runtime details. Dictation is on unless turned off in Settings → Voice
 (`voice.enabled`; until November 2026 it was `experimental.voiceInput`, which migration

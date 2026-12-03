@@ -21,6 +21,7 @@ interface Registration {
   readonly sidebarCollapsed?: boolean;
   readonly visible?: boolean;
   readonly focused?: boolean;
+  readonly idleMs?: number;
   readonly focusedThreadId?: ThreadId | null;
 }
 
@@ -49,6 +50,7 @@ export const makeWindowPlacements = Effect.gen(function* () {
                 sidebarCollapsed: w.sidebarCollapsed === true,
                 visible: w.visible !== false,
                 focused: w.focused !== false,
+                ...(w.focused === false && w.idleMs ? { idleMs: w.idleMs } : {}),
                 ...(w.focusedThreadId == null ? {} : { focusedThreadId: w.focusedThreadId }),
               })),
             ),
@@ -95,19 +97,23 @@ export const makeWindowPlacements = Effect.gen(function* () {
   const report = (
     windowId: string,
     threadIds: ReadonlyArray<ThreadId>,
-    state: Pick<Registration, "sidebarCollapsed" | "visible" | "focused" | "focusedThreadId"> = {},
+    state: Pick<
+      Registration,
+      "sidebarCollapsed" | "visible" | "focused" | "idleMs" | "focusedThreadId"
+    > = {},
   ) =>
     Effect.gen(function* () {
       const key = keyOf(yield* ownerKey, windowId);
       const current = windows.get(key);
       if (current === undefined) return;
-      const { sidebarCollapsed, visible, focused, focusedThreadId } = state;
+      const { sidebarCollapsed, visible, focused, idleMs, focusedThreadId } = state;
       windows.set(key, {
         ...current,
         placement: { ...current.placement, threadIds },
         ...(sidebarCollapsed === undefined ? {} : { sidebarCollapsed }),
         ...(visible === undefined ? {} : { visible }),
         ...(focused === undefined ? {} : { focused }),
+        ...(idleMs === undefined ? {} : { idleMs }),
         ...(focusedThreadId === undefined ? {} : { focusedThreadId }),
       });
       yield* changed;
@@ -127,12 +133,14 @@ export const windowsHandlers = Effect.gen(function* () {
       sidebarCollapsed,
       visible,
       focused,
+      idleMs,
       focusedThreadId,
     }) =>
       placements.report(windowId, threadIds, {
         ...(sidebarCollapsed === undefined ? {} : { sidebarCollapsed }),
         ...(visible === undefined ? {} : { visible }),
         ...(focused === undefined ? {} : { focused }),
+        ...(idleMs === undefined ? {} : { idleMs }),
         ...(focusedThreadId === undefined ? {} : { focusedThreadId }),
       }),
   } satisfies Partial<Handlers>;

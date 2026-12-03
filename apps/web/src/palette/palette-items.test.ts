@@ -96,6 +96,20 @@ const view = (extra: Partial<Parameters<typeof buildSections>[2] & object> = {})
 const shape = (sections: ReturnType<typeof buildSections>) =>
   sections.map((s) => [s.id, s.items.map((i) => i.id)]);
 
+const assignedIssues = [
+  item("issue:example/api#42", "#42 Sign-in fails", { keywords: "example/api issue assigned" }),
+];
+const sectionLabels = (raw: string) =>
+  buildSections(raw, { ...sources, issues: assignedIssues }).map((section) => section.label);
+
+describe("assigned issues", () => {
+  it("stay out of the unfiltered palette and show once something they match is typed", () => {
+    expect(sectionLabels("")).not.toContain("Issues assigned to you");
+    expect(sectionLabels("issue")).toContain("Issues assigned to you");
+    expect(sectionLabels("#42")).toContain("Issues assigned to you");
+  });
+});
+
 describe("buildSections, unfiltered", () => {
   const many = (prefix: string, count: number) =>
     Array.from({ length: count }, (_, i) => item(`${prefix}${i}`, `${prefix} ${i}`));
@@ -191,5 +205,31 @@ describe("byRecent", () => {
       ["b", undefined],
       ["d", undefined],
     ]);
+  });
+});
+
+describe("an embedding app's pages", () => {
+  const places = [
+    item("place:embed:agent-1", "Release notes", { hint: "Agent" }),
+    item("place:embed:look", "Company look", { hint: "Settings", keywords: "theme colours" }),
+  ];
+
+  it("are listed only once something is typed, under the app's own heading", () => {
+    expect(
+      buildSections("", { ...sources, places }).some((section) => section.id === "places"),
+    ).toBe(false);
+    const found = buildSections("release", { ...sources, places, placesLabel: "Runs and agents" });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Runs and agents",
+      items: [{ id: "place:embed:agent-1" }],
+    });
+  });
+
+  it("are found by their other words, under Pages when the app names no heading", () => {
+    const found = buildSections("theme", { ...sources, places });
+    expect(found.find((section) => section.id === "places")).toMatchObject({
+      label: "Pages",
+      items: [{ id: "place:embed:look" }],
+    });
   });
 });

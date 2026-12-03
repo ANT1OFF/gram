@@ -30,6 +30,7 @@ import {
 import { CreatedPr, PrCreateFields, PrDraft, PrDraftFields } from "../pr-create.ts";
 import { PrLabelList, PrRequestReviewResult, PrReviewerSuggestions } from "../pr-people.ts";
 import { OwnPrs, ReviewRequests } from "../review-requests.ts";
+import { AssignedIssues, StartFromIssue, StartFromSearch } from "../start-from.ts";
 import { ApplySuggestionResult, PrReview, ReviewComment } from "../review.ts";
 import {
   CleanupPlan,
@@ -332,4 +333,20 @@ export const GitRpcs = RpcGroup.make(
     error: errors(),
   }),
   Rpc.make("openPrs.list", { success: OwnPrs, error: errors() }),
+  Rpc.make("startFrom.search", {
+    payload: {
+      projectRoot: Schema.String,
+      query: Schema.String,
+      repo: Schema.optionalKey(Schema.String),
+      number: Schema.optionalKey(Schema.Int),
+    },
+    success: StartFromSearch,
+    error: errors(NotFound, GitError, InvalidState),
+  }),
+  Rpc.make("startFrom.issue", {
+    payload: { projectRoot: Schema.String, repo: Schema.String, number: Schema.Int },
+    success: StartFromIssue,
+    error: errors(NotFound, GitError, InvalidState),
+  }),
+  Rpc.make("issues.assigned", { success: AssignedIssues, error: errors() }),
 );
