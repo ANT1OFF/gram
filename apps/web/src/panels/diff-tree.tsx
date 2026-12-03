@@ -2,6 +2,7 @@ import type { DiffFile } from "@gram/contracts";
 import { ChevronRight, Folder, FolderOpen } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
+import { pathDragProps, type DraggedPath } from "@/composer/path-drag";
 import { cn } from "@/lib/utils";
 
 import { FILE_STATUS } from "./diff-files";
@@ -13,18 +14,22 @@ const indent = (depth: number) => ({ paddingInlineStart: `${(depth - 1) * 12 + 4
 /**
  * The changed files as a folder tree, each with its status and +/− counts; choosing one calls
  * `onJump`. Folders start open. One Tab stop, with the Files panel's keys: ↑ ↓ Home End move, → / ←
- * open and close a folder or step into and out of it, ⏎ jumps to a file.
+ * open and close a folder or step into and out of it, ⏎ jumps to a file. A file drags as `dragOf`
+ * says, into the composer as a mention.
  */
 export function DiffTree({
   nodes,
   selected,
   onJump,
   className,
+  dragOf,
 }: {
   nodes: readonly DiffTreeNode[];
   selected: string | undefined;
   onJump: (path: string) => void;
   className?: string;
+  /** What a file that still exists drags as: a mention for the composer. */
+  dragOf?: ((path: string) => DraggedPath) | undefined;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState<string>();
@@ -106,6 +111,9 @@ export function DiffTree({
           {...common}
           aria-label={node.name}
           aria-selected={selected === node.file.path}
+          {...(dragOf && node.file.status !== "deleted"
+            ? pathDragProps(dragOf(node.file.path))
+            : {})}
           onClick={(event) => {
             event.stopPropagation();
             onJump(node.file.path);

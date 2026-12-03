@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { pathDragProps, type DraggedPath } from "@/composer/path-drag";
 import { revealLabel } from "@/editor/use-open-in-editor";
 import { cn } from "@/lib/utils";
 import { Expand, NumberTicker } from "@/motion";
@@ -119,7 +120,8 @@ export function initiallyOpen(files: readonly DiffFile[]): boolean[] {
 /**
  * Files with collapsible patches, open as `initiallyOpen` says. `wrap` wraps long lines instead of
  * scrolling them. Each file that still exists gets "Show in Files" with `onReveal`, "Open in editor" with `onOpenInEditor` and "Reveal in Finder" with `onRevealInFileManager` (`path`
- * is relative to the checkout). `focus` expands and scrolls to the file at `focus.path`, or to its
+ * is relative to the checkout), and it drags into the composer as a mention when `dragOf` names
+ * it. `focus` expands and scrolls to the file at `focus.path`, or to its
  * hunk `focus.hunk`, again whenever `focus.key` changes.
  */
 export function DiffFileList({
@@ -129,6 +131,7 @@ export function DiffFileList({
   onReveal,
   onOpenInEditor,
   onRevealInFileManager,
+  dragOf,
   focus,
 }: {
   files: readonly DiffFile[];
@@ -137,6 +140,7 @@ export function DiffFileList({
   onReveal?: (path: string) => void;
   onOpenInEditor?: (path: string) => void;
   onRevealInFileManager?: (path: string) => void;
+  dragOf?: (path: string) => DraggedPath;
   focus?: DiffFocus | undefined;
 }) {
   const targeted = focus !== undefined && files.some((file) => file.path === focus.path);
@@ -155,6 +159,7 @@ export function DiffFileList({
             {...(onReveal && exists ? { onReveal } : {})}
             {...(onOpenInEditor && exists ? { onOpenInEditor } : {})}
             {...(onRevealInFileManager && exists ? { onRevealInFileManager } : {})}
+            {...(dragOf && exists ? { dragged: dragOf(file.path) } : {})}
             {...(focus?.path === file.path ? { focusKey: focus.key, focusHunk: focus.hunk } : {})}
             reviewable={files.length - files.filter((f) => f.tooLarge || f.binary).length}
           />
@@ -172,6 +177,7 @@ function DiffFileRow({
   onReveal,
   onOpenInEditor,
   onRevealInFileManager,
+  dragged,
   focusKey,
   focusHunk,
   reviewable,
@@ -184,6 +190,7 @@ function DiffFileRow({
   onReveal?: (path: string) => void;
   onOpenInEditor?: (path: string) => void;
   onRevealInFileManager?: (path: string) => void;
+  dragged?: DraggedPath | undefined;
   focusKey?: number;
   focusHunk?: number | undefined;
 }) {
@@ -240,7 +247,10 @@ function DiffFileRow({
 
   return (
     <li ref={rowRef} data-testid="diff-file" data-path={file.path}>
-      <div className="group/file relative flex items-center hover:bg-muted/50">
+      <div
+        className="group/file relative flex items-center hover:bg-muted/50"
+        {...(dragged ? pathDragProps(dragged) : {})}
+      >
         <button
           type="button"
           data-diff-file-header
