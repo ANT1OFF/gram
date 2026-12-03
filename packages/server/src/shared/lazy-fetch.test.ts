@@ -130,14 +130,27 @@ beforeEach(async () => {
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-const lazyFolders = () =>
+const lazyFolders = (
+  options: { readonly refuseWrites?: boolean; readonly listed?: { count: number } } = {},
+) =>
   Effect.gen(function* () {
-    const shared = sharedOnHost(join(dir, "machine"), { lazy: true });
+    const plain = sharedOnHost(join(dir, "machine"), { lazy: true });
+    const shared: typeof plain = {
+      ...plain,
+      list: (workspaceId) =>
+        Effect.sync(() => {
+          if (options.listed !== undefined) options.listed.count += 1;
+        }).pipe(Effect.andThen(plain.list(workspaceId))),
+      write: (workspaceId, write) =>
+        options.refuseWrites === true
+          ? Effect.succeed({ placed: false })
+          : plain.write(workspaceId, write),
+    };
     const folders = yield* makeSharedFolders(
       join(dir, "data"),
       { get: (id) => Effect.succeed({ id, shared } as unknown as WorkerHost) },
       "1 hour",
-      { round: "10 seconds", firstCopy: "10 seconds" },
+      { round: "10 seconds", firstCopy: "10 seconds", named: "3 seconds" },
     );
     const tools = sharedFolderTools(store, folders, "20 millis", "5 seconds");
     const call = (name: "shared_get" | "shared_status", input: unknown) =>
@@ -484,6 +497,24 @@ describe("files a message names", () => {
           expect(yield* folders.arrival(thread, "handoff/frames.bin")).toMatchObject({
             there: true,
           });
+        }),
+      ),
+    );
+  });
+});
+
+describe("files a message names that can't arrive", () => {
+  it("hold the message for one round, not a round after round for the whole wait", async () => {
+    const listed = { count: 0 };
+    await run(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { folders, own } = yield* lazyFolders({ refuseWrites: true, listed });
+          yield* Effect.promise(() => put(own, "big.bin", BIG));
+          yield* folders.forSession(thread);
+          listed.count = 0;
+          yield* folders.bringNamed(thread, "Read <shared>/big.bin first.");
+          expect(listed.count).toBe(1);
         }),
       ),
     );

@@ -77,6 +77,10 @@ const AWAY_ROUNDS = 60;
  * reach that machine before it is delivered without them.
  */
 export const SHARED_NAMED_WAIT = Duration.seconds(30);
+/** How long a message mid-turn (a steer) waits for the files it names, at most. */
+export const SHARED_NAMED_STEER_WAIT = Duration.seconds(10);
+/** The pause between the rounds that bring a message's named files. */
+export const SHARED_NAMED_GAP = Duration.seconds(1);
 /**
  * How long a stop's flush spends sending the machine's files up, across its workspaces, counted
  * from when it is asked: waiting for a round under way, listing and copying all come out of it.
@@ -157,10 +161,15 @@ export interface SharedFoldersShape {
   /**
    * Before `text` reaches a thread on another machine: the files it names as `<shared>/…` that the
    * control plane has and that machine doesn't hold at that version are pinned and brought there,
-   * round after round, for at most `SHARED_NAMED_WAIT`. Never fails: what didn't arrive in time
-   * follows, and `shared_get` waits for it.
+   * round after round, `SHARED_NAMED_GAP` apart, for at most `within` (`SHARED_NAMED_WAIT`): until
+   * they are there, a whole round brings none of them, or a stop's flush begins. Never fails: what
+   * didn't arrive in time follows, and `shared_get` waits for it.
    */
-  readonly bringNamed: (thread: Thread, text: string) => Effect.Effect<void>;
+  readonly bringNamed: (
+    thread: Thread,
+    text: string,
+    within?: Duration.Input,
+  ) => Effect.Effect<void>;
   /**
    * The tools' work on the folder by its log: `shared_ls` and `shared_history`, which read;
    * `shared_restore`, `shared_rm` and `shared_archive`, which write; and a tool's read recorded.
@@ -407,6 +416,7 @@ export const makeSharedFolders = (
       hostId: HostId,
       workspaceId: WorkspaceId,
       kind: { readonly flushUntil: number } | undefined = undefined,
+      until?: number,
     ) =>
       rounds.withLock(
         keyOf(hostId, workspaceId),
@@ -433,7 +443,11 @@ export const makeSharedFolders = (
                   own.side,
                   there.side,
                   base,
-                  { ...budget, enough: () => isFlushing(key) },
+                  {
+                    ...budget,
+                    enough: () => isFlushing(key),
+                    ...(until === undefined ? {} : { until }),
+                  },
                   {
                     planned: kept.planned,
                     ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
@@ -673,7 +687,11 @@ export const makeSharedFolders = (
         pinned.set(key, set);
       });
 
-    const bringNamed: SharedFoldersShape["bringNamed"] = (thread, text) =>
+    const bringNamed: SharedFoldersShape["bringNamed"] = (
+      thread,
+      text,
+      within = waits.named ?? SHARED_NAMED_WAIT,
+    ) =>
       Effect.gen(function* () {
         const workspaceId = thread.workspaceId;
         const checkout = effectiveCheckout(thread);
@@ -690,13 +708,17 @@ export const makeSharedFolders = (
         if (waiting.length === 0) return;
         yield* pin(thread, waiting);
         const hostId = hostOf(checkout);
-        const until =
-          (yield* Clock.currentTimeMillis) + Duration.toMillis(waits.named ?? SHARED_NAMED_WAIT);
-        while ((yield* Clock.currentTimeMillis) < until) {
-          const left = until - (yield* Clock.currentTimeMillis);
-          const done = yield* round(hostId, workspaceId).pipe(Effect.timeoutOption(left));
-          if (done._tag === "None" || done.value === undefined) return;
-          if ((yield* behind).length === 0) return;
+        const key = keyOf(hostId, workspaceId);
+        const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
+        let left = waiting.length;
+        while ((yield* Clock.currentTimeMillis) < until && !isFlushing(key)) {
+          const done = yield* round(hostId, workspaceId, undefined, until);
+          if (done === undefined) return;
+          const still = (yield* behind).length;
+          if (still === 0 || (still >= left && !done.cut)) return;
+          left = still;
+          const rest = until - (yield* Clock.currentTimeMillis);
+          yield* Effect.sleep(Math.max(0, Math.min(rest, Duration.toMillis(SHARED_NAMED_GAP))));
         }
       }).pipe(Effect.catchCause(() => Effect.void));
 

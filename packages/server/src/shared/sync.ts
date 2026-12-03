@@ -101,9 +101,6 @@ export interface SharedPlan {
   readonly refused: ReadonlyArray<SharedRefusal>;
   /** The base the steps were planned from: none for other copies, less what was refused. */
   readonly agreed: Readonly<Record<string, string>>;
-  /** Stand-ins the machine had at the last round and lacks now, held this round to be sure. */
-  readonly vanishing: ReadonlyArray<string>;
-
   /**
    * The machine's files the round leaves as they are because it couldn't read what the tools
    * deleted: each is still owed, either up or a delete.
@@ -200,7 +197,7 @@ export const planRound = (
     const why = tooManyDeletes(paths, agreed);
     if (why !== undefined) refused.push({ on, paths, why });
   }
-  if (refused.length === 0) return { ...first, refused, agreed, vanishing: gone.now };
+  if (refused.length === 0) return { ...first, refused, agreed };
   const unagreed = new Set(refused.flatMap((r) => r.paths));
   const kept = Object.fromEntries(Object.entries(agreed).filter(([path]) => !unagreed.has(path)));
   const standIns = new Set(
@@ -214,7 +211,7 @@ export const planRound = (
     const was = agreed[path];
     if (was !== undefined) again.settled[path] = was;
   }
-  return { ...again, refused, agreed: kept, vanishing: goneAgain.now };
+  return { ...again, refused, agreed: kept };
 };
 
 interface GoneStandIns {
