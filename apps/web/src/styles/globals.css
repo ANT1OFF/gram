@@ -128,3 +128,43 @@
     opacity: 1;
   }
 }
+
+/* The conversation rail's marks (`ConversationRail`): short ticks that grow toward the one under the
+   pointer or keyboard focus, its two neighbours each side a step less, so where a click lands reads
+   before it. Only a tick's transform and colour change, never its box, so nothing beside the rail
+   moves; the growth is movement and stops with reduced motion (`--dur-move-fast`). Pure CSS, so a
+   hover re-renders nothing however long the thread. The current turn keeps the accent throughout. */
+[data-rail-mark] {
+  --mark-rest: 0.333;
+}
+[data-rail-mark][data-kind="chapter"] {
+  --mark-rest: 0.5;
+}
+[data-rail-mark][aria-current] {
+  --mark-rest: 0.667;
+}
+[data-rail-mark] > span {
+  background-color: var(--mark-tone, color-mix(in oklab, var(--fg-muted) 55%, transparent));
+  transform: scaleX(max(var(--mark-rest), var(--mark-near, 0)));
+  transition:
+    transform var(--dur-move-fast) var(--ease-out),
+    background-color var(--dur-fast);
+}
+:is([data-rail-mark]:hover, [data-rail-mark]:focus-visible) + [data-rail-mark] + [data-rail-mark],
+[data-rail-mark]:has(
+  + [data-rail-mark] + :is([data-rail-mark]:hover, [data-rail-mark]:focus-visible)
+) {
+  --mark-near: 0.5;
+}
+:is([data-rail-mark]:hover, [data-rail-mark]:focus-visible) + [data-rail-mark],
+[data-rail-mark]:has(+ :is([data-rail-mark]:hover, [data-rail-mark]:focus-visible)) {
+  --mark-near: 0.667;
+  --mark-tone: var(--fg-muted);
+}
+[data-rail-mark]:is(:hover, :focus-visible) {
+  --mark-near: 1;
+  --mark-tone: var(--fg);
+}
+[data-rail-mark][aria-current] > span {
+  background-color: var(--accent);
+}

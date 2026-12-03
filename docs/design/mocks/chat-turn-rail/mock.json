@@ -1,0 +1,41 @@
+{
+  "title": "Chat turn rail",
+  "slug": "chat-turn-rail",
+  "status": "approved",
+  "template": "options",
+  "current": 1,
+  "approved": 1,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-03"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Fisheye",
+      "board": "a-fisheye",
+      "shots": {
+        "dark": "shots/a-fisheye-dark.png",
+        "light": "shots/a-fisheye-light.png"
+      }
+    },
+    {
+      "name": "B Scrubber",
+      "board": "b-scrubber",
+      "shots": {
+        "dark": "shots/b-scrubber-dark.png",
+        "light": "shots/b-scrubber-light.png"
+      }
+    },
+    {
+      "name": "C Outline",
+      "board": "c-outline",
+      "shots": {
+        "dark": "shots/c-outline-dark.png",
+        "light": "shots/c-outline-light.png"
+      }
+    }
+  ]
+}
