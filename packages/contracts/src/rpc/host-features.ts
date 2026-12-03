@@ -25,6 +25,7 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "agent-antigravity",
   "account-scope",
   "shared-folders",
+  "shared-lazy",
   "dream-sessions",
   "stop-going",
   "app-tools-tunnel",
