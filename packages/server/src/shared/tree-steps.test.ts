@@ -370,6 +370,31 @@ describe("where a link is refused", () => {
     expect(await exists(join(root, "a.txt"))).toBe(false);
   });
 
+  it("leaves nothing of its test for hard links in the folder when a stop lands mid-test", async () => {
+    const root = join(dir, "folder");
+    const stopped = join(dir, "stopped");
+    await put(root, "a.txt", "old");
+    const tree = sharedTree(root);
+    await run(tree.list);
+    moves.refuse = (_from, to) => (isPath(root, "a.txt", to) ? "EPERM" : undefined);
+    moves.on = async (when, op, from) => {
+      if (when !== "after" || op !== "link" || !from.includes(".held/")) return;
+      moves.on = undefined;
+      // The old file is held, with a second name beside it that tests whether links work.
+      await cp(root, stopped, { recursive: true });
+    };
+    const refused = await run(Effect.result(tree.write(writing("a.txt", "new", sha("old")))));
+    expect(refused._tag).toBe("Failure");
+    expect(await exists(stopped)).toBe(true);
+    moves.refuse = undefined;
+    const listing = await run(sharedTree(stopped).list);
+    expect(listing.entries).toMatchObject([{ path: "a.txt", sha256: sha("old") }]);
+    expect(listing.entries).toHaveLength(1);
+    expect(await readdir(stopped)).not.toContainEqual(expect.stringContaining("link-"));
+    expect(listing.held).toEqual([]);
+    expect(await trashOf(stopped)).toEqual({ texts: [], held: 0 });
+  });
+
   it("looks and then renames only where no hard link can be made at all", async () => {
     const root = join(dir, "folder");
     await put(root, "b.txt", "there");
