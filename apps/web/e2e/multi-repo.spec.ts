@@ -19,20 +19,27 @@ const THEMES = {
   light: { palette: "neutral", mode: "light", motion: "off" },
 } as const;
 
-/** The board, its worker across repositories given a second PR, and that worker in the main view. */
-const openSpanning = async (page: Page) => {
+/**
+ * The board, its worker across repositories given a second PR (and `more` beside it in that
+ * repository), and that worker in the main view.
+ */
+const openSpanning = async (page: Page, more = 0) => {
   await page.goto("/t/t-flaky");
   await page.getByTestId("overview-sidebar").waitFor();
-  const made = await page.evaluate(async () => {
+  const made = await page.evaluate(async (extra) => {
     const mock = window.gramMock!;
     const board = await mock.simulateOrchestration("board");
     const id = board.inReview;
     const { thread, git } = mock.world.summary(id);
     const followed = thread.boundPr!.dependsOn![0]!;
+    const numbers = Array.from({ length: extra + 1 }, (_, i) => followed.number + i);
     mock.world.updateThread(id, {
-      extraPrs: [
-        { repo: followed.repo, number: followed.number, monitor: true, reviewMonitor: true },
-      ],
+      extraPrs: numbers.map((number) => ({
+        repo: followed.repo,
+        number,
+        monitor: true,
+        reviewMonitor: true,
+      })),
       boundPr: {
         ...thread.boundPr!,
         mergeWhenReady: {
@@ -45,29 +52,37 @@ const openSpanning = async (page: Page) => {
     } as never);
     mock.world.publishGit(id, {
       ...git!,
-      extraPrs: [
-        {
-          number: followed.number,
-          state: "OPEN",
-          url: `https://github.com/${followed.repo}/pull/${followed.number}`,
-          title: "Trigger form calls the endpoint",
-          isDraft: false,
-          checks: "failing",
-          failingChecks: { names: ["lint"], readAt: Date.now() },
-          headMatches: true,
-          aheadOfPr: false,
-          baseRef: "main",
-          headRef: "feat/mail-trigger",
-          additions: 31,
-          deletions: 4,
-        },
-      ],
+      extraPrs: numbers.map((number) => ({
+        number,
+        state: "OPEN",
+        url: `https://github.com/${followed.repo}/pull/${number}`,
+        title: "Trigger form calls the endpoint",
+        isDraft: false,
+        checks: "failing",
+        failingChecks: { names: ["lint"], readAt: Date.now() },
+        headMatches: true,
+        aheadOfPr: false,
+        baseRef: "main",
+        headRef: "feat/mail-trigger",
+        additions: 31,
+        deletions: 4,
+      })),
     });
     return board;
-  });
+  }, more);
   await openOrchestrator(page, made.orchestratorThreadId);
   return made;
 };
+
+async function dragEdge(page: Page, testId: string, dx: number) {
+  const box = (await page.getByTestId(testId).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y, { steps: 4 });
+  await page.mouse.up();
+}
 
 /** Its own PR's chip opens the worker in the main view on its PR tab. */
 const openPrTab = async (page: Page, threadId: string) => {
@@ -84,8 +99,10 @@ const openPrTab = async (page: Page, threadId: string) => {
 test("a worker across repositories shows each one's PR and files", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const made = await openSpanning(page);
+  // Wide enough for both chips: its own PR's marks fill the default row, the other folding.
+  await dragEdge(page, "left-resize", 160);
 
-  // Its chips name the repository, the number on the chip's card.
+  // Its chips name the repository beside the number.
   const chips = page.locator(
     `[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"] [data-testid="overview-pr-chip"]`,
   );
@@ -132,7 +149,116 @@ test("a worker across repositories shows each one's PR and files", async ({ page
   await expect(panel.getByTestId("file-preview")).toContainText("export async function retry");
 });
 
+/**
+ * What of a row's chips runs over another, past its own box, over its title or its age, or past
+ * its row's edge; and how many PRs its chips and its "+N" stand for together.
+ */
+const chipLine = (page: Page, threadId: string) =>
+  page.evaluate((id) => {
+    const row = document.querySelector(`[data-testid="overview-worker"][data-thread-id="${id}"]`)!;
+    const group = document.querySelector(
+      `[data-testid="overview-pr-chips"][data-thread-id="${id}"]`,
+    )!;
+    const boxOf = (selector: string) => row.querySelector(selector)?.getBoundingClientRect();
+    const title = boxOf('[data-testid="overview-worker-title"]')!;
+    const age = boxOf('[data-testid="overview-worker-age"]');
+    const edge = row.getBoundingClientRect().right;
+    const parts = [...group.children].map((part) => ({
+      name: part.getAttribute("aria-label") ?? part.textContent ?? "",
+      box: part.getBoundingClientRect(),
+      part,
+    }));
+    const clashes: string[] = [];
+    parts.forEach(({ name, box, part }, i) => {
+      if (part.scrollWidth > part.clientWidth + 1) clashes.push(`${name}: runs past its sides`);
+      if (box.height > 16.5) clashes.push(`${name}: ${box.height} px tall`);
+      // One line: every run of its text shares the same band.
+      let lowestTop = -Infinity;
+      let highestBottom = Infinity;
+      const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+      for (let text = walk.nextNode(); text !== null; text = walk.nextNode()) {
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        for (const rect of range.getClientRects()) {
+          lowestTop = Math.max(lowestTop, rect.top);
+          highestBottom = Math.min(highestBottom, rect.bottom);
+        }
+      }
+      if (lowestTop >= highestBottom) clashes.push(`${name}: more than one line`);
+      if (box.right > edge + 0.5) clashes.push(`${name}: past the row's edge`);
+      if (box.top < title.bottom - 0.5) clashes.push(`${name}: over the title`);
+      if (age !== undefined && box.right > age.left + 0.5) clashes.push(`${name}: over the age`);
+      const next = parts[i + 1];
+      if (next !== undefined && next.box.left < box.right - 0.5) {
+        clashes.push(`${name}: under ${next.name}`);
+      }
+    });
+    const chips = group.querySelectorAll('[data-testid="overview-pr-chip"]').length;
+    const more = group.querySelector('[data-testid="overview-pr-more"]')?.textContent ?? "+0";
+    return { clashes, prs: chips + Number(more.slice(1)) };
+  }, threadId);
+
+test("a worker's chips across repositories keep one line and fold what doesn't fit", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Its own PR in one repository and three in another.
+  const made = await openSpanning(page, 2);
+  const group = page.locator(
+    `[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"]`,
+  );
+  const chips = group.getByTestId("overview-pr-chip");
+  const whole = { clashes: [], prs: 4 };
+
+  // With room, three chips and a count, each naming its repository and keeping its number.
+  await dragEdge(page, "left-resize", 400);
+  await motionDone(page);
+  await expect(chips).toHaveCount(3);
+  await expect(group.getByTestId("overview-pr-more")).toHaveText("+1");
+  await expect(chips.locator("[data-pr-repo]")).toHaveText(["api", "web", "web"]);
+  await expect(chips.locator("[data-pr-number]")).toHaveText(["#212", "#88", "#89"]);
+  await expect(chips.nth(1)).toHaveAccessibleName(/\bexample\/web#88\b/);
+  await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
+
+  // Short of room, chips fold into the count and none runs over the row's age or its edge.
+  await dragEdge(page, "left-resize", -1440);
+  await motionDone(page);
+  await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
+  for (const width of [80, 80, 80]) {
+    await dragEdge(page, "left-resize", width);
+    await motionDone(page);
+    await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
+  }
+});
+
 for (const mode of ["dark", "light"] as const) {
+  test(`pictures of chips across repositories, ${mode}`, async ({ page }) => {
+    test.skip(process.env["GRAM_E2E_SHOTS"] === undefined, "pictures only");
+    await seedTheme(page, THEMES[mode]);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openSpanning(page, 2);
+    await motionDone(page);
+    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips.png` });
+    await dragEdge(page, "left-resize", 160);
+    await motionDone(page);
+    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-wide.png` });
+    await dragEdge(page, "left-resize", -1440);
+    await motionDone(page);
+    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-narrow.png` });
+    await page
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: /^Board\b/ })
+      .click();
+    await expect(page.getByTestId("rail-board")).toBeVisible();
+    await motionDone(page);
+    await shot(page, { path: `${DIR}/${mode}-chips-board.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await motionDone(page);
+    await page.getByRole("radio", { name: /^Waiting\b/ }).click();
+    await motionDone(page);
+    await shot(page, { path: `${DIR}/${mode}-chips-board-phone.png` });
+  });
+
   test(`pictures of a worker across repositories, ${mode}`, async ({ page }) => {
     test.skip(process.env["GRAM_E2E_SHOTS"] === undefined, "pictures only");
     await seedTheme(page, THEMES[mode]);
