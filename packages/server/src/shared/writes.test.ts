@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import {
   cp,
@@ -674,31 +675,51 @@ describe("what a round is told a tool removed", () => {
   });
 });
 
-describe("a batch over names that differ only in their Unicode form", () => {
-  it("takes each once and goes on past the right one", async () => {
-    await run(
-      Effect.gen(function* () {
-        const s = yield* bareStore({ every: "1 hour" });
-        const composed = "old/caf\u00e9.md";
-        const decomposed = "old/cafe\u0301.md";
-        yield* promised(() => put(s.root, composed, "composed"));
-        yield* promised(() => put(s.root, decomposed, "decomposed"));
-        yield* promised(() => put(s.root, "old/z.md", "z"));
-        // Going on past the first of the two must still take the second.
-        const [first, second] = [composed, decomposed].toSorted();
-        const answer = yield* s.manage.archive(orchestrator, { prefix: "old", after: first! });
-        expect(answer).toMatchObject({ archived: 2 });
-        expect((answer as { paths: string[] }).paths).toEqual([
-          `<shared>/${second}`,
-          "<shared>/old/z.md",
-        ]);
-        expect(yield* promised(() => readdir(join(s.root, "old")))).toEqual([
-          first!.slice("old/".length),
-        ]);
-      }),
-    );
-  });
-});
+/** Whether the file system keeps a name's two Unicode forms as two files; macOS's takes them as one. */
+const keepsUnicodeFormsApart = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "gram-forms-"));
+  try {
+    writeFileSync(join(probe, "caf\u00e9"), "");
+    try {
+      writeFileSync(join(probe, "cafe\u0301"), "", { flag: "wx" });
+      return true;
+    } catch {
+      return false;
+    }
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+// Where the two forms are one file there is one path to take, and nothing to skip.
+describe.runIf(keepsUnicodeFormsApart)(
+  "a batch over names that differ only in their Unicode form",
+  () => {
+    it("takes each once and goes on past the right one", async () => {
+      await run(
+        Effect.gen(function* () {
+          const s = yield* bareStore({ every: "1 hour" });
+          const composed = "old/caf\u00e9.md";
+          const decomposed = "old/cafe\u0301.md";
+          yield* promised(() => put(s.root, composed, "composed"));
+          yield* promised(() => put(s.root, decomposed, "decomposed"));
+          yield* promised(() => put(s.root, "old/z.md", "z"));
+          // Going on past the first of the two must still take the second.
+          const [first, second] = [composed, decomposed].toSorted();
+          const answer = yield* s.manage.archive(orchestrator, { prefix: "old", after: first! });
+          expect(answer).toMatchObject({ archived: 2 });
+          expect((answer as { paths: string[] }).paths).toEqual([
+            `<shared>/${second}`,
+            "<shared>/old/z.md",
+          ]);
+          expect(yield* promised(() => readdir(join(s.root, "old")))).toEqual([
+            first!.slice("old/".length),
+          ]);
+        }),
+      );
+    });
+  },
+);
 
 describe("a tool's answer", () => {
   it("takes at most the listing's bytes as UTF-8 JSON, however long and wide the names", async () => {
