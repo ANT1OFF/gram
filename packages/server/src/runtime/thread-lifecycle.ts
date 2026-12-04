@@ -45,6 +45,7 @@ import { basename } from "node:path";
 import { samePath } from "@gram/git";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { McpTokens } from "../app-tools/mcp-tokens.ts";
+import type { SharedProxyTokens } from "../connectors/shared-proxy-tokens.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
@@ -71,6 +72,7 @@ export interface ThreadLifecycleDeps {
   readonly hosts: AgentHosts["Service"];
   readonly plans: ThreadPlansShape;
   readonly mcpTokens: Option.Option<McpTokens["Service"]>;
+  readonly proxyTokens: Option.Option<SharedProxyTokens["Service"]>;
   readonly runtimes: Map<ThreadId, Runtime>;
   readonly getRuntime: GetRuntime;
   readonly sessions: FiberMap.FiberMap<ThreadId>;
@@ -112,6 +114,7 @@ export const makeThreadLifecycle = ({
   hosts,
   plans,
   mcpTokens,
+  proxyTokens,
   runtimes,
   getRuntime,
   sessions,
@@ -196,6 +199,7 @@ export const makeThreadLifecycle = ({
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             if (Option.isSome(mcpTokens)) yield* mcpTokens.value.revoke(threadId);
+            if (Option.isSome(proxyTokens)) yield* proxyTokens.value.revoke(threadId);
             yield* store.closeThread(threadId, Date.now());
             runtimes.delete(threadId);
             yield* hub.publish({ type: "thread.removed", threadId });

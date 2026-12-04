@@ -106,4 +106,17 @@ describe("a session's events with its shared servers' values taken out", () => {
       },
     });
   });
+  it("take a proxied server's session token out, with no stdio values at all", () => {
+    const scrubbing = sharedValueScrubbing([
+      {
+        type: "http",
+        name: "docs",
+        url: "http://127.0.0.1:4100/mcp/shared/docs",
+        headers: { authorization: "Bearer session-token-5e1" },
+      },
+    ]);
+    expect(
+      scrubbing.event({ type: "notice", level: "error", message: "sent Bearer session-token-5e1" }),
+    ).toEqual({ type: "notice", level: "error", message: "sent <docs>" });
+  });
 });

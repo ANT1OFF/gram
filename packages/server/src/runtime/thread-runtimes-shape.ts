@@ -2,6 +2,7 @@ import type { CutTurn } from "./cut-at-boot.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { AskNote } from "../embedding/event-sink.ts";
 import type {
+  SessionMcpServer,
   ThreadId,
   TurnId,
   AgentUnavailable,
@@ -771,6 +772,11 @@ export interface ThreadRuntimesShape {
   setSessionPolicy(port: SessionPolicyPort): Effect.Effect<void>;
   /** Who the thread is to the app tools, by the session policy; `plain` for an unknown thread. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
+  /**
+   * The shared MCP servers the thread's session would be given now, by the same decision a session
+   * open takes; none for an unknown thread. Gram's shared MCP proxy asks it on every request.
+   */
+  sharedMcpServersOf(threadId: ThreadId): Effect.Effect<ReadonlyArray<SessionMcpServer>>;
   /**
    * Whether the thread's next session gets the user's browser, by its session policy now and what
    * its session can carry (`browserStatus`).

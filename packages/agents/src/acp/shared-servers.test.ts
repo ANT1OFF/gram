@@ -291,4 +291,21 @@ describe("an ACP session's MCP servers", () => {
       "failed with SEARCH_TOKEN=<search>",
     );
   });
+
+  it("give a proxied server's session token as its header", () => {
+    const proxied = {
+      type: "http" as const,
+      name: "docs",
+      url: "http://127.0.0.1:4100/mcp/shared/docs",
+      headers: { authorization: "Bearer session-token" },
+    };
+    expect(mcpServersOf(options({ sharedMcpServers: [proxied] }), "gram")).toEqual([
+      {
+        type: "http",
+        name: "docs",
+        url: proxied.url,
+        headers: [{ name: "authorization", value: "Bearer session-token" }],
+      },
+    ]);
+  });
 });

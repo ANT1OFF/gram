@@ -44,10 +44,17 @@ export type AuthDecision =
   | { readonly kind: "shell" }
   | { readonly kind: "boot" }
   | { readonly kind: "bearer"; readonly token: string }
+  | { readonly kind: "sharedProxy" }
   | { readonly kind: "reject"; readonly status: 401 | 403; readonly message: string };
 
 /** The app-tool MCP endpoint: per-thread bearer tokens, never the launch cookie. */
 export const MCP_PATH = "/mcp";
+
+/**
+ * Gram's proxy to the shared MCP servers that have a key (`/mcp/shared/<name>`): a session's own
+ * token, which its route checks, never the launch cookie; this machine's own agents only.
+ */
+export const SHARED_MCP_PREFIX = "/mcp/shared/";
 
 /** The token of an `Authorization: Bearer <token>` header, if present. */
 export const bearerToken = (
@@ -165,6 +172,7 @@ export const authorize = (options: AuthOptions, request: AuthRequest): AuthDecis
   const target = authTarget(request.url);
   if (target === undefined)
     return { kind: "reject", status: 403, message: "forbidden: noncanonical request target" };
+  if (target.path.startsWith(SHARED_MCP_PREFIX)) return { kind: "sharedProxy" };
   if (target.path === MCP_PATH) {
     const token = bearerToken(request.headers);
     return token === undefined

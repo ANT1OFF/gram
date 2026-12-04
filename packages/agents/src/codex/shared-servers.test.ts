@@ -127,4 +127,31 @@ describe("CodexHost and the shared MCP servers", () => {
       );
     }),
   );
+
+  it.effect("gives a proxied server's session token as its http header", () =>
+    Effect.gen(function* () {
+      const h = harness({ statuses: [status("kbase")] });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      yield* host.open({
+        threadId: ThreadId.make("t1"),
+        cwd: "/repo",
+        sharedMcpServers: [
+          {
+            type: "http" as const,
+            name: "kbase",
+            url: "http://127.0.0.1:4100/mcp/shared/kbase",
+            headers: { authorization: "Bearer session-token" },
+          },
+        ],
+      });
+      const started = h.calls.findLast(([method]) => method === "thread/start")![1] as {
+        config?: { mcp_servers?: Record<string, unknown> };
+      };
+      expect(started.config?.mcp_servers?.["kbase"]).toEqual({
+        enabled: true,
+        url: "http://127.0.0.1:4100/mcp/shared/kbase",
+        http_headers: { authorization: "Bearer session-token" },
+      });
+    }),
+  );
 });

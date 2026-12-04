@@ -85,7 +85,14 @@ export const sharedServersForSession = (
       connectorListed(session.mcpDenylist ?? [], identity)
     )
       return [];
-    if (server.type === "http") return [{ type: "http", name, url: server.url }];
+    if (server.type === "http") {
+      const http = { type: "http" as const, name, url: server.url };
+      if ((server.headers ?? []).length === 0) return [http];
+      if (valuesWithheld(session).includes("opencode")) return [];
+      return sharedValuesFor(entry, valuesOf(entry)) === undefined
+        ? []
+        : [{ ...http, viaProxy: true }];
+    }
     const stdio = {
       type: "stdio" as const,
       name,
@@ -130,7 +137,13 @@ export type SharedCheck =
 
 const transportOf = (server: SharedMcpTransport, url: string | undefined): SharedMcpTransport =>
   server.type === "http"
-    ? { type: "http", url: url ?? server.url }
+    ? {
+        type: "http",
+        url: url ?? server.url,
+        ...(server.headers === undefined || server.headers.length === 0
+          ? {}
+          : { headers: [...new Set(server.headers.map((each) => each.toLowerCase()))] }),
+      }
     : {
         type: "stdio",
         command: server.command,
@@ -173,6 +186,11 @@ export const checkSharedServers = (
       errors.push(...env.flatMap((each) => envNameError(name, each)));
       if (env.length > MCP_PROPOSAL_LIMITS.env)
         errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.env} variables.`);
+    } else {
+      const headers = entry.server.headers ?? [];
+      errors.push(...headers.flatMap((each) => headerNameError(name, each)));
+      if (headers.length > MCP_PROPOSAL_LIMITS.headers)
+        errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.headers} headers.`);
     }
     const offFor = [...new Set(entry.offFor ?? [])];
     return {
@@ -194,6 +212,10 @@ export const canonicalSharedList = (servers: ReadonlyArray<SharedMcpServer>): st
 
 const canonicalEntry = (entry: SharedMcpServer) => {
   const env = entry.server.type === "stdio" ? (entry.server.env ?? []) : [];
+  const headers =
+    entry.server.type === "http"
+      ? [...new Set((entry.server.headers ?? []).map((each) => each.toLowerCase()))]
+      : [];
   return [
     entry.name,
     entry.server.type,
@@ -202,6 +224,7 @@ const canonicalEntry = (entry: SharedMcpServer) => {
     entry.off === true,
     [...(entry.offFor ?? [])].toSorted(),
     ...(env.length === 0 ? [] : [{ env: [...new Set(env)].toSorted() }]),
+    ...(headers.length === 0 ? [] : [{ headers: headers.toSorted() }]),
   ];
 };
 
@@ -321,6 +344,38 @@ const envNameError = (server: string, name: string): ReadonlyArray<string> =>
       ? [`${server}: ${name} chooses which code the program runs, so Gram won't fill it in.`]
       : [];
 
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+
+const HEADERS_THE_PROXY_SETS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "upgrade",
+  "te",
+  "trailer",
+  "proxy-authorization",
+  "content-type",
+  "accept",
+  "mcp-session-id",
+  "mcp-protocol-version",
+  "last-event-id",
+]);
+
+const headerNameError = (server: string, name: string): ReadonlyArray<string> =>
+  !HEADER_NAME.test(name)
+    ? [`${server}: ${name || "A header"} isn't a header name.`]
+    : HEADERS_THE_PROXY_SETS.has(name.toLowerCase())
+      ? [`${server}: Gram sets ${name} itself, so a key can't go in it.`]
+      : [];
+
+/** The names of the values `server` takes: an http server's headers, a stdio server's env. */
+export const sharedValueNames = (server: SharedMcpTransport): ReadonlyArray<string> =>
+  server.type === "http"
+    ? [...new Set((server.headers ?? []).map((each) => each.toLowerCase()))]
+    : [...new Set(server.env ?? [])];
+
 /**
  * What a server is bound to: an http server's URL, or a stdio server's command and arguments. A
  * value Gram keeps for a server is kept for this address and given to no other.
@@ -343,22 +398,22 @@ export interface SharedValues {
 export type SharedValuesOf = (entry: SharedMcpServer) => SharedValues | undefined;
 
 /**
- * The env `entry` is started with: a value for each name it lists, from `kept` when those were
- * entered for exactly its address. `undefined`, so the entry is withheld, when any is missing or
- * `kept` is another address's. The only rule that gives a value to a server.
+ * The values `entry` is given (a stdio server's env, the headers Gram's proxy adds for an http
+ * one): a value for each name it lists, from `kept` when those were entered for exactly its
+ * address. `undefined`, so the entry is withheld, when any is missing or `kept` is another
+ * address's. The only rule that gives a value to a server.
  */
 export const sharedValuesFor = (
   entry: SharedMcpServer,
   kept: SharedValues | undefined,
 ): Readonly<Record<string, string>> | undefined => {
-  if (entry.server.type !== "stdio") return undefined;
-  const env: Record<string, string> = {};
-  for (const name of entry.server.env ?? []) {
+  const values: Record<string, string> = {};
+  for (const name of sharedValueNames(entry.server)) {
     const value = keptValue(entry.server, kept, name);
     if (value === undefined) return undefined;
-    env[name] = value;
+    values[name] = value;
   }
-  return env;
+  return values;
 };
 
 const keptValue = (
