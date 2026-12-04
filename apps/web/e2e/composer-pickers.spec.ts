@@ -55,10 +55,15 @@ test("the choices open above the composer, never over the draft", async ({ page 
   await openChoices(page, toolbar, "model");
   await expect(page.getByTestId("model-picker")).toBeVisible();
   const popup = choicesPopup(page);
-  const above = async () => {
-    const shown = await box(popup);
-    expect(shown.y + shown.height).toBeLessThanOrEqual(composer.y);
-  };
+  // A section opening grows the popover downward where it stands until the next frame measures
+  // its new size and places it above the composer again, before that frame is painted.
+  const above = () =>
+    expect
+      .poll(async () => {
+        const shown = await box(popup);
+        return shown.y + shown.height;
+      })
+      .toBeLessThanOrEqual(composer.y);
   await above();
   await openChoices(page, toolbar, "effort");
   await expect(page.getByRole("listbox", { name: "Effort" })).toBeVisible();
