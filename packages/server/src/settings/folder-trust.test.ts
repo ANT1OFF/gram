@@ -2,7 +2,14 @@ import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import { folderBringsNothing, folderSettings, projectFolderTrusted } from "./folder-trust.ts";
+import {
+  folderBringsNothing,
+  folderSettings,
+  folderTrustedForValues,
+  projectFolderTrusted,
+  untrustedTreeOf,
+} from "./folder-trust.ts";
+import { ProjectId, type Thread } from "@gram/contracts";
 
 const dirs: Array<string> = [];
 afterEach(() => {
@@ -125,5 +132,35 @@ describe("projectFolderTrusted", () => {
     expect(projectFolderTrusted({}, folderBringsNothing(folder()))).toBe(true);
     expect(projectFolderTrusted({}, folderBringsNothing(bringing()))).toBe(false);
     expect(projectFolderTrusted({}, folderBringsNothing("/no/such/folder"))).toBe(false);
+  });
+});
+
+const fresh = () => fs.mkdtempSync(nodePath.join(tmpdir(), "gram-tree-"));
+
+describe("whose tree a session runs in", () => {
+  const PROJECT = ProjectId.make("p1");
+  const threadIn = (
+    path: string,
+  ): Pick<Thread, "checkout" | "currentCheckout" | "dreamHost" | "projectId"> => ({
+    projectId: PROJECT,
+    checkout: { kind: "main", path },
+  });
+
+  it("is untrusted in a worktree Gram doesn't vouch for, or a project the person said no to", () => {
+    const plain = fresh();
+    expect(untrustedTreeOf(threadIn(plain), [{ id: PROJECT, folderTrust: "trusted" }])).toBe(false);
+    expect(untrustedTreeOf(threadIn(plain), [{ id: PROJECT, folderTrust: "untrusted" }])).toBe(
+      true,
+    );
+    const worktree = fresh();
+    const gitDir = fresh();
+    fs.writeFileSync(nodePath.join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+    fs.writeFileSync(nodePath.join(gitDir, "gram-untrusted"), "");
+    expect(untrustedTreeOf(threadIn(worktree), [{ id: PROJECT, folderTrust: "trusted" }])).toBe(
+      true,
+    );
+    expect(
+      folderTrustedForValues(threadIn(worktree), [{ id: PROJECT, folderTrust: "trusted" }]),
+    ).toBe(false);
   });
 });

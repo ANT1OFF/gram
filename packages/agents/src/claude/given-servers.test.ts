@@ -81,9 +81,13 @@ describe("the servers a Claude session is given", () => {
     Effect.gen(function* () {
       const home = mkdtempSync(join(tmpdir(), "gram-claude-values-"));
       const h = harness({ env: { HOME: home }, cliVersion: "2.1.330" });
-      const session = yield* openSession({ sharedMcpServers: [SEARCH] }).pipe(
-        Effect.provide(h.layer),
-      );
+      const seen: Array<string | undefined> = [];
+      const session = yield* openSession({
+        sharedMcpServers: [SEARCH],
+        onConnectorsSeen: ({ connectors }) => {
+          seen.push(...connectors.map((each) => each.error));
+        },
+      }).pipe(Effect.provide(h.layer));
       query(h).mcpStatuses = [
         {
           name: "search",
@@ -95,6 +99,7 @@ describe("the servers a Claude session is given", () => {
       expect(statuses.find((each) => each.name === "search")?.error).toBe(
         "startup failed: SEARCH_TOKEN=<search>",
       );
+      expect(seen).toEqual(["startup failed: SEARCH_TOKEN=<search>"]);
     }).pipe(Effect.scoped),
   );
 });

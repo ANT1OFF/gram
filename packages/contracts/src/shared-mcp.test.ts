@@ -14,6 +14,7 @@ import {
   type SharedServerSession,
 } from "./shared-mcp.ts";
 import { EXPANSION_REFUSED } from "./mcp-checks.ts";
+import { sharedValueScrubber } from "./shared-mcp-scrub.ts";
 import type { SharedMcpServer } from "./shared-mcp-schema.ts";
 
 const DOCS: SharedMcpServer = {
@@ -299,5 +300,15 @@ describe("a value Gram keeps for a stdio server", () => {
       expect(sharedValueError(value), JSON.stringify(value)).toBeDefined();
     expect(sharedValueError("sk-synthetic-0123")).toBeUndefined();
     expect(sharedValuesFor(SEARCH, keptFor(SEARCH, { SEARCH_TOKEN: "${HOME}" }))).toBeUndefined();
+  });
+});
+
+describe("what a session's agent says about its stdio servers", () => {
+  it("names the server in place of a value however JSON or a URL escapes it", () => {
+    const scrub = sharedValueScrubber([
+      { type: "stdio", name: "search", command: "s", args: [], env: { TOKEN: 'sk/"q+w=1' } },
+    ]);
+    expect(scrub(JSON.stringify({ said: 'sk/"q+w=1' }))).toBe('{"said":"<search>"}');
+    expect(scrub(`?k=${encodeURIComponent('sk/"q+w=1')}`)).toBe("?k=<search>");
   });
 });

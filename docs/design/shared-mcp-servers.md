@@ -323,15 +323,20 @@ line:
   the confirmed one, with the values. Trust is explicit (`folderTrustedForValues`): the
   project's folder trusted in so many words, the checkout neither someone else's tree nor a
   worktree Gram doesn't vouch for. A folder never asked about counts as not trusted, so the
-  values row offers trusting it. Starting such servers in a folder Gram owns would close this
-  for trusted folders too, but neither Claude Code's nor ACP's stdio config takes a working
-  folder, and wrapping the confirmed command in a launcher would make what runs differ from
-  what was confirmed. `valuesWithheld` decides both rules, in one place, and the row lists them.
+  values row offers trusting it. Projects added before folder trust existed were all marked
+  trusted when it arrived, so for those the answer was not asked folder by folder. Codex takes a
+  working folder for a server, so there such a server starts in an empty folder Gram owns.
+  Neither Claude Code's nor ACP's stdio config takes one, and wrapping the confirmed command in
+  a launcher would make what runs differ from what was confirmed, so for those agents explicit
+  trust is the whole rule. `valuesWithheld` decides both rules, in one place, and the row lists them.
 - **Nothing an agent says carries a value.** Every event a session sends (a notice, an exit
   reason, a server's stderr in a startup failure), its startup failure, and each connector's
   error pass through one scrubber (`sharedValueScrubber`) that replaces each value the session
-  was given, as given, as JSON and a URL escape it, and after its variable's `NAME=` or `NAME:`,
-  with the server's name.
+  was given with the server's name. It works on the event's text, never its keys or kinds. A
+  value of 8 characters or more that isn't a number or a JSON literal is replaced wherever it
+  appears, as given and as JSON and a URL escape it; a shorter one (`READ_ONLY=true`) only after
+  its variable's `NAME=` or `NAME:`, and the values row says so. A value re-encoded otherwise
+  (base64, hex, upper case) or cut short is not caught.
 - The values pass through this machine's own host process (`HostSessionOpen`), never a joined
   machine's: `sharedServersForSession` gives a remote session none. A test holds the host
   protocol to it.

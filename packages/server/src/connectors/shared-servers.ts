@@ -212,10 +212,6 @@ export const makeSharedServers = (
           yield* seal.keep(confirmed).pipe(Effect.ignore);
           return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
         }
-        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
-          Effect.retry({ times: 1 }),
-          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
-        );
         const given = confirmedSharedServers(before, confirmed, platform);
         const after = confirmedSharedServers(decided.list, decided.confirmed, platform);
         if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
@@ -229,6 +225,10 @@ export const makeSharedServers = (
             return runtimes.mcpConfigChanged({ agent, sessionOnly: true, always: removed });
           },
           { discard: true },
+        );
+        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
+          Effect.retry({ times: 1 }),
+          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
         );
         return yield* state();
       });

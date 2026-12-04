@@ -263,6 +263,20 @@ describe("an env name that chooses which code runs", () => {
     "SystemRoot",
     "SSLKEYLOGFILE",
     "GLIBC_TUNABLES",
+    "DOCKER_HOST",
+    "KUBECONFIG",
+    "HOSTALIASES",
+    "LUA_INIT",
+    "ERL_AFLAGS",
+    "BROWSER",
+    "PUPPETEER_EXECUTABLE_PATH",
+    "GOPATH",
+    "GOFLAGS",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PYTHONPATH",
+    "RUBYOPT",
+    "GLOBAL_AGENT_HTTP_PROXY",
     "__proto__",
   ];
 
@@ -277,8 +291,28 @@ describe("an env name that chooses which code runs", () => {
       "LOG_LEVEL",
       "NOTION_TOKEN",
       "NODE_ENV",
+      "NODE_NO_WARNINGS",
       "PYTHONUNBUFFERED",
-    ])
+      "PYTHONIOENCODING",
+      "PYTHONDONTWRITEBYTECODE",
+      "PYTHONANYWHERE_TOKEN",
+      "GOOGLE_API_KEY",
+      "GOOGLE_MAPS_API_KEY",
+      "GOOGLE_CLOUD_PROJECT",
+      "GOOGLE_APPLICATION_CREDENTIALS",
+      "GOTIFY_TOKEN",
+      "GODADDY_API_KEY",
+      "PROJECT_ROOT",
+      "ALLOWED_ROOT",
+      "DOCS_ROOT",
+      "OBSIDIAN_VAULT_HOME",
+      "RUBYGEMS_API_KEY",
+      "NPM_REGISTRY_TOKEN",
+    ]) {
+      expect(errorsOf(stdio({ env: { [name]: "x" } })).join(" "), name).not.toContain(
+        "which program",
+      );
       expect(ENV_CHOOSING_CODE.test(name), name).toBe(false);
+    }
   });
 });

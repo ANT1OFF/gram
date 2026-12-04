@@ -649,7 +649,6 @@ const sessionLifecycle = ({
         let lost: string | undefined;
         const scrubbing = sharedValueScrubbing(policy.sharedMcpServers);
         const session = yield* open(resume).pipe(
-          Effect.mapError(scrubbing.failure),
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =
               resume.resumeId !== undefined &&
@@ -680,6 +679,7 @@ const sessionLifecycle = ({
               return fresh;
             });
           }),
+          Effect.mapError(scrubbing.failure),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
         const arrival = yield* arrived(rt, thread, lost);

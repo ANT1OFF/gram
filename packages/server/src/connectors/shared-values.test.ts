@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { connectorHandlers, localAppConnectorWrites } from "../rpc/handlers/connectors.ts";
@@ -334,6 +335,47 @@ describe("a value in an agent's startup failure", () => {
   );
 });
 
+describe("a value in the failure of a fresh session after a lost one", () => {
+  it.effect("reaches no thread or event, only its server's name", () =>
+    Effect.gen(function* () {
+      const { save, setValue } = yield* appRpcs;
+      yield* save([SEARCH]);
+      yield* setValue(SEARCH, "SEARCH_TOKEN", VALUE);
+      const fake = yield* FakeAgentControl;
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      yield* fake.setResumeNeedsTranscript(true);
+      const { threadId } = yield* opened();
+      const session = yield* fake.latest(threadId);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "idle",
+        runtimes.status(threadId).pipe(Effect.map((status) => status === "idle")),
+      );
+      yield* TestClock.adjust("15 minutes");
+      yield* waitFor(
+        "cold",
+        runtimes.status(threadId).pipe(Effect.map((status) => status === "cold")),
+      );
+      yield* fake.forgetTranscript(session.agentSessionId);
+      yield* fake.setResumeNeedsTranscript(true, `MCP server search failed: bad key ${VALUE}`);
+      yield* runtimes.send(threadId, { text: "again" }).pipe(Effect.ignore);
+      const failed = yield* waitFor(
+        "the failed open",
+        store
+          .getThread(threadId)
+          .pipe(
+            Effect.map((thread) =>
+              JSON.stringify(thread.lastError ?? "").includes("bad key") ? thread : undefined,
+            ),
+          ),
+      );
+      expect(JSON.stringify(failed.lastError)).toContain("bad key <search>");
+      expect(JSON.stringify(failed)).not.toContain(VALUE);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+});
+
 describe("a key store Gram can't use for a shared server's values", () => {
   it.effect("reads as unreadable, not as values never entered", () =>
     Effect.gen(function* () {
@@ -372,12 +414,26 @@ describe("a key store Gram can't use for a shared server's values", () => {
       yield* shared.set({ servers: [SEARCH], revision: (yield* shared.state()).revision });
       yield* shared.setValue({ server: SEARCH, name: "SEARCH_TOKEN", value: Redacted.make(VALUE) });
       failing = true;
+      const hub = yield* EventHub;
+      const events: Array<ServerEvent> = [];
+      yield* Effect.forkScoped(
+        Stream.runForEach(
+          hub.serverEvents(Effect.succeed<ServerEvent>({ type: "threads.snapshot", threads: [] })),
+          (event) => Effect.sync(() => void events.push(event)),
+        ),
+      );
+      yield* waitFor(
+        "the subscription",
+        Effect.sync(() => events.length > 0),
+      );
       const refused = yield* shared
         .set({ servers: [], revision: (yield* shared.state()).revision })
         .pipe(Effect.flip);
       expect(refused.message).toBe(VALUES_NOT_FORGOTTEN);
       expect(sharedMcpServersOf((yield* store.getSettings).agents)).toEqual([]);
-    }).pipe(Effect.provide(RuntimeTestLayer)),
+      // The removal still tells every window and restarts the sessions that ran it.
+      expect(events.some((event) => event.type === "settings.changed")).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 
   it.effect("keeps a value a save would drop when that save loses to another write", () =>
