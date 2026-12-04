@@ -230,6 +230,12 @@ export const EndedEvent = Schema.Struct({
   /** The adapter observed SIGKILL on its own CLI process. The sender and cause may be unknown. */
   killed: Schema.optionalKey(Schema.Literal(true)),
   /**
+   * The agent's process exited on its own with success between turns, nothing cut off: the thread
+   * rests and the next message opens a session again, rather than showing a failure. A control
+   * plane built before it ignores it and shows the end as it always has.
+   */
+  clean: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * The joined machine, by name, whose host no longer had the session when it came back: it
    * restarted under it. The conversation is still there to resume on that machine.
    */

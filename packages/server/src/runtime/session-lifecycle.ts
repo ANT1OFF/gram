@@ -17,6 +17,7 @@ import {
   locked,
   feedLocked,
   replyOf,
+  restsAfterExit,
 } from "./runtime-state.ts";
 import {
   MACHINE_RESTART_KEY,
@@ -381,6 +382,7 @@ const sessionLifecycle = ({
         yield* setRetrying(rt, false);
         const turnId = rt.turn?.id;
         const endedMidTurn = stopping === undefined && turnId !== undefined;
+        const atRest = restsAfterExit(rt, !stopping && !restart && Exit.isSuccess(exit));
         const kept = (yield* store.getThread(rt.threadId).pipe(Effect.option)).pipe(
           Option.flatMap((thread) => Option.fromUndefinedOr(thread.lastError)),
         );
@@ -393,6 +395,7 @@ const sessionLifecycle = ({
           : Option.none();
         const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
         const exitError =
+          !atRest &&
           stopping === undefined &&
           !carriesOn &&
           !interrupted &&
@@ -441,7 +444,7 @@ const sessionLifecycle = ({
           case "rewind":
             return;
           case undefined: {
-            if (restart?.kind === "rest") {
+            if (restart?.kind === "rest" || atRest) {
               rt.endedReason = undefined;
               return yield* setStatus(rt, "cold");
             }

@@ -16,3 +16,6 @@ export const records = (value: unknown): ReadonlyArray<Json> =>
 /** A whole, positive count, or zero. */
 export const count = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+
+/** Where a session's harness notes what it dropped: an update it doesn't know or couldn't read. */
+export type AcpLog = (message: string) => void;

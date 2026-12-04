@@ -235,6 +235,8 @@ export interface Runtime {
   endedReason: string | undefined;
   /** The adapter saw its own CLI killed by SIGKILL. */
   agentKilled: boolean;
+  /** The session's agent exited cleanly between turns (`EndedEvent.clean`). */
+  agentEndedClean?: boolean;
   /** The joined machine the session's `ended` said restarted under it (`EndedEvent.restartedMachine`). */
   restartedMachine: string | undefined;
   /** With `restartedMachine`: the machine was replaced rather than restarted (`EndedEvent.moved`). */
@@ -527,9 +529,21 @@ export const statusEvent = (
 export const noteEnded = (rt: Runtime, event: typeof EndedEvent.Type): void => {
   rt.endedReason = event.reason;
   rt.agentKilled = event.killed === true;
+  rt.agentEndedClean = event.clean === true;
   rt.restartedMachine = event.restartedMachine;
   rt.machineMoved = event.moved;
   rt.lostMachine = event.lostMachine;
+};
+
+/**
+ * Whether a session that just ended leaves its thread at rest rather than in error: its agent
+ * exited cleanly between turns (`EndedEvent.clean`), nothing stopped it on purpose or restarted
+ * under it, and nothing waits to be sent. Reads the mark once.
+ */
+export const restsAfterExit = (rt: Runtime, ordinary: boolean): boolean => {
+  const clean = rt.agentEndedClean === true;
+  rt.agentEndedClean = false;
+  return clean && ordinary && rt.turn === undefined && rt.queue.length === 0;
 };
 
 export const replyOf = (rt: Runtime, turnId: TurnId | undefined) =>

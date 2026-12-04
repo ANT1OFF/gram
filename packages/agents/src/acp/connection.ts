@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 
 import { spawnServe, stopChild } from "../child-process.ts";
+import { ACP_LIMITS } from "./bounds.ts";
 import * as Predicate from "effect/Predicate";
 
 /** A JSON-RPC error an ACP agent answered with. */
@@ -26,8 +27,13 @@ export interface AcpHandlers {
 export interface AcpConnection {
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   notify(method: string, params: Record<string, unknown>): void;
-  /** Settles with why the process ended, once it has. */
+  /**
+   * Settles with why the process ended, once it has, before any request waiting on it fails, so
+   * whoever hears of the end hears of it first.
+   */
   readonly ended: Promise<string>;
+  /** The process exited on its own with success (code 0), rather than being stopped or failing. */
+  readonly exitedCleanly?: () => boolean;
   readonly pid: number | undefined;
   stop(): Promise<void>;
 }
@@ -37,14 +43,26 @@ const STDERR_TAIL = 2_000;
 const record = (value: unknown): Readonly<Record<string, unknown>> =>
   Predicate.isObject(value) ? value : {};
 
-/** Wires JSON-RPC over an already started child's stdio. */
-export const connectAcp = (child: ChildProcess, handlers: AcpHandlers): AcpConnection => {
+/** What ends an agent that sends a message past `ACP_LIMITS.frameChars`. */
+export const OVERSIZED_FRAME =
+  "The agent sent a message larger than Gram reads, so Gram stopped it.";
+
+/**
+ * Wires JSON-RPC over an already started child's stdio. A message longer than `frameChars` is
+ * never parsed: the agent is stopped, and every request waiting on it fails.
+ */
+export const connectAcp = (
+  child: ChildProcess,
+  handlers: AcpHandlers,
+  frameChars: number = ACP_LIMITS.frameChars,
+): AcpConnection => {
   let next = 0;
   const waiting = new Map<
     number | string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   let stderr = "";
+  let clean = false;
   let gone: string | undefined;
   const write = (message: Record<string, unknown>) => {
     if (gone !== undefined || child.stdin === null || child.stdin.destroyed) return;
@@ -91,11 +109,19 @@ export const connectAcp = (child: ChildProcess, handlers: AcpHandlers): AcpConne
   };
 
   let buffer = "";
+  let refuse: ((reason: string) => void) | undefined;
+  const oversized = () => {
+    buffer = "";
+    refuse?.(OVERSIZED_FRAME);
+    void stopChild(child);
+  };
   child.stdout?.setEncoding("utf8");
   child.stdout?.on("data", (data: string) => {
+    if (gone !== undefined) return;
     buffer += data;
     let newline = buffer.indexOf("\n");
     while (newline >= 0) {
+      if (newline > frameChars) return oversized();
       const line = buffer.slice(0, newline).trim();
       buffer = buffer.slice(newline + 1);
       newline = buffer.indexOf("\n");
@@ -107,7 +133,9 @@ export const connectAcp = (child: ChildProcess, handlers: AcpHandlers): AcpConne
         continue;
       }
       onMessage(record(parsed));
+      if (gone !== undefined) return;
     }
+    if (buffer.length > frameChars) oversized();
   });
   child.stderr?.setEncoding("utf8");
   child.stderr?.on("data", (data: string) => {
@@ -118,12 +146,14 @@ export const connectAcp = (child: ChildProcess, handlers: AcpHandlers): AcpConne
     const finish = (reason: string) => {
       if (gone !== undefined) return;
       gone = reason;
+      resolve(reason);
       for (const pending of waiting.values()) pending.reject(new AcpError(-32000, reason));
       waiting.clear();
-      resolve(reason);
     };
+    refuse = finish;
     child.once("error", (error) => finish(`The agent didn't start: ${error.message}`));
     child.once("exit", (code, signal) => {
+      clean = gone === undefined && code === 0 && signal === null;
       const tail = stderr.trim().split("\n").at(-1)?.trim();
       finish(
         `The agent exited (${signal ?? `code ${code}`})${tail === undefined || tail === "" ? "" : `: ${tail}`}`,
@@ -141,6 +171,7 @@ export const connectAcp = (child: ChildProcess, handlers: AcpHandlers): AcpConne
       }),
     notify: (method, params) => write({ method, params }),
     ended,
+    exitedCleanly: () => clean,
     pid: child.pid,
     stop: () => stopChild(child),
   };

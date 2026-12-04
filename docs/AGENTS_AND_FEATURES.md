@@ -466,8 +466,10 @@ Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
 [the embedded web app](EMBEDDED_WEB_APP.md). A role's standing instructions reach it through its
-system prompt (`_meta.rules`), and Gram's app tools, the thread's MCP server lists, its slash
-commands, attachments (images inline) and its past sessions all work as for the other agents.
+system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
+Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
+and its past sessions all work as for the other agents. What the shared ACP harness shows besides
+is under [Antigravity](#antigravity).
 
 For xAI's API on a key instead, add a gateway on `https://api.x.ai/v1` in Settings → Gateways.
 Codex and OpenCode are offered its models there (Claude Code isn't: xAI no longer serves the
@@ -523,9 +525,22 @@ tokens and the context it fills; Antigravity reports no price and no plan quota 
 Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
 hand its session to another agent, and runs on no gateway profile; a deployment can admit it as
 orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
-it through its system prompt (`_meta.antigravity.systemPrompt.append`). A sandbox that holds no
+it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
+else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key
 only once a session finds no sign-in, so a key you keep for other tools never replaces your plan.
+
+Both ACP agents show, where the CLI sends them, the agent's plan checklist and its notices. These
+only show: neither asks you anything or changes what runs unasked. A notice is quoted under the
+agent's name ("Antigravity says: …"), with quote marks and control and direction characters taken
+out, and never shown as an error, so it can't pass for one of Gram's own. Gram doesn't offer the
+agent Markdown plans, so it sends its plan as a checklist. Gram keeps what it takes in within fixed
+bounds ([`bounds.ts`](../packages/agents/src/acp/bounds.ts)), such as 100 plan items and 10 notices
+a turn, and keeps none of an agent's message beyond what it shows; past a bound it drops the rest
+with a log line. When the agent's process ends, its session ends with it: a call it was running
+shows as failed, a message you had queued waits for the next session, and an agent that exits
+cleanly between turns leaves the thread at rest rather than in error; an agent that sends a single message of over 128 Mi characters
+is stopped, and the thread says why.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).

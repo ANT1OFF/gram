@@ -9,7 +9,10 @@ import {
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
@@ -20,13 +23,13 @@ import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
   baseMessageOf,
-  INITIALIZE_PARAMS,
   messageOf,
+  SESSION_INITIALIZE_PARAMS,
   signInProblem,
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
-import { AcpError, type AcpHandlers } from "./connection.ts";
+import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
@@ -89,6 +92,23 @@ const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
 ];
 
 /**
+ * The thread's instructions as `session/new`, `session/resume` and `session/load` carry them: ACP's
+ * client system prompt, appended to the agent's own, where the agent advertises it, else the
+ * agent's own way (`AcpAgentSpec.instructionsMeta`).
+ */
+export const instructionsOf = (
+  spec: Pick<AcpAgentSpec, "instructionsMeta">,
+  capabilities: Json,
+  instructions: string | undefined,
+): Json => {
+  const wanted = instructions?.trim();
+  if (wanted === undefined || wanted === "") return {};
+  return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
+    ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
+    : spec.instructionsMeta(wanted);
+};
+
+/**
  * A thread's session on `spec`'s agent: one agent process of its own, driven over the Agent Client
  * Protocol. The agent keeps the session; Gram resumes it by id.
  */
@@ -107,7 +127,7 @@ export const openAcpSession = (
     if (options.model?.profileId !== undefined)
       return yield* Effect.fail(unavailable(`${name} runs on its own sign-in, not a gateway.`));
 
-    const events = yield* Queue.unbounded<AgentEvent>();
+    const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
     const emit = (out: ReadonlyArray<AgentEvent>) => {
       for (const event of out) Queue.offerUnsafe(events, event);
     };
@@ -117,6 +137,14 @@ export const openAcpSession = (
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const appToolsServer = spec.appToolsServer();
+    const runLog = yield* FiberSet.makeRuntime();
+    const log = (message: string) => {
+      runLog(
+        Effect.logWarning(`ACP: ${message}`).pipe(
+          Effect.annotateLogs({ agent: spec.kind, threadId: options.threadId }),
+        ),
+      );
+    };
     const pending = new Map<
       RequestId,
       { options: ReadonlyArray<PermissionOption>; answer: (result: Json) => void }
@@ -185,13 +213,14 @@ export const openAcpSession = (
       });
 
     const initialized = record(
-      yield* call(`${name} didn't start`, "initialize", INITIALIZE_PARAMS),
+      yield* call(`${name} didn't start`, "initialize", SESSION_INITIALIZE_PARAMS),
     );
     const capabilities = record(initialized["agentCapabilities"]);
     const base = {
       cwd: options.cwd,
       mcpServers: mcpServersOf(options, appToolsServer),
       ...spec.sessionParams(options),
+      ...instructionsOf(spec, capabilities, options.instructions),
     };
     let opened: Json;
     if (options.resumeId !== undefined) {
@@ -211,7 +240,7 @@ export const openAcpSession = (
         return yield* Effect.fail(unavailable(`${name} didn't name its session.`));
     }
     const id = sessionId;
-    mapper = spec.mapper(id, config.newMessageId, appToolsServer);
+    mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
     const current = mapper;
     const controls = yield* spec.setUp({
       connection,
@@ -258,7 +287,12 @@ export const openAcpSession = (
     void connection.ended.then((reason) => {
       for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
       pending.clear();
-      Queue.offerUnsafe(events, { type: "ended", reason });
+      const atRest = turn === undefined && connection.exitedCleanly?.() === true;
+      emit(current.exited());
+      if (reason === OVERSIZED_FRAME)
+        Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
+      Queue.offerUnsafe(events, { type: "ended", reason, ...(atRest ? { clean: true } : {}) });
+      Queue.endUnsafe(events);
     });
 
     const cancel = () => {

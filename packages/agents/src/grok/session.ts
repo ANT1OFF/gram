@@ -127,15 +127,12 @@ const GROK: AcpAgentSpec = {
   signIn: withHeadlessSignIn,
   updateMethods: ["session/update", "_x.ai/session_notification"],
   commandsOf: grokCommands,
-  mapper: (sessionId, newMessageId) => makeGrokMapper({ sessionId, newMessageId }),
+  mapper: (sessionId, newMessageId, _server, log) =>
+    makeGrokMapper({ sessionId, newMessageId, log }),
   appToolsServer: () => APP_TOOLS_SERVER_NAME,
   autoAnswer: (mode, gate, call, roots) => autoAnswer(mode, gate, call, roots),
-  sessionParams: (options) => {
-    const instructions = options.instructions?.trim();
-    return instructions === undefined || instructions === ""
-      ? {}
-      : { _meta: { rules: instructions } };
-  },
+  sessionParams: () => ({}),
+  instructionsMeta: (instructions) => ({ _meta: { rules: instructions } }),
   transcriptToolName: (update) => toolFor(grokToolName(update), {}).name,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
