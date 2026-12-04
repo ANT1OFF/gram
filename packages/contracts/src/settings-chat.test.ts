@@ -92,6 +92,7 @@ describe("settings by chat: tiers", () => {
       "workspaces.orchestratorPeerMessaging",
       "workspace.projectIds",
       "agents.defaultFolder",
+      "agents.sharedMcpServers",
       "helpers.claudeContext",
       "helpers.codexContext",
       "profiles",

@@ -6,6 +6,7 @@ import {
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
+  type SessionMcpServer,
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
@@ -19,6 +20,7 @@ import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
+import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
@@ -75,7 +77,17 @@ export const launchAcp = (
     });
   });
 
-const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
+const acpServerOf = (server: SessionMcpServer) =>
+  server.type === "http"
+    ? { type: "http", name: server.name, url: server.url, headers: [] }
+    : { name: server.name, command: server.command, args: [...server.args], env: [] };
+
+/**
+ * The servers an ACP session is given: Gram's app tools, the session's one `mcpServer`, and the
+ * shared servers it keeps. Nothing from the user's own CLI configs: the agent runs in a home Gram
+ * owns, so these are all it has.
+ */
+export const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcp === undefined
     ? []
     : [
@@ -89,6 +101,7 @@ const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcpServer === undefined
     ? []
     : [{ type: "http", name: options.mcpServer.name, url: options.mcpServer.url, headers: [] }]),
+  ...sharedServersFor(options, { taken: [appToolsServer], toolSearch: false }).map(acpServerOf),
 ];
 
 /**

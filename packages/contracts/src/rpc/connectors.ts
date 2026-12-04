@@ -18,6 +18,11 @@ import {
   ConnectorSignInPayload,
   RemoveConnectorPayload,
 } from "../connectors-config.ts";
+import {
+  RemoveSharedMcpServerPayload,
+  SaveSharedMcpServerPayload,
+  SharedMcpServerList,
+} from "../shared-mcp.ts";
 
 /** MCP connectors: a thread's live agent session's, and each agent's configured ones. */
 export const ConnectorRpcs = RpcGroup.make(
@@ -57,6 +62,16 @@ export const ConnectorRpcs = RpcGroup.make(
   }),
   Rpc.make("connectors.catalogue", {
     success: ConnectorCatalogue,
+    error: errors(InvalidState),
+  }),
+  Rpc.make("connectors.shared.save", {
+    payload: SaveSharedMcpServerPayload,
+    success: SharedMcpServerList,
+    error: errors(InvalidState),
+  }),
+  Rpc.make("connectors.shared.remove", {
+    payload: RemoveSharedMcpServerPayload,
+    success: SharedMcpServerList,
     error: errors(InvalidState),
   }),
   Rpc.make("connectors.signIn", {

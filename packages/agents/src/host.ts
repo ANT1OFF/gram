@@ -1,4 +1,5 @@
 import type {
+  SessionMcpServer,
   AgentCapabilities,
   AgentEvent,
   AgentKind,
@@ -166,6 +167,13 @@ export interface OpenSessionOptions {
    * (`confineWrites`) never gets it. A host that can't add a server ignores it.
    */
   readonly mcpServer?: { readonly name: string; readonly url: string };
+  /**
+   * The user's shared MCP servers (`SharedMcpServer`), already narrowed to the session's agent and
+   * machine. The host gives the session those `sharedServersFor` keeps: none to a confined
+   * session or a memory update, only those the lists keep, and none whose name Gram's own server
+   * or `mcpServer` holds. A host that can't add a server ignores them.
+   */
+  readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer>;
   /**
    * MCP servers the session leaves out, entries as `mcpAllowlist` takes them; a server both lists
    * name is left out. Gram's own server is never on it. A host that can't leave a server
