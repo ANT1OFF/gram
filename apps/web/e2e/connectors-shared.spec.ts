@@ -122,7 +122,12 @@ test("shows every part of a changed server, against what was confirmed, before C
   await expect(fs).toContainText("Agents: Every agent");
   await expect(fs).toContainText("You confirmed: Agents: Off");
 
-  await fs.getByRole("button", { name: "Confirm fs" }).click();
+  // Confirm waits a moment after what it confirms changed, so a click meant for the row as it was
+  // can't confirm the row as it is now.
+  const confirmFs = fs.getByRole("button", { name: "Confirm fs" });
+  await expect(confirmFs).toBeDisabled();
+  await expect(confirmFs).toBeEnabled();
+  await confirmFs.click();
   await expect(fs).toHaveAttribute("data-status", "confirmed");
   await expect(fs.getByRole("button", { name: "Agents for fs: Every agent" })).toBeVisible();
 });
@@ -240,4 +245,78 @@ test("two servers of one name are shown as such, neither can be confirmed, and o
   await expect(docs).toHaveCount(1);
   await expect(docs).toHaveAttribute("data-status", "confirmed");
   await expect(docs).toContainText("https://mcp.example.invalid/docs/mcp");
+});
+
+test("marks look-alike letters, and offers no Confirm for a server the checks would change", async ({
+  page,
+}) => {
+  await page.goto("/settings/connectors");
+  const shared = page.getByTestId("shared-servers");
+  await expect(shared).toContainText("No shared servers yet");
+  await page.evaluate(() => {
+    window.gramMock!.plantSharedServer({
+      name: "fetch",
+      server: { type: "stdio", command: "uv\u0445", args: ["mcp-server-fetch"] },
+    });
+    window.gramMock!.plantSharedServer({
+      name: "upper",
+      server: { type: "http", url: "https://MCP.example.invalid/mcp" },
+    });
+  });
+  await reread(page);
+  const fetch = shared.getByRole("listitem", { name: "fetch", exact: true });
+  await expect(fetch.locator("mark")).toHaveText("U+0445 Cyrillic");
+  await expect(fetch).toContainText("characters outside plain ASCII");
+  await expect(fetch.getByRole("button", { name: "Confirm fetch" })).toBeEnabled();
+
+  const upper = shared.getByRole("listitem", { name: "upper", exact: true });
+  await expect(upper).toContainText("Gram can't give it to agents as it's written");
+  await expect(upper.getByRole("button", { name: /^Confirm/ })).toHaveCount(0);
+  await expect(upper.getByRole("button", { name: "upper actions" })).toBeVisible();
+});
+
+test("the strip for a copy waits before Add when what it would add changes", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  await expect(page.getByTestId("shared-servers")).toContainText("No shared servers yet");
+  await page.evaluate(async () => {
+    await window.gramMock!.addConnector({
+      scope: "user",
+      name: "tracker",
+      config: { type: "http", url: "https://tracker.example.invalid/mcp" },
+      targets: ["claude"],
+    });
+    await window.gramMock!.addConnector({
+      scope: "user",
+      name: "tracker",
+      config: { type: "stdio", command: "/opt/tools/tracker-bridge", args: ["--sync"] },
+      targets: ["codex"],
+    });
+  });
+  await page.getByRole("button", { name: "Refresh connectors" }).click();
+  const row = page.getByRole("row", { name: "tracker" });
+  await row.getByRole("button", { name: "Use for every agent…" }).click();
+  const strip = row.getByRole("group", { name: "Use tracker for every agent" });
+  await expect(strip).toContainText("as Claude Code’s config has it");
+  await expect(strip.getByRole("button", { name: "Add for every agent" })).toBeEnabled();
+
+  // Claude Code's copy gains a key past Gram: the open strip now offers Codex's program.
+  await page.evaluate(async () => {
+    await window.gramMock!.removeConnector({ name: "tracker", scope: "user", target: "claude" });
+    await window.gramMock!.addConnector({
+      scope: "user",
+      name: "tracker",
+      config: {
+        type: "http",
+        url: "https://tracker.example.invalid/mcp",
+        headers: { Authorization: "Bearer synthetic" },
+      },
+      targets: ["claude"],
+    });
+  });
+  await page.getByRole("button", { name: "Refresh connectors" }).click();
+  await expect(strip).toContainText("as Codex’s config has it");
+  await expect(strip).toContainText("/opt/tools/tracker-bridge --sync");
+  const add = strip.getByRole("button", { name: "Add for every agent" });
+  await expect(add).toBeDisabled();
+  await expect(add).toBeEnabled();
 });

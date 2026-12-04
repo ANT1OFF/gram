@@ -24,7 +24,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "@/components/ui/menu";
-import { useDelayed } from "@/lib/timers";
+import { useNow } from "@/lib/use-now";
 
 import { ConfirmStrip } from "./confirm-strip";
 import { RowMenuButton, type RowAction } from "./row-menu";
@@ -33,12 +33,16 @@ import {
   agentsText,
   checkAddition,
   definitionLines,
+  hasMarks,
   readPaste,
   rowNotes,
   SHARED_AGENTS,
-  whereText,
+  spelledKey,
+  whereSpelled,
+  whyNotConfirmable,
   withAgent,
   type DefinitionLine,
+  type Spelled,
 } from "./shared-servers-model";
 
 const SHARED_KEY = ["connectors-shared"] as const;
@@ -47,7 +51,35 @@ const FILTER_FROM_SERVERS = 8;
 
 const SETTLE_MS = 1_000;
 
+const MARKED =
+  "It has characters outside plain ASCII, marked here by code point: some look like others.";
+
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+function useSettled(ms: number): boolean {
+  const [since] = useState(() => Date.now());
+  const [settled, setSettled] = useState(false);
+  const now = useNow(!settled, undefined, ms / 4);
+  if (!settled && now - since >= ms) setSettled(true);
+  return settled;
+}
+
+/** `pieces` as text, each marked character a chip a screen reader names. */
+export function SpelledText({ pieces }: { pieces: Spelled }) {
+  return pieces.map((piece, i) =>
+    "text" in piece ? (
+      <span key={`${i}t`}>{piece.text}</span>
+    ) : (
+      <mark
+        key={`${i}m`}
+        aria-label={`character ${piece.mark}`}
+        className="mx-px rounded-sm border border-status-needs/60 bg-transparent px-0.5 font-sans text-status-needs"
+      >
+        {piece.mark}
+      </mark>
+    ),
+  );
+}
 
 /**
  * The MCP servers Gram gives every agent, from `connectors.shared.state`, each with whether the
@@ -224,9 +256,9 @@ export function SharedServersSection({
                 </p>
               )}
             </form>
-            {(save.error ?? confirm.error) && (
+            {save.error && (
               <p role="alert" className="text-meta text-destructive">
-                {errorMessage(save.error ?? confirm.error)}
+                {errorMessage(save.error)}
               </p>
             )}
             {servers.length > FILTER_FROM_SERVERS && (
@@ -268,11 +300,11 @@ export function SharedServersSection({
                             >
                               {server.name}
                             </span>
-                            <span className="text-meta break-all text-muted-foreground">
-                              {[
-                                whereText(server),
-                                ...rowNotes(server, agents, entry.leftOutIn),
-                              ].join(" · ")}
+                            <span className="text-meta break-words text-muted-foreground">
+                              <SpelledText pieces={whereSpelled(server)} />
+                              {rowNotes(server, agents, entry.leftOutIn).map(
+                                (note) => ` · ${note}`,
+                              )}
                             </span>
                           </div>
                           <AgentsMenu
@@ -295,6 +327,11 @@ export function SharedServersSection({
                             (confirm.isPending && confirm.variables?.name === server.name)
                           }
                           disabled={confirm.isPending}
+                          error={
+                            confirm.error !== null && confirm.variables?.name === server.name
+                              ? errorMessage(confirm.error)
+                              : undefined
+                          }
                           onConfirm={() => confirm.mutate(server)}
                           actions={removeAction(index, server.name)}
                         />
@@ -388,9 +425,13 @@ function Preview({
             </Button>
           )}
         </p>
-        <p className="font-mono break-all text-foreground" aria-label={remote ? "Reaches" : "Runs"}>
-          {whereText(server)}
+        <p
+          className="font-mono break-words text-foreground"
+          aria-label={remote ? "Reaches" : "Runs"}
+        >
+          <SpelledText pieces={whereSpelled(server)} />
         </p>
+        {hasMarks(whereSpelled(server)) && <p className="text-status-needs">{MARKED}</p>}
       </div>
     </div>
   );
@@ -452,12 +493,16 @@ function AgentsMenu({
 
 function DefinitionList({ lines }: { lines: ReadonlyArray<DefinitionLine> }) {
   return (
-    <ul className="flex flex-col gap-0.5 font-mono break-all">
+    <ul className="flex flex-col gap-0.5 font-mono break-words">
       {lines.map((line) => (
-        <li key={line.now} className="flex flex-col">
-          <span className="text-foreground">{line.now}</span>
+        <li key={spelledKey(line.now)} className="flex flex-col">
+          <span className="text-foreground">
+            <SpelledText pieces={line.now} />
+          </span>
           {line.was !== undefined && (
-            <span className="text-muted-foreground">You confirmed: {line.was}</span>
+            <span className="text-muted-foreground">
+              You confirmed: <SpelledText pieces={line.was} />
+            </span>
           )}
         </li>
       ))}
@@ -470,6 +515,7 @@ function Unconfirmed({
   twin,
   busy,
   disabled,
+  error,
   onConfirm,
   actions,
 }: {
@@ -477,12 +523,15 @@ function Unconfirmed({
   twin: boolean;
   busy: boolean;
   disabled: boolean;
+  error: string | undefined;
   onConfirm: () => void;
   actions: ReadonlyArray<RowAction>;
 }) {
   const server = entry.server;
   const statusId = useId();
-  const settled = useDelayed(true, SETTLE_MS);
+  const settled = useSettled(SETTLE_MS);
+  const unconfirmable = twin ? undefined : whyNotConfirmable(server);
+  const marked = hasMarks(whereSpelled(server));
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1">
       <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5 text-meta">
@@ -490,19 +539,28 @@ function Unconfirmed({
         <span id={statusId} className="text-status-needs">
           {twin
             ? `More than one server is named ${server.name}, so no agent gets any of them. Remove the ones you don't want.`
-            : entry.status === "new"
-              ? "Added outside Gram. No agent gets it until you confirm it, as it reads here."
-              : "Changed outside Gram. No agent gets it until you confirm it, as it reads here."}
+            : unconfirmable !== undefined
+              ? `${entry.status === "new" ? "Added" : "Changed"} outside Gram, and Gram can't give it to agents as it's written: ${unconfirmable} Remove it, and add it again here if you want it.`
+              : entry.status === "new"
+                ? "Added outside Gram. No agent gets it until you confirm it, as it reads here."
+                : "Changed outside Gram. No agent gets it until you confirm it, as it reads here."}
+          {marked && ` ${MARKED}`}
         </span>
         <DefinitionList lines={definitionLines(server, entry.confirmedAs)} />
+        {error !== undefined && (
+          <span role="alert" className="text-destructive">
+            {error}
+          </span>
+        )}
       </div>
-      {!twin && (
+      {!twin && unconfirmable === undefined && (
         <Button
           size="sm"
           variant="outline"
           aria-label={`Confirm ${server.name}`}
           aria-describedby={statusId}
           disabled={disabled || !settled}
+          title={settled ? undefined : "Confirm waits a moment after what it confirms changes."}
           pending={busy}
           pendingLabel="Confirming…"
           onClick={onConfirm}
@@ -530,6 +588,7 @@ export function ShareStrip({
   onDone: () => void;
 }) {
   const { servers, save } = useSharedServers();
+  const settled = useSettled(SETTLE_MS);
   const checked = checkAddition(server, servers);
   const refusal = "error" in checked ? checked.error : undefined;
   const adding = "server" in checked ? checked.server : server;
@@ -552,7 +611,10 @@ export function ShareStrip({
               ? "A remote server each agent reaches:"
               : "A program each agent's session runs on this computer:"}
           </p>
-          <p className="font-mono break-all text-foreground">{whereText(adding)}</p>
+          <p className="font-mono break-words text-foreground">
+            <SpelledText pieces={whereSpelled(adding)} />
+          </p>
+          {hasMarks(whereSpelled(adding)) && <p className="text-status-needs">{MARKED}</p>}
         </div>
       </div>
       {(refusal ?? save.error) !== undefined && (refusal ?? save.error) !== null && (
@@ -564,6 +626,8 @@ export function ShareStrip({
         {refusal === undefined && (
           <Button
             size="sm"
+            disabled={!settled}
+            title={settled ? undefined : "Add waits a moment after what it adds changes."}
             pending={save.isPending}
             pendingLabel="Adding…"
             onClick={() => save.mutate([...servers, adding], { onSuccess: onDone })}

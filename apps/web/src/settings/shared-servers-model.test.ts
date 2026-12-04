@@ -7,7 +7,11 @@ import {
   draftFromPaste,
   readPaste,
   shellWords,
+  spell,
+  spelledKey,
+  whyNotConfirmable,
   withAgent,
+  type Spelled,
 } from "./shared-servers-model";
 
 const DOCS: SharedMcpServer = {
@@ -96,8 +100,19 @@ describe("which agents get a shared server", () => {
   });
 });
 
-const differs = (now: SharedMcpServer, was: SharedMcpServer) =>
-  definitionLines(now, was).some((line) => line.was !== undefined && line.was !== line.now);
+const http = (url: string): SharedMcpServer => ({ name: "x", server: { type: "http", url } });
+
+const shownPlainly = (pieces: Spelled) =>
+  pieces.every((piece) => !("text" in piece) || /^[\x20-\x7e]*$/.test(piece.text));
+
+const differs = (now: SharedMcpServer, was: SharedMcpServer) => {
+  const lines = definitionLines(now, was);
+  // Text is shown as it is, so it reads as its key only while nothing in it can pass for another.
+  expect(lines.every((line) => shownPlainly(line.now) && shownPlainly(line.was ?? []))).toBe(true);
+  return lines.some(
+    (line) => line.was !== undefined && spelledKey(line.was) !== spelledKey(line.now),
+  );
+};
 
 describe("an unconfirmed server's definition, as it is shown", () => {
   const NOTES: SharedMcpServer = {
@@ -137,6 +152,15 @@ describe("an unconfirmed server's definition, as it is shown", () => {
       ],
       [args(["a", ""]), args(["a"])],
       [args(["a\u200bb"]), args(["ab"])],
+      // A look-alike letter: Cyrillic е in a host, х in the command.
+      [args(["https://mcp.\u0435xample.com/sse"]), args(["https://mcp.example.com/sse"])],
+      [
+        { ...NOTES, server: { type: "stdio", command: "uv\u0445" } },
+        { ...NOTES, server: { type: "stdio", command: "uvx" } },
+      ],
+      // Text that spells an escape, against the character it names.
+      [args(["/srv/a\u00a0b"]), args(["/srv/a\\u{00a0}b"])],
+      [args(["/srv/a\u00a0b"]), args(["/srv/aU+00A0b"])],
       [
         { name: "fs", server: { type: "http", url: "https://npx.example.test/" } },
         { name: "fs", server: { type: "stdio", command: "https://npx.example.test/" } },
@@ -146,13 +170,42 @@ describe("an unconfirmed server's definition, as it is shown", () => {
   });
 
   it("says which agents get it and where its arguments split", () => {
-    expect(definitionLines(NOTES).map((line) => line.now)).toEqual([
+    expect(definitionLines(NOTES).map((line) => spelledKey(line.now))).toEqual([
       "Runs npx -y @example/fs-mcp '/home/me/notes /'",
       "Agents: Off",
     ]);
-    expect(definitionLines(NOTES_ON, NOTES)).toEqual([
+    expect(
+      definitionLines(NOTES_ON, NOTES).map((line) => ({
+        now: spelledKey(line.now),
+        ...(line.was === undefined ? {} : { was: spelledKey(line.was) }),
+      })),
+    ).toEqual([
       { now: "Runs npx -y @example/fs-mcp '/home/me/notes /'" },
       { now: "Agents: Every agent", was: "Agents: Off" },
     ]);
+  });
+
+  it("marks every character outside plain ASCII by code point and script", () => {
+    expect(spell("uv\u0445 a\u00a0b \\u{00a0}")).toEqual([
+      { text: "uv" },
+      { mark: "U+0445 Cyrillic" },
+      { text: " a" },
+      { mark: "U+00A0" },
+      { text: "b \\u{00a0}" },
+    ]);
+  });
+
+  it("can't be confirmed when the checks would refuse or rewrite it, and says why", () => {
+    expect(whyNotConfirmable(DOCS)).toBeUndefined();
+    for (const url of [
+      "https://MCP.example.test/docs",
+      "https://mcp.\u0435xample.test/docs",
+      "https://mcp.example.test/\u202epm.lmth/mcp",
+    ])
+      expect(whyNotConfirmable(http(url)), url).toBeDefined();
+    expect(whyNotConfirmable({ ...DOCS, offFor: ["codex", "codex"] })).toBeDefined();
+    expect(
+      whyNotConfirmable({ ...DOCS, server: { type: "stdio", command: "./bin/tool" } }),
+    ).toMatch(/./);
   });
 });

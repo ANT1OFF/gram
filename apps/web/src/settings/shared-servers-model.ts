@@ -1,7 +1,7 @@
 import {
   checkSharedServers,
-  commandLineOf,
   MASKED_VALUE,
+  sameSharedServer,
   type AgentConfiguredServers,
   type AgentKind,
   type ConfiguredServer,
@@ -199,23 +199,70 @@ export const withAgent = (
   return offFor.length === 0 ? rest : { ...rest, offFor };
 };
 
-const HIDDEN = /[\p{C}\p{Z}]/gu;
+/** A piece of a definition as shown: text as written, or one character marked for a closer look. */
+export type Piece = { readonly text: string } | { readonly mark: string };
 
-const visible = (text: string): string =>
-  text.replace(HIDDEN, (char) =>
-    char === " " ? char : `\\u{${char.codePointAt(0)!.toString(16).padStart(4, "0")}}`,
-  );
+export type Spelled = ReadonlyArray<Piece>;
+
+const PLAIN = /^[\x20-\x7e]$/u;
+const SHELL_SAFE = /^[A-Za-z0-9_@%+=:,./-]+$/;
+const SCRIPTS = [
+  "Latin",
+  "Cyrillic",
+  "Greek",
+  "Armenian",
+  "Georgian",
+  "Cherokee",
+  "Hebrew",
+  "Arabic",
+].map((script) => [script, new RegExp(`\\p{Script=${script}}`, "u")] as const);
+
+const markOf = (char: string): string => {
+  const point = `U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+  const script = SCRIPTS.find(([, pattern]) => pattern.test(char))?.[0];
+  return script === undefined ? point : `${point} ${script}`;
+};
+
+/**
+ * `text` as pieces: printable ASCII as it is, every other character marked with its code point and
+ * script, so a look-alike letter, a hidden character or literal `\u{…}` text can't pass for another.
+ */
+export const spell = (text: string): Spelled => {
+  const pieces: Array<Piece> = [];
+  let plain = "";
+  for (const char of text) {
+    if (PLAIN.test(char)) {
+      plain += char;
+      continue;
+    }
+    if (plain !== "") pieces.push({ text: plain });
+    plain = "";
+    pieces.push({ mark: markOf(char) });
+  }
+  if (plain !== "") pieces.push({ text: plain });
+  return pieces;
+};
+
+const shellQuoted = (word: string): string =>
+  word !== "" && SHELL_SAFE.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /**
  * Where `server` runs or is reached, exactly: a command as a shell reads it, each word quoted where
- * it has to be, so where its arguments split shows; a hidden or unusual character spelled out.
+ * it has to be, so where its arguments split shows; every character outside printable ASCII marked.
  */
-export const whereText = (server: SharedMcpServer): string =>
-  visible(
+export const whereSpelled = (server: SharedMcpServer): Spelled =>
+  spell(
     server.server.type === "http"
       ? server.server.url
-      : commandLineOf(server.server.command, server.server.args ?? []),
+      : [server.server.command, ...(server.server.args ?? [])].map(shellQuoted).join(" "),
   );
+
+/** `pieces` as one string no other pieces give: a mark can't be written as text. */
+export const spelledKey = (pieces: Spelled): string =>
+  pieces.map((piece) => ("text" in piece ? piece.text : `\u0000${piece.mark}\u0000`)).join("");
+
+/** Whether `pieces` marks a character. */
+export const hasMarks = (pieces: Spelled): boolean => pieces.some((piece) => "mark" in piece);
 
 const inOrder = (agents: ReadonlyArray<AgentKind>) =>
   agents.toSorted((a, b) => SHARED_AGENTS.indexOf(a) - SHARED_AGENTS.indexOf(b));
@@ -239,15 +286,15 @@ export const agentsExact = (server: SharedMcpServer): string => {
 };
 
 const definitionParts = (each: SharedMcpServer) => ({
-  name: `Named ${each.name}`,
-  where: `${each.server.type === "http" ? "Reaches" : "Runs"} ${whereText(each)}`,
-  agents: `Agents: ${agentsExact(each)}`,
+  name: [{ text: `Named ${each.name}` }],
+  where: [{ text: `${each.server.type === "http" ? "Reaches" : "Runs"} ` }, ...whereSpelled(each)],
+  agents: [{ text: `Agents: ${agentsExact(each)}` }],
 });
 
 /** One part of a definition: as it is stored, and as it was confirmed when that differs. */
 export interface DefinitionLine {
-  readonly now: string;
-  readonly was?: string;
+  readonly now: Spelled;
+  readonly was?: Spelled;
 }
 
 /**
@@ -262,14 +309,27 @@ export const definitionLines = (
   const now = definitionParts(server);
   const was = confirmedAs === undefined ? undefined : definitionParts(confirmedAs);
   const line = (key: keyof ReturnType<typeof definitionParts>): DefinitionLine =>
-    was === undefined || was[key] === now[key]
+    was === undefined || spelledKey(was[key]) === spelledKey(now[key])
       ? { now: now[key] }
       : { now: now[key], was: was[key] };
   return [
-    ...(was !== undefined && was.name !== now.name ? [line("name")] : []),
+    ...(was !== undefined && spelledKey(was.name) !== spelledKey(now.name) ? [line("name")] : []),
     line("where"),
     line("agents"),
   ];
+};
+
+/**
+ * Why `server`, stored past Gram, can't be confirmed as it stands: the checks a save runs refuse it,
+ * or would write it otherwise (a URL's host in lower case, an agent named twice), and a confirmation
+ * is only of a definition kept exactly. `undefined` when it can be.
+ */
+export const whyNotConfirmable = (server: SharedMcpServer): string | undefined => {
+  const checked = checkAddition(server, []);
+  if ("error" in checked) return checked.error;
+  return sameSharedServer(checked.server, server)
+    ? undefined
+    : "Gram's checks would write it differently, so it can't be confirmed as it is.";
 };
 
 /** What else the row says: an agent's own server of that name, the workspaces that leave it out. */

@@ -1,4 +1,5 @@
 import {
+  canonicalSharedList,
   MCP_TARGET_LABEL,
   MCP_TARGET_SCOPES,
   type AgentConfiguredServers,
@@ -403,6 +404,7 @@ export function ConnectorsSettings() {
             {sharing === row.name && share !== undefined && (
               <div role="cell" className="col-span-full pt-2">
                 <ShareStrip
+                  key={`${share.target}:${canonicalSharedList([share.server])}`}
                   server={share.server}
                   from={MCP_TARGET_LABEL[share.target]}
                   onDone={() => setSharing(undefined)}
