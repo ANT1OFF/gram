@@ -27,8 +27,13 @@ export interface AcpHandlers {
 export interface AcpConnection {
   request(method: string, params: Record<string, unknown>): Promise<unknown>;
   notify(method: string, params: Record<string, unknown>): void;
-  /** Settles with why the process ended, once it has. */
+  /**
+   * Settles with why the process ended, once it has, before any request waiting on it fails, so
+   * whoever hears of the end hears of it first.
+   */
   readonly ended: Promise<string>;
+  /** The process exited on its own with success (code 0), rather than being stopped or failing. */
+  readonly exitedCleanly?: () => boolean;
   readonly pid: number | undefined;
   stop(): Promise<void>;
 }
@@ -57,6 +62,7 @@ export const connectAcp = (
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   let stderr = "";
+  let clean = false;
   let gone: string | undefined;
   const write = (message: Record<string, unknown>) => {
     if (gone !== undefined || child.stdin === null || child.stdin.destroyed) return;
@@ -140,13 +146,14 @@ export const connectAcp = (
     const finish = (reason: string) => {
       if (gone !== undefined) return;
       gone = reason;
+      resolve(reason);
       for (const pending of waiting.values()) pending.reject(new AcpError(-32000, reason));
       waiting.clear();
-      resolve(reason);
     };
     refuse = finish;
     child.once("error", (error) => finish(`The agent didn't start: ${error.message}`));
     child.once("exit", (code, signal) => {
+      clean = gone === undefined && code === 0 && signal === null;
       const tail = stderr.trim().split("\n").at(-1)?.trim();
       finish(
         `The agent exited (${signal ?? `code ${code}`})${tail === undefined || tail === "" ? "" : `: ${tail}`}`,
@@ -164,6 +171,7 @@ export const connectAcp = (
       }),
     notify: (method, params) => write({ method, params }),
     ended,
+    exitedCleanly: () => clean,
     pid: child.pid,
     stop: () => stopChild(child),
   };

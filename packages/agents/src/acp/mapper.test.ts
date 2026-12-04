@@ -3,6 +3,7 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
+import { makeGrokMapper } from "../grok/mapper.ts";
 import { ACP_LIMITS } from "./bounds.ts";
 import type { Json } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
@@ -115,6 +116,23 @@ describe("ACP mapper: an agent's notices are plainly its own", () => {
       "Antigravity says: “a b c d e\u2019s”",
     );
     expect(said("x\u202e\u2066y\u200f\u0007z\u009b\ufeffw")).toBe("Antigravity says: “x y z w”");
+  });
+});
+
+describe("ACP mapper: an agent whose process ends mid-turn", () => {
+  it("reports the turn's usage it had, as Grok's `turn_completed` gives it, with no turn end", () => {
+    let n = 0;
+    const grok = makeGrokMapper({ sessionId: "g", newMessageId: () => MessageId.make(`g${++n}`) });
+    grok.started();
+    grok.update({
+      sessionUpdate: "turn_completed",
+      usage: { inputTokens: 10, outputTokens: 2, costUsdTicks: 1e9 },
+    });
+    const out = grok.exited();
+    expect(of(out, "usage")).toEqual([
+      expect.objectContaining({ tokens: { inputTokens: 10, outputTokens: 2 }, costUsd: 0.1 }),
+    ]);
+    expect(out.some((event) => event.type === "turnEnd" || event.type === "status")).toBe(false);
   });
 });
 

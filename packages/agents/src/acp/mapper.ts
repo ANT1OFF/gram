@@ -72,6 +72,11 @@ export interface AcpMapper {
    * `error`.
    */
   ended(stopReason: string | undefined, error?: string, result?: Json): ReadonlyArray<AgentEvent>;
+  /**
+   * The agent's process ended mid-turn: its open calls fail, its message finishes, and its usage
+   * and cards are settled, with no turn end, which the session's end stands for.
+   */
+  exited(): ReadonlyArray<AgentEvent>;
   /** A `session/request_permission`, shown as an approval card under `requestId`. */
   permission(requestId: RequestId, params: Json): ReadonlyArray<AgentEvent>;
   /** The card for `requestId` was answered, or its turn ended. */
@@ -330,15 +335,9 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     return out;
   };
 
-  const ended = (
-    stopReason: string | undefined,
-    error?: string,
-    result?: Json,
-  ): ReadonlyArray<AgentEvent> => {
-    const out: Array<AgentEvent> = [];
+  const flush = (out: Array<AgentEvent>, interrupted: boolean, result?: Json) => {
     showUnreadPlan(out);
     const t = turn;
-    const interrupted = stopReason === "cancelled";
     if (t !== undefined) {
       for (const [id, tool] of t.tools) {
         if (tool.done) continue;
@@ -370,6 +369,16 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     pendingUsage = undefined;
     for (const id of asked) out.push({ type: "requestResolved", requestId: id });
     asked.clear();
+  };
+
+  const ended = (
+    stopReason: string | undefined,
+    error?: string,
+    result?: Json,
+  ): ReadonlyArray<AgentEvent> => {
+    const out: Array<AgentEvent> = [];
+    const interrupted = stopReason === "cancelled";
+    flush(out, interrupted, result);
     if (error !== undefined) out.push({ type: "turnEnd", reason: "error", error });
     else if (interrupted) out.push({ type: "turnEnd", reason: "interrupted" });
     else if (stopReason === "max_turn_requests") out.push({ type: "turnEnd", reason: "maxTurns" });
@@ -422,6 +431,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       return out;
     },
     ended,
+    exited: () => {
+      const out: Array<AgentEvent> = [];
+      flush(out, false);
+      return out;
+    },
     permission,
     resolved: (requestId) => {
       if (!asked.delete(requestId)) return [];

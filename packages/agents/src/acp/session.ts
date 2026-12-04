@@ -287,9 +287,11 @@ export const openAcpSession = (
     void connection.ended.then((reason) => {
       for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
       pending.clear();
+      const atRest = turn === undefined && connection.exitedCleanly?.() === true;
+      emit(current.exited());
       if (reason === OVERSIZED_FRAME)
         Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
-      Queue.offerUnsafe(events, { type: "ended", reason });
+      Queue.offerUnsafe(events, { type: "ended", reason, ...(atRest ? { clean: true } : {}) });
       Queue.endUnsafe(events);
     });
 

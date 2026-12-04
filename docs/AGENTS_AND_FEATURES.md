@@ -537,8 +537,9 @@ out, and never shown as an error, so it can't pass for one of Gram's own. Gram d
 agent Markdown plans, so it sends its plan as a checklist. Gram keeps what it takes in within fixed
 bounds ([`bounds.ts`](../packages/agents/src/acp/bounds.ts)), such as 100 plan items and 10 notices
 a turn, and keeps none of an agent's message beyond what it shows; past a bound it drops the rest
-with a log line. When the agent's process ends, its session ends with it, and a message you had
-queued waits for the next session; an agent that sends a single message of over 128 Mi characters
+with a log line. When the agent's process ends, its session ends with it: a call it was running
+shows as failed, a message you had queued waits for the next session, and an agent that exits
+cleanly between turns leaves the thread at rest rather than in error; an agent that sends a single message of over 128 Mi characters
 is stopped, and the thread says why.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),

@@ -275,7 +275,14 @@ describe("ACP session: an agent that sends what Gram doesn't take", () => {
 });
 
 /** A stand-in agent process over the real transport, which replays `replay` when it loads. */
-const replayingChild = (replay: string) => {
+/**
+ * A stand-in agent process over the real transport: it replays `replay` when it loads, and with
+ * `holdPrompt` sends `duringPrompt` and keeps the prompt open; `exit` ends it with `code`.
+ */
+const replayingChild = (
+  replay: string,
+  { holdPrompt = false, duringPrompt = [] as ReadonlyArray<Json> } = {},
+) => {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
@@ -310,21 +317,93 @@ const replayingChild = (replay: string) => {
           })}\n`,
         );
         answer({});
-      } else if (message["method"] === "session/prompt") answer({ stopReason: "end_turn" });
+      } else if (message["method"] === "session/prompt") {
+        for (const update of duringPrompt)
+          child.stdout.write(
+            `${JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: SESSION, update } })}\n`,
+          );
+        if (!holdPrompt) answer({ stopReason: "end_turn" });
+      } else if (message["method"] === "session/new") answer({ sessionId: SESSION });
       else if (message["id"] !== undefined) answer({});
     }
   });
-  return child;
+  const exit = (code: number) => {
+    child.exitCode = code;
+    child.emit("exit", code, null);
+  };
+  return Object.assign(child, { exit });
 };
+
+const overConnection = (child: ReturnType<typeof replayingChild>) => ({
+  ...fakeAgent([]),
+  start: (input: StartAcpAgent) => connectAcp(child as unknown as ChildProcess, input.handlers),
+});
+
+const TOOL = { sessionUpdate: "tool_call", toolCallId: "call-1", title: "Bash" };
+
+const toolEnds = (events: ReadonlyArray<AgentEvent>) =>
+  events.flatMap((event) =>
+    event.type === "chunk" && event.chunk.type === "tool-output-error" ? [event.chunk] : [],
+  );
+
+describe("ACP session: what the agent leaves open when its process ends", () => {
+  it("fails the call under way and finishes its message before the session's end, with no turn end", async () => {
+    const agent = fakeAgent([TOOL, { sessionUpdate: "_hang" }]);
+    const events = await untilEnded(agent, (send) => {
+      send();
+      setTimeout(() => agent.end("The agent exited (code 1)"), 20);
+    });
+    const ended = events.findIndex((event) => event.type === "ended");
+    const failed = events.findIndex(
+      (event) => event.type === "chunk" && event.chunk.type === "tool-output-error",
+    );
+    const finished = events.findIndex(
+      (event) => event.type === "chunk" && event.chunk.type === "finish",
+    );
+    expect(toolEnds(events)).toEqual([
+      expect.objectContaining({
+        toolCallId: "call-1",
+        errorText: "The turn ended before the tool finished",
+      }),
+    ]);
+    expect(failed).toBeGreaterThan(-1);
+    expect(finished).toBeGreaterThan(failed);
+    expect(ended).toBeGreaterThan(finished);
+    expect(events.some((event) => event.type === "turnEnd")).toBe(false);
+  });
+
+  it("hears of the end before the prompt fails, over the real transport", async () => {
+    const child = replayingChild("", { holdPrompt: true, duringPrompt: [TOOL] });
+    const events = await untilEnded(overConnection(child), (send) => {
+      send();
+      setTimeout(() => child.exit(1), 20);
+    });
+    expect(without(events).map((event) => event.type)).toEqual(["status", "ended"]);
+    expect(toolEnds(events)).toHaveLength(1);
+  });
+
+  it("says a clean exit between turns was one, and no other exit", async () => {
+    const idle = replayingChild("");
+    const rested = await untilEnded(overConnection(idle), () => idle.exit(0));
+    expect(without(rested)).toEqual([
+      { type: "ended", reason: "The agent exited (code 0)", clean: true },
+    ]);
+    const failing = replayingChild("");
+    const failed = await untilEnded(overConnection(failing), () => failing.exit(1));
+    expect(without(failed)).toEqual([{ type: "ended", reason: "The agent exited (code 1)" }]);
+    const busy = replayingChild("", { holdPrompt: true });
+    const midTurn = await untilEnded(overConnection(busy), (send) => {
+      send();
+      setTimeout(() => busy.exit(0), 20);
+    });
+    expect(without(midTurn).at(-1)).toEqual({ type: "ended", reason: "The agent exited (code 0)" });
+  });
+});
 
 describe("ACP session: a saved session with a large replay", () => {
   it("reopens a session whose replay carries a message far past the old 8 Mi limit", async () => {
     const child = replayingChild("x".repeat(16 * 1024 * 1024));
-    const agent = {
-      ...fakeAgent([]),
-      start: (input: StartAcpAgent) => connectAcp(child as unknown as ChildProcess, input.handlers),
-    };
-    const events = await runTurn(agent, { resumeId: SESSION });
+    const events = await runTurn(overConnection(child), { resumeId: SESSION });
     expect(events.filter((event) => event.type === "turnEnd")).toEqual([
       { type: "turnEnd", reason: "completed" },
     ]);
