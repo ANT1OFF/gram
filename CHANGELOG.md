@@ -1,5 +1,45 @@
 # Changelog
 
+## [1.52.0](https://github.com/ANT1OFF/gram/compare/v1.51.0...v1.52.0) (2026-12-04)
+
+
+### Features
+
+* a list of MCP servers Gram gives every agent, delivered to Antigravity and Grok ([#1226](https://github.com/ANT1OFF/gram/issues/1226)) ([c59e7c8](https://github.com/ANT1OFF/gram/commit/c59e7c880e7d0d66e0bf0becf5eba4a77c4ec912))
+* **acp:** an agent's form is answered only by a person's own action ([#1243](https://github.com/ANT1OFF/gram/issues/1243)) ([1a617fd](https://github.com/ANT1OFF/gram/commit/1a617fdb9cf3f4d7aa2e45a6ab2c30b44ecec4a9))
+* **acp:** show ACP plans and notices, send instructions as the standard system prompt, end cleanly ([#1220](https://github.com/ANT1OFF/gram/issues/1220)) ([074882b](https://github.com/ANT1OFF/gram/commit/074882bf9e8a18bb44b3187c67c6ae7258f0cf86))
+* **acp:** the thread's mode is the only one Gram goes by ([#1223](https://github.com/ANT1OFF/gram/issues/1223)) ([93ecba5](https://github.com/ANT1OFF/gram/commit/93ecba502c029ed1a2e9fc93afbe195a4e9b5fd0))
+* Claude Code, Codex and OpenCode get the shared MCP servers ([#1227](https://github.com/ANT1OFF/gram/issues/1227)) ([e7d531d](https://github.com/ANT1OFF/gram/commit/e7d531d403ba6ef100e4012e316751c3043f233e))
+* **server:** a shared http server with a key is reached through Gram's loopback proxy, so no agent holds the key ([#1250](https://github.com/ANT1OFF/gram/issues/1250)) ([10edd2e](https://github.com/ANT1OFF/gram/commit/10edd2e5f4870c235a60b22e31f9e27773a612ba))
+* **server:** a shared stdio server's env values are kept in the vault and given only to the confirmed server they were entered for ([#1248](https://github.com/ANT1OFF/gram/issues/1248)) ([ed3ac3d](https://github.com/ANT1OFF/gram/commit/ed3ac3dc180291d94abe823dd5b34e4f0b51c2c8))
+* **server:** one OAuth sign-in to a shared MCP server works in every agent, through Gram's proxy ([#1254](https://github.com/ANT1OFF/gram/issues/1254)) ([e9f9f36](https://github.com/ANT1OFF/gram/commit/e9f9f3667511e311bd6c5a8701c1a115fcb425be))
+* **theme:** gradient backgrounds, your own gradient and chart colours ([#1205](https://github.com/ANT1OFF/gram/issues/1205)) ([65ccb08](https://github.com/ANT1OFF/gram/commit/65ccb08c54d5387f35c88495d3ac2c38da312381))
+* **web:** a tighter turn rail whose ticks grow toward the pointer ([#1224](https://github.com/ANT1OFF/gram/issues/1224)) ([7ffd58a](https://github.com/ANT1OFF/gram/commit/7ffd58a4caafd3c9bcf9e08acfb4fdc58f6fbaea))
+* **web:** add a key or sign in to a shared MCP server on its row in Settings → Connectors ([#1255](https://github.com/ANT1OFF/gram/issues/1255)) ([8671bad](https://github.com/ANT1OFF/gram/commit/8671bad40c4c26107ed330c45506021af28134cd))
+* **web:** an embedding app can put a notice of its own above one thread ([#1257](https://github.com/ANT1OFF/gram/issues/1257)) ([544caf4](https://github.com/ANT1OFF/gram/commit/544caf4725073d534a583882aea80e784b4b3c84))
+* **web:** compact Repositories and Project scripts on a workspace's settings ([#1221](https://github.com/ANT1OFF/gram/issues/1221)) ([e7573d7](https://github.com/ANT1OFF/gram/commit/e7573d772eb1d18375307eb6bfda0291f7b1c63f))
+* **web:** Settings → Connectors adds a server for every agent from a paste ([#1241](https://github.com/ANT1OFF/gram/issues/1241)) ([cf5668e](https://github.com/ANT1OFF/gram/commit/cf5668e36f0ddd7481b3e1025c6a8a95c0dafde1))
+
+
+### Bug Fixes
+
+* **acp:** an agent's form opens its card from every ask surface, and look-alikes are caught ([#1253](https://github.com/ANT1OFF/gram/issues/1253)) ([caab36e](https://github.com/ANT1OFF/gram/commit/caab36ee6cb2d2b5cbd7e45182886a499181aaf5))
+* **codex:** show a provider safety refusal as a refusal, not a dead thread ([#1228](https://github.com/ANT1OFF/gram/issues/1228)) ([59b6eab](https://github.com/ANT1OFF/gram/commit/59b6eab6fcdc6bb115b479772003763d5fb10246))
+* **server:** a shared MCP server is delivered only while it passes the save checks ([#1242](https://github.com/ANT1OFF/gram/issues/1242)) ([2eb2b77](https://github.com/ANT1OFF/gram/commit/2eb2b7746d70af71c31718873f5de38f717a1877))
+* **server:** retry the app-tools handshake when a hosted machine's route to Gram drops ([#1229](https://github.com/ANT1OFF/gram/issues/1229)) ([ffebcd4](https://github.com/ANT1OFF/gram/commit/ffebcd422361505e604819e02769e62194ab398a))
+* **server:** try a hosted session's start once more after its machine dials in again ([#1230](https://github.com/ANT1OFF/gram/issues/1230)) ([cb1be10](https://github.com/ANT1OFF/gram/commit/cb1be10caeb335263f879850ac423a61648a243c))
+* **web:** a changed row says its keys are forgotten at the next save, and a typed secret stays out of the markup ([#1256](https://github.com/ANT1OFF/gram/issues/1256)) ([07793dd](https://github.com/ANT1OFF/gram/commit/07793dd14d8030c47273e4d0eb069b5978d9f5a3))
+* **web:** an outgoing tab panel takes no room while it ends ([#1232](https://github.com/ANT1OFF/gram/issues/1232)) ([22d9770](https://github.com/ANT1OFF/gram/commit/22d9770e1aa9ba5f04fd74505b4e9d917b69fe62))
+* **web:** nextFrame runs its callback once, not at the frame and again at the fallback ([#1237](https://github.com/ANT1OFF/gram/issues/1237)) ([74dcc88](https://github.com/ANT1OFF/gram/commit/74dcc88ca05fba5d5f1faaa7913d1592134ba770))
+* **web:** show a lone worker by its title, not its feature's name too ([#1222](https://github.com/ANT1OFF/gram/issues/1222)) ([ff42d53](https://github.com/ANT1OFF/gram/commit/ff42d5371a0a2184603f142b36173d1475026e4a))
+
+
+### Performance Improvements
+
+* **web:** keep Settings' field kit out of first paint ([#1251](https://github.com/ANT1OFF/gram/issues/1251)) ([f5e8bff](https://github.com/ANT1OFF/gram/commit/f5e8bff61b4d0c053846960367c6e6ad5ad01835))
+* **web:** keep the waiting tray and compaction marker out of first paint ([#1249](https://github.com/ANT1OFF/gram/issues/1249)) ([7a892c3](https://github.com/ANT1OFF/gram/commit/7a892c357ce4071b848b7e5f7918731adc4b4b65))
+* **web:** load the review strip after first paint ([#1247](https://github.com/ANT1OFF/gram/issues/1247)) ([12e4865](https://github.com/ANT1OFF/gram/commit/12e486507121f5f6914aae7167df239f12e4497a))
+
 ## [1.51.0](https://github.com/ANT1OFF/gram/compare/v1.50.0...v1.51.0) (2026-12-03)
 
 
