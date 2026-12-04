@@ -125,6 +125,8 @@ export interface AcpAgentSpec {
    * `session/set_mode`, and what an echo of it (`current_mode_update`) names.
    */
   readonly modeIdFor: (mode: PermissionMode, gate: OutwardGate | undefined) => string;
+  /** How long a correction back to the thread's mode may take; `ACP_LIMITS.modeCorrectionMs`. */
+  readonly modeCorrectionMs?: number;
   /** Puts the open session in the thread's mode and model, and reads the agent's own controls. */
   readonly setUp: (opened: AcpOpened) => Effect.Effect<AcpControls, AgentUnavailable>;
 }
