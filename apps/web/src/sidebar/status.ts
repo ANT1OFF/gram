@@ -22,7 +22,6 @@ import { firstLine } from "@/lib/format";
 import { Spinner } from "@/motion/spinner";
 import { STATUS_WORDS } from "@/orchestration/status-words";
 import { startingHint, WAIT_WORDS } from "@/thread/awaiting-machine-model";
-import { compactingLabel } from "@/thread/compaction-marker";
 import { machineMoveLabel } from "@/thread/machine-move-words";
 
 import type { Attention, AttentionReason } from "./attention";
@@ -37,6 +36,13 @@ export interface RunningWork {
 }
 
 const NONE: readonly RunningWork[] = [];
+
+const compactingLabel = (compaction: CompactionActivity): string =>
+  compaction.trigger === "manual"
+    ? "Compacting context (/compact)"
+    : compaction.trigger === "auto"
+      ? "Compacting context to make room"
+      : "Compacting context";
 
 /** The agent's background tasks, then what runs in the thread's terminals. */
 export const runningWork = (

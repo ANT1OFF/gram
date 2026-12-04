@@ -10,7 +10,7 @@ import { appPathname } from "@/lib/app-path";
 import { attr, ringWhenDrawn } from "@/lib/ring-when-drawn";
 import { useLayoutStore } from "@/stores/layout";
 import { useRequestRevealStore, useRevealStore } from "@/stores/reveal";
-import { useTrayUnfold } from "@/thread/waiting-tray";
+import { useTrayUnfold } from "@/thread/tray-unfold";
 import { useViewStore } from "@/views/view-store";
 import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 

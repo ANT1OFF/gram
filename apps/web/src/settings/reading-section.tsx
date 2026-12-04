@@ -11,11 +11,12 @@ import { useState } from "react";
 import { errorMessage } from "@/api/errors";
 import { Message, MessageContent } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
+import { SEGMENT_TRACK } from "@/lib/selection";
 import { useServerSettings } from "@/settings-sync/store";
 import { readingVars } from "@/thread/reading";
 
 import { READING_DEFAULTS, resetFor } from "./defaults";
-import { LONG_COPY, OptionGroup, SEGMENT_TRACK, SettingRow } from "./fields";
+import { LONG_COPY, OptionGroup, SettingRow } from "./fields";
 import { useSaveSettings } from "./use-save-settings";
 
 type ReadingKey = keyof typeof READING_DEFAULTS;

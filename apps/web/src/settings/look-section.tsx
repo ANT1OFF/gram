@@ -30,6 +30,7 @@ import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
+import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
 import { gradientFor, showGradient } from "@/theme/backdrop-gradient";
@@ -49,7 +50,7 @@ import {
 } from "@/theme/theme";
 import { switchTheme } from "@/theme/transition";
 
-import { OPTION_GROUP, SEGMENT, SEGMENT_ROOMY, SEGMENT_SLAB, SettingRow, Toggle } from "./fields";
+import { OPTION_GROUP, SEGMENT_ROOMY, SettingRow, Toggle } from "./fields";
 import { SettingsGroup } from "./settings-group";
 
 const SURFACE_LABELS: Record<SurfacesId, string> = {
