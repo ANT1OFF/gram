@@ -201,6 +201,29 @@ describe("the ask stack's asks", () => {
     expect(plan.options.map((option) => option.action.kind)).toEqual(["open"]);
   });
 
+  it("answers an agent's form only on its own card, never in place", () => {
+    const form: PendingRequest = {
+      kind: "question",
+      id: "f" as RequestId,
+      personOnly: true,
+      formMessage: "Drop the production database now?",
+      questions: [
+        {
+          question: "Continue Antigravity's form, or decline it?",
+          header: "Continue?",
+          multiSelect: false,
+          options: [
+            { label: "Continue", description: "Tell the agent to go on" },
+            { label: "Decline", description: "Tell the agent no" },
+          ],
+        },
+      ],
+    };
+    const ask = askOf(groupInbox([entry("a", "db", form)])[0]!);
+    expect(ask.options.map((option) => option.action.kind)).toEqual(["open"]);
+    expect(replyAction(ask, "Continue")).toBeUndefined();
+  });
+
   it("picks a question's choices before Send answer, and acts on an approval's verbs", () => {
     const choice = askOf(
       groupInbox([entry("a", "docs", question("q", ["uv only", "Keep both"]))])[0]!,

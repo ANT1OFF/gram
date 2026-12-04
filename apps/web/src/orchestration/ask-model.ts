@@ -253,12 +253,14 @@ export const workerQuestionId = (workspaceId: WorkspaceId, question: WorkerQuest
 
 /**
  * Whether the stack answers `request` in place. What needs reading in full (an issue report, a
- * plan, several questions or choices) is answered in its thread instead: a worker's opens there,
- * and an orchestrator's stays in its own request cards.
+ * plan, several questions or choices, an agent's form) is answered in its thread instead: a
+ * worker's opens there, and an orchestrator's stays in its own request cards. An agent's form
+ * (`personOnly`) is only ever answered on its own card, which shows what the agent asked and says
+ * the agent wrote it.
  */
 export const answersInPlace = (request: PendingRequest): boolean => {
   if (request.kind === "approval") return !mustReadDetails(request);
-  if (request.kind === "plan") return false;
+  if (request.kind === "plan" || request.personOnly === true) return false;
   const [question, ...more] = request.questions;
   return question !== undefined && more.length === 0 && !question.multiSelect;
 };

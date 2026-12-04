@@ -189,6 +189,49 @@ describe("ACP form elicitation: the agent's words and Gram's", () => {
     expect(form({ x: { type: "string", title: "C\u043entinue?" } })).toBeUndefined();
   });
 
+  it("refuses Gram's words in letters from any script mixed into a Latin word", () => {
+    const step = "Send these answers to Agent, or decline its form?";
+    const spellings = [
+      step.replaceAll("n", "\u0578"),
+      step.replaceAll("s", "\ua731"),
+      step.replace("S", "\u13da"),
+    ];
+    for (const title of spellings)
+      expect(form({ x: { type: "string", title } }), title).toBeUndefined();
+    for (const label of ["Se\u0578d", "\u13daend", "\ua731end", "Decli\u0578e"])
+      expect(
+        form({ x: { type: "string", title: "Port", enum: [label, "Other"] } }),
+        label,
+      ).toBeUndefined();
+    expect(
+      form({ x: { type: "string", title: "\u0531\u0580\u0574\u0565\u0576 port" } }),
+    ).toBeDefined();
+    expect(
+      form({
+        x: {
+          type: "string",
+          title: "Port",
+          enum: ["\u3064\u3065\u3051\u308b", "\u3084\u3081\u308b"],
+        },
+      }),
+    ).toBeDefined();
+  });
+
+  it("refuses Gram's words in a choice's value, which the card shows beside it", () => {
+    expect(
+      form({
+        x: {
+          type: "string",
+          title: "Port",
+          oneOf: [
+            { const: "Send these answers to Agent, or decline its form?", title: "A" },
+            { const: "b", title: "B" },
+          ],
+        },
+      }),
+    ).toBeUndefined();
+  });
+
   it("refuses Gram's words in a field's description or a choice, and a choice named as Gram's", () => {
     expect(
       form({ x: { type: "string", title: "Port", description: "Send these answers to Agent" } }),
