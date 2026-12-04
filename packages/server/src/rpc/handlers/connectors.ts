@@ -789,8 +789,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     "connectors.add": (request: AddConnectorPayload) => withName(request.name, addServer(request)),
     "connectors.remove": (request: RemoveConnectorPayload) =>
       withName(request.name, removeServer(request)),
-    "connectors.shared.save": shared.save,
-    "connectors.shared.remove": shared.remove,
+    "connectors.shared.set": shared.set,
   } satisfies Partial<Handlers>;
 
   const serverIn = (
@@ -854,8 +853,7 @@ export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   ...handlers,
   "connectors.add": localOnly(handlers["connectors.add"]),
   "connectors.remove": localOnly(handlers["connectors.remove"]),
-  "connectors.shared.save": localOnly(handlers["connectors.shared.save"]),
-  "connectors.shared.remove": localOnly(handlers["connectors.shared.remove"]),
+  "connectors.shared.set": localOnly(handlers["connectors.shared.set"]),
 });
 
 /**

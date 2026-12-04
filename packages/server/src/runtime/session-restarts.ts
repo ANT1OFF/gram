@@ -44,6 +44,11 @@ export interface McpConfigChange {
    * such as their workspace's connector set, which the user changed for them.
    */
   readonly always?: boolean | undefined;
+  /**
+   * The change reaches sessions through what they are opened with, the shared servers, not the
+   * agent's own config: nothing of the agent's is reloaded, only its live sessions restart.
+   */
+  readonly sessionOnly?: boolean | undefined;
 }
 
 /** Whether the session of a thread on `agent`, running in `folder`, reads what `change` touched. */
@@ -465,10 +470,13 @@ export const makeRestartMethods = ({
           if (!mcpChangeReaches(change, { threadId: rt.threadId, agent, folder })) continue;
           reached.push({ rt, thread: thread.value });
         }
-        const host = yield* hosts.get(change.agent).pipe(Effect.option);
+        const host =
+          change.sessionOnly === true
+            ? Option.none()
+            : yield* hosts.get(change.agent).pipe(Effect.option);
         if (Option.isSome(host) && host.value.reloadAllConfig !== undefined) {
           yield* host.value.reloadAllConfig;
-        } else {
+        } else if (change.sessionOnly !== true) {
           const profiles = new Map(
             reached.map(({ rt, thread }) => [
               `${rt.agent ?? thread.model.agent}:${thread.model.profileId ?? ""}`,

@@ -16,20 +16,19 @@ The per-agent servers keep working as they are: the list sits beside them and re
 
 ```ts
 SharedMcpServer = {
-  id: string;                    // stable; renames keep it
-  name: McpServerName;           // [A-Za-z0-9_-]{1,64}, unique in the list
+  name: McpServerName;           // [A-Za-z0-9_-]{1,64}, unique in the list, not gram…
   server:
     | { type: "http"; url: HttpUrl; headers?: Record<string, SecretRef> }
     | { type: "stdio"; command: string; args?: string[]; env?: Record<string, SecretRef> };
   off?: boolean;                 // switched off everywhere, kept in the list
   offFor?: AgentKind[];          // switched off for these agents; a new agent gets it
-  addedAt: number;
 }
 ```
 
 - **Where it is stored.** `AgentSettings.sharedMcpServers`, in the settings file the server already
-  writes. It is left out of `SettingsPatch`, as `codexRuntime` is. Only the dedicated
-  `connectors.shared.*` calls change it, so Settings by chat and the settings app tools can't
+  writes. It is left out of `SettingsPatch`, as `codexRuntime` is, and settings by chat refuses
+  it as user-only. Only `connectors.shared.set` changes it: the whole list at once, checked
+  whole, from this computer's app alone. So Settings by chat and the settings app tools can't
   add, enable or re-point a server. They can read the list; it holds no secret values.
 - **Header and env values** never sit in the list. Each is a `SecretRef` naming an entry in
   Gram's key vault ([credentials](#credentials)). Until that lands (step 3), a server with
@@ -45,19 +44,26 @@ SharedMcpServer = {
 
 ## Delivery
 
-At every session open, the server builds the session's shared servers in one place:
+At every session open, the server decides the session's shared servers in one place
+(`sharedServersForSession`), before anything is sent to the host that runs it:
 
-1. Take the list's entries that are on and not off for the thread's agent.
-2. Drop them all for a confined session (`confineWrites`) or a memory update, as the machine
-   server is dropped.
-3. Apply the session's lists (`listsLeaveOut`): the workspace's allow/deny, the role's defaults,
-   and a profile's hold. A profile thread is held to its one server by address, so it gets no
-   shared server unless the profile's address matches, which keeps the rule that a profile
-   only narrows.
-4. Drop an entry whose name is taken. That covers Gram's app tools (`APP_TOOLS_SERVER_NAME`) and
-   the session's profile or machine server (`mcpServer`), both of which win. It also covers a
-   server of the same name in the agent's own config, where the agent can say
-   ([name collisions](#name-collisions)).
+1. Only a session on this machine gets any. On another machine, `localhost`, a private address
+   or a program could mean something else, or nothing.
+2. A confined session (`confineWrites`) or a memory update gets none, as with the machine
+   server.
+3. An orchestrator gets them only where its connectors are listed ([roles](#roles)).
+4. Take the entries that are on, and not off for the thread's agent.
+5. Apply the session's lists: the workspace's allow/deny, the role's defaults, and a profile's
+   hold, by name or address with a deny winning. A profile thread is held to its one server by
+   address, so it gets no shared server unless the profile's address matches. That keeps the
+   rule that a profile only narrows.
+6. Drop an entry whose name is reserved (`gram…`) or the session's profile or machine server's.
+
+The host then leaves out an entry whose name a server it adds holds:
+
+- Gram's app tools, which an ACP agent names per session
+- the machine's own server, whether or not this session is given it
+- a server of the same name in the agent's own config ([name collisions](#name-collisions))
 
 The result is `OpenSessionOptions.sharedMcpServers`. Each adapter turns it into its own shape:
 
@@ -73,21 +79,24 @@ The result is `OpenSessionOptions.sharedMcpServers`. Each adapter turns it into 
 `GRAM_HOST_MCP_SERVER` and has no list behaves exactly as now: `takesMachineServer` keys on
 `mcpServer` alone, and an empty list adds nothing to any agent's config.
 
-A session on a joined machine gets the list through `HostSessionOpen`, already filtered by the
-control plane. Its stdio entries run on that machine, which may not have the program, so
-step 1 delivers stdio servers to sessions on this machine only, until a server opts in.
+The list reaches the host through `HostSessionOpen.sharedMcpServers`. A host built before it drops
+the field. Sessions on joined machines get none until a server can be marked as meaning the same
+thing there.
 
 ### Roles
 
-An orchestrator on its default connectors without tool search (`mcpNoneWithoutToolSearch`) takes
-none of the user's servers, and shared servers count as the user's. A worker or plain thread
-takes them through its workspace's filter. A dream never gets any.
+An orchestrator runs unattended and re-reads its tools all session. On any agent, it takes shared
+servers only where its connectors are listed: Settings' orchestrator connectors, or its
+workspace's allow list. A worker or plain thread takes them through its workspace's filter. A
+dream never gets any.
 
 ### Name collisions
 
 - Within the list, names are unique. Adding a taken name is refused in the form, before anything
   is written.
-- Gram's own names (`gram`, the app-tools name) can't be used.
+- A name starting with `gram`, in any case, can't be used. Gram serves its app tools as
+  `gram`, or as `gram<hex>` on Antigravity, and Grok calls them `gram__…`. A shared server
+  must never pass for them, approvals included.
 - When the session's profile or machine server has the same name, that one wins and the shared
   entry is left out of that session.
 - When the agent's own config has the same name, **the agent's own wins** and the shared entry is
@@ -143,7 +152,7 @@ the agent this work is for.
 
 ## Steps
 
-1. The list (contracts, storage, `connectors.shared.*`), delivery to the ACP agents, and the
+1. The list (contracts, storage, `connectors.shared.set`), delivery to the ACP agents, and the
    Settings section, built from the mock. Antigravity gets no-auth and stdio servers.
 2. Delivery to Claude Code and Codex by injection, collision handling, and OpenCode wired up
    with app tools and the list.

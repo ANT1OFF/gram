@@ -1,75 +1,15 @@
-import * as Schema from "effect/Schema";
-import { AgentKind } from "./agent-kind.ts";
-import { MCP_SERVER_NAME_PATTERN, McpServerName } from "./connectors-config.ts";
+import type { AgentKind } from "./agent-kind.ts";
 import type { Thread } from "./domain.ts";
 import { LOCAL_HOST_ID } from "./hosts.ts";
+import { connectorListed } from "./workspaces.ts";
 import { checkMcpTransport } from "./mcp-propose.ts";
+import type { SessionMcpServer } from "./session-mcp.ts";
+import {
+  MCP_SERVER_NAME_PATTERN,
+  type SharedMcpServer,
+  type SharedMcpTransport,
+} from "./shared-mcp-schema.ts";
 import { sessionHostOf } from "./worktree-move.ts";
-
-/**
- * Where a shared server is reached, or what runs it. No header or env values: a server that needs
- * a key stays in an agent's own config for now.
- */
-export const SharedMcpTransport = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("http"),
-    url: Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/)),
-  }),
-  Schema.Struct({
-    type: Schema.Literal("stdio"),
-    command: Schema.String.check(Schema.isMinLength(1)),
-    args: Schema.optionalKey(Schema.Array(Schema.String)),
-  }),
-]);
-export type SharedMcpTransport = typeof SharedMcpTransport.Type;
-
-/**
- * An MCP server Gram keeps itself and gives every agent it runs when a session starts, beside the
- * servers each agent has in its own config. Kept in `AgentSettings.sharedMcpServers`, which only
- * `connectors.shared.*` changes.
- */
-export const SharedMcpServer = Schema.Struct({
-  /** Stays when the server is renamed or re-pointed. */
-  id: Schema.String.check(Schema.isMinLength(1)),
-  name: McpServerName,
-  server: SharedMcpTransport,
-  /** Switched off for every agent, still listed. */
-  off: Schema.optionalKey(Schema.Boolean),
-  /** The agents it is switched off for; an agent not named, a new one included, gets it. */
-  offFor: Schema.optionalKey(Schema.Array(AgentKind)),
-  /** When it was added, in epoch milliseconds. */
-  addedAt: Schema.Number,
-});
-export type SharedMcpServer = typeof SharedMcpServer.Type;
-
-/** `connectors.shared.save`: a new server without `id`, else the one with that `id`, whole. */
-export const SaveSharedMcpServerPayload = Schema.Struct({
-  id: Schema.optionalKey(Schema.String),
-  name: Schema.String,
-  server: SharedMcpTransport,
-  off: Schema.optionalKey(Schema.Boolean),
-  offFor: Schema.optionalKey(Schema.Array(AgentKind)),
-});
-export type SaveSharedMcpServerPayload = typeof SaveSharedMcpServerPayload.Type;
-
-export const RemoveSharedMcpServerPayload = Schema.Struct({ id: Schema.String });
-export type RemoveSharedMcpServerPayload = typeof RemoveSharedMcpServerPayload.Type;
-
-/** The list after a change. */
-export const SharedMcpServerList = Schema.Struct({ servers: Schema.Array(SharedMcpServer) });
-export type SharedMcpServerList = typeof SharedMcpServerList.Type;
-
-/** A shared server as a session is given it (`OpenSessionOptions.sharedMcpServers`). */
-export const SessionMcpServer = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("http"), name: Schema.String, url: Schema.String }),
-  Schema.Struct({
-    type: Schema.Literal("stdio"),
-    name: Schema.String,
-    command: Schema.String,
-    args: Schema.Array(Schema.String),
-  }),
-]);
-export type SessionMcpServer = typeof SessionMcpServer.Type;
 
 /** The shared servers in `settings`, none when there are none. */
 export const sharedMcpServersOf = (agents: {
@@ -80,90 +20,121 @@ export const sharedMcpServersOf = (agents: {
 export const sharedServerOnFor = (server: SharedMcpServer, agent: AgentKind): boolean =>
   server.off !== true && !(server.offFor ?? []).includes(agent);
 
+/** What a session is opened with that decides which shared servers it takes. */
+export interface SharedServerSession {
+  readonly agent: AgentKind;
+  /** The session runs on this machine, where the list was made. */
+  readonly local: boolean;
+  readonly audience: "plain" | "orchestrator" | "worker" | "dream";
+  /** A confined session (`confineWrites`): a memory update's. */
+  readonly confined: boolean;
+  readonly mcpAllowlist?: ReadonlyArray<string> | undefined;
+  readonly mcpDenylist?: ReadonlyArray<string> | undefined;
+  /** The session's one profile or machine server, whose name stays its own. */
+  readonly mcpServer?: { readonly name: string } | undefined;
+}
+
+/** Names a shared server can't take: Gram's app tools are served as `gram` or `gram<suffix>`. */
+export const reservedSharedName = (name: string): boolean => name.toLowerCase().startsWith("gram");
+
 /**
- * What a session on `agent` is given of `list`, before its own lists and names narrow it: the
- * servers on for that agent. A stdio server runs a program where the session runs, so a session on
- * another machine, which may not have that program, gets only the remote ones.
+ * The shared servers in `list` a session takes, decided here and nowhere else, before anything is
+ * sent to the host that runs it:
+ *
+ * - only a session on this machine: a remote address or a program may not mean the same thing on
+ *   another one (`localhost`, a private address, a program it lacks);
+ * - none for a confined session or a memory update;
+ * - none for an orchestrator unless its connectors are listed (an allowlist): it runs unattended
+ *   and re-reads its tools all session, whatever its agent;
+ * - only those on for its agent, kept by its allow and deny lists (by name or address, a deny
+ *   winning), with a name neither reserved nor its profile or machine server's.
  */
 export const sharedServersForSession = (
   list: ReadonlyArray<SharedMcpServer>,
-  agent: AgentKind,
-  where: { readonly local: boolean },
-): ReadonlyArray<SessionMcpServer> =>
-  list.flatMap((entry): ReadonlyArray<SessionMcpServer> => {
-    if (!sharedServerOnFor(entry, agent)) return [];
+  session: SharedServerSession,
+): ReadonlyArray<SessionMcpServer> => {
+  if (!session.local || session.confined || session.audience === "dream") return [];
+  if (session.audience === "orchestrator" && session.mcpAllowlist === undefined) return [];
+  const taken = session.mcpServer?.name.toLowerCase();
+  return list.flatMap((entry): ReadonlyArray<SessionMcpServer> => {
     const { server, name } = entry;
-    if (server.type === "http") return [{ type: "http", name, url: server.url }];
-    return where.local
-      ? [{ type: "stdio", name, command: server.command, args: [...(server.args ?? [])] }]
-      : [];
+    const url = server.type === "http" ? server.url : undefined;
+    const identity = url === undefined ? { name } : { name, url };
+    if (
+      !sharedServerOnFor(entry, session.agent) ||
+      reservedSharedName(name) ||
+      name.toLowerCase() === taken ||
+      (session.mcpAllowlist !== undefined && !connectorListed(session.mcpAllowlist, identity)) ||
+      connectorListed(session.mcpDenylist ?? [], identity)
+    )
+      return [];
+    return server.type === "http"
+      ? [{ type: "http", name, url: server.url }]
+      : [{ type: "stdio", name, command: server.command, args: [...(server.args ?? [])] }];
   });
+};
 
-/** What `thread`'s next session is given of the shared servers in `agents` (`sharedServersForSession`). */
+/** `sharedServersForSession` for `thread`'s next session, opened with `policy`. */
 export const sharedServersForThread = (
   agents: { readonly sharedMcpServers?: ReadonlyArray<SharedMcpServer> },
-  thread: Pick<Thread, "model" | "checkout" | "currentCheckout" | "dreamHost">,
+  thread: Pick<Thread, "model" | "checkout" | "currentCheckout" | "dreamHost" | "role">,
+  policy: Omit<SharedServerSession, "agent" | "local" | "confined"> & {
+    readonly confineWrites?: boolean | undefined;
+  },
 ): ReadonlyArray<SessionMcpServer> =>
-  sharedServersForSession(sharedMcpServersOf(agents), thread.model.agent, {
+  sharedServersForSession(sharedMcpServersOf(agents), {
+    ...policy,
+    agent: thread.model.agent,
     local: sessionHostOf(thread) === LOCAL_HOST_ID,
+    audience: thread.role === "dream" ? "dream" : policy.audience,
+    confined: policy.confineWrites === true,
   });
 
-export type SharedSaveResult =
+export type SharedCheck =
   | { readonly ok: true; readonly servers: ReadonlyArray<SharedMcpServer> }
   | { readonly ok: false; readonly errors: ReadonlyArray<string> };
 
+const transportOf = (server: SharedMcpTransport, url: string | undefined): SharedMcpTransport =>
+  server.type === "http"
+    ? { type: "http", url: url ?? server.url }
+    : {
+        type: "stdio",
+        command: server.command,
+        ...(server.args === undefined || server.args.length === 0
+          ? {}
+          : { args: [...server.args] }),
+      };
+
 /**
- * `list` with `payload` saved: added when it has no `id`, else replacing that entry whole. The name
- * is unique in the list, whatever its case, and not one of `reserved` (Gram's own server's); the
- * address or command passes `checkMcpTransport`, so it carries no credential.
+ * `servers` checked whole, as `connectors.shared.set` stores them: each name valid, unique in the
+ * list whatever its case, and not Gram's own (`reservedSharedName`); each address or command
+ * through `checkMcpTransport`, so none carries a credential. A URL comes back as `URL` reads it.
  */
-export const saveSharedServer = (
-  list: ReadonlyArray<SharedMcpServer>,
-  payload: SaveSharedMcpServerPayload,
-  made: { readonly id: string; readonly now: number; readonly reserved: ReadonlyArray<string> },
-): SharedSaveResult => {
+export const checkSharedServers = (servers: ReadonlyArray<SharedMcpServer>): SharedCheck => {
   const errors: Array<string> = [];
-  const name = payload.name.trim();
-  const existing =
-    payload.id === undefined ? undefined : list.find((entry) => entry.id === payload.id);
-  if (payload.id !== undefined && existing === undefined)
-    return { ok: false, errors: ["That server is no longer in the list."] };
-  if (!MCP_SERVER_NAME_PATTERN.test(name)) {
-    errors.push("The name uses letters, digits, dashes or underscores, up to 64.");
-  } else if (made.reserved.some((taken) => taken.toLowerCase() === name.toLowerCase())) {
-    errors.push(`${name} is Gram's own server; pick another name.`);
-  } else if (
-    list.some((entry) => entry.id !== payload.id && entry.name.toLowerCase() === name.toLowerCase())
-  ) {
-    errors.push(`You already have a server named ${name}.`);
-  }
-  const checked = checkMcpTransport(payload.server);
-  if (!checked.ok) errors.push(...checked.errors);
-  if (errors.length > 0 || !checked.ok) return { ok: false, errors };
-  const server: SharedMcpTransport =
-    payload.server.type === "http"
-      ? { type: "http", url: checked.url ?? payload.server.url }
-      : {
-          type: "stdio",
-          command: payload.server.command,
-          ...(payload.server.args === undefined || payload.server.args.length === 0
-            ? {}
-            : { args: [...payload.server.args] }),
-        };
-  const offFor = [...new Set(payload.offFor ?? [])];
-  const saved: SharedMcpServer = {
-    id: existing?.id ?? made.id,
-    name,
-    server,
-    ...(payload.off === true ? { off: true } : {}),
-    ...(offFor.length === 0 ? {} : { offFor }),
-    addedAt: existing?.addedAt ?? made.now,
-  };
-  return {
-    ok: true,
-    servers:
-      existing === undefined
-        ? [...list, saved]
-        : list.map((entry) => (entry.id === existing.id ? saved : entry)),
-  };
+  const seen = new Set<string>();
+  const checkedServers = servers.map((entry): SharedMcpServer => {
+    const name = entry.name.trim();
+    const key = name.toLowerCase();
+    if (!MCP_SERVER_NAME_PATTERN.test(name)) {
+      errors.push(
+        `${name || "A server"}: the name uses letters, digits, dashes or underscores, up to 64.`,
+      );
+    } else if (reservedSharedName(name)) {
+      errors.push(`${name}: names starting with "gram" are Gram's own; pick another.`);
+    } else if (seen.has(key)) {
+      errors.push(`You already have a server named ${name}.`);
+    }
+    seen.add(key);
+    const checked = checkMcpTransport(entry.server);
+    if (!checked.ok) errors.push(...checked.errors.map((error) => `${name}: ${error}`));
+    const offFor = [...new Set(entry.offFor ?? [])];
+    return {
+      name,
+      server: transportOf(entry.server, checked.ok ? checked.url : undefined),
+      ...(entry.off === true ? { off: true } : {}),
+      ...(offFor.length === 0 ? {} : { offFor }),
+    };
+  });
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, servers: checkedServers };
 };

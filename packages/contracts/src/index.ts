@@ -114,6 +114,8 @@ export * from "./worker-packing.ts";
 export * from "./workspace-chat.ts";
 export * from "./mcp-propose.ts";
 export * from "./shared-mcp.ts";
+export * from "./shared-mcp-schema.ts";
+export * from "./session-mcp.ts";
 export * from "./shell-check.ts";
 export * from "./speech-bridge.ts";
 export * from "./thread-plan.ts";
