@@ -27,7 +27,7 @@ describe.skipIf(!hasGit)("the shared MCP servers in a workspace", () => {
             ...settings,
             agents: { ...settings.agents, sharedMcpServers: [DOCS] },
           }));
-          yield* sharedSeal().confirm([DOCS]);
+          yield* sharedSeal().keep([DOCS]);
           const { session, thread } = yield* openOrchestrator(world);
           yield* atAutonomy(thread, "full");
           const worker = yield* spawn(session, { feature: "mail-trigger" });

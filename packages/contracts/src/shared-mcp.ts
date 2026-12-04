@@ -2,7 +2,7 @@ import type { AgentKind } from "./agent-kind.ts";
 import type { Thread } from "./domain.ts";
 import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
-import { checkMcpTransport, type CommandPlatform } from "./mcp-propose.ts";
+import { checkMcpTransport, type CommandPlatform } from "./mcp-checks.ts";
 import type { SessionMcpServer } from "./session-mcp.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -153,16 +153,49 @@ export const checkSharedServers = (
  * and the digest the server keeps of the list the person confirmed.
  */
 export const canonicalSharedList = (servers: ReadonlyArray<SharedMcpServer>): string =>
-  JSON.stringify(
-    servers.map((entry) => [
-      entry.name,
-      entry.server.type,
-      entry.server.type === "http" ? entry.server.url : entry.server.command,
-      entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
-      entry.off === true,
-      [...(entry.offFor ?? [])].toSorted(),
-    ]),
+  JSON.stringify(servers.map(canonicalEntry));
+
+const canonicalEntry = (entry: SharedMcpServer) => [
+  entry.name,
+  entry.server.type,
+  entry.server.type === "http" ? entry.server.url : entry.server.command,
+  entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
+  entry.off === true,
+  [...(entry.offFor ?? [])].toSorted(),
+];
+
+/** Whether `a` and `b` are the same server, written alike. */
+export const sameSharedServer = (a: SharedMcpServer, b: SharedMcpServer | undefined): boolean =>
+  b !== undefined && JSON.stringify(canonicalEntry(a)) === JSON.stringify(canonicalEntry(b));
+
+/** The entries of `stored` the person confirmed as they stand (`confirmed`): all an agent gets. */
+export const confirmedSharedServers = (
+  stored: ReadonlyArray<SharedMcpServer>,
+  confirmed: ReadonlyArray<SharedMcpServer>,
+): ReadonlyArray<SharedMcpServer> =>
+  stored.filter((entry) =>
+    sameSharedServer(
+      entry,
+      confirmed.find((each) => each.name === entry.name),
+    ),
   );
+
+/**
+ * What a save of `next` over `stored` leaves confirmed, from `confirmed`. A save confirms what the
+ * person did in it: a server it adds, and a change to one they had confirmed. It never confirms a
+ * stored server they hadn't, new or changed: that takes `connectors.shared.confirm`, one by one.
+ */
+export const confirmedAfterSave = (
+  stored: ReadonlyArray<SharedMcpServer>,
+  confirmed: ReadonlyArray<SharedMcpServer>,
+  next: ReadonlyArray<SharedMcpServer>,
+): ReadonlyArray<SharedMcpServer> =>
+  next.flatMap((entry) => {
+    const before = stored.find((each) => each.name === entry.name);
+    const agreed = confirmed.find((each) => each.name === entry.name);
+    if (before === undefined || sameSharedServer(before, agreed)) return [entry];
+    return agreed === undefined ? [] : [agreed];
+  });
 
 /**
  * Which version of the list a change was made from, so a save from a window that read an older

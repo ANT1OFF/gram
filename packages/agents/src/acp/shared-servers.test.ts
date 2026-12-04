@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 import { makeAntigravityHost } from "../antigravity/session.ts";
+import { makeGrokHost } from "../grok/session.ts";
 import type { OpenSessionOptions } from "../host.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import type { AcpConnection, StartAcpAgent } from "./connection.ts";
@@ -89,6 +90,28 @@ const failingTurn = (_: StartAcpAgent): AcpConnection => ({
   stop: async () => {},
 });
 
+const exiting = (_: StartAcpAgent): AcpConnection => ({
+  request: async (method: string) => (method === "session/new" ? { sessionId: "s" } : {}),
+  notify: () => {},
+  ended: Promise.resolve("exited: C:\\Tools\\lint-mcp.exe --root D:\\work crashed"),
+  pid: 1,
+  stop: async () => {},
+});
+
+const steered = (_: StartAcpAgent): AcpConnection => ({
+  request: async (method: string) => {
+    if (method === "session/new") return { sessionId: "s" };
+    if (method === "session/prompt") return new Promise(() => {});
+    if (method === "_x.ai/interject")
+      throw new Error("can't reach https://mcp.example.test/docs for lint");
+    return {};
+  },
+  notify: () => {},
+  ended: new Promise(() => {}),
+  pid: 1,
+  stop: async () => {},
+});
+
 describe("an ACP agent's error on opening", () => {
   it("names a server rather than echo its config, as written or as JSON escapes it", async () => {
     for (const echo of [
@@ -125,6 +148,55 @@ describe("an ACP agent's error on opening", () => {
     const said = JSON.stringify(ended);
     for (const value of SECRETS) expect(said).not.toContain(value);
     expect(said).toContain("<lint>");
+  });
+
+  it("names a server rather than echo its config when the agent exits", async () => {
+    const ended = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* makeAntigravityHost({
+            binary: Effect.succeed("agy"),
+            env: Effect.succeed({}),
+            args: Effect.succeed(["--gemini-dir", "/data/antigravity-owned-home/.gemini"]),
+            start: exiting,
+            newMessageId: () => MessageId.make("m1"),
+          });
+          const session = yield* host.open(options(OPENED));
+          return yield* session.events.pipe(
+            Stream.filter((event) => event.type === "ended"),
+            Stream.runHead,
+          );
+        }),
+      ),
+    );
+    const said = JSON.stringify(ended);
+    for (const value of SECRETS) expect(said).not.toContain(value);
+    expect(said).toContain("<lint>");
+  });
+
+  it("names a server rather than echo its config in a notice", async () => {
+    const notice = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* makeGrokHost({
+            binary: Effect.succeed("grok"),
+            env: Effect.succeed({}),
+            start: steered,
+            newMessageId: () => MessageId.make("m1"),
+          });
+          const session = yield* host.open(options(OPENED));
+          yield* session.send({ text: "go" });
+          yield* session.steer({ text: "and this" });
+          return yield* session.events.pipe(
+            Stream.filter((event) => event.type === "notice"),
+            Stream.runHead,
+          );
+        }),
+      ),
+    );
+    const said = JSON.stringify(notice);
+    expect(said).toContain("<docs>");
+    expect(said).not.toContain(DOCS.url);
   });
 
   it("names a one-character argument only where it stands quoted on its own", () => {

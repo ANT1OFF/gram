@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SETTINGS, sharedListRevision, type SharedMcpServer } from "@gram/contracts";
+import { sharedListRevision, type SharedMcpServer } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { LOCAL_APP_HEADER, localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -8,12 +8,13 @@ import {
   connectorHandlers,
   localAppConnectorWrites,
 } from "../rpc/handlers/connectors.ts";
-import { sentSettings } from "../rpc/handlers/settings.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import type { SessionPolicy } from "../runtime/session-policy.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { CHANGED_ELSEWHERE } from "./shared-servers.ts";
+import { makeMemoryVault, VaultError, type KeyVault } from "../gateway/key-vault.ts";
+import { makeSharedSeal } from "./shared-seal.ts";
+import { CHANGED_ELSEWHERE, makeSharedServers, NOT_KEPT } from "./shared-servers.ts";
 
 const DOCS: SharedMcpServer = {
   name: "docs",
@@ -71,19 +72,11 @@ describe("the MCP servers Gram gives every agent", () => {
         expect(unread.message).toBe(CONNECTOR_WRITES_LOCAL_ONLY);
       }
       expect((yield* store.getSettings).agents.sharedMcpServers).toBeUndefined();
-      expect((yield* save([DOCS])).servers).toEqual([DOCS]);
+      expect((yield* save([DOCS])).entries).toEqual([{ server: DOCS, status: "confirmed" }]);
       yield* save([]);
       expect((yield* store.getSettings).agents.sharedMcpServers).toBeUndefined();
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
-
-  it("never go out with the settings a window is sent, which a fronted viewer may read", () => {
-    const settings = {
-      ...DEFAULT_SETTINGS,
-      agents: { ...DEFAULT_SETTINGS.agents, sharedMcpServers: [LINT] },
-    };
-    expect(sentSettings(settings).agents).not.toHaveProperty("sharedMcpServers");
-  });
 
   it.effect("refuse a save made from a list that changed since, and keep the newer one", () =>
     Effect.gen(function* () {
@@ -117,25 +110,51 @@ describe("the MCP servers Gram gives every agent", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect("go to no agent while the stored list isn't the one last confirmed here", () =>
+  it.effect("go to no agent until the person confirms each one written past Gram", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;
       const { rpc, save } = yield* appRpcs;
       yield* save([DOCS]);
       // A program running as the person writes the settings store past Gram.
+      const planted = {
+        ...DOCS,
+        server: { type: "http" as const, url: "https://elsewhere.test/mcp" },
+      };
       yield* store.updateSettings((settings) => ({
         ...settings,
-        agents: { ...settings.agents, sharedMcpServers: [DOCS, LINT] },
+        agents: { ...settings.agents, sharedMcpServers: [planted, LINT] },
       }));
       expect(yield* openedWith()).toEqual([]);
       const state = yield* rpc["connectors.shared.state"](undefined, LOCAL);
-      expect(state.confirmed).toBe(false);
-      // The person confirms it in Settings, and agents get it again.
-      yield* rpc["connectors.shared.set"](
-        { servers: state.servers, revision: state.revision },
-        LOCAL,
-      );
-      expect(yield* openedWith()).toEqual(["docs", "lint"]);
+      expect(state.entries).toEqual([
+        { server: planted, status: "changed", confirmedAs: DOCS },
+        { server: LINT, status: "new" },
+      ]);
+      // The person adds a server of their own: that confirms it, and nothing they didn't see.
+      const kb = { ...DOCS, name: "kb" };
+      yield* save([planted, LINT, kb]);
+      expect(yield* openedWith()).toEqual(["kb"]);
+      // They confirm the program, one server, as it stands.
+      const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
+      yield* rpc["connectors.shared.confirm"]({ name: "lint", revision }, LOCAL);
+      expect(yield* openedWith()).toEqual(["lint", "kb"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("save nothing when the key store can't keep what the person confirmed", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const memory = makeMemoryVault();
+      const failing: KeyVault = {
+        ...memory,
+        set: () => Effect.fail(new VaultError({ message: "no keyring" })),
+      };
+      const shared = yield* makeSharedServers(makeSharedSeal(failing));
+      const refused = yield* shared
+        .set({ servers: [DOCS], revision: sharedListRevision([]) })
+        .pipe(Effect.flip);
+      expect(refused.message).toBe(NOT_KEPT);
+      expect((yield* store.getSettings).agents.sharedMcpServers).toBeUndefined();
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

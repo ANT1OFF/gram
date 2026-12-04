@@ -32,13 +32,15 @@ SharedMcpServer = {
   only `connectors.shared.set` changes it, both from this computer's app alone. A save replaces
   the list whole, checked whole, and names the revision it was made from: a save from a window
   that read an older list is refused rather than undo what changed since.
-- **Only the list the person confirmed reaches an agent.** The settings file is one any program
-  running as the person can write; Gram's key vault is not (safeStorage). Each save keeps the
-  saved list's SHA-256 in the vault (`SharedSeal`), and a session gets shared servers only while
-  the stored list matches it. A list written past Gram reaches no agent, and Settings says so
-  and asks the person to confirm it. Where the vault is only in memory (a server not under the
-  desktop app), the list needs confirming after each start. On Linux with the `basic_text`
-  backend, safeStorage is no seal, and neither is this.
+- **Only what the person confirmed reaches an agent.** The settings file is one any program
+  running as the person can write, an agent with Bypass included. So Gram keeps the servers the
+  person confirmed in its key vault (`SharedSeal`), and a stored server reaches an agent only
+  while it matches the one confirmed under its name. `connectors.shared.state` says of each
+  stored server whether it is confirmed, new, or changed since (with what was confirmed).
+  Settings shows an unconfirmed one with its exact URL or command and a Confirm, which confirms
+  that one server (`connectors.shared.confirm`). A save confirms only what the person did in it:
+  a server they add, or a change to one they had confirmed. It never confirms one they hadn't,
+  and when the vault can't keep what they confirmed, nothing is saved.
 - **Header and env values** never sit in the list. Each is a `SecretRef` naming an entry in
   Gram's key vault ([credentials](#credentials)). Until that lands (step 3), a server with
   values can't be added to the list; it still goes into an agent's own config as today.
@@ -128,6 +130,21 @@ per-agent servers stay below it as they are today. The page is mocked first
 
 Embedders that mount Settings see a new section above the existing table and no removed or
 renamed `data-testid`.
+
+### Threat model of the confirmed list
+
+The guard is against an agent, or another program running as the person, editing Gram's
+settings store to add a server, or change one, that would then run in every agent's sessions.
+Such an edit reaches no agent until the person confirms it, and they see what changed first. It
+rests on the key vault being harder to write than the settings store. On macOS it is: the
+safeStorage key is a Keychain item another program can't read without a prompt. On Windows
+(DPAPI) and on Linux with an unlocked keyring, a program running as the person can read that
+key and forge the vault's entry, and on every system one that saved old copies of both files
+can put them back. On Linux with the `basic_text` backend the vault refuses, so nothing is
+confirmed and nothing is given. A server not under the desktop app keeps the vault in memory,
+so its servers need confirming after each start. Beyond that, a program running as the person
+that can read their keychain is out of what Gram can defend (see the
+[security model](../SECURITY_MODEL.md)).
 
 ## Credentials
 
