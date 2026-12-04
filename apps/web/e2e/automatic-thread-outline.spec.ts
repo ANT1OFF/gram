@@ -8,6 +8,7 @@ import {
   closeMenus,
   openBarSubmenu,
   openContents,
+  openContentsByKeyboard,
   titlebarMore,
 } from "./titlebar-menu";
 import { threadRow } from "./thread-row";
@@ -329,13 +330,7 @@ for (const provider of ["claude", "codex"] as const) {
     await expect(more).toBeFocused();
     // By keyboard: the "…" opens on its first item, End reaches View, whose first item is the
     // thread's Contents, and Enter opens each.
-    await more.press("ArrowDown");
-    await page.keyboard.press("End");
-    await expect(page.getByTestId("menu-view")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("menu-contents")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(menu).toBeVisible();
+    await openContentsByKeyboard(page);
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(menu).toBeHidden();
