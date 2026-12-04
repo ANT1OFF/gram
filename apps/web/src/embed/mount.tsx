@@ -35,6 +35,7 @@ import type {
 } from "./contract";
 import { carryMessages } from "./carried-messages";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
+import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread-notice";
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
 import { installLookDefaults } from "@/theme/look-defaults";
@@ -180,11 +181,16 @@ export const mountGram: MountGram = async (options) => {
           ...("palette" in next ? { palette: next.palette ?? {} } : {}),
         });
       },
+      setThreadNotice: (threadId, notice) => {
+        if (hosted) setThreadNotice(threadId, notice);
+      },
+      clearThreadNotice,
       navigate: (to) => router.navigate({ to }),
       unmount: () => {
         stopKeyboard();
         root.unmount();
         useEmbedShell.setState(EMPTY_SHELL);
+        clearThreadNotices();
       },
     };
     return handle;
