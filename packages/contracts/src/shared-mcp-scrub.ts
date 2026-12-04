@@ -26,7 +26,7 @@ export const sharedValueScrubber = (
 ): ((text: string) => string) => {
   const forms = (servers ?? [])
     .flatMap((server) =>
-      Object.values((server.type === "stdio" ? server.env : undefined) ?? {})
+      Object.values((server.type === "stdio" ? server.env : server.headers) ?? {})
         .filter(scrubbedAnywhere)
         .flatMap((value) =>
           [...new Set([value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])].map(

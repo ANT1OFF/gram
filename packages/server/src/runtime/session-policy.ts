@@ -10,6 +10,8 @@ import {
   hostOf,
   confirmedSharedServers,
   sharedAddress,
+  sharedValueNames,
+  sharedValuesFor,
   sharedMcpServersOf,
   type SharedValues,
   sharedServersForThread,
@@ -86,6 +88,17 @@ export interface SessionPolicy {
    * confinement and machine (`sharedServersForThread`).
    */
   readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer> | undefined;
+  /**
+   * The keys Gram's proxy adds for those servers, by server name: never sent to the agent, only
+   * taken out of what the agent says, should a server echo its key back.
+   */
+  readonly sharedKeys?: ReadonlyArray<SharedKeys> | undefined;
+}
+
+/** The keys Gram's proxy adds for one shared server. */
+export interface SharedKeys {
+  readonly name: string;
+  readonly values: Readonly<Record<string, string>>;
 }
 
 /**
@@ -183,7 +196,7 @@ export const makeSessionPolicy = ({
             );
       const kept = new Map<string, SharedValues | undefined>();
       for (const entry of confirmed) {
-        if (entry.server.type !== "stdio" || (entry.server.env ?? []).length === 0) continue;
+        if (sharedValueNames(entry.server).length === 0) continue;
         const address = sharedAddress(entry.server);
         kept.set(address, yield* values.read(address).pipe(Effect.orElseSucceed(() => undefined)));
       }
@@ -198,8 +211,19 @@ export const makeSessionPolicy = ({
               { ...policy, valuesFolderTrusted },
               (entry) => kept.get(sharedAddress(entry.server)),
             );
-      const { sharedMcpServers: _decidedHere, ...role } = policy;
-      return given.length === 0 ? role : { ...role, sharedMcpServers: given };
+      const { sharedMcpServers: _decidedHere, sharedKeys: _keysHere, ...role } = policy;
+      const keys = given.flatMap((server): ReadonlyArray<SharedKeys> => {
+        if (server.type !== "http" || server.viaProxy !== true) return [];
+        const entry = confirmed.find((each) => each.name === server.name);
+        const added =
+          entry === undefined
+            ? undefined
+            : sharedValuesFor(entry, kept.get(sharedAddress(entry.server)));
+        return added === undefined ? [] : [{ name: server.name, values: added }];
+      });
+      return given.length === 0
+        ? role
+        : { ...role, sharedMcpServers: given, ...(keys.length === 0 ? {} : { sharedKeys: keys }) };
     });
 
   const rolePolicyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
@@ -278,7 +302,7 @@ export const makeSessionPolicy = ({
 
   const methods: Pick<
     ThreadRuntimesShape,
-    "setSessionPolicy" | "audienceOf" | "browserStatusOf"
+    "setSessionPolicy" | "audienceOf" | "browserStatusOf" | "sharedMcpServersOf"
   > & {
     /**
      * The thread as it stands, and the edit to store for it: `edit` itself, or, where it would
@@ -325,6 +349,12 @@ export const makeSessionPolicy = ({
             : Effect.map(policyFor(thread), (policy) => policy.audience),
         ),
         Effect.orElseSucceed((): ToolAudience => "plain"),
+      ),
+    sharedMcpServersOf: (threadId) =>
+      store.getThread(threadId).pipe(
+        Effect.flatMap(policyFor),
+        Effect.map((policy) => policy.sharedMcpServers ?? []),
+        Effect.orElseSucceed((): ReadonlyArray<SessionMcpServer> => []),
       ),
     browserStatusOf: (threadId) =>
       Effect.gen(function* () {

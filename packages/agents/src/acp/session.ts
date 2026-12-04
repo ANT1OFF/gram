@@ -102,7 +102,12 @@ export const launchAcp = (
 
 const acpServerOf = (server: SessionMcpServer) =>
   server.type === "http"
-    ? { type: "http", name: server.name, url: server.url, headers: [] }
+    ? {
+        type: "http",
+        name: server.name,
+        url: server.url,
+        headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+      }
     : {
         name: server.name,
         command: server.command,

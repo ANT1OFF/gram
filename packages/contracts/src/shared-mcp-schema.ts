@@ -11,13 +11,22 @@ export const SharedEnvName = Schema.String.check(
 );
 
 /**
- * Where a shared server is reached, or what runs it. A stdio server's `env` names the variables
- * whose values Gram keeps, bound to its command and arguments.
+ * A header an http server's key goes in, whose value Gram keeps in its key vault and adds in its
+ * proxy: the list names it and never holds it.
+ */
+export const SharedHeaderName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/),
+);
+
+/**
+ * Where a shared server is reached, or what runs it. An http server's `headers` and a stdio
+ * server's `env` name the values Gram keeps, bound to its address (`sharedAddress`).
  */
 export const SharedMcpTransport = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("http"),
     url: Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/)),
+    headers: Schema.optionalKey(Schema.Array(SharedHeaderName)),
   }),
   Schema.Struct({
     type: Schema.Literal("stdio"),

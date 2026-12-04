@@ -312,3 +312,68 @@ describe("what a session's agent says about its stdio servers", () => {
     expect(scrub(`?k=${encodeURIComponent('sk/"q+w=1')}`)).toBe("?k=<search>");
   });
 });
+
+const headed = (headers: Array<string>): SharedMcpServer => ({
+  name: "x",
+  server: { type: "http", url: "https://mcp.example.test/", headers },
+});
+
+describe("a key Gram keeps for an http server", () => {
+  const DOCS_KEY: SharedMcpServer = {
+    name: "docs",
+    server: { type: "http", url: "https://mcp.example.test/docs", headers: ["X-Api-Key"] },
+  };
+
+  it("goes only in a header the proxy doesn't set itself", () => {
+    for (const name of [
+      "Host",
+      "Content-Type",
+      "Mcp-Session-Id",
+      "Transfer-Encoding",
+      "a b",
+      "x:y",
+    ])
+      expect(checkSharedServers([headed([name])]).ok, name).toBe(false);
+    expect(checkSharedServers([headed(["Authorization", "authorization"])])).toEqual({
+      ok: true,
+      servers: [headed(["authorization"])],
+    });
+  });
+
+  it("is part of what is confirmed, and leaves a server without one as it was", () => {
+    expect(canonicalSharedList([DOCS])).toBe(
+      '[["docs","http","https://mcp.example.test/docs",[],false,[]]]',
+    );
+    expect(sameSharedServer(DOCS_KEY, headed(["authorization"]))).toBe(false);
+    expect(sameSharedServer(DOCS_KEY, DOCS)).toBe(false);
+  });
+
+  it("puts the server behind Gram's proxy, and only once every key is kept", () => {
+    const session = { ...PLAIN, agent: "codex" as const };
+    expect(sharedServersForSession([DOCS_KEY], session)).toEqual([]);
+    const kept = { for: sharedAddress(DOCS_KEY.server), values: { "x-api-key": "v" } };
+    expect(sharedServersForSession([DOCS_KEY], session, () => kept)).toEqual([
+      { type: "http", name: "docs", url: "https://mcp.example.test/docs", viaProxy: true },
+    ]);
+    expect(
+      sharedServersForSession([DOCS_KEY], { ...session, agent: "opencode" }, () => kept),
+    ).toEqual([]);
+    expect(sharedValuesFor(DOCS_KEY, kept)).toEqual({ "x-api-key": "v" });
+  });
+});
+
+describe("what a session's agent says about its shared servers", () => {
+  it("names the server in place of a proxy token it was given", () => {
+    const scrub = sharedValueScrubber([
+      {
+        type: "http",
+        name: "docs",
+        url: "http://127.0.0.1:4100/mcp/shared/docs",
+        headers: { authorization: "Bearer session-token-5e1" },
+      },
+    ]);
+    expect(scrub("401 with Authorization: Bearer session-token-5e1")).toBe(
+      "401 with Authorization: <docs>",
+    );
+  });
+});

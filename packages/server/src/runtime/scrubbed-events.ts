@@ -55,6 +55,7 @@ export const FREE_TEXT_FIELDS: ReadonlySet<string> = new Set([
   "delta",
   "text",
   "detail",
+  "description",
   "objective",
   "content",
   "output",
@@ -88,10 +89,26 @@ const scrubbedLeaves = (
  * (`EVENT_WORDS`), so an event stays the event it was. Should one still not read as an event after
  * its scrub, a notice that something was left out takes its place, never the event as it was.
  */
-export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | undefined) => {
-  const scrub = sharedValueScrubber(servers);
-  const active = (servers ?? []).some(
-    (server) => Object.keys((server.type === "stdio" ? server.env : undefined) ?? {}).length > 0,
+export const sharedValueScrubbing = (
+  servers: ReadonlyArray<SessionMcpServer> | undefined,
+  keys: ReadonlyArray<{
+    readonly name: string;
+    readonly values: Readonly<Record<string, string>>;
+  }> = [],
+) => {
+  const all: ReadonlyArray<SessionMcpServer> = [
+    ...(servers ?? []),
+    ...keys.map((each): SessionMcpServer => ({
+      type: "http",
+      name: each.name,
+      url: "",
+      headers: each.values,
+    })),
+  ];
+  const scrub = sharedValueScrubber(all);
+  const active = all.some(
+    (server) =>
+      Object.keys((server.type === "stdio" ? server.env : server.headers) ?? {}).length > 0,
   );
   let changed = false;
   const tracked = (text: string) => {

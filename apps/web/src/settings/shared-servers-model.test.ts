@@ -176,6 +176,13 @@ describe("an unconfirmed server's definition, as it is shown", () => {
         { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN", "A"] } },
         { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] } },
       ],
+      [
+        {
+          ...DOCS,
+          server: { type: "http", url: "https://mcp.example.test/docs", headers: ["x-api-key"] },
+        },
+        DOCS,
+      ],
     ];
     for (const [now, was] of pairs) expect(differs(now, was), JSON.stringify(now)).toBe(true);
   });

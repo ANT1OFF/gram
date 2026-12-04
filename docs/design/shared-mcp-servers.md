@@ -226,10 +226,14 @@ proxy runs on Gram's own HTTP server:
   route also refuses any peer whose address isn't loopback, so a deployment that listens
   elsewhere doesn't expose it.
 - **A token per session.** Each session open that is given a proxied server gets a fresh
-  256-bit token (`SharedProxyTokens`), bound to its thread. The thread's previous token is
-  revoked at that open, and every token is revoked when its session ends and when Gram restarts.
-  It is a different token from the app-tools bearer, so it can't call Gram's tools, and the
-  app-tools bearer can't reach a shared server.
+  256-bit token (`SharedProxyTokens`), bound to its thread. Every open revokes the thread's
+  previous token, whether or not it is given a proxied server, which ends what that token still
+  streams. A token is also revoked when its session ends, when its thread closes, and when Gram
+  restarts. It is a different token from the app-tools bearer, so it can't call Gram's tools, and
+  the app-tools bearer can't reach a shared server. Behind a fronted deployment, and from the
+  paired-phone listener, the proxy refuses every request. A session has at most 16 requests in
+  flight; the proxy waits 30 s for a request's body and 60 s for a server to start answering. A
+  key the server echoes in an answer is replaced by its name before the agent reads it.
 - **Checked on every request.** The proxy finds the token's thread and runs that thread's
   delivery decision again (`policyFor`'s `sharedMcpServers`, the same call `audienceOf` makes
   for app tools). It forwards only when the named server is in that decision now and its
@@ -305,7 +309,7 @@ line:
 | Antigravity, Grok | ACP `session/new` and `session/load` `headers`, over the agent's stdin                   | ACP `env`, over stdin                                        |
 | Claude Code       | `mcpServers` with `mcpServersDelivery: "initialize"`, over stdin                         | the same                                                     |
 | Codex             | the thread's `config.mcp_servers` overrides, `http_headers`, over the app-server's stdin | `env`, the same (never `env_vars` or `bearer_token_env_var`) |
-| OpenCode          | `OPENCODE_CONFIG_CONTENT`, already a server secret the shell starts without              | none (below)                                                 |
+| OpenCode          | none (below)                                                                             | none (below)                                                 |
 
 - **Claude Code.** The SDK's default `mcpServersDelivery: "argv"` puts `headers` and `env` on
   the CLI's command line, where other users of the machine can read them. A session with a
@@ -314,9 +318,8 @@ line:
 - **OpenCode gets no stdio server with values.** It starts every MCP server, LSP and formatter
   with its own whole environment, `OPENCODE_CONFIG_CONTENT` included, so one server's values
   would reach every program it starts. Its password-protected `GET /api/config` returns them
-  too. It gets such a server once each one can be started with its own values alone (a
-  per-server launcher). On Windows it has no shell wrapper, so its shell would inherit the
-  config: it gets no proxied entry there either.
+  too. The same holds for a proxy token, so it gets no proxied server either. It gets such
+  servers once each one can be started with its own values alone (a per-server launcher).
 - **A stdio server with values runs only in a folder the person said they trust.** `npx`,
   `bunx` and `pnpm dlx` prefer the folder's `node_modules`, `python -m` its modules, `uv run`
   its project, `node <file>` its files, so a repository could run its own program in place of

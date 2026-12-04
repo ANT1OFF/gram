@@ -7,7 +7,13 @@ import {
 import { createHash } from "node:crypto";
 import { sessionHash, type RemoteSession, type RemoteSessionStore } from "./remote-sessions.ts";
 import { authTarget } from "./auth-target.ts";
-import { makeLaunchToken, tokensEqual, type AuthDecision, type AuthRequest } from "./auth.ts";
+import {
+  makeLaunchToken,
+  SHARED_MCP_PREFIX,
+  tokensEqual,
+  type AuthDecision,
+  type AuthRequest,
+} from "./auth.ts";
 import { DAY_MS } from "../zone-time.ts";
 
 export const REMOTE_PAIR_PATH = "/remote/pair";
@@ -352,6 +358,7 @@ export const createRemoteAccess = (
         return { kind: "reject", status: 403, message: "forbidden: WebSocket origin required" };
       if (
         target.path === "/mcp" ||
+        target.path.startsWith(SHARED_MCP_PREFIX) ||
         LOCAL_ONLY_PATHS.has(target.path) ||
         target.searchParams.has("boot")
       )

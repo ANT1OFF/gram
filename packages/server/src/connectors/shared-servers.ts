@@ -13,6 +13,7 @@ import {
   sharedServerOnFor,
   sharedValueError,
   sharedValueKept,
+  sharedValueNames,
   type ConfirmSharedMcpServer,
   type RemoveSharedMcpValue,
   type SetSharedMcpValue,
@@ -61,6 +62,10 @@ export const VALUE_NOT_KEPT =
 export const VALUES_NOT_FORGOTTEN =
   "Saved, but Gram couldn't forget the values it no longer gives from its key store. Save again, or restart Gram.";
 
+/** Why a header value was refused: a header carries only plain ASCII, sent as typed. */
+export const HEADER_VALUE_REFUSED =
+  "A key that goes in a header can only use plain ASCII letters, digits and punctuation. Check it was copied whole.";
+
 /** Why a value was refused for a server the person hasn't confirmed as it stands. */
 export const CONFIRM_FIRST =
   "Confirm this server as it stands before giving it a value: no agent gets it until then.";
@@ -68,9 +73,6 @@ export const CONFIRM_FIRST =
 /** Why a save was refused when the confirmed servers couldn't be kept. */
 export const NOT_KEPT =
   "Gram couldn't keep which servers you confirmed in its key store, so nothing was saved.";
-
-const envNames = (entry: SharedMcpServer): ReadonlyArray<string> =>
-  entry.server.type === "stdio" ? [...new Set(entry.server.env ?? [])] : [];
 
 const pruneValues = (
   values: SharedValueStore,
@@ -81,7 +83,7 @@ const pruneValues = (
   for (const entry of now) {
     const address = sharedAddress(entry.server);
     const names = named.get(address) ?? new Set<string>();
-    for (const name of envNames(entry)) names.add(name);
+    for (const name of sharedValueNames(entry.server)) names.add(name);
     named.set(address, names);
   }
   return Effect.forEach(
@@ -106,9 +108,9 @@ const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
  *   written, so a failure saves nothing.
  * - `state` is each stored server with whether it is confirmed, and where a workspace leaves it out.
  *
- * - `setValue` and `removeValue` keep or forget a value a confirmed stdio server names, in the key
- *   vault, bound to its command and arguments (`sharedAddress`): never in the list, never sent
- *   back. `state` says only whether each is set. A save that removes the last server at an
+ * - `setValue` and `removeValue` keep or forget a value a confirmed server names (a stdio server's
+ *   env, an http server's header), in the key vault, bound to its address (`sharedAddress`): never
+ *   in the list, never sent back. `state` says only whether each is set. A save that removes the last server at an
  *   address forgets its values.
  *
  * A change restarts, once idle, the live sessions of each agent whose servers it changed, whatever
@@ -139,7 +141,7 @@ export const makeSharedServers = (
         const keptFor = new Map<string, SharedValues | undefined>();
         const unreadable = new Set<string>();
         for (const server of list)
-          if (envNames(server).length > 0) {
+          if (sharedValueNames(server.server).length > 0) {
             const address = sharedAddress(server.server);
             const read = yield* Effect.result(values.read(address));
             if (Result.isSuccess(read)) keptFor.set(address, read.success);
@@ -162,7 +164,7 @@ export const makeSharedServers = (
               : agreed === undefined
                 ? "new"
                 : "changed";
-            const names = envNames(server);
+            const names = sharedValueNames(server.server);
             const unread = names.length > 0 && unreadable.has(sharedAddress(server.server));
             const kept = names.length === 0 ? undefined : keptFor.get(sharedAddress(server.server));
             return {
@@ -173,7 +175,12 @@ export const makeSharedServers = (
               ...(unread ? { valuesUnread: true as const } : {}),
               ...(names.length === 0
                 ? {}
-                : { valuesNotFor: ["opencode", "folder-not-trusted", "older-claude"] as const }),
+                : {
+                    valuesNotFor:
+                      server.server.type === "stdio"
+                        ? (["opencode", "folder-not-trusted", "older-claude"] as const)
+                        : (["opencode", "older-claude"] as const),
+                  }),
               ...(names.length === 0
                 ? {}
                 : {
@@ -252,14 +259,17 @@ export const makeSharedServers = (
             const asStored = list.some((each) => sameSharedServer(each, shown));
             return yield* new InvalidState({ message: asStored ? CONFIRM_FIRST : NOT_AS_SEEN });
           }
-          if (entry.server.type !== "stdio" || !(entry.server.env ?? []).includes(name))
+          const named = entry.server.type === "http" ? name.toLowerCase() : name;
+          if (!sharedValueNames(entry.server).includes(named))
             return yield* new InvalidState({ message: `${entry.name} doesn't take ${name}.` });
           if (value !== undefined) {
             const refused = sharedValueError(Redacted.value(value));
             if (refused !== undefined) return yield* new InvalidState({ message: refused });
+            if (entry.server.type === "http" && !/^[\x20-\x7e]*$/.test(Redacted.value(value)))
+              return yield* new InvalidState({ message: HEADER_VALUE_REFUSED });
           }
           yield* values
-            .set(sharedAddress(entry.server), name, value)
+            .set(sharedAddress(entry.server), named, value)
             .pipe(Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })));
           if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
           yield* Effect.forEach(

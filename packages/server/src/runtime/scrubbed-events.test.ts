@@ -106,4 +106,50 @@ describe("a session's events with its shared servers' values taken out", () => {
       },
     });
   });
+  it("take a proxied server's session token out, with no stdio values at all", () => {
+    const scrubbing = sharedValueScrubbing([
+      {
+        type: "http",
+        name: "docs",
+        url: "http://127.0.0.1:4100/mcp/shared/docs",
+        headers: { authorization: "Bearer session-token-5e1" },
+      },
+    ]);
+    expect(
+      scrubbing.event({ type: "notice", level: "error", message: "sent Bearer session-token-5e1" }),
+    ).toEqual({ type: "notice", level: "error", message: "sent <docs>" });
+  });
+  it("take a value out of what the model says a call does, but never out of an image's bytes", () => {
+    // `description` is text the model writes about a call (an approval's, a background task's) or
+    // a server writes about itself (a slash command's): the model may copy a key a server showed
+    // it there, so it is scrubbed. `data` is a tool image's base64 bytes, which the server stores
+    // as the image: no error or output text lands there, and a value matching a run of base64
+    // would corrupt the image, so it is left whole.
+    const scrubbing = sharedValueScrubbing([
+      serverWith({ SEARCH_TOKEN: "synthetic-value-6f1c2a" }),
+    ]);
+    const request = {
+      type: "request",
+      request: {
+        kind: "approval",
+        id: "r1",
+        toolName: "Bash",
+        displayName: "Bash",
+        input: {},
+        description: "Call search with synthetic-value-6f1c2a",
+        suggestions: [],
+      },
+    } as unknown as AgentEvent;
+    expect(JSON.stringify(scrubbing.event(request))).toContain(
+      '"description":"Call search with <db>"',
+    );
+    const image: AgentEvent = {
+      type: "toolImage",
+      messageId: "m1" as never,
+      toolCallId: "c1",
+      mediaType: "image/png",
+      data: "iVBORw0synthetic-value-6f1c2aAAAA",
+    };
+    expect(scrubbing.event(image)).toBe(image);
+  });
 });
