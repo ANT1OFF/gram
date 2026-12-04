@@ -55,6 +55,7 @@ export const FREE_TEXT_FIELDS: ReadonlySet<string> = new Set([
   "delta",
   "text",
   "detail",
+  "description",
   "objective",
   "content",
   "output",
