@@ -29,7 +29,6 @@ import {
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
-import { costUsdOf } from "./bounds.ts";
 import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
 import { type Json, record, text } from "./json.ts";
@@ -152,7 +151,6 @@ export const openAcpSession = (
     >();
 
     let commands: ReadonlyArray<SlashCommand> = [];
-    let costBefore: number | undefined;
     let identity: Extract<AgentEvent, { type: "identity" }> | undefined;
     const onUpdate = (params: Json) => {
       const update = record(params["update"]);
@@ -164,13 +162,8 @@ export const openAcpSession = (
         }
         return;
       }
+      if (mapper === undefined) return;
       if (text(params["sessionId"]) !== sessionId) return;
-      if (mapper === undefined) {
-        if (update["sessionUpdate"] !== "usage_update") return;
-        const cost = update["cost"] === undefined ? undefined : costUsdOf(update["cost"]);
-        if (cost !== undefined && "usd" in cost) costBefore = cost.usd;
-        return;
-      }
       emit(mapper.update(update));
     };
 
@@ -231,7 +224,6 @@ export const openAcpSession = (
     };
     let opened: Json;
     if (options.resumeId !== undefined) {
-      sessionId = options.resumeId;
       const resumable = record(capabilities["sessionCapabilities"])["resume"] !== undefined;
       opened = record(
         yield* call(
@@ -249,7 +241,6 @@ export const openAcpSession = (
     }
     const id = sessionId;
     mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
-    if (options.resumeId !== undefined) mapper.resumed(costBefore);
     const current = mapper;
     const controls = yield* spec.setUp({
       connection,
@@ -293,12 +284,10 @@ export const openAcpSession = (
       return running;
     };
 
-    void connection.ended.then(async (reason) => {
+    void connection.ended.then((reason) => {
       for (const each of pending.values()) each.answer({ outcome: { outcome: "cancelled" } });
       pending.clear();
-      const running = turn;
-      if (running !== undefined) await running;
-      else if (reason === OVERSIZED_FRAME)
+      if (reason === OVERSIZED_FRAME)
         Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
       Queue.offerUnsafe(events, { type: "ended", reason });
       Queue.endUnsafe(events);

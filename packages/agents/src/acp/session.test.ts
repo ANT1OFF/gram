@@ -4,6 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 
 import type { OpenSessionOptions } from "../host.ts";
@@ -12,7 +15,7 @@ import type { AcpConnection, AcpHandlers, StartAcpAgent } from "./connection.ts"
 import { commandsOf } from "./content.ts";
 import { type Json, text } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
-import { OVERSIZED_FRAME } from "./connection.ts";
+import { connectAcp, OVERSIZED_FRAME } from "./connection.ts";
 import { openAcpSession } from "./session.ts";
 
 const SESSION = "parent";
@@ -198,28 +201,6 @@ describe("ACP session: what it advertises and sends", () => {
   });
 });
 
-const priced = (amount: number) => ({
-  sessionUpdate: "usage_update",
-  used: 1,
-  size: 2,
-  cost: { amount, currency: "USD" },
-});
-
-describe("ACP session: a reopened session's cost", () => {
-  it("counts the first new turn from the total the agent reported while reopening", async () => {
-    const agent = fakeAgent([priced(0.4)], {}, [priced(0.1), priced(0.25)]);
-    const events = await runTurn(agent, { resumeId: SESSION });
-    expect(events.find((event) => event.type === "usage")).toMatchObject({
-      costUsd: expect.closeTo(0.15),
-    });
-  });
-
-  it("counts a new session's first total in full", async () => {
-    const events = await runTurn(fakeAgent([priced(0.4)], {}, [priced(0.25)]));
-    expect(events.find((event) => event.type === "usage")).toMatchObject({ costUsd: 0.4 });
-  });
-});
-
 /** Everything the session emits until its stream ends; fails if it doesn't end in two seconds. */
 const untilEnded = (agent: ReturnType<typeof fakeAgent>, during: (send: () => void) => void) =>
   Effect.runPromise(
@@ -247,16 +228,28 @@ describe("ACP session: an agent that ends", () => {
     ]);
   });
 
-  it("ends the turn with why, then the session, when the agent is stopped mid-turn", async () => {
+  it("ends the session, with no turn end of its own, when the agent is stopped mid-turn", async () => {
     const agent = fakeAgent([{ sessionUpdate: "_hang" }]);
     const events = await untilEnded(agent, (send) => {
       send();
       setTimeout(() => agent.end(OVERSIZED_FRAME), 20);
     });
-    expect(without(events).slice(-3)).toEqual([
-      { type: "turnEnd", reason: "error", error: OVERSIZED_FRAME },
-      { type: "status", status: "idle" },
+    expect(without(events)).toEqual([
+      { type: "status", status: "running" },
+      { type: "notice", level: "error", message: OVERSIZED_FRAME },
       { type: "ended", reason: OVERSIZED_FRAME },
+    ]);
+  });
+
+  it("ends the session as plainly when the agent's process exits mid-turn", async () => {
+    const agent = fakeAgent([{ sessionUpdate: "_hang" }]);
+    const events = await untilEnded(agent, (send) => {
+      send();
+      setTimeout(() => agent.end("The agent exited (code 0)"), 20);
+    });
+    expect(without(events)).toEqual([
+      { type: "status", status: "running" },
+      { type: "ended", reason: "The agent exited (code 0)" },
     ]);
   });
 });
@@ -276,6 +269,63 @@ describe("ACP session: an agent that sends what Gram doesn't take", () => {
     const events = await runTurn(agent, { permissionMode: "bypassPermissions" });
     expect(events.filter((event) => event.type !== "chunk" && event.type !== "identity")).toEqual([
       { type: "status", status: "running" },
+      { type: "turnEnd", reason: "completed" },
+    ]);
+  });
+});
+
+/** A stand-in agent process over the real transport, which replays `replay` when it loads. */
+const replayingChild = (replay: string) => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    pid: 1,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill: (signal?: NodeJS.Signals) => {
+      child.signalCode = signal ?? "SIGTERM";
+      queueMicrotask(() => child.emit("exit", null, child.signalCode));
+      return true;
+    },
+  });
+  let buffered = "";
+  child.stdin.setEncoding("utf8");
+  child.stdin.on("data", (data: string) => {
+    buffered += data;
+    for (let at = buffered.indexOf("\n"); at >= 0; at = buffered.indexOf("\n")) {
+      const message = JSON.parse(buffered.slice(0, at)) as Record<string, unknown>;
+      buffered = buffered.slice(at + 1);
+      const answer = (result: unknown) =>
+        child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message["id"], result })}\n`);
+      if (message["method"] === "session/load") {
+        child.stdout.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: SESSION,
+              update: { sessionUpdate: "tool_call_update", toolCallId: "t", rawOutput: replay },
+            },
+          })}\n`,
+        );
+        answer({});
+      } else if (message["method"] === "session/prompt") answer({ stopReason: "end_turn" });
+      else if (message["id"] !== undefined) answer({});
+    }
+  });
+  return child;
+};
+
+describe("ACP session: a saved session with a large replay", () => {
+  it("reopens a session whose replay carries a message far past the old 8 Mi limit", async () => {
+    const child = replayingChild("x".repeat(16 * 1024 * 1024));
+    const agent = {
+      ...fakeAgent([]),
+      start: (input: StartAcpAgent) => connectAcp(child as unknown as ChildProcess, input.handlers),
+    };
+    const events = await runTurn(agent, { resumeId: SESSION });
+    expect(events.filter((event) => event.type === "turnEnd")).toEqual([
       { type: "turnEnd", reason: "completed" },
     ]);
   });

@@ -3,7 +3,6 @@ import v8 from "node:v8";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
-import { makeGrokMapper } from "../grok/mapper.ts";
 import { ACP_LIMITS } from "./bounds.ts";
 import type { Json } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
@@ -29,21 +28,6 @@ const entry = (content: string, status: string) => ({ content, priority: "medium
 
 const plan = (entries: ReadonlyArray<unknown>) => ({ sessionUpdate: "plan", entries });
 
-const priced = (amount: number, currency = "USD") => ({
-  sessionUpdate: "usage_update",
-  used: 10,
-  size: 100,
-  cost: { amount, currency },
-});
-
-/** The session cost each turn reports, a turn per update. */
-const costs = (map: ReturnType<typeof mapper>, updates: ReadonlyArray<Json>) =>
-  updates.map((update) => {
-    map.started();
-    map.update(update);
-    return of(map.ended("end_turn"), "usage")[0]?.costUsd;
-  });
-
 describe("ACP mapper: plans", () => {
   it("shows a `plan` checklist, replacing the whole list on each update", () => {
     const map = mapper();
@@ -62,6 +46,15 @@ describe("ACP mapper: plans", () => {
     const next = map.update(plan([entry("Read the code", "completed")]));
     expect(of(next, "plan")[0]?.items).toEqual([{ content: "Read the code", status: "completed" }]);
     expect(map.update(plan([entry("Read the code", "completed")]))).toEqual([]);
+  });
+
+  it("clears the plan on an empty checklist, also as the first plan a reopened session sends", () => {
+    const fresh = mapper();
+    expect(of(fresh.update(plan([])), "plan")).toEqual([{ type: "plan", items: [] }]);
+    expect(fresh.update(plan([]))).toEqual([]);
+    const map = mapper();
+    map.update(plan([entry("Old task", "in_progress")]));
+    expect(of(map.update(plan([])), "plan")).toEqual([{ type: "plan", items: [] }]);
   });
 
   it("drops a malformed plan with a log line, skips entries it can't read, and takes no plan operations", () => {
@@ -125,64 +118,6 @@ describe("ACP mapper: an agent's notices are plainly its own", () => {
   });
 });
 
-describe("ACP mapper: cost", () => {
-  it("prices the session from `usage_update`'s cumulative US-dollar cost, and no other currency", () => {
-    const logs: Array<string> = [];
-    const map = mapper(logs);
-    expect(costs(map, [priced(0.25), priced(0.4), priced(9, "credits")])).toEqual([
-      0.25,
-      0.4,
-      undefined,
-    ]);
-    expect(map.costUsd()).toBe(0.4);
-    expect(logs.some((line) => line.includes("US dollars"))).toBe(true);
-  });
-
-  it("counts a reopened session's cost from what it cost before, or else from its first total", () => {
-    const known = mapper();
-    known.resumed(0.25);
-    expect(costs(known, [priced(0.4)])[0]).toBeCloseTo(0.15);
-    const unknown = mapper();
-    unknown.resumed(undefined);
-    const [first, second] = costs(unknown, [priced(0.25), priced(0.4)]);
-    expect(first).toBe(0);
-    expect(second).toBeCloseTo(0.15);
-  });
-
-  it("takes no cumulative cost that goes down", () => {
-    const logs: Array<string> = [];
-    const map = mapper(logs);
-    expect(costs(map, [priced(1), priced(0), priced(1), priced(1.5)])).toEqual([
-      1,
-      undefined,
-      undefined,
-      1.5,
-    ]);
-    expect(logs.some((line) => line.includes("went down"))).toBe(true);
-  });
-
-  it("leaves Grok Build pricing its own turns, whatever cost it also reports", () => {
-    let n = 0;
-    const grok = makeGrokMapper({
-      sessionId: "g",
-      newMessageId: () => MessageId.make(`g${++n}`),
-    });
-    grok.started();
-    grok.update(priced(1));
-    grok.update({
-      sessionUpdate: "turn_completed",
-      usage: { inputTokens: 1, outputTokens: 1, costUsdTicks: 1e9 },
-    });
-    expect(of(grok.ended("end_turn"), "usage")[0]?.costUsd).toBeCloseTo(0.1);
-    grok.started();
-    grok.update({
-      sessionUpdate: "turn_completed",
-      usage: { inputTokens: 1, outputTokens: 1, costUsdTicks: 1e300 },
-    });
-    expect(of(grok.ended("end_turn"), "usage")[0]?.costUsd).toBeCloseTo(0.1);
-  });
-});
-
 describe("ACP mapper: what it doesn't know", () => {
   it("drops an unknown or malformed update with one log line and still ends the turn", () => {
     const logs: Array<string> = [];
@@ -191,7 +126,6 @@ describe("ACP mapper: what it doesn't know", () => {
       { sessionUpdate: "cursor_update", cursor: 3 },
       { sessionUpdate: "cursor_update", cursor: 4 },
       { nothing: true },
-      { sessionUpdate: "usage_update" },
       { sessionUpdate: 12 },
     ];
     const events = [
@@ -209,7 +143,7 @@ describe("ACP mapper: what it doesn't know", () => {
       { type: "status", status: "idle" },
     ]);
     expect(logs.filter((line) => line.includes("cursor_update"))).toHaveLength(1);
-    expect(logs.length).toBeGreaterThanOrEqual(3);
+    expect(logs.length).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -257,19 +191,6 @@ describe("ACP mapper: every limit holds", () => {
       title: "t".repeat(9_999),
     });
     expect(of(long, "notice")[0]?.message.length).toBeLessThan(1_100);
-  });
-
-  it("reads no price past `costUsd`", () => {
-    expect(costs(mapper(), [priced(5_000_000)])).toEqual([undefined]);
-  });
-
-  it("reads only whole, safe context counts", () => {
-    const map = mapper();
-    map.started();
-    map.update(priced(1));
-    map.update({ sessionUpdate: "usage_update", used: 1.5, size: 2 ** 60 });
-    const [usage] = of(map.ended("end_turn"), "usage");
-    expect(usage).toMatchObject({ contextTokens: 10, contextWindow: 100 });
   });
 
   it("logs at most `loggedDrops` drops, each naming its kind cut to `kind`", () => {

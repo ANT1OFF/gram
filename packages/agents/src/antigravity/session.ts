@@ -115,6 +115,14 @@ const ANTIGRAVITY: AcpAgentSpec = {
       toolOf: (update) => toolFor(antigravityToolName(update), record(update["rawInput"]), server),
       outputOf: outputText,
       refusal: "Antigravity declined to continue.",
+      extension: (update, turn) => {
+        if (update["sessionUpdate"] !== "usage_update") return false;
+        const used = update["used"];
+        const size = update["size"];
+        if (typeof used === "number") turn.setContextTokens(used);
+        if (typeof size === "number") turn.setContextWindow(size);
+        return true;
+      },
       promptUsage,
       log,
     }),

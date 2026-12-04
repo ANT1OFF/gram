@@ -5,13 +5,18 @@ import { type Json, record, text } from "./json.ts";
 /**
  * Every limit on what the ACP harness takes from an agent, in one place. `frameChars` holds at the
  * transport, before a message is parsed (`connection.ts`); the rest hold for its display updates
- * (plans, notices and usage) before they are read (`mapper.ts`). Past one, an update is cut down or
+ * (plans and notices) before they are read (`mapper.ts`). Past one, an update is cut down or
  * dropped with a log line, and a frame past `frameChars` ends the agent. A period runs from one
  * turn's start to the next.
  */
 export const ACP_LIMITS = {
-  /** One message from the agent, in characters, before it is parsed. */
-  frameChars: 8 * 1024 * 1024,
+  /**
+   * One message from the agent, in characters, before it is parsed: a backstop against a runaway
+   * frame, far past any real message (a saved session's replay can carry a whole tool result), and
+   * well under the longest string the runtime can hold. What Gram keeps of a message is bounded
+   * apart from it (`clip`).
+   */
+  frameChars: 128 * 1024 * 1024,
   /** Plan entries read from a plan, and items shown. */
   planItems: 100,
   /** A plan item's text. */
@@ -22,8 +27,6 @@ export const ACP_LIMITS = {
   notices: 10,
   /** A notice's text, before Gram names the agent around it. */
   notice: 1_000,
-  /** The largest session price read, in US dollars. */
-  costUsd: 1_000_000,
   /** Distinct drops logged per session. */
   loggedDrops: 64,
   /** An update kind's name in a log line. */
@@ -42,29 +45,6 @@ export const clip = (value: string, max: number): string => {
     JSON.stringify(value.length > max ? value.slice(0, max) : value),
   );
   return typeof copy === "string" ? copy : "";
-};
-
-/** A whole, non-negative count no larger than a safe integer, or `undefined`. */
-export const wholeCount = (value: unknown): number | undefined =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-
-/** A price in US dollars Gram reads: finite, not negative, and no more than `costUsd`. */
-export const priceUsd = (amount: unknown, limits: AcpLimits = ACP_LIMITS): number | undefined =>
-  typeof amount === "number" && Number.isFinite(amount) && amount >= 0 && amount <= limits.costUsd
-    ? amount
-    : undefined;
-
-/** A session price in US dollars from `usage_update`'s `cost`, or why it isn't one. */
-export const costUsdOf = (
-  cost: unknown,
-  limits: AcpLimits = ACP_LIMITS,
-): { readonly usd: number } | { readonly dropped: string } => {
-  const body = record(cost);
-  const usd = priceUsd(body["amount"], limits);
-  if (usd === undefined) return { dropped: "its cost has no amount Gram reads" };
-  if (text(body["currency"])?.toUpperCase() !== "USD")
-    return { dropped: "its cost isn't in US dollars" };
-  return { usd };
 };
 
 const PLAN_STATUS: ReadonlyMap<string, PlanItemStatus> = new Map([

@@ -174,7 +174,6 @@ export const makeGrokMapper = (options: GrokMapperOptions): GrokMapper =>
   makeAcpMapper({
     agent: "grok",
     agentName: "Grok Build",
-    standardCost: false,
     sessionId: options.sessionId,
     newMessageId: options.newMessageId,
     toolOf: (update) => toolFor(grokToolName(update), record(update["rawInput"])),
