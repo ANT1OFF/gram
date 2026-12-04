@@ -6,6 +6,7 @@ import { RightPanel, useShowPanelRequests } from "@/components/right-panel";
 import { MenuBar } from "@/desktop/menu-bar";
 import { useShortcut } from "@/keyboard/registry";
 import { LaunchChecksBanner } from "@/launch-checks/banner";
+import { lazyPart } from "@/lib/lazy-part";
 import { cn } from "@/lib/utils";
 import { useMotionLevel } from "@/motion";
 import { OverviewRail } from "@/orchestration/overview-rail";
@@ -14,7 +15,6 @@ import { ConnectionBanner } from "@/shell/connection-banner";
 import { PhoneDrawer } from "@/shell/phone-drawer";
 import { PhonePanelRow, PhoneWorkspaceRow } from "@/shell/phone-panels";
 import { useWorkspacePlaces } from "@/shell/titlebar-path";
-import { ReviewStrip } from "@/shell/review-strip";
 import { ShellTitlebar } from "@/shell/shell-titlebar";
 import { SideResizeHandle } from "@/shell/side-resize";
 import { useToastDock } from "@/shell/toast-dock";
@@ -36,6 +36,7 @@ const DockRow = lazy(() => loadNavAway().then((m) => ({ default: m.DockRow })));
 const AutoHideDock = lazy(() => loadNavAway().then((m) => ({ default: m.AutoHideDock })));
 const DockSheet = lazy(() => loadNavAway().then((m) => ({ default: m.DockSheet })));
 const AutoHideSidebar = lazy(() => loadNavAway().then((m) => ({ default: m.AutoHideSidebar })));
+const reviewStrip = lazyPart(() => import("@/shell/review-strip"));
 
 /**
  * Overview, chat or grid, right panel; either side hides and focus mode hides both. An expanded
@@ -99,6 +100,7 @@ export function AppShell() {
     else setPanelWidth(clampWidth(width, bounds));
   };
   const chatCovered = expanded || reviewFocus;
+  const strip = reviewStrip.useModule(reviewFocus);
   const setToastDock = useToastDock((s) => s.setNode);
   const dock = nav.position === "side" ? undefined : nav.position;
   const navAway = dock !== undefined ? "dock" : autoHidden !== "none" ? "sidebar" : undefined;
@@ -187,7 +189,7 @@ export function AppShell() {
           />
         )}
       </main>
-      {reviewFocus && <ReviewStrip side={panelLeft ? "right" : "left"} />}
+      {reviewFocus && strip && <strip.ReviewStrip side={panelLeft ? "right" : "left"} />}
       <div
         className={cn(
           "group/side relative z-10 flex min-h-0 min-w-0 flex-col overflow-hidden",
