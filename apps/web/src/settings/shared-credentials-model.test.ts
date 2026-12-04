@@ -115,7 +115,9 @@ describe("undoing a key or sign-in", () => {
         headers: ["X-Api-Key"],
       },
     };
-    expect(keptCredentialFate({ server: moved, confirmedAs: SEARCH })).toContain("address changed");
+    expect(keptCredentialFate({ server: moved, confirmedAs: SEARCH })).toContain(
+      "Gram forgets its keys for the old address at its next save",
+    );
     expect(keptCredentialFate({ server: { ...SEARCH, off: true }, confirmedAs: SEARCH })).toContain(
       "carry over",
     );

@@ -5,7 +5,7 @@ import {
   type SharedMcpServerState,
 } from "@gram/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
@@ -14,7 +14,8 @@ import { Input } from "@/components/ui/input";
 
 import { DefinitionChange } from "./definition-change";
 import { valueGoesTo, valueNamesOf, withValueName } from "./shared-credentials-model";
-import { checkAddition, SHARED_KEY, spell } from "./shared-servers-model";
+import { checkAddition, spell } from "./shared-servers-model";
+import { keepSharedState } from "./shared-outcomes";
 import { SpelledText } from "./spelled-text";
 
 const PLAIN_HEADER = /^[\x20-\x7e]*$/;
@@ -42,7 +43,13 @@ export function SharedValueStrip({
   const [newName, setNewName] = useState("");
   const [savedName, setSavedName] = useState<string | undefined>();
   const name = asked ?? savedName;
-  const [value, setValue] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState<{
+    readonly filled: boolean;
+    readonly error?: string | undefined;
+  }>({
+    filled: false,
+  });
   const nameId = useId();
   const noteId = useId();
   const named = name ?? newName.trim();
@@ -58,16 +65,24 @@ export function SharedValueStrip({
             const checked = checkAddition(withValueName(server, named), []);
             return "error" in checked ? checked.error : undefined;
           })();
-  const valueError =
-    value === ""
-      ? undefined
-      : (sharedValueError(value) ??
-        (remote && !PLAIN_HEADER.test(value)
-          ? "A key that goes in a header can only use plain ASCII letters, digits and punctuation."
-          : undefined));
+  const valueError = typed.error;
+  const filled = typed.filled;
+  const check = (value: string) =>
+    setTyped({
+      filled: value !== "",
+      ...(value === ""
+        ? {}
+        : {
+            error:
+              sharedValueError(value) ??
+              (remote && !PLAIN_HEADER.test(value)
+                ? "A key that goes in a header can only use plain ASCII letters, digits and punctuation."
+                : undefined),
+          }),
+    });
   const keep = useMutation({
     gcTime: 0,
-    mutationFn: async () => {
+    mutationFn: async (value: string) => {
       if (name !== undefined) return api.setSharedValue(server, name, value);
       const saved = await onSave(withValueName(server, named));
       setSavedName(named);
@@ -76,15 +91,16 @@ export function SharedValueStrip({
       return api.setSharedValue(shown, named, value);
     },
     onSuccess: (state) => {
-      queryClient.setQueryData(SHARED_KEY, state);
-      setValue("");
+      keepSharedState(queryClient, state);
+      if (field.current !== null) field.current.value = "";
       onDone();
     },
   });
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const value = field.current?.value ?? "";
     if (named === "" || value === "" || nameError !== undefined || valueError !== undefined) return;
-    keep.mutate();
+    keep.mutate(value);
   };
   const title =
     name === undefined
@@ -148,10 +164,10 @@ export function SharedValueStrip({
           autoComplete="off"
           spellCheck={false}
           autoFocus={name !== undefined}
-          value={value}
+          ref={field}
           invalid={valueError !== undefined}
           onChange={(event) => {
-            setValue(event.target.value);
+            check(event.target.value);
             keep.reset();
           }}
         />
@@ -184,9 +200,7 @@ export function SharedValueStrip({
         <Button
           type="submit"
           size="sm"
-          disabled={
-            named === "" || value === "" || nameError !== undefined || valueError !== undefined
-          }
+          disabled={named === "" || !filled || nameError !== undefined || valueError !== undefined}
           pending={keep.isPending}
           pendingLabel="Keeping…"
         >

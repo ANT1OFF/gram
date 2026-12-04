@@ -139,7 +139,25 @@ test("says what becomes of a kept key when a server is removed or changed outsid
   );
   await reread(page);
   await expect(search).toHaveAttribute("data-status", "changed");
-  await expect(search).toContainText("Its address changed, so its keys stay with the old address");
+  await expect(search).toContainText(
+    "Its address changed, so Gram forgets its keys for the old address at its next save",
+  );
+  // As it says: the next save of anything forgets the old address's key, so putting the old
+  // address back leaves it waiting for a key.
+  await add(page, "https://mcp.example.invalid/docs/mcp", "docs");
+  await page.evaluate(() =>
+    window.gramMock!.plantSharedServer({
+      name: "search",
+      server: {
+        type: "http",
+        url: "https://mcp.example.invalid/search/mcp",
+        headers: ["X-Api-Key"],
+      },
+    }),
+  );
+  await reread(page);
+  await expect(search).toHaveAttribute("data-status", "confirmed");
+  await expect(search.getByTestId("shared-server-credential")).toContainText("Needs X-Api-Key");
   await search.getByRole("button", { name: "search actions" }).click();
   await page.getByRole("menuitem", { name: "Remove…" }).click();
   await expect(search.getByRole("group", { name: "Remove search" })).toContainText(
@@ -197,9 +215,7 @@ test("says where removing a server signed in to didn't revoke Gram's access", as
   await confirm.getByRole("button", { name: "Remove server" }).click();
   await expect(
     page.getByTestId("shared-servers").getByTestId("shared-server-not-revoked"),
-  ).toContainText(
-    "Removed tracker and signed Gram out here, but auth.example.invalid didn’t confirm",
-  );
+  ).toContainText("Gram signed out of tracker here, but auth.example.invalid didn’t confirm");
 });
 
 test("asks for a client where the server lets Gram register none, for that issuer alone", async ({
@@ -312,3 +328,97 @@ for (const mode of ["dark", "light"] as const) {
     }
   });
 }
+
+test("keeps a typed key and client secret out of the page's markup", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  const search = await add(page, "https://mcp.example.invalid/search/mcp", "search");
+  await menu(page, search, "search", "Add a key…");
+  const strip = search.getByRole("form", { name: "Add a key to search" });
+  await strip.getByRole("textbox", { name: "Header name" }).fill("X-Api-Key");
+  const key = strip.getByLabel("Value of X-Api-Key");
+  await key.pressSequentially(KEY);
+  await expect(key).toHaveValue(KEY);
+  expect(await key.getAttribute("value")).toBeNull();
+  expect(await page.content()).not.toContain(KEY);
+  await strip.getByRole("button", { name: "Keep" }).click();
+  await expect(strip).toBeHidden();
+
+  const wiki = await add(page, "https://byo.example.invalid/wiki/mcp", "wiki");
+  await turnOnSignIn(page, wiki, "wiki");
+  const client = wiki.getByRole("form", { name: "Client for wiki" });
+  const secret = client.getByLabel("Client secret (if any)");
+  await secret.pressSequentially("synthetic-client-secret");
+  expect(await secret.getAttribute("value")).toBeNull();
+  expect(await page.content()).not.toContain("synthetic-client-secret");
+});
+
+test("says a revocation went unconfirmed whichever save signed out, and keeps saying it", async ({
+  page,
+}) => {
+  await page.goto("/settings/connectors");
+  const docs = await add(page, "https://mcp.example.invalid/docs/mcp", "docs");
+  const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
+  await turnOnSignIn(page, tracker, "tracker");
+  await tracker.getByRole("button", { name: "Open sign-in page" }).click();
+  await expect(tracker.getByTestId("shared-server-credential")).toHaveText(
+    "Signed in at auth.example.invalid",
+  );
+  await page.evaluate(() => {
+    window.gramMock!.refuseSharedRevoke();
+    window.gramMock!.plantSharedServer({
+      name: "tracker",
+      server: { type: "http", url: "https://mcp.example.invalid/tracker/v2/mcp", oauth: true },
+    });
+  });
+  await reread(page);
+  await expect(tracker).toHaveAttribute("data-status", "changed");
+  // An unrelated save, from the agents menu, signs out of the address the person no longer has.
+  await docs.getByRole("button", { name: "Agents for docs: Every agent" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Codex" }).click();
+  await page.keyboard.press("Escape");
+  // The row is unconfirmed now, so the list says it above the rows.
+  const told = page.getByTestId("shared-servers").getByTestId("shared-server-not-revoked");
+  await expect(told).toContainText("auth.example.invalid didn’t confirm it revoked Gram’s access");
+  // Removing the row above re-keys this one; what it was told stays.
+  await docs.getByRole("button", { name: "docs actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove…" }).click();
+  await docs.getByRole("button", { name: "Remove server" }).click();
+  await expect(docs).toBeHidden();
+  await expect(told).toBeVisible();
+  await told.getByRole("button", { name: "Dismiss" }).click();
+  await expect(told).toBeHidden();
+});
+
+test("waits for a save already running before saving a change of its own", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
+  await menu(page, tracker, "tracker", "Sign in with OAuth…");
+  const change = tracker.getByRole("group", { name: "Sign in to tracker with OAuth" });
+  const save = change.getByRole("button", { name: "Save and sign in" });
+  await expect(save).toBeEnabled();
+  await page.evaluate(() => window.gramMock!.holdSharedSaves(true));
+  await tracker.getByRole("button", { name: "Agents for tracker: Every agent" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Codex" }).click();
+  await page.keyboard.press("Escape");
+  await expect(save).toBeDisabled();
+  await page.evaluate(() => window.gramMock!.holdSharedSaves(false));
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(tracker.getByRole("group", { name: "Sign in to tracker" })).toBeVisible();
+});
+
+test("wraps a long sign-in address on a phone instead of clipping it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings/connectors");
+  const tracker = await add(page, "https://realm.example.invalid/tracker/mcp", "tracker");
+  await turnOnSignIn(page, tracker, "tracker");
+  const signIn = tracker.getByRole("group", { name: "Sign in to tracker" });
+  await expect(signIn).toContainText("averyveryverylongtenantname");
+  const fits = (locator: typeof signIn) =>
+    locator.evaluate((element) => element.scrollWidth <= element.clientWidth);
+  expect(await fits(signIn)).toBe(true);
+  await signIn.getByRole("button", { name: "Open sign-in page" }).click();
+  const credential = tracker.getByTestId("shared-server-credential");
+  await expect(credential).toContainText("protocol/openidconnect");
+  expect(await fits(tracker)).toBe(true);
+});

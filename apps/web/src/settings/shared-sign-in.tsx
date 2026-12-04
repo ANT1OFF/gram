@@ -1,7 +1,7 @@
 import type { SharedMcpServerEntry, SharedSignInStarted } from "@gram/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import type { SharedSignInClient } from "@/api/connectors/types";
@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useMountEffect } from "@/lib/effects";
 
-import { hasMarks, SHARED_KEY, spell } from "./shared-servers-model";
+import { hasMarks, spell } from "./shared-servers-model";
+import { forgetNotRevoked, keepSharedState } from "./shared-outcomes";
 import { SpelledText } from "./spelled-text";
 
 type Page = Extract<SharedSignInStarted, { url: string }>;
@@ -35,7 +36,7 @@ function HostWarnings({ at, own }: { at: string; own: string }) {
       {host !== own && (
         <p className="text-muted-foreground">
           That isn&rsquo;t {own} itself. Go on only if you expect to sign in at{" "}
-          <span className="font-mono">
+          <span className="font-mono [overflow-wrap:anywhere]">
             <SpelledText pieces={spell(at)} />
           </span>
           .
@@ -77,7 +78,8 @@ export function SharedSignIn({
   const finish = useMutation({
     mutationFn: (attemptId: string) => api.finishSharedSignIn(attemptId),
     onSuccess: (state) => {
-      queryClient.setQueryData(SHARED_KEY, state);
+      keepSharedState(queryClient, state);
+      forgetNotRevoked(queryClient, server.name);
       onDone();
     },
   });
@@ -169,7 +171,7 @@ function PageStep({
     <>
       <p>
         {server.name} signs in at{" "}
-        <span className="font-mono font-medium">
+        <span className="font-mono font-medium [overflow-wrap:anywhere]">
           <SpelledText pieces={at} />
         </span>
       </p>
@@ -205,15 +207,17 @@ function ClientForm({
   onSubmit: (client: SharedSignInClient) => void;
 }) {
   const [id, setId] = useState("");
-  const [secret, setSecret] = useState("");
+  const secretField = useRef<HTMLInputElement>(null);
   const at = spell(asked.at);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (id.trim() === "") return;
+    const secret = secretField.current?.value.trim() ?? "";
+    if (secretField.current !== null) secretField.current.value = "";
     onSubmit({
       id: id.trim(),
       issuer: asked.issuer,
-      ...(secret.trim() === "" ? {} : { secret: secret.trim() }),
+      ...(secret === "" ? {} : { secret }),
     });
   };
   return (
@@ -225,25 +229,25 @@ function ClientForm({
       {asked.changedFrom !== undefined && asked.changedFrom !== asked.at && (
         <p className="text-status-needs">
           {entry.server.name} now signs in at{" "}
-          <span className="font-mono">
+          <span className="font-mono [overflow-wrap:anywhere]">
             <SpelledText pieces={at} />
           </span>
           , not at{" "}
-          <span className="font-mono">
+          <span className="font-mono [overflow-wrap:anywhere]">
             <SpelledText pieces={spell(asked.changedFrom)} />
           </span>{" "}
           where you registered Gram before. Gram sends that client nowhere else.
         </p>
       )}
       <p>
-        <span className="font-mono font-medium">
+        <span className="font-mono font-medium [overflow-wrap:anywhere]">
           <SpelledText pieces={at} />
         </span>{" "}
         doesn&rsquo;t let Gram register itself. Register an OAuth app for Gram there, with the
         redirect address <code className="font-mono">{asked.redirectUri}</code> (any port), then
         enter its client ID, and its secret if it gave you one. Gram sends them only to the sign-in
         service at{" "}
-        <span className="font-mono">
+        <span className="font-mono [overflow-wrap:anywhere]">
           <SpelledText pieces={at} />
         </span>{" "}
         and never shows the secret again.
@@ -267,8 +271,7 @@ function ClientForm({
           className="w-56 font-mono text-meta"
           autoComplete="off"
           spellCheck={false}
-          value={secret}
-          onChange={(event) => setSecret(event.target.value)}
+          ref={secretField}
         />
       </div>
       <div className="flex flex-wrap gap-2">

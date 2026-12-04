@@ -69,7 +69,7 @@ export const keptCredentialFate = (
     return `Gram forgets ${what}${oauth ? ", signing out and revoking its access where the sign-in service allows it" : ""}.`;
   return sharedAddress(was.server) === sharedAddress(server.server)
     ? `Its address is unchanged, so ${what} carry over once you confirm it.`
-    : `Its address changed, so ${what} stay with the old address: confirm it and enter them again.`;
+    : `Its address changed, so Gram forgets ${what} for the old address at its next save or confirmation${oauth ? ", signing out there" : ""}: confirm it, then enter them again.`;
 };
 
 /** `server` with Gram signing in to it. */
