@@ -94,14 +94,6 @@ export const compactingParts = (compaction: CompactionActivity, now: number): re
 
 const PART_KEYS = ["what", "elapsed", "tokens"] as const;
 
-/** The status glyph's hint while the thread compacts, short for a row or a header. */
-export const compactingLabel = (compaction: CompactionActivity): string =>
-  compaction.trigger === "manual"
-    ? "Compacting context (/compact)"
-    : compaction.trigger === "auto"
-      ? "Compacting context to make room"
-      : "Compacting context";
-
 const compactingTitle = (compaction: CompactionActivity): string =>
   compaction.trigger === "manual"
     ? "Compacting on request (/compact): the agent is replacing the conversation with a summary of it."
