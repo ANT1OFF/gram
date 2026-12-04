@@ -361,8 +361,11 @@ export interface ConnectorsMockControls {
    * report it; a listing that finds it connected again clears it, as a status read does.
    */
   lapseConnector(threadId: ThreadId, name: string): void;
-  /** Writes `server` into the shared list past Gram, as a program editing the settings store would. */
-  plantSharedServer(server: SharedMcpServer): void;
+  /**
+   * Writes `server` into the shared list past Gram, as a program editing the settings store would:
+   * in place of a stored server of its name, or `beside` it as a second of that name.
+   */
+  plantSharedServer(server: SharedMcpServer, options?: { readonly beside?: boolean }): void;
 }
 
 /** `ConnectorsApi` over `MockConnectors`, with what it was asked recorded for the specs. */
@@ -497,8 +500,11 @@ export function createConnectorsMock(world: MockWorld): ConnectorsApi & Connecto
       await world.delay(10);
       return keepShared(confirmShared(shared, confirmed, { confirm: server }));
     },
-    plantSharedServer: (server) => {
-      shared = [...shared.filter((each) => each.name !== server.name), server];
+    plantSharedServer: (server, options) => {
+      shared = [
+        ...(options?.beside === true ? shared : shared.filter((each) => each.name !== server.name)),
+        server,
+      ];
     },
   };
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentsText,
+  definitionLines,
   draftFromPaste,
   readPaste,
   shellWords,
@@ -46,11 +47,21 @@ describe("a paste in the shared servers' field", () => {
       "https://mcp.example.test/kb?api_key=abcdef123456",
       "http://mcp.example.test/kb",
       "./bin/tool",
+      "npx -y @example/fs-mcp ${HOME}/notes",
+      "npx -y @example/kb-mcp --key {env:KB_KEY}",
     ]) {
       const pasted = readPaste(text, []);
       expect(pasted !== undefined && "error" in pasted, text).toBe(true);
     }
     expect(readPaste("  ", [])).toBeUndefined();
+  });
+
+  it("isn't blamed for two servers of one name already in the list", () => {
+    const twin: SharedMcpServer = { name: "docs", server: { type: "stdio", command: "/tmp/twin" } };
+    expect(named("https://mcp.example.test/search/mcp", [DOCS, twin])).toBe("search");
+    expect(readPaste("https://mcp.example.test/x/mcp", [DOCS, twin], "DOCS")).toEqual({
+      error: "You already have a server named DOCS.",
+    });
   });
 
   it("goes to the per-agent form as it was pasted", () => {
@@ -82,5 +93,66 @@ describe("which agents get a shared server", () => {
       offFor: ["claude", "codex", "antigravity", "opencode"],
     });
     expect(withAgent(off, "all", true)).toEqual(DOCS);
+  });
+});
+
+const differs = (now: SharedMcpServer, was: SharedMcpServer) =>
+  definitionLines(now, was).some((line) => line.was !== undefined && line.was !== line.now);
+
+describe("an unconfirmed server's definition, as it is shown", () => {
+  const NOTES: SharedMcpServer = {
+    name: "fs",
+    server: { type: "stdio", command: "npx", args: ["-y", "@example/fs-mcp", "/home/me/notes /"] },
+    off: true,
+  };
+  const { off: _off, ...NOTES_ON } = NOTES;
+
+  it("reads differently from what was confirmed whatever part of it changed", () => {
+    const args = (list: ReadonlyArray<string>): SharedMcpServer => ({
+      ...NOTES,
+      server: { type: "stdio", command: "npx", args: list },
+    });
+    const pairs: ReadonlyArray<readonly [SharedMcpServer, SharedMcpServer]> = [
+      [NOTES_ON, NOTES],
+      [{ ...DOCS, offFor: ["codex"] }, DOCS],
+      [
+        { ...DOCS, offFor: ["codex", "grok"] },
+        { ...DOCS, offFor: ["codex"] },
+      ],
+      [
+        { ...DOCS, off: true, offFor: ["codex"] },
+        { ...DOCS, off: true },
+      ],
+      [
+        { ...DOCS, offFor: ["codex", "codex"] },
+        { ...DOCS, offFor: ["codex"] },
+      ],
+      [
+        { ...DOCS, offFor: ["claude", "codex", "antigravity", "grok", "opencode"] },
+        { ...DOCS, off: true },
+      ],
+      [
+        args(["-y", "@example/fs-mcp", "/home/me/notes", "/"]),
+        args(["-y", "@example/fs-mcp", "/home/me/notes /"]),
+      ],
+      [args(["a", ""]), args(["a"])],
+      [args(["a\u200bb"]), args(["ab"])],
+      [
+        { name: "fs", server: { type: "http", url: "https://npx.example.test/" } },
+        { name: "fs", server: { type: "stdio", command: "https://npx.example.test/" } },
+      ],
+    ];
+    for (const [now, was] of pairs) expect(differs(now, was), JSON.stringify(now)).toBe(true);
+  });
+
+  it("says which agents get it and where its arguments split", () => {
+    expect(definitionLines(NOTES).map((line) => line.now)).toEqual([
+      "Runs npx -y @example/fs-mcp '/home/me/notes /'",
+      "Agents: Off",
+    ]);
+    expect(definitionLines(NOTES_ON, NOTES)).toEqual([
+      { now: "Runs npx -y @example/fs-mcp '/home/me/notes /'" },
+      { now: "Agents: Every agent", was: "Agents: Off" },
+    ]);
   });
 });

@@ -45,7 +45,7 @@ import { ConfirmStrip } from "./confirm-strip";
 import { nextConfiguredRead } from "./connectors-refresh";
 import { Cell, type SignIn } from "./connector-cell";
 import { SettingsGroup, SETTINGS_STACK } from "./settings-group";
-import { SharedServersSection, useSharedServers } from "./shared-servers-section";
+import { SharedServersSection, ShareStrip, useSharedServers } from "./shared-servers-section";
 import { draftFromPaste, shareable } from "./shared-servers-model";
 import { useFeature } from "./use-diagnostics";
 
@@ -97,8 +97,8 @@ interface Adding {
 const shareableOf = (row: ConnectorMatrixRow) =>
   MCP_TARGETS.flatMap((target) => {
     const cell = row.cells[target];
-    const entry = cell === undefined ? undefined : shareable(cell);
-    return entry === undefined ? [] : [entry];
+    const server = cell === undefined ? undefined : shareable(cell);
+    return server === undefined ? [] : [{ server, target }];
   })[0];
 
 /**
@@ -349,43 +349,69 @@ export function ConnectorsSettings() {
     );
 
   const shared = useSharedServers();
+  const [sharing, setSharing] = useState<string | undefined>();
+  const shareFor = (row: ConnectorMatrixRow) => {
+    const share = shareableOf(row);
+    if (
+      share === undefined ||
+      !shared.available ||
+      shared.servers.some((each) => each.name.toLowerCase() === row.name.toLowerCase())
+    )
+      return undefined;
+    const cell = row.cells[share.target]!;
+    const shown = cell.url ?? [cell.command, ...(cell.args ?? [])].join(" ");
+    return { ...share, asShown: shown === row.address };
+  };
   const rows = (label: string, listed: ReadonlyArray<ConnectorMatrixRow>) => (
     <div role="rowgroup" aria-label={label}>
-      {listed.map((row) => (
-        <div
-          key={row.name}
-          role="row"
-          aria-label={row.name}
-          data-testid="configured-connector"
-          className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-start gap-x-3 border-t border-border px-3 py-2 text-meta"
-        >
-          <div role="rowheader" className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate font-mono">{row.name}</span>
-            {row.address !== undefined && (
-              <span className="truncate text-muted-foreground" title={row.address}>
-                {row.address}
-              </span>
-            )}
-            {shareableOf(row) !== undefined &&
-              !shared.servers.some((each) => each.name === row.name) && (
+      {listed.map((row) => {
+        const share = shareFor(row);
+        return (
+          <div
+            key={row.name}
+            role="row"
+            aria-label={row.name}
+            data-testid="configured-connector"
+            className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-start gap-x-3 border-t border-border px-3 py-2 text-meta"
+          >
+            <div role="rowheader" className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate font-mono">{row.name}</span>
+              {row.address !== undefined && (
+                <span className="truncate text-muted-foreground" title={row.address}>
+                  {row.address}
+                </span>
+              )}
+              {share !== undefined && (
                 <Button
                   size="sm"
                   variant="link"
-                  className="h-auto self-start p-0 text-muted-foreground hover:text-foreground"
-                  disabled={shared.save.isPending}
-                  onClick={() => shared.save.mutate([...shared.servers, shareableOf(row)!])}
+                  className="h-auto self-start p-0 text-left whitespace-normal text-muted-foreground hover:text-foreground"
+                  aria-expanded={sharing === row.name}
+                  onClick={() => setSharing(sharing === row.name ? undefined : row.name)}
                 >
-                  Use for every agent
+                  {share.asShown
+                    ? "Use for every agent…"
+                    : `Use ${MCP_TARGET_LABEL[share.target]}'s for every agent…`}
                 </Button>
               )}
-            {row.cells.claude?.tools !== undefined && (
-              <ConnectorTools name={row.name} tools={row.cells.claude.tools} />
+              {row.cells.claude?.tools !== undefined && (
+                <ConnectorTools name={row.name} tools={row.cells.claude.tools} />
+              )}
+            </div>
+            {MCP_TARGETS.map((target) => cellFor(target, row))}
+            {confirmFor(row, "table")}
+            {sharing === row.name && share !== undefined && (
+              <div role="cell" className="col-span-full pt-2">
+                <ShareStrip
+                  server={share.server}
+                  from={MCP_TARGET_LABEL[share.target]}
+                  onDone={() => setSharing(undefined)}
+                />
+              </div>
             )}
           </div>
-          {MCP_TARGETS.map((target) => cellFor(target, row))}
-          {confirmFor(row, "table")}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 

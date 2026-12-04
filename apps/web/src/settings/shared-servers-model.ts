@@ -1,5 +1,6 @@
 import {
   checkSharedServers,
+  commandLineOf,
   MASKED_VALUE,
   type AgentConfiguredServers,
   type AgentKind,
@@ -140,14 +141,30 @@ export const readPaste = (
       ),
     server,
   };
-  const checked = checkSharedServers([...list, entry]);
-  if (!checked.ok) return { error: errorAbout(checked.errors, entry.name) };
-  return { server: checked.servers.at(-1)!, ...(host === undefined ? {} : { host }) };
+  const checked = checkAddition(entry, list);
+  if ("error" in checked) return checked;
+  return { server: checked.server, ...(host === undefined ? {} : { host }) };
 };
 
-const errorAbout = (errors: ReadonlyArray<string>, name: string): string => {
-  const own = errors.find((error) => error.startsWith(`${name}`)) ?? errors[0] ?? "";
-  return own.startsWith(`${name}: `) ? own.slice(name.length + 2) : own;
+/**
+ * `entry` checked as the server checks it for adding to `list`, on its own: a problem already in
+ * `list`, such as two servers of one name, isn't blamed on it.
+ */
+export const checkAddition = (
+  entry: SharedMcpServer,
+  list: ReadonlyArray<SharedMcpServer>,
+): { readonly server: SharedMcpServer } | { readonly error: string } => {
+  const checked = checkSharedServers([entry]);
+  if (!checked.ok) {
+    const [error = ""] = checked.errors;
+    return {
+      error: error.startsWith(`${entry.name}: `) ? error.slice(entry.name.length + 2) : error,
+    };
+  }
+  const server = checked.servers[0]!;
+  return list.some((each) => each.name.toLowerCase() === server.name.toLowerCase())
+    ? { error: `You already have a server named ${server.name}.` }
+    : { server };
 };
 
 /** Which agents get `server`, in words: "Every agent", "All but Codex", "Antigravity", "Off". */
@@ -182,11 +199,78 @@ export const withAgent = (
   return offFor.length === 0 ? rest : { ...rest, offFor };
 };
 
-/** Where `server` runs or is reached, as one line. */
+const HIDDEN = /[\p{C}\p{Z}]/gu;
+
+const visible = (text: string): string =>
+  text.replace(HIDDEN, (char) =>
+    char === " " ? char : `\\u{${char.codePointAt(0)!.toString(16).padStart(4, "0")}}`,
+  );
+
+/**
+ * Where `server` runs or is reached, exactly: a command as a shell reads it, each word quoted where
+ * it has to be, so where its arguments split shows; a hidden or unusual character spelled out.
+ */
 export const whereText = (server: SharedMcpServer): string =>
-  server.server.type === "http"
-    ? server.server.url
-    : [server.server.command, ...(server.server.args ?? [])].join(" ");
+  visible(
+    server.server.type === "http"
+      ? server.server.url
+      : commandLineOf(server.server.command, server.server.args ?? []),
+  );
+
+const inOrder = (agents: ReadonlyArray<AgentKind>) =>
+  agents.toSorted((a, b) => SHARED_AGENTS.indexOf(a) - SHARED_AGENTS.indexOf(b));
+
+/**
+ * `agentsText`, with `off` and `offFor` spelled out when they are written in a way this page never
+ * writes them (both at once, an agent twice, every agent named), so no two of them read alike.
+ */
+export const agentsExact = (server: SharedMcpServer): string => {
+  const offFor = server.offFor ?? [];
+  const plain =
+    server.off === true
+      ? offFor.length === 0
+      : new Set(offFor).size === offFor.length && offFor.length < SHARED_AGENTS.length;
+  if (plain) return agentsText(server);
+  const written = [
+    ...(server.off === true ? ["off"] : []),
+    ...(offFor.length === 0 ? [] : [`off for ${inOrder(offFor).map(agentLabel).join(", ")}`]),
+  ].join(", ");
+  return `${agentsText(server)} (written as ${written})`;
+};
+
+const definitionParts = (each: SharedMcpServer) => ({
+  name: `Named ${each.name}`,
+  where: `${each.server.type === "http" ? "Reaches" : "Runs"} ${whereText(each)}`,
+  agents: `Agents: ${agentsExact(each)}`,
+});
+
+/** One part of a definition: as it is stored, and as it was confirmed when that differs. */
+export interface DefinitionLine {
+  readonly now: string;
+  readonly was?: string;
+}
+
+/**
+ * Every part of `server` a confirmation covers (its name, what it runs or reaches, which agents get
+ * it), each with what `confirmedAs` held when that part differs. Two definitions that differ read
+ * differently on at least one line.
+ */
+export const definitionLines = (
+  server: SharedMcpServer,
+  confirmedAs?: SharedMcpServer,
+): ReadonlyArray<DefinitionLine> => {
+  const now = definitionParts(server);
+  const was = confirmedAs === undefined ? undefined : definitionParts(confirmedAs);
+  const line = (key: keyof ReturnType<typeof definitionParts>): DefinitionLine =>
+    was === undefined || was[key] === now[key]
+      ? { now: now[key] }
+      : { now: now[key], was: was[key] };
+  return [
+    ...(was !== undefined && was.name !== now.name ? [line("name")] : []),
+    line("where"),
+    line("agents"),
+  ];
+};
 
 /** What else the row says: an agent's own server of that name, the workspaces that leave it out. */
 export const rowNotes = (
