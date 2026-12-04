@@ -267,12 +267,12 @@ const replyFor = (answer: RequestAnswer): OpenCodePermissionReply | undefined =>
 
 const serverKey = (
   profileId: ProfileId | undefined,
-  tmpDir: string | undefined,
+  owner: string | undefined,
   mcp?: OpenCodeMcp,
 ) =>
-  tmpDir === undefined
+  owner === undefined
     ? (profileId ?? "")
-    : `${profileId ?? ""}\0${tmpDir}${mcp === undefined ? "" : `\0${mcp.fingerprint}`}`;
+    : `${profileId ?? ""}\0${owner}${mcp === undefined ? "" : `\0${mcp.fingerprint}`}`;
 
 const startFor = (
   config: OpenCodeHostConfig,
@@ -323,9 +323,14 @@ export const makeOpenCodeHost = (
       }),
     );
 
-    const serverFor = (profileId: ProfileId | undefined, tmpDir?: string, mcp?: OpenCodeMcp) =>
+    const serverFor = (
+      profileId: ProfileId | undefined,
+      tmpDir?: string,
+      mcp?: OpenCodeMcp,
+      owner: string | undefined = tmpDir,
+    ) =>
       Effect.gen(function* () {
-        const key = serverKey(profileId, tmpDir, mcp);
+        const key = serverKey(profileId, owner, mcp);
         const existing = servers.get(key);
         if (existing !== undefined) {
           const running = yield* Effect.promise(() => existing.catch(() => undefined));
@@ -357,11 +362,11 @@ export const makeOpenCodeHost = (
           return yield* Effect.fail(
             unavailable("OpenCode can't keep a session's writes, shell and network bounded."),
           );
-        const mcp = options.tmpDir === undefined ? undefined : openCodeMcpFor(options);
+        const mcp = openCodeMcpFor(options);
+        const owner =
+          options.tmpDir ?? (mcp === undefined ? undefined : `\u0001thread:${options.threadId}`);
         const ownKey =
-          options.tmpDir === undefined
-            ? undefined
-            : serverKey(options.model?.profileId, options.tmpDir, mcp);
+          owner === undefined ? undefined : serverKey(options.model?.profileId, owner, mcp);
         if (ownKey !== undefined) {
           using.set(ownKey, (using.get(ownKey) ?? 0) + 1);
           yield* Effect.addFinalizer(() =>
@@ -378,7 +383,7 @@ export const makeOpenCodeHost = (
             }),
           );
         }
-        const server = yield* serverFor(options.model?.profileId, options.tmpDir, mcp);
+        const server = yield* serverFor(options.model?.profileId, options.tmpDir, mcp, owner);
         const client: OpenCodeClient = server.client;
         let mode = options.permissionMode ?? "default";
         let changingMode = false;

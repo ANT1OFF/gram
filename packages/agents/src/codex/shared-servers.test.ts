@@ -43,4 +43,28 @@ describe("CodexHost and the shared MCP servers", () => {
       });
     }),
   );
+
+  it.effect("keeps a shared server off in a thread that switched it off, across a restart", () =>
+    Effect.gen(function* () {
+      const h = harness({ statuses: [status("gram"), status("lint")] });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      const open = () =>
+        host.open({
+          threadId: ThreadId.make("t1"),
+          cwd: "/repo",
+          mcp: appTools,
+          sharedMcpServers: [{ type: "stdio", name: "lint", command: "lint-mcp", args: [] }],
+        });
+      const session = yield* open();
+      expect(yield* session.connectors!.setEnabled("lint", false)).toBe("restart");
+      yield* open();
+      const started = h.calls.findLast(([method]) => method === "thread/start")![1] as {
+        config?: { mcp_servers?: Record<string, unknown> };
+      };
+      expect(started.config?.mcp_servers?.["lint"]).toMatchObject({
+        enabled: false,
+        command: "lint-mcp",
+      });
+    }),
+  );
 });

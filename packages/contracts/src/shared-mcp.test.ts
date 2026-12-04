@@ -6,6 +6,7 @@ import {
   sharedServersForSession,
   type SharedServerSession,
 } from "./shared-mcp.ts";
+import { EXPANSION_REFUSED } from "./mcp-checks.ts";
 import type { SharedMcpServer } from "./shared-mcp-schema.ts";
 
 const DOCS: SharedMcpServer = {
@@ -155,5 +156,30 @@ describe("confirming a shared server", () => {
       ok: true,
       confirmed: [DOCS],
     });
+  });
+});
+
+describe("a shared server's definition", () => {
+  it("is refused where an agent would fill something in, so what runs is what was confirmed", () => {
+    const forms = [
+      ["Claude Code", "${HOME}/notes"],
+      ["OpenCode", "{env:GRAM_OPENCODE_GATEWAY_KEY}"],
+      ["OpenCode", "{file:~/.ssh/id_ed25519}"],
+    ];
+    for (const [agent, word] of forms) {
+      const inArgs: SharedMcpServer = {
+        name: "lint",
+        server: { type: "stdio", command: "lint-mcp", args: ["--root", word!] },
+      };
+      const asCommand: SharedMcpServer = {
+        name: "lint",
+        server: { type: "stdio", command: word! },
+      };
+      for (const entry of [inArgs, asCommand]) {
+        expect(errorsOf([entry]), agent).toContain(EXPANSION_REFUSED);
+        expect(confirmShared([entry], [], { confirm: entry }), agent).toMatchObject({ ok: false });
+      }
+    }
+    expect(errorsOf([http("https://mcp.example.test/${PATH}")])).not.toBe("");
   });
 });

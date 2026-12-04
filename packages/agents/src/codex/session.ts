@@ -277,10 +277,10 @@ const sandboxPolicy = (sandbox: SandboxMode, roots: ReadonlyArray<string>): Sand
 
 const APP_TOOLS_NAME = APP_TOOLS_SERVER_NAME;
 
-const codexServerOf = (server: SessionMcpServer) =>
+const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
   server.type === "http"
-    ? { enabled: true, url: server.url }
-    : { enabled: true, command: server.command, args: [...server.args] };
+    ? { enabled, url: server.url }
+    : { enabled, command: server.command, args: [...server.args] };
 
 const CODEX_RECONNECT_REASON = "Codex reconnects its MCP servers when the thread restarts.";
 
@@ -873,7 +873,12 @@ export const makeCodexHost = (
         ...(o.mcpServer === undefined || confined !== undefined
           ? {}
           : { [o.mcpServer.name]: { enabled: true, url: o.mcpServer.url } }),
-        ...Object.fromEntries(shared.map((entry) => [entry.name, codexServerOf(entry)])),
+        ...Object.fromEntries(
+          shared.map((entry) => [
+            entry.name,
+            codexServerOf(entry, overrides.get(entry.name) !== false),
+          ]),
+        ),
         ...(o.mcp === undefined
           ? {}
           : {

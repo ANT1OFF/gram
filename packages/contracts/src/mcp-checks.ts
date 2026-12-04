@@ -233,6 +233,12 @@ export const checkCommand = (
  * http on this machine only) with no credential in it, or a command and arguments that carry
  * none. `url` comes back as `URL` reads it.
  */
+const FILLED_IN_BY_AGENT = /\$\{|\{\s*(?:env|file)\s*:/i;
+
+/** Why a server naming something an agent fills in is refused. */
+export const EXPANSION_REFUSED =
+  "It names something an agent fills in when it starts the server (${…}, {env:…} or {file:…}), so what runs wouldn't be what you see. Write the value itself.";
+
 export const checkMcpTransport = (
   server:
     | { readonly type: "http"; readonly url: string }
@@ -242,11 +248,14 @@ export const checkMcpTransport = (
   | { readonly ok: true; readonly url?: string }
   | { readonly ok: false; readonly errors: ReadonlyArray<string> } => {
   const errors: Array<string> = [];
+  const words = server.type === "stdio" ? [server.command, ...(server.args ?? [])] : [server.url];
+  if (words.some((word) => FILLED_IN_BY_AGENT.test(word))) errors.push(EXPANSION_REFUSED);
   if (server.type === "stdio") {
     checkCommand(server.command, errors, platform);
     checkArgs(server.args ?? [], errors);
     return errors.length > 0 ? { ok: false, errors } : { ok: true };
   }
+  if (errors.length > 0) return { ok: false, errors };
   const url = checkUrl(server.url, "The URL");
   return url.ok ? { ok: true, url: url.href } : { ok: false, errors: [url.error] };
 };

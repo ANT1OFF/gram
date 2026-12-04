@@ -215,14 +215,20 @@ describe("the OpenCode host", () => {
           mcp,
           sharedMcpServers: shared,
         });
-        // A server other threads share never carries one thread's bearer.
+        // A thread on this computer has no temp folder of its own: it still gets a server of its
+        // own for its MCP servers, and one with none shares the profile's.
         yield* host.open({
           threadId: "thr_2" as ThreadId,
           cwd: "/w/b",
           mcp,
           sharedMcpServers: shared,
         });
-        const [own, common] = stand.started;
+        yield* host.open({ threadId: "thr_3" as ThreadId, cwd: "/w/c" });
+        yield* host.open({ threadId: "thr_4" as ThreadId, cwd: "/w/d" });
+        const [own, local, common] = stand.started;
+        expect(stand.started).toHaveLength(3);
+        expect(local!.env["OPENCODE_CONFIG_CONTENT"]).toContain("mcp.example.test/docs");
+        expect(local!.env["GRAM_OPENCODE_MCP_AUTH"]).toBe("Bearer thread-only");
         const config = JSON.parse(own!.env["OPENCODE_CONFIG_CONTENT"]!) as { mcp: unknown };
         expect(config.mcp).toEqual({
           docs: { type: "remote", url: "https://mcp.example.test/docs", enabled: true },
