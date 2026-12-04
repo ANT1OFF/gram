@@ -179,12 +179,21 @@ const GROK: AcpAgentSpec = {
             connection.request("_x.ai/mcp/toggle", { sessionId: id, serverName: name, enabled }),
           catch: (error) => failure(`Grok Build didn't switch ${name}`, error),
         });
+      const givenUrls = new Map(
+        [
+          ...(options.mcpServer === undefined ? [] : [options.mcpServer]),
+          ...(options.sharedMcpServers ?? []).flatMap((server) =>
+            server.type === "http" ? [server] : [],
+          ),
+        ].map((server) => [server.name, server.url] as const),
+      );
       if (narrowsMcp(options))
         for (const entry of yield* servers.pipe(Effect.orElseSucceed(() => []))) {
           const name = text(entry["name"]);
           if (name === undefined || name === APP_TOOLS_SERVER_NAME) continue;
           if (record(entry["session"])["enabled"] === false) continue;
-          if (listsLeaveOut(options, { name })) yield* toggle(name, false).pipe(Effect.ignore);
+          if (listsLeaveOut(options, { name, url: givenUrls.get(name) }))
+            yield* toggle(name, false).pipe(Effect.ignore);
         }
       const connectors: AgentConnectors = {
         ...reportedLists(options),

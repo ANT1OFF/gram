@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkSharedServers,
+  sharedServersForSession,
+  type SharedServerSession,
+} from "./shared-mcp.ts";
+import type { SharedMcpServer } from "./shared-mcp-schema.ts";
+
+const DOCS: SharedMcpServer = {
+  name: "docs",
+  server: { type: "http", url: "https://mcp.example.test/docs" },
+};
+const LINT: SharedMcpServer = {
+  name: "lint",
+  server: { type: "stdio", command: "lint-mcp", args: ["--stdio"] },
+};
+
+const errorsOf = (servers: ReadonlyArray<SharedMcpServer>) => {
+  const result = checkSharedServers(servers);
+  if (result.ok) throw new Error("expected it to be refused");
+  return result.errors.join(" ");
+};
+
+const http = (url: string): SharedMcpServer => ({ name: "x", server: { type: "http", url } });
+const stdio = (command: string, args: Array<string> = []): SharedMcpServer => ({
+  name: "x",
+  server: { type: "stdio", command, args },
+});
+
+const windows = (command: string) => checkSharedServers([stdio(command)], "windows").ok;
+
+describe("checking the shared MCP servers", () => {
+  it("keeps a valid list, without empty args or repeated agents", () => {
+    expect(
+      checkSharedServers([
+        { ...DOCS, offFor: ["codex", "codex"] },
+        { name: "bare", server: { type: "stdio", command: "bare-mcp", args: [] } },
+      ]),
+    ).toEqual({
+      ok: true,
+      servers: [
+        { ...DOCS, offFor: ["codex"] },
+        { name: "bare", server: { type: "stdio", command: "bare-mcp" } },
+      ],
+    });
+  });
+
+  it("refuses a name twice, in any case, and any name Gram serves its own tools under", () => {
+    expect(errorsOf([DOCS, { ...LINT, name: "DOCS" }])).toContain("already have");
+    // Grok calls Gram's tools `gram__…`; Antigravity names Gram's server `gram<hex>` per session.
+    for (const name of ["gram", "Gram", "gram_", "GRAM0a1b2c3d", "gram-tools"])
+      expect(errorsOf([{ ...DOCS, name }]), name).toContain("Gram's own");
+  });
+
+  it("refuses a credential in the address or the command, and plain http off this machine", () => {
+    for (const url of [
+      "https://user:pass@mcp.example.test/docs",
+      "https://mcp.example.test/docs?api_key=abc",
+      "http://mcp.example.test/docs",
+      "ftp://mcp.example.test/docs",
+    ])
+      expect(errorsOf([http(url)]), url).not.toBe("");
+    expect(errorsOf([stdio("tool", ["--token", "abc"])])).toContain("credential");
+    for (const command of [
+      "./bin/tool",
+      "bin\\tool",
+      ".\\tool.exe",
+      "C:tool.exe",
+      "\\tools\\tool.exe",
+    ])
+      expect(errorsOf([stdio(command)]), command).toContain("relative path");
+    for (const command of ["tool", "/usr/bin/tool", "C:\\tools\\tool.exe", "C:/tools/tool.exe"])
+      expect(checkSharedServers([stdio(command)]).ok, command).toBe(true);
+  });
+
+  it("refuses, on Windows, a path rooted on whichever drive the session starts on", () => {
+    // `\tools\x.exe` and `/tools/x.exe` are C:'s from C: and D:'s from D:.
+    expect(windows("/tools/tool.exe")).toBe(false);
+    expect(windows("\\tools\\tool.exe")).toBe(false);
+    for (const command of ["tool", "C:\\tools\\tool.exe", "\\\\host\\share\\tool.exe"])
+      expect(windows(command), command).toBe(true);
+  });
+});
+
+const PLAIN: SharedServerSession = {
+  agent: "antigravity",
+  local: true,
+  audience: "worker",
+  confined: false,
+};
+const names = (more: Partial<SharedServerSession>, list = [DOCS, LINT]) =>
+  sharedServersForSession(list, { ...PLAIN, ...more }).map((server) => server.name);
+
+describe("the shared servers a session is given", () => {
+  it("are given as the session takes them: an address, or a program and its arguments", () => {
+    expect(sharedServersForSession([DOCS, LINT], PLAIN)).toEqual([
+      { type: "http", name: "docs", url: "https://mcp.example.test/docs" },
+      { type: "stdio", name: "lint", command: "lint-mcp", args: ["--stdio"] },
+    ]);
+  });
+
+  it("leave out one that is off, or off for the session's agent", () => {
+    const list = [
+      { ...DOCS, offFor: ["antigravity" as const] },
+      { ...LINT, off: true },
+      { ...DOCS, name: "kb" },
+    ];
+    expect(names({}, list)).toEqual(["kb"]);
+    expect(names({ agent: "grok" }, list)).toEqual(["docs", "kb"]);
+  });
+
+  it("go only to a session on this machine, where an address or a program means what it did", () => {
+    expect(names({ local: false })).toEqual([]);
+  });
+
+  it("go to no confined session and no memory update", () => {
+    expect(names({ confined: true })).toEqual([]);
+    expect(names({ audience: "dream" })).toEqual([]);
+  });
+
+  it("go to an orchestrator only where its connectors are listed, whatever its agent", () => {
+    for (const agent of ["antigravity", "grok", "claude", "codex", "opencode"] as const)
+      expect(names({ agent, audience: "orchestrator" }), agent).toEqual([]);
+    expect(names({ audience: "orchestrator", mcpAllowlist: ["lint"] })).toEqual(["lint"]);
+  });
+
+  it("follow the session's allow and deny lists, by name or address, a deny winning", () => {
+    expect(names({ mcpAllowlist: [] })).toEqual([]);
+    expect(names({ mcpAllowlist: ["https://mcp.example.test/*"] })).toEqual(["docs"]);
+    expect(names({ mcpDenylist: ["https://mcp.example.test/*"] })).toEqual(["lint"]);
+    expect(names({ mcpAllowlist: ["docs", "lint"], mcpDenylist: ["docs"] })).toEqual(["lint"]);
+  });
+
+  it("leave a name to the session's profile or machine server, and never take a reserved one", () => {
+    expect(names({ mcpServer: { name: "DOCS" } })).toEqual(["lint"]);
+    // A list stored before the check, or written past it, still can't name Gram's own.
+    expect(names({}, [{ ...DOCS, name: "gram_" }, LINT])).toEqual(["lint"]);
+  });
+});

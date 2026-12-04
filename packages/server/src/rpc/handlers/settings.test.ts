@@ -63,6 +63,25 @@ describe("settings.get", () => {
   );
 });
 
+describe("the MCP servers every agent gets", () => {
+  it.effect("never go out with the settings a window is sent or answered with", () =>
+    Effect.gen(function* () {
+      const handlers = yield* settingsHandlers;
+      const store = yield* ThreadStore;
+      yield* store.updateSettings((settings) => ({
+        ...settings,
+        agents: {
+          ...settings.agents,
+          sharedMcpServers: [{ name: "lint", server: { type: "stdio", command: "lint-mcp" } }],
+        },
+      }));
+      expect((yield* handlers["settings.get"]()).agents).not.toHaveProperty("sharedMcpServers");
+      const answered = yield* handlers["settings.set"]({ patch: { layout: { focusMode: true } } });
+      expect(answered.agents).not.toHaveProperty("sharedMcpServers");
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+});
+
 /** A saved grid of one pane showing `id`. */
 const grid = (id: string) => ({ preset: "1" as const, panes: [ThreadId.make(id)], focused: 0 });
 

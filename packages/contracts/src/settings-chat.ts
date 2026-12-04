@@ -495,6 +495,7 @@ export const USER_ONLY_SETTINGS: ReadonlyArray<UserOnlyKey> = [
   { key: "agents.defaultFolder", reason: "it is a directory agents start in" },
   { key: "agents.cloneFolder", reason: "it is a directory Gram writes clones to" },
   { key: "agents.codexRuntime", reason: "it chooses the program Gram runs for Codex" },
+  { key: "agents.sharedMcpServers", reason: "it is the MCP servers every agent runs" },
   { key: "editor.command", reason: "it is a command Gram runs" },
   { key: "terminal.shell", reason: "it is a program Gram runs" },
   { key: "agents.customModels", reason: "it sends arbitrary model ids to agents as written" },

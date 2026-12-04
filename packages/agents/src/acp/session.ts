@@ -6,6 +6,7 @@ import {
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
+  type SessionMcpServer,
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
@@ -19,6 +20,7 @@ import { randomUUID } from "node:crypto";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
+import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
@@ -75,7 +77,17 @@ export const launchAcp = (
     });
   });
 
-const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
+const acpServerOf = (server: SessionMcpServer) =>
+  server.type === "http"
+    ? { type: "http", name: server.name, url: server.url, headers: [] }
+    : { name: server.name, command: server.command, args: [...server.args], env: [] };
+
+/**
+ * The servers an ACP session is given: Gram's app tools, the session's one `mcpServer`, and the
+ * shared servers it keeps. Nothing from the user's own CLI configs: the agent runs in a home Gram
+ * owns, so these are all it has.
+ */
+export const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcp === undefined
     ? []
     : [
@@ -89,6 +101,7 @@ const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string) => [
   ...(options.mcpServer === undefined
     ? []
     : [{ type: "http", name: options.mcpServer.name, url: options.mcpServer.url, headers: [] }]),
+  ...sharedServersFor(options, [appToolsServer]).map(acpServerOf),
 ];
 
 /**
@@ -106,6 +119,53 @@ export const instructionsOf = (
   return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
     ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
     : spec.instructionsMeta(wanted);
+};
+
+/**
+ * Text from the agent with each address, command, argument and header or env value of `servers`
+ * replaced by its server's name, as written and as JSON escapes it, so an agent that echoes the
+ * config it was given never puts it in a log, an event or a thread. A one-character value is
+ * replaced only where it stands quoted on its own (`"x"`), so ordinary words survive.
+ */
+export const scrubberFor = (servers: ReadonlyArray<Record<string, unknown>>) => {
+  const values = servers.flatMap((server) => {
+    const name = String(server["name"]);
+    const pairs = [server["headers"], server["env"]].flatMap((list) =>
+      Array.isArray(list) ? list.map((pair) => record(pair)["value"]) : [],
+    );
+    const args: ReadonlyArray<unknown> = Array.isArray(server["args"]) ? server["args"] : [];
+    return [server["url"], server["command"], ...args, ...pairs].flatMap((value) =>
+      typeof value === "string" && value !== "" ? [[value, name] as const] : [],
+    );
+  });
+  const forms = values
+    .flatMap(([value, name]) => {
+      const escaped = JSON.stringify(value).slice(1, -1);
+      return [
+        [`"${escaped}"`, `"<${name}>"`],
+        ...(value.length > 1
+          ? [[escaped, `<${name}>`] as const, [value, `<${name}>`] as const]
+          : []),
+      ] as const;
+    })
+    .toSorted((a, b) => b[0].length - a[0].length);
+  return (said: string): string =>
+    forms.reduce((scrubbed, [form, name]) => scrubbed.replaceAll(form, name), said);
+};
+
+/** `error` with its message through `scrubberFor(servers)`. */
+export const withoutServerConfig = (
+  error: AgentUnavailable,
+  servers: ReadonlyArray<Record<string, unknown>>,
+): AgentUnavailable => {
+  const message = scrubberFor(servers)(error.message);
+  return message === error.message
+    ? error
+    : new AgentUnavailable({
+        agent: error.agent,
+        message,
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
+      });
 };
 
 /**
@@ -206,10 +266,12 @@ export const openAcpSession = (
       }),
     );
 
+    const mcpServers = mcpServersOf(options, appToolsServer);
+    const scrub = scrubberFor(mcpServers);
     const call = (what: string, method: string, params: Record<string, unknown>) =>
       Effect.tryPromise({
         try: () => connection.request(method, params),
-        catch: (error) => acpFailure(spec, what, error),
+        catch: (error) => withoutServerConfig(acpFailure(spec, what, error), mcpServers),
       });
 
     const initialized = record(
@@ -218,7 +280,7 @@ export const openAcpSession = (
     const capabilities = record(initialized["agentCapabilities"]);
     const base = {
       cwd: options.cwd,
-      mcpServers: mcpServersOf(options, appToolsServer),
+      mcpServers,
       ...spec.sessionParams(options),
       ...instructionsOf(spec, capabilities, options.instructions),
     };
@@ -273,7 +335,9 @@ export const openAcpSession = (
           emit(
             current.ended(
               undefined,
-              signInProblem(spec, baseMessageOf(error)) ? spec.signInMessage : messageOf(error),
+              signInProblem(spec, baseMessageOf(error))
+                ? spec.signInMessage
+                : scrub(messageOf(error)),
             ),
           );
         });
@@ -291,7 +355,11 @@ export const openAcpSession = (
       emit(current.exited());
       if (reason === OVERSIZED_FRAME)
         Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
-      Queue.offerUnsafe(events, { type: "ended", reason, ...(atRest ? { clean: true } : {}) });
+      Queue.offerUnsafe(events, {
+        type: "ended",
+        reason: reason === undefined ? reason : scrub(reason),
+        ...(atRest ? { clean: true } : {}),
+      });
       Queue.endUnsafe(events);
     });
 
@@ -312,7 +380,7 @@ export const openAcpSession = (
             Queue.offerUnsafe(events, {
               type: "notice",
               level: "error",
-              message: `${what}: ${messageOf(error)}`,
+              message: `${what}: ${scrub(messageOf(error))}`,
             });
           },
         ),

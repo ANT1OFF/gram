@@ -647,6 +647,9 @@ const sessionLifecycle = ({
             ...(policy.mcpAllowlist === undefined ? {} : { mcpAllowlist: policy.mcpAllowlist }),
             ...(policy.mcpDenylist === undefined ? {} : { mcpDenylist: policy.mcpDenylist }),
             ...(policy.mcpServer === undefined ? {} : { mcpServer: policy.mcpServer }),
+            ...(policy.sharedMcpServers === undefined
+              ? {}
+              : { sharedMcpServers: policy.sharedMcpServers }),
             ...(policy.mcpNoneWithoutToolSearch === true ? { mcpNoneWithoutToolSearch: true } : {}),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),

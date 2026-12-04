@@ -169,6 +169,10 @@ const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): H
     mcpAllowlist: o.mcpAllowlist,
     mcpDenylist: o.mcpDenylist,
     mcpServer: o.mcpServer === undefined ? undefined : { ...o.mcpServer },
+    sharedMcpServers:
+      o.sharedMcpServers === undefined
+        ? undefined
+        : o.sharedMcpServers.map((server) => ({ ...server })),
     mcpNoneWithoutToolSearch: o.mcpNoneWithoutToolSearch,
     noBlockingAsk: o.noBlockingAsk,
     peerMessaging: o.peerMessaging,

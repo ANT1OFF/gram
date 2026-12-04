@@ -58,6 +58,7 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
           audience: "plain",
           outwardGate: undefined,
           ...confined,
+          ...(thread.workspaceId === undefined ? {} : { noSharedServers: true }),
           ...browserGrant(thread, "plain", settings),
           ...(instructions === undefined ? {} : { instructions }),
         };

@@ -373,6 +373,13 @@ export const AgentSettings = Schema.Struct({
    * running app-servers too.
    */
   codexRuntime: Schema.optionalKey(RuntimeSourceChoice),
+  /**
+   * The MCP servers Gram gives every agent it runs, each a `SharedMcpServer`, read through
+   * `sharedMcpServersOf`, which decodes them: kept undecoded here so their schema stays out of the
+   * first paint. Not in `SettingsPatch`: only `connectors.shared.set` changes it, from this
+   * computer's app.
+   */
+  sharedMcpServers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
 
 const MaxAgeDays = Schema.Int.check(Schema.isGreaterThan(0));

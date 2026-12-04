@@ -1,4 +1,4 @@
-import { connectorListed, type ConnectorIdentity } from "@gram/contracts";
+import { connectorListed, type ConnectorIdentity, type SessionMcpServer } from "@gram/contracts";
 import type { OpenSessionOptions } from "./host.ts";
 
 /** The lists a session was opened with. */
@@ -20,3 +20,21 @@ export const reportedLists = (
   ...(o.mcpAllowlist === undefined ? {} : { allowlist: o.mcpAllowlist }),
   ...(o.mcpDenylist === undefined || o.mcpDenylist.length === 0 ? {} : { denylist: o.mcpDenylist }),
 });
+
+/**
+ * The shared servers (`OpenSessionOptions.sharedMcpServers`) a session is given, less any whose
+ * name a server the host adds holds: Gram's app tools (`taken`, which an ACP agent names per
+ * session), the agent's own same-named servers, and `mcpServer`. Which shared servers a session
+ * may have at all is decided before they are sent (`sharedServersForSession`).
+ */
+export const sharedServersFor = (
+  o: Pick<OpenSessionOptions, "sharedMcpServers" | "mcpServer">,
+  taken: ReadonlyArray<string>,
+): ReadonlyArray<SessionMcpServer> => {
+  const names = new Set(
+    [...taken, ...(o.mcpServer === undefined ? [] : [o.mcpServer.name])].map((name) =>
+      name.toLowerCase(),
+    ),
+  );
+  return (o.sharedMcpServers ?? []).filter((server) => !names.has(server.name.toLowerCase()));
+};
