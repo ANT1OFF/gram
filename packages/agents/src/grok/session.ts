@@ -131,6 +131,7 @@ const GROK: AcpAgentSpec = {
     makeGrokMapper({ sessionId, newMessageId, log }),
   appToolsServer: () => APP_TOOLS_SERVER_NAME,
   autoAnswer: (mode, gate, call, roots) => autoAnswer(mode, gate, call, roots),
+  modeIdFor: (mode) => (mode === "plan" ? "plan" : "default"),
   sessionParams: () => ({}),
   instructionsMeta: (instructions) => ({ _meta: { rules: instructions } }),
   transcriptToolName: (update) => toolFor(grokToolName(update), {}).name,

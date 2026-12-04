@@ -120,6 +120,13 @@ export interface AcpAgentSpec {
   readonly transcriptToolName: (update: Json) => string;
   /** `session/load` answers for any id, so a replay with nothing in it is a session never had. */
   readonly loadAnswersAnyId?: boolean;
+  /**
+   * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
+   * `session/set_mode`, and what an echo of it (`current_mode_update`) names.
+   */
+  readonly modeIdFor: (mode: PermissionMode, gate: OutwardGate | undefined) => string;
+  /** How long a correction back to the thread's mode may take; `ACP_LIMITS.modeCorrectionMs`. */
+  readonly modeCorrectionMs?: number;
   /** Puts the open session in the thread's mode and model, and reads the agent's own controls. */
   readonly setUp: (opened: AcpOpened) => Effect.Effect<AcpControls, AgentUnavailable>;
 }

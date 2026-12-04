@@ -27,6 +27,10 @@ export const ACP_LIMITS = {
   notices: 10,
   /** A notice's text, before Gram names the agent around it. */
   notice: 1_000,
+  /** Times a turn puts the agent back in the thread's mode before Gram stops the turn. */
+  modeCorrections: 5,
+  /** How long Gram waits on the agent to take a correction before it goes on without it, in ms. */
+  modeCorrectionMs: 10_000,
   /** Distinct drops logged per session. */
   loggedDrops: 64,
   /** An update kind's name in a log line. */
@@ -111,6 +115,21 @@ export const dropLog = (
 const NOT_SHOWN =
   // oxlint-disable-next-line no-control-regex -- control characters are what it takes out of a notice
   /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb"\u00ab\u00bb\u201c-\u201f\u2e42\u300c-\u300f\u301d-\u301f\uff02]/g;
+
+/**
+ * Agent text cut to `max` and made safe to quote: double quote marks, control, format and direction
+ * characters are taken out and its whitespace folded, so it can't close the quote, leave its line
+ * or move text around it.
+ */
+export const quotable = (said: string, max: number): string =>
+  clip(
+    said
+      .slice(0, max * 2)
+      .replace(NOT_SHOWN, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+    max,
+  );
 
 /**
  * An agent's notice as the thread shows it: plainly the agent's, quoted on one line under its name,
