@@ -68,7 +68,7 @@ import type { McpConnection } from "../app-tools/mcp-tokens.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
-import type { SessionPolicies } from "./session-policy.ts";
+import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
@@ -644,13 +644,7 @@ const sessionLifecycle = ({
               ? { untrustedTree: true }
               : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
-            ...(policy.mcpAllowlist === undefined ? {} : { mcpAllowlist: policy.mcpAllowlist }),
-            ...(policy.mcpDenylist === undefined ? {} : { mcpDenylist: policy.mcpDenylist }),
-            ...(policy.mcpServer === undefined ? {} : { mcpServer: policy.mcpServer }),
-            ...(policy.sharedMcpServers === undefined
-              ? {}
-              : { sharedMcpServers: policy.sharedMcpServers }),
-            ...(policy.mcpNoneWithoutToolSearch === true ? { mcpNoneWithoutToolSearch: true } : {}),
+            ...mcpOptionsOf(policy),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),
             browser: policy.browser === true && thread.role !== "dream",
