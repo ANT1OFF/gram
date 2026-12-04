@@ -96,6 +96,9 @@ const pruneValues = (
   );
 };
 
+const signsIn = (server: SharedMcpServer["server"]) =>
+  server.type === "http" && server.oauth === true;
+
 const oauthUrls = (list: ReadonlyArray<SharedMcpServer>) =>
   new Set(
     list.flatMap((each) =>
@@ -236,7 +239,7 @@ export const makeSharedServers = (
               ...(status === "changed" && agreed !== undefined ? { confirmedAs: agreed } : {}),
               ...(leftOutIn.length === 0 ? {} : { leftOutIn }),
               ...(unread ? { valuesUnread: true as const } : {}),
-              ...(names.length === 0
+              ...(names.length === 0 && !signsIn(server.server)
                 ? {}
                 : {
                     valuesNotFor:

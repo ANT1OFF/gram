@@ -1,8 +1,5 @@
 import {
-  confirmedSharedServers,
-  confirmShared,
   effectiveCheckout,
-  sharedListRevision,
   InvalidState,
   mcpScopeFor,
   mcpTargetOf,
@@ -20,13 +17,11 @@ import {
   type ConnectorToggleResult,
   type McpTarget,
   type RemoveConnectorPayload,
-  type SharedMcpServer,
-  type SharedConfirmed,
-  type SharedMcpServerState,
   type ThreadId,
 } from "@gram/contracts";
 
 import type { MockWorld } from "../mock-world";
+import { createSharedServersMock, type SharedServersMockControls } from "./shared-mock";
 import type { ConnectorsApi } from "./types";
 
 const HOSTED_DOCS = {
@@ -349,7 +344,7 @@ export class MockConnectors {
 const scope = (c: Connector) => (c.scope === undefined ? {} : { scope: c.scope });
 
 /** What the e2e specs read back through `window.gramMock`. */
-export interface ConnectorsMockControls {
+export interface ConnectorsMockControls extends SharedServersMockControls {
   /** What the app asked to add, config and targets included, so tests can check the payload. */
   readonly connectorAdds: AddConnectorPayload[];
   /** Each `listConfiguredConnectors` call, so tests can check nothing asked Codex to connect. */
@@ -361,38 +356,13 @@ export interface ConnectorsMockControls {
    * report it; a listing that finds it connected again clears it, as a status read does.
    */
   lapseConnector(threadId: ThreadId, name: string): void;
-  /**
-   * Writes `server` into the shared list past Gram, as a program editing the settings store would:
-   * in place of a stored server of its name, or `beside` it as a second of that name.
-   */
-  plantSharedServer(server: SharedMcpServer, options?: { readonly beside?: boolean }): void;
 }
 
 /** `ConnectorsApi` over `MockConnectors`, with what it was asked recorded for the specs. */
 export function createConnectorsMock(world: MockWorld): ConnectorsApi & ConnectorsMockControls {
   const connectors = new MockConnectors();
   const cold = (threadId: ThreadId) => world.summary(threadId).status === "cold";
-  let shared: ReadonlyArray<SharedMcpServer> = [];
-  let confirmed: ReadonlyArray<SharedMcpServer> = [];
-  const sharedState = (): SharedMcpServerState => {
-    const given = confirmedSharedServers(shared, confirmed);
-    return {
-      entries: shared.map((server) => {
-        const agreed = confirmed.find((each) => each.name === server.name);
-        if (given.includes(server)) return { server, status: "confirmed" };
-        return agreed === undefined
-          ? { server, status: "new" }
-          : { server, status: "changed", confirmedAs: agreed };
-      }),
-      revision: sharedListRevision(shared),
-    };
-  };
-  const keepShared = (decided: SharedConfirmed) => {
-    if (!decided.ok) throw new InvalidState({ message: decided.errors.join(" ") });
-    shared = decided.list;
-    confirmed = decided.confirmed;
-    return sharedState();
-  };
+  const sharedServers = createSharedServersMock((ms) => world.delay(ms));
   const connectorAdds: AddConnectorPayload[] = [];
   const configuredConnectorReads: ConfiguredConnectorsPayload[] = [];
   const catalogueReads: ConnectorCatalogue[] = [];
@@ -484,27 +454,6 @@ export function createConnectorsMock(world: MockWorld): ConnectorsApi & Connecto
       catalogueReads.push(catalogue);
       return catalogue;
     },
-    getSharedConnectors: async () => {
-      await world.delay(10);
-      return sharedState();
-    },
-    setSharedConnectors: async (servers, revision) => {
-      await world.delay(10);
-      if (revision !== sharedListRevision(shared))
-        throw new InvalidState({
-          message: "The list changed since this window read it, so nothing was saved.",
-        });
-      return keepShared(confirmShared(shared, confirmed, { save: servers }));
-    },
-    confirmSharedConnector: async (server) => {
-      await world.delay(10);
-      return keepShared(confirmShared(shared, confirmed, { confirm: server }));
-    },
-    plantSharedServer: (server, options) => {
-      shared = [
-        ...(options?.beside === true ? shared : shared.filter((each) => each.name !== server.name)),
-        server,
-      ];
-    },
+    ...sharedServers,
   };
 }

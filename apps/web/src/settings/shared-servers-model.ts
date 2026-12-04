@@ -12,6 +12,9 @@ import {
 import { agentLabel } from "@/agents/agent-display";
 import type { McpDraft } from "@/panels/mcp-config";
 
+/** The query the shared list is kept under. */
+export const SHARED_KEY = ["connectors-shared"] as const;
+
 /** Every agent Gram runs, in the order Settings names them. */
 export const SHARED_AGENTS: ReadonlyArray<AgentKind> = [
   "claude",

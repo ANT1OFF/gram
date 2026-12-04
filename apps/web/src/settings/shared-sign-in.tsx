@@ -1,0 +1,270 @@
+import type { SharedMcpServerEntry, SharedSignInStarted } from "@gram/contracts";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ExternalLink } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import { useApi } from "@/api/context";
+import type { SharedSignInClient } from "@/api/connectors/types";
+import { errorMessage } from "@/api/errors";
+import { openExternalUrl } from "@/api/open-external";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useMountEffect } from "@/lib/effects";
+
+import { hasMarks, SHARED_KEY, spell } from "./shared-servers-model";
+import { SpelledText } from "./spelled-text";
+
+type Page = Extract<SharedSignInStarted, { url: string }>;
+type NeedsClient = Extract<SharedSignInStarted, { needsClient: true }>;
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * Gram's sign-in to a confirmed server, under its row: it finds where the server signs in and
+ * names that host before the browser opens, then waits for the person to come back. Where the
+ * server lets Gram register no client, it says where to register one and takes its client ID and
+ * secret, for that issuer alone.
+ */
+export function SharedSignIn({
+  entry,
+  onDone,
+}: {
+  entry: SharedMcpServerEntry;
+  onDone: () => void;
+}) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const server = entry.server;
+  const [started, setStarted] = useState<SharedSignInStarted | undefined>();
+  const start = useMutation({
+    mutationFn: (client?: SharedSignInClient) => api.signInSharedConnector(server, client),
+    onSuccess: setStarted,
+  });
+  const finish = useMutation({
+    mutationFn: (attemptId: string) => api.finishSharedSignIn(attemptId),
+    onSuccess: (state) => {
+      queryClient.setQueryData(SHARED_KEY, state);
+      onDone();
+    },
+  });
+  useMountEffect(() => start.mutate(undefined));
+
+  const openPage = (page: Page) => {
+    void openExternalUrl(api, page.url);
+    if (!finish.isPending) finish.mutate(page.attemptId);
+  };
+  const error = start.error ?? finish.error;
+  const cancel = (
+    <Button size="sm" variant="ghost" onClick={onDone}>
+      Cancel
+    </Button>
+  );
+
+  return (
+    <div
+      role="group"
+      aria-label={`Sign in to ${server.name}`}
+      data-testid="shared-sign-in"
+      className="flex flex-col gap-2 rounded-md border border-border p-2 text-meta"
+    >
+      {started === undefined ? (
+        start.isPending && (
+          <p className="text-muted-foreground">Finding where {server.name} signs in…</p>
+        )
+      ) : "needsClient" in started ? (
+        <ClientForm
+          entry={entry}
+          asked={started}
+          busy={start.isPending}
+          cancel={cancel}
+          onSubmit={(client) => start.mutate(client)}
+        />
+      ) : (
+        <PageStep
+          entry={entry}
+          page={started}
+          waiting={finish.isPending}
+          cancel={cancel}
+          onOpen={() => openPage(started)}
+        />
+      )}
+      {error !== null && (
+        <p role="alert" className="text-destructive">
+          {errorMessage(error)}
+        </p>
+      )}
+      {(started === undefined || error !== null) && (
+        <div className="flex flex-wrap gap-2">
+          {error !== null && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                finish.reset();
+                setStarted(undefined);
+                start.mutate(undefined);
+              }}
+            >
+              Try again
+            </Button>
+          )}
+          {cancel}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PageStep({
+  entry,
+  page,
+  waiting,
+  cancel,
+  onOpen,
+}: {
+  entry: SharedMcpServerEntry;
+  page: Page;
+  waiting: boolean;
+  cancel: ReactNode;
+  onOpen: () => void;
+}) {
+  const server = entry.server;
+  const own = server.server.type === "http" ? hostOf(server.server.url) : "";
+  const at = spell(page.at);
+  return (
+    <>
+      <p>
+        {server.name} signs in at{" "}
+        <span className="font-mono font-medium">
+          <SpelledText pieces={at} />
+        </span>
+        {page.at !== own && (
+          <span className="text-muted-foreground">
+            , not at {own} itself. Go on only if you expect to sign in there.
+          </span>
+        )}
+      </p>
+      {hasMarks(at) && (
+        <p className="text-status-needs">
+          That host has characters outside plain ASCII, marked here by code point: some look like
+          others.
+        </p>
+      )}
+      {waiting && (
+        <p className="text-muted-foreground">
+          Finish signing in in your browser; Gram waits up to 10 minutes.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant={waiting ? "outline" : "default"} onClick={onOpen}>
+          <ExternalLink aria-hidden />
+          {waiting ? "Open the page again" : "Open sign-in page"}
+        </Button>
+        {cancel}
+      </div>
+    </>
+  );
+}
+
+function ClientForm({
+  entry,
+  asked,
+  busy,
+  cancel,
+  onSubmit,
+}: {
+  entry: SharedMcpServerEntry;
+  asked: NeedsClient;
+  busy: boolean;
+  cancel: ReactNode;
+  onSubmit: (client: SharedSignInClient) => void;
+}) {
+  const [id, setId] = useState("");
+  const [secret, setSecret] = useState("");
+  const at = spell(asked.at);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (id.trim() === "") return;
+    onSubmit({
+      id: id.trim(),
+      issuer: asked.issuer,
+      ...(secret.trim() === "" ? {} : { secret: secret.trim() }),
+    });
+  };
+  return (
+    <form
+      aria-label={`Client for ${entry.server.name}`}
+      className="flex flex-col gap-2"
+      onSubmit={submit}
+    >
+      {asked.changedFrom !== undefined && (
+        <p className="text-status-needs">
+          {entry.server.name} now signs in at{" "}
+          <span className="font-mono">
+            <SpelledText pieces={at} />
+          </span>
+          , not at <span className="font-mono">{asked.changedFrom}</span> where you registered Gram
+          before. Gram sends that client nowhere else.
+        </p>
+      )}
+      <p>
+        <span className="font-mono font-medium">
+          <SpelledText pieces={at} />
+        </span>{" "}
+        doesn&rsquo;t let Gram register itself. Register an OAuth app for Gram there, with the
+        redirect address <code className="font-mono">{asked.redirectUri}</code> (any port), then
+        enter its client ID, and its secret if it gave you one. Gram sends them only to{" "}
+        <span className="font-mono">
+          <SpelledText pieces={spell(asked.issuer)} />
+        </span>{" "}
+        and never shows the secret again.
+      </p>
+      {hasMarks(at) && (
+        <p className="text-status-needs">
+          That host has characters outside plain ASCII, marked here by code point: some look like
+          others.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Input
+          aria-label="Client ID"
+          placeholder="Client ID"
+          className="w-56 font-mono text-meta"
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          value={id}
+          onChange={(event) => setId(event.target.value)}
+        />
+        <Input
+          type="password"
+          aria-label="Client secret (if any)"
+          placeholder="Client secret, if any"
+          className="w-56 font-mono text-meta"
+          autoComplete="off"
+          spellCheck={false}
+          value={secret}
+          onChange={(event) => setSecret(event.target.value)}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="submit"
+          size="sm"
+          disabled={id.trim() === ""}
+          pending={busy}
+          pendingLabel="Starting…"
+        >
+          Sign in with this client
+        </Button>
+        {cancel}
+      </div>
+    </form>
+  );
+}

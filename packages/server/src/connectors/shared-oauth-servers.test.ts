@@ -50,6 +50,8 @@ describe("a shared MCP server Gram signs in to", () => {
         const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
         const saved = yield* rpc["connectors.shared.set"]({ servers: [tracker], revision }, LOCAL);
         expect(saved.entries[0]?.health).toBe("needs-sign-in");
+        // OpenCode and an older Claude Code get no proxied server, and the row says so.
+        expect(saved.entries[0]?.valuesNotFor).toEqual(["opencode", "older-claude"]);
         const targets = makeSharedProxyTargets({
           given: runtimes.sharedMcpServersOf,
           store,
