@@ -1,3 +1,5 @@
+import * as Redacted from "effect/Redacted";
+
 import { run, type RpcContext } from "../rpc-client";
 import type { ConnectorsApi } from "./types";
 
@@ -18,4 +20,25 @@ export const connectorsRpc = ({ client }: RpcContext): ConnectorsApi => ({
   setSharedConnectors: (servers, revision) =>
     run(client["connectors.shared.set"]({ servers, revision })),
   confirmSharedConnector: (server) => run(client["connectors.shared.confirm"]({ server })),
+  setSharedValue: (server, name, value) =>
+    run(client["connectors.shared.setValue"]({ server, name, value: Redacted.make(value) })),
+  removeSharedValue: (server, name) =>
+    run(client["connectors.shared.removeValue"]({ server, name })),
+  signInSharedConnector: (server, given) =>
+    run(
+      client["connectors.shared.signIn"]({
+        server,
+        ...(given === undefined
+          ? {}
+          : {
+              client: {
+                id: given.id,
+                issuer: given.issuer,
+                ...(given.secret === undefined ? {} : { secret: Redacted.make(given.secret) }),
+              },
+            }),
+      }),
+    ),
+  finishSharedSignIn: (attemptId) => run(client["connectors.shared.finishSignIn"]({ attemptId })),
+  signOutSharedConnector: (server) => run(client["connectors.shared.signOut"]({ server })),
 });

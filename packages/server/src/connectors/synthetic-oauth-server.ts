@@ -30,6 +30,8 @@ export interface SyntheticOAuthServer {
   issSupported: boolean;
   /** Send no `iss` with the code. */
   omitIss: boolean;
+  /** Answer every revocation with a server error. */
+  refuseRevoke: boolean;
   /** Answer its protected-resource metadata with a redirect to where it now is. */
   movedMetadata: boolean;
   /**
@@ -84,6 +86,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
     issSupported: false,
     omitIss: false,
     movedMetadata: false,
+    refuseRevoke: false,
   };
   let held: { arrive: () => void; released: Promise<void> } | undefined;
   const holdNextToken = () => {
@@ -206,6 +209,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
         }
         return answer(response, status, value);
       }
+      if (url.pathname === "/revoke" && state.refuseRevoke) return answer(response, 500, {});
       if (url.pathname === "/revoke") {
         const token = new URLSearchParams(body).get("token") ?? "";
         state.revoked.push(token);

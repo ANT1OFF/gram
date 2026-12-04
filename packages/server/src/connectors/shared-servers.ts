@@ -65,6 +65,10 @@ export const VALUE_NOT_KEPT =
 export const VALUES_NOT_FORGOTTEN =
   "Saved, but Gram couldn't forget the values it no longer gives from its key store. Save again, or restart Gram.";
 
+/** Why a sign-out was refused when the key store couldn't forget the sign-in. */
+export const SIGN_IN_NOT_FORGOTTEN =
+  "Gram couldn't forget the sign-in in its key store, so it is still signed in. Try again, or restart Gram.";
+
 /** Why a header value was refused: a header carries only plain ASCII, sent as typed. */
 export const HEADER_VALUE_REFUSED =
   "A key that goes in a header can only use plain ASCII letters, digits and punctuation. Check it was copied whole.";
@@ -96,12 +100,23 @@ const pruneValues = (
   );
 };
 
+const signsIn = (server: SharedMcpServer["server"]) =>
+  server.type === "http" && server.oauth === true;
+
 const oauthUrls = (list: ReadonlyArray<SharedMcpServer>) =>
   new Set(
     list.flatMap((each) =>
       each.server.type === "http" && each.server.oauth === true ? [each.server.url] : [],
     ),
   );
+
+const signOutReporting = (signIns: SharedSignIns, url: string, name: string) =>
+  Effect.gen(function* () {
+    const wasSignedIn = yield* signIns.signedIn(url);
+    const at = yield* signIns.signsInAt(url);
+    const revoked = yield* signIns.signOut(url);
+    return wasSignedIn && !revoked ? [{ name, at: at ?? new URL(url).host }] : [];
+  });
 
 const signOutRemoved = (
   signIns: SharedSignIns,
@@ -111,10 +126,19 @@ const signOutRemoved = (
   const kept = oauthUrls(now);
   return Effect.forEach(
     [...oauthUrls(was)].filter((url) => !kept.has(url)),
-    (url) => signIns.signOut(url),
-    { discard: true },
-  );
+    (url) =>
+      signOutReporting(
+        signIns,
+        url,
+        was.find((each) => each.server.type === "http" && each.server.url === url)?.name ?? url,
+      ),
+  ).pipe(Effect.map((each) => each.flat()));
 };
+
+const withNotRevoked = (
+  state: SharedMcpServerState,
+  notRevoked: ReadonlyArray<{ readonly name: string; readonly at: string }>,
+): SharedMcpServerState => (notRevoked.length === 0 ? state : { ...state, notRevoked });
 
 const healthOf = (
   server: SharedMcpServer["server"],
@@ -236,7 +260,7 @@ export const makeSharedServers = (
               ...(status === "changed" && agreed !== undefined ? { confirmedAs: agreed } : {}),
               ...(leftOutIn.length === 0 ? {} : { leftOutIn }),
               ...(unread ? { valuesUnread: true as const } : {}),
-              ...(names.length === 0
+              ...(names.length === 0 && !signsIn(server.server)
                 ? {}
                 : {
                     valuesNotFor:
@@ -302,10 +326,12 @@ export const makeSharedServers = (
           Effect.retry({ times: 1 }),
           Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
         );
-        yield* signOutRemoved(signIns, [...before, ...confirmed], decided.list).pipe(
-          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
-        );
-        return yield* state();
+        const notRevoked = yield* signOutRemoved(
+          signIns,
+          [...before, ...confirmed],
+          decided.list,
+        ).pipe(Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })));
+        return withNotRevoked(yield* state(), notRevoked);
       });
 
     const set = ({ servers, revision }: SetSharedMcpServers) => write(revision, { save: servers });
@@ -437,12 +463,12 @@ export const makeSharedServers = (
 
     const signOut = ({ server }: SignInSharedMcpServer) =>
       Effect.gen(function* () {
-        const { url } = yield* oauthEntry(server);
-        yield* signIns
-          .signOut(url)
-          .pipe(Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })));
+        const { entry, url } = yield* oauthEntry(server);
+        const notRevoked = yield* signOutReporting(signIns, url, entry.name).pipe(
+          Effect.mapError(() => new InvalidState({ message: SIGN_IN_NOT_FORGOTTEN })),
+        );
         yield* restartFor(url, true);
-        return yield* state();
+        return withNotRevoked(yield* state(), notRevoked);
       });
 
     return { set, confirm, state, setValue, removeValue, signIn, finishSignIn, signOut };

@@ -11,8 +11,16 @@ import type {
   RemoveConnectorPayload,
   SharedMcpServer,
   SharedMcpServerState,
+  SharedSignInStarted,
   ThreadId,
 } from "@gram/contracts";
+
+/** An OAuth app the person registered for Gram at `issuer`, which `needsClient` named. */
+export interface SharedSignInClient {
+  readonly id: string;
+  readonly secret?: string;
+  readonly issuer: string;
+}
 
 /** `connectors.*`: a thread's live MCP connectors, and each agent's configured servers. */
 export interface ConnectorsApi {
@@ -57,4 +65,27 @@ export interface ConnectorsApi {
   ): Promise<SharedMcpServerState>;
   /** Confirms `server` exactly as the person was shown it, so agents get it while it is stored so. */
   confirmSharedConnector(server: SharedMcpServer): Promise<SharedMcpServerState>;
+  /**
+   * Keeps `value` for the value `name` that `server`, as the person was shown it, takes. It goes
+   * once to Gram's key store and is never sent back.
+   */
+  setSharedValue(
+    server: SharedMcpServer,
+    name: string,
+    value: string,
+  ): Promise<SharedMcpServerState>;
+  /** Forgets the value for `name` that `server` takes. */
+  removeSharedValue(server: SharedMcpServer, name: string): Promise<SharedMcpServerState>;
+  /**
+   * Starts Gram's own sign-in to `server`: its page and the host it signs in at, or that the person
+   * registers an OAuth app for Gram first and signs in again with `client`.
+   */
+  signInSharedConnector(
+    server: SharedMcpServer,
+    client?: SharedSignInClient,
+  ): Promise<SharedSignInStarted>;
+  /** Waits, up to ten minutes, for the person to come back from the sign-in page. */
+  finishSharedSignIn(attemptId: string): Promise<SharedMcpServerState>;
+  /** Signs Gram out of `server`, revoking its access where the server allows it. */
+  signOutSharedConnector(server: SharedMcpServer): Promise<SharedMcpServerState>;
 }

@@ -28,6 +28,8 @@ import { useNow } from "@/lib/use-now";
 
 import { ConfirmStrip } from "./confirm-strip";
 import { RowMenuButton, type RowAction } from "./row-menu";
+import { agentNotGiven, keptCredentialFate } from "./shared-credentials-model";
+import { ConfirmedServerRow } from "./shared-server-row";
 import { SettingsGroup } from "./settings-group";
 import {
   agentsText,
@@ -35,17 +37,16 @@ import {
   definitionLines,
   hasMarks,
   readPaste,
-  rowNotes,
   SHARED_AGENTS,
+  SHARED_KEY,
+  spell,
   spelledKey,
   whereSpelled,
   whyNotConfirmable,
   withAgent,
   type DefinitionLine,
-  type Spelled,
 } from "./shared-servers-model";
-
-const SHARED_KEY = ["connectors-shared"] as const;
+import { SpelledText } from "./spelled-text";
 
 const FILTER_FROM_SERVERS = 8;
 
@@ -62,23 +63,6 @@ function useSettled(ms: number): boolean {
   const now = useNow(!settled, undefined, ms / 4);
   if (!settled && now - since >= ms) setSettled(true);
   return settled;
-}
-
-/** `pieces` as text, each marked character a chip a screen reader names. */
-export function SpelledText({ pieces }: { pieces: Spelled }) {
-  return pieces.map((piece, i) =>
-    "text" in piece ? (
-      <span key={`${i}t`}>{piece.text}</span>
-    ) : (
-      <mark
-        key={`${i}m`}
-        aria-label={`character ${piece.mark}`}
-        className="mx-px rounded-sm border border-status-needs/60 bg-transparent px-0.5 font-sans text-status-needs"
-      >
-        {piece.mark}
-      </mark>
-    ),
-  );
 }
 
 /**
@@ -140,6 +124,7 @@ export function SharedServersSection({
   const [name, setName] = useState<string | undefined>();
   const [removing, setRemoving] = useState<{ index: number; name: string } | undefined>();
   const [filter, setFilter] = useState("");
+  const [notRevoked, setNotRevoked] = useState<NonNullable<SharedMcpServerState["notRevoked"]>>([]);
   const errorId = useId();
   const nameErrorId = useId();
   const read = readPaste(text, servers);
@@ -256,6 +241,20 @@ export function SharedServersSection({
                 </p>
               )}
             </form>
+            {notRevoked.map((each) => (
+              <p
+                key={each.name}
+                className="text-meta text-status-needs"
+                data-testid="shared-server-not-revoked"
+              >
+                Removed {each.name} and signed Gram out here, but{" "}
+                <span className="font-mono">
+                  <SpelledText pieces={spell(each.at)} />
+                </span>{" "}
+                didn&rsquo;t confirm it revoked Gram&rsquo;s access. Remove Gram from the apps your
+                account there has allowed.
+              </p>
+            ))}
             {save.error && (
               <p role="alert" className="text-meta text-destructive">
                 {errorMessage(save.error)}
@@ -289,34 +288,23 @@ export function SharedServersSection({
                       className="flex flex-col gap-2 px-3 py-2"
                     >
                       {entry.status === "confirmed" ? (
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                          <div className="flex min-w-0 flex-1 basis-60 flex-col">
-                            <span
-                              className={
-                                server.off === true
-                                  ? "font-mono text-meta text-muted-foreground"
-                                  : "font-mono text-meta"
-                              }
-                            >
-                              {server.name}
-                            </span>
-                            <span className="text-meta break-words text-muted-foreground">
-                              <SpelledText pieces={whereSpelled(server)} />
-                              {rowNotes(server, agents, entry.leftOutIn).map(
-                                (note) => ` · ${note}`,
-                              )}
-                            </span>
-                          </div>
-                          <AgentsMenu
-                            server={server}
-                            busy={save.isPending}
-                            onChange={(next) => replace(index, next)}
-                          />
-                          <RowMenuButton
-                            label={`${server.name} actions`}
-                            actions={removeAction(index, server.name)}
-                          />
-                        </div>
+                        <ConfirmedServerRow
+                          entry={entry}
+                          agents={agents}
+                          busy={save.isPending}
+                          agentsMenu={
+                            <AgentsMenu
+                              entry={entry}
+                              server={server}
+                              busy={save.isPending}
+                              onChange={(next) => replace(index, next)}
+                            />
+                          }
+                          removeActions={removeAction(index, server.name)}
+                          onSave={(next) =>
+                            save.mutateAsync(servers.map((each, i) => (i === index ? next : each)))
+                          }
+                        />
                       ) : (
                         <Unconfirmed
                           key={canonicalSharedList([server])}
@@ -339,13 +327,23 @@ export function SharedServersSection({
                       {removing?.index === index && removing.name === server.name && (
                         <ConfirmStrip
                           label={`Remove ${server.name}`}
-                          message={`Remove ${server.name}? No agent gets it from its next session. Each agent's own servers stay.`}
+                          message={[
+                            `Remove ${server.name}? No agent gets it from its next session. Each agent's own servers stay.`,
+                            keptCredentialFate(entry, true),
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                           confirm="Remove server"
                           busy={save.isPending}
                           onConfirm={() =>
                             save.mutate(
                               servers.filter((_, i) => i !== index),
-                              { onSuccess: () => setRemoving(undefined) },
+                              {
+                                onSuccess: (state) => {
+                                  setRemoving(undefined);
+                                  setNotRevoked(state.notRevoked ?? []);
+                                },
+                              },
                             )
                           }
                           onKeep={() => setRemoving(undefined)}
@@ -438,10 +436,12 @@ function Preview({
 }
 
 function AgentsMenu({
+  entry,
   server,
   busy,
   onChange,
 }: {
+  entry: SharedMcpServerEntry;
   server: SharedMcpServer;
   busy: boolean;
   onChange: (server: SharedMcpServer) => void;
@@ -473,6 +473,9 @@ function AgentsMenu({
             onCheckedChange={(checked) => onChange(withAgent(server, agent, checked))}
           >
             {agentLabel(agent)}
+            {agentNotGiven(entry, agent) !== undefined && (
+              <span className="text-muted-foreground"> · {agentNotGiven(entry, agent)}</span>
+            )}
           </MenuCheckboxItem>
         ))}
         <MenuSeparator />
@@ -543,7 +546,9 @@ function Unconfirmed({
               ? `${entry.status === "new" ? "Added" : "Changed"} outside Gram, and Gram can't give it to agents as it's written: ${unconfirmable} Remove it, and add it again here if you want it.`
               : entry.status === "new"
                 ? "Added outside Gram. No agent gets it until you confirm it, as it reads here."
-                : "Changed outside Gram. No agent gets it until you confirm it, as it reads here."}
+                : `Changed outside Gram. No agent gets it until you confirm it, as it reads here.${
+                    keptCredentialFate(entry) === undefined ? "" : ` ${keptCredentialFate(entry)}`
+                  }`}
           {marked && ` ${MARKED}`}
         </span>
         <DefinitionList lines={definitionLines(server, entry.confirmedAs)} />

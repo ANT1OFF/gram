@@ -81,9 +81,10 @@ export const SharedMcpServerEntry = Schema.Struct({
   /** Gram couldn't read its key store, so it can't say which values are set; none is given. */
   valuesUnread: Schema.optionalKey(Schema.Literal(true)),
   /**
-   * Where a stdio server with values isn't given even so: OpenCode (it would hand them to every
-   * program it starts), a folder the person hasn't said they trust (a launcher could run the
-   * folder's own program), and Claude Code before 2.1.330 (it would take them on its command line).
+   * Where a server with values or a sign-in isn't given even so: OpenCode (it would hand them to
+   * every program it starts), a folder the person hasn't said they trust (a stdio server's
+   * launcher could run the folder's own program), and Claude Code before 2.1.330 (it would take
+   * them on its command line).
    */
   valuesNotFor: Schema.optionalKey(
     Schema.Array(Schema.Literals(["opencode", "folder-not-trusted", "older-claude"])),
@@ -96,7 +97,10 @@ export const SharedMcpServerEntry = Schema.Struct({
   health: Schema.optionalKey(
     Schema.Literals(["working", "needs-key", "needs-sign-in", "refused", "failing"]),
   ),
-  /** For an OAuth server Gram has signed in to or tried: the host the sign-in happens at. */
+  /**
+   * For an OAuth server Gram has signed in to or tried: where the sign-in happens, its host with the
+   * issuer's path when it has one (`issuerLabel`).
+   */
   signsInAt: Schema.optionalKey(Schema.String),
   /** Each value it names, and whether Gram has one for it as it stands; never the value. */
   values: Schema.optionalKey(
@@ -109,6 +113,14 @@ export type SharedMcpServerEntry = typeof SharedMcpServerEntry.Type;
 export const SharedMcpServerState = Schema.Struct({
   entries: Schema.Array(SharedMcpServerEntry),
   revision: Schema.String,
+  /**
+   * In the answer to a sign-out, or a save that removed a server Gram was signed in to: each such
+   * server whose sign-in service didn't confirm it revoked Gram's access, named with where (`at`),
+   * so the person can remove it there. Gram has forgotten the sign-in either way.
+   */
+  notRevoked: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, at: Schema.String })),
+  ),
 });
 export type SharedMcpServerState = typeof SharedMcpServerState.Type;
 
@@ -153,10 +165,10 @@ export const SignInSharedMcpServer = Schema.Struct({
 export type SignInSharedMcpServer = typeof SignInSharedMcpServer.Type;
 
 /**
- * The page the person signs in on, the host `at` it signs in at, and the attempt
+ * The page the person signs in on, where `at` it signs in (host, and path when it has one), and the attempt
  * `connectors.shared.finishSignIn` waits for; or, where the server doesn't let Gram register
  * itself, that the person registers an OAuth app for Gram at `issuer` (host `at`) with
- * `redirectUri` and signs in again giving its client ID and that issuer. `changedFrom` is the host
+ * `redirectUri` and signs in again giving its client ID and that issuer. `changedFrom` is where
  * they registered one at before, when the server now signs in elsewhere.
  */
 export const SharedSignInStarted = Schema.Union([

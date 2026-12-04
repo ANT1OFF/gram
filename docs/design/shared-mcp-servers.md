@@ -138,6 +138,20 @@ per-agent servers stay below it as they are today. The page is mocked first
 Embedders that mount Settings see a new section above the existing table and no removed or
 renamed `data-testid`.
 
+A confirmed row with a key or a sign-in says how it stands under its address: what Gram adds
+from its key store, "Signed in at" the issuer's host, what it still needs (with Add key or Sign
+in beside the agents menu), that the server refused its key or couldn't be reached on the last
+call, or that Gram can't read its key store. A key is entered once in the row's strip, into a
+password field, and never shown again; the strip says that a value under 8 characters, a
+number, `true` or `false` is taken out of agents' messages only after its `NAME=` or `NAME:`.
+The row's menu adds a key (naming a header or variable the definition gains), replaces or
+removes one, turns on Sign in with OAuth, and signs out. Sign in names the host the sign-in
+happens at before the browser opens, and says when it isn't the server's own host; where the
+server registers no client, it names the issuer and the redirect address and takes the client
+ID and secret for that issuer alone. A folded line under the row names the agents and folders
+that don't get it (`valuesNotFor`) and why, and for a program with values lists the project
+folders not yet trusted, each with Trust.
+
 ### Threat model of the confirmed list
 
 The guard is against an agent, or another program running as the person, editing Gram's
