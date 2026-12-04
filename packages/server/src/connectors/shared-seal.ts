@@ -11,6 +11,8 @@ import {
   type VaultPort,
 } from "../gateway/key-vault.ts";
 import { makeSharedValueStore, type SharedValueStore } from "./shared-values.ts";
+import { makeSharedOAuthStore, type SharedOAuthStore } from "./shared-oauth.ts";
+import { makeSharedSignIns, type SharedSignIns } from "./shared-sign-ins.ts";
 
 /** Where the servers the person confirmed are kept in Gram's key vault. */
 export const SHARED_SEAL_REF = "shared-mcp:confirmed";
@@ -72,6 +74,7 @@ export const makeSharedSeal = (vault: KeyVault): SharedSeal => {
 let vault: KeyVault | undefined;
 let shared: SharedSeal | undefined;
 let values: SharedValueStore | undefined;
+let signIns: SharedSignIns | undefined;
 
 const processVault = (): KeyVault => {
   if (vault === undefined) {
@@ -97,9 +100,24 @@ export const sharedValueStore = (): SharedValueStore => {
   return values;
 };
 
-/** Starts this process's seal and values afresh, as a new server would: each test is one. */
+/** This process's OAuth sign-ins to shared servers, over the same key vault as `sharedSeal`. */
+export const sharedSignIns = (): SharedSignIns => {
+  signIns ??= makeSharedSignIns(makeSharedOAuthStore(processVault()));
+  return signIns;
+};
+
+/** Starts this process's seal, values and sign-ins afresh, as a new server would: each test is one. */
 export const forgetSharedSeal = (): void => {
   vault = undefined;
   shared = undefined;
   values = undefined;
+  signIns = undefined;
+};
+
+/** Replaces this process's sign-ins with `made` over its vault: a test's synthetic OAuth server. */
+export const useSharedSignIns = (
+  made: (store: SharedOAuthStore) => SharedSignIns,
+): SharedSignIns => {
+  signIns = made(makeSharedOAuthStore(processVault()));
+  return signIns;
 };

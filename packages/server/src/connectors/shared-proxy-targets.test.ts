@@ -8,7 +8,7 @@ import { connectorHandlers, localAppConnectorWrites } from "../rpc/handlers/conn
 import { RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { makeSharedProxyTargets } from "./shared-proxy.ts";
-import { forgetSharedSeal, sharedSeal, sharedValueStore } from "./shared-seal.ts";
+import { forgetSharedSeal, sharedSeal, sharedSignIns, sharedValueStore } from "./shared-seal.ts";
 
 const KEY = "synthetic-key-9b41e0";
 const DOCS: SharedMcpServer = {
@@ -35,6 +35,7 @@ describe("where Gram's shared MCP proxy sends a thread's request", () => {
         store,
         seal: sharedSeal(),
         values: sharedValueStore(),
+        signIns: sharedSignIns(),
       });
       const thread = yield* runtimes.create({
         projectRoot: "/work/repo",

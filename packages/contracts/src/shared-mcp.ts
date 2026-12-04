@@ -69,6 +69,7 @@ export const sharedServersForSession = (
   list: ReadonlyArray<SharedMcpServer>,
   session: SharedServerSession,
   valuesOf: SharedValuesOf = () => undefined,
+  signedIn: (entry: SharedMcpServer) => boolean = () => false,
 ): ReadonlyArray<SessionMcpServer> => {
   if (!session.local || session.confined || session.audience === "dream") return [];
   if (session.audience === "orchestrator" && session.mcpAllowlist === undefined) return [];
@@ -87,9 +88,10 @@ export const sharedServersForSession = (
       return [];
     if (server.type === "http") {
       const http = { type: "http" as const, name, url: server.url };
-      if ((server.headers ?? []).length === 0) return [http];
+      if ((server.headers ?? []).length === 0 && server.oauth !== true) return [http];
       if (valuesWithheld(session).includes("opencode")) return [];
-      return sharedValuesFor(entry, valuesOf(entry)) === undefined
+      return sharedValuesFor(entry, valuesOf(entry)) === undefined ||
+        (server.oauth === true && !signedIn(entry))
         ? []
         : [{ ...http, viaProxy: true }];
     }
@@ -116,6 +118,7 @@ export const sharedServersForThread = (
     readonly noSharedServers?: boolean | undefined;
   },
   valuesOf?: SharedValuesOf,
+  signedIn?: (entry: SharedMcpServer) => boolean,
 ): ReadonlyArray<SessionMcpServer> =>
   policy.noSharedServers === true
     ? []
@@ -129,6 +132,7 @@ export const sharedServersForThread = (
           confined: policy.confineWrites === true,
         },
         valuesOf,
+        signedIn,
       );
 
 export type SharedCheck =
@@ -143,6 +147,7 @@ const transportOf = (server: SharedMcpTransport, url: string | undefined): Share
         ...(server.headers === undefined || server.headers.length === 0
           ? {}
           : { headers: [...new Set(server.headers.map((each) => each.toLowerCase()))] }),
+        ...(server.oauth === true ? { oauth: true } : {}),
       }
     : {
         type: "stdio",
@@ -189,6 +194,13 @@ export const checkSharedServers = (
     } else {
       const headers = entry.server.headers ?? [];
       errors.push(...headers.flatMap((each) => headerNameError(name, each)));
+      if (
+        entry.server.oauth === true &&
+        headers.some((each) => each.toLowerCase() === "authorization")
+      )
+        errors.push(
+          `${name}: Gram puts the sign-in's token in Authorization, so a key can't go there.`,
+        );
       if (headers.length > MCP_PROPOSAL_LIMITS.headers)
         errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.headers} headers.`);
     }
@@ -225,6 +237,7 @@ const canonicalEntry = (entry: SharedMcpServer) => {
     [...(entry.offFor ?? [])].toSorted(),
     ...(env.length === 0 ? [] : [{ env: [...new Set(env)].toSorted() }]),
     ...(headers.length === 0 ? [] : [{ headers: headers.toSorted() }]),
+    ...(entry.server.type === "http" && entry.server.oauth === true ? [{ oauth: true }] : []),
   ];
 };
 
