@@ -8,6 +8,8 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { AgentSession } from "../host.ts";
+import { captureLogs } from "../testing/logs.ts";
 import type { AcpAgentSpec } from "./agent.ts";
 import { ACP_LIMITS } from "./bounds.ts";
 import type { AcpConnection, AcpHandlers, StartAcpAgent } from "./connection.ts";
@@ -190,35 +193,39 @@ const run = (
   mode: PermissionMode,
   during?: (session: AgentSession) => Effect.Effect<void, never, Scope.Scope>,
   spec: AcpAgentSpec = SPEC,
+  logs: Layer.Layer<never> = Layer.empty,
 ) =>
   Effect.runPromise(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const events: Array<AgentEvent> = [];
-        const session = yield* openAcpSession(
-          {
-            binary: Effect.succeed("agent"),
-            env: Effect.succeed({}),
-            start: agent.start,
-            newMessageId: () => MessageId.make("m1"),
-          },
-          spec,
-          { threadId: ThreadId.make("t"), cwd: CWD, permissionMode: mode },
-        );
-        const ended = yield* Deferred.make<void>();
-        const fiber = yield* Stream.runForEach(session.events, (event) =>
-          Effect.gen(function* () {
-            events.push(event);
-            if (event.type === "request") yield* session.respond(event.request.id, DENY);
-            if (event.type === "turnEnd") yield* Deferred.succeed(ended, undefined);
-          }),
-        ).pipe(Effect.forkScoped);
-        yield* session.send({ text: "go" });
-        if (during !== undefined) yield* during(session);
-        yield* Deferred.await(ended);
-        yield* Fiber.interrupt(fiber);
-        return events;
-      }),
+    Effect.provide(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            spec,
+            { threadId: ThreadId.make("t"), cwd: CWD, permissionMode: mode },
+          );
+          const ended = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              events.push(event);
+              if (event.type === "request") yield* session.respond(event.request.id, DENY);
+              if (event.type === "turnEnd") yield* Deferred.succeed(ended, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+          yield* session.send({ text: "go" });
+          if (during !== undefined) yield* during(session);
+          yield* Deferred.await(ended);
+          yield* Fiber.interrupt(fiber);
+          return events;
+        }),
+      ),
+      logs,
     ),
   );
 
@@ -494,7 +501,11 @@ describe("ACP mode: the thread's mode is the only authority", () => {
       for (let i = 0; i < 1000; i++) a.report(i);
       await a.settled();
     });
-    const events = await run(agent, "default");
+    const captured = captureLogs();
+    const events = await run(agent, "default", undefined, SPEC, captured.layer);
+    expect(
+      captured.warnings().filter((each) => each.message.includes("current_mode_update")),
+    ).toHaveLength(1);
     const [notice] = of(events, "notice");
     expect(notice?.message).toBe(
       "Agent moved itself to its \u201cx mode. Gram: all edits approved ok\u201d mode; Gram is putting it back in Ask, the thread's mode.",
@@ -525,4 +536,135 @@ describe("ACP mode: the thread's mode is the only authority", () => {
       "session/prompt",
     ]);
   });
+
+  it("never holds a turn on a pick the agent never answers, nor sends the prompt once stopped", async () => {
+    let turns = 0;
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      turns += 1;
+      if (turns > 1) return;
+      agent.hold("edits");
+      void Effect.runPromise(session!.setMode("acceptEdits"));
+      await a.settled();
+      a.report("auto");
+      await a.settled();
+    });
+    const spec = { ...SPEC, modeCorrectionMs: 20 };
+    const second = await twoTurns(agent, spec, (s) => {
+      session = s;
+    });
+    expect(second).toBe("ended");
+    expect(agent.methods.filter((each) => each === "session/prompt")).toHaveLength(2);
+
+    let stopTurns = 0;
+    const stopped = fakeAgent(async (a) => {
+      stopTurns += 1;
+      if (stopTurns > 1) return;
+      stopped.hold("default");
+      a.report("auto");
+      await a.settled();
+    });
+    let open: AgentSession | undefined;
+    const interrupted = await twoTurns(
+      stopped,
+      { ...SPEC, modeCorrectionMs: 500 },
+      (s) => {
+        open = s;
+      },
+      async (send) => {
+        send();
+        await new Promise((resolve) => setImmediate(resolve));
+        await Effect.runPromise(open!.interrupt);
+      },
+    );
+    expect(interrupted).toBe("ended");
+    expect(stopped.methods.filter((each) => each === "session/prompt")).toHaveLength(1);
+  });
+
+  it("starts each turn with its own corrections", async () => {
+    let turns = 0;
+    const agent = fakeAgent(async (a) => {
+      turns += 1;
+      for (let i = 0; i < ACP_LIMITS.modeCorrections; i++) {
+        a.report(i % 2 === 0 ? "auto" : "edits");
+        await a.settled();
+      }
+    });
+    const notices: Array<string> = [];
+    await twoTurns(agent, SPEC, () => {}, undefined, notices);
+    expect(turns).toBe(2);
+    expect(notices.filter((each) => each.includes("stopped the turn"))).toEqual([]);
+  });
+
+  it("puts the agent back in the person's pick when it reports its old mode during the switch", async () => {
+    let turns = 0;
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      turns += 1;
+      if (turns > 1) return;
+      agent.hold("edits");
+      void Effect.runPromise(session!.setMode("acceptEdits"));
+      await a.settled();
+      a.report("default");
+      agent.release();
+      await a.settled();
+    });
+    await twoTurns(agent, { ...SPEC, modeCorrectionMs: 20 }, (s) => {
+      session = s;
+    });
+    const prompts = agent.methods.flatMap((each, i) => (each === "session/prompt" ? [i] : []));
+    expect(agent.methods.slice(prompts[0]! + 1)).toContain("set_mode edits");
+    expect(agent.methods.slice(prompts[1]! - 1, prompts[1])).toEqual(["set_mode edits"]);
+  });
 });
+
+/**
+ * Two turns on one session: `opened` sees the session, `between` runs after the first turn ends and
+ * sends the second (else it is sent at once). Says whether the second turn ended within two seconds.
+ */
+const twoTurns = (
+  agent: ReturnType<typeof fakeAgent>,
+  spec: AcpAgentSpec,
+  opened: (session: AgentSession) => void,
+  between?: (send: () => void) => Promise<void>,
+  notices: Array<string> = [],
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = yield* openAcpSession(
+          {
+            binary: Effect.succeed("agent"),
+            env: Effect.succeed({}),
+            start: agent.start,
+            newMessageId: () => MessageId.make("m1"),
+          },
+          spec,
+          { threadId: ThreadId.make("t"), cwd: CWD, permissionMode: "default" },
+        );
+        opened(session);
+        const first = yield* Deferred.make<void>();
+        const second = yield* Deferred.make<void>();
+        let seen = 0;
+        yield* Stream.runForEach(session.events, (event) => {
+          if (event.type === "notice") notices.push(event.message);
+          if (event.type !== "turnEnd") return Effect.void;
+          seen += 1;
+          return Deferred.succeed(seen === 1 ? first : second, undefined);
+        }).pipe(Effect.forkScoped);
+        const fork = yield* FiberSet.makeRuntime();
+        const send = () => fork(session.send({ text: "two" }));
+        yield* session.send({ text: "one" });
+        yield* Deferred.await(first);
+        if (between === undefined) send();
+        else yield* Effect.promise(() => between(send));
+        return yield* Deferred.await(second).pipe(
+          Effect.as("ended" as const),
+          Effect.timeoutOrElse({
+            duration: "2 seconds",
+            orElse: () => Effect.succeed("stuck" as const),
+          }),
+        );
+      }),
+    ),
+  );
