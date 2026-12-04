@@ -75,6 +75,12 @@ export interface OpenSessionOptions {
    * `onWait` reports the wait without opening a session or sending a provider request.
    */
   readonly waitForPreviousSession?: { readonly onWait: Effect.Effect<void> };
+  /**
+   * Runs when the open failed on the link to a joined machine, before any turn, and Gram waits for
+   * the machine to dial in again to try once more: the start says it is waiting. Stays on the
+   * control plane; a host never sees it.
+   */
+  readonly onMachineWait?: Effect.Effect<void>;
   /** With `resumeId`: continue in a new agent session instead of appending to the original. */
   readonly fork?: boolean;
   /** With `resumeId`: keep the conversation only up to and including this message UUID (rewind). */
