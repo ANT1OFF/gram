@@ -1777,6 +1777,8 @@ export const wakeWorthy = (event: WakeEvent): string | undefined => {
       if (event.error === undefined) return `${label(event.worker)} is in error`;
       if (isSpendCap(event.error))
         return `${label(event.worker)} is paused at its spend cap: "${flatten(event.error.text)}"; only a person raising the cap moves it`;
+      if (event.error.refused === true)
+        return `${label(event.worker)} was refused by its provider's safety policy: "${flatten(event.error.text)}"; its session still takes messages, but the same request sent again is refused again: give the task to a worker on another agent, or ask the user`;
       const status =
         event.error.httpStatus === undefined ? "" : ` (HTTP ${event.error.httpStatus})`;
       return `${label(event.worker)} is in error, ${event.error.kind}${status}: "${flatten(event.error.text)}"`;

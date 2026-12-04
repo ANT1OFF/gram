@@ -1,12 +1,13 @@
-import type {
-  BabysitStopReason,
-  OrchestratorLedger,
-  ThreadId,
-  ThreadSummary,
-  SavedWork,
-  ThreadError,
-  WorkerError,
-  WorkspaceId,
+import {
+  isProviderRefusal,
+  type BabysitStopReason,
+  type OrchestratorLedger,
+  type ThreadId,
+  type ThreadSummary,
+  type SavedWork,
+  type ThreadError,
+  type WorkerError,
+  type WorkspaceId,
 } from "@gram/contracts";
 
 import { STOP_REASON_TEXT } from "@/panels/review/babysit-model";
@@ -16,6 +17,15 @@ import { failureLabel } from "@/thread/failure-kinds";
 import { MACHINE_LOST_TAG, machineLostDetail } from "@/thread/saved-work-words";
 
 import { liveWorkerEntry, workerTitle } from "./board-model";
+
+/** The provider's safety policy refused the turn: the ledger says so, a thread error by its code. */
+const refusedByProvider = (error: WorkerError | ThreadError): boolean =>
+  "retryable" in error
+    ? isProviderRefusal({
+        retryable: error.retryable === true,
+        code: "code" in error ? error.code : undefined,
+      })
+    : error.refused === true;
 
 /**
  * What a stopped Watch PR (babysit) reads as in the Inbox: the watch stopped, in plain words, not a
@@ -84,7 +94,7 @@ const errorItem = (
     failure: {
       ...failure,
       kind: "error",
-      tag: failureLabel(error.kind, undefined, error.httpStatus),
+      tag: failureLabel(error.kind, undefined, error.httpStatus, refusedByProvider(error)),
       error,
       at,
     },

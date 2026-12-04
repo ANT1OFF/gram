@@ -1,5 +1,6 @@
 import {
   type GramUIMessage,
+  isProviderRefusal,
   KEPT_WORK_GONE_CODE,
   type ThreadError,
   type ThreadId,
@@ -104,7 +105,7 @@ function EarlierAttempts({ earlier }: { earlier: readonly EarlierAttempt[] }) {
               <span className="font-medium text-foreground">
                 {`Attempt ${attempt} · ${formatStamp(error.at)}`}
               </span>
-              {` · ${failureLabel(error.kind, error.retryable)}`}
+              {` · ${failureLabel(error.kind, error.retryable, undefined, isProviderRefusal(error))}`}
               <p className="break-words">{error.text}</p>
             </li>
           ))}
@@ -219,7 +220,7 @@ function ErrorCard({
             <CollapsibleContent className="gram-collapse">
               <div className="mt-1 border-l border-border pl-3">
                 <p data-testid="agent-error-history" className="text-meta break-words">
-                  {failureLabel(error.kind, error.retryable)}
+                  {failureLabel(error.kind, error.retryable, undefined, isProviderRefusal(error))}
                   {attempt !== undefined && attempt.attempt > 1 && ` · attempt ${attempt.attempt}`}
                   {` · ${formatStamp(error.at)}: `}
                   {error.text}
@@ -243,7 +244,7 @@ function ErrorCard({
       ? early
         ? `${USAGE_LIMIT_SHORT} · resets ${resetText(retryAt, now)}`
         : USAGE_LIMIT
-      : failureLabel(error.kind, error.retryable, error.httpStatus);
+      : failureLabel(error.kind, error.retryable, error.httpStatus, isProviderRefusal(error));
   const canRetryNow = text !== undefined && (error.retryable || !early);
   const throttledAgain =
     limited && repeat && error.retryable && !early && current && retried === undefined && !waiting;

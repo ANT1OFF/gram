@@ -1,6 +1,7 @@
 import {
   KEPT_WORK_GONE_CODE,
   MODEL_NOT_GRANTED,
+  isProviderRefusal,
   isSpendCap,
   THREAD_ERROR_TEXT_MAX,
   type AgentFailure,
@@ -160,7 +161,9 @@ export const failureText = (
           ? "The agent kept retrying without reaching the model API, so Gram stopped the turn. Send again once the connection is back."
           : `Couldn't reach the model API${status}. Check the connection and try again.`;
       case "unknown": {
-        const lead = `The turn failed${status}: `;
+        const lead = isProviderRefusal(failure)
+          ? "The provider's safety policy refused this turn. Sending it again unchanged won't help. It said: "
+          : `The turn failed${status}: `;
         return `${lead}${excerpt(detail, THREAD_ERROR_TEXT_MAX - lead.length)}`;
       }
     }

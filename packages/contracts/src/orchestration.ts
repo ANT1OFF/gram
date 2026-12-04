@@ -487,6 +487,11 @@ export const WorkerError = Schema.Struct({
   text: Schema.String,
   /** The joined machine it ran on was lost (`ThreadError.machineLost`): Resume, not Retry. */
   lostMachine: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The provider's safety policy refused the turn (`isProviderRefusal`): the session takes the
+   * next message, but the same one sent again is refused again.
+   */
+  refused: Schema.optionalKey(Schema.Literal(true)),
   /** Where the deployment says it is put right (`ThreadError.action`), such as raising a cap. */
   action: Schema.optionalKey(ThreadErrorAction),
 });
@@ -1082,7 +1087,9 @@ const limitWaitText = (wait: NonNullable<WorkerLedgerEntry["limitWait"]>): strin
 const errorText = (error: WorkerError): string =>
   isSpendCap(error)
     ? `paused at spend cap: "${inline(error.text, REASON_MAX)}"${error.action === undefined ? "" : ` · ${inline(error.action.label)}: ${error.action.url}`}`
-    : `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
+    : error.refused === true
+      ? `refused by the provider's safety policy (resending it unchanged is refused again): "${inline(error.text, REASON_MAX)}"`
+      : `error ${error.kind}${error.httpStatus === undefined ? "" : ` (HTTP ${error.httpStatus})`}: "${inline(error.text, REASON_MAX)}"`;
 
 /** A pending wake as the ledger line shows it: when, in UTC to the minute, and the thread's note. */
 export const wakeText = (wake: PendingWake): string => {
