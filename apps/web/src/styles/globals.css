@@ -168,3 +168,10 @@
 [data-rail-mark][aria-current] > span {
   background-color: var(--accent);
 }
+
+/* A tab's panel on its way out (Base UI keeps it mounted until its animations finish) takes no
+   room: beside the incoming panel it would halve the column for a frame or more, so the new tab
+   opened at half height and jumped. Unlayered, so it wins over the panel's own `flex`. */
+[data-slot="tabs-content"][data-ending-style] {
+  display: none;
+}
