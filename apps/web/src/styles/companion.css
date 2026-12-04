@@ -398,6 +398,13 @@
   display: none;
 }
 
+/* An empty composer stays one line high: its own placeholder is drawn over it, ending in an ellipsis
+   where the buttons crowd it (companion-say.tsx), and what the person types wraps as ever. */
+.companion-input:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 /* The composer's own buttons (the talk, a look, what goes with a message) take no room at rest and
    open out while the pointer is over the bubble, while one has keyboard focus, or while one is on. */
 .companion-tools {

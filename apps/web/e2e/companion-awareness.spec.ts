@@ -199,6 +199,29 @@ test("a long reply folds once the pointer leaves, and the box's hover buttons ta
   await expect(history).toHaveCount(0);
 });
 
+test("hovering the bubble opens its buttons without wrapping the placeholder; typed text still wraps", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  const input = bubble.getByLabel("Message the orchestrator");
+  const tools = bubble.getByTestId("companion-tools");
+  await page.mouse.move(5, 790);
+  const rest = (await input.boundingBox())!.height;
+  await bubble.hover();
+  await expect.poll(async () => (await tools.boundingBox())?.width ?? 0).toBeGreaterThan(60);
+  expect((await input.boundingBox())!.height).toBeLessThanOrEqual(rest + 1);
+  const shown = bubble.getByTestId("companion-placeholder");
+  await expect(shown).toHaveText("Message the orchestrator…");
+  expect(await shown.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
+    "ellipsis",
+  );
+
+  await input.fill(
+    "A longer message that runs past one line of the box, so it has to wrap onto more.",
+  );
+  await expect.poll(async () => (await input.boundingBox())!.height).toBeGreaterThan(rest + 10);
+});
+
 test("with nothing new the top row is gone and takes no space; Look sits in the box and shows in the row only while it looks", async ({
   page,
 }) => {

@@ -350,38 +350,49 @@ export function Say({
         <label className="sr-only" htmlFor="companion-input">
           {placeholder.replace(/…$/u, "")}
         </label>
-        <textarea
-          id="companion-input"
-          ref={input}
-          rows={1}
-          autoComplete="off"
-          aria-label={placeholder.replace(/…$/u, "")}
-          placeholder={placeholder}
-          value={text}
-          onChange={(event) => {
-            dictation.typed();
-            setText(event.target.value);
-            setListening(event.target.value.trim() !== "");
-          }}
-          onFocus={() => {
-            setListening(text.trim() !== "");
-            if (sees)
-              void screenNow().then((now) => {
-                setPreview(now);
-                setSeen(now);
-              });
-          }}
-          onBlur={() => setListening(false)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.currentTarget.form?.requestSubmit();
-          }}
-          onPaste={(event) => {
-            if (attachments.add(event.clipboardData.files)) event.preventDefault();
-          }}
-          className="max-h-24 min-w-0 flex-1 resize-none self-center bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content] placeholder:text-subtle"
-        />
+        <span className="relative flex min-w-0 flex-1 self-center">
+          <textarea
+            id="companion-input"
+            ref={input}
+            rows={1}
+            autoComplete="off"
+            aria-label={placeholder.replace(/…$/u, "")}
+            placeholder={placeholder}
+            value={text}
+            onChange={(event) => {
+              dictation.typed();
+              setText(event.target.value);
+              setListening(event.target.value.trim() !== "");
+            }}
+            onFocus={() => {
+              setListening(text.trim() !== "");
+              if (sees)
+                void screenNow().then((now) => {
+                  setPreview(now);
+                  setSeen(now);
+                });
+            }}
+            onBlur={() => setListening(false)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }}
+            onPaste={(event) => {
+              if (attachments.add(event.clipboardData.files)) event.preventDefault();
+            }}
+            className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content] placeholder:text-transparent"
+          />
+          {text === "" && (
+            <span
+              aria-hidden
+              data-testid="companion-placeholder"
+              className="pointer-events-none absolute inset-x-0 top-0 truncate py-1 text-body leading-snug text-subtle"
+            >
+              {placeholder}
+            </span>
+          )}
+        </span>
         <Button
           type="button"
           size="icon-sm"
