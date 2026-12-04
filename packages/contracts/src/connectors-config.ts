@@ -36,8 +36,10 @@ export const MCP_TARGET_SCOPES: Readonly<Record<McpTarget, ReadonlyArray<McpScop
 export const mcpScopeFor = (target: McpTarget, scope: McpScope): McpScope =>
   MCP_TARGET_SCOPES[target].includes(scope) ? scope : "user";
 
-export { MCP_SERVER_NAME_PATTERN, McpServerName } from "./shared-mcp-schema.ts";
-import { McpServerName } from "./shared-mcp-schema.ts";
+/** Server names accepted by `claude mcp`. */
+export const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+export const McpServerName = Schema.String.check(Schema.isPattern(MCP_SERVER_NAME_PATTERN));
 
 const StringMap = Schema.Record(Schema.String, Schema.String);
 const HttpUrl = Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/));

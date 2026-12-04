@@ -4,17 +4,19 @@ import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
 import { checkMcpTransport } from "./mcp-propose.ts";
 import type { SessionMcpServer } from "./session-mcp.ts";
-import {
-  MCP_SERVER_NAME_PATTERN,
-  type SharedMcpServer,
-  type SharedMcpTransport,
-} from "./shared-mcp-schema.ts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { MCP_SERVER_NAME_PATTERN } from "./connectors-config.ts";
+import { SharedMcpServer, type SharedMcpTransport } from "./shared-mcp-schema.ts";
 import { sessionHostOf } from "./worktree-move.ts";
 
-/** The shared servers in `settings`, none when there are none. */
+const decodeServer = Schema.decodeUnknownOption(SharedMcpServer);
+
+/** The shared servers in `agents` settings, decoded; one that doesn't decode is left out. */
 export const sharedMcpServersOf = (agents: {
-  readonly sharedMcpServers?: ReadonlyArray<SharedMcpServer>;
-}): ReadonlyArray<SharedMcpServer> => agents.sharedMcpServers ?? [];
+  readonly sharedMcpServers?: ReadonlyArray<unknown>;
+}): ReadonlyArray<SharedMcpServer> =>
+  (agents.sharedMcpServers ?? []).flatMap((entry) => Option.toArray(decodeServer(entry)));
 
 /** Whether `server` is given to `agent`'s sessions. */
 export const sharedServerOnFor = (server: SharedMcpServer, agent: AgentKind): boolean =>
@@ -76,7 +78,7 @@ export const sharedServersForSession = (
 
 /** `sharedServersForSession` for `thread`'s next session, opened with `policy`. */
 export const sharedServersForThread = (
-  agents: { readonly sharedMcpServers?: ReadonlyArray<SharedMcpServer> },
+  agents: { readonly sharedMcpServers?: ReadonlyArray<unknown> },
   thread: Pick<Thread, "model" | "checkout" | "currentCheckout" | "dreamHost" | "role">,
   policy: Omit<SharedServerSession, "agent" | "local" | "confined"> & {
     readonly confineWrites?: boolean | undefined;
