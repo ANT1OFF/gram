@@ -150,8 +150,11 @@ test("beside a review the chat keeps its room, and a review held too narrow take
   await expect(offer).toHaveAttribute("data-narrow", "true");
   await expect(shell).toHaveAttribute("data-review-focus", "false");
 
-  // With room again and then short once more, it takes focus on its own again.
+  // With room again and then short once more, it takes focus on its own again. The page reads the
+  // window's width at its next frame's resize event; narrowed back before that frame, it never sees
+  // the wide window. So the wide layout (the overview whole again) comes first.
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByTestId("overview-sidebar")).toBeVisible();
   await expect(shell).toHaveAttribute("data-review-focus", "false");
   await page.setViewportSize({ width: 1024, height: 900 });
   await expect(shell).toHaveAttribute("data-review-focus", "true");
