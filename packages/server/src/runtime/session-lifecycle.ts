@@ -44,7 +44,6 @@ import {
   type ThreadId,
   sessionHostOf,
   LOCAL_HOST_ID,
-  sharedServersForThread,
 } from "@gram/contracts";
 import { UNKNOWN_FAILURE } from "./thread-error.ts";
 import { accountOf, machineAccountScope } from "./limit-wait.ts";
@@ -536,11 +535,6 @@ const sessionLifecycle = ({
         );
       const resume = yield* resumeOptions(thread, resumeAt);
       const policy = yield* policyFor(thread);
-      const sharedServers = sharedServersForThread(
-        (yield* store.getSettings).agents,
-        thread,
-        policy,
-      );
       yield* opening(thread);
       const hooked =
         decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
@@ -646,7 +640,9 @@ const sessionLifecycle = ({
             ...(policy.mcpAllowlist === undefined ? {} : { mcpAllowlist: policy.mcpAllowlist }),
             ...(policy.mcpDenylist === undefined ? {} : { mcpDenylist: policy.mcpDenylist }),
             ...(policy.mcpServer === undefined ? {} : { mcpServer: policy.mcpServer }),
-            ...(sharedServers.length === 0 ? {} : { sharedMcpServers: sharedServers }),
+            ...(policy.sharedMcpServers === undefined
+              ? {}
+              : { sharedMcpServers: policy.sharedMcpServers }),
             ...(policy.mcpNoneWithoutToolSearch === true ? { mcpNoneWithoutToolSearch: true } : {}),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),

@@ -25,6 +25,20 @@ import { keybindingsHandlers } from "./keybindings.ts";
 export const hostSettingRefusal = (path: ReadonlyArray<string>): string =>
   `${path.join(".")} names a program or folder on the server, so only the app on the server's own machine can change it.`;
 
+/**
+ * `settings` as a window is sent them: without the MCP servers every agent gets, which a window
+ * reads from `connectors.shared.state` on this computer's app alone.
+ */
+export const sentSettings = <
+  S extends { readonly agents: { readonly sharedMcpServers?: unknown } },
+>(
+  settings: S,
+): S => {
+  if (settings.agents.sharedMcpServers === undefined) return settings;
+  const { sharedMcpServers: _kept, ...agents } = settings.agents;
+  return { ...settings, agents };
+};
+
 /** `settings.*`, `labels.*` and `palettes.*`; `profiles.*` live in `gateway.ts`. */
 export const settingsHandlers = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -47,7 +61,9 @@ export const settingsHandlers = Effect.gen(function* () {
   return {
     "settings.get": () =>
       Effect.gen(function* () {
-        return withHostingMirror(yield* store.getSettingsFor(personKey(yield* ActingPerson)));
+        return sentSettings(
+          withHostingMirror(yield* store.getSettingsFor(personKey(yield* ActingPerson))),
+        );
       }),
     "settings.set": (
       { patch },
@@ -65,7 +81,7 @@ export const settingsHandlers = Effect.gen(function* () {
         const supplied = yield* suppliedPathChangedBy(store, patch);
         if (supplied !== undefined)
           return yield* new InvalidState({ message: suppliedRefusal(supplied) });
-        return withHostingMirror(yield* setFor(patch));
+        return sentSettings(withHostingMirror(yield* setFor(patch)));
       }),
 
     "palettes.list": () => store.listPalettes,

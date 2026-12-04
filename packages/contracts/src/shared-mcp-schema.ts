@@ -35,6 +35,23 @@ export const SharedMcpServer = Schema.Struct({
 });
 export type SharedMcpServer = typeof SharedMcpServer.Type;
 
-/** `connectors.shared.set`'s payload, the whole list as it should be, and its answer, as it is. */
-export const SharedMcpServerList = Schema.Struct({ servers: Schema.Array(SharedMcpServer) });
-export type SharedMcpServerList = typeof SharedMcpServerList.Type;
+/**
+ * `connectors.shared.set`'s payload: the whole list as it should be, and the `revision` of the list
+ * it was made from (`sharedListRevision`), which the stored list must still have.
+ */
+export const SetSharedMcpServers = Schema.Struct({
+  servers: Schema.Array(SharedMcpServer),
+  revision: Schema.String,
+});
+export type SetSharedMcpServers = typeof SetSharedMcpServers.Type;
+
+/**
+ * The list as it is stored, its `revision`, and whether it is the list the person last confirmed
+ * here. Agents get none of it until it is.
+ */
+export const SharedMcpServerState = Schema.Struct({
+  servers: Schema.Array(SharedMcpServer),
+  revision: Schema.String,
+  confirmed: Schema.Boolean,
+});
+export type SharedMcpServerState = typeof SharedMcpServerState.Type;

@@ -24,6 +24,7 @@ export const DEPLOYMENT_RPCS: ReadonlySet<string> = new Set([
   "connectors.remove",
   "connectors.setEnabled",
   "connectors.shared.set",
+  "connectors.shared.state",
   "connectors.signIn",
   "editor.open",
   "fs.reveal",

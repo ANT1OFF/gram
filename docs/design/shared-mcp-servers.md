@@ -26,10 +26,19 @@ SharedMcpServer = {
 ```
 
 - **Where it is stored.** `AgentSettings.sharedMcpServers`, in the settings file the server already
-  writes. It is left out of `SettingsPatch`, as `codexRuntime` is, and settings by chat refuses
-  it as user-only. Only `connectors.shared.set` changes it: the whole list at once, checked
-  whole, from this computer's app alone. So Settings by chat and the settings app tools can't
-  add, enable or re-point a server. They can read the list; it holds no secret values.
+  writes, kept undecoded there (`sharedMcpServersOf` decodes it) so its schema stays out of the
+  first paint. It is left out of `SettingsPatch`, as `codexRuntime` is, settings by chat refuses
+  it as user-only, and `settings.get` never sends it. Only `connectors.shared.state` reads it and
+  only `connectors.shared.set` changes it, both from this computer's app alone. A save replaces
+  the list whole, checked whole, and names the revision it was made from: a save from a window
+  that read an older list is refused rather than undo what changed since.
+- **Only the list the person confirmed reaches an agent.** The settings file is one any program
+  running as the person can write; Gram's key vault is not (safeStorage). Each save keeps the
+  saved list's SHA-256 in the vault (`SharedSeal`), and a session gets shared servers only while
+  the stored list matches it. A list written past Gram reaches no agent, and Settings says so
+  and asks the person to confirm it. Where the vault is only in memory (a server not under the
+  desktop app), the list needs confirming after each start. On Linux with the `basic_text`
+  backend, safeStorage is no seal, and neither is this.
 - **Header and env values** never sit in the list. Each is a `SecretRef` naming an entry in
   Gram's key vault ([credentials](#credentials)). Until that lands (step 3), a server with
   values can't be added to the list; it still goes into an agent's own config as today.

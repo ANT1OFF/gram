@@ -2,7 +2,7 @@ import type { AgentKind } from "./agent-kind.ts";
 import type { Thread } from "./domain.ts";
 import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
-import { checkMcpTransport } from "./mcp-propose.ts";
+import { checkMcpTransport, type CommandPlatform } from "./mcp-propose.ts";
 import type { SessionMcpServer } from "./session-mcp.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -82,15 +82,19 @@ export const sharedServersForThread = (
   thread: Pick<Thread, "model" | "checkout" | "currentCheckout" | "dreamHost" | "role">,
   policy: Omit<SharedServerSession, "agent" | "local" | "confined"> & {
     readonly confineWrites?: boolean | undefined;
+    /** The thread's policy couldn't place it under its workspace's filter: it gets none. */
+    readonly noSharedServers?: boolean | undefined;
   },
 ): ReadonlyArray<SessionMcpServer> =>
-  sharedServersForSession(sharedMcpServersOf(agents), {
-    ...policy,
-    agent: thread.model.agent,
-    local: sessionHostOf(thread) === LOCAL_HOST_ID,
-    audience: thread.role === "dream" ? "dream" : policy.audience,
-    confined: policy.confineWrites === true,
-  });
+  policy.noSharedServers === true
+    ? []
+    : sharedServersForSession(sharedMcpServersOf(agents), {
+        ...policy,
+        agent: thread.model.agent,
+        local: sessionHostOf(thread) === LOCAL_HOST_ID,
+        audience: thread.role === "dream" ? "dream" : policy.audience,
+        confined: policy.confineWrites === true,
+      });
 
 export type SharedCheck =
   | { readonly ok: true; readonly servers: ReadonlyArray<SharedMcpServer> }
@@ -112,7 +116,10 @@ const transportOf = (server: SharedMcpTransport, url: string | undefined): Share
  * list whatever its case, and not Gram's own (`reservedSharedName`); each address or command
  * through `checkMcpTransport`, so none carries a credential. A URL comes back as `URL` reads it.
  */
-export const checkSharedServers = (servers: ReadonlyArray<SharedMcpServer>): SharedCheck => {
+export const checkSharedServers = (
+  servers: ReadonlyArray<SharedMcpServer>,
+  platform: CommandPlatform = "posix",
+): SharedCheck => {
   const errors: Array<string> = [];
   const seen = new Set<string>();
   const checkedServers = servers.map((entry): SharedMcpServer => {
@@ -128,7 +135,7 @@ export const checkSharedServers = (servers: ReadonlyArray<SharedMcpServer>): Sha
       errors.push(`You already have a server named ${name}.`);
     }
     seen.add(key);
-    const checked = checkMcpTransport(entry.server);
+    const checked = checkMcpTransport(entry.server, platform);
     if (!checked.ok) errors.push(...checked.errors.map((error) => `${name}: ${error}`));
     const offFor = [...new Set(entry.offFor ?? [])];
     return {
@@ -139,4 +146,34 @@ export const checkSharedServers = (servers: ReadonlyArray<SharedMcpServer>): Sha
     };
   });
   return errors.length > 0 ? { ok: false, errors } : { ok: true, servers: checkedServers };
+};
+
+/**
+ * The list in one canonical text, key order fixed, for telling two lists apart: its revision here,
+ * and the digest the server keeps of the list the person confirmed.
+ */
+export const canonicalSharedList = (servers: ReadonlyArray<SharedMcpServer>): string =>
+  JSON.stringify(
+    servers.map((entry) => [
+      entry.name,
+      entry.server.type,
+      entry.server.type === "http" ? entry.server.url : entry.server.command,
+      entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
+      entry.off === true,
+      [...(entry.offFor ?? [])].toSorted(),
+    ]),
+  );
+
+/**
+ * Which version of the list a change was made from, so a save from a window that read an older
+ * one is refused rather than undo what changed since. Not a seal: a 64-bit FNV-1a of
+ * `canonicalSharedList`.
+ */
+export const sharedListRevision = (servers: ReadonlyArray<SharedMcpServer>): string => {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(canonicalSharedList(servers))) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
 };

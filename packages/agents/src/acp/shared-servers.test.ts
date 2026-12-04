@@ -1,11 +1,12 @@
-import { AgentUnavailable, MessageId, ThreadId, type SessionMcpServer } from "@gram/contracts";
+import { MessageId, ThreadId, type SessionMcpServer } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 import { makeAntigravityHost } from "../antigravity/session.ts";
 import type { OpenSessionOptions } from "../host.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import type { AcpConnection, StartAcpAgent } from "./connection.ts";
-import { mcpServersOf, withoutServerConfig } from "./session.ts";
+import { mcpServersOf, scrubberFor } from "./session.ts";
 
 const DOCS: SessionMcpServer = { type: "http", name: "docs", url: "https://mcp.example.test/docs" };
 const LINT: SessionMcpServer = {
@@ -37,20 +38,100 @@ describe("the shared servers a host gives a session", () => {
   });
 });
 
+/** An Antigravity agent whose `session/new` fails with `failure`, and the error Gram reports. */
+const failedOpen = async (failure: (params: Record<string, unknown>) => string) => {
+  const start = (_: StartAcpAgent): AcpConnection => ({
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === "session/new") throw new Error(failure(params));
+      return {};
+    },
+    notify: () => {},
+    ended: new Promise(() => {}),
+    pid: 1,
+    stop: async () => {},
+  });
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const host = yield* makeAntigravityHost({
+          binary: Effect.succeed("agy"),
+          env: Effect.succeed({}),
+          args: Effect.succeed(["--gemini-dir", "/data/antigravity-owned-home/.gemini"]),
+          start,
+          newMessageId: () => MessageId.make("m1"),
+        });
+        return yield* host.open(options(OPENED)).pipe(Effect.flip);
+      }),
+    ),
+  );
+};
+
+const WINDOWS_LINT: SessionMcpServer = {
+  type: "stdio",
+  name: "lint",
+  command: "C:\\Tools\\lint-mcp.exe",
+  args: ["--root", "D:\\work", "-v", "x"],
+};
+const OPENED: Partial<OpenSessionOptions> = { mcp: APP, sharedMcpServers: [DOCS, WINDOWS_LINT] };
+const SECRETS = [APP.url, "Bearer thread", DOCS.url, "lint-mcp", "Tools", "D:"];
+
+/** An agent whose turns fail with an error that echoes a shared server's command. */
+const failingTurn = (_: StartAcpAgent): AcpConnection => ({
+  request: async (method: string) => {
+    if (method === "session/new") return { sessionId: "s" };
+    if (method === "session/prompt")
+      throw new Error("tool server C:\\Tools\\lint-mcp.exe --root D:\\work exited");
+    return {};
+  },
+  notify: () => {},
+  ended: new Promise(() => {}),
+  pid: 1,
+  stop: async () => {},
+});
+
 describe("an ACP agent's error on opening", () => {
-  it("names a server rather than echo its address, command, arguments or header values", () => {
-    const servers = mcpServersOf(
-      options({ mcp: APP, sharedMcpServers: [DOCS, { ...LINT, args: ["--root", "/srv/x"] }] }),
-      "gram",
+  it("names a server rather than echo its config, as written or as JSON escapes it", async () => {
+    for (const echo of [
+      (params: Record<string, unknown>) => `bad config ${JSON.stringify(params["mcpServers"])}`,
+      () => `can't run C:\\Tools\\lint-mcp.exe --root D:\\work: not found`,
+    ]) {
+      const error = await failedOpen(echo);
+      for (const value of SECRETS) expect(error.message).not.toContain(value);
+    }
+    const plain = await failedOpen(() => "can't run C:\\Tools\\lint-mcp.exe: not found");
+    expect(plain.message).toContain("<lint>");
+  });
+
+  it("names a server rather than echo its config when a turn fails", async () => {
+    const ended = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* makeAntigravityHost({
+            binary: Effect.succeed("agy"),
+            env: Effect.succeed({}),
+            args: Effect.succeed(["--gemini-dir", "/data/antigravity-owned-home/.gemini"]),
+            start: failingTurn,
+            newMessageId: () => MessageId.make("m1"),
+          });
+          const session = yield* host.open(options(OPENED));
+          yield* session.send({ text: "go" });
+          return yield* session.events.pipe(
+            Stream.filter((event) => event.type === "turnEnd"),
+            Stream.runHead,
+          );
+        }),
+      ),
     );
-    const echoed = new AgentUnavailable({
-      agent: "antigravity",
-      message: `Couldn't start: bad config ${JSON.stringify(servers)}`,
-    });
-    const said = withoutServerConfig(echoed, servers).message;
-    for (const value of [APP.url, "Bearer thread", DOCS.url, "lint-mcp", "/srv/x"])
-      expect(said).not.toContain(value);
-    expect(said).toContain("<docs>");
+    const said = JSON.stringify(ended);
+    for (const value of SECRETS) expect(said).not.toContain(value);
+    expect(said).toContain("<lint>");
+  });
+
+  it("names a one-character argument only where it stands quoted on its own", () => {
+    const servers = mcpServersOf(options(OPENED), "gram");
+    const scrub = scrubberFor(servers);
+    expect(scrub(`args: ["-v","x"]`)).toBe(`args: ["<lint>","<lint>"]`);
+    expect(scrub("exit code 1 on x86")).toBe("exit code 1 on x86");
   });
 });
 
