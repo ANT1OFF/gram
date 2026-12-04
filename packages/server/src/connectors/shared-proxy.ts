@@ -143,9 +143,19 @@ export const ANSWER_WITHIN_MS = 60_000;
 /** The most requests one session may have in flight through the proxy at once. */
 export const IN_FLIGHT_MOST = 16;
 
+const heldBack = (text: string, keys: ReadonlyArray<string>): number => {
+  let held = 0;
+  for (const key of keys)
+    for (let length = Math.min(key.length - 1, text.length); length > held; length--)
+      if (text.endsWith(key.slice(0, length))) {
+        held = length;
+        break;
+      }
+  return held;
+};
+
 const withoutKeys = (keys: ReadonlyArray<string>, name: string) => {
   const sought = keys.filter((key) => key.length >= 8);
-  const keep = Math.max(0, ...sought.map((key) => key.length - 1));
   const decoder = new StringDecoder("utf8");
   let tail = "";
   const clean = (text: string) =>
@@ -153,8 +163,9 @@ const withoutKeys = (keys: ReadonlyArray<string>, name: string) => {
   return new Transform({
     transform(chunk: Buffer, _encoding, done) {
       const text = clean(tail + decoder.write(chunk));
-      tail = text.slice(text.length - keep);
-      done(null, text.slice(0, text.length - keep));
+      const held = heldBack(text, sought);
+      tail = text.slice(text.length - held);
+      done(null, text.slice(0, text.length - held));
     },
     flush(done) {
       done(null, clean(tail + decoder.end()));

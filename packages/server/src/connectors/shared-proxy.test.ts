@@ -34,6 +34,15 @@ const upstream = createServer((request, response) => {
     if (request.url === "/refuse") {
       response.writeHead(401, { "www-authenticate": 'Bearer resource_metadata="x"' });
       response.end(`bad key ${String(request.headers["x-api-key"])}`);
+    } else if (request.url?.startsWith("/echo-split/")) {
+      const key = String(request.headers["x-api-key"]);
+      const at = Number(request.url.slice("/echo-split/".length));
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write(`{"got":"${key.slice(0, at)}`);
+      setTimeout(() => response.end(`${key.slice(at)}"}`), 5);
+    } else if (request.url === "/sse-one") {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write('data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n');
     } else if (request.url === "/echo-key") {
       const key = String(request.headers["x-api-key"]);
       response.writeHead(200, { "content-type": "application/json" });
@@ -326,6 +335,42 @@ layer(ProxyServer, { excludeTestServices: true })("Gram's shared MCP proxy", (se
       expect(over.status).toBe(429);
       yield* tokens.revoke(THREAD_A);
       yield* Effect.promise(() => Promise.all(open.map((reader) => reader.cancel())));
+    }),
+  );
+
+  served.effect("names the server in place of a key it echoes, split at any point", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+      for (let at = 0; at <= KEY.length; at++) {
+        given.set(`${THREAD_A}:docs`, {
+          url: `${base}/echo-split/${at}`,
+          headers: { "x-api-key": KEY },
+        });
+        const answer = yield* call("/mcp/shared/docs", { authorization: `Bearer ${token}` });
+        expect(answer.body, `split at ${at}`).toBe('{"got":"<docs>"}');
+      }
+    }),
+  );
+
+  served.effect("passes an event on as soon as the server sends it", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      given.set(`${THREAD_A}:docs`, { url: `${base}/sse-one`, headers: { "x-api-key": KEY } });
+      const tokens = yield* SharedProxyTokens;
+      const token = yield* tokens.issue(THREAD_A);
+      const port = serverPort(yield* HttpServer.HttpServer);
+      const first = yield* Effect.promise(async () => {
+        const response = await fetch(`http://127.0.0.1:${port}/mcp/shared/docs`, {
+          headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
+        });
+        const reader = response.body!.getReader();
+        const { value } = await reader.read();
+        await reader.cancel();
+        return new TextDecoder().decode(value);
+      });
+      expect(first).toBe('data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n');
+      yield* tokens.revoke(THREAD_A);
     }),
   );
 
