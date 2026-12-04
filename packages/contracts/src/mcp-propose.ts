@@ -285,6 +285,40 @@ const checkArgs = (args: ReadonlyArray<string>, errors: Array<string>) => {
   });
 };
 
+const checkCommand = (command: string, errors: Array<string>) => {
+  if (command.trim() !== command || command === "")
+    errors.push("The command has spaces around it.");
+  if (HIDDEN.test(command) || command.length > MCP_PROPOSAL_LIMITS.value) {
+    errors.push("The command has hidden characters or is too long.");
+  } else if (secretValue(command)) {
+    errors.push(`The command looks like a credential. ${REFUSE_SECRET}`);
+  } else if (command.includes("/") && !command.startsWith("/")) {
+    errors.push("The command is a relative path: use an absolute path or a program on PATH.");
+  }
+};
+
+/**
+ * Where a server is reached or what runs it, checked as a proposal's is: an https URL (plain
+ * http on this machine only) with no credential in it, or a command and arguments that carry
+ * none. `url` comes back as `URL` reads it.
+ */
+export const checkMcpTransport = (
+  server:
+    | { readonly type: "http"; readonly url: string }
+    | { readonly type: "stdio"; readonly command: string; readonly args?: ReadonlyArray<string> },
+):
+  | { readonly ok: true; readonly url?: string }
+  | { readonly ok: false; readonly errors: ReadonlyArray<string> } => {
+  const errors: Array<string> = [];
+  if (server.type === "stdio") {
+    checkCommand(server.command, errors);
+    checkArgs(server.args ?? [], errors);
+    return errors.length > 0 ? { ok: false, errors } : { ok: true };
+  }
+  const url = checkUrl(server.url, "The URL");
+  return url.ok ? { ok: true, url: url.href } : { ok: false, errors: [url.error] };
+};
+
 const whereFor = (target: McpTarget, scope: McpProposalScope, name: string, folder: string) =>
   target === "codex"
     ? `Codex's config.toml, [mcp_servers.${name}]: every project, Gram's own Codex home included`
@@ -330,16 +364,7 @@ export const checkMcpServerProposal = (
   const server = input.server;
   let config: McpServerConfig = server;
   if (server.type === "stdio") {
-    const command = server.command;
-    if (command.trim() !== command || command === "")
-      errors.push("The command has spaces around it.");
-    if (HIDDEN.test(command) || command.length > MCP_PROPOSAL_LIMITS.value) {
-      errors.push("The command has hidden characters or is too long.");
-    } else if (secretValue(command)) {
-      errors.push(`The command looks like a credential. ${REFUSE_SECRET}`);
-    } else if (command.includes("/") && !command.startsWith("/")) {
-      errors.push("The command is a relative path: use an absolute path or a program on PATH.");
-    }
+    checkCommand(server.command, errors);
     checkArgs(server.args ?? [], errors);
     checkPairs(server.env, "env", errors);
   } else {
