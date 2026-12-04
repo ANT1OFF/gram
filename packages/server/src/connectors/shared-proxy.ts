@@ -20,7 +20,8 @@ import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { sharedSeal, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import { sharedSeal, sharedSignIns, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import type { SharedSignIns } from "./shared-sign-ins.ts";
 import type { SharedValueStore } from "./shared-values.ts";
 import { SharedProxyTokens } from "./shared-proxy-tokens.ts";
 
@@ -28,6 +29,8 @@ import { SharedProxyTokens } from "./shared-proxy-tokens.ts";
 export interface SharedProxyTarget {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
+  /** For a sign-in: the target again with a refreshed token, once the server refused this one. */
+  readonly refreshed?: Effect.Effect<SharedProxyTarget | undefined>;
 }
 
 /**
@@ -42,6 +45,8 @@ export class SharedProxyTargets extends Context.Service<
       threadId: ThreadId,
       name: string,
     ) => Effect.Effect<SharedProxyTarget | undefined>;
+    /** What a target's server answered, for its row. */
+    readonly learned: (url: string, status: number) => Effect.Effect<void>;
   }
 >()("@gram/server/SharedProxyTargets") {}
 
@@ -51,24 +56,55 @@ export const makeSharedProxyTargets = (deps: {
   readonly store: Pick<ThreadStoreShape, "getSettings">;
   readonly seal: SharedSeal;
   readonly values: SharedValueStore;
+  readonly signIns: SharedSignIns;
   readonly platform?: "windows" | "posix";
-}): SharedProxyTargets["Service"] => ({
-  targetFor: (threadId, name) =>
-    Effect.gen(function* () {
-      const given = yield* deps.given(threadId);
-      if (!given.some((each) => each.name === name && each.type === "http" && each.viaProxy))
-        return undefined;
-      const list = sharedMcpServersOf((yield* deps.store.getSettings).agents);
-      const confirmed = yield* deps.seal.confirmed;
-      const entry = confirmedSharedServers(list, confirmed, deps.platform).find(
-        (each) => each.name === name,
-      );
-      if (entry?.server.type !== "http") return undefined;
-      const kept = yield* deps.values.read(sharedAddress(entry.server));
-      const headers = sharedValuesFor(entry, kept);
-      return headers === undefined ? undefined : { url: entry.server.url, headers };
-    }).pipe(Effect.orElseSucceed(() => undefined)),
-});
+}): SharedProxyTargets["Service"] => {
+  const withToken = (
+    url: string,
+    headers: Readonly<Record<string, string>>,
+    stale: boolean,
+  ): Effect.Effect<SharedProxyTarget | undefined> =>
+    Effect.map(deps.signIns.accessToken(url, stale), (token) =>
+      token === undefined
+        ? undefined
+        : {
+            url,
+            headers: { ...headers, authorization: `Bearer ${token}` },
+            ...(stale ? {} : { refreshed: withToken(url, headers, true) }),
+          },
+    );
+  return {
+    targetFor: (threadId, name) =>
+      Effect.gen(function* () {
+        const given = yield* deps.given(threadId);
+        if (!given.some((each) => each.name === name && each.type === "http" && each.viaProxy))
+          return undefined;
+        const list = sharedMcpServersOf((yield* deps.store.getSettings).agents);
+        const confirmed = yield* deps.seal.confirmed;
+        const entry = confirmedSharedServers(list, confirmed, deps.platform).find(
+          (each) => each.name === name,
+        );
+        if (entry?.server.type !== "http") return undefined;
+        const kept = yield* deps.values.read(sharedAddress(entry.server));
+        const headers = sharedValuesFor(entry, kept);
+        if (headers === undefined) return undefined;
+        return entry.server.oauth === true
+          ? yield* withToken(entry.server.url, headers, false)
+          : { url: entry.server.url, headers };
+      }).pipe(Effect.orElseSucceed(() => undefined)),
+    learned: (url, status) =>
+      Effect.sync(() =>
+        deps.signIns.learned(
+          url,
+          status >= 200 && status < 300
+            ? "working"
+            : status === 401 || status === 403
+              ? "refused"
+              : "failing",
+        ),
+      ),
+  };
+};
 
 /** `SharedProxyTargets` over this server's threads, settings, seal and values. */
 export const SharedProxyTargetsLive = Layer.effect(
@@ -81,10 +117,22 @@ export const SharedProxyTargetsLive = Layer.effect(
       store,
       seal: sharedSeal(),
       values: sharedValueStore(),
+      signIns: sharedSignIns(),
       platform: process.platform === "win32" ? "windows" : "posix",
     });
   }),
 );
+
+const RETRY = -1;
+
+const SIGN_IN_AGAIN = JSON.stringify({
+  jsonrpc: "2.0",
+  error: {
+    code: -32000,
+    message: "The server refused Gram's sign-in. Sign in again in Settings → Connectors.",
+  },
+  id: null,
+});
 
 const SENT = ["content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
 const RETURNED = ["content-type", "mcp-session-id", "cache-control"];
@@ -170,6 +218,7 @@ const forward = (
   response: ServerResponse,
   revoked: AbortSignal,
   name: string,
+  retryable: boolean,
 ) =>
   Effect.callback<number>((resume) => {
     const headers: Record<string, string> = {};
@@ -217,6 +266,12 @@ const forward = (
     upstream.once("response", (answer) => {
       clearTimeout(waiting);
       const status = answer.statusCode ?? 502;
+      if (status === 401 && retryable) {
+        answer.resume();
+        response.off("close", stop);
+        resume(Effect.succeed(RETRY));
+        return;
+      }
       if (status < 200 || status >= 300) {
         answer.resume();
         response.writeHead(502, { "content-type": "application/json" });
@@ -227,7 +282,7 @@ const forward = (
               code: -32000,
               message:
                 status === 401 || status === 403
-                  ? `The server refused the key Gram keeps for it (${status}). Change it in Settings → Connectors.`
+                  ? `The server refused the key or sign-in Gram keeps for it (${status}). Check it in Settings → Connectors.`
                   : `The server answered ${status}.`,
             },
             id: null,
@@ -308,7 +363,18 @@ export const SharedProxyRoute = Layer.unwrap(
         const body = request.method === "POST" ? yield* readBody(incoming) : Buffer.alloc(0);
         if (body === "too large") return jsonRpcError(413, "The request is too large.");
         if (body === "unread") return jsonRpcError(400, "The request didn't arrive whole.");
-        yield* forward(target, request.method, incoming, body, response, holder.revoked, name);
+        const send = (to: SharedProxyTarget, retryable: boolean) =>
+          forward(to, request.method, incoming, body, response, holder.revoked, name, retryable);
+        let status = yield* send(target, target.refreshed !== undefined);
+        if (status === RETRY) {
+          const again = yield* target.refreshed ?? Effect.succeed(undefined);
+          if (again === undefined) {
+            status = 401;
+            response.writeHead(502, { "content-type": "application/json" });
+            response.end(SIGN_IN_AGAIN);
+          } else status = yield* send(again, false);
+        }
+        yield* targets.learned(target.url, status);
         return HttpServerResponse.empty();
       }).pipe(Effect.scoped);
     return HttpRouter.add("*", `${SHARED_MCP_PREFIX}*`, handle);

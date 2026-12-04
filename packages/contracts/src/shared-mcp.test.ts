@@ -377,3 +377,40 @@ describe("what a session's agent says about its shared servers", () => {
     );
   });
 });
+
+describe("a shared server Gram signs in to", () => {
+  const TRACKER: SharedMcpServer = {
+    name: "tracker",
+    server: { type: "http", url: "https://mcp.example.test/tracker", oauth: true },
+  };
+  const session = { ...PLAIN, agent: "codex" as const };
+
+  it("is withheld until Gram is signed in, then given through its proxy", () => {
+    expect(sharedServersForSession([TRACKER], session)).toEqual([]);
+    expect(sharedServersForSession([TRACKER], session, undefined, () => true)).toEqual([
+      { type: "http", name: "tracker", url: "https://mcp.example.test/tracker", viaProxy: true },
+    ]);
+  });
+
+  it("has signing in as part of what is confirmed, and its token alone in Authorization", () => {
+    expect(
+      sameSharedServer(TRACKER, {
+        ...TRACKER,
+        server: { type: "http", url: "https://mcp.example.test/tracker" },
+      }),
+    ).toBe(false);
+    expect(
+      checkSharedServers([
+        {
+          ...TRACKER,
+          server: {
+            type: "http",
+            url: "https://mcp.example.test/tracker",
+            oauth: true,
+            headers: ["Authorization"],
+          },
+        },
+      ]).ok,
+    ).toBe(false);
+  });
+});

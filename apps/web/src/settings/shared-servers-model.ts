@@ -291,6 +291,11 @@ const valuesText = (each: SharedMcpServer): string => {
       ? [...new Set(each.server.env ?? [])]
       : [...new Set((each.server.headers ?? []).map((name) => name.toLowerCase()))];
   const listed = names.toSorted().join(", ");
+  const signsIn = each.server.type === "http" && each.server.oauth === true;
+  if (signsIn)
+    return names.length === 0
+      ? "Reached through Gram, which signs in to it"
+      : `Reached through Gram, which signs in to it and adds ${listed} from its key store`;
   return names.length === 0
     ? "Gets no values from Gram"
     : each.server.type === "stdio"
@@ -306,6 +311,7 @@ const definitionParts = (each: SharedMcpServer) => ({
 });
 
 const namesValues = (each: SharedMcpServer): boolean =>
+  (each.server.type === "http" && each.server.oauth === true) ||
   (each.server.type === "stdio" ? (each.server.env ?? []) : (each.server.headers ?? [])).length > 0;
 
 /** One part of a definition: as it is stored, and as it was confirmed when that differs. */
