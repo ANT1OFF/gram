@@ -910,6 +910,10 @@ test("rapid thread switches retire pending scroll work and restore bottom follow
   for (let i = 0; i < 3; i++) {
     await threadRow(page, "t-deps").click();
     await threadRow(page, id).click();
+    // Geometry reads this thread's transcript: until it is back, the transcript is another's.
+    await expect(
+      page.getByTestId("transcript").locator('[data-message-id="scroll-live"]'),
+    ).toBeAttached();
     await expect.poll(() => geometry(page).then((g) => g.bottom)).toBeLessThan(2);
     await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toHaveCount(0);
   }
