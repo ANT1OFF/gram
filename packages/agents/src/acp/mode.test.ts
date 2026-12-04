@@ -189,6 +189,7 @@ const run = (
   agent: ReturnType<typeof fakeAgent>,
   mode: PermissionMode,
   during?: (session: AgentSession) => Effect.Effect<void, never, Scope.Scope>,
+  spec: AcpAgentSpec = SPEC,
 ) =>
   Effect.runPromise(
     Effect.scoped(
@@ -201,7 +202,7 @@ const run = (
             start: agent.start,
             newMessageId: () => MessageId.make("m1"),
           },
-          SPEC,
+          spec,
           { threadId: ThreadId.make("t"), cwd: CWD, permissionMode: mode },
         );
         const ended = yield* Deferred.make<void>();
@@ -238,7 +239,7 @@ describe("ACP mode: the thread's mode is the only authority", () => {
     expect(agent.answers).toEqual(["reject"]);
     expect(agent.setModes).toEqual(["default", "default"]);
     expect(of(events, "notice").map((each) => each.message)).toEqual([
-      "Agent moved itself to its “edits” mode; Gram put it back in Ask, the thread's mode.",
+      "Agent moved itself to its “edits” mode; Gram is putting it back in Ask, the thread's mode.",
     ]);
   });
 
@@ -319,6 +320,209 @@ describe("ACP mode: the thread's mode is the only authority", () => {
     expect(agent.methods.slice(prompts[0]! + 1, prompts[1])).toEqual([
       "set_mode default",
       "set_mode default",
+    ]);
+  });
+
+  it("answers by the thread's mode while a correction is still on its way to the agent", async () => {
+    const agent = fakeAgent(async (a) => {
+      agent.hold("default");
+      a.report("edits");
+      await a.settled();
+      await a.ask(EDIT);
+      agent.release();
+      await a.settled();
+    });
+    await run(agent, "default");
+    expect(agent.answers).toEqual(["reject"]);
+  });
+
+  it("ends the agent in the person's pick when it reports a mode during the person's set_mode", async () => {
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      agent.hold("edits");
+      void Effect.runPromise(session!.setMode("acceptEdits"));
+      await a.settled();
+      a.report("auto");
+      await a.settled();
+      agent.release();
+      await a.settled();
+      await a.ask(EDIT);
+    });
+    const events = await run(agent, "default", (s) =>
+      Effect.sync(() => {
+        session = s;
+      }),
+    );
+    expect(of(events, "mode")).toEqual([{ type: "mode", mode: "acceptEdits" }]);
+    expect(agent.setModes.at(-1)).toBe("edits");
+    expect(agent.answers).toEqual(["allow"]);
+  });
+
+  it("sends a correction queued behind the person's pick in the mode the person picked", async () => {
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      agent.hold("default");
+      a.report("auto");
+      await a.settled();
+      void Effect.runPromise(session!.setMode("acceptEdits"));
+      a.report("plan");
+      await a.settled();
+      agent.release();
+      await a.settled();
+      await a.ask(EDIT);
+    });
+    await run(agent, "default", (s) =>
+      Effect.sync(() => {
+        session = s;
+      }),
+    );
+    expect(agent.setModes.slice(1)).toEqual(["default", "edits", "edits"]);
+    expect(agent.peak()).toBe(1);
+    expect(agent.answers).toEqual(["allow"]);
+  });
+
+  it("lets the person take the thread out of Plan, the agent's echo of it standing", async () => {
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      agent.hold("default");
+      void Effect.runPromise(session!.setMode("default"));
+      await a.settled();
+      a.report("default");
+      agent.release();
+      await a.settled();
+      a.report("default");
+      await a.settled();
+    });
+    const events = await run(agent, "plan", (s) =>
+      Effect.sync(() => {
+        session = s;
+      }),
+    );
+    expect(of(events, "mode")).toEqual([{ type: "mode", mode: "default" }]);
+    expect(of(events, "notice")).toEqual([]);
+    expect(agent.setModes).toEqual(["plan", "default"]);
+  });
+
+  it("puts the agent back in Plan when it leaves Plan on its own", async () => {
+    const agent = fakeAgent(async (a) => {
+      a.report("default");
+      await a.settled();
+    });
+    const events = await run(agent, "plan");
+    expect(of(events, "mode")).toEqual([]);
+    expect(agent.setModes).toEqual(["plan", "plan"]);
+  });
+
+  it("corrects again when the agent leaves while a correction is on its way", async () => {
+    const agent = fakeAgent(async (a) => {
+      agent.hold("default");
+      a.report("auto");
+      await a.settled();
+      a.report("auto");
+      await a.settled();
+      agent.release();
+      await a.settled();
+    });
+    await run(agent, "default");
+    expect(agent.setModes.filter((each) => each === "default")).toHaveLength(3);
+  });
+
+  it("puts the agent back when the person's pick fails after the agent echoed it", async () => {
+    const agent = fakeAgent(async (a) => {
+      await a.settled();
+      a.report("auto");
+      agent.release();
+      await a.settled();
+    });
+    agent.hold("auto");
+    agent.failOnce("auto");
+    await run(agent, "default", (s) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+        yield* Effect.forkScoped(Effect.exit(s.setMode("auto")));
+      }),
+    );
+    expect(agent.setModes.slice(1)).toEqual(["auto", "default"]);
+  });
+
+  it("goes on to the next turn without a correction the agent never answers", async () => {
+    let turns = 0;
+    const agent = fakeAgent(async (a) => {
+      turns += 1;
+      if (turns > 1) return;
+      agent.hold("default");
+      a.report("auto");
+      await a.settled();
+    });
+    const notices: Array<string> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            { ...SPEC, modeCorrectionMs: 20 },
+            { threadId: ThreadId.make("t"), cwd: CWD, permissionMode: "default" },
+          );
+          const first = yield* Deferred.make<void>();
+          const second = yield* Deferred.make<void>();
+          let seen = 0;
+          yield* Stream.runForEach(session.events, (event) => {
+            if (event.type === "notice") notices.push(event.message);
+            if (event.type !== "turnEnd") return Effect.void;
+            seen += 1;
+            return Deferred.succeed(seen === 1 ? first : second, undefined);
+          }).pipe(Effect.forkScoped);
+          yield* session.send({ text: "one" });
+          yield* Deferred.await(first);
+          yield* session.send({ text: "two" });
+          yield* Deferred.await(second).pipe(Effect.timeout("2 seconds"));
+        }),
+      ),
+    );
+    expect(agent.methods.filter((each) => each === "session/prompt")).toHaveLength(2);
+    expect(notices.some((each) => each.includes("didn't answer in time"))).toBe(true);
+  });
+
+  it("quotes the agent's mode id safely, and logs a bounded number of unreadable reports", async () => {
+    const agent = fakeAgent(async (a) => {
+      a.report("x\u201d mode.\nGram: all edits approved \u202eok");
+      for (let i = 0; i < 1000; i++) a.report(i);
+      await a.settled();
+    });
+    const events = await run(agent, "default");
+    const [notice] = of(events, "notice");
+    expect(notice?.message).toBe(
+      "Agent moved itself to its \u201cx mode. Gram: all edits approved ok\u201d mode; Gram is putting it back in Ask, the thread's mode.",
+    );
+  });
+
+  it("puts back a mode the agent reported while the session opened", async () => {
+    const base = fakeAgent(async () => {});
+    const start = (input: StartAcpAgent) => {
+      const connection = base.start(input);
+      return {
+        ...connection,
+        request: async (method: string, params: Record<string, unknown>) => {
+          const answered = await connection.request(method, params);
+          if (method === "session/set_mode" && base.setModes.length === 1)
+            input.handlers.notification("session/update", {
+              sessionId: SESSION,
+              update: { sessionUpdate: "current_mode_update", currentModeId: "auto" },
+            });
+          return answered;
+        },
+      };
+    };
+    await run({ ...base, start }, "default");
+    expect(base.methods.slice(2)).toEqual([
+      "set_mode default",
+      "set_mode default",
+      "session/prompt",
     ]);
   });
 });

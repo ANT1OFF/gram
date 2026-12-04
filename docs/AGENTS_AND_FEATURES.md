@@ -544,7 +544,10 @@ single message of over 128 Mi characters is stopped, and the thread says why.
 
 The thread's mode is the only one Gram goes by: when the agent moves itself to another mode of its
 own, the thread says so and Gram puts it back in the thread's mode, at once and again before the
-next turn if that didn't take; a turn whose agent keeps leaving it (5 times) is stopped.
+next turn if that didn't take. Gram corrects it up to 5 times a turn and stops the turn the next
+time it leaves; a correction the agent doesn't answer in 10 seconds is given up, and the next turn
+tries again. That includes an agent leaving Plan on its own: only you take a thread out of Plan,
+by picking another mode.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
