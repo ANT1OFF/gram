@@ -34,13 +34,20 @@ SharedMcpServer = {
   that read an older list is refused rather than undo what changed since.
 - **Only what the person confirmed reaches an agent.** The settings file is one any program
   running as the person can write, an agent with Bypass included. So Gram keeps the servers the
-  person confirmed in its key vault (`SharedSeal`), and a stored server reaches an agent only
-  while it matches the one confirmed under its name. `connectors.shared.state` says of each
-  stored server whether it is confirmed, new, or changed since (with what was confirmed).
-  Settings shows an unconfirmed one with its exact URL or command and a Confirm, which confirms
-  that one server (`connectors.shared.confirm`). A save confirms only what the person did in it:
-  a server they add, or a change to one they had confirmed. It never confirms one they hadn't,
-  and when the vault can't keep what they confirmed, nothing is saved.
+  person confirmed in its key vault (`SharedSeal`), and one rule decides delivery
+  (`confirmedSharedServers`): a stored server reaches an agent only when it is exactly a
+  definition the person confirmed, under a name no other stored server has. One rule decides
+  confirmation (`confirmShared`): what is confirmed is a definition the person wrote or was
+  shown, checked as a save checks it, and kept exactly.
+  - A save confirms a server it adds under a new name, and a change to one that was confirmed
+    and alone under its name. A planted, changed or duplicated server stays unconfirmed however
+    the save treats it.
+  - `connectors.shared.confirm` carries the definition the person was shown, and is refused
+    unless that is exactly what is stored, alone under its name, and it passes the checks.
+  - `connectors.shared.state` says of each stored server whether it is confirmed, new, or
+    changed (with what was confirmed), and Settings shows an unconfirmed one with its exact URL
+    or command and a Confirm.
+  - When the vault can't be read or written, nothing is saved or confirmed.
 - **Header and env values** never sit in the list. Each is a `SecretRef` naming an entry in
   Gram's key vault ([credentials](#credentials)). Until that lands (step 3), a server with
   values can't be added to the list; it still goes into an agent's own config as today.

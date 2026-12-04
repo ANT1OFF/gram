@@ -27,8 +27,8 @@ const decodeList = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array
  * to break Gram's own encryption.
  */
 export interface SharedSeal {
-  /** The confirmed servers; none when nothing is confirmed or the vault can't be read. */
-  readonly confirmed: Effect.Effect<ReadonlyArray<SharedMcpServer>>;
+  /** The confirmed servers; none when nothing is confirmed. Fails when the vault can't be read. */
+  readonly confirmed: Effect.Effect<ReadonlyArray<SharedMcpServer>, VaultError>;
   /** Keeps `servers` as the confirmed ones; fails, keeping nothing, when the vault can't. */
   readonly keep: (servers: ReadonlyArray<SharedMcpServer>) => Effect.Effect<void, VaultError>;
 }
@@ -52,7 +52,6 @@ export const makeSharedSeal = (vault: KeyVault): SharedSeal => {
                 known = list;
               }),
             ),
-            Effect.orElseSucceed((): ReadonlyArray<SharedMcpServer> => []),
           ),
     ),
     keep: (servers) =>
@@ -81,4 +80,9 @@ export const sharedSeal = (): SharedSeal => {
     shared = makeSharedSeal(port === undefined ? makeMemoryVault() : makeBridgeVault(port));
   }
   return shared;
+};
+
+/** Starts this process's seal afresh, as a new server would: each test is one. */
+export const forgetSharedSeal = (): void => {
+  shared = undefined;
 };
