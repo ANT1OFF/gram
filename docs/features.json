@@ -708,20 +708,24 @@
     },
     {
       "name": "Connectors",
-      "purpose": "MCP servers a thread may use, added and signed in to from the panel or Settings.",
+      "purpose": "MCP servers a thread may use: the ones Gram gives every agent, and each agent's own, added and signed in to from the panel or Settings.",
       "code": [
         "packages/server/src/connectors/**",
+        "packages/contracts/src/shared-mcp*.ts",
         "apps/web/src/panels/connector*",
         "apps/web/src/panels/mcp-config.ts",
         "apps/web/src/settings/connector*",
+        "apps/web/src/settings/shared-servers*",
         "apps/web/src/routes/settings.connectors.tsx"
       ],
       "tests": [
         "packages/server/src/connectors/*.test.ts",
+        "packages/agents/src/acp/shared-servers.test.ts",
         "apps/web/src/panels/connector*.test.tsx",
+        "apps/web/src/settings/shared-servers*.test.ts",
         "apps/web/e2e/connectors*.spec.ts"
       ],
-      "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview", "docs/design/shared-mcp-servers.md"],
       "ui": {
         "where": "Settings → Agents & models → Connectors",
         "route": "/settings/connectors",

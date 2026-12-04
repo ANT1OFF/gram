@@ -914,6 +914,18 @@ those by hand. A name in use is refused unless the agent asks to replace it, and
 shows both. A remote server that needs a sign-in is signed in from the agent:
 `/mcp` → Authenticate in Claude Code, `codex mcp login <name>` in Codex.
 
+Settings → Connectors starts with the servers Gram gives every agent it runs on this computer:
+Claude Code, Codex, Antigravity, Grok Build and OpenCode, without writing any agent's own config
+([design](design/shared-mcp-servers.md)). Paste a server's URL or command and press Enter: what
+it adds, a program's whole command line included, shows under the field first. Each server's
+row says which agents get it, and its menu switches agents off one by one or all at once. A
+server that needs a key or a sign-in can't be shared yet: the field says so and offers the
+per-agent form instead. A server an agent already has can be shared with "Use for every agent".
+The workspace's Connectors filter and an orchestrator's connectors apply to them as to any
+server, an agent's own server of the same name wins, and agents on other machines get none.
+Only the list as you last saved it here reaches an agent: one changed outside Gram waits for
+you to confirm it.
+
 They can also set up workspaces by chat. `workspace_list` shows the workspaces with
 their projects and settings. `workspace_create` proposes a new workspace: its name,
 its projects by absolute path, the home project, autonomy, worker mode and charter
