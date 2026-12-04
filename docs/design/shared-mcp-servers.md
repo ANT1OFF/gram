@@ -312,7 +312,7 @@ Gram is the OAuth client and follows the MCP authorization spec:
   `revocation_endpoint` (RFC 7009), where it lists one, and deletes the record. Without that
   endpoint, the row says to revoke Gram's access at the provider, naming its host.
   - Sign-out wins. Each URL has a generation that sign-out (and removal in a save) moves on
-    before anything else; a refresh or sign-in writes its tokens only under the generation it
+    before anything else, and again as it forgets the record; a refresh or sign-in writes its tokens only under the generation it
     began in, under one lock per URL, and otherwise revokes what it got and keeps nothing. Sign-out
     also closes a sign-in's listener, and a sign-in that finishes keeps its tokens only while the
     server is still in the confirmed list.

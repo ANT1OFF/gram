@@ -299,6 +299,38 @@ describe("signing out of a shared MCP server", () => {
     }),
   );
 
+  it.effect("wins over a refresh that starts while it is revoking", () =>
+    Effect.gen(function* () {
+      server.expiresIn = 30;
+      const revoking = Promise.withResolvers<void>();
+      const revoked = Promise.withResolvers<void>();
+      let held = false;
+      const signIns = makeSharedSignIns(store, {
+        transport: () => async (url, init) => {
+          if (url.endsWith("/revoke") && !held) {
+            held = true;
+            revoking.resolve();
+            await revoked.promise;
+          }
+          return fetch(url, init);
+        },
+      });
+      yield* signedIn(signIns);
+      const signingOut = yield* Effect.forkScoped(signIns.signOut(server.mcpUrl));
+      yield* Effect.promise(() => revoking.promise);
+      const token = server.holdNextToken();
+      const refresh = yield* Effect.forkScoped(signIns.accessToken(server.mcpUrl));
+      yield* Effect.promise(() => token.arrived);
+      revoked.resolve();
+      yield* Fiber.join(signingOut);
+      token.release();
+      expect(yield* Fiber.join(refresh)).toBeUndefined();
+      expect(yield* signIns.signedIn(server.mcpUrl)).toBe(false);
+      expect(yield* store.read(server.mcpUrl)).toBeUndefined();
+      expect(server.revoked).toEqual(["rt-1", "at-1", "rt-2", "at-2"]);
+    }),
+  );
+
   it.effect("wins over a sign-in that finishes after it", () =>
     Effect.gen(function* () {
       const signIns = makeSharedSignIns(store);

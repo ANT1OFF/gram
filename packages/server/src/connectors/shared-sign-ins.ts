@@ -146,7 +146,13 @@ export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwor
         record === undefined
           ? false
           : yield* Effect.promise(() => revokeTokens(record, fetchFor(url)).catch(() => false));
-      yield* writes.withLock(url, store.forget(url));
+      yield* writes.withLock(
+        url,
+        Effect.suspend(() => {
+          generations.set(url, generationOf(url) + 1);
+          return store.forget(url);
+        }),
+      );
       outcomes.delete(url);
       return revoked;
     });

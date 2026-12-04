@@ -414,6 +414,19 @@ layer(ProxyServer, { excludeTestServices: true })("Gram's shared MCP proxy", (se
       const signedOut = yield* call("/mcp/shared/tracker", { authorization: `Bearer ${token}` });
       expect(signedOut.status).toBe(502);
       expect(signedOut.body).toContain("Sign in again");
+      // A refreshed token the server refuses too is passed on as a refusal, and tried no more.
+      given.set(`${THREAD_A}:tracker`, {
+        url,
+        headers: { authorization: "Bearer stale" },
+        refreshed: Effect.succeed({ url, headers: { authorization: "Bearer still-stale" } }),
+      });
+      const sent = seen.length;
+      const refusedAgain = yield* call("/mcp/shared/tracker", {
+        authorization: `Bearer ${token}`,
+      });
+      expect(refusedAgain.status).toBe(502);
+      expect(refusedAgain.body).toContain("refused the key or sign-in");
+      expect(seen.length - sent).toBe(2);
     }),
   );
 

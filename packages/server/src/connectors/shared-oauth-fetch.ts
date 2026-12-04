@@ -146,6 +146,8 @@ export const guardedOAuthFetch =
     }
   };
 
+const NO_BODY = new Set([204, 205, 304]);
+
 const headersOf = (answer: IncomingMessage) => {
   const headers = new Headers();
   for (const [name, value] of Object.entries(answer.headers))
@@ -203,15 +205,27 @@ export const pinnedOAuthFetch =
           lookup: checkedLookup(lookup, (address) => own || !insideAddress(address)),
           ...(init?.signal ? { signal: init.signal } : {}),
         },
-        (answer) =>
-          resolve(
-            new Response(
-              answer.statusCode === 204 || answer.statusCode === 304
-                ? null
-                : Readable.toWeb(answer),
-              { status: answer.statusCode ?? 502, headers: headersOf(answer) },
-            ),
-          ),
+        (answer) => {
+          try {
+            const status = answer.statusCode ?? 0;
+            if (status < 200 || status > 599)
+              throw new SharedOAuthError(`${target.host} answered ${status}.`);
+            if (NO_BODY.has(status)) answer.resume();
+            resolve(
+              new Response(NO_BODY.has(status) ? null : Readable.toWeb(answer), {
+                status,
+                headers: headersOf(answer),
+              }),
+            );
+          } catch (error) {
+            answer.destroy();
+            reject(
+              error instanceof SharedOAuthError
+                ? error
+                : new SharedOAuthError(`${target.host} answered in a way Gram can't read.`),
+            );
+          }
+        },
       );
       request.once("error", reject);
       request.end(typeof init?.body === "string" ? init.body : undefined);

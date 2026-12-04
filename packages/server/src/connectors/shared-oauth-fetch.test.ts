@@ -1,3 +1,4 @@
+import { createServer as createTcpServer } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeMemoryVault } from "../gateway/key-vault.ts";
@@ -189,6 +190,50 @@ describe("the sign-in's connection out", () => {
         pinnedOAuthFetch(`http://rebind.example.test:${port}/mcp`, lookup)(metadata),
       );
       expect(own.status).toBe(200);
+    }),
+  );
+
+  it.effect("turns a status line no Response can hold into a refusal, not a crash", () =>
+    Effect.gen(function* () {
+      let status = 0;
+      const raw = createTcpServer((socket) =>
+        socket.once("data", () =>
+          socket.end(`HTTP/1.1 ${status} Odd\r\ncontent-length: 0\r\n\r\n`),
+        ),
+      );
+      const port = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) =>
+            raw.listen(0, "127.0.0.1", () => {
+              const address = raw.address();
+              resolve(typeof address === "object" && address !== null ? address.port : 0);
+            }),
+          ),
+      );
+      const origin = `http://127.0.0.1:${port}`;
+      const answers: Array<number | string> = [];
+      for (const each of [101, 205, 600, 999, 204]) {
+        status = each;
+        answers.push(
+          yield* Effect.promise(() =>
+            pinnedOAuthFetch(
+              `${origin}/mcp`,
+              lookup,
+            )(`${origin}/token`).then(
+              (answer) => answer.status,
+              (error: unknown) => (error instanceof Error ? error.message : ""),
+            ),
+          ),
+        );
+      }
+      raw.close();
+      expect(answers).toEqual([
+        `127.0.0.1:${port} answered 101.`,
+        205,
+        `127.0.0.1:${port} answered 600.`,
+        `127.0.0.1:${port} answered 999.`,
+        204,
+      ]);
     }),
   );
 });
