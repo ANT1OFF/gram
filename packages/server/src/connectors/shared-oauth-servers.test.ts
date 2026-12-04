@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import type { SharedMcpServer, SharedSignInStarted } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import { localAppHeadersForTests } from "../http/local-app.ts";
+import { LOCAL_APP_HEADER, localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { connectorHandlers, localAppConnectorWrites } from "../rpc/handlers/connectors.ts";
+import {
+  CONNECTOR_WRITES_LOCAL_ONLY,
+  connectorHandlers,
+  localAppConnectorWrites,
+} from "../rpc/handlers/connectors.ts";
 import { RuntimeTestLayer } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { makeSharedProxyTargets } from "./shared-proxy.ts";
@@ -17,6 +21,12 @@ const pageOf = (started: SharedSignInStarted) => {
   if (!("url" in started)) throw new Error("expected a sign-in page");
   return started;
 };
+const refusal = <A>(effect: Effect.Effect<A, { readonly message: string }>) =>
+  effect.pipe(
+    Effect.flip,
+    Effect.map((error) => error.message),
+  );
+
 let oauth: SyntheticOAuthServer;
 
 beforeEach(async () => {
@@ -131,7 +141,7 @@ describe("a shared MCP server Gram signs in to", () => {
         const asked = yield* rpc["connectors.shared.signIn"]({ server: tracker }, LOCAL);
         expect(asked).toMatchObject({ needsClient: true });
         const blank = yield* rpc["connectors.shared.signIn"](
-          { server: tracker, client: { id: " " } },
+          { server: tracker, client: { id: " ", issuer: oauth.origin } },
           LOCAL,
         ).pipe(Effect.flip);
         expect(blank.message).toContain("client ID");
@@ -139,7 +149,11 @@ describe("a shared MCP server Gram signs in to", () => {
           yield* rpc["connectors.shared.signIn"](
             {
               server: tracker,
-              client: { id: "person-client", secret: Redacted.make("synthetic-secret-77") },
+              client: {
+                id: "person-client",
+                secret: Redacted.make("synthetic-secret-77"),
+                issuer: oauth.origin,
+              },
             },
             LOCAL,
           ),
@@ -175,6 +189,63 @@ describe("a shared MCP server Gram signs in to", () => {
       expect(oauth.revoked).toEqual(["rt-1", "at-1"]);
       expect(yield* sharedSignIns().signedIn(oauth.mcpUrl)).toBe(false);
       expect((yield* save([tracker])).entries[0]?.health).toBe("needs-sign-in");
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("is signed in to and out of only from this computer's app", () =>
+    Effect.gen(function* () {
+      const rpc = localAppConnectorWrites(yield* connectorHandlers);
+      const tracker: SharedMcpServer = {
+        name: "tracker",
+        server: { type: "http", url: oauth.mcpUrl, oauth: true },
+      };
+      const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
+      yield* rpc["connectors.shared.set"]({ servers: [tracker], revision }, LOCAL);
+      const started = pageOf(yield* rpc["connectors.shared.signIn"]({ server: tracker }, LOCAL));
+      yield* Effect.promise(() => fetch(started.url).then((page) => page.text()));
+      for (const call of [undefined, { headers: {} }, { headers: { [LOCAL_APP_HEADER]: "1" } }]) {
+        const refusals = yield* Effect.all([
+          refusal(rpc["connectors.shared.signIn"]({ server: tracker }, call)),
+          refusal(rpc["connectors.shared.finishSignIn"]({ attemptId: started.attemptId }, call)),
+          refusal(rpc["connectors.shared.signOut"]({ server: tracker }, call)),
+        ]);
+        expect(refusals).toEqual(Array(3).fill(CONNECTOR_WRITES_LOCAL_ONLY));
+      }
+      expect(oauth.registered).toHaveLength(1);
+      yield* rpc["connectors.shared.finishSignIn"]({ attemptId: started.attemptId }, LOCAL);
+      expect(oauth.revoked).toEqual([]);
+      expect(yield* sharedSignIns().signedIn(oauth.mcpUrl)).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("keeps no sign-in that finishes once the server is no longer confirmed", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const rpc = localAppConnectorWrites(yield* connectorHandlers);
+      const tracker: SharedMcpServer = {
+        name: "tracker",
+        server: { type: "http", url: oauth.mcpUrl, oauth: true },
+      };
+      const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
+      yield* rpc["connectors.shared.set"]({ servers: [tracker], revision }, LOCAL);
+      const started = pageOf(yield* rpc["connectors.shared.signIn"]({ server: tracker }, LOCAL));
+      yield* store.updateSettings((settings) => ({
+        ...settings,
+        agents: {
+          ...settings.agents,
+          sharedMcpServers: [
+            { ...tracker, server: { ...tracker.server, url: `${oauth.origin}/elsewhere` } },
+          ],
+        },
+      }));
+      yield* Effect.promise(() => fetch(started.url).then((page) => page.text()));
+      const refused = yield* rpc["connectors.shared.finishSignIn"](
+        { attemptId: started.attemptId },
+        LOCAL,
+      ).pipe(Effect.flip);
+      expect(refused.message).toContain("signed out");
+      expect(yield* sharedSignIns().signedIn(oauth.mcpUrl)).toBe(false);
+      expect(oauth.revoked).toEqual(["rt-1", "at-1"]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });

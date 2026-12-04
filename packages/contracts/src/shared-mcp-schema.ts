@@ -137,7 +137,8 @@ export type RemoveSharedMcpValue = typeof RemoveSharedMcpValue.Type;
 /**
  * `connectors.shared.signIn` and `signOut`: `server` as the person was shown it. To sign in where
  * the server doesn't let Gram register itself, `client` is the OAuth app the person registered
- * for Gram there; its secret is kept in the key vault and never sent back.
+ * for Gram at `issuer`, the one `needsClient` named; it is sent to that issuer and no other, and
+ * its secret is kept in the key vault and never sent back.
  */
 export const SignInSharedMcpServer = Schema.Struct({
   server: SharedMcpServer,
@@ -145,22 +146,27 @@ export const SignInSharedMcpServer = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       secret: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
+      issuer: Schema.String,
     }),
   ),
 });
 export type SignInSharedMcpServer = typeof SignInSharedMcpServer.Type;
 
 /**
- * The page the person signs in on, and the attempt `connectors.shared.finishSignIn` waits for; or,
- * where the server doesn't let Gram register itself, that the person registers an OAuth app for
- * Gram at `at` with `redirectUri` and signs in again giving its client ID.
+ * The page the person signs in on, the host `at` it signs in at, and the attempt
+ * `connectors.shared.finishSignIn` waits for; or, where the server doesn't let Gram register
+ * itself, that the person registers an OAuth app for Gram at `issuer` (host `at`) with
+ * `redirectUri` and signs in again giving its client ID and that issuer. `changedFrom` is the host
+ * they registered one at before, when the server now signs in elsewhere.
  */
 export const SharedSignInStarted = Schema.Union([
-  Schema.Struct({ attemptId: Schema.String, url: Schema.String }),
+  Schema.Struct({ attemptId: Schema.String, url: Schema.String, at: Schema.String }),
   Schema.Struct({
     needsClient: Schema.Literal(true),
     at: Schema.String,
+    issuer: Schema.String,
     redirectUri: Schema.String,
+    changedFrom: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type SharedSignInStarted = typeof SharedSignInStarted.Type;

@@ -5,6 +5,9 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { KeyVault, VaultError } from "../gateway/key-vault.ts";
+import { SharedOAuthError, type OAuthFetch } from "./shared-oauth-fetch.ts";
+
+export { SharedOAuthError, type OAuthFetch } from "./shared-oauth-fetch.ts";
 
 /** What Gram keeps for one OAuth server, in its key vault, for exactly the URL it signed in for. */
 export const SharedOAuthRecord = Schema.Struct({
@@ -73,12 +76,6 @@ export const makeSharedOAuthStore = (vault: KeyVault): SharedOAuthStore => {
   };
 };
 
-/** Why a sign-in stopped, in words the person can act on; never the provider's own answer. */
-export class SharedOAuthError extends Error {}
-
-/** The subset of `fetch` the OAuth client uses; injected in tests. */
-export type OAuthFetch = (url: string, init?: RequestInit) => Promise<Response>;
-
 /** An authorization server's endpoints, as discovered for one MCP server. */
 export interface OAuthServerInfo {
   readonly issuer: string;
@@ -87,6 +84,8 @@ export interface OAuthServerInfo {
   readonly registrationEndpoint?: string | undefined;
   readonly revocationEndpoint?: string | undefined;
   readonly scope?: string | undefined;
+  /** It says it sends `iss` with the code (RFC 9207), so a callback without one is refused. */
+  readonly issRequired: boolean;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -119,27 +118,32 @@ const recordOf = (value: unknown): Record<string, unknown> | undefined =>
     ? Object.fromEntries(Object.entries(value))
     : undefined;
 
-const json = async (fetcher: OAuthFetch, url: string): Promise<Record<string, unknown>> => {
-  const response = await fetcher(url, {
-    headers: { accept: "application/json" },
-    redirect: "error",
-  });
-  if (!response.ok) throw new SharedOAuthError(`${new URL(url).host} answered ${response.status}.`);
-  const body = recordOf(await response.json());
-  if (body === undefined)
-    throw new SharedOAuthError(`${new URL(url).host} didn't answer with its details.`);
-  return body;
-};
-
 const firstJson = async (fetcher: OAuthFetch, urls: ReadonlyArray<string>) => {
   for (const url of urls) {
-    try {
-      return await json(fetcher, url);
-    } catch {
-      continue;
-    }
+    const response = await fetcher(url, { headers: { accept: "application/json" } });
+    const body = response.ok ? recordOf(await response.json().catch(() => undefined)) : undefined;
+    if (body !== undefined) return body;
   }
   return undefined;
+};
+
+const segments = (url: URL) => url.pathname.split("/").filter((each) => each !== "");
+
+const resourceFits = (resource: unknown, server: URL) => {
+  if (typeof resource !== "string") return false;
+  try {
+    const named = new URL(resource);
+    const path = segments(named);
+    const own = segments(server);
+    return (
+      named.origin === server.origin &&
+      named.search === "" &&
+      path.length <= own.length &&
+      path.every((each, i) => own[i] === each)
+    );
+  } catch {
+    return false;
+  }
 };
 
 const withSuffix = (base: URL, wellKnown: string) =>
@@ -148,8 +152,9 @@ const withSuffix = (base: URL, wellKnown: string) =>
 /**
  * How `serverUrl` signs in, by the MCP authorization spec: its protected-resource metadata (RFC
  * 9728), named by the `401` an unauthenticated `initialize` gets or found at its well-known path,
- * then its authorization server's metadata (RFC 8414, else OpenID discovery), whose issuer must
- * match and which must offer S256 PKCE. Every endpoint is `https`, or `http` on this machine when
+ * whose `resource` must be this server (its URL or a path above it, on its origin), then its
+ * authorization server's metadata (RFC 8414, else OpenID discovery), whose issuer must match and
+ * which must offer S256 PKCE. Every endpoint is `https`, or `http` on this machine when
  * the server is.
  */
 export const discoverOAuth = async (
@@ -170,7 +175,6 @@ export const discoverOAuth = async (
         clientInfo: { name: "Gram", version: "1" },
       },
     }),
-    redirect: "error",
   });
   await probe.body?.cancel();
   const challenge = challengeParams(probe.headers.get("www-authenticate"));
@@ -180,6 +184,8 @@ export const discoverOAuth = async (
     withSuffix(server, "oauth-protected-resource"),
     `${server.origin}/.well-known/oauth-protected-resource`,
   ]);
+  if (resource !== undefined && !resourceFits(resource["resource"], server))
+    throw new SharedOAuthError(`${server.host}'s sign-in details are for another address.`);
   const servers = resource?.["authorization_servers"];
   const issuer: unknown = Array.isArray(servers) ? servers[0] : undefined;
   if (!allowedEndpoint(issuer, server))
@@ -214,6 +220,7 @@ export const discoverOAuth = async (
     ...(allowedEndpoint(registration, server) ? { registrationEndpoint: registration } : {}),
     ...(allowedEndpoint(revocation, server) ? { revocationEndpoint: revocation } : {}),
     ...(scope === undefined || scope === "" ? {} : { scope }),
+    issRequired: meta["authorization_response_iss_parameter_supported"] === true,
   };
 };
 
@@ -237,7 +244,6 @@ export const registerClient = async (
       response_types: ["code"],
       token_endpoint_auth_method: "none",
     }),
-    redirect: "error",
   });
   const body = response.ok ? recordOf(await response.json().catch(() => undefined)) : undefined;
   const id = body?.["client_id"];
@@ -287,13 +293,22 @@ export interface CallbackListener {
 /**
  * Listens on `127.0.0.1` (on `port` when it is free, else any) for the redirect of one sign-in:
  * the first callback carrying `state` settles it, and the listener closes after it or `timeoutMs`.
+ * A code comes only with `issuer` as its `iss`, or with no `iss` where the server doesn't say it
+ * sends one.
  */
-export const listenForCallback = (
-  state: string,
-  issuer: string,
-  port: number,
+export const listenForCallback = ({
+  state,
+  issuer,
+  issRequired,
+  port,
   timeoutMs = 10 * 60_000,
-): Promise<CallbackListener> =>
+}: {
+  readonly state: string;
+  readonly issuer: string;
+  readonly issRequired: boolean;
+  readonly port: number;
+  readonly timeoutMs?: number;
+}): Promise<CallbackListener> =>
   new Promise((resolveListener, rejectListener) => {
     let settle: { resolve: (code: string) => void; reject: (error: Error) => void } | undefined;
     const code = new Promise<string>((resolve, reject) => {
@@ -330,7 +345,7 @@ export const listenForCallback = (
       if (
         received === null ||
         received === "" ||
-        (iss !== null && iss.replace(/\/$/, "") !== issuer.replace(/\/$/, ""))
+        (iss === null ? issRequired : iss.replace(/\/$/, "") !== issuer.replace(/\/$/, ""))
       ) {
         response.statusCode = 400;
         response.end(page("Not signed in", "The sign-in didn't finish. Try again from Gram."));
@@ -382,7 +397,6 @@ const tokenRequest = async (
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: form.toString(),
-    redirect: "error",
   });
   const body = recordOf(await response.json().catch(() => undefined)) ?? {};
   if (!response.ok) {
@@ -468,7 +482,6 @@ export const revokeTokens = async (
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: form.toString(),
-      redirect: "error",
     }).catch(() => undefined);
     if (response?.ok !== true) revoked = false;
   }

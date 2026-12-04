@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
+import { makeKeyedLock } from "../git/keyed-lock.ts";
 import {
   authorizationUrl,
   discoverOAuth,
@@ -15,6 +16,12 @@ import {
   type SharedOAuthRecord,
   type SharedOAuthStore,
 } from "./shared-oauth.ts";
+import {
+  guardedOAuthFetch,
+  pinnedOAuthFetch,
+  systemLookup,
+  type OAuthLookup,
+} from "./shared-oauth-fetch.ts";
 
 /** What the proxy last learned of a server, for its row: by URL, in memory. */
 export type SharedOutcome = "working" | "refused" | "failing";
@@ -27,16 +34,38 @@ const REFRESH_AHEAD_MS = 60_000;
  */
 export const GIVEN_CLIENT_REDIRECT = "http://127.0.0.1/callback";
 
-/** A client the person registered for Gram at a server that doesn't let Gram register itself. */
+/**
+ * A client the person registered for Gram at a server that doesn't let Gram register itself, and
+ * the issuer they registered it at: it is sent to that issuer and no other.
+ */
 export interface GivenClient {
   readonly id: string;
   readonly secret?: string | undefined;
+  readonly issuer: string;
 }
 
-/** A sign-in's page, or that the server needs a client the person registers for Gram first. */
+/**
+ * A sign-in's page and the host it signs in at, or that the server needs a client the person
+ * registers for Gram at `issuer` first; `changedFrom` is the host they registered one at before,
+ * when the server now signs in somewhere else.
+ */
 export type SignInStart =
-  | { readonly attemptId: string; readonly url: string }
-  | { readonly needsClient: true; readonly at: string; readonly redirectUri: string };
+  | { readonly attemptId: string; readonly url: string; readonly at: string }
+  | {
+      readonly needsClient: true;
+      readonly at: string;
+      readonly issuer: string;
+      readonly redirectUri: string;
+      readonly changedFrom?: string;
+    };
+
+/** How Gram reaches a server's sign-in: injected in tests, whose servers are synthetic. */
+export interface SignInNetwork {
+  /** The connection out, for the server at `serverUrl`. */
+  readonly transport?: ((serverUrl: string) => OAuthFetch) | undefined;
+  readonly lookup?: OAuthLookup | undefined;
+  readonly timeoutMs?: number | undefined;
+}
 
 const portOf = (redirectUri: string | undefined) =>
   redirectUri === undefined ? 0 : Number(new URL(redirectUri).port) || 0;
@@ -44,13 +73,24 @@ const portOf = (redirectUri: string | undefined) =>
 const failure = (error: unknown) =>
   error instanceof SharedOAuthError ? error.message : "The sign-in couldn't be finished.";
 
+const sameIssuer = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
+
+const SIGNED_OUT_MEANWHILE =
+  "The sign-in ended: Gram was signed out of this server, or it changed, while you were signing in. Start again.";
+
 /**
  * Gram's OAuth sign-ins to shared servers, one per URL whatever its name: started and finished
  * from this computer's app, kept in `store`, refreshed one at a time per URL, and signed out of
  * with the provider's revocation where it has one. A token only ever goes to the URL it was
- * signed in for (`resource`, and the record's `for`).
+ * signed in for (`resource`, and the record's `for`), and a client the person gave only to the
+ * issuer they gave it for. A sign-out wins: a refresh or sign-in that lands after it keeps nothing.
  */
-export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch = fetch) => {
+export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwork = {}) => {
+  const lookup = network.lookup ?? systemLookup;
+  const transport =
+    network.transport ?? ((serverUrl: string) => pinnedOAuthFetch(serverUrl, lookup));
+  const fetchFor = (url: string) =>
+    guardedOAuthFetch(url, { transport: transport(url), lookup, timeoutMs: network.timeoutMs });
   const attempts = new Map<
     string,
     {
@@ -58,36 +98,105 @@ export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch =
       readonly record: SharedOAuthRecord;
       readonly verifier: string;
       readonly listener: CallbackListener;
+      readonly generation: number;
     }
   >();
   const refreshing = new Map<string, Promise<string | undefined>>();
   const outcomes = new Map<string, SharedOutcome>();
+  const generations = new Map<string, number>();
+  const writes = makeKeyedLock<string>();
+  const generationOf = (url: string) => generations.get(url) ?? 0;
+  const read = (url: string) =>
+    Effect.runPromise(store.read(url).pipe(Effect.orElseSucceed(() => undefined)));
+
+  const keepIfCurrent = (
+    url: string,
+    generation: number,
+    record: SharedOAuthRecord,
+    anew = false,
+  ) =>
+    Effect.runPromise(
+      writes.withLock(
+        url,
+        Effect.suspend(() =>
+          generationOf(url) === generation
+            ? store.write(url, record).pipe(
+                Effect.tap(() => Effect.sync(() => anew && generations.set(url, generation + 1))),
+                Effect.as(true),
+              )
+            : Effect.succeed(false),
+        ),
+      ),
+    );
+
+  const endAttempts = (url: string) => {
+    for (const [id, other] of attempts)
+      if (other.url === url) {
+        other.listener.close();
+        attempts.delete(id);
+      }
+  };
+
+  const forget = (url: string) =>
+    Effect.gen(function* () {
+      generations.set(url, generationOf(url) + 1);
+      endAttempts(url);
+      const record = yield* store.read(url);
+      const revoked =
+        record === undefined
+          ? false
+          : yield* Effect.promise(() => revokeTokens(record, fetchFor(url)).catch(() => false));
+      yield* writes.withLock(url, store.forget(url));
+      outcomes.delete(url);
+      return revoked;
+    });
+
+  const dropped = (url: string, record: SharedOAuthRecord, tokens: SharedOAuthRecord["tokens"]) =>
+    tokens === undefined
+      ? Promise.resolve(false)
+      : revokeTokens({ ...record, tokens }, fetchFor(url)).catch(() => false);
 
   const start = (url: string, given?: GivenClient) =>
     Effect.tryPromise({
       try: async (): Promise<SignInStart> => {
-        for (const [id, other] of attempts)
-          if (other.url === url) {
-            other.listener.close();
-            attempts.delete(id);
-          }
+        endAttempts(url);
+        let generation = generationOf(url);
+        const fetcher = fetchFor(url);
         const info = await discoverOAuth(url, fetcher);
-        const before = await Effect.runPromise(
-          store.read(url).pipe(Effect.orElseSucceed(() => undefined)),
-        );
-        const state = randomBytes(18).toString("base64url");
-        const reuse = before?.issuer === info.issuer ? before.client : undefined;
+        const at = new URL(info.issuer).host;
+        const before = await read(url);
+        const moved = before !== undefined && !sameIssuer(before.issuer, info.issuer);
+        if (moved) {
+          if (generationOf(url) !== generation) throw new SharedOAuthError(SIGNED_OUT_MEANWHILE);
+          await Effect.runPromise(forget(url));
+          generation = generationOf(url);
+        }
+        const reuse = moved ? undefined : before?.client;
+        const askForClient = (changedFrom: string | undefined): SignInStart => ({
+          needsClient: true,
+          at,
+          issuer: info.issuer,
+          redirectUri: GIVEN_CLIENT_REDIRECT,
+          ...(changedFrom === undefined ? {} : { changedFrom }),
+        });
+        if (given !== undefined && !sameIssuer(given.issuer, info.issuer)) {
+          const registeredAt = new URL(given.issuer).host;
+          if (info.registrationEndpoint === undefined) return askForClient(registeredAt);
+          throw new SharedOAuthError(
+            `This server now signs in at ${at}, not at ${registeredAt} where you registered Gram. Sign in again to sign in at ${at}.`,
+          );
+        }
         if (given === undefined && reuse?.given !== true && info.registrationEndpoint === undefined)
-          return {
-            needsClient: true,
-            at: new URL(info.issuer).host,
-            redirectUri: GIVEN_CLIENT_REDIRECT,
-          };
-        const listener = await listenForCallback(
+          return askForClient(
+            moved && before.client.given === true ? new URL(before.issuer).host : undefined,
+          );
+        const state = randomBytes(18).toString("base64url");
+        const listener = await listenForCallback({
           state,
-          info.issuer,
-          given !== undefined || reuse?.given === true ? 0 : portOf(reuse?.redirectUri),
-        );
+          issuer: info.issuer,
+          issRequired: info.issRequired,
+          port: given !== undefined || reuse?.given === true ? 0 : portOf(reuse?.redirectUri),
+        });
         const client =
           given !== undefined
             ? {
@@ -116,37 +225,43 @@ export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch =
             : { revocationEndpoint: info.revocationEndpoint }),
           ...(info.scope === undefined ? {} : { scope: info.scope }),
           client,
-          ...(before?.tokens === undefined || before.issuer !== info.issuer
-            ? {}
-            : { tokens: before.tokens }),
         };
+        if (generationOf(url) !== generation) {
+          listener.close();
+          throw new SharedOAuthError(SIGNED_OUT_MEANWHILE);
+        }
         const verifier = newVerifier();
         const attemptId = randomUUID();
-        attempts.set(attemptId, { url, record, verifier, listener });
-        return { attemptId, url: authorizationUrl(record, verifier, state) };
+        attempts.set(attemptId, { url, record, verifier, listener, generation });
+        return { attemptId, url: authorizationUrl(record, verifier, state), at };
       },
       catch: (error) => new SharedOAuthError(failure(error)),
     });
 
-  const finish = (attemptId: string) =>
+  const finish = (attemptId: string, stillWanted: (url: string) => Effect.Effect<boolean>) =>
     Effect.gen(function* () {
       const attempt = attempts.get(attemptId);
       if (attempt === undefined)
         return yield* Effect.fail(new SharedOAuthError("This sign-in has ended. Start again."));
+      const { url, record, generation } = attempt;
       const tokens = yield* Effect.tryPromise({
         try: async () =>
-          exchangeCode(attempt.record, await attempt.listener.code, attempt.verifier, fetcher),
+          exchangeCode(record, await attempt.listener.code, attempt.verifier, fetchFor(url)),
         catch: (error) => new SharedOAuthError(failure(error)),
       }).pipe(Effect.ensuring(Effect.sync(() => attempts.delete(attemptId))));
-      yield* store
-        .write(attempt.url, { ...attempt.record, tokens })
-        .pipe(
-          Effect.mapError(
-            () => new SharedOAuthError("Gram couldn't keep the sign-in in its key store."),
-          ),
-        );
-      outcomes.delete(attempt.url);
-      return attempt.url;
+      const wanted = yield* stillWanted(url);
+      const kept =
+        wanted &&
+        (yield* Effect.tryPromise({
+          try: () => keepIfCurrent(url, generation, { ...record, tokens }, true),
+          catch: () => new SharedOAuthError("Gram couldn't keep the sign-in in its key store."),
+        }));
+      if (!kept) {
+        yield* Effect.promise(() => dropped(url, record, tokens));
+        return yield* Effect.fail(new SharedOAuthError(SIGNED_OUT_MEANWHILE));
+      }
+      outcomes.delete(url);
+      return url;
     });
 
   const accessToken = (url: string, stale = false): Effect.Effect<string | undefined> =>
@@ -159,38 +274,35 @@ export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch =
       if (fresh && !stale) return tokens.access;
       const running = refreshing.get(url);
       if (running !== undefined) return yield* Effect.promise(() => running);
+      const generation = generationOf(url);
       const refresh = (async () => {
         try {
-          const next = await refreshTokens(record, fetcher);
+          const next = await refreshTokens(record, fetchFor(url));
           const { tokens: _old, ...rest } = record;
-          await Effect.runPromise(
-            store.write(url, next === undefined ? rest : { ...rest, tokens: next }),
-          );
+          if (
+            !(await keepIfCurrent(
+              url,
+              generation,
+              next === undefined ? rest : { ...rest, tokens: next },
+            ))
+          ) {
+            await dropped(url, record, next);
+            return (await read(url))?.tokens?.access;
+          }
           if (next === undefined) outcomes.set(url, "refused");
           return next?.access;
         } catch {
+          if (generationOf(url) !== generation) return (await read(url))?.tokens?.access;
           outcomes.set(url, "failing");
           return stale || tokens.expiresAt === undefined || tokens.expiresAt <= Date.now()
             ? undefined
             : tokens.access;
-        } finally {
-          refreshing.delete(url);
         }
-      })();
+      })().finally(() => {
+        if (refreshing.get(url) === refresh) refreshing.delete(url);
+      });
       refreshing.set(url, refresh);
       return yield* Effect.promise(() => refresh);
-    });
-
-  const signOut = (url: string) =>
-    Effect.gen(function* () {
-      const record = yield* store.read(url);
-      const revoked =
-        record === undefined
-          ? false
-          : yield* Effect.promise(() => revokeTokens(record, fetcher).catch(() => false));
-      yield* store.forget(url);
-      outcomes.delete(url);
-      return revoked;
     });
 
   const signedIn = (url: string): Effect.Effect<boolean> =>
@@ -211,6 +323,10 @@ export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch =
     /** The host `url`'s sign-in happens at, once Gram has started one there. */
     signsInAt,
     start,
+    /**
+     * Waits for the person to come back from the sign-in page and keeps its tokens, if `url` is
+     * still `stillWanted` and Gram wasn't signed out of it meanwhile.
+     */
     finish,
     /**
      * A token for `url` the server should still take: the kept one, or a refreshed one when it is
@@ -218,8 +334,11 @@ export const makeSharedSignIns = (store: SharedOAuthStore, fetcher: OAuthFetch =
      * in, or the server no longer takes the refresh token, which then counts as signed out.
      */
     accessToken,
-    /** Signs out of `url`: revokes the grant where the server can, and forgets it. Whether it was revoked. */
-    signOut,
+    /**
+     * Signs out of `url`: ends any sign-in or refresh under way, revokes the grant where the
+     * server can, and forgets it. Whether it was revoked.
+     */
+    signOut: forget,
     /** What the proxy last learned of `url`. */
     outcomeOf: (url: string) => outcomes.get(url),
     /** The proxy tells what `url` answered. */

@@ -399,12 +399,14 @@ export const makeSharedServers = (
             : {
                 id: client.id.trim(),
                 secret: client.secret && Redacted.value(client.secret).trim(),
+                issuer: client.issuer,
               };
         if (
           given !== undefined &&
-          [given.id, given.secret ?? "x"].some(
+          ([given.id, given.secret ?? "x"].some(
             (each) => each === "" || sharedValueError(each) !== undefined,
-          )
+          ) ||
+            !URL.canParse(given.issuer))
         )
           return yield* new InvalidState({
             message: "Enter the client ID (and secret) as the server shows them.",
@@ -414,10 +416,20 @@ export const makeSharedServers = (
           .pipe(Effect.mapError((error) => new InvalidState({ message: error.message })));
       });
 
+    const stillWanted = (url: string) =>
+      Effect.gen(function* () {
+        const list = yield* stored;
+        const confirmed = yield* confirmedNow;
+        return confirmedSharedServers(list, confirmed, platform).some(
+          (each) =>
+            each.server.type === "http" && each.server.oauth === true && each.server.url === url,
+        );
+      }).pipe(Effect.orElseSucceed(() => false));
+
     const finishSignIn = ({ attemptId }: FinishSharedSignIn) =>
       Effect.gen(function* () {
         const url = yield* signIns
-          .finish(attemptId)
+          .finish(attemptId, stillWanted)
           .pipe(Effect.mapError((error) => new InvalidState({ message: error.message })));
         yield* restartFor(url, false);
         return yield* state();

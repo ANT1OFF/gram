@@ -22,6 +22,21 @@ export interface SyntheticOAuthServer {
   noRegistration: boolean;
   /** The client each token request named, and whether it sent a secret. */
   readonly tokenClients: Array<{ readonly id: string | null; readonly secret: string | null }>;
+  /** Name this authorization server for the MCP endpoint instead of itself. */
+  authorizationServer: string | undefined;
+  /** Name this as the protected resource its metadata describes, instead of the MCP endpoint. */
+  resource: string | undefined;
+  /** Say it sends `iss` with the code (RFC 9207). */
+  issSupported: boolean;
+  /** Send no `iss` with the code. */
+  omitIss: boolean;
+  /** Answer its protected-resource metadata with a redirect to where it now is. */
+  movedMetadata: boolean;
+  /**
+   * Hold the next token request until `release`; `arrived` settles once it is in. A test's way to
+   * act while a sign-in or refresh is under way.
+   */
+  readonly holdNextToken: () => { readonly arrived: Promise<void>; readonly release: () => void };
   readonly close: () => Promise<void>;
 }
 
@@ -53,7 +68,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
   const refresh = new Set<string>();
   let issued = 0;
   let origin = "";
-  const state: Omit<SyntheticOAuthServer, "origin" | "mcpUrl" | "close"> = {
+  const state: Omit<SyntheticOAuthServer, "origin" | "mcpUrl" | "close" | "holdNextToken"> = {
     registered: [],
     authorizations: [],
     refreshes: [],
@@ -64,6 +79,18 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
     issOverride: undefined,
     noRegistration: false,
     tokenClients: [],
+    authorizationServer: undefined,
+    resource: undefined,
+    issSupported: false,
+    omitIss: false,
+    movedMetadata: false,
+  };
+  let held: { arrive: () => void; released: Promise<void> } | undefined;
+  const holdNextToken = () => {
+    const arrived = Promise.withResolvers<void>();
+    const released = Promise.withResolvers<void>();
+    held = { arrive: arrived.resolve, released: released.promise };
+    return { arrived: arrived.promise, release: released.resolve };
   };
   const tokens = () => {
     issued += 1;
@@ -76,6 +103,27 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
       expires_in: state.expiresIn,
       refresh_token: pair.refresh,
     };
+  };
+  const tokenAnswer = (form: URLSearchParams): [number, unknown] => {
+    if (form.get("grant_type") === "authorization_code") {
+      const code = codes.get(form.get("code") ?? "");
+      codes.delete(form.get("code") ?? "");
+      const verifier = form.get("code_verifier") ?? "";
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      if (
+        code === undefined ||
+        code.challenge !== challenge ||
+        code.redirectUri !== form.get("redirect_uri") ||
+        code.resource !== form.get("resource")
+      )
+        return [400, { error: "invalid_grant" }];
+      return [200, tokens()];
+    }
+    state.refreshes.push(form);
+    const given = form.get("refresh_token") ?? "";
+    if (state.refuseRefresh || !refresh.has(given)) return [400, { error: "invalid_grant" }];
+    refresh.delete(given);
+    return [200, tokens()];
   };
   const server: Server = createServer((request, response) => {
     void (async () => {
@@ -94,10 +142,18 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
           );
         return answer(response, 200, { jsonrpc: "2.0", id: 1, result: { tools: [] } });
       }
-      if (url.pathname === "/.well-known/oauth-protected-resource/mcp")
+      if (url.pathname === "/.well-known/oauth-protected-resource/mcp" && state.movedMetadata) {
+        response.writeHead(302, { location: `${origin}/moved/oauth-protected-resource` });
+        response.end();
+        return;
+      }
+      if (
+        url.pathname === "/.well-known/oauth-protected-resource/mcp" ||
+        url.pathname === "/moved/oauth-protected-resource"
+      )
         return answer(response, 200, {
-          resource: `${origin}/mcp`,
-          authorization_servers: [origin],
+          resource: state.resource ?? `${origin}/mcp`,
+          authorization_servers: [state.authorizationServer ?? origin],
         });
       if (url.pathname === "/.well-known/oauth-authorization-server")
         return answer(response, 200, {
@@ -107,6 +163,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
           ...(state.noRegistration ? {} : { registration_endpoint: `${origin}/register` }),
           revocation_endpoint: `${origin}/revoke`,
           code_challenge_methods_supported: state.noPkce ? ["plain"] : ["S256"],
+          ...(state.issSupported ? { authorization_response_iss_parameter_supported: true } : {}),
         });
       if (url.pathname === "/register") {
         const asked: unknown = JSON.parse(body);
@@ -132,7 +189,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
         });
         redirect.searchParams.set("code", code);
         redirect.searchParams.set("state", url.searchParams.get("state") ?? "");
-        redirect.searchParams.set("iss", state.issOverride ?? origin);
+        if (!state.omitIss) redirect.searchParams.set("iss", state.issOverride ?? origin);
         response.writeHead(302, { location: redirect.href });
         response.end();
         return;
@@ -140,26 +197,14 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
       if (url.pathname === "/token") {
         const form = new URLSearchParams(body);
         state.tokenClients.push({ id: form.get("client_id"), secret: form.get("client_secret") });
-        if (form.get("grant_type") === "authorization_code") {
-          const code = codes.get(form.get("code") ?? "");
-          codes.delete(form.get("code") ?? "");
-          const verifier = form.get("code_verifier") ?? "";
-          const challenge = createHash("sha256").update(verifier).digest("base64url");
-          if (
-            code === undefined ||
-            code.challenge !== challenge ||
-            code.redirectUri !== form.get("redirect_uri") ||
-            code.resource !== form.get("resource")
-          )
-            return answer(response, 400, { error: "invalid_grant" });
-          return answer(response, 200, tokens());
+        const [status, value] = tokenAnswer(form);
+        const hold = held;
+        held = undefined;
+        if (hold !== undefined) {
+          hold.arrive();
+          await hold.released;
         }
-        state.refreshes.push(form);
-        const given = form.get("refresh_token") ?? "";
-        if (state.refuseRefresh || !refresh.has(given))
-          return answer(response, 400, { error: "invalid_grant" });
-        refresh.delete(given);
-        return answer(response, 200, tokens());
+        return answer(response, status, value);
       }
       if (url.pathname === "/revoke") {
         const token = new URLSearchParams(body).get("token") ?? "";
@@ -177,6 +222,7 @@ export const startSyntheticOAuthServer = async (): Promise<SyntheticOAuthServer>
   const address = server.address();
   origin = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
   return Object.assign(state, {
+    holdNextToken,
     origin,
     mcpUrl: `${origin}/mcp`,
     close: () =>
