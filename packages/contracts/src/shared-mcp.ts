@@ -168,34 +168,90 @@ const canonicalEntry = (entry: SharedMcpServer) => [
 export const sameSharedServer = (a: SharedMcpServer, b: SharedMcpServer | undefined): boolean =>
   b !== undefined && JSON.stringify(canonicalEntry(a)) === JSON.stringify(canonicalEntry(b));
 
-/** The entries of `stored` the person confirmed as they stand (`confirmed`): all an agent gets. */
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const named = (list: ReadonlyArray<SharedMcpServer>, name: string) =>
+  list.filter((each) => sameName(each.name, name));
+
+/**
+ * The entries of `stored` an agent may get: each the exact definition the person confirmed
+ * (`confirmed`), under a name no other stored entry has. Two stored entries of one name are both
+ * withheld, so a planted twin can never pass for the confirmed one. The only rule delivery uses.
+ */
 export const confirmedSharedServers = (
   stored: ReadonlyArray<SharedMcpServer>,
   confirmed: ReadonlyArray<SharedMcpServer>,
 ): ReadonlyArray<SharedMcpServer> =>
-  stored.filter((entry) =>
-    sameSharedServer(
-      entry,
-      confirmed.find((each) => each.name === entry.name),
-    ),
+  stored.filter(
+    (entry) =>
+      named(stored, entry.name).length === 1 &&
+      confirmed.some((agreed) => sameSharedServer(entry, agreed)),
   );
 
+/** What the person asks to keep: the whole list from a save, or one definition they confirmed. */
+export type SharedConfirmation =
+  | { readonly save: ReadonlyArray<SharedMcpServer> }
+  | { readonly confirm: SharedMcpServer };
+
+export type SharedConfirmed =
+  | {
+      readonly ok: true;
+      /** The list to store. */
+      readonly list: ReadonlyArray<SharedMcpServer>;
+      /** What is confirmed after it, for the key vault. */
+      readonly confirmed: ReadonlyArray<SharedMcpServer>;
+    }
+  | { readonly ok: false; readonly errors: ReadonlyArray<string> };
+
+/** Why a confirmation was refused: what the person saw is no longer what is stored. */
+export const NOT_AS_SEEN =
+  "That server changed since you saw it, so nothing was confirmed. Check it and confirm again.";
+
 /**
- * What a save of `next` over `stored` leaves confirmed, from `confirmed`. A save confirms what the
- * person did in it: a server it adds, and a change to one they had confirmed. It never confirms a
- * stored server they hadn't, new or changed: that takes `connectors.shared.confirm`, one by one.
+ * What the person's `request` confirms, over the `stored` list and what was `confirmed` before:
+ * only a definition they wrote or saw, checked as a save checks it (`checkSharedServers`), and
+ * kept exactly. The one place a confirmation is decided.
+ *
+ * - A save confirms an entry it adds under a name no stored entry has, and a change to an entry
+ *   that was the only one of its name and confirmed as it stood. An entry already confirmed as it
+ *   is stays so. Any other keeps only what was confirmed under its name before, so a planted or
+ *   changed entry stays unconfirmed however the save treats it.
+ * - A confirmation is of the definition the person was shown: it must be the only stored entry of
+ *   its name, exactly as shown, and pass the checks a save runs, unchanged by them.
  */
-export const confirmedAfterSave = (
+export const confirmShared = (
   stored: ReadonlyArray<SharedMcpServer>,
   confirmed: ReadonlyArray<SharedMcpServer>,
-  next: ReadonlyArray<SharedMcpServer>,
-): ReadonlyArray<SharedMcpServer> =>
-  next.flatMap((entry) => {
-    const before = stored.find((each) => each.name === entry.name);
-    const agreed = confirmed.find((each) => each.name === entry.name);
-    if (before === undefined || sameSharedServer(before, agreed)) return [entry];
-    return agreed === undefined ? [] : [agreed];
+  request: SharedConfirmation,
+  platform: CommandPlatform = "posix",
+): SharedConfirmed => {
+  if ("confirm" in request) {
+    const shown = request.confirm;
+    const matches = named(stored, shown.name);
+    if (matches.length !== 1 || !sameSharedServer(matches[0]!, shown))
+      return { ok: false, errors: [NOT_AS_SEEN] };
+    const checked = checkSharedServers([shown], platform);
+    if (!checked.ok) return checked;
+    if (!sameSharedServer(checked.servers[0]!, shown)) return { ok: false, errors: [NOT_AS_SEEN] };
+    return {
+      ok: true,
+      list: stored,
+      confirmed: [...confirmed.filter((each) => !sameName(each.name, shown.name)), shown],
+    };
+  }
+  const checked = checkSharedServers(request.save, platform);
+  if (!checked.ok) return checked;
+  const kept = checked.servers.flatMap((entry): ReadonlyArray<SharedMcpServer> => {
+    const before = named(stored, entry.name);
+    const agreed = named(confirmed, entry.name);
+    if (agreed.some((each) => sameSharedServer(entry, each))) return [entry];
+    const ownEdit =
+      before.length === 0 ||
+      (before.length === 1 && agreed.some((each) => sameSharedServer(before[0]!, each)));
+    return ownEdit ? [entry] : agreed;
   });
+  return { ok: true, list: checked.servers, confirmed: kept };
+};
 
 /**
  * Which version of the list a change was made from, so a save from a window that read an older

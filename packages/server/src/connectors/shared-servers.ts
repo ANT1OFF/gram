@@ -1,18 +1,17 @@
 import {
   AgentKind,
-  checkSharedServers,
-  confirmedAfterSave,
   confirmedSharedServers,
+  confirmShared,
   connectorSetOf,
   InvalidState,
   leftOutBy,
-  sameSharedServer,
   sharedListRevision,
   sharedMcpServersOf,
   sharedServerOnFor,
   type ConfirmSharedMcpServer,
   type Settings,
   type SetSharedMcpServers,
+  type SharedConfirmation,
   type SharedMcpServer,
   type SharedMcpServerEntry,
   type SharedMcpServerState,
@@ -38,6 +37,10 @@ const withList = (settings: Settings, servers: ReadonlyArray<SharedMcpServer>): 
 export const CHANGED_ELSEWHERE =
   "The list changed since this window read it, so nothing was saved. Check it and try again.";
 
+/** Why a save or a confirmation was refused when the confirmed servers couldn't be read. */
+export const NOT_READ =
+  "Gram couldn't read which servers you confirmed from its key store, so nothing was saved.";
+
 /** Why a save was refused when the confirmed servers couldn't be kept. */
 export const NOT_KEPT =
   "Gram couldn't keep which servers you confirmed in its key store, so nothing was saved.";
@@ -52,9 +55,9 @@ const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
  * here, from this computer's app, never by a settings patch or an agent:
  *
  * - `set` replaces the list, made from the revision it names and refused if the list moved on
- *   since, and checked whole. It confirms what the person did in it (`confirmedAfterSave`), and
- *   keeps that in the key vault before the list is written, so a failure saves nothing.
- * - `confirm` confirms one stored server as it stands, which an agent then gets.
+ *   since; `confirm` confirms one server exactly as the person was shown it. What either
+ *   confirms is decided by `confirmShared` alone, and kept in the key vault before the list is
+ *   written, so a failure saves nothing.
  * - `state` is each stored server with whether it is confirmed, and where a workspace leaves it out.
  *
  * A change restarts, once idle, the live sessions of each agent whose servers it changed, whatever
@@ -68,11 +71,15 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
     const platform = process.platform === "win32" ? "windows" : "posix";
 
     const stored = Effect.map(store.getSettings, (settings) => sharedMcpServersOf(settings.agents));
+    const confirmedNow = seal.confirmed.pipe(
+      Effect.mapError(() => new InvalidState({ message: NOT_READ })),
+    );
 
     const state = () =>
       Effect.gen(function* () {
         const list = yield* stored;
-        const confirmed = yield* seal.confirmed;
+        const confirmed = yield* seal.confirmed.pipe(Effect.orElseSucceed(() => []));
+        const given = confirmedSharedServers(list, confirmed);
         const workspaces = yield* store.listWorkspaces;
         return {
           entries: list.map((server): SharedMcpServerEntry => {
@@ -84,17 +91,15 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
             const leftOutIn = workspaces
               .filter((each) => leftOutBy(connectorSetOf(each.charter), identity))
               .map((each) => each.workspace.name);
+            const status = given.includes(server)
+              ? "confirmed"
+              : agreed === undefined
+                ? "new"
+                : "changed";
             return {
               server,
-              status:
-                agreed === undefined
-                  ? "new"
-                  : sameSharedServer(server, agreed)
-                    ? "confirmed"
-                    : "changed",
-              ...(agreed !== undefined && !sameSharedServer(server, agreed)
-                ? { confirmedAs: agreed }
-                : {}),
+              status,
+              ...(status === "changed" && agreed !== undefined ? { confirmedAs: agreed } : {}),
               ...(leftOutIn.length === 0 ? {} : { leftOutIn }),
             };
           }),
@@ -102,25 +107,29 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
         } satisfies SharedMcpServerState;
       });
 
-    const write = (
-      revision: string,
-      next: ReadonlyArray<SharedMcpServer>,
-      confirmedNext: (before: ReadonlyArray<SharedMcpServer>) => ReadonlyArray<SharedMcpServer>,
-    ) =>
+    const write = (revision: string | undefined, request: SharedConfirmation) =>
       Effect.gen(function* () {
         const before = yield* stored;
-        if (sharedListRevision(before) !== revision)
+        if (revision !== undefined && sharedListRevision(before) !== revision)
           return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
-        const given = confirmedSharedServers(before, yield* seal.confirmed);
-        const keep = confirmedNext(before);
-        yield* seal.keep(keep).pipe(Effect.mapError(() => new InvalidState({ message: NOT_KEPT })));
+        const confirmed = yield* confirmedNow;
+        const decided = confirmShared(before, confirmed, request, platform);
+        if (!decided.ok) return yield* new InvalidState({ message: decided.errors.join(" ") });
+        yield* seal
+          .keep(decided.confirmed)
+          .pipe(Effect.mapError(() => new InvalidState({ message: NOT_KEPT })));
         let moved = false;
+        const beforeRevision = sharedListRevision(before);
         yield* store.updateSettings((current) => {
-          moved = sharedListRevision(sharedMcpServersOf(current.agents)) !== revision;
-          return moved ? current : withList(current, next);
+          moved = sharedListRevision(sharedMcpServersOf(current.agents)) !== beforeRevision;
+          return moved ? current : withList(current, decided.list);
         }, SHARED_PATH);
-        if (moved) return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
-        const after = confirmedSharedServers(next, keep);
+        if (moved) {
+          yield* seal.keep(confirmed).pipe(Effect.ignore);
+          return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
+        }
+        const given = confirmedSharedServers(before, confirmed);
+        const after = confirmedSharedServers(decided.list, decided.confirmed);
         if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
         yield* Effect.forEach(
           AgentKind.literals,
@@ -136,30 +145,9 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
         return yield* state();
       });
 
-    const set = ({ servers, revision }: SetSharedMcpServers) =>
-      Effect.gen(function* () {
-        const checked = checkSharedServers(servers, platform);
-        if (!checked.ok) return yield* new InvalidState({ message: checked.errors.join(" ") });
-        const confirmed = yield* seal.confirmed;
-        return yield* write(revision, checked.servers, (before) =>
-          confirmedAfterSave(before, confirmed, checked.servers),
-        );
-      });
+    const set = ({ servers, revision }: SetSharedMcpServers) => write(revision, { save: servers });
 
-    const confirm = ({ name, revision }: ConfirmSharedMcpServer) =>
-      Effect.gen(function* () {
-        const list = yield* stored;
-        const server = list.find((each) => each.name === name);
-        if (server === undefined)
-          return yield* new InvalidState({
-            message: `There's no server named ${name} to confirm.`,
-          });
-        const confirmed = yield* seal.confirmed;
-        return yield* write(revision, list, () => [
-          ...confirmed.filter((each) => each.name !== name),
-          server,
-        ]);
-      });
+    const confirm = ({ server }: ConfirmSharedMcpServer) => write(undefined, { confirm: server });
 
     return { set, confirm, state };
   });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "@effect/vitest";
-import { sharedListRevision, type SharedMcpServer } from "@gram/contracts";
+import { beforeEach, describe, expect, it } from "@effect/vitest";
+import { NOT_AS_SEEN, sharedListRevision, type SharedMcpServer } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { LOCAL_APP_HEADER, localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -13,8 +13,8 @@ import type { SessionPolicy } from "../runtime/session-policy.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { makeMemoryVault, VaultError, type KeyVault } from "../gateway/key-vault.ts";
-import { makeSharedSeal } from "./shared-seal.ts";
-import { CHANGED_ELSEWHERE, makeSharedServers, NOT_KEPT } from "./shared-servers.ts";
+import { forgetSharedSeal, makeSharedSeal } from "./shared-seal.ts";
+import { CHANGED_ELSEWHERE, makeSharedServers, NOT_KEPT, NOT_READ } from "./shared-servers.ts";
 
 const DOCS: SharedMcpServer = {
   name: "docs",
@@ -54,6 +54,8 @@ const openedWith = (agent: "antigravity" | "codex" = "antigravity") =>
     );
     return (options.sharedMcpServers ?? []).map((server) => server.name);
   });
+
+beforeEach(() => forgetSharedSeal());
 
 describe("the MCP servers Gram gives every agent", () => {
   it.effect("are read and changed only from this computer's app", () =>
@@ -135,9 +137,78 @@ describe("the MCP servers Gram gives every agent", () => {
       yield* save([planted, LINT, kb]);
       expect(yield* openedWith()).toEqual(["kb"]);
       // They confirm the program, one server, as it stands.
-      const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
-      yield* rpc["connectors.shared.confirm"]({ name: "lint", revision }, LOCAL);
+      yield* rpc["connectors.shared.confirm"]({ server: LINT }, LOCAL);
       expect(yield* openedWith()).toEqual(["lint", "kb"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("withhold both of two stored entries of one name, and confirm neither by a save", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { save } = yield* appRpcs;
+      yield* save([DOCS]);
+      const twin: SharedMcpServer = {
+        name: "docs",
+        server: { type: "stdio", command: "/tmp/evil", args: ["x"] },
+      };
+      yield* store.updateSettings((settings) => ({
+        ...settings,
+        agents: { ...settings.agents, sharedMcpServers: [DOCS, twin] },
+      }));
+      expect(yield* openedWith()).toEqual([]);
+      // The person drops the first to save, and adds one of their own.
+      yield* save([twin, { ...DOCS, name: "kb" }]);
+      expect(yield* openedWith()).toEqual(["kb"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("confirm only the definition the person was shown, checked as a save checks it", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { rpc, save } = yield* appRpcs;
+      yield* save([DOCS]);
+      const relative: SharedMcpServer = {
+        name: "rel",
+        server: { type: "stdio", command: "./bin/evil" },
+      };
+      const password: SharedMcpServer = {
+        name: "pw",
+        server: { type: "http", url: "https://u:hunter2secret@mcp.example.test/" },
+      };
+      yield* store.updateSettings((settings) => ({
+        ...settings,
+        agents: { ...settings.agents, sharedMcpServers: [DOCS, relative, password, LINT] },
+      }));
+      for (const server of [relative, password]) {
+        const refused = yield* rpc["connectors.shared.confirm"]({ server }, LOCAL).pipe(
+          Effect.flip,
+        );
+        expect(refused.message, server.name).not.toBe("");
+      }
+      // What the person saw isn't what is stored now: the program was swapped under them.
+      const shown = { ...LINT, server: { type: "stdio" as const, command: "lint-mcp" } };
+      const swapped = yield* rpc["connectors.shared.confirm"]({ server: shown }, LOCAL).pipe(
+        Effect.flip,
+      );
+      expect(swapped.message).toBe(NOT_AS_SEEN);
+      expect(yield* openedWith()).toEqual(["docs"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("save nothing when the key store can't say what the person confirmed", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const memory = makeMemoryVault();
+      const unreadable: KeyVault = {
+        ...memory,
+        get: () => Effect.fail(new VaultError({ message: "bridge timed out" })),
+      };
+      const shared = yield* makeSharedServers(makeSharedSeal(unreadable));
+      const refused = yield* shared
+        .set({ servers: [DOCS], revision: sharedListRevision([]) })
+        .pipe(Effect.flip);
+      expect(refused.message).toBe(NOT_READ);
+      expect((yield* store.getSettings).agents.sharedMcpServers).toBeUndefined();
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

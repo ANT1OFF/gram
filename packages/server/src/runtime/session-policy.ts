@@ -155,7 +155,12 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
     Effect.gen(function* () {
       const list = sharedMcpServersOf((yield* store.getSettings).agents);
       const confirmed =
-        list.length === 0 ? [] : confirmedSharedServers(list, yield* seal.confirmed);
+        list.length === 0
+          ? []
+          : confirmedSharedServers(
+              list,
+              yield* seal.confirmed.pipe(Effect.orElseSucceed(() => [])),
+            );
       const given =
         confirmed.length === 0
           ? []

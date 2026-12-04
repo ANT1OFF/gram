@@ -68,9 +68,9 @@ export const SharedMcpServerState = Schema.Struct({
 });
 export type SharedMcpServerState = typeof SharedMcpServerState.Type;
 
-/** `connectors.shared.confirm`: the stored server named `name`, as the list at `revision` has it. */
-export const ConfirmSharedMcpServer = Schema.Struct({
-  name: Schema.String,
-  revision: Schema.String,
-});
+/**
+ * `connectors.shared.confirm`: the server exactly as the person was shown it, which the server
+ * confirms only while it is stored just so.
+ */
+export const ConfirmSharedMcpServer = Schema.Struct({ server: SharedMcpServer });
 export type ConfirmSharedMcpServer = typeof ConfirmSharedMcpServer.Type;
