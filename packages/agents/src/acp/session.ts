@@ -275,15 +275,18 @@ export const openAcpSession = (
     Queue.offerUnsafe(events, identity);
 
     let turn: Promise<void> | undefined;
+    let cancelled = false;
     const prompt = (input: UserInput) => {
       emit(current.started());
       corrections.reset();
       stopped = false;
+      cancelled = false;
       const running = promptOf(input)
         .then(async (content) => {
           const refused = spec.refuses?.(roots);
           if (refused !== undefined) return emit(current.ended(undefined, refused));
-          if (agentModeId !== spec.modeIdFor(mode, gate)) await putBack();
+          if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
+          if (cancelled) return emit(current.ended("cancelled"));
           const result = await connection.request("session/prompt", {
             sessionId: id,
             prompt: content,
@@ -324,14 +327,21 @@ export const openAcpSession = (
       await connection.request("session/set_mode", { sessionId: id, modeId });
       if (reports === before) agentModeId = modeId;
     };
+    const correctionMs = spec.modeCorrectionMs ?? ACP_LIMITS.modeCorrectionMs;
+    const withinCorrectionTime = (waiting: Promise<void>): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        waiting,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, correctionMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const correct = (): Promise<void> =>
       inMode(async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error("it didn't answer in time")),
-            spec.modeCorrectionMs ?? ACP_LIMITS.modeCorrectionMs,
-          );
+          timer = setTimeout(() => reject(new Error("it didn't answer in time")), correctionMs);
         });
         try {
           await Promise.race([setAgentMode(spec.modeIdFor(mode, gate)), late]);
@@ -388,7 +398,7 @@ export const openAcpSession = (
         {
           type: "notice",
           level: "warning",
-          message: `${name} moved itself to its “${quotable(modeId, ACP_LIMITS.kind)}” mode; Gram is putting it back in ${MODE_NAMES[switchingTo ?? mode]}, the thread's mode.`,
+          message: `${name} moved itself to its “${quotable(modeId, ACP_LIMITS.kind)}” mode; Gram is putting it back in ${MODE_NAMES[mode]}, the thread's mode.`,
         },
       ]);
       void putBack();
@@ -406,6 +416,7 @@ export const openAcpSession = (
     });
 
     const cancel = () => {
+      cancelled = true;
       for (const [requestId, each] of pending) {
         each.answer({ outcome: { outcome: "cancelled" } });
         emit(current.resolved(requestId));
