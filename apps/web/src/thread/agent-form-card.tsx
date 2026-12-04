@@ -3,9 +3,11 @@ import { Check, MessageCircleQuestion } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { agentLabel } from "@/agents/agent-label";
 import { formatKeys } from "@/keyboard/registry";
 import { cn } from "@/lib/utils";
 import { SendAnswer } from "@/orchestration/ask-choices";
+import { useThreadsStore } from "@/stores/threads";
 
 import { NO_CHOICE, choiceAnswer, type Choice } from "./choice-model";
 import { CardShell, ChoiceList } from "./request-cards";
@@ -24,7 +26,9 @@ export default function AgentFormCard({
   threadId: ThreadId;
   request: QuestionRequest;
 }) {
-  const { respond, pending } = useRespond(threadId, request);
+  const { respond, pending, refused } = useRespond(threadId, request);
+  const agent = useThreadsStore((s) => s.byId[threadId]?.thread.model.agent);
+  const asker = agent === undefined ? "The agent" : agentLabel(agent);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [index, setIndex] = useState(0);
   const step = request.questions.at(-1);
@@ -54,10 +58,15 @@ export default function AgentFormCard({
       testId="question-card"
       requestId={request.id}
       icon={<MessageCircleQuestion aria-hidden className="size-icon-row text-status-needs-mark" />}
-      title="The agent asks you to fill in a form"
+      title={`${asker} asks you to fill in a form`}
       answerKeys
       footer={
         <>
+          {refused !== undefined && (
+            <p data-testid="agent-form-refused" role="alert" className="w-full text-destructive">
+              {refused}
+            </p>
+          )}
           {step !== undefined && (
             <p data-testid="agent-form-step" className="w-full font-medium">
               {step.question}
@@ -103,9 +112,14 @@ export default function AgentFormCard({
       }
     >
       <p className="mb-2 text-meta text-muted-foreground">
-        The agent wrote this form, not Gram. Don&apos;t enter passwords or keys.
+        {asker} wrote this form, not Gram. Don&apos;t enter passwords or keys.
       </p>
       <div data-testid="agent-form-content" className="border-l-2 border-edge pl-2">
+        {request.formMessage !== undefined && (
+          <p data-testid="agent-form-message" className="whitespace-pre-wrap">
+            {request.formMessage}
+          </p>
+        )}
         {count > 1 && (
           <nav aria-label="Questions" className="mb-3 flex flex-wrap items-center gap-1">
             {asked.map((each, i) => (

@@ -83,12 +83,14 @@ export interface AcpMapper {
   permission(requestId: RequestId, params: Json): ReadonlyArray<AgentEvent>;
   /**
    * An `elicitation/create` form, shown as a question card under `requestId` that only a person
-   * answers (`QuestionRequest.personOnly`), beside the call `toolCallId` when it is the turn's.
+   * answers (`QuestionRequest.personOnly`), beside the call `toolCallId` when it is the turn's,
+   * with a field-less form's `message` (`QuestionRequest.formMessage`).
    */
   question(
     requestId: RequestId,
     questions: ReadonlyArray<Question>,
     toolCallId: string | undefined,
+    message?: string,
   ): ReadonlyArray<AgentEvent>;
   /** The card for `requestId` was answered, or its turn ended. */
   resolved(requestId: RequestId): ReadonlyArray<AgentEvent>;
@@ -435,11 +437,13 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     requestId: RequestId,
     questions: ReadonlyArray<Question>,
     toolCallId: string | undefined,
+    message?: string,
   ): ReadonlyArray<AgentEvent> => {
     const request: QuestionRequest = {
       kind: "question",
       id: requestId,
       personOnly: true,
+      ...(message === undefined ? {} : { formMessage: message }),
       ...(toolCallId !== undefined && turn?.tools.has(toolCallId) === true
         ? { toolUseId: toolCallId }
         : {}),

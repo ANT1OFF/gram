@@ -549,12 +549,16 @@ time it leaves; a correction the agent doesn't answer in 10 seconds is given up,
 tries again. That includes an agent leaving Plan on its own: only you take a thread out of Plan,
 by picking another mode.
 
-Antigravity may ask you to fill in a form (ACP's form elicitation). It shows as a question card in
-the agent's own words, read as plain text, with control, direction and invisible characters and
-quote marks taken out as from a notice, and a line saying the agent wrote it, not Gram. Gram's own
-step, which sends your answers to Antigravity or declines its form, sits under the agent's
-questions beside its Send and Decline buttons; Decline works before you fill anything in. A form
-whose words pass for that step is refused. What you type goes to the agent and is kept in the
+Antigravity may ask you to fill in a form (ACP's form elicitation). It shows as a card titled
+"Antigravity asks you to fill in a form", the agent's own words in a block of their own, read as
+plain text, with control, direction and invisible characters and quote marks taken out as from a
+notice, under a line saying Antigravity wrote it, not Gram. Gram's own step, which sends your
+answers to Antigravity or declines its form, sits under that block beside its Send and Decline
+buttons; Decline works before you fill anything in, and an answer the form doesn't take says why on
+the card. A form whose words pass for that step (look-alike letters included), or that names a
+field or choice Send, Decline or Continue, is refused. The card's code loads apart from the rest
+of the app, as a thread opens; if it can't be fetched, the card says so in its place and offers
+to try again, and the form keeps waiting. What you type goes to the agent and is kept in the
 thread's record of answers, as any answer is, so don't type passwords or keys into one. Only a person's own action answers it: you on the card in Gram,
 or, where Gram is mounted in another app, a signed-in member who can reach the card. It is never an
 approval: no orchestrator (`answer_worker`), hook or automation answers it, no mode does (Bypass

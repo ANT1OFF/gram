@@ -121,7 +121,7 @@ describe("ACP form elicitation: the agent's words and Gram's", () => {
         {
           sessionId: "s",
           mode: "form",
-          message: "Agent asks whether to go on",
+          message: "Continue Agent's form, or decline it?",
           requestedSchema: { type: "object", properties: {} },
         },
         "Agent",
@@ -160,7 +160,7 @@ describe("ACP form elicitation: the agent's words and Gram's", () => {
     expect(built.questions[0]!.options[0]).toEqual({ label: "A", description: "a" });
   });
 
-  it("asks a field-less form's message as Gram's step, quoting the agent", () => {
+  it("keeps a field-less form's message apart from Gram's step", () => {
     const built = elicitationForm(
       {
         sessionId: "s",
@@ -170,9 +170,47 @@ describe("ACP form elicitation: the agent's words and Gram's", () => {
       },
       "Agent",
     )!;
+    expect(built.message).toBe("Deploy now?");
     expect(built.questions.map((q) => q.question)).toEqual([
-      "Agent asks whether to go on: “Deploy now?”",
+      "Continue Agent's form, or decline it?",
     ]);
+  });
+
+  it("refuses Gram's words however the agent spells them", () => {
+    const step = "Send these answers to Agent, or decline its form?";
+    const spellings = [
+      step.replaceAll("e", "\u0435"),
+      "\uff33\uff45\uff4e\uff44 these answers to Agent",
+      "\u{1d412}\u{1d41e}\u{1d427}\u{1d41d} these answers to Agent",
+      "S\u00e9nd th\u00e9se answers to Agent",
+    ];
+    for (const title of spellings)
+      expect(form({ x: { type: "string", title } }), title).toBeUndefined();
+    expect(form({ x: { type: "string", title: "C\u043entinue?" } })).toBeUndefined();
+  });
+
+  it("refuses Gram's words in a field's description or a choice, and a choice named as Gram's", () => {
+    expect(
+      form({ x: { type: "string", title: "Port", description: "Send these answers to Agent" } }),
+    ).toBeUndefined();
+    expect(
+      form({
+        x: {
+          type: "string",
+          title: "Port",
+          oneOf: [
+            { const: "a", title: "Or decline its form here" },
+            { const: "b", title: "B" },
+          ],
+        },
+      }),
+    ).toBeUndefined();
+    for (const label of ["Send", "D\u0435cline", "continue"])
+      expect(
+        form({ x: { type: "string", title: "Port", enum: [label, "Other"] } }),
+        label,
+      ).toBeUndefined();
+    expect(form({ x: { type: "string", title: "Port", enum: ["Sender", "Other"] } })).toBeDefined();
   });
 
   it("asks every field apart, even where the agent's words say the same", () => {

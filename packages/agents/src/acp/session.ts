@@ -301,7 +301,7 @@ export const openAcpSession = (
       return new Promise((resolve) => {
         const requestId = RequestId.make(randomUUID());
         pending.set(requestId, { kind: "form", form, answer: resolve });
-        emit(asking.question(requestId, form.questions, text(params["toolCallId"])));
+        emit(asking.question(requestId, form.questions, text(params["toolCallId"]), form.message));
       });
     };
 

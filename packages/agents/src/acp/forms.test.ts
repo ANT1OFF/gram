@@ -348,6 +348,22 @@ describe("an ACP agent's forms", () => {
     expect(settled).toEqual({ action: "decline" });
   });
 
+  it("carries a field-less form's message apart from Gram's step", async () => {
+    const agent = fakeAgent();
+    const card = await inSession(agent, (session, events) =>
+      Effect.gen(function* () {
+        yield* turn(session);
+        agent.form({ message: "Deploy now?", requestedSchema: { type: "object", properties: {} } });
+        yield* tick;
+        return cards(events)[0];
+      }),
+    );
+    expect(card).toMatchObject({
+      formMessage: "Deploy now?",
+      questions: [{ question: "Continue Agent's form, or decline it?" }],
+    });
+  });
+
   it("cancels a form still open when the turn ends, and one asked after it", async () => {
     const agent = fakeAgent();
     const seen = await inSession(agent, (session, events) =>

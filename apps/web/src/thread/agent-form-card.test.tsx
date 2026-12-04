@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiProvider } from "@/api/context";
 import type { Api } from "@/api/types";
+import { useThreadsStore } from "@/stores/threads";
 
 import { RequestCards } from "./request-cards";
 
@@ -39,18 +40,41 @@ const FORM: QuestionRequest = {
   ],
 };
 
-const renderForm = async () => {
-  const respond = vi.fn(async () => {});
+const renderForm = async (
+  request: QuestionRequest = FORM,
+  respond: Api["respond"] = vi.fn(async () => {}),
+) => {
   render(
     <ApiProvider api={{ respond } as unknown as Api}>
-      <RequestCards threadId={T} requests={[FORM]} focused />
+      <RequestCards threadId={T} requests={[request]} focused />
     </ApiProvider>,
   );
   await screen.findByTestId("agent-form-content");
   return respond;
 };
 
-afterEach(cleanup);
+const FIELDLESS: QuestionRequest = {
+  kind: "question",
+  id: "f2" as RequestId,
+  personOnly: true,
+  formMessage: "Deploy now?",
+  questions: [
+    {
+      question: "Continue Antigravity's form, or decline it?",
+      header: "Continue?",
+      multiSelect: false,
+      options: [
+        { label: "Continue", description: "Tell the agent to go on" },
+        { label: "Decline", description: "Tell the agent no" },
+      ],
+    },
+  ],
+};
+
+afterEach(() => {
+  cleanup();
+  useThreadsStore.setState({ byId: {} });
+});
 
 describe("an agent's form", () => {
   it("draws Gram's own step apart from the agent's questions, never as one of them", async () => {
@@ -99,5 +123,33 @@ describe("an agent's form", () => {
         },
       }),
     );
+  });
+
+  it("names the agent that wrote it", async () => {
+    useThreadsStore.setState({
+      byId: { [T]: { thread: { id: T, model: { agent: "antigravity" } } } } as never,
+    });
+    await renderForm();
+    expect(screen.getByText("Antigravity asks you to fill in a form")).toBeTruthy();
+  });
+
+  it("draws a field-less form's message as the agent's, apart from Gram's step", async () => {
+    await renderForm(FIELDLESS);
+    const content = screen.getByTestId("agent-form-content");
+    expect(within(content).getByTestId("agent-form-message").textContent).toBe("Deploy now?");
+    expect(screen.getByTestId("agent-form-step").textContent).toBe(
+      "Continue Antigravity's form, or decline it?",
+    );
+  });
+
+  it("says why the form refused an answer", async () => {
+    const refusal = { _tag: "InvalidState", message: "“count” takes a number from 1 to 3." };
+    const respond = vi.fn(async () => {
+      throw refusal;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await renderForm(FIELDLESS, respond);
+    fireEvent.click(screen.getByTestId("question-card-send"));
+    expect((await screen.findByTestId("agent-form-refused")).textContent).toBe(refusal.message);
   });
 });

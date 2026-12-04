@@ -15,6 +15,8 @@ type FormValue = string | number | boolean | ReadonlyArray<string>;
 /** An `elicitation/create` form as Gram's question card asks it, and how its answers read back. */
 export interface ElicitationForm {
   readonly questions: ReadonlyArray<Question>;
+  /** A form with no fields: the agent's message, which the card draws as the agent's. */
+  readonly message?: string;
   /** The response for the card's answers (keyed by question), or what is wrong with them. */
   read(
     answers: Readonly<Record<string, ReadonlyArray<string>>>,
@@ -53,11 +55,44 @@ export const FORM_LIMITS = {
   perTurn: 10,
 } as const;
 
-const GRAM_WORDS = ["sendtheseanswersto", "declineitsform", "askswhethertogoon"];
+const GRAM_WORDS = ["sendtheseanswersto", "declineitsform", "formordeclineit"];
 
-const GRAM_HEADERS = new Set(["send", "continue"]);
+const GRAM_CHOICES = new Set(["send", "decline", "continue"]);
 
-const folded = (said: string) => said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+const LOOKALIKES: Readonly<Record<string, string>> = Object.fromEntries(
+  [
+    ["аАΑα", "a"],
+    ["вВΒβ", "b"],
+    ["сСϲϹ", "c"],
+    ["ԁ", "d"],
+    ["еЕΕ", "e"],
+    ["ɡ", "g"],
+    ["һНΗ", "h"],
+    ["іІӏΙιı", "i"],
+    ["јЈ", "j"],
+    ["кКΚκ", "k"],
+    ["мМΜ", "m"],
+    ["Ν", "n"],
+    ["оОΟοօ", "o"],
+    ["рРΡρ", "p"],
+    ["ԛ", "q"],
+    ["ѕЅ", "s"],
+    ["тТΤτ", "t"],
+    ["υս", "u"],
+    ["ν", "v"],
+    ["ԝ", "w"],
+    ["хХΧχ", "x"],
+    ["уУүΥ", "y"],
+    ["Ζ", "z"],
+  ].flatMap(([letters, latin]) => [...letters!].map((letter) => [letter, latin!])),
+);
+
+const folded = (said: string) =>
+  [...said.normalize("NFKD").replace(/\p{M}/gu, "")]
+    .map((each) => LOOKALIKES[each] ?? each)
+    .join("")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 
 const soundsLikeGram = (said: string) => {
   const words = folded(said);
@@ -170,7 +205,9 @@ const fieldOf = (key: string, schema: Json, required: boolean): Field | undefine
   const label = title === "" ? quotable(key, FORM_LIMITS.label) : title;
   if (asShown === undefined || label === "") return undefined;
   if (
-    GRAM_HEADERS.has(folded(label)) ||
+    [label, ...asShown.map((choice) => choice.label)].some((each) =>
+      GRAM_CHOICES.has(folded(each)),
+    ) ||
     [label, description, ...asShown.map((choice) => choice.label)].some(soundsLikeGram)
   )
     return undefined;
@@ -248,11 +285,12 @@ const valueOf = (
 /**
  * A form `elicitation/create` as Gram's question card: one question per field, its choices for an
  * enum, a Yes and a No for a boolean, and free text otherwise; an optional field may be left blank.
- * A form with no fields asks to continue or decline. The last question is always Gram's own step
- * that sends or declines, naming `agent` and quoting a field-less form's message; the card draws it
+ * A form with no fields asks to continue or decline, its message kept apart (`message`). The last
+ * question is always Gram's own step that sends or declines, naming `agent`; the card draws it
  * apart from the agent's questions. Every text from the agent goes through `quotable`, as a notice's
  * does. `undefined` for anything else: a URL request, a form of a field type ACP leaves open, one
- * whose words pass for Gram's own step, or one that isn't a form at all.
+ * whose words pass for Gram's own step (after folding look-alike letters) or whose field or choice
+ * is named Send, Decline or Continue, or one that isn't a form at all.
  */
 export const elicitationForm = (params: Json, agent: string): ElicitationForm | undefined => {
   if (params["mode"] !== "form") return undefined;
@@ -275,11 +313,9 @@ export const elicitationForm = (params: Json, agent: string): ElicitationForm | 
   }
 
   if (fields.length === 0) {
-    const question =
-      message === ""
-        ? `${agent} asks whether to go on.`
-        : `${agent} asks whether to go on: “${message}”`;
+    const question = `Continue ${agent}'s form, or decline it?`;
     return {
+      ...(message === "" ? {} : { message }),
       questions: [
         { question, header: "Continue?", options: [CONTINUE, DECLINE], multiSelect: false },
       ],

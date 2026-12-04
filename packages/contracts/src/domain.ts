@@ -1433,6 +1433,11 @@ export const QuestionRequest = Schema.Struct({
    * never gets one.
    */
   personOnly: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The agent's message over a form with no fields (`personOnly`), drawn as the agent's words in
+   * the card, apart from Gram's own step that continues or declines it.
+   */
+  formMessage: Schema.optionalKey(Schema.String),
 });
 export type QuestionRequest = typeof QuestionRequest.Type;
 

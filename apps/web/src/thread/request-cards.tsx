@@ -23,8 +23,6 @@ import {
 } from "lucide-react";
 import {
   createContext,
-  lazy,
-  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -89,12 +87,11 @@ import {
 } from "./request-model";
 import { ApprovalReceiptLine, useApprovalReceipts } from "./approval-receipt";
 import { useApprovalSlots } from "./approval-slots";
+import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
 import { useRespond } from "./use-respond";
 import { RoleChip } from "./role-chip";
 
 type RoleFields = Pick<Thread, "role" | "spawnedBy">;
-
-const AgentFormCard = lazy(() => import("./agent-form-card"));
 
 const RequestRoleContext = createContext<RoleFields | undefined>(undefined);
 
@@ -166,6 +163,7 @@ export function RequestCards({
   const compact = useContext(CompactContext);
   const drawn = useApprovalSlots();
   const slots = sheet || compact ? undefined : drawn;
+  usePreloadAgentFormCard();
   return (
     <RequestRoleContext value={thread}>
       {!sheet && <Receipt threadId={threadId} approvals={approvals} slots={slots} />}
@@ -184,9 +182,7 @@ export function RequestCards({
                 <ApprovalQueue threadId={threadId} requests={approvals} active={focused} />
               ) : request.kind === "question" ? (
                 request.personOnly === true ? (
-                  <Suspense fallback={null}>
-                    <AgentFormCard threadId={threadId} request={request} />
-                  </Suspense>
+                  <LazyAgentFormCard threadId={threadId} request={request} />
                 ) : (
                   <QuestionCard threadId={threadId} request={request} />
                 )
