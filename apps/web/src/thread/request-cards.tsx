@@ -26,7 +26,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,7 +39,6 @@ import { useShallow } from "zustand/react/shallow";
 
 import { HighlightedCommand } from "@/components/ai-elements/code-block";
 import { MessageResponse } from "@/components/ai-elements/message";
-import { RecommendedTag } from "@/components/recommended-tag";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { formatKeys, useShortcut } from "@/keyboard/registry";
@@ -48,19 +46,13 @@ import { ShortcutKbd } from "@/keyboard/use-shortcut-hint";
 import { focusIfConnected, focusLost } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { AttentionPulse, PresenceItem, PresenceList, PressScale } from "@/motion";
-import { Kbd, SendAnswer } from "@/orchestration/ask-choices";
+import { SendAnswer } from "@/orchestration/ask-choices";
 import { answerKey, plainKeysReach, types } from "@/orchestration/ask-keys";
 import { answeredAmong, useAskStackStore } from "@/orchestration/ask-stack-store";
 import { useRequestRevealStore } from "@/stores/reveal";
 
-import {
-  NO_CHOICE,
-  choiceAnswer,
-  chooseOther,
-  toggleOption,
-  typeOther,
-  type Choice,
-} from "./choice-model";
+import { NO_CHOICE, choiceAnswer, type Choice } from "./choice-model";
+import { ChoiceList } from "./choice-list";
 import {
   ALLOW_ONCE,
   DENY,
@@ -1411,45 +1403,68 @@ export function QuestionCard({
 }) {
   const { respond, pending } = useRespond(threadId, request);
   const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const step = request.personOnly === true ? request.questions.at(-1) : undefined;
+  const asked = step === undefined ? request.questions : request.questions.slice(0, -1);
 
   const answerFor = (question: string) => choiceAnswer(choices[question] ?? NO_CHOICE);
-  const complete = request.questions.every((q) => answerFor(q.question).length > 0);
+  const complete = asked.every((q) => answerFor(q.question).length > 0);
 
-  const submit = () =>
+  const submit = (stepAnswer?: string) =>
     void respond({
       kind: "question",
-      answers: Object.fromEntries(
-        request.questions.map((q) => [q.question, answerFor(q.question)]),
-      ),
+      answers: Object.fromEntries([
+        ...asked.map((q): [string, string[]] => [q.question, answerFor(q.question)]),
+        ...(step === undefined || stepAnswer === undefined
+          ? []
+          : [[step.question, [stepAnswer]] satisfies [string, string[]]]),
+      ]),
     });
 
   const [index, setIndex] = useState(0);
-  const count = request.questions.length;
+  const count = asked.length;
   const page = Math.min(index, count - 1);
-  const q = request.questions[page];
-  const last = page === count - 1;
+  const q = asked[page];
+  const last = page >= count - 1;
 
   return (
     <CardShell
       testId="question-card"
       requestId={request.id}
       icon={<MessageCircleQuestion aria-hidden className="size-icon-row text-status-needs-mark" />}
-      title="The agent has a question"
+      title={
+        step === undefined ? "The agent has a question" : "The agent asks you to fill in a form"
+      }
       answerKeys
       footer={
         <>
+          {step !== undefined && (
+            <p data-testid="agent-form-step" className="w-full font-medium">
+              {step.question}
+            </p>
+          )}
           {last ? (
             <SendAnswer
               testId="question-card-send"
               disabled={!complete || pending}
               title={complete ? undefined : count > 1 ? "Answer each question" : "Pick an answer"}
-              label={count > 1 ? "Send answers" : "Send answer"}
+              label={step?.options[0]?.label ?? (count > 1 ? "Send answers" : "Send answer")}
               hint={formatKeys("mod+enter")}
-              onSend={submit}
+              onSend={() => submit(step?.options[0]?.label)}
             />
           ) : (
             <Button size="sm" data-testid="question-next" onClick={() => setIndex(page + 1)}>
               Next
+            </Button>
+          )}
+          {step?.options[1] !== undefined && (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="agent-form-decline"
+              disabled={pending}
+              onClick={() => submit(step.options[1]!.label)}
+            >
+              {step.options[1].label}
             </Button>
           )}
           {count > 1 && (
@@ -1466,156 +1481,61 @@ export function QuestionCard({
         </>
       }
     >
-      {count > 1 && (
-        <nav aria-label="Questions" className="mb-3 flex flex-wrap items-center gap-1">
-          {request.questions.map((each, i) => (
-            <button
-              key={each.question}
-              type="button"
-              aria-current={i === page ? "step" : undefined}
-              onClick={() => setIndex(i)}
-              className={cn(
-                "flex items-center gap-1 rounded-sm border border-transparent bg-muted px-1.5 py-0.5 text-meta text-muted-foreground phone:min-h-11 phone:px-3",
-                i === page && "border-primary bg-primary/10 text-foreground",
-              )}
-            >
-              {answerFor(each.question).length > 0 && (
-                <Check aria-hidden className="size-icon-row" />
-              )}
-              {each.header}
-            </button>
-          ))}
-          <span className="ml-auto text-meta text-muted-foreground">
-            {page + 1} of {count}
-          </span>
-        </nav>
+      {step !== undefined && (
+        <p className="mb-2 text-meta text-muted-foreground">
+          The agent wrote this form, not Gram. Don&apos;t enter passwords or keys.
+        </p>
       )}
-      {q && (
-        <fieldset key={q.question} className="space-y-1.5">
-          <legend className="mb-1">
-            {count === 1 && (
-              <span className="mr-2 rounded-sm bg-muted px-1 text-meta text-muted-foreground">
-                {q.header}
-              </span>
-            )}
-            {q.question}
-          </legend>
-          <ChoiceList
-            question={q.question}
-            options={q.options}
-            multiSelect={q.multiSelect}
-            value={choices[q.question] ?? NO_CHOICE}
-            onChange={(choice) => setChoices((prev) => ({ ...prev, [q.question]: choice }))}
-            hints
-          />
-        </fieldset>
-      )}
-    </CardShell>
-  );
-}
-
-/**
- * A question's choices, as radios or, when several may be picked, checkboxes, with "Other…" last
- * for an answer in the user's own words. On a single-select question Other is one of the radios,
- * so an answer is an option or the typed text, never both. The thread's question card and an
- * orchestrator's open questions answer through it; `recommended` names the choice the agent would
- * make, said in a tag and never picked for the user. With `hints`, each shows the number key that
- * picks it (`answerKey`).
- */
-export function ChoiceList({
-  question,
-  options,
-  multiSelect,
-  recommended,
-  value,
-  onChange,
-  hints = false,
-}: {
-  question: string;
-  options: readonly { readonly label: string; readonly description?: string | undefined }[];
-  multiSelect: boolean;
-  recommended?: string | undefined;
-  value: Choice;
-  onChange: (choice: Choice) => void;
-  hints?: boolean;
-}) {
-  const hint = (index: number) =>
-    hints && index < 9 ? (
-      <Kbd hidden className="mt-0.5 ml-auto shrink-0">
-        {index + 1}
-      </Kbd>
-    ) : null;
-  const name = useId();
-  const optionId = (index: number) => `${name}-${index}`;
-  const fieldId = `${name}-other`;
-  const pick = (label: string) => onChange(toggleOption(value, label, multiSelect));
-  const stepOut = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (multiSelect || options.length === 0) return;
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    const index = event.key === "ArrowUp" ? options.length - 1 : 0;
-    pick(options[index]!.label);
-    document.getElementById(optionId(index))?.focus();
-  };
-  return (
-    <>
-      {options.map((option, index) => (
-        <div
-          key={option.label}
-          className="flex items-start gap-2 rounded-(--radius-sm) px-1 py-0.5 hover:bg-muted/50"
-        >
-          <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
-            <input
-              id={optionId(index)}
-              type={multiSelect ? "checkbox" : "radio"}
-              name={name}
-              className="mt-1 accent-(--accent)"
-              data-choice-index={index}
-              checked={value.selected.includes(option.label)}
-              onChange={() => pick(option.label)}
-            />
-            <span className="min-w-0 flex-1">
-              {option.label}
-              {option.label === recommended && (
-                <RecommendedTag testId="choice-recommended" className="ml-1.5" />
-              )}
-              {option.description !== undefined && (
-                <span className="block text-meta text-muted-foreground">{option.description}</span>
-              )}
+      <div
+        data-testid={step === undefined ? undefined : "agent-form-content"}
+        className={cn(step !== undefined && "border-l-2 border-edge pl-2")}
+      >
+        {count > 1 && (
+          <nav aria-label="Questions" className="mb-3 flex flex-wrap items-center gap-1">
+            {asked.map((each, i) => (
+              <button
+                key={each.question}
+                type="button"
+                aria-current={i === page ? "step" : undefined}
+                onClick={() => setIndex(i)}
+                className={cn(
+                  "flex items-center gap-1 rounded-sm border border-transparent bg-muted px-1.5 py-0.5 text-meta text-muted-foreground phone:min-h-11 phone:px-3",
+                  i === page && "border-primary bg-primary/10 text-foreground",
+                )}
+              >
+                {answerFor(each.question).length > 0 && (
+                  <Check aria-hidden className="size-icon-row" />
+                )}
+                {each.header}
+              </button>
+            ))}
+            <span className="ml-auto text-meta text-muted-foreground">
+              {page + 1} of {count}
             </span>
-          </label>
-          {hint(index)}
-        </div>
-      ))}
-      <div className="flex items-center gap-2 px-1 py-0.5">
-        <input
-          type={multiSelect ? "checkbox" : "radio"}
-          name={name}
-          aria-label="Other"
-          className="accent-(--accent)"
-          data-choice-index={options.length}
-          checked={value.otherChosen}
-          onChange={(event) => {
-            onChange(chooseOther(value, event.target.checked, multiSelect));
-            if (event.target.checked) document.getElementById(fieldId)?.focus();
-          }}
-        />
-        <input
-          id={fieldId}
-          type="text"
-          aria-label={`Other answer: ${question}`}
-          placeholder="Other…"
-          className="min-w-0 flex-1 rounded-(--radius-sm) border border-input bg-transparent px-2 py-1 text-reading outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          value={value.other}
-          onFocus={() => {
-            if (!multiSelect && !value.otherChosen) onChange(chooseOther(value, true, false));
-          }}
-          onChange={(event) => onChange(typeOther(value, event.target.value, multiSelect))}
-          onKeyDown={stepOut}
-        />
-        {hint(options.length)}
+          </nav>
+        )}
+        {q && (
+          <fieldset key={q.question} className="space-y-1.5">
+            <legend className="mb-1">
+              {count === 1 && (
+                <span className="mr-2 rounded-sm bg-muted px-1 text-meta text-muted-foreground">
+                  {q.header}
+                </span>
+              )}
+              {q.question}
+            </legend>
+            <ChoiceList
+              question={q.question}
+              options={q.options}
+              multiSelect={q.multiSelect}
+              value={choices[q.question] ?? NO_CHOICE}
+              onChange={(choice) => setChoices((prev) => ({ ...prev, [q.question]: choice }))}
+              hints
+            />
+          </fieldset>
+        )}
       </div>
-    </>
+    </CardShell>
   );
 }
 

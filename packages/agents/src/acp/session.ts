@@ -339,7 +339,6 @@ export const openAcpSession = (
     });
     yield* Effect.addFinalizer(() =>
       Effect.promise(async () => {
-        closed = true;
         takingForms = false;
         withdraw();
         await connection.stop();

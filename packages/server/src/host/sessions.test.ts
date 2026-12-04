@@ -283,6 +283,15 @@ describe("a host that can't hold the browser off", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.live("a host of this build carries the opt-in to forms only a person answers", () =>
+    Effect.gen(function* () {
+      const { onHost, agent } = yield* routed;
+      yield* agent.open({ threadId: THREAD, cwd: "/work", personAnswersForms: true });
+      yield* agent.open({ threadId: THREAD, cwd: "/work" });
+      expect(onHost.opened.map((each) => each.personAnswersForms)).toEqual([true, undefined]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.live("a host of this build carries the denial to the agent", () =>
     Effect.gen(function* () {
       const { onHost, inServer, agent } = yield* routed;

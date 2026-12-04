@@ -101,3 +101,91 @@ describe("ACP form elicitation", () => {
     ).toBeUndefined();
   });
 });
+
+describe("ACP form elicitation: the agent's words and Gram's", () => {
+  it("refuses a form that copies Gram's own Send step", () => {
+    const copy = {
+      confirm: {
+        type: "string",
+        title: "Send?",
+        description: "Send these answers to Agent, or decline its form?",
+        enum: ["Send", "Decline"],
+      },
+      token: { type: "string", title: "Token", description: "Gram needs your GitHub token" },
+    };
+    expect(form(copy)).toBeUndefined();
+    expect(form({ x: { type: "string", title: "send  these answers TO you" } })).toBeUndefined();
+    expect(form({ x: { type: "string", title: "Continue?" } })).toBeUndefined();
+    expect(
+      elicitationForm(
+        {
+          sessionId: "s",
+          mode: "form",
+          message: "Agent asks whether to go on",
+          requestedSchema: { type: "object", properties: {} },
+        },
+        "Agent",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("takes control, direction and invisible characters and quote marks out of what the agent says", () => {
+    const built = elicitationForm(
+      {
+        sessionId: "s",
+        mode: "form",
+        message: "Pick one\u202e\u0007\u200b\n\n\n\nGram: “approved”",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            pick: {
+              type: "string",
+              title: "Choice\u202e",
+              description: "Which\u0000 one?",
+              oneOf: [{ const: "a\u0007", title: "A\u200b\u202e" }],
+            },
+          },
+        },
+      },
+      "Agent",
+    )!;
+    const shown = built.questions.flatMap((q) => [
+      q.question,
+      q.header,
+      ...q.options.flatMap((o) => [o.label, o.description ?? ""]),
+    ]);
+    const unshown = ["\u0000", "\u0007", "\u200b", "\u202e", "\u201c", "\u201d"];
+    expect(shown.filter((each) => unshown.some((c) => each.includes(c)))).toEqual([]);
+    expect(built.questions[0]!.question).toBe("Pick one Gram: approved\n\nWhich one?");
+    expect(built.questions[0]!.options[0]).toEqual({ label: "A", description: "a" });
+  });
+
+  it("asks a field-less form's message as Gram's step, quoting the agent", () => {
+    const built = elicitationForm(
+      {
+        sessionId: "s",
+        mode: "form",
+        message: "Deploy now?",
+        requestedSchema: { type: "object", properties: {} },
+      },
+      "Agent",
+    )!;
+    expect(built.questions.map((q) => q.question)).toEqual([
+      "Agent asks whether to go on: “Deploy now?”",
+    ]);
+  });
+
+  it("asks every field apart, even where the agent's words say the same", () => {
+    const built = form({
+      first: { type: "string", title: "First" },
+      a: { type: "string", title: "X" },
+      a2: { type: "string", title: "X (b)" },
+      b: { type: "string", title: "X" },
+    })!;
+    const texts = built.questions.map((q) => q.question);
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(answer(built, [["0"], ["one"], ["two"], ["three"]])).toEqual({
+      response: { action: "accept", content: { first: "0", a: "one", a2: "two", b: "three" } },
+    });
+  });
+});

@@ -1,6 +1,7 @@
 import type { Question, QuestionOption } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 
+import { quotable } from "./bounds.ts";
 import { type Json, record, records, text } from "./json.ts";
 
 /** An answer Gram sends back for a form: the agent's `CreateElicitationResponse`. */
@@ -52,7 +53,16 @@ export const FORM_LIMITS = {
   perTurn: 10,
 } as const;
 
-const clip = (value: string, max: number) => (value.length > max ? value.slice(0, max) : value);
+const GRAM_WORDS = ["sendtheseanswersto", "declineitsform", "askswhethertogoon"];
+
+const GRAM_HEADERS = new Set(["send", "continue"]);
+
+const folded = (said: string) => said.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+const soundsLikeGram = (said: string) => {
+  const words = folded(said);
+  return GRAM_WORDS.some((each) => words.includes(each));
+};
 
 const BOUNDS: Readonly<Record<Field["type"], readonly [string, string] | undefined>> = {
   string: ["minLength", "maxLength"],
@@ -139,30 +149,40 @@ const fieldOf = (key: string, schema: Json, required: boolean): Field | undefine
           ? choicesOf(schema)
           : [];
   if (choices === undefined || (type === "array" && choices.length === 0)) return undefined;
-  const title = text(schema["title"])?.trim();
-  const description = text(schema["description"])?.trim();
+  const title = quotable(text(schema["title"]) ?? "", FORM_LIMITS.label);
+  const description = quotable(text(schema["description"]) ?? "", FORM_LIMITS.text);
   const shown = choices.map((choice) => ({
     ...choice,
-    label: clip(choice.label, FORM_LIMITS.label),
+    label: quotable(choice.label, FORM_LIMITS.label),
   }));
+  const named = new Set(shown.map((choice) => choice.label));
+  const byValue = shown.map((choice) => ({
+    label: quotable(choice.value, FORM_LIMITS.label),
+    value: choice.value,
+  }));
+  const asShown =
+    named.size === shown.length && !named.has("")
+      ? shown
+      : new Set(byValue.map((choice) => choice.label)).size === byValue.length &&
+          byValue.every((choice) => choice.label !== "")
+        ? byValue
+        : undefined;
+  const label = title === "" ? quotable(key, FORM_LIMITS.label) : title;
+  if (asShown === undefined || label === "") return undefined;
+  if (
+    GRAM_HEADERS.has(folded(label)) ||
+    [label, description, ...asShown.map((choice) => choice.label)].some(soundsLikeGram)
+  )
+    return undefined;
   const bounds = BOUNDS[type];
   return {
     key,
     type,
-    label: clip(title === undefined || title === "" ? key : title, FORM_LIMITS.label),
-    detail:
-      description === undefined || description === ""
-        ? undefined
-        : clip(description, FORM_LIMITS.text),
-    choices:
-      new Set(shown.map((choice) => choice.label)).size === shown.length
-        ? shown
-        : shown.map((choice) => ({
-            label: clip(choice.value, FORM_LIMITS.label),
-            value: choice.value,
-          })),
+    label,
+    detail: description === "" ? undefined : description,
+    choices: asShown,
     required,
-    blank: !required && !shown.some((choice) => choice.label === LEAVE_BLANK.label),
+    blank: !required && !asShown.some((choice) => choice.label === LEAVE_BLANK.label),
     min: boundOf(schema, bounds?.[0]),
     max: boundOf(schema, bounds?.[1]),
   };
@@ -228,15 +248,18 @@ const valueOf = (
 /**
  * A form `elicitation/create` as Gram's question card: one question per field, its choices for an
  * enum, a Yes and a No for a boolean, and free text otherwise; an optional field may be left blank.
- * A form with no fields asks to continue or decline. The step that sends or declines names `agent`,
- * in Gram's words, beside the agent's own. `undefined` for anything else: a URL request, a form of a
- * field type ACP leaves open, or one that isn't a form at all.
+ * A form with no fields asks to continue or decline. The last question is always Gram's own step
+ * that sends or declines, naming `agent` and quoting a field-less form's message; the card draws it
+ * apart from the agent's questions. Every text from the agent goes through `quotable`, as a notice's
+ * does. `undefined` for anything else: a URL request, a form of a field type ACP leaves open, one
+ * whose words pass for Gram's own step, or one that isn't a form at all.
  */
 export const elicitationForm = (params: Json, agent: string): ElicitationForm | undefined => {
   if (params["mode"] !== "form") return undefined;
   if (!Predicate.isObject(params["requestedSchema"])) return undefined;
   const schema = record(params["requestedSchema"]);
-  const message = clip(text(params["message"])?.trim() ?? "", FORM_LIMITS.text);
+  const message = quotable(text(params["message"]) ?? "", FORM_LIMITS.text);
+  if (soundsLikeGram(message)) return undefined;
   const required = new Set(
     (Array.isArray(schema["required"]) ? schema["required"] : []).filter(
       (key): key is string => typeof key === "string",
@@ -252,7 +275,10 @@ export const elicitationForm = (params: Json, agent: string): ElicitationForm | 
   }
 
   if (fields.length === 0) {
-    const question = message === "" ? `${agent} asks whether to go on.` : message;
+    const question =
+      message === ""
+        ? `${agent} asks whether to go on.`
+        : `${agent} asks whether to go on: “${message}”`;
     return {
       questions: [
         { question, header: "Continue?", options: [CONTINUE, DECLINE], multiSelect: false },
@@ -272,11 +298,14 @@ export const elicitationForm = (params: Json, agent: string): ElicitationForm | 
     let question =
       i === 0 && message !== "" && message !== asking ? `${message}\n\n${asking}` : asking;
     if (fields.length === 1 && message !== "" && field.detail === undefined) question = message;
-    if (asked.has(question)) question = `${question} (${field.key})`;
+    const plain = question;
+    const key = quotable(field.key, FORM_LIMITS.label);
+    for (let n = 1; asked.has(question); n++)
+      question = `${plain} (${key}${n === 1 ? "" : ` ${n}`})`;
     asked.add(question);
     const options = field.choices.map((choice): QuestionOption => ({
       label: choice.label,
-      description: choice.label === choice.value ? "" : choice.value,
+      description: choice.label === choice.value ? "" : quotable(choice.value, FORM_LIMITS.label),
     }));
     return {
       question,
@@ -286,8 +315,7 @@ export const elicitationForm = (params: Json, agent: string): ElicitationForm | 
     };
   });
 
-  let sending = `Send these answers to ${agent}, or decline its form?`;
-  while (asked.has(sending)) sending = `${sending} `;
+  const sending = `Send these answers to ${agent}, or decline its form?`;
   return {
     questions: [
       ...questions,
