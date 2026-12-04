@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiProvider } from "@/api/context";
 import type { Api } from "@/api/types";
 
-import { QuestionCard } from "./request-cards";
+import { RequestCards } from "./request-cards";
 
 const T = "t1" as ThreadId;
 const STEP = "Send these answers to Antigravity, or decline its form?";
@@ -39,21 +39,22 @@ const FORM: QuestionRequest = {
   ],
 };
 
-const renderForm = () => {
+const renderForm = async () => {
   const respond = vi.fn(async () => {});
   render(
     <ApiProvider api={{ respond } as unknown as Api}>
-      <QuestionCard threadId={T} request={FORM} />
+      <RequestCards threadId={T} requests={[FORM]} focused />
     </ApiProvider>,
   );
+  await screen.findByTestId("agent-form-content");
   return respond;
 };
 
 afterEach(cleanup);
 
 describe("an agent's form", () => {
-  it("draws Gram's own step apart from the agent's questions, never as one of them", () => {
-    renderForm();
+  it("draws Gram's own step apart from the agent's questions, never as one of them", async () => {
+    await renderForm();
     const content = screen.getByTestId("agent-form-content");
     expect(within(content).queryByText(STEP)).toBeNull();
     expect(screen.getByTestId("agent-form-step").textContent).toBe(STEP);
@@ -66,7 +67,7 @@ describe("an agent's form", () => {
   });
 
   it("declines at once, with nothing filled in", async () => {
-    const respond = renderForm();
+    const respond = await renderForm();
     fireEvent.click(screen.getByTestId("agent-form-decline"));
     await waitFor(() =>
       expect(respond).toHaveBeenCalledWith(T, "f1", {
@@ -81,7 +82,7 @@ describe("an agent's form", () => {
   });
 
   it("sends the agent's answers with Gram's Send", async () => {
-    const respond = renderForm();
+    const respond = await renderForm();
     fireEvent.click(screen.getByLabelText("Decline"));
     fireEvent.click(screen.getByTestId("question-next"));
     fireEvent.change(screen.getByLabelText("Other answer: Your token"), {
