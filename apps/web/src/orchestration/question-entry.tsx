@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 import { ExpandPresence, PresenceItem, PresenceList } from "@/motion";
 import { NO_CHOICE, choiceAnswer, typeOther, type Choice } from "@/thread/choice-model";
 import { OptionGallery } from "@/thread/mock-visuals";
-import { ChoiceList } from "@/thread/choice-list";
+import { ChoiceList } from "@/thread/request-cards";
 
 import { showInbox, showInboxAsk } from "@/inbox/inbox-store";
 import { useLayoutStore } from "@/stores/layout";
