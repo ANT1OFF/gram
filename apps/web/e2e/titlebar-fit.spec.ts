@@ -110,7 +110,7 @@ const clashes = (page: Page) =>
 const settledFold = (page: Page) =>
   page.getByTestId("shell-titlebar").evaluate(async (bar) => {
     let last = bar.getAttribute("data-fold");
-    for (let still = 0; still < 5; ) {
+    for (let still = 0; still < 5;) {
       await new Promise((resolve) => requestAnimationFrame(resolve));
       const now = bar.getAttribute("data-fold");
       still = now === last ? still + 1 : 0;
