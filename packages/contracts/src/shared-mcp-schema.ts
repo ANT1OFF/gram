@@ -3,8 +3,16 @@ import { AgentKind } from "./agent-kind.ts";
 import { McpServerName } from "./connectors-config.ts";
 
 /**
- * Where a shared server is reached, or what runs it. No header or env values: a server that needs
- * a key stays in an agent's own config for now.
+ * A variable a stdio server is started with, whose value Gram keeps in its key vault: the list
+ * names it and never holds it.
+ */
+export const SharedEnvName = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/),
+);
+
+/**
+ * Where a shared server is reached, or what runs it. A stdio server's `env` names the variables
+ * whose values Gram keeps, bound to its command and arguments.
  */
 export const SharedMcpTransport = Schema.Union([
   Schema.Struct({
@@ -15,6 +23,7 @@ export const SharedMcpTransport = Schema.Union([
     type: Schema.Literal("stdio"),
     command: Schema.String.check(Schema.isMinLength(1)),
     args: Schema.optionalKey(Schema.Array(Schema.String)),
+    env: Schema.optionalKey(Schema.Array(SharedEnvName)),
   }),
 ]);
 export type SharedMcpTransport = typeof SharedMcpTransport.Type;
@@ -58,6 +67,20 @@ export const SharedMcpServerEntry = Schema.Struct({
   confirmedAs: Schema.optionalKey(SharedMcpServer),
   /** The workspaces whose Connectors filter leaves it out. */
   leftOutIn: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Gram couldn't read its key store, so it can't say which values are set; none is given. */
+  valuesUnread: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Where a stdio server with values isn't given even so: OpenCode (it would hand them to every
+   * program it starts), a folder the person hasn't said they trust (a launcher could run the
+   * folder's own program), and Claude Code before 2.1.330 (it would take them on its command line).
+   */
+  valuesNotFor: Schema.optionalKey(
+    Schema.Array(Schema.Literals(["opencode", "folder-not-trusted", "older-claude"])),
+  ),
+  /** Each value it names, and whether Gram has one for it as it stands; never the value. */
+  values: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, set: Schema.Boolean })),
+  ),
 });
 export type SharedMcpServerEntry = typeof SharedMcpServerEntry.Type;
 
@@ -74,3 +97,18 @@ export type SharedMcpServerState = typeof SharedMcpServerState.Type;
  */
 export const ConfirmSharedMcpServer = Schema.Struct({ server: SharedMcpServer });
 export type ConfirmSharedMcpServer = typeof ConfirmSharedMcpServer.Type;
+
+/**
+ * `connectors.shared.setValue`: a value for `name`, which `server` (as the person was shown it,
+ * stored and confirmed just so) names. Kept in the key vault and never sent back.
+ */
+export const SetSharedMcpValue = Schema.Struct({
+  server: SharedMcpServer,
+  name: Schema.String,
+  value: Schema.RedactedFromValue(Schema.String),
+});
+export type SetSharedMcpValue = typeof SetSharedMcpValue.Type;
+
+/** `connectors.shared.removeValue`: forget the value for `name` that `server` names. */
+export const RemoveSharedMcpValue = Schema.Struct({ server: SharedMcpServer, name: Schema.String });
+export type RemoveSharedMcpValue = typeof RemoveSharedMcpValue.Type;

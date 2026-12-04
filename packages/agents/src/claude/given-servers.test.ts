@@ -27,4 +27,79 @@ describe("the servers a Claude session is given", () => {
       });
     }).pipe(Effect.scoped),
   );
+
+  const SEARCH = {
+    type: "stdio" as const,
+    name: "search",
+    command: "search-mcp",
+    args: ["--stdio"],
+    env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+  };
+
+  it.effect("gives a server's values over stdin, never on the command line", () =>
+    Effect.gen(function* () {
+      const home = mkdtempSync(join(tmpdir(), "gram-claude-values-"));
+      const h = harness({ env: { HOME: home }, cliVersion: "2.1.330" });
+      yield* openSession({ sharedMcpServers: [SEARCH] }).pipe(Effect.provide(h.layer));
+      const options = query(h).options;
+      expect(options.mcpServers).toEqual({
+        search: {
+          type: "stdio",
+          command: "search-mcp",
+          args: ["--stdio"],
+          env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+        },
+      });
+      expect(options.mcpServersDelivery).toBe("initialize");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "leaves out a server with values for a Claude Code that takes servers only as arguments",
+    () =>
+      Effect.gen(function* () {
+        const home = mkdtempSync(join(tmpdir(), "gram-claude-values-"));
+        for (const cliVersion of ["2.1.329", undefined]) {
+          const h = harness({
+            env: { HOME: home },
+            ...(cliVersion === undefined ? {} : { cliVersion }),
+          });
+          yield* openSession({
+            sharedMcpServers: [
+              SEARCH,
+              { type: "stdio", name: "lint", command: "lint-mcp", args: [] },
+            ],
+          }).pipe(Effect.provide(h.layer));
+          const options = query(h).options;
+          expect(Object.keys(options.mcpServers ?? {}), cliVersion).toEqual(["lint"]);
+          expect(options.mcpServersDelivery, cliVersion).toBeUndefined();
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("names a server rather than echo a value it was given in a connector error", () =>
+    Effect.gen(function* () {
+      const home = mkdtempSync(join(tmpdir(), "gram-claude-values-"));
+      const h = harness({ env: { HOME: home }, cliVersion: "2.1.330" });
+      const seen: Array<string | undefined> = [];
+      const session = yield* openSession({
+        sharedMcpServers: [SEARCH],
+        onConnectorsSeen: ({ connectors }) => {
+          seen.push(...connectors.map((each) => each.error));
+        },
+      }).pipe(Effect.provide(h.layer));
+      query(h).mcpStatuses = [
+        {
+          name: "search",
+          status: "failed",
+          error: "startup failed: SEARCH_TOKEN=synthetic-value-6f1c2a",
+        },
+      ];
+      const statuses = yield* session.connectors!.status;
+      expect(statuses.find((each) => each.name === "search")?.error).toBe(
+        "startup failed: SEARCH_TOKEN=<search>",
+      );
+      expect(seen).toEqual(["startup failed: SEARCH_TOKEN=<search>"]);
+    }).pipe(Effect.scoped),
+  );
 });

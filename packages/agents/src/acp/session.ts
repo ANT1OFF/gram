@@ -103,7 +103,12 @@ export const launchAcp = (
 const acpServerOf = (server: SessionMcpServer) =>
   server.type === "http"
     ? { type: "http", name: server.name, url: server.url, headers: [] }
-    : { name: server.name, command: server.command, args: [...server.args], env: [] };
+    : {
+        name: server.name,
+        command: server.command,
+        args: [...server.args],
+        env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+      };
 
 /**
  * The servers an ACP session is given: Gram's app tools, the session's one `mcpServer`, and the

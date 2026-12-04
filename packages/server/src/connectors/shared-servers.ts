@@ -5,10 +5,18 @@ import {
   connectorSetOf,
   InvalidState,
   leftOutBy,
+  NOT_AS_SEEN,
+  sameSharedServer,
+  sharedAddress,
   sharedListRevision,
   sharedMcpServersOf,
   sharedServerOnFor,
+  sharedValueError,
+  sharedValueKept,
   type ConfirmSharedMcpServer,
+  type RemoveSharedMcpValue,
+  type SetSharedMcpValue,
+  type SharedValues,
   type Settings,
   type SetSharedMcpServers,
   type SharedConfirmation,
@@ -22,7 +30,10 @@ import * as Option from "effect/Option";
 import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { sharedSeal, type SharedSeal } from "./shared-seal.ts";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import { sharedSeal, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import type { SharedValueStore } from "./shared-values.ts";
 
 const SHARED_PATH = [["agents", "sharedMcpServers"]] as const;
 
@@ -42,9 +53,43 @@ export const CHANGED_ELSEWHERE =
 export const NOT_READ =
   "Gram couldn't read which servers you confirmed from its key store, so nothing was saved.";
 
+/** Why a value was refused when the key store couldn't keep or forget it. */
+export const VALUE_NOT_KEPT =
+  "Gram couldn't keep that value in its key store, so nothing changed. Try again, or restart Gram.";
+
+/** What a save that landed says when the key store wouldn't forget the values it dropped. */
+export const VALUES_NOT_FORGOTTEN =
+  "Saved, but Gram couldn't forget the values it no longer gives from its key store. Save again, or restart Gram.";
+
+/** Why a value was refused for a server the person hasn't confirmed as it stands. */
+export const CONFIRM_FIRST =
+  "Confirm this server as it stands before giving it a value: no agent gets it until then.";
+
 /** Why a save was refused when the confirmed servers couldn't be kept. */
 export const NOT_KEPT =
   "Gram couldn't keep which servers you confirmed in its key store, so nothing was saved.";
+
+const envNames = (entry: SharedMcpServer): ReadonlyArray<string> =>
+  entry.server.type === "stdio" ? [...new Set(entry.server.env ?? [])] : [];
+
+const pruneValues = (
+  values: SharedValueStore,
+  was: ReadonlyArray<SharedMcpServer>,
+  now: ReadonlyArray<SharedMcpServer>,
+) => {
+  const named = new Map<string, Set<string>>();
+  for (const entry of now) {
+    const address = sharedAddress(entry.server);
+    const names = named.get(address) ?? new Set<string>();
+    for (const name of envNames(entry)) names.add(name);
+    named.set(address, names);
+  }
+  return Effect.forEach(
+    new Set(was.map((entry) => sharedAddress(entry.server))),
+    (address) => values.keepOnly(address, named.get(address) ?? new Set()),
+    { discard: true },
+  );
+};
 
 const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
   list
@@ -61,10 +106,18 @@ const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
  *   written, so a failure saves nothing.
  * - `state` is each stored server with whether it is confirmed, and where a workspace leaves it out.
  *
+ * - `setValue` and `removeValue` keep or forget a value a confirmed stdio server names, in the key
+ *   vault, bound to its command and arguments (`sharedAddress`): never in the list, never sent
+ *   back. `state` says only whether each is set. A save that removes the last server at an
+ *   address forgets its values.
+ *
  * A change restarts, once idle, the live sessions of each agent whose servers it changed, whatever
  * the restart setting says when it takes one away.
  */
-export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
+export const makeSharedServers = (
+  seal: SharedSeal = sharedSeal(),
+  values: SharedValueStore = sharedValueStore(),
+) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
     const runtimes = yield* ThreadRuntimes;
@@ -83,6 +136,15 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
         const confirmed = yield* seal.confirmed.pipe(Effect.orElseSucceed(() => []));
         const given = confirmedSharedServers(list, confirmed, platform);
         const workspaces = yield* store.listWorkspaces;
+        const keptFor = new Map<string, SharedValues | undefined>();
+        const unreadable = new Set<string>();
+        for (const server of list)
+          if (envNames(server).length > 0) {
+            const address = sharedAddress(server.server);
+            const read = yield* Effect.result(values.read(address));
+            if (Result.isSuccess(read)) keptFor.set(address, read.success);
+            else unreadable.add(address);
+          }
         return {
           entries: list.map((server): SharedMcpServerEntry => {
             const agreed = confirmed.find(
@@ -100,11 +162,26 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
               : agreed === undefined
                 ? "new"
                 : "changed";
+            const names = envNames(server);
+            const unread = names.length > 0 && unreadable.has(sharedAddress(server.server));
+            const kept = names.length === 0 ? undefined : keptFor.get(sharedAddress(server.server));
             return {
               server,
               status,
               ...(status === "changed" && agreed !== undefined ? { confirmedAs: agreed } : {}),
               ...(leftOutIn.length === 0 ? {} : { leftOutIn }),
+              ...(unread ? { valuesUnread: true as const } : {}),
+              ...(names.length === 0
+                ? {}
+                : { valuesNotFor: ["opencode", "folder-not-trusted", "older-claude"] as const }),
+              ...(names.length === 0
+                ? {}
+                : {
+                    values: names.map((name) => ({
+                      name,
+                      set: sharedValueKept(server.server, kept, name),
+                    })),
+                  }),
             };
           }),
           revision: sharedListRevision(list),
@@ -149,6 +226,10 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
           },
           { discard: true },
         );
+        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
+          Effect.retry({ times: 1 }),
+          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
+        );
         return yield* state();
       });
 
@@ -156,5 +237,46 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
 
     const confirm = ({ server }: ConfirmSharedMcpServer) => write(undefined, { confirm: server });
 
-    return { set, confirm, state };
+    const changeValue = (
+      shown: SharedMcpServer,
+      name: string,
+      value: Redacted.Redacted<string> | undefined,
+    ) =>
+      writing.withPermits(1)(
+        Effect.gen(function* () {
+          const list = yield* stored;
+          const confirmed = yield* confirmedNow;
+          const given = confirmedSharedServers(list, confirmed, platform);
+          const entry = given.find((each) => sameSharedServer(each, shown));
+          if (entry === undefined) {
+            const asStored = list.some((each) => sameSharedServer(each, shown));
+            return yield* new InvalidState({ message: asStored ? CONFIRM_FIRST : NOT_AS_SEEN });
+          }
+          if (entry.server.type !== "stdio" || !(entry.server.env ?? []).includes(name))
+            return yield* new InvalidState({ message: `${entry.name} doesn't take ${name}.` });
+          if (value !== undefined) {
+            const refused = sharedValueError(Redacted.value(value));
+            if (refused !== undefined) return yield* new InvalidState({ message: refused });
+          }
+          yield* values
+            .set(sharedAddress(entry.server), name, value)
+            .pipe(Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })));
+          if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
+          yield* Effect.forEach(
+            AgentKind.literals.filter((agent) => sharedServerOnFor(entry, agent)),
+            (agent) =>
+              runtimes.mcpConfigChanged({ agent, sessionOnly: true, always: value === undefined }),
+            { discard: true },
+          );
+          return yield* state();
+        }),
+      );
+
+    const setValue = ({ server, name, value }: SetSharedMcpValue) =>
+      changeValue(server, name, value);
+
+    const removeValue = ({ server, name }: RemoveSharedMcpValue) =>
+      changeValue(server, name, undefined);
+
+    return { set, confirm, state, setValue, removeValue };
   });

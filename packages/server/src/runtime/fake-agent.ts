@@ -172,9 +172,10 @@ export interface FakeAgentControlShape {
   ): Effect.Effect<void>;
   /**
    * Like `claude --resume`: when on, opening with `resumeId` fails unless that session was sent a
-   * message, since only then does a transcript exist.
+   * message, since only then does a transcript exist. With `freshFailure`, an open that resumes
+   * nothing then fails with it, as an agent that won't start afresh either.
    */
-  setResumeNeedsTranscript(on: boolean): Effect.Effect<void>;
+  setResumeNeedsTranscript(on: boolean, freshFailure?: string): Effect.Effect<void>;
   /** Drops a session's transcript, as when Claude Code cleans up an old one. */
   forgetTranscript(sessionId: string): Effect.Effect<void>;
 }
@@ -411,7 +412,7 @@ export const makeFakeAgentAdapter = (
       let toolGateSupported = true;
       let unavailable: string | undefined;
       const autoOpenReports = new Map<AgentKind, { mode: PermissionMode; gapMs: number }>();
-      let resumeNeedsTranscript = false;
+      let [resumeNeedsTranscript, freshOpenFailure] = [false, undefined as string | undefined];
       const transcripts = new Set<string>();
       let replies = 0;
 
@@ -432,6 +433,8 @@ export const makeFakeAgentAdapter = (
           }
           if (openDelay !== undefined) yield* Effect.sleep(openDelay);
           const { resumeId } = openOptions;
+          if (freshOpenFailure !== undefined && resumeId === undefined)
+            return yield* new AgentUnavailable({ agent: "claude", message: freshOpenFailure });
           if (resumeNeedsTranscript && resumeId !== undefined && !transcripts.has(resumeId)) {
             return yield* new AgentUnavailable({
               agent: "claude",
@@ -1130,9 +1133,10 @@ export const makeFakeAgentAdapter = (
             if (mode === undefined) autoOpenReports.delete(agent);
             else autoOpenReports.set(agent, { mode, gapMs });
           }),
-        setResumeNeedsTranscript: (on) =>
+        setResumeNeedsTranscript: (on, freshFailure) =>
           Effect.sync(() => {
             resumeNeedsTranscript = on;
+            freshOpenFailure = freshFailure;
           }),
         forgetTranscript: (sessionId) =>
           Effect.sync(() => {

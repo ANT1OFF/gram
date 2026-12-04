@@ -167,8 +167,26 @@ describe("an unconfirmed server's definition, as it is shown", () => {
         { name: "fs", server: { type: "http", url: "https://npx.example.test/" } },
         { name: "fs", server: { type: "stdio", command: "https://npx.example.test/" } },
       ],
+      // Which values Gram gives it.
+      [
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] } },
+        { ...NOTES, server: { type: "stdio", command: "npx" } },
+      ],
+      [
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN", "A"] } },
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] } },
+      ],
     ];
     for (const [now, was] of pairs) expect(differs(now, was), JSON.stringify(now)).toBe(true);
+  });
+
+  it("names the values Gram gives a server, which a confirmation covers too", () => {
+    const withToken: SharedMcpServer = {
+      ...NOTES,
+      server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] },
+    };
+    const said = definitionLines(withToken).map((line) => spelledKey(line.now));
+    expect(said.some((line) => line.includes("NPM_TOKEN"))).toBe(true);
   });
 
   it("says which agents get it and where its arguments split", () => {

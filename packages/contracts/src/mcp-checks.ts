@@ -96,8 +96,128 @@ export const secretValue = (value: string): boolean => {
 const secretFlag = (flag: string): boolean =>
   /^--?[\w-]+$/.test(flag) && /token|secret|password|passphrase|api[-_]?key|credential/i.test(flag);
 
-const LOADER_ENV =
-  /^(?:PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV)$/;
+/**
+ * Env names that choose which program runs, what it loads, where its packages come from, or what
+ * it trusts: a value for one can make a confirmed command run something else. Proposals and the
+ * shared list both refuse them, by exact name or a prefix only such names use; any case.
+ */
+export const ENV_CHOOSING_CODE = new RegExp(
+  "^(?:" +
+    [
+      "PATH",
+      "PATHEXT",
+      "COMSPEC",
+      "SHELL",
+      "HOME",
+      "USERPROFILE",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "HOMEDRIVE",
+      "HOMEPATH",
+      "SYSTEMROOT",
+      "WINDIR",
+      "XDG_\\w+",
+      "TMPDIR",
+      "TEMP",
+      "TMP",
+      "LD_\\w+",
+      "DYLD_\\w+",
+      "GCONV_PATH",
+      "GLIBC_TUNABLES",
+      "HOSTALIASES",
+      "LOCALDOMAIN",
+      "RES_OPTIONS",
+      "NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS|TLS_REJECT_UNAUTHORIZED|REPL_EXTERNAL_MODULE|ICU_DATA|USE_ENV_PROXY|COMPILE_CACHE|REDIRECT_WARNINGS)",
+      "NPM_CONFIG_\\w+",
+      "NPM_TOKEN",
+      "YARN_\\w+",
+      "PNPM_\\w+",
+      "BUN_\\w+",
+      "BUN_INSTALL",
+      "DENO_\\w+",
+      "COREPACK_\\w+",
+      "PYTHON(?:PATH|HOME|STARTUP|USERBASE|EXECUTABLE|SAFEPATH|PLATLIBDIR|WARNINGS|INSPECT|BREAKPOINT|PYCACHEPREFIX|NOUSERSITE)",
+      "PIP_\\w+",
+      "PIPX_\\w+",
+      "UV_\\w+",
+      "VIRTUAL_ENV",
+      "CONDA_\\w+",
+      "PERL5\\w+",
+      "PERL_\\w+",
+      "PERLLIB",
+      "RUBY(?:OPT|LIB|_\\w+)",
+      "GEM_\\w+",
+      "BUNDLE_\\w+",
+      "PHPRC",
+      "PHP_INI_SCAN_DIR",
+      "CLASSPATH",
+      "JAVA_HOME",
+      "JRE_HOME",
+      "JAVA_TOOL_OPTIONS",
+      "_JAVA_OPTIONS",
+      "JDK_JAVA_OPTIONS",
+      "\\w*_OPTS",
+      "(?:GRADLE|GRADLE_USER|MAVEN|M2|ANT|SCALA|SBT|GROOVY|KOTLIN|R)_HOME",
+      "GO(?:ROOT|PATH|BIN|FLAGS|PROXY|NOPROXY|PRIVATE|INSECURE|SUMDB|NOSUMDB|ENV|TOOLCHAIN|EXPERIMENT|CACHE|MODCACHE|WORK|DEBUG|OS|ARCH|AMD64|ARM|386)",
+      "CGO_\\w+",
+      "CARGO_\\w+",
+      "RUSTUP_\\w+",
+      "RUSTC\\w*",
+      "RUST\\w*FLAGS",
+      "DOTNET_\\w+",
+      "CORECLR_\\w+",
+      "COMPLUS_\\w+",
+      "OPENSSL_\\w+",
+      "SSLKEYLOGFILE",
+      "(?:PYENV|ASDF|MISE|NVM|VOLTA|RBENV|NODENV|FNM|SDKMAN|JENV)_\\w+",
+      "ELECTRON_\\w+",
+      "LUA_INIT\\w*",
+      "ERL_\\w*FLAGS",
+      "ELIXIR_ERL_OPTIONS",
+      "R_PROFILE\\w*",
+      "R_LIBS\\w*",
+      "JULIA_\\w*PATH",
+      "GUILE_LOAD\\w*",
+      "TCLLIBPATH",
+      "BROWSER",
+      "PUPPETEER_EXECUTABLE_PATH",
+      "CHROME_PATH",
+      "PLAYWRIGHT_BROWSERS_PATH",
+      "DOCKER_HOST",
+      "DOCKER_CONTEXT",
+      "DOCKER_CONFIG",
+      "KUBECONFIG",
+      "SSH_ASKPASS",
+      "SUDO_ASKPASS",
+      "PAGER",
+      "EDITOR",
+      "VISUAL",
+      "NETRC",
+      "WGETRC",
+      "CURL_HOME",
+      "BASH_ENV",
+      "ENV",
+      "BASH_FUNC_\\S+",
+      "SHELLOPTS",
+      "BASHOPTS",
+      "ZDOTDIR",
+      "PSMODULEPATH",
+      "PS4",
+      "IFS",
+      "LESSOPEN",
+      "GIT_\\w+",
+      "SSL_CERT_\\w+",
+      "\\w*_CA_BUNDLE",
+      "\\w*CA_CERTS",
+      "HTTPS?_PROXY",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "GLOBAL_AGENT_\\w+",
+      "__PROTO__",
+    ].join("|") +
+    ")$",
+  "i",
+);
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
@@ -173,7 +293,7 @@ export const checkPairs = (
       errors.push(`${label}'s value has hidden characters or is too long.`);
     } else if (secretName(name) || secretValue(value)) {
       errors.push(`${label} looks like a credential. ${REFUSE_SECRET}`);
-    } else if (kind === "env" && LOADER_ENV.test(name)) {
+    } else if (kind === "env" && ENV_CHOOSING_CODE.test(name)) {
       errors.push(
         `Env var ${name} changes which program runs or what it loads, so it can't be proposed.`,
       );
@@ -235,7 +355,8 @@ export const checkCommand = (
  * http on this machine only) with no credential in it, or a command and arguments that carry
  * none. `url` comes back as `URL` reads it.
  */
-const FILLED_IN_BY_AGENT = /\$\{|\{\s*(?:env|file)\s*:/i;
+/** What an agent fills in when it starts a server: Claude Code's `${…}`, OpenCode's `{env:…}`, `{file:…}`. */
+export const FILLED_IN_BY_AGENT = /\$\{|\{\s*(?:env|file)\s*:/i;
 
 /** Why a server naming something an agent fills in is refused. */
 export const EXPANSION_REFUSED =

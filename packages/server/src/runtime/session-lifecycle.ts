@@ -1,4 +1,3 @@
-import { isUntrustedWorktree } from "@gram/git";
 import type { DecisionHookShape } from "../embedding/decision-hook.ts";
 import { hookedSessionOptions } from "../embedding/hooked-requests.ts";
 import * as Effect from "effect/Effect";
@@ -61,7 +60,7 @@ import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
-import { folderBringsNothing, projectFolderTrusted } from "../settings/folder-trust.ts";
+import { untrustedTreeOf } from "../settings/folder-trust.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
 import type { McpConnection } from "../app-tools/mcp-tokens.ts";
@@ -69,6 +68,7 @@ import type { FeedWriter } from "./feed-writer.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
+import { sharedValueScrubbing } from "./scrubbed-events.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
@@ -531,14 +531,7 @@ const sessionLifecycle = ({
         });
       const host = yield* hosts.get(thread.model.agent);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
-      const folderTrusted =
-        project === undefined ||
-        projectFolderTrusted(
-          project,
-          sessionHostOf(thread) === LOCAL_HOST_ID
-            ? folderBringsNothing(thread.checkout.path)
-            : () => false,
-        );
+      const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);
       const policy = yield* policyFor(thread);
       yield* opening(thread);
@@ -638,11 +631,7 @@ const sessionLifecycle = ({
               : { outwardGate: policy.outwardGate }),
             ...(hooked ? hookedSessionOptions : {}),
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
-            ...(thread.checkout.untrusted === true ||
-            isUntrustedWorktree(thread.checkout.path) ||
-            !folderTrusted
-              ? { untrustedTree: true }
-              : {}),
+            ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
             ...mcpOptionsOf(policy),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
@@ -659,6 +648,7 @@ const sessionLifecycle = ({
             },
           });
         let lost: string | undefined;
+        const scrubbing = sharedValueScrubbing(policy.sharedMcpServers);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =
@@ -690,6 +680,7 @@ const sessionLifecycle = ({
               return fresh;
             });
           }),
+          Effect.mapError(scrubbing.failure),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
         const arrival = yield* arrived(rt, thread, lost);
@@ -753,10 +744,9 @@ const sessionLifecycle = ({
           }),
         );
         const settle = session.reattached === true && rt.turn === undefined;
+        const scrubbed = Stream.map(session.events, scrubbing.event);
         const log = yield* sequenceEvents(
-          settle
-            ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), session.events)
-            : session.events,
+          settle ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), scrubbed) : scrubbed,
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>

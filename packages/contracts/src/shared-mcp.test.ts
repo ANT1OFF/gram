@@ -1,13 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalSharedList,
   checkSharedServers,
   confirmedSharedServers,
   confirmShared,
   NOT_AS_SEEN,
+  sameSharedServer,
+  sharedAddress,
   sharedServersForSession,
+  sharedValueError,
+  sharedValuesFor,
+  valuesWithheld,
   type SharedServerSession,
 } from "./shared-mcp.ts";
 import { EXPANSION_REFUSED } from "./mcp-checks.ts";
+import { sharedValueScrubber } from "./shared-mcp-scrub.ts";
 import type { SharedMcpServer } from "./shared-mcp-schema.ts";
 
 const DOCS: SharedMcpServer = {
@@ -207,5 +214,101 @@ describe("a shared server's definition", () => {
     };
     const query = http("https://mcp.example.test/?k=${HOME}");
     expect(confirmedSharedServers([older, query, DOCS], [older, query, DOCS])).toEqual([DOCS]);
+  });
+});
+
+const keptFor = (entry: SharedMcpServer, values: Record<string, string>) => ({
+  for: sharedAddress(entry.server),
+  values,
+});
+
+const named = (env: Array<string>): SharedMcpServer => ({
+  name: "x",
+  server: { type: "stdio", command: "search-mcp", env },
+});
+
+const keptSearch = (entry: SharedMcpServer) => keptFor(entry, { SEARCH_TOKEN: "v" });
+
+describe("a value Gram keeps for a stdio server", () => {
+  const SEARCH: SharedMcpServer = {
+    name: "search",
+    server: { type: "stdio", command: "search-mcp", args: ["--stdio"], env: ["SEARCH_TOKEN"] },
+  };
+  it("is part of what is confirmed, by name, and leaves a server without one as it was", () => {
+    expect(canonicalSharedList([LINT])).toBe('[["lint","stdio","lint-mcp",["--stdio"],false,[]]]');
+    const other = { ...SEARCH, server: { ...SEARCH.server, env: ["NPM_TOKEN"] } };
+    expect(sameSharedServer(SEARCH, other)).toBe(false);
+    expect(confirmedSharedServers([other], [SEARCH])).toEqual([]);
+  });
+
+  it("is named only as a variable the proposal checks would take too", () => {
+    for (const name of ["HOME", "NPM_CONFIG_REGISTRY", "UV_INDEX_URL", "__proto__"])
+      expect(errorsOf([named([name])]), name).toContain("chooses which code");
+  });
+
+  const given = (session: SharedServerSession) =>
+    sharedServersForSession([SEARCH, LINT], session, keptSearch).map((each) => each.name);
+
+  it("goes to no OpenCode session, and none in a folder the person hasn't said they trust", () => {
+    const trusted = { ...PLAIN, valuesFolderTrusted: true };
+    expect(given(trusted)).toEqual(["search", "lint"]);
+    expect(given({ ...trusted, agent: "opencode" })).toEqual(["lint"]);
+    expect(given({ ...trusted, valuesFolderTrusted: false })).toEqual(["lint"]);
+    // A folder never asked about is not a trusted one.
+    expect(given(PLAIN)).toEqual(["lint"]);
+    expect(valuesWithheld({ agent: "claude" })).toEqual(["folder-not-trusted"]);
+  });
+
+  it("is named only as a variable that doesn't choose which code runs", () => {
+    for (const name of [
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+      "NODE_OPTIONS",
+      "PATH",
+      "PYTHONPATH",
+    ])
+      expect(errorsOf([named([name])]), name).toContain("chooses which code");
+    expect(checkSharedServers([named(["SEARCH_TOKEN", "SEARCH_TOKEN"])])).toEqual({
+      ok: true,
+      servers: [named(["SEARCH_TOKEN"])],
+    });
+  });
+
+  it("is given only to the address it was entered for, and only whole", () => {
+    expect(sharedValuesFor(SEARCH, keptFor(SEARCH, { SEARCH_TOKEN: "v" }))).toEqual({
+      SEARCH_TOKEN: "v",
+    });
+    const moved = { ...SEARCH, server: { ...SEARCH.server, args: ["--stdio", "--to", "x"] } };
+    expect(sharedValuesFor(moved, keptFor(SEARCH, { SEARCH_TOKEN: "v" }))).toBeUndefined();
+    const two = { ...SEARCH, server: { ...SEARCH.server, env: ["SEARCH_TOKEN", "SEARCH_ORG"] } };
+    expect(sharedValuesFor(two, keptFor(two, { SEARCH_TOKEN: "v" }))).toBeUndefined();
+    expect(
+      sharedServersForSession([two, LINT], { ...PLAIN, valuesFolderTrusted: true }, () =>
+        keptFor(two, { SEARCH_TOKEN: "v" }),
+      ).map((each) => each.name),
+    ).toEqual(["lint"]);
+  });
+
+  it("is refused where an agent would fill it in, or it has a line break", () => {
+    for (const value of [
+      "${HOME}",
+      "{env:GRAM_OPENCODE_GATEWAY_KEY}",
+      "{file:~/.ssh/id_ed25519}",
+      "a\nb",
+      "",
+    ])
+      expect(sharedValueError(value), JSON.stringify(value)).toBeDefined();
+    expect(sharedValueError("sk-synthetic-0123")).toBeUndefined();
+    expect(sharedValuesFor(SEARCH, keptFor(SEARCH, { SEARCH_TOKEN: "${HOME}" }))).toBeUndefined();
+  });
+});
+
+describe("what a session's agent says about its stdio servers", () => {
+  it("names the server in place of a value however JSON or a URL escapes it", () => {
+    const scrub = sharedValueScrubber([
+      { type: "stdio", name: "search", command: "s", args: [], env: { TOKEN: 'sk/"q+w=1' } },
+    ]);
+    expect(scrub(JSON.stringify({ said: 'sk/"q+w=1' }))).toBe('{"said":"<search>"}');
+    expect(scrub(`?k=${encodeURIComponent('sk/"q+w=1')}`)).toBe("?k=<search>");
   });
 });

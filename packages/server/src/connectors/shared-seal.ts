@@ -10,6 +10,7 @@ import {
   type VaultError,
   type VaultPort,
 } from "../gateway/key-vault.ts";
+import { makeSharedValueStore, type SharedValueStore } from "./shared-values.ts";
 
 /** Where the servers the person confirmed are kept in Gram's key vault. */
 export const SHARED_SEAL_REF = "shared-mcp:confirmed";
@@ -68,21 +69,37 @@ export const makeSharedSeal = (vault: KeyVault): SharedSeal => {
   };
 };
 
+let vault: KeyVault | undefined;
 let shared: SharedSeal | undefined;
+let values: SharedValueStore | undefined;
+
+const processVault = (): KeyVault => {
+  if (vault === undefined) {
+    const port = (process as { parentPort?: VaultPort }).parentPort;
+    vault = port === undefined ? makeMemoryVault() : makeBridgeVault(port);
+  }
+  return vault;
+};
 
 /**
- * This process's seal: over the desktop app's vault when the server runs under it, else over
- * memory, so a server without one asks for its servers to be confirmed after each start.
+ * This process's seal, over its key vault: the desktop app's when the server runs under it, else
+ * memory, so a server without one asks for its servers to be confirmed, and their values entered,
+ * after each start.
  */
 export const sharedSeal = (): SharedSeal => {
-  if (shared === undefined) {
-    const port = (process as { parentPort?: VaultPort }).parentPort;
-    shared = makeSharedSeal(port === undefined ? makeMemoryVault() : makeBridgeVault(port));
-  }
+  shared ??= makeSharedSeal(processVault());
   return shared;
 };
 
-/** Starts this process's seal afresh, as a new server would: each test is one. */
+/** This process's shared servers' values, over the same key vault as `sharedSeal`. */
+export const sharedValueStore = (): SharedValueStore => {
+  values ??= makeSharedValueStore(processVault());
+  return values;
+};
+
+/** Starts this process's seal and values afresh, as a new server would: each test is one. */
 export const forgetSharedSeal = (): void => {
+  vault = undefined;
   shared = undefined;
+  values = undefined;
 };

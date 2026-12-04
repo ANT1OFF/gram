@@ -31,10 +31,15 @@ const entryOf = (server: SessionMcpServer) =>
  * (`sharedServersFor`). `undefined` when there are none. Only for a server of the thread's
  * own: the bearer binds every call to that thread, so a server other threads share never gets it.
  * The user's own `~/.config/opencode` still loads under it, and the lists can't narrow that.
+ *
+ * A shared server that carries values is never here: OpenCode starts every MCP server, LSP and
+ * formatter with its whole environment, this config included (`valuesWithheld`).
  */
 export const openCodeMcpFor = (o: OpenSessionOptions): OpenCodeMcp | undefined => {
   if (o.confineWrites === true || o.dreamFilesOnly === true) return undefined;
-  const shared = sharedServersFor(o, [APP_TOOLS_SERVER_NAME]);
+  const shared = sharedServersFor(o, [APP_TOOLS_SERVER_NAME]).filter(
+    (server) => server.type !== "stdio" || server.env === undefined,
+  );
   const servers: Record<string, unknown> = {
     ...(o.mcpServer === undefined
       ? {}
