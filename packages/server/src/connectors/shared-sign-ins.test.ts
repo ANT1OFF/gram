@@ -484,23 +484,24 @@ describe("a shared MCP server's sign-in, held to its bounds", () => {
   it.effect("reads a kept sign-in only for the address it was kept for", () =>
     Effect.gen(function* () {
       const vault = makeMemoryVault();
+      const asked = "https://mcp.example.test/mcp";
       const elsewhere = "https://elsewhere.example.test/mcp";
       yield* vault.set(
-        sharedOAuthRef(server.mcpUrl),
+        sharedOAuthRef(asked),
         Redacted.make(
           JSON.stringify({
             for: elsewhere,
-            issuer: server.origin,
-            authorizationEndpoint: `${server.origin}/authorize`,
-            tokenEndpoint: `${server.origin}/token`,
+            issuer: "https://auth.example.test",
+            authorizationEndpoint: "https://auth.example.test/authorize",
+            tokenEndpoint: "https://auth.example.test/token",
             client: { id: "client-9", redirectUri: "http://127.0.0.1:1/callback" },
             tokens: { access: "at-planted" },
           }),
         ),
       );
       const signIns = makeSharedSignIns(makeSharedOAuthStore(vault));
-      expect(yield* signIns.accessToken(server.mcpUrl)).toBeUndefined();
-      expect(yield* signIns.signedIn(server.mcpUrl)).toBe(false);
+      expect(yield* signIns.accessToken(asked)).toBeUndefined();
+      expect(yield* signIns.signedIn(asked)).toBe(false);
     }),
   );
 });
