@@ -87,6 +87,7 @@ import {
 } from "./request-model";
 import { ApprovalReceiptLine, useApprovalReceipts } from "./approval-receipt";
 import { useApprovalSlots } from "./approval-slots";
+import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
 import { useRespond } from "./use-respond";
 import { RoleChip } from "./role-chip";
 
@@ -162,6 +163,7 @@ export function RequestCards({
   const compact = useContext(CompactContext);
   const drawn = useApprovalSlots();
   const slots = sheet || compact ? undefined : drawn;
+  usePreloadAgentFormCard();
   return (
     <RequestRoleContext value={thread}>
       {!sheet && <Receipt threadId={threadId} approvals={approvals} slots={slots} />}
@@ -179,7 +181,11 @@ export function RequestCards({
               {request.kind === "approval" ? (
                 <ApprovalQueue threadId={threadId} requests={approvals} active={focused} />
               ) : request.kind === "question" ? (
-                <QuestionCard threadId={threadId} request={request} />
+                request.personOnly === true ? (
+                  <LazyAgentFormCard threadId={threadId} request={request} />
+                ) : (
+                  <QuestionCard threadId={threadId} request={request} />
+                )
               ) : (
                 <PlanCard threadId={threadId} request={request} />
               )}
@@ -538,7 +544,7 @@ function ApprovalQueue({
   );
 }
 
-function CardShell({
+export function CardShell({
   testId,
   requestId,
   icon,

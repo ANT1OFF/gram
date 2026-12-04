@@ -235,7 +235,7 @@ export const WORKER_REQUEST_SUMMARY_MAX = 400;
 
 /** A request a worker is waiting on the user for. */
 export const WorkerPendingRequest = Schema.Struct({
-  /** `approval`, `question` or `plan`. */
+  /** `approval`, `question`, `plan`, or `form`: an agent's form, which only the user answers. */
   kind: Schema.String,
   /** Whole minutes it has waited. */
   ageMin: Schema.Int,

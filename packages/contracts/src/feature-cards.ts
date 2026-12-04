@@ -215,7 +215,7 @@ export const requestGist = (
   request: Pick<WorkerPendingRequest, "kind" | "summary">,
   command?: string | undefined,
 ): string => {
-  if (request.kind === "question") return "asks you";
+  if (request.kind === "question" || request.kind === "form") return "asks you";
   if (request.kind === "plan") return "has a plan";
   const words = (command ?? request.summary?.replace(/^[\w .-]{1,40}:\s+/, "") ?? "").trim();
   if (/^git push\b/.test(words)) return "wants to push";

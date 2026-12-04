@@ -464,6 +464,13 @@ export const HostSessionOpen = Schema.Struct({
    * `dream-sessions`.
    */
   dreamFilesOnly: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The control plane lets only a person answer the agent's forms (`QuestionRequest.personOnly`),
+   * so the session may offer the agent forms (`OpenSessionOptions.personAnswersForms`). A control
+   * plane built before it never sends it, and its sessions offer none; a host built before it
+   * drops it and offers none either.
+   */
+  personAnswersForms: Schema.optionalKey(Schema.Literal(true)),
 });
 export type HostSessionOpen = typeof HostSessionOpen.Type;
 

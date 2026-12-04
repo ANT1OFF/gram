@@ -179,6 +179,7 @@ const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): H
     browser: o.browser,
     browserSurfaces: o.browserSurfaces === undefined ? undefined : { ...o.browserSurfaces },
     browserAsk: o.browserAsk,
+    personAnswersForms: o.personAnswersForms === true ? (true as const) : undefined,
     codexHome: o.codexHome,
     waitForPrevious: o.waitForPreviousSession === undefined ? undefined : true,
     dreamFilesOnly: o.dreamFilesOnly,

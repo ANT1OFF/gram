@@ -531,7 +531,7 @@ keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs i
 only once a session finds no sign-in, so a key you keep for other tools never replaces your plan.
 
 Both ACP agents show, where the CLI sends them, the agent's plan checklist and its notices. These
-only show: neither asks you anything or changes what runs unasked. A notice is quoted under the
+only show: neither the plan nor a notice asks you anything or changes what runs unasked. A notice is quoted under the
 agent's name ("Antigravity says: …"), with quote marks and control and direction characters taken
 out, and never shown as an error, so it can't pass for one of Gram's own. Gram doesn't offer the
 agent Markdown plans, so it sends its plan as a checklist. Gram keeps what it takes in within fixed
@@ -548,6 +548,26 @@ next turn if that didn't take. Gram corrects it up to 5 times a turn and stops t
 time it leaves; a correction the agent doesn't answer in 10 seconds is given up, and the next turn
 tries again. That includes an agent leaving Plan on its own: only you take a thread out of Plan,
 by picking another mode.
+
+Antigravity may ask you to fill in a form (ACP's form elicitation). It shows as a card titled
+"Antigravity asks you to fill in a form", the agent's own words in a block of their own, read as
+plain text, with control, direction and invisible characters and quote marks taken out as from a
+notice, under a line saying Antigravity wrote it, not Gram. Gram's own step, which sends your
+answers to Antigravity or declines its form, sits under that block beside its Send and Decline
+buttons; Decline works before you fill anything in, and an answer the form doesn't take says why on
+the card. A form whose words pass for that step (look-alike letters included), or that names a
+field or choice Send, Decline or Continue, is refused. The card's code loads apart from the rest
+of the app, as a thread opens; if it can't be fetched, the card says so in its place and offers
+to try again, and the form keeps waiting. What you type goes to the agent and is kept in the
+thread's record of answers, as any answer is, so don't type passwords or keys into one. Only a person's own action answers it: you on the card in Gram,
+or, where Gram is mounted in another app, a signed-in member who can reach the card. It is never an
+approval: no orchestrator (`answer_worker`), hook or automation answers it, no mode does (Bypass
+included), and it doesn't time out; the orchestrator's ledger lists it as a form, not a question.
+A form still open when the turn ends or is interrupted, the session closes or the agent's process
+ends is cancelled towards the agent, as is one asked outside a turn. Gram keeps at most 3 forms
+open and asks at most 10 a turn, and refuses one of over 20 fields or 50 choices a field. Forms
+aren't offered to Grok Build, to a session opened by a control plane or on a machine from before
+forms, or to one that mustn't wait on you; links (URL elicitation) are never offered.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).

@@ -34,7 +34,7 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
   steerInterrupt: true,
   planMode: true,
   approvalScopes: ["once"],
-  userQuestions: false,
+  userQuestions: true,
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
