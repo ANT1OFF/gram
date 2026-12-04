@@ -102,4 +102,27 @@ describe("the servers a Claude session is given", () => {
       expect(seen).toEqual(["startup failed: SEARCH_TOKEN=<search>"]);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("gives a proxied server's session token over stdin too, or not at all", () =>
+    Effect.gen(function* () {
+      const home = mkdtempSync(join(tmpdir(), "gram-claude-proxy-"));
+      const proxied = {
+        type: "http" as const,
+        name: "docs",
+        url: "http://127.0.0.1:4100/mcp/shared/docs",
+        headers: { authorization: "Bearer session-token" },
+      };
+      const current = harness({ env: { HOME: home }, cliVersion: "2.1.330" });
+      yield* openSession({ sharedMcpServers: [proxied] }).pipe(Effect.provide(current.layer));
+      expect(query(current).options.mcpServersDelivery).toBe("initialize");
+      expect(query(current).options.mcpServers?.["docs"]).toEqual({
+        type: "http",
+        url: proxied.url,
+        headers: proxied.headers,
+      });
+      const older = harness({ env: { HOME: home }, cliVersion: "2.1.300" });
+      yield* openSession({ sharedMcpServers: [proxied] }).pipe(Effect.provide(older.layer));
+      expect(query(older).options.mcpServers?.["docs"]).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
 });

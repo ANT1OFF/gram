@@ -76,7 +76,8 @@ const scrubbedLeaves = (
 export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | undefined) => {
   const scrub = sharedValueScrubber(servers);
   const active = (servers ?? []).some(
-    (server) => Object.keys((server.type === "stdio" ? server.env : undefined) ?? {}).length > 0,
+    (server) =>
+      Object.keys((server.type === "stdio" ? server.env : server.headers) ?? {}).length > 0,
   );
   let changed = false;
   const tracked = (text: string) => {

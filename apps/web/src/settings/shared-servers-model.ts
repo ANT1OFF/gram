@@ -286,10 +286,16 @@ export const agentsExact = (server: SharedMcpServer): string => {
 };
 
 const valuesText = (each: SharedMcpServer): string => {
-  const env = each.server.type === "stdio" ? (each.server.env ?? []) : [];
-  return env.length === 0
+  const names =
+    each.server.type === "stdio"
+      ? [...new Set(each.server.env ?? [])]
+      : [...new Set((each.server.headers ?? []).map((name) => name.toLowerCase()))];
+  const listed = names.toSorted().join(", ");
+  return names.length === 0
     ? "Gets no values from Gram"
-    : `Gets ${[...new Set(env)].toSorted().join(", ")} from Gram's key store`;
+    : each.server.type === "stdio"
+      ? `Gets ${listed} from Gram's key store`
+      : `Reached through Gram, which adds ${listed} from its key store`;
 };
 
 const definitionParts = (each: SharedMcpServer) => ({
@@ -300,7 +306,7 @@ const definitionParts = (each: SharedMcpServer) => ({
 });
 
 const namesValues = (each: SharedMcpServer): boolean =>
-  each.server.type === "stdio" && (each.server.env ?? []).length > 0;
+  (each.server.type === "stdio" ? (each.server.env ?? []) : (each.server.headers ?? [])).length > 0;
 
 /** One part of a definition: as it is stored, and as it was confirmed when that differs. */
 export interface DefinitionLine {

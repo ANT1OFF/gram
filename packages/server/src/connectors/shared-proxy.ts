@@ -1,0 +1,248 @@
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import {
+  confirmedSharedServers,
+  sharedAddress,
+  sharedMcpServersOf,
+  sharedValuesFor,
+  type SessionMcpServer,
+  type ThreadId,
+} from "@gram/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import { bearerToken, SHARED_MCP_PREFIX } from "../http/auth.ts";
+import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { sharedSeal, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import type { SharedValueStore } from "./shared-values.ts";
+import { SharedProxyTokens } from "./shared-proxy-tokens.ts";
+
+/** Where the proxy sends one request, and the headers it adds there. */
+export interface SharedProxyTarget {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/**
+ * Decides, on every request, where the proxy may send `threadId`'s request for `name`: only to a
+ * server the thread's session is given through the proxy right now, by the same decision a
+ * session open takes (`given`), with the values kept for exactly its confirmed address.
+ */
+export class SharedProxyTargets extends Context.Service<
+  SharedProxyTargets,
+  {
+    readonly targetFor: (
+      threadId: ThreadId,
+      name: string,
+    ) => Effect.Effect<SharedProxyTarget | undefined>;
+  }
+>()("@gram/server/SharedProxyTargets") {}
+
+/** `SharedProxyTargets` over the thread's delivery decision, the stored list, the seal and values. */
+export const makeSharedProxyTargets = (deps: {
+  readonly given: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<SessionMcpServer>>;
+  readonly store: Pick<ThreadStoreShape, "getSettings">;
+  readonly seal: SharedSeal;
+  readonly values: SharedValueStore;
+  readonly platform?: "windows" | "posix";
+}): SharedProxyTargets["Service"] => ({
+  targetFor: (threadId, name) =>
+    Effect.gen(function* () {
+      const given = yield* deps.given(threadId);
+      if (!given.some((each) => each.name === name && each.type === "http" && each.viaProxy))
+        return undefined;
+      const list = sharedMcpServersOf((yield* deps.store.getSettings).agents);
+      const confirmed = yield* deps.seal.confirmed;
+      const entry = confirmedSharedServers(list, confirmed, deps.platform).find(
+        (each) => each.name === name,
+      );
+      if (entry?.server.type !== "http") return undefined;
+      const kept = yield* deps.values.read(sharedAddress(entry.server));
+      const headers = sharedValuesFor(entry, kept);
+      return headers === undefined ? undefined : { url: entry.server.url, headers };
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+});
+
+/** `SharedProxyTargets` over this server's threads, settings, seal and values. */
+export const SharedProxyTargetsLive = Layer.effect(
+  SharedProxyTargets,
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const store = yield* ThreadStore;
+    return makeSharedProxyTargets({
+      given: runtimes.sharedMcpServersOf,
+      store,
+      seal: sharedSeal(),
+      values: sharedValueStore(),
+      platform: process.platform === "win32" ? "windows" : "posix",
+    });
+  }),
+);
+
+const SENT = ["content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
+const RETURNED = ["content-type", "mcp-session-id", "cache-control"];
+const BODY_MOST_BYTES = 8 * 1024 * 1024;
+
+const jsonRpcError = (status: number, message: string) =>
+  HttpServerResponse.text(
+    JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }),
+    {
+      status,
+      contentType: "application/json",
+    },
+  );
+
+const NOT_GIVEN = HttpServerResponse.text("not found", { status: 404 });
+
+/** Whether a peer at `address` is on this machine. */
+export const loopbackPeer = (address: string | undefined): boolean => {
+  if (address === undefined) return false;
+  const bare = address.startsWith("::ffff:") ? address.slice(7) : address;
+  return bare === "::1" || (isIP(bare) === 4 && bare.startsWith("127."));
+};
+
+const readBody = (incoming: IncomingMessage) =>
+  Effect.callback<Buffer | undefined>((resume) => {
+    const chunks: Array<Buffer> = [];
+    let size = 0;
+    const onData = (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > BODY_MOST_BYTES) {
+        incoming.off("data", onData);
+        resume(Effect.succeed(undefined));
+        return;
+      }
+      chunks.push(chunk);
+    };
+    incoming.on("data", onData);
+    incoming.once("end", () => resume(Effect.succeed(Buffer.concat(chunks))));
+    incoming.once("error", () => resume(Effect.succeed(undefined)));
+  });
+
+const forward = (
+  target: SharedProxyTarget,
+  method: string,
+  incoming: IncomingMessage,
+  body: Buffer,
+  response: ServerResponse,
+  revoked: AbortSignal,
+) =>
+  Effect.callback<number>((resume) => {
+    const headers: Record<string, string> = {};
+    for (const name of SENT) {
+      const value = incoming.headers[name];
+      if (typeof value === "string") headers[name] = value;
+    }
+    Object.assign(headers, target.headers);
+    if (body.length > 0) headers["content-length"] = String(body.length);
+    const url = new URL(target.url);
+    const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+    const upstream = send(url, { method, headers, signal: revoked });
+    const stop = () => upstream.destroy();
+    response.once("close", stop);
+    upstream.once("error", () => {
+      response.off("close", stop);
+      if (!response.headersSent) {
+        response.writeHead(502, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "Gram couldn't reach this server." },
+            id: null,
+          }),
+        );
+      } else response.destroy();
+      resume(Effect.succeed(502));
+    });
+    upstream.once("response", (answer) => {
+      const status = answer.statusCode ?? 502;
+      if (status < 200 || status >= 300) {
+        answer.resume();
+        response.writeHead(502, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: {
+              code: -32000,
+              message:
+                status === 401 || status === 403
+                  ? `The server refused the key Gram keeps for it (${status}). Change it in Settings → Connectors.`
+                  : `The server answered ${status}.`,
+            },
+            id: null,
+          }),
+        );
+        response.off("close", stop);
+        resume(Effect.succeed(status));
+        return;
+      }
+      const returned: Record<string, string> = {};
+      for (const name of RETURNED) {
+        const value = answer.headers[name];
+        if (typeof value === "string") returned[name] = value;
+      }
+      response.writeHead(status, returned);
+      answer.pipe(response);
+      answer.once("end", () => {
+        response.off("close", stop);
+        resume(Effect.succeed(status));
+      });
+      answer.once("error", () => {
+        response.destroy();
+        resume(Effect.succeed(502));
+      });
+    });
+    upstream.end(body);
+  });
+
+/**
+ * `/mcp/shared/<name>`: Gram's proxy to a shared http server that has a key, for agents on this
+ * machine. Only a loopback peer with a live session token (`SharedProxyTokens`) reaches it, and
+ * only for a server its thread is given through the proxy at this moment (`SharedProxyTargets`).
+ * The agent's own `authorization` never goes on; the key Gram keeps does.
+ */
+export const SharedProxyRoute = Layer.unwrap(
+  Effect.gen(function* () {
+    const tokens = yield* SharedProxyTokens;
+    const targets = yield* SharedProxyTargets;
+    const handle = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const incoming = NodeHttpServerRequest.toIncomingMessage(request);
+        const response = NodeHttpServerRequest.toServerResponse(request);
+        if (!(incoming instanceof IncomingMessage) || !(response instanceof ServerResponse))
+          return HttpServerResponse.text("served over HTTP/1.1 only", { status: 505 });
+        if (!loopbackPeer(incoming.socket.remoteAddress))
+          return HttpServerResponse.text("forbidden: this machine only", { status: 403 });
+        if (!["POST", "GET", "DELETE"].includes(request.method))
+          return HttpServerResponse.text("method not allowed", {
+            status: 405,
+            headers: { allow: "POST, GET, DELETE" },
+          });
+        const path = new URL(request.url, "http://127.0.0.1").pathname;
+        const name = decodeURIComponent(path.slice(SHARED_MCP_PREFIX.length));
+        const token = bearerToken(request.headers);
+        const holder = token === undefined ? undefined : yield* tokens.holderOf(token);
+        if (holder === undefined)
+          return HttpServerResponse.text("forbidden: this session's token is required", {
+            status: 403,
+          });
+        const target = yield* targets.targetFor(holder.threadId, name);
+        if (target === undefined) return NOT_GIVEN;
+        const body = request.method === "POST" ? yield* readBody(incoming) : Buffer.alloc(0);
+        if (body === undefined) return jsonRpcError(413, "The request is too large.");
+        yield* forward(target, request.method, incoming, body, response, holder.revoked);
+        return HttpServerResponse.empty();
+      });
+    return HttpRouter.add("*", `${SHARED_MCP_PREFIX}*`, handle);
+  }),
+);
+
+/** The proxy's route over this server's own targets. */
+export const SharedProxyLive = SharedProxyRoute.pipe(Layer.provide(SharedProxyTargetsLive));
+
+export { SharedProxyTokens } from "./shared-proxy-tokens.ts";

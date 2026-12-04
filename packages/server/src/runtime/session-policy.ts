@@ -10,6 +10,7 @@ import {
   hostOf,
   confirmedSharedServers,
   sharedAddress,
+  sharedValueNames,
   sharedMcpServersOf,
   type SharedValues,
   sharedServersForThread,
@@ -183,7 +184,7 @@ export const makeSessionPolicy = ({
             );
       const kept = new Map<string, SharedValues | undefined>();
       for (const entry of confirmed) {
-        if (entry.server.type !== "stdio" || (entry.server.env ?? []).length === 0) continue;
+        if (sharedValueNames(entry.server).length === 0) continue;
         const address = sharedAddress(entry.server);
         kept.set(address, yield* values.read(address).pipe(Effect.orElseSucceed(() => undefined)));
       }
@@ -278,7 +279,7 @@ export const makeSessionPolicy = ({
 
   const methods: Pick<
     ThreadRuntimesShape,
-    "setSessionPolicy" | "audienceOf" | "browserStatusOf"
+    "setSessionPolicy" | "audienceOf" | "browserStatusOf" | "sharedMcpServersOf"
   > & {
     /**
      * The thread as it stands, and the edit to store for it: `edit` itself, or, where it would
@@ -325,6 +326,12 @@ export const makeSessionPolicy = ({
             : Effect.map(policyFor(thread), (policy) => policy.audience),
         ),
         Effect.orElseSucceed((): ToolAudience => "plain"),
+      ),
+    sharedMcpServersOf: (threadId) =>
+      store.getThread(threadId).pipe(
+        Effect.flatMap(policyFor),
+        Effect.map((policy) => policy.sharedMcpServers ?? []),
+        Effect.orElseSucceed((): ReadonlyArray<SessionMcpServer> => []),
       ),
     browserStatusOf: (threadId) =>
       Effect.gen(function* () {

@@ -69,6 +69,7 @@ import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
 import { sharedValueScrubbing } from "./scrubbed-events.ts";
+import type { sharedThroughProxyWith } from "../connectors/shared-proxy-tokens.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
@@ -106,6 +107,7 @@ export interface SessionLifecycleDeps {
   readonly seenConnectors: ClaudeAiSeenShape;
   readonly recordSeen: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>;
   readonly mcpEndpoint: (threadId: ThreadId) => Effect.Effect<Option.Option<McpConnection>>;
+  readonly sharedThroughProxyFor: ReturnType<typeof sharedThroughProxyWith>;
   readonly withdrawMessage: FeedWriter["withdrawMessage"];
   readonly appendChunkLocked: FeedWriter["appendChunkLocked"];
   readonly closeOpenMessages: FeedWriter["closeOpenMessages"];
@@ -171,6 +173,7 @@ const sessionLifecycle = ({
   seenConnectors,
   recordSeen,
   mcpEndpoint,
+  sharedThroughProxyFor,
   withdrawMessage,
   appendChunkLocked,
   closeOpenMessages,
@@ -574,6 +577,7 @@ const sessionLifecycle = ({
         const dreamMode = dreamSupport?.mode;
         const sessionAppTools = currentAppTools();
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
+        const givenShared = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const shared = thread.role === "dream" ? undefined : yield* sharedFolder(thread);
         const directories =
           shared === undefined
@@ -633,7 +637,7 @@ const sessionLifecycle = ({
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
             ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
-            ...mcpOptionsOf(policy),
+            ...mcpOptionsOf({ ...policy, sharedMcpServers: givenShared }),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),
             browser: policy.browser === true && thread.role !== "dream",
@@ -647,7 +651,7 @@ const sessionLifecycle = ({
             },
           });
         let lost: string | undefined;
-        const scrubbing = sharedValueScrubbing(policy.sharedMcpServers);
+        const scrubbing = sharedValueScrubbing(givenShared);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =

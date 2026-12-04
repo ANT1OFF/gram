@@ -6,7 +6,11 @@ import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 /** A session's server as a thread's `config.mcp_servers` override takes it, on or off. */
 export const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
   server.type === "http"
-    ? { enabled, url: server.url }
+    ? {
+        enabled,
+        url: server.url,
+        ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }),
+      }
     : {
         enabled,
         command: server.command,
