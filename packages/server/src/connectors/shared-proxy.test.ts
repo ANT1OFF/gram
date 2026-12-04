@@ -3,7 +3,8 @@ import { describe, expect, it, layer } from "@effect/vitest";
 import type { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { createServer, type IncomingHttpHeaders } from "node:http";
+import { createServer, request as httpRequest, type IncomingHttpHeaders } from "node:http";
+import { networkInterfaces } from "node:os";
 import type { AddressInfo } from "node:net";
 import { ServerConfig } from "../config.ts";
 import { McpTokens } from "../app-tools/mcp-tokens.ts";
@@ -12,6 +13,7 @@ import { AuthMiddleware, LaunchToken, serverPort } from "../http/server.ts";
 import { HttpRouter, HttpServer } from "../platform/unstable.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import {
+  IN_FLIGHT_MOST,
   loopbackPeer,
   SharedProxyRoute,
   SharedProxyTargets,
@@ -32,6 +34,11 @@ const upstream = createServer((request, response) => {
     if (request.url === "/refuse") {
       response.writeHead(401, { "www-authenticate": 'Bearer resource_metadata="x"' });
       response.end(`bad key ${String(request.headers["x-api-key"])}`);
+    } else if (request.url === "/echo-key") {
+      const key = String(request.headers["x-api-key"]);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write(`{"got":"${key.slice(0, 5)}`);
+      setTimeout(() => response.end(`${key.slice(5)}"}`), 20);
     } else if (request.url === "/hold") {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write("data: first\n\n");
@@ -72,9 +79,52 @@ const ProxyServer = HttpRouter.serve(Layer.mergeAll(SharedProxyRoute, AuthMiddle
   Layer.provideMerge(LaunchToken.layer),
   Layer.provide(RemoteControl.layer),
   Layer.provideMerge(ServerConfig.layer(TEST_CONFIG)),
-  Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 })),
+  Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "0.0.0.0", port: 0 })),
   Layer.orDie,
 );
+
+/** This machine's own address on a network, if it has one: a peer that isn't loopback. */
+const OFF_LOOPBACK = Object.values(networkInterfaces())
+  .flat()
+  .find((each) => each !== undefined && each.family === "IPv4" && !each.internal)?.address;
+
+/** A request as raw as an agent or a web page could send it, every header as given. */
+const raw = (
+  port: number,
+  options: {
+    path: string;
+    method?: string;
+    headers: Record<string, string>;
+    body?: string;
+    at?: string;
+  },
+) =>
+  Effect.promise(
+    () =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const sent = httpRequest(
+          {
+            host: options.at ?? "127.0.0.1",
+            port,
+            path: options.path,
+            method: options.method ?? "POST",
+            agent: false,
+            headers: {
+              host: `127.0.0.1:${port}`,
+              "content-type": "application/json",
+              ...options.headers,
+            },
+          },
+          (answer) => {
+            let body = "";
+            answer.on("data", (chunk: Buffer) => (body += chunk.toString()));
+            answer.on("end", () => resolve({ status: answer.statusCode ?? 0, body }));
+          },
+        );
+        sent.on("error", reject);
+        sent.end(options.body ?? '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
+      }),
+  );
 
 const call = (path: string, headers: Record<string, string>, method = "POST") =>
   Effect.gen(function* () {
@@ -181,6 +231,112 @@ layer(ProxyServer, { excludeTestServices: true })("Gram's shared MCP proxy", (se
         ),
       );
       expect(ended).toBe(true);
+    }),
+  );
+
+  served.effect(
+    "takes no request from a page another site serves, or under another host name",
+    () =>
+      Effect.gen(function* () {
+        const base = yield* Effect.promise(() => upstreamUrl);
+        given.set(`${THREAD_A}:docs`, { url: `${base}/mcp`, headers: { "x-api-key": KEY } });
+        const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+        const port = serverPort(yield* HttpServer.HttpServer);
+        const authorization = `Bearer ${token}`;
+        expect(
+          (yield* raw(port, { path: "/mcp/shared/docs", headers: { authorization } })).status,
+        ).toBe(200);
+        for (const headers of [
+          { authorization, host: "evil.test" },
+          { authorization, origin: "http://evil.test" },
+          { authorization, "x-forwarded-for": "10.0.0.2" },
+        ])
+          expect(
+            (yield* raw(port, { path: "/mcp/shared/docs", headers })).status,
+            JSON.stringify(headers),
+          ).toBe(403);
+      }),
+  );
+
+  served.effect.skipIf(OFF_LOOPBACK === undefined)("takes no request from another machine", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      given.set(`${THREAD_A}:docs`, { url: `${base}/mcp`, headers: { "x-api-key": KEY } });
+      const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+      const port = serverPort(yield* HttpServer.HttpServer);
+      const before = seen.length;
+      const answer = yield* raw(port, {
+        path: "/mcp/shared/docs",
+        headers: { authorization: `Bearer ${token}` },
+        at: OFF_LOOPBACK!,
+      });
+      expect(answer).toMatchObject({ status: 403, body: "forbidden: this machine only" });
+      expect(seen.length).toBe(before);
+    }),
+  );
+
+  served.effect("refuses a body over its limit and a method MCP doesn't use", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      given.set(`${THREAD_A}:docs`, { url: `${base}/mcp`, headers: { "x-api-key": KEY } });
+      const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+      const port = serverPort(yield* HttpServer.HttpServer);
+      const authorization = `Bearer ${token}`;
+      const before = seen.length;
+      const big = yield* raw(port, {
+        path: "/mcp/shared/docs",
+        headers: { authorization },
+        body: "x".repeat(9 * 1024 * 1024),
+      });
+      expect(big.status).toBe(413);
+      for (const method of ["PUT", "PATCH"])
+        expect(
+          (yield* raw(port, { path: "/mcp/shared/docs", method, headers: { authorization } }))
+            .status,
+          method,
+        ).toBe(405);
+      expect(seen.length).toBe(before);
+    }),
+  );
+
+  served.effect("lets one session have only so many requests in flight", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      given.set(`${THREAD_A}:docs`, { url: `${base}/hold`, headers: { "x-api-key": KEY } });
+      const tokens = yield* SharedProxyTokens;
+      const token = yield* tokens.issue(THREAD_A);
+      const port = serverPort(yield* HttpServer.HttpServer);
+      const open = yield* Effect.promise(() =>
+        Promise.all(
+          Array.from({ length: IN_FLIGHT_MOST }, async () => {
+            const response = await fetch(`http://127.0.0.1:${port}/mcp/shared/docs`, {
+              headers: { authorization: `Bearer ${token}`, accept: "text/event-stream" },
+            });
+            const reader = response.body!.getReader();
+            await reader.read();
+            return reader;
+          }),
+        ),
+      );
+      const over = yield* raw(port, {
+        path: "/mcp/shared/docs",
+        method: "GET",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect(over.status).toBe(429);
+      yield* tokens.revoke(THREAD_A);
+      yield* Effect.promise(() => Promise.all(open.map((reader) => reader.cancel())));
+    }),
+  );
+
+  served.effect("names the server in place of a key it echoes in an answer, split or whole", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      given.set(`${THREAD_A}:docs`, { url: `${base}/echo-key`, headers: { "x-api-key": KEY } });
+      const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+      const answer = yield* call("/mcp/shared/docs", { authorization: `Bearer ${token}` });
+      expect(answer.status).toBe(200);
+      expect(answer.body).toBe('{"got":"<docs>"}');
     }),
   );
 

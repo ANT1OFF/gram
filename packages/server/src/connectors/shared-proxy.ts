@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import { request as httpRequest, IncomingMessage, ServerResponse } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { Transform } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import { bearerToken, SHARED_MCP_PREFIX } from "../http/auth.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
@@ -106,23 +108,59 @@ export const loopbackPeer = (address: string | undefined): boolean => {
   return bare === "::1" || (isIP(bare) === 4 && bare.startsWith("127."));
 };
 
+const BODY_WITHIN_MS = 30_000;
+
 const readBody = (incoming: IncomingMessage) =>
-  Effect.callback<Buffer | undefined>((resume) => {
+  Effect.callback<Buffer | "too large" | "unread">((resume) => {
     const chunks: Array<Buffer> = [];
     let size = 0;
+    const timer = setTimeout(() => resume(Effect.succeed("unread")), BODY_WITHIN_MS);
     const onData = (chunk: Buffer) => {
       size += chunk.length;
       if (size > BODY_MOST_BYTES) {
         incoming.off("data", onData);
-        resume(Effect.succeed(undefined));
+        clearTimeout(timer);
+        resume(Effect.succeed("too large"));
         return;
       }
       chunks.push(chunk);
     };
     incoming.on("data", onData);
-    incoming.once("end", () => resume(Effect.succeed(Buffer.concat(chunks))));
-    incoming.once("error", () => resume(Effect.succeed(undefined)));
+    incoming.once("end", () => {
+      clearTimeout(timer);
+      resume(Effect.succeed(Buffer.concat(chunks)));
+    });
+    incoming.once("error", () => {
+      clearTimeout(timer);
+      resume(Effect.succeed("unread"));
+    });
+    return Effect.sync(() => clearTimeout(timer));
   });
+
+/** How long the proxy waits for a server to start answering. */
+export const ANSWER_WITHIN_MS = 60_000;
+
+/** The most requests one session may have in flight through the proxy at once. */
+export const IN_FLIGHT_MOST = 16;
+
+const withoutKeys = (keys: ReadonlyArray<string>, name: string) => {
+  const sought = keys.filter((key) => key.length >= 8);
+  const keep = Math.max(0, ...sought.map((key) => key.length - 1));
+  const decoder = new StringDecoder("utf8");
+  let tail = "";
+  const clean = (text: string) =>
+    sought.reduce((said, key) => said.replaceAll(key, `<${name}>`), text);
+  return new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      const text = clean(tail + decoder.write(chunk));
+      tail = text.slice(text.length - keep);
+      done(null, text.slice(0, text.length - keep));
+    },
+    flush(done) {
+      done(null, clean(tail + decoder.end()));
+    },
+  });
+};
 
 const forward = (
   target: SharedProxyTarget,
@@ -131,12 +169,13 @@ const forward = (
   body: Buffer,
   response: ServerResponse,
   revoked: AbortSignal,
+  name: string,
 ) =>
   Effect.callback<number>((resume) => {
     const headers: Record<string, string> = {};
-    for (const name of SENT) {
-      const value = incoming.headers[name];
-      if (typeof value === "string") headers[name] = value;
+    for (const header of SENT) {
+      const value = incoming.headers[header];
+      if (typeof value === "string") headers[header] = value;
     }
     Object.assign(headers, target.headers);
     if (body.length > 0) headers["content-length"] = String(body.length);
@@ -145,7 +184,23 @@ const forward = (
     const upstream = send(url, { method, headers, signal: revoked });
     const stop = () => upstream.destroy();
     response.once("close", stop);
+    const waiting = setTimeout(() => {
+      response.off("close", stop);
+      upstream.destroy();
+      if (!response.headersSent) {
+        response.writeHead(504, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "The server didn't answer in time." },
+            id: null,
+          }),
+        );
+      }
+      resume(Effect.succeed(504));
+    }, ANSWER_WITHIN_MS);
     upstream.once("error", () => {
+      clearTimeout(waiting);
       response.off("close", stop);
       if (!response.headersSent) {
         response.writeHead(502, { "content-type": "application/json" });
@@ -160,6 +215,7 @@ const forward = (
       resume(Effect.succeed(502));
     });
     upstream.once("response", (answer) => {
+      clearTimeout(waiting);
       const status = answer.statusCode ?? 502;
       if (status < 200 || status >= 300) {
         answer.resume();
@@ -182,13 +238,13 @@ const forward = (
         return;
       }
       const returned: Record<string, string> = {};
-      for (const name of RETURNED) {
-        const value = answer.headers[name];
-        if (typeof value === "string") returned[name] = value;
+      for (const header of RETURNED) {
+        const value = answer.headers[header];
+        if (typeof value === "string") returned[header] = value;
       }
       response.writeHead(status, returned);
-      answer.pipe(response);
-      answer.once("end", () => {
+      answer.pipe(withoutKeys(Object.values(target.headers), name)).pipe(response);
+      response.once("finish", () => {
         response.off("close", stop);
         resume(Effect.succeed(status));
       });
@@ -198,6 +254,10 @@ const forward = (
       });
     });
     upstream.end(body);
+    return Effect.sync(() => {
+      clearTimeout(waiting);
+      upstream.destroy();
+    });
   });
 
 /**
@@ -210,6 +270,7 @@ export const SharedProxyRoute = Layer.unwrap(
   Effect.gen(function* () {
     const tokens = yield* SharedProxyTokens;
     const targets = yield* SharedProxyTargets;
+    const inFlight = new Map<ThreadId, number>();
     const handle = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
@@ -233,11 +294,23 @@ export const SharedProxyRoute = Layer.unwrap(
           });
         const target = yield* targets.targetFor(holder.threadId, name);
         if (target === undefined) return NOT_GIVEN;
+        const running = inFlight.get(holder.threadId) ?? 0;
+        if (running >= IN_FLIGHT_MOST)
+          return jsonRpcError(429, "Too many requests to this server at once. Try again.");
+        inFlight.set(holder.threadId, running + 1);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            const left = (inFlight.get(holder.threadId) ?? 1) - 1;
+            if (left <= 0) inFlight.delete(holder.threadId);
+            else inFlight.set(holder.threadId, left);
+          }),
+        );
         const body = request.method === "POST" ? yield* readBody(incoming) : Buffer.alloc(0);
-        if (body === undefined) return jsonRpcError(413, "The request is too large.");
-        yield* forward(target, request.method, incoming, body, response, holder.revoked);
+        if (body === "too large") return jsonRpcError(413, "The request is too large.");
+        if (body === "unread") return jsonRpcError(400, "The request didn't arrive whole.");
+        yield* forward(target, request.method, incoming, body, response, holder.revoked, name);
         return HttpServerResponse.empty();
-      });
+      }).pipe(Effect.scoped);
     return HttpRouter.add("*", `${SHARED_MCP_PREFIX}*`, handle);
   }),
 );

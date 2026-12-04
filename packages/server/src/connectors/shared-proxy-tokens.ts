@@ -7,11 +7,12 @@ import type { HttpServer } from "../platform/unstable.ts";
 import { makeLaunchToken, SHARED_MCP_PREFIX, tokensEqual } from "../http/auth.ts";
 
 /**
- * The tokens Gram's shared MCP proxy takes, one per session open: a session that is given a server
+ * The tokens Gram's shared MCP proxy takes, one per session: a session that is given a server
  * through the proxy carries its thread's token, and nothing else reaches the proxy. Each open
- * issues its thread a new one and revokes the last, which aborts what that one still streams. Not
- * the app-tools bearer: this token can't call Gram's tools, nor that one a shared server. In
- * memory, so a restart revokes them all.
+ * revokes the thread's last one, which aborts what it still streams, and a session's token is
+ * revoked when that session ends, when its thread closes, and when Gram restarts (they live in
+ * memory). Not the app-tools bearer: this token can't call Gram's tools, nor that one a shared
+ * server.
  */
 export class SharedProxyTokens extends Context.Service<
   SharedProxyTokens,
@@ -23,6 +24,8 @@ export class SharedProxyTokens extends Context.Service<
       token: string,
     ) => Effect.Effect<{ readonly threadId: ThreadId; readonly revoked: AbortSignal } | undefined>;
     readonly revoke: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Revokes `token` if it is still the thread's: its session ended. */
+    readonly retire: (threadId: ThreadId, token: string) => Effect.Effect<void>;
   }
 >()("@gram/server/SharedProxyTokens") {
   static readonly layer = Layer.sync(SharedProxyTokens, () => {
@@ -48,6 +51,11 @@ export class SharedProxyTokens extends Context.Service<
           return found;
         }),
       revoke: (threadId) => Effect.sync(() => revoke(threadId)),
+      retire: (threadId, token) =>
+        Effect.sync(() => {
+          const held = byThread.get(threadId);
+          if (held !== undefined && tokensEqual(held.token, token)) revoke(threadId);
+        }),
     });
   });
 }
@@ -74,9 +82,16 @@ export const throughSharedProxy = (
     ];
   });
 
+/** A session's shared servers as it opens with them, and what revokes its proxy token at its end. */
+export interface SessionSharedServers {
+  readonly servers: ReadonlyArray<SessionMcpServer> | undefined;
+  readonly ended: Effect.Effect<void>;
+}
+
 /**
  * `throughSharedProxy` for a thread's next session: a new token for it from `tokens`, at the
- * address `server` listens on; without either, the servers that need the proxy are left out.
+ * address `server` listens on; without either, the servers that need the proxy are left out. Any
+ * token the thread held is revoked, whether or not the session is given a proxied server.
  */
 export const sharedThroughProxyWith =
   (
@@ -86,16 +101,25 @@ export const sharedThroughProxyWith =
   (
     threadId: ThreadId,
     servers: ReadonlyArray<SessionMcpServer> | undefined,
-  ): Effect.Effect<ReadonlyArray<SessionMcpServer> | undefined> =>
-    servers === undefined || !servers.some((each) => each.type === "http" && each.viaProxy)
-      ? Effect.succeed(servers)
-      : Option.isSome(tokens) && Option.isSome(server)
-        ? tokens.value.issue(threadId).pipe(
-            Effect.map((token) =>
-              throughSharedProxy(servers, {
-                origin: `http://127.0.0.1:${"port" in server.value.address ? server.value.address.port : 0}`,
-                token,
-              }),
-            ),
-          )
-        : Effect.succeed(throughSharedProxy(servers, undefined));
+  ): Effect.Effect<SessionSharedServers> =>
+    Effect.gen(function* () {
+      if (Option.isNone(tokens))
+        return {
+          servers: servers === undefined ? undefined : throughSharedProxy(servers, undefined),
+          ended: Effect.void,
+        };
+      if (servers === undefined || !servers.some((each) => each.type === "http" && each.viaProxy)) {
+        yield* tokens.value.revoke(threadId);
+        return { servers, ended: Effect.void };
+      }
+      if (Option.isNone(server))
+        return { servers: throughSharedProxy(servers, undefined), ended: Effect.void };
+      const token = yield* tokens.value.issue(threadId);
+      return {
+        servers: throughSharedProxy(servers, {
+          origin: `http://127.0.0.1:${"port" in server.value.address ? server.value.address.port : 0}`,
+          token,
+        }),
+        ended: tokens.value.retire(threadId, token),
+      };
+    });

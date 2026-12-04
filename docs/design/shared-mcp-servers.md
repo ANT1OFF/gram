@@ -226,12 +226,14 @@ proxy runs on Gram's own HTTP server:
   route also refuses any peer whose address isn't loopback, so a deployment that listens
   elsewhere doesn't expose it.
 - **A token per session.** Each session open that is given a proxied server gets a fresh
-  256-bit token (`SharedProxyTokens`), bound to its thread. The thread's previous token is
-  revoked at that open, which ends what it still streams. Every token is revoked when its thread
-  closes and when Gram restarts. One whose session ended on its own lives until then, and
-  reaches only what its thread would be given now. It is a different token from the app-tools
-  bearer, so it can't call Gram's tools, and the app-tools bearer can't reach a shared server.
-  Behind a fronted deployment the proxy refuses every request.
+  256-bit token (`SharedProxyTokens`), bound to its thread. Every open revokes the thread's
+  previous token, whether or not it is given a proxied server, which ends what that token still
+  streams. A token is also revoked when its session ends, when its thread closes, and when Gram
+  restarts. It is a different token from the app-tools bearer, so it can't call Gram's tools, and
+  the app-tools bearer can't reach a shared server. Behind a fronted deployment, and from the
+  paired-phone listener, the proxy refuses every request. A session has at most 16 requests in
+  flight; the proxy waits 30 s for a request's body and 60 s for a server to start answering. A
+  key the server echoes in an answer is replaced by its name before the agent reads it.
 - **Checked on every request.** The proxy finds the token's thread and runs that thread's
   delivery decision again (`policyFor`'s `sharedMcpServers`, the same call `audienceOf` makes
   for app tools). It forwards only when the named server is in that decision now and its

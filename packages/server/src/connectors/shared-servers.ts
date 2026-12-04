@@ -62,6 +62,10 @@ export const VALUE_NOT_KEPT =
 export const VALUES_NOT_FORGOTTEN =
   "Saved, but Gram couldn't forget the values it no longer gives from its key store. Save again, or restart Gram.";
 
+/** Why a header value was refused: a header carries only plain ASCII, sent as typed. */
+export const HEADER_VALUE_REFUSED =
+  "A key that goes in a header can only use plain ASCII letters, digits and punctuation. Check it was copied whole.";
+
 /** Why a value was refused for a server the person hasn't confirmed as it stands. */
 export const CONFIRM_FIRST =
   "Confirm this server as it stands before giving it a value: no agent gets it until then.";
@@ -261,6 +265,8 @@ export const makeSharedServers = (
           if (value !== undefined) {
             const refused = sharedValueError(Redacted.value(value));
             if (refused !== undefined) return yield* new InvalidState({ message: refused });
+            if (entry.server.type === "http" && !/^[\x20-\x7e]*$/.test(Redacted.value(value)))
+              return yield* new InvalidState({ message: HEADER_VALUE_REFUSED });
           }
           yield* values
             .set(sharedAddress(entry.server), named, value)

@@ -577,7 +577,9 @@ const sessionLifecycle = ({
         const dreamMode = dreamSupport?.mode;
         const sessionAppTools = currentAppTools();
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
-        const givenShared = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
+        const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
+        const givenShared = proxied.servers;
+        yield* Effect.addFinalizer(() => proxied.ended);
         const shared = thread.role === "dream" ? undefined : yield* sharedFolder(thread);
         const directories =
           shared === undefined
@@ -652,7 +654,7 @@ const sessionLifecycle = ({
             },
           });
         let lost: string | undefined;
-        const scrubbing = sharedValueScrubbing(givenShared);
+        const scrubbing = sharedValueScrubbing(givenShared, policy.sharedKeys);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =
