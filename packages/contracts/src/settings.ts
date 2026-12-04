@@ -3,7 +3,6 @@ import * as Struct from "effect/Struct";
 import { fieldsOf } from "./untyped-fields.ts";
 import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
-import { SharedMcpServer } from "./shared-mcp-schema.ts";
 import { BackdropId } from "./backdrop.ts";
 import { ChimeSound } from "./chime.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
@@ -375,10 +374,12 @@ export const AgentSettings = Schema.Struct({
    */
   codexRuntime: Schema.optionalKey(RuntimeSourceChoice),
   /**
-   * The MCP servers Gram gives every agent it runs (`SharedMcpServer`). Not in `SettingsPatch`:
-   * only `connectors.shared.*` changes it, from this computer's app.
+   * The MCP servers Gram gives every agent it runs, each a `SharedMcpServer`, read through
+   * `sharedMcpServersOf`, which decodes them: kept undecoded here so their schema stays out of the
+   * first paint. Not in `SettingsPatch`: only `connectors.shared.set` changes it, from this
+   * computer's app.
    */
-  sharedMcpServers: Schema.optionalKey(Schema.Array(SharedMcpServer)),
+  sharedMcpServers: Schema.optionalKey(Schema.Array(Schema.Unknown)),
 });
 
 const MaxAgeDays = Schema.Int.check(Schema.isGreaterThan(0));

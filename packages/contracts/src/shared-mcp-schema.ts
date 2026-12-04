@@ -1,10 +1,6 @@
 import * as Schema from "effect/Schema";
 import { AgentKind } from "./agent-kind.ts";
-
-/** Server names accepted by `claude mcp`. */
-export const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
-
-export const McpServerName = Schema.String.check(Schema.isPattern(MCP_SERVER_NAME_PATTERN));
+import { McpServerName } from "./connectors-config.ts";
 
 /**
  * Where a shared server is reached, or what runs it. No header or env values: a server that needs
