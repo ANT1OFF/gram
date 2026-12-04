@@ -16,6 +16,7 @@ import {
 } from "../errors.ts";
 import { BrowserScope, CodexSurfaces } from "../settings.ts";
 import { CodexHome } from "../codex-home.ts";
+import { SessionMcpServer } from "../shared-mcp.ts";
 import { FsFilesResult, FsResolveResult } from "../fs-files.ts";
 import { FsSearchResult } from "../fs-search.ts";
 import {
@@ -420,6 +421,11 @@ export const HostSessionOpen = Schema.Struct({
    * and the session then opens without that server, never with more than it was meant to have.
    */
   mcpServer: Schema.optionalKey(Schema.Struct({ name: Schema.String, url: Schema.String })),
+  /**
+   * The user's shared MCP servers for the session, already narrowed to its agent and machine. A
+   * host built before it was sent drops it, and the session opens without them.
+   */
+  sharedMcpServers: Schema.optionalKey(Schema.Array(SessionMcpServer)),
   mcpNoneWithoutToolSearch: Schema.optionalKey(Schema.Boolean),
   noBlockingAsk: Schema.optionalKey(Schema.Boolean),
   peerMessaging: Schema.optionalKey(Schema.Boolean),

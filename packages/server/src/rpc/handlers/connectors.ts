@@ -44,6 +44,7 @@ import { samePath } from "@gram/git";
 import { homedir } from "node:os";
 import { McpCatalogue } from "../../connectors/catalogue.ts";
 import { ClaudeAiSeen } from "../../connectors/claude-ai-seen.ts";
+import { makeSharedServers } from "../../connectors/shared-servers.ts";
 import {
   addJsonArgs,
   connectorSignInPage,
@@ -233,6 +234,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
   const mcp = yield* McpCli;
   const catalogue = yield* McpCatalogue;
   const seenConnectors = yield* ClaudeAiSeen;
+  const shared = yield* makeSharedServers;
   const configuredCache = new Map<
     string,
     { readonly agents: ReadonlyArray<AgentConfiguredServers>; readonly at: number }
@@ -787,6 +789,8 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     "connectors.add": (request: AddConnectorPayload) => withName(request.name, addServer(request)),
     "connectors.remove": (request: RemoveConnectorPayload) =>
       withName(request.name, removeServer(request)),
+    "connectors.shared.save": shared.save,
+    "connectors.shared.remove": shared.remove,
   } satisfies Partial<Handlers>;
 
   const serverIn = (
@@ -830,37 +834,28 @@ export const CONNECTOR_WRITES_LOCAL_ONLY =
 
 type CallHeaders = { readonly headers?: Readonly<Record<string, string | undefined>> } | undefined;
 
+const localOnly =
+  <R, A, E>(write: (request: R) => Effect.Effect<A, E>) =>
+  (request: R, call?: CallHeaders): Effect.Effect<A, E | InvalidState> =>
+    isLocalApp(call?.headers)
+      ? write(request)
+      : Effect.fail(new InvalidState({ message: CONNECTOR_WRITES_LOCAL_ONLY }));
+
+type ConnectorHandlers = Effect.Success<typeof makeConnectorConfigs>["handlers"];
+
 /**
- * `handlers` as the RPC layer serves them: adding or removing a server runs a program or reaches a
+ * `handlers` as the RPC layer serves them: adding, changing or removing a server runs a program or reaches a
  * service as the user, so only the local app's own connection may do it (`isLocalApp`, which the
  * transport stamps and no caller can forge). A paired phone's socket is refused. An approved
  * `mcp_server_propose` writes in-process, through `ConnectorConfigs`' writes, not through here; its
  * card is held to the local app where the answer is taken (`ApprovalReach` `localApp`).
  */
-export const localAppConnectorWrites = <H extends object, A, E, RA, RE>(
-  handlers: H & {
-    readonly "connectors.add": (request: AddConnectorPayload) => Effect.Effect<A, E>;
-    readonly "connectors.remove": (request: RemoveConnectorPayload) => Effect.Effect<RA, RE>;
-  },
-): Omit<H, "connectors.add" | "connectors.remove"> & {
-  readonly "connectors.add": (
-    request: AddConnectorPayload,
-    call?: CallHeaders,
-  ) => Effect.Effect<A, E | InvalidState>;
-  readonly "connectors.remove": (
-    request: RemoveConnectorPayload,
-    call?: CallHeaders,
-  ) => Effect.Effect<RA, RE | InvalidState>;
-} => ({
+export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   ...handlers,
-  "connectors.add": (request: AddConnectorPayload, call?: CallHeaders) =>
-    isLocalApp(call?.headers)
-      ? handlers["connectors.add"](request)
-      : Effect.fail(new InvalidState({ message: CONNECTOR_WRITES_LOCAL_ONLY })),
-  "connectors.remove": (request: RemoveConnectorPayload, call?: CallHeaders) =>
-    isLocalApp(call?.headers)
-      ? handlers["connectors.remove"](request)
-      : Effect.fail(new InvalidState({ message: CONNECTOR_WRITES_LOCAL_ONLY })),
+  "connectors.add": localOnly(handlers["connectors.add"]),
+  "connectors.remove": localOnly(handlers["connectors.remove"]),
+  "connectors.shared.save": localOnly(handlers["connectors.shared.save"]),
+  "connectors.shared.remove": localOnly(handlers["connectors.shared.remove"]),
 });
 
 /**
