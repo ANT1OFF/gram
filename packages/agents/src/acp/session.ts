@@ -31,7 +31,7 @@ import {
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
-import { ACP_LIMITS, budget, dropLog, quotable } from "./bounds.ts";
+import { ACP_LIMITS, budget, costUsdOf, dropLog, quotable } from "./bounds.ts";
 import { AcpError, OVERSIZED_FRAME, type AcpHandlers } from "./connection.ts";
 import { promptOf } from "./content.ts";
 import { type Json, record, text } from "./json.ts";
@@ -223,6 +223,7 @@ export const openAcpSession = (
     let commands: ReadonlyArray<SlashCommand> = [];
     let modeReported: ((modeId: unknown) => void) | undefined;
     let openingModeId: string | undefined;
+    let openingCost: number | undefined;
     let identity: Extract<AgentEvent, { type: "identity" }> | undefined;
     const onUpdate = (params: Json) => {
       const update = record(params["update"]);
@@ -234,7 +235,14 @@ export const openAcpSession = (
         }
         return;
       }
-      if (mapper === undefined) return;
+      if (mapper === undefined) {
+        if (update["sessionUpdate"] !== "usage_update") return;
+        if (options.resumeId === undefined || text(params["sessionId"]) !== options.resumeId)
+          return;
+        const cost = costUsdOf(update["cost"]);
+        if ("usd" in cost) openingCost = Math.max(openingCost ?? 0, cost.usd);
+        return;
+      }
       if (text(params["sessionId"]) !== sessionId) return;
       if (update["sessionUpdate"] === "current_mode_update") {
         if (modeReported !== undefined) return modeReported(update["currentModeId"]);
@@ -321,6 +329,7 @@ export const openAcpSession = (
     }
     const id = sessionId;
     mapper = spec.mapper(id, config.newMessageId, appToolsServer, log);
+    if (options.resumeId !== undefined) mapper.resumed(openingCost);
     const current = mapper;
     const controls = yield* spec.setUp({
       connection,

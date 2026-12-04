@@ -521,8 +521,16 @@ environment (below), the thread says so: it runs on that key and is billed to it
 
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
-tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
-Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
+tokens and the context it fills; Antigravity reports no plan quota over ACP, so the Usage page
+shows no limits for it. It reports no price today either; should it send one (ACP's cumulative
+`cost` on its usage updates, in US dollars), Gram books it as the thread's cost, saved with each
+turn and counted in an orchestrator's spend for the day; the thread's usage bar shows dollars
+only on a gateway profile, so it doesn't show there. Gram counts what the session cost since it
+opened it, from the total the agent reported while reopening, so nothing is counted twice; a
+total that goes down is dropped. An agent that reports nothing while reopening is counted from
+its first total after it, so what that first resumed turn cost is missed, as is a total reported
+between turns just before a restart. Grok Build's price stays its own per-turn price. Like Grok
+Build, it runs plain threads on the desktop, can't
 hand its session to another agent, and runs on no gateway profile; a deployment can admit it as
 orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,

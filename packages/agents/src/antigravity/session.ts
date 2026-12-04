@@ -110,6 +110,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
     makeAcpMapper({
       agent: "antigravity",
       agentName: "Antigravity",
+      standardCost: true,
       sessionId,
       newMessageId,
       toolOf: (update) => toolFor(antigravityToolName(update), record(update["rawInput"]), server),

@@ -9,7 +9,7 @@ import type {
   TokenUsage,
 } from "@gram/contracts";
 
-import { ACP_LIMITS, agentNotice, budget, dropLog, planItemsOf } from "./bounds.ts";
+import { ACP_LIMITS, agentNotice, budget, costUsdOf, dropLog, planItemsOf } from "./bounds.ts";
 import { type AcpLog, type Json, record, text } from "./json.ts";
 import { offeredOptions, scopeOf } from "./permissions.ts";
 
@@ -34,6 +34,11 @@ export interface AcpMapperOptions {
   readonly agent: AgentKind;
   /** The agent's name, which its notices are shown under (`agentNotice`). */
   readonly agentName: string;
+  /**
+   * Whether `usage_update`'s cumulative `cost` prices the session. Off for an agent that prices its
+   * turns its own way (`TurnControls.setTurnUsage`), so the two never add up.
+   */
+  readonly standardCost?: boolean;
   readonly newMessageId: () => MessageId;
   /** The session this thread runs; updates for any other are ignored. */
   readonly sessionId: string;
@@ -85,6 +90,12 @@ export interface AcpMapper {
   readonly costUsd: () => number;
   /** The context window of the model the session runs on, for the usage meter. */
   setContextWindow(window: number | undefined): void;
+  /**
+   * The session was reopened, not started, so the agent's cumulative cost already counts what Gram
+   * booked before: this session counts from `before`, the total it reported while reopening, else
+   * from the first total it reports, so nothing is counted twice.
+   */
+  resumed(before: number | undefined): void;
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
@@ -105,6 +116,9 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let turn: Turn | undefined;
   let costUsd = 0;
   let priced = false;
+  let costFrom: number | "first" = 0;
+  let agentCost: number | undefined;
+  let bookedCost: number | undefined;
   let pendingUsage: TokenUsage | undefined;
   let contextTokens: number | undefined;
   let contextWindow: number | undefined;
@@ -282,9 +296,25 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     out.push({ type: "notice", ...shown });
   };
 
+  const standardCost = (input: Json) => {
+    if (input["cost"] === undefined || input["cost"] === null) return;
+    const cost = costUsdOf(input["cost"]);
+    if ("dropped" in cost) return drop("usage_update", cost.dropped);
+    if (agentCost !== undefined && cost.usd < agentCost)
+      return drop("usage_update", "its cumulative cost went down");
+    agentCost = cost.usd;
+    if (costFrom === "first") costFrom = cost.usd;
+    costUsd = cost.usd - costFrom;
+    priced = true;
+  };
+
   const update = (input: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const kind = text(input["sessionUpdate"]) ?? "";
+    if (kind === "usage_update" && options.standardCost === true) {
+      standardCost(input);
+      if (turn === undefined) return out;
+    }
     switch (kind) {
       case "plan":
         plan(input, out);
@@ -357,7 +387,10 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     }
     const reported = result === undefined ? undefined : options.promptUsage?.(result);
     if (reported !== undefined) pendingUsage = reported;
+    if (pendingUsage === undefined && priced && costUsd !== bookedCost)
+      pendingUsage = { inputTokens: 0, outputTokens: 0 };
     if (pendingUsage !== undefined) {
+      if (priced) bookedCost = costUsd;
       out.push({
         type: "usage",
         tokens: pendingUsage,
@@ -447,6 +480,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     costUsd: () => costUsd,
     setContextWindow: (window) => {
       contextWindow = window;
+    },
+    resumed: (before) => {
+      if (agentCost !== undefined) return;
+      costFrom = before ?? "first";
+      agentCost = before;
     },
   };
 };

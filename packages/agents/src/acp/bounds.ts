@@ -31,6 +31,8 @@ export const ACP_LIMITS = {
   modeCorrections: 5,
   /** How long Gram waits on the agent to take a correction before it goes on without it, in ms. */
   modeCorrectionMs: 10_000,
+  /** The largest cumulative session price read from `usage_update`, in US dollars. */
+  costUsd: 1_000_000,
   /** Distinct drops logged per session. */
   loggedDrops: 64,
   /** An update kind's name in a log line. */
@@ -49,6 +51,28 @@ export const clip = (value: string, max: number): string => {
     JSON.stringify(value.length > max ? value.slice(0, max) : value),
   );
   return typeof copy === "string" ? copy : "";
+};
+
+/**
+ * `usage_update`'s `cost` as US dollars, or why Gram doesn't read it: an amount past `costUsd`, not
+ * a finite amount of zero or more, or another currency.
+ */
+export const costUsdOf = (
+  cost: unknown,
+  limits: AcpLimits = ACP_LIMITS,
+): { readonly usd: number } | { readonly dropped: string } => {
+  const body = record(cost);
+  const amount = body["amount"];
+  if (
+    typeof amount !== "number" ||
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    amount > limits.costUsd
+  )
+    return { dropped: "its cost has no amount Gram reads" };
+  if (text(body["currency"])?.toUpperCase() !== "USD")
+    return { dropped: "its cost isn't in US dollars" };
+  return { usd: amount };
 };
 
 const PLAN_STATUS: ReadonlyMap<string, PlanItemStatus> = new Map([
