@@ -23,6 +23,7 @@ import { REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attachments.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
+import { openAfterRedial, type StartRetry } from "../host/start-retry.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { InputUndelivered } from "./undelivered.ts";
 import { defined } from "../defined.ts";
@@ -658,6 +659,7 @@ export const agentHostOnMachine = (
   attachments: AttachmentsOnMachine = () => Effect.fail(`${machineName} holds no attachments`),
   carriedFrom?: string,
   unreachable?: () => string | undefined,
+  startRetry?: StartRetry,
 ): AgentHost => {
   const kind = inServer.kind;
   const failedThere = (error: AgentUnavailable) =>
@@ -716,15 +718,20 @@ export const agentHostOnMachine = (
                           `${machineName} is offline; its workers start once it's back.`,
                       }),
                     )
-                  : openOnHost(host, kind, reaching, machineName, (input) =>
-                      carryAttachments(
-                        options.threadId,
-                        input,
-                        machineName,
-                        attachments,
-                        undefined,
-                        carriedFrom,
+                  : openAfterRedial(
+                      openOnHost(host, kind, reaching, machineName, (input) =>
+                        carryAttachments(
+                          options.threadId,
+                          input,
+                          machineName,
+                          attachments,
+                          undefined,
+                          carriedFrom,
+                        ),
                       ),
+                      startRetry,
+                      machineName,
+                      options.onMachineWait,
                     ).pipe(Effect.catch(failedThere));
               }),
       ),

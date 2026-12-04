@@ -80,6 +80,10 @@ import { sessionWorktreeActivation, type makeWorktreeActivations } from "./workt
 import { scopedKeepingFailure } from "./session-scope.ts";
 
 const SETTLED: AgentEvent = { type: "status", status: "idle" };
+
+/** What a start says while its joined machine's link is down and it waits to try once more. */
+const MACHINE_WAIT_DETAIL =
+  "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
 const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
@@ -613,6 +617,7 @@ const sessionLifecycle = ({
                     ),
                   },
                 }),
+            onMachineWait: locked(rt, setStatus(rt, "starting", MACHINE_WAIT_DETAIL)),
             ...(directories === undefined ? {} : { additionalDirectories: directories }),
             ...(sessionAppTools === undefined ? {} : { appTools: sessionAppTools }),
             ...(Option.isSome(mcp) ? { mcp: mcp.value } : {}),
