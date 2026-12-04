@@ -67,6 +67,16 @@ export const SharedMcpServerEntry = Schema.Struct({
   confirmedAs: Schema.optionalKey(SharedMcpServer),
   /** The workspaces whose Connectors filter leaves it out. */
   leftOutIn: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Gram couldn't read its key store, so it can't say which values are set; none is given. */
+  valuesUnread: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Where a stdio server with values isn't given even so: OpenCode (it would hand them to every
+   * program it starts), folders the person doesn't trust (a launcher could run the folder's own
+   * program), and Claude Code before 2.1.330 (it would take them on its command line).
+   */
+  valuesNotFor: Schema.optionalKey(
+    Schema.Array(Schema.Literals(["opencode", "untrusted-folder", "older-claude"])),
+  ),
   /** Each value it names, and whether Gram has one for it as it stands; never the value. */
   values: Schema.optionalKey(
     Schema.Array(Schema.Struct({ name: Schema.String, set: Schema.Boolean })),

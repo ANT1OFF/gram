@@ -10,21 +10,15 @@ const SEARCH: SessionMcpServer = {
   env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
 };
 const LINT: SessionMcpServer = { type: "stdio", name: "lint", command: "lint-mcp", args: [] };
-const opened = { threadId: ThreadId.make("t"), cwd: "/work", sharedMcpServers: [SEARCH, LINT] };
 
 describe("the shared servers OpenCode is given", () => {
-  it("carry a server's values inline, in the config its shell starts without", () => {
-    const mcp = openCodeMcpFor(opened, "linux");
-    expect(mcp?.servers["search"]).toEqual({
-      type: "local",
-      command: ["search-mcp", "--stdio"],
-      environment: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
-      enabled: true,
+  it("never carry a value, which OpenCode would hand every program it starts", () => {
+    const mcp = openCodeMcpFor({
+      threadId: ThreadId.make("t"),
+      cwd: "/work",
+      sharedMcpServers: [SEARCH, LINT],
     });
-    expect(mcp?.env).toEqual({});
-  });
-
-  it("leave out a server with values on Windows, where no wrapper keeps them from the shell", () => {
-    expect(Object.keys(openCodeMcpFor(opened, "win32")?.servers ?? {})).toEqual(["lint"]);
+    expect(Object.keys(mcp?.servers ?? {})).toEqual(["lint"]);
+    expect(JSON.stringify(mcp)).not.toContain("synthetic-value-6f1c2a");
   });
 });

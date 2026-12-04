@@ -96,4 +96,35 @@ describe("CodexHost and the shared MCP servers", () => {
       });
     }),
   );
+
+  it.effect("names a server rather than echo a value it was given in a connector error", () =>
+    Effect.gen(function* () {
+      const h = harness({
+        statuses: [
+          {
+            ...status("search"),
+            toolsError: "startup failed: SEARCH_TOKEN=synthetic-value-6f1c2a",
+          },
+        ],
+      });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      const session = yield* host.open({
+        threadId: ThreadId.make("t1"),
+        cwd: "/repo",
+        sharedMcpServers: [
+          {
+            type: "stdio",
+            name: "search",
+            command: "search-mcp",
+            args: [],
+            env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+          },
+        ],
+      });
+      const statuses = yield* session.connectors!.status;
+      expect(statuses.find((each) => each.name === "search")?.error).toBe(
+        "startup failed: SEARCH_TOKEN=<search>",
+      );
+    }),
+  );
 });

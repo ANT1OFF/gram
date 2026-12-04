@@ -4,10 +4,13 @@ import {
   errnoCode,
   type FolderSettings,
   parseScriptsFile,
+  LOCAL_HOST_ID,
   type Project,
   SCRIPTS_FILE,
+  sessionHostOf,
+  type Thread,
 } from "@gram/contracts";
-import { readInside, realRoot } from "@gram/git";
+import { isUntrustedWorktree, readInside, realRoot } from "@gram/git";
 
 const CLAUDE_SETTINGS = [".claude/settings.json", ".claude/settings.local.json"] as const;
 const MCP_FILE = ".mcp.json";
@@ -186,4 +189,27 @@ export const folderBringsNothing = (root: string) => (): boolean => {
   } catch {
     return false;
   }
+};
+
+/**
+ * Whether a session in `thread`'s folder runs in a tree the person doesn't trust
+ * (`OpenSessionOptions.untrustedTree`): a checkout marked so, a worktree Gram doesn't vouch for,
+ * or a project folder that isn't trusted and brings settings of its own.
+ */
+export const untrustedTreeOf = (
+  thread: Pick<Thread, "checkout" | "currentCheckout" | "dreamHost" | "projectId">,
+  projects: ReadonlyArray<Pick<Project, "id" | "folderTrust">>,
+): boolean => {
+  const project = projects.find((each) => each.id === thread.projectId);
+  return (
+    thread.checkout.untrusted === true ||
+    isUntrustedWorktree(thread.checkout.path) ||
+    (project !== undefined &&
+      !projectFolderTrusted(
+        project,
+        sessionHostOf(thread) === LOCAL_HOST_ID
+          ? folderBringsNothing(thread.checkout.path)
+          : () => false,
+      ))
+  );
 };

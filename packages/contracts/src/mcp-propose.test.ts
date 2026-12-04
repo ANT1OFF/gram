@@ -5,7 +5,12 @@ import {
   mcpServerProposalSummary,
   type McpServerProposeInput,
 } from "./mcp-propose.ts";
-import { checkMcpServerProposal, secretName, secretValue } from "./mcp-checks.ts";
+import {
+  checkMcpServerProposal,
+  ENV_CHOOSING_CODE,
+  secretName,
+  secretValue,
+} from "./mcp-checks.ts";
 
 const stdio = (
   server: Partial<{ command: string; args: Array<string>; env: Record<string, string> }> = {},
@@ -221,5 +226,34 @@ describe("mcpServerProposalCard", () => {
       replaces: { commandLine: "old-server --x", scope: "project" },
     });
     expect(card.notes).toBeUndefined();
+  });
+});
+
+describe("an env name that chooses which code runs", () => {
+  const CHOOSING = [
+    "PATH",
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "NPM_CONFIG_REGISTRY",
+    "npm_config_registry",
+    "UV_INDEX_URL",
+    "PIP_INDEX_URL",
+    "PATHEXT",
+    "GCONV_PATH",
+    "BASH_FUNC_x%%",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "HTTPS_PROXY",
+    "JAVA_TOOL_OPTIONS",
+    "__proto__",
+  ];
+
+  it("is refused alike by a proposal and by the shared list, from one list", () => {
+    for (const name of CHOOSING) {
+      expect(ENV_CHOOSING_CODE.test(name), name).toBe(true);
+      expect(errorsOf(stdio({ env: { [name]: "x" } })).length, name).toBeGreaterThan(0);
+    }
+    for (const name of ["SEARCH_TOKEN", "GITHUB_TOKEN", "LOG_LEVEL", "NOTION_TOKEN"])
+      expect(ENV_CHOOSING_CODE.test(name), name).toBe(false);
   });
 });

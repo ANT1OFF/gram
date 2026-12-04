@@ -1,4 +1,3 @@
-import { isUntrustedWorktree } from "@gram/git";
 import type { DecisionHookShape } from "../embedding/decision-hook.ts";
 import { hookedSessionOptions } from "../embedding/hooked-requests.ts";
 import * as Effect from "effect/Effect";
@@ -61,7 +60,7 @@ import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
-import { folderBringsNothing, projectFolderTrusted } from "../settings/folder-trust.ts";
+import { untrustedTreeOf } from "../settings/folder-trust.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
 import type { McpConnection } from "../app-tools/mcp-tokens.ts";
@@ -531,14 +530,7 @@ const sessionLifecycle = ({
         });
       const host = yield* hosts.get(thread.model.agent);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
-      const folderTrusted =
-        project === undefined ||
-        projectFolderTrusted(
-          project,
-          sessionHostOf(thread) === LOCAL_HOST_ID
-            ? folderBringsNothing(thread.checkout.path)
-            : () => false,
-        );
+      const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);
       const policy = yield* policyFor(thread);
       yield* opening(thread);
@@ -638,11 +630,7 @@ const sessionLifecycle = ({
               : { outwardGate: policy.outwardGate }),
             ...(hooked ? hookedSessionOptions : {}),
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
-            ...(thread.checkout.untrusted === true ||
-            isUntrustedWorktree(thread.checkout.path) ||
-            !folderTrusted
-              ? { untrustedTree: true }
-              : {}),
+            ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
             ...mcpOptionsOf(policy),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),

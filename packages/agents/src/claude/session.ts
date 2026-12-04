@@ -61,7 +61,7 @@ import {
 } from "../child-process.ts";
 import type { AgentHost, AgentSession, ConnectorStatus, OpenSessionOptions } from "../host.ts";
 import { offSiteAddress } from "../browser-scope.ts";
-import { narrowsMcp, reportedLists, type McpLists } from "../mcp-lists.ts";
+import { narrowsMcp, reportedLists, withoutSharedValues, type McpLists } from "../mcp-lists.ts";
 import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { PAUSE_STOP_TEXT } from "../pause.ts";
@@ -1597,11 +1597,12 @@ export const makeClaudeHost = (
           ...makeConnectors(q, lists, {
             gateway: gateway !== undefined,
             noToolSearch,
+            scrub: withoutSharedValues(o),
             observe: (servers) => {
               observeConnectors(servers.map(seenServer));
               seen(
                 true,
-                servers.map((server) => toConnectorStatus(server)),
+                servers.map((server) => withoutSharedValues(o)(toConnectorStatus(server))),
               );
             },
           }),

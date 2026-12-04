@@ -10,6 +10,7 @@ import {
   sharedServersForSession,
   sharedValueError,
   sharedValuesFor,
+  valuesWithheld,
   type SharedServerSession,
 } from "./shared-mcp.ts";
 import { EXPANSION_REFUSED } from "./mcp-checks.ts";
@@ -225,6 +226,8 @@ const named = (env: Array<string>): SharedMcpServer => ({
   server: { type: "stdio", command: "search-mcp", env },
 });
 
+const keptSearch = (entry: SharedMcpServer) => keptFor(entry, { SEARCH_TOKEN: "v" });
+
 describe("a value Gram keeps for a stdio server", () => {
   const SEARCH: SharedMcpServer = {
     name: "search",
@@ -235,6 +238,21 @@ describe("a value Gram keeps for a stdio server", () => {
     const other = { ...SEARCH, server: { ...SEARCH.server, env: ["NPM_TOKEN"] } };
     expect(sameSharedServer(SEARCH, other)).toBe(false);
     expect(confirmedSharedServers([other], [SEARCH])).toEqual([]);
+  });
+
+  it("is named only as a variable the proposal checks would take too", () => {
+    for (const name of ["HOME", "NPM_CONFIG_REGISTRY", "UV_INDEX_URL", "__proto__"])
+      expect(errorsOf([named([name])]), name).toContain("chooses which code");
+  });
+
+  const given = (session: SharedServerSession) =>
+    sharedServersForSession([SEARCH, LINT], session, keptSearch).map((each) => each.name);
+
+  it("goes to no OpenCode session, and none in a folder the person doesn't trust", () => {
+    expect(given(PLAIN)).toEqual(["search", "lint"]);
+    expect(given({ ...PLAIN, agent: "opencode" })).toEqual(["lint"]);
+    expect(given({ ...PLAIN, untrustedTree: true })).toEqual(["lint"]);
+    expect(valuesWithheld({ agent: "claude", untrustedTree: true })).toEqual(["untrusted-folder"]);
   });
 
   it("is named only as a variable that doesn't choose which code runs", () => {

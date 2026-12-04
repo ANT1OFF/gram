@@ -4,6 +4,7 @@ import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
 import {
   checkMcpTransport,
+  ENV_CHOOSING_CODE,
   EXPANSION_REFUSED,
   FILLED_IN_BY_AGENT,
   HIDDEN,
@@ -41,6 +42,11 @@ export interface SharedServerSession {
   readonly mcpDenylist?: ReadonlyArray<string> | undefined;
   /** The session's one profile or machine server, whose name stays its own. */
   readonly mcpServer?: { readonly name: string } | undefined;
+  /**
+   * The session's folder isn't one the person trusts: `npx`, `uvx` or `python -m` there may run
+   * the repository's own program in place of the confirmed one.
+   */
+  readonly untrustedTree?: boolean | undefined;
 }
 
 /** Names a shared server can't take: Gram's app tools are served as `gram` or `gram<suffix>`. */
@@ -86,6 +92,7 @@ export const sharedServersForSession = (
       args: [...(server.args ?? [])],
     };
     if ((server.env ?? []).length === 0) return [stdio];
+    if (valuesWithheld(session).length > 0) return [];
     const env = sharedValuesFor(entry, valuesOf(entry));
     return env === undefined ? [] : [{ ...stdio, env }];
   });
@@ -304,9 +311,6 @@ export const sharedListRevision = (servers: ReadonlyArray<SharedMcpServer>): str
   return hash.toString(16).padStart(16, "0");
 };
 
-const ENV_CHOOSING_CODE =
-  /^(?:PATH|LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5LIB|PERL5OPT|RUBYOPT|RUBYLIB|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS)$/i;
-
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 
 const envNameError = (server: string, name: string): ReadonlyArray<string> =>
@@ -387,3 +391,22 @@ export const sharedValueError = (value: string): string | undefined =>
       : FILLED_IN_BY_AGENT.test(value)
         ? EXPANSION_REFUSED
         : undefined;
+
+/** Why a session gets no stdio server that carries values; none when it may. */
+export type ValuesWithheld = "opencode" | "untrusted-folder";
+
+/**
+ * Why `session` gets no stdio server with values, decided here alone:
+ *
+ * - OpenCode starts every MCP server, LSP and formatter with its own whole environment, its
+ *   config and so every server's values included, so a value would reach programs other than its
+ *   server;
+ * - in a folder the person doesn't trust, a launcher (`npx`, `uvx`, `python -m`) can run the
+ *   repository's program in place of the confirmed one, and the value with it.
+ */
+export const valuesWithheld = (
+  session: Pick<SharedServerSession, "agent" | "untrustedTree">,
+): ReadonlyArray<ValuesWithheld> => [
+  ...(session.agent === "opencode" ? (["opencode"] as const) : []),
+  ...(session.untrustedTree === true ? (["untrusted-folder"] as const) : []),
+];

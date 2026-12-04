@@ -17,7 +17,6 @@ import {
   type PermissionMode,
   type ProfileId,
   type RequestId,
-  type SessionMcpServer,
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
@@ -39,11 +38,11 @@ import { cliEnded } from "../child-process.ts";
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { promptText } from "../claude/session.ts";
 import { GatewayKeyProvider } from "../gateway.ts";
+import { CODEX_RECONNECT_REASON, codexServerOf, toConnectorStatus } from "./connector-status.ts";
 import {
   BUILT_IN_TOGGLE_REASON,
   type AgentHost,
   type AgentSession,
-  type ConnectorStatus,
   type ListModelsOptions,
   type BrowserScope,
   type BrowserSurfaces,
@@ -52,7 +51,13 @@ import {
 } from "../host.ts";
 import { declineReason } from "../interruption.ts";
 import { codexServerEntry, describeCodexEntry } from "../mcp-native.ts";
-import { listsLeaveOut, narrowsMcp, reportedLists, sharedServersFor } from "../mcp-lists.ts";
+import {
+  listsLeaveOut,
+  narrowsMcp,
+  reportedLists,
+  sharedServersFor,
+  withoutSharedValues,
+} from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { acquireHeld } from "../servers-hold.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
@@ -64,7 +69,6 @@ import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
 import type { ConfigReadResponse } from "./protocol/v2/ConfigReadResponse.ts";
 import type { ListMcpServerStatusResponse } from "./protocol/v2/ListMcpServerStatusResponse.ts";
 import type { McpAuthStatus } from "./protocol/v2/McpAuthStatus.ts";
-import type { McpServerConnectionStatus } from "./protocol/v2/McpServerConnectionStatus.ts";
 import type { McpServerOauthLoginCompletedNotification } from "./protocol/v2/McpServerOauthLoginCompletedNotification.ts";
 import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 import type { Model } from "./protocol/v2/Model.ts";
@@ -276,37 +280,6 @@ const sandboxPolicy = (sandbox: SandboxMode, roots: ReadonlyArray<string>): Sand
         };
 
 const APP_TOOLS_NAME = APP_TOOLS_SERVER_NAME;
-
-const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
-  server.type === "http"
-    ? { enabled, url: server.url }
-    : {
-        enabled,
-        command: server.command,
-        args: [...server.args],
-        ...(server.env === undefined ? {} : { env: { ...server.env } }),
-      };
-
-const CODEX_RECONNECT_REASON = "Codex reconnects its MCP servers when the thread restarts.";
-
-const CONNECTION_STATE: Record<McpServerConnectionStatus, ConnectorStatus["status"]> = {
-  notStarted: "pending",
-  starting: "pending",
-  connected: "connected",
-  authenticationRequired: "needs-auth",
-  failed: "failed",
-  cancelled: "failed",
-  disabled: "disabled",
-};
-
-const toConnectorStatus = (status: McpServerStatus, builtIn: boolean): ConnectorStatus => ({
-  name: status.name,
-  status: status.runtimeStatus === null ? "pending" : CONNECTION_STATE[status.runtimeStatus],
-  ...(status.toolsError === null ? {} : { error: status.toolsError }),
-  ...(builtIn || status.pluginId !== null ? {} : { scope: "user" }),
-  reconnectUnavailable: CODEX_RECONNECT_REASON,
-  ...(builtIn ? { builtIn: true, toggleUnavailable: BUILT_IN_TOGGLE_REASON } : {}),
-});
 
 const serverEdit = (name: string, entry: Record<string, unknown> | undefined) => ({
   edits: [
@@ -1440,7 +1413,9 @@ export const makeCodexHost = (
             Effect.mapError(unavailable("Codex couldn't list its connectors")),
             Effect.map((statuses) =>
               statuses.map((status) =>
-                toConnectorStatus(status, o.mcp !== undefined && status.name === APP_TOOLS_NAME),
+                withoutSharedValues(o)(
+                  toConnectorStatus(status, o.mcp !== undefined && status.name === APP_TOOLS_NAME),
+                ),
               ),
             ),
           ),

@@ -23,12 +23,7 @@ export interface OpenCodeMcp {
 const entryOf = (server: SessionMcpServer) =>
   server.type === "http"
     ? { type: "remote", url: server.url, enabled: true }
-    : {
-        type: "local",
-        command: [server.command, ...server.args],
-        ...(server.env === undefined ? {} : { environment: { ...server.env } }),
-        enabled: true,
-      };
+    : { type: "local", command: [server.command, ...server.args], enabled: true };
 
 /**
  * The MCP servers an OpenCode session is given, in OpenCode's own config: Gram's app tools (their
@@ -37,16 +32,13 @@ const entryOf = (server: SessionMcpServer) =>
  * own: the bearer binds every call to that thread, so a server other threads share never gets it.
  * The user's own `~/.config/opencode` still loads under it, and the lists can't narrow that.
  *
- * A shared server's values go inline, in the config `SERVER_SECRETS` keeps out of the tools'
- * shell. On Windows no wrapper does that, so there a server that carries values is left out.
+ * A shared server that carries values is never here: OpenCode starts every MCP server, LSP and
+ * formatter with its whole environment, this config included (`valuesWithheld`).
  */
-export const openCodeMcpFor = (
-  o: OpenSessionOptions,
-  platform: NodeJS.Platform = process.platform,
-): OpenCodeMcp | undefined => {
+export const openCodeMcpFor = (o: OpenSessionOptions): OpenCodeMcp | undefined => {
   if (o.confineWrites === true || o.dreamFilesOnly === true) return undefined;
   const shared = sharedServersFor(o, [APP_TOOLS_SERVER_NAME]).filter(
-    (server) => platform !== "win32" || server.type !== "stdio" || server.env === undefined,
+    (server) => server.type !== "stdio" || server.env === undefined,
   );
   const servers: Record<string, unknown> = {
     ...(o.mcpServer === undefined

@@ -96,8 +96,72 @@ export const secretValue = (value: string): boolean => {
 const secretFlag = (flag: string): boolean =>
   /^--?[\w-]+$/.test(flag) && /token|secret|password|passphrase|api[-_]?key|credential/i.test(flag);
 
-const LOADER_ENV =
-  /^(?:PATH|LD_\w+|DYLD_\w+|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|BASH_ENV|ENV)$/;
+/**
+ * Env names that choose which program runs, what it loads, where its packages come from, or what
+ * it trusts: a value for one can make a confirmed command run something else. Proposals and the
+ * shared list both refuse them; any case.
+ */
+export const ENV_CHOOSING_CODE = new RegExp(
+  "^(?:" +
+    [
+      "PATH",
+      "PATHEXT",
+      "COMSPEC",
+      "HOME",
+      "USERPROFILE",
+      "APPDATA",
+      "LOCALAPPDATA",
+      "XDG_\\w+",
+      "TMPDIR",
+      "LD_\\w+",
+      "DYLD_\\w+",
+      "GCONV_PATH",
+      "NODE_\\w+",
+      "NPM_\\w+",
+      "YARN_\\w+",
+      "PNPM_\\w+",
+      "BUN_\\w+",
+      "DENO_\\w+",
+      "COREPACK_\\w+",
+      "PYTHON\\w*",
+      "PIP_\\w+",
+      "PIPX_\\w+",
+      "UV_\\w+",
+      "VIRTUAL_ENV",
+      "CONDA_\\w+",
+      "PERL\\w*",
+      "RUBY\\w*",
+      "GEM_\\w+",
+      "BUNDLE_\\w+",
+      "CLASSPATH",
+      "JAVA_TOOL_OPTIONS",
+      "_JAVA_OPTIONS",
+      "JDK_JAVA_OPTIONS",
+      "GOPATH",
+      "GOFLAGS",
+      "GOPROXY",
+      "CARGO_\\w+",
+      "RUSTUP_\\w+",
+      "ELECTRON_\\w+",
+      "BASH_ENV",
+      "ENV",
+      "BASH_FUNC_\\S+",
+      "SHELLOPTS",
+      "BASHOPTS",
+      "PS4",
+      "IFS",
+      "GIT_\\w+",
+      "SSL_CERT_\\w+",
+      "\\w*_CA_BUNDLE",
+      "\\w*CA_CERTS",
+      "HTTPS?_PROXY",
+      "ALL_PROXY",
+      "NO_PROXY",
+      "__PROTO__",
+    ].join("|") +
+    ")$",
+  "i",
+);
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
@@ -173,7 +237,7 @@ export const checkPairs = (
       errors.push(`${label}'s value has hidden characters or is too long.`);
     } else if (secretName(name) || secretValue(value)) {
       errors.push(`${label} looks like a credential. ${REFUSE_SECRET}`);
-    } else if (kind === "env" && LOADER_ENV.test(name)) {
+    } else if (kind === "env" && ENV_CHOOSING_CODE.test(name)) {
       errors.push(
         `Env var ${name} changes which program runs or what it loads, so it can't be proposed.`,
       );

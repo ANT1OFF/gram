@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { sharedSeal, sharedValueStore, type SharedSeal } from "../connectors/shared-seal.ts";
 import type { SharedValueStore } from "../connectors/shared-values.ts";
+import { untrustedTreeOf } from "../settings/folder-trust.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
 import { browserStatus } from "./browser-status.ts";
@@ -186,11 +187,15 @@ export const makeSessionPolicy = ({
         const address = sharedAddress(entry.server);
         kept.set(address, yield* values.read(address).pipe(Effect.orElseSucceed(() => undefined)));
       }
+      const untrustedTree = kept.size > 0 && untrustedTreeOf(thread, yield* store.listProjects);
       const given =
         confirmed.length === 0
           ? []
-          : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy, (entry) =>
-              kept.get(sharedAddress(entry.server)),
+          : sharedServersForThread(
+              { sharedMcpServers: confirmed },
+              thread,
+              { ...policy, untrustedTree },
+              (entry) => kept.get(sharedAddress(entry.server)),
             );
       const { sharedMcpServers: _decidedHere, ...role } = policy;
       return given.length === 0 ? role : { ...role, sharedMcpServers: given };

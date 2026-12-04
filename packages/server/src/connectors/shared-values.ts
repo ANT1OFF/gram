@@ -30,8 +30,11 @@ export interface SharedValueStore {
     name: string,
     value: Redacted.Redacted<string> | undefined,
   ) => Effect.Effect<void, VaultError>;
-  /** Forgets every value kept for `address`. */
-  readonly forget: (address: string) => Effect.Effect<void, VaultError>;
+  /** Forgets every value kept for `address` but `names`'s. */
+  readonly keepOnly: (
+    address: string,
+    names: ReadonlySet<string>,
+  ) => Effect.Effect<void, VaultError>;
 }
 
 export const makeSharedValueStore = (vault: KeyVault): SharedValueStore => {
@@ -73,6 +76,13 @@ export const makeSharedValueStore = (vault: KeyVault): SharedValueStore => {
         else values[name] = Redacted.value(value);
         yield* keep(address, values);
       }),
-    forget: (address) => keep(address, {}),
+    keepOnly: (address, names) =>
+      Effect.gen(function* () {
+        const before = yield* read(address);
+        if (before === undefined) return;
+        const kept = Object.entries(before.values).filter(([name]) => names.has(name));
+        if (kept.length === Object.keys(before.values).length) return;
+        yield* keep(address, Object.fromEntries(kept));
+      }),
   };
 };

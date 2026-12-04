@@ -31,6 +31,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import { sharedSeal, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
 import type { SharedValueStore } from "./shared-values.ts";
 
@@ -64,8 +65,27 @@ export const CONFIRM_FIRST =
 export const NOT_KEPT =
   "Gram couldn't keep which servers you confirmed in its key store, so nothing was saved.";
 
-const readKept = (values: SharedValueStore, server: SharedMcpServer["server"]) =>
-  values.read(sharedAddress(server)).pipe(Effect.orElseSucceed(() => undefined));
+const envNames = (entry: SharedMcpServer): ReadonlyArray<string> =>
+  entry.server.type === "stdio" ? [...new Set(entry.server.env ?? [])] : [];
+
+const pruneValues = (
+  values: SharedValueStore,
+  was: ReadonlyArray<SharedMcpServer>,
+  now: ReadonlyArray<SharedMcpServer>,
+) => {
+  const named = new Map<string, Set<string>>();
+  for (const entry of now) {
+    const address = sharedAddress(entry.server);
+    const names = named.get(address) ?? new Set<string>();
+    for (const name of envNames(entry)) names.add(name);
+    named.set(address, names);
+  }
+  return Effect.forEach(
+    new Set(was.map((entry) => sharedAddress(entry.server))),
+    (address) => values.keepOnly(address, named.get(address) ?? new Set()),
+    { discard: true },
+  );
+};
 
 const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
   list
@@ -113,9 +133,14 @@ export const makeSharedServers = (
         const given = confirmedSharedServers(list, confirmed, platform);
         const workspaces = yield* store.listWorkspaces;
         const keptFor = new Map<string, SharedValues | undefined>();
+        const unreadable = new Set<string>();
         for (const server of list)
-          if (server.server.type === "stdio" && (server.server.env ?? []).length > 0)
-            keptFor.set(sharedAddress(server.server), yield* readKept(values, server.server));
+          if (envNames(server).length > 0) {
+            const address = sharedAddress(server.server);
+            const read = yield* Effect.result(values.read(address));
+            if (Result.isSuccess(read)) keptFor.set(address, read.success);
+            else unreadable.add(address);
+          }
         return {
           entries: list.map((server): SharedMcpServerEntry => {
             const agreed = confirmed.find(
@@ -133,13 +158,18 @@ export const makeSharedServers = (
               : agreed === undefined
                 ? "new"
                 : "changed";
-            const names = server.server.type === "stdio" ? (server.server.env ?? []) : [];
+            const names = envNames(server);
+            const unread = names.length > 0 && unreadable.has(sharedAddress(server.server));
             const kept = names.length === 0 ? undefined : keptFor.get(sharedAddress(server.server));
             return {
               server,
               status,
               ...(status === "changed" && agreed !== undefined ? { confirmedAs: agreed } : {}),
               ...(leftOutIn.length === 0 ? {} : { leftOutIn }),
+              ...(unread ? { valuesUnread: true as const } : {}),
+              ...(names.length === 0
+                ? {}
+                : { valuesNotFor: ["opencode", "untrusted-folder", "older-claude"] as const }),
               ...(names.length === 0
                 ? {}
                 : {
@@ -165,6 +195,9 @@ export const makeSharedServers = (
         const confirmed = yield* confirmedNow;
         const decided = confirmShared(before, confirmed, request, platform);
         if (!decided.ok) return yield* new InvalidState({ message: decided.errors.join(" ") });
+        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
+          Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })),
+        );
         yield* seal
           .keep(decided.confirmed)
           .pipe(Effect.mapError(() => new InvalidState({ message: NOT_KEPT })));
@@ -178,14 +211,6 @@ export const makeSharedServers = (
           yield* seal.keep(confirmed).pipe(Effect.ignore);
           return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
         }
-        const remaining = new Set(decided.list.map((each) => sharedAddress(each.server)));
-        yield* Effect.forEach(
-          new Set(
-            before.map((each) => sharedAddress(each.server)).filter((a) => !remaining.has(a)),
-          ),
-          (address) => values.forget(address).pipe(Effect.ignore),
-          { discard: true },
-        );
         const given = confirmedSharedServers(before, confirmed, platform);
         const after = confirmedSharedServers(decided.list, decided.confirmed, platform);
         if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });

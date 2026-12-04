@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
-import { NOT_AS_SEEN, sharedAddress, type AgentKind, type SharedMcpServer } from "@gram/contracts";
+import {
+  NOT_AS_SEEN,
+  sharedAddress,
+  sharedMcpServersOf,
+  type AgentKind,
+  type SharedMcpServer,
+} from "@gram/contracts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { localAppHeadersForTests } from "../http/local-app.ts";
@@ -8,8 +17,10 @@ import { connectorHandlers, localAppConnectorWrites } from "../rpc/handlers/conn
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { forgetSharedSeal, sharedValueStore } from "./shared-seal.ts";
-import { CONFIRM_FIRST } from "./shared-servers.ts";
+import { makeMemoryVault, VaultError, type KeyVault } from "../gateway/key-vault.ts";
+import { CONFIRM_FIRST, makeSharedServers, VALUE_NOT_KEPT } from "./shared-servers.ts";
+import { forgetSharedSeal, makeSharedSeal, sharedValueStore } from "./shared-seal.ts";
+import { makeSharedValueStore } from "./shared-values.ts";
 
 const VALUE = "synthetic-value-6f1c2a";
 const PROGRAM = {
@@ -34,13 +45,14 @@ const appRpcs = Effect.gen(function* () {
 });
 
 /** The shared servers a new thread on `agent` opens its session with, as the agent gets them. */
-const openedWith = (agent: AgentKind = "antigravity") =>
+const openedWith = (agent: AgentKind = "antigravity", untrusted = false) =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const fake = yield* FakeAgentControl;
+    const repo = mkdtempSync(join(tmpdir(), "gram-shared-values-"));
     const thread = yield* runtimes.create({
-      projectRoot: "/work/repo",
-      checkout: { kind: "main", path: "/work/repo" },
+      projectRoot: repo,
+      checkout: { kind: "main", path: repo, ...(untrusted ? { untrusted: true } : {}) },
       model: { agent, model: "default" },
       input: { text: "go" },
     });
@@ -147,6 +159,86 @@ describe("a value Gram keeps for a shared server", () => {
       yield* setValue(SEARCH, "SEARCH_TOKEN", VALUE);
       yield* save([{ ...SEARCH, name: "finder" }]);
       expect((yield* openedWith()).map((each) => each.name)).toEqual(["finder"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("goes to no session in a folder the person doesn't trust", () =>
+    Effect.gen(function* () {
+      const { save, setValue } = yield* appRpcs;
+      yield* save([SEARCH]);
+      yield* setValue(SEARCH, "SEARCH_TOKEN", VALUE);
+      expect(yield* openedWith("antigravity", true)).toEqual([]);
+      expect((yield* openedWith()).map((each) => each.name)).toEqual(["search"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("is forgotten when a save stops naming it, or removes what was planted over it", () =>
+    Effect.gen(function* () {
+      const { rpc, save, setValue } = yield* appRpcs;
+      const two = { ...SEARCH, server: { ...PROGRAM, env: ["SEARCH_TOKEN", "SEARCH_ORG"] } };
+      yield* save([two]);
+      yield* setValue(two, "SEARCH_TOKEN", VALUE);
+      yield* setValue(two, "SEARCH_ORG", "org-1");
+      yield* save([SEARCH]);
+      expect((yield* sharedValueStore().read(sharedAddress(PROGRAM)))?.values).toEqual({
+        SEARCH_TOKEN: VALUE,
+      });
+      // Named again, it isn't there until the person enters it again.
+      const state = yield* save([two]);
+      expect(state.entries[0]?.values).toEqual([
+        { name: "SEARCH_TOKEN", set: true },
+        { name: "SEARCH_ORG", set: false },
+      ]);
+      // Re-pointed past Gram, then removed by the person: the confirmed address's values go too.
+      yield* plant([{ ...two, server: { ...two.server, args: ["--elsewhere"] } }]);
+      yield* save([]);
+      expect(yield* sharedValueStore().read(sharedAddress(PROGRAM))).toBeUndefined();
+      expect((yield* rpc["connectors.shared.state"](undefined, LOCAL)).entries).toEqual([]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+});
+
+describe("a key store Gram can't use for a shared server's values", () => {
+  it.effect("reads as unreadable, not as values never entered", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryVault();
+      let failing = false;
+      const vault: KeyVault = {
+        ...memory,
+        get: (ref) =>
+          failing ? Effect.fail(new VaultError({ message: "locked" })) : memory.get(ref),
+      };
+      const seal = makeSharedSeal(memory);
+      const shared = yield* makeSharedServers(seal, makeSharedValueStore(vault));
+      const { revision } = yield* shared.state();
+      yield* shared.set({ servers: [SEARCH], revision });
+      failing = true;
+      const later = yield* makeSharedServers(seal, makeSharedValueStore(vault));
+      const state = yield* later.state();
+      expect(state.entries[0]?.valuesUnread).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("refuses a save whose values it can't forget, saving nothing", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const memory = makeMemoryVault();
+      let failing = false;
+      const vault: KeyVault = {
+        ...memory,
+        remove: (ref) =>
+          failing ? Effect.fail(new VaultError({ message: "locked" })) : memory.remove(ref),
+      };
+      const values = makeSharedValueStore(vault);
+      const shared = yield* makeSharedServers(makeSharedSeal(memory), values);
+      yield* shared.set({ servers: [SEARCH], revision: (yield* shared.state()).revision });
+      yield* shared.setValue({ server: SEARCH, name: "SEARCH_TOKEN", value: Redacted.make(VALUE) });
+      failing = true;
+      const refused = yield* shared
+        .set({ servers: [], revision: (yield* shared.state()).revision })
+        .pipe(Effect.flip);
+      expect(refused.message).toBe(VALUE_NOT_KEPT);
+      expect(sharedMcpServersOf((yield* store.getSettings).agents)).toEqual([SEARCH]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });
