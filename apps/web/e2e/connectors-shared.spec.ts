@@ -299,23 +299,19 @@ test("the strip for a copy waits before Add when what it would add changes", asy
   await expect(strip).toContainText("as Claude Code’s config has it");
   await expect(strip.getByRole("button", { name: "Add for every agent" })).toBeEnabled();
 
-  // Claude Code's copy gains a key past Gram: the open strip now offers Codex's program.
+  // Claude Code's copy moves to another address past Gram, and the page reads it again in the
+  // background: the row stays where it is, so only the strip's key starts its wait again.
   await page.evaluate(async () => {
     await window.gramMock!.removeConnector({ name: "tracker", scope: "user", target: "claude" });
     await window.gramMock!.addConnector({
       scope: "user",
       name: "tracker",
-      config: {
-        type: "http",
-        url: "https://tracker.example.invalid/mcp",
-        headers: { Authorization: "Bearer synthetic" },
-      },
+      config: { type: "http", url: "https://tracker-other.example.invalid/mcp" },
       targets: ["claude"],
     });
   });
-  await page.getByRole("button", { name: "Refresh connectors" }).click();
-  await expect(strip).toContainText("as Codex’s config has it");
-  await expect(strip).toContainText("/opt/tools/tracker-bridge --sync");
+  await reread(page);
+  await expect(strip).toContainText("https://tracker-other.example.invalid/mcp");
   const add = strip.getByRole("button", { name: "Add for every agent" });
   await expect(add).toBeDisabled();
   await expect(add).toBeEnabled();
