@@ -94,8 +94,9 @@ came for, saying that sentence. It is ignored with a real server.
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
 (`update({ navigation })` changes counts and keeps the switcher; a key given as `undefined` takes
-that part away), `navigate` moves the window to a path under the app, and `unmount` takes the app
-off the page.
+that part away), `setThreadNotice` and `clearThreadNotice` put [a notice on a
+thread](#a-notice-on-a-thread), `navigate` moves the window to a path under the app, and `unmount`
+takes the app off the page.
 
 ## Recovering a fronted session
 
@@ -390,6 +391,43 @@ the element you put it in. They are the right panel's own, so a comment on a lin
 a command typed there is the thread's. Pass `tab` and `onTabChange` to pick the tab yourself, for a
 button of yours that opens it on the pull request; without `tab` it starts on the diff and keeps
 its own. Use it for a sheet or a pane that shows what a thread changed, beside the conversation.
+
+### A notice on a thread
+
+Your app may know something about one thread that Gram doesn't: that it runs on a fallback
+credential, say, and how to fix that. `setThreadNotice(threadId, notice)` on the handle shows it as
+a bar across the top of that thread's conversation, above its own header where the thread has one
+in its column, wherever the thread is open (its page, a pane, `ShellThread`), on a desktop and a
+phone. Setting it again replaces it; `clearThreadNotice(threadId)` takes it away.
+
+```ts
+gram.setThreadNotice(threadId, {
+  text: "This thread is running on a fallback credential.",
+  detail: "Add a key of your own to stop using the workspace's.",
+  tone: "needs-attention",
+  action: { label: "Add your key", run: () => openKeys() },
+  dismissible: true,
+  onDismiss: () => rememberDismissed(threadId),
+});
+```
+
+- `text` (up to 200 characters) and the quieter `detail` (up to 300) are plain text: markup is
+  shown as typed, control and direction-override characters are dropped, and longer text is cut
+  with an ellipsis. A notice whose `text` is empty is not shown.
+- `tone` is `info` (the default, a quiet glyph) or `needs-attention` (a warning glyph and edge).
+- `action` is at most one button: its `label` (up to 40 characters) and `run`, called on a click.
+  The notice stays until you clear it. A link goes through `run`, since the text has none.
+- `dismissible` adds Dismiss. The person's dismissal takes the notice away and calls `onDismiss`;
+  your own `clearThreadNotice` doesn't. Each thread has one notice, kept in this page only: set it
+  again after a reload if it still holds.
+
+It is drawn in Gram's own banner style, a full-width bar with an edge under it, so it doesn't pass
+for an approval, a question or an error card. Its words are announced to a screen reader once (a
+`role="status"` region), it takes no focus when it comes, and when it comes, changes height or goes
+the cards above the composer stay where they were and the transcript scrolls by as much, so the
+messages in view don't move (in a conversation too short to scroll, they move by what it can't). Only your app can set it: nothing an agent, a tool or a thread's
+content says reaches it. Like the rest of `shell`, it is ignored while the handle's `shell` is
+`off`.
 
 ### A person's own machine
 
