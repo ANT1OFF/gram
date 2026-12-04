@@ -11,7 +11,7 @@ import { type Json, record, text } from "./json.ts";
  */
 export const ACP_LIMITS = {
   /** One message from the agent, in characters, before it is parsed. */
-  frameChars: 32 * 1024 * 1024,
+  frameChars: 8 * 1024 * 1024,
   /** Plan entries read from a plan, and items shown. */
   planItems: 100,
   /** A plan item's text. */
@@ -32,8 +32,17 @@ export const ACP_LIMITS = {
 
 export type AcpLimits = { readonly [K in keyof typeof ACP_LIMITS]: number };
 
-export const clip = (value: string, max: number): string =>
-  value.length > max ? value.slice(0, max) : value;
+/**
+ * `value` cut to `max`, as a string of its own: a slice, or a string read from a parsed message,
+ * shares the memory of the whole message it came from, so whatever Gram keeps of an agent's message
+ * is copied out of it.
+ */
+export const clip = (value: string, max: number): string => {
+  const copy: unknown = JSON.parse(
+    JSON.stringify(value.length > max ? value.slice(0, max) : value),
+  );
+  return typeof copy === "string" ? copy : "";
+};
 
 /** A whole, non-negative count no larger than a safe integer, or `undefined`. */
 export const wholeCount = (value: unknown): number | undefined =>
@@ -119,9 +128,15 @@ export const dropLog = (
   };
 };
 
+const NOT_SHOWN =
+  // oxlint-disable-next-line no-control-regex -- control characters are what it takes out of a notice
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb"\u00ab\u00bb\u201c-\u201f\u2e42\u300c-\u300f\u301d-\u301f\uff02]/g;
+
 /**
  * An agent's notice as the thread shows it: plainly the agent's, quoted on one line under its name,
  * so it can't pass for one of Gram's own, and never at error level, which Gram keeps for its own.
+ * Double quote marks, control, format and direction characters are taken out of what it says, so
+ * nothing in it can close the quote or move text out of it.
  */
 export const agentNotice = (
   agentName: string,
@@ -131,8 +146,9 @@ export const agentNotice = (
   limits: AcpLimits = ACP_LIMITS,
 ): { readonly level: "info" | "warning"; readonly message: string } => {
   const said = [title, detail]
-    .flatMap((part) => (part === undefined ? [] : [clip(part, limits.notice)]))
+    .flatMap((part) => (part === undefined ? [] : [part.slice(0, limits.notice)]))
     .join(": ")
+    .replace(NOT_SHOWN, " ")
     .replace(/\s+/g, " ")
     .trim();
   return {

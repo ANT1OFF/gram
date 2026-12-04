@@ -95,10 +95,11 @@ export interface AcpMapper {
   /** The context window of the model the session runs on, for the usage meter. */
   setContextWindow(window: number | undefined): void;
   /**
-   * The session was reopened, not started: the agent's cumulative cost already counts what it
-   * cost before, so the first one it reports is where this session's count starts from.
+   * The session was reopened, not started: the agent's cumulative cost already counts what it cost
+   * before, `before` where it reported that while reopening. This session's count starts from
+   * there, else from the first total it reports.
    */
-  resumed(): void;
+  resumed(before: number | undefined): void;
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
@@ -128,7 +129,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let agentCost: number | undefined;
   const asked = new Set<RequestId>();
   let shownPlan = "[]";
-  let unreadPlan: ReadonlyArray<unknown> | undefined;
+  let unreadPlan: ReadonlyArray<PlanItem> | undefined;
   const planEvents = budget(ACP_LIMITS.planEvents);
   const notices = budget(ACP_LIMITS.notices);
   const drop = dropLog(options.log);
@@ -260,8 +261,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     );
   };
 
-  const showPlan = (entries: ReadonlyArray<unknown>, out: Array<AgentEvent>) => {
-    const items: ReadonlyArray<PlanItem> = planItemsOf(entries);
+  const showPlan = (items: ReadonlyArray<PlanItem>, out: Array<AgentEvent>) => {
     const shown = JSON.stringify(items);
     if (shown === shownPlan) return;
     shownPlan = shown;
@@ -272,20 +272,20 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     const entries = input["entries"];
     if (!Array.isArray(entries)) return drop("plan", "it has no entries");
     if (!planEvents.take()) {
-      unreadPlan = entries;
+      unreadPlan = planItemsOf(entries);
       return drop(
         "plan",
         "the turn has shown as many plans as Gram shows; the latest shows at its end",
       );
     }
     unreadPlan = undefined;
-    showPlan(entries, out);
+    showPlan(planItemsOf(entries), out);
   };
 
   const showUnreadPlan = (out: Array<AgentEvent>) => {
-    const entries = unreadPlan;
+    const items = unreadPlan;
     unreadPlan = undefined;
-    if (entries !== undefined) showPlan(entries, out);
+    if (items !== undefined) showPlan(items, out);
   };
 
   const notice = (input: Json, out: Array<AgentEvent>) => {
@@ -487,8 +487,13 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     setContextWindow: (window) => {
       contextWindow = window;
     },
-    resumed: () => {
-      if (agentCost === undefined) costFrom = "first";
+    resumed: (before) => {
+      if (agentCost !== undefined) return;
+      if (before === undefined) costFrom = "first";
+      else {
+        costFrom = before;
+        agentCost = before;
+      }
     },
   };
 };

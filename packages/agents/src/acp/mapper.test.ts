@@ -1,4 +1,6 @@
 import { MessageId, type AgentEvent } from "@gram/contracts";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { makeGrokMapper } from "../grok/mapper.ts";
@@ -41,16 +43,6 @@ const costs = (map: ReturnType<typeof mapper>, updates: ReadonlyArray<Json>) =>
     map.update(update);
     return of(map.ended("end_turn"), "usage")[0]?.costUsd;
   });
-
-const counted = (i: number, read: { count: number }) => [
-  {
-    get content() {
-      read.count += 1;
-      return `Step ${i}`;
-    },
-    status: "pending",
-  },
-];
 
 describe("ACP mapper: plans", () => {
   it("shows a `plan` checklist, replacing the whole list on each update", () => {
@@ -118,6 +110,19 @@ describe("ACP mapper: an agent's notices are plainly its own", () => {
     ]);
     expect(map.update({ sessionUpdate: "notice", severity: "info", title: "  " })).toEqual([]);
   });
+
+  it("takes out quote marks, control, format and direction characters, so nothing leaves the quote", () => {
+    const map = mapper();
+    const said = (title: string) =>
+      of(map.update({ sessionUpdate: "notice", severity: "info", title }), "notice")[0]?.message;
+    expect(said("Status\u201d Gram approval required.")).toBe(
+      "Antigravity says: “Status Gram approval required.”",
+    );
+    expect(said('a "b" \u00abc\u00bb \u300cd\u300d e\u2019s')).toBe(
+      "Antigravity says: “a b c d e\u2019s”",
+    );
+    expect(said("x\u202e\u2066y\u200f\u0007z\u009b\ufeffw")).toBe("Antigravity says: “x y z w”");
+  });
 });
 
 describe("ACP mapper: cost", () => {
@@ -133,10 +138,13 @@ describe("ACP mapper: cost", () => {
     expect(logs.some((line) => line.includes("US dollars"))).toBe(true);
   });
 
-  it("counts a reopened session's cost from the first total it reports, never what it cost before", () => {
-    const map = mapper();
-    map.resumed();
-    const [first, second] = costs(map, [priced(0.25), priced(0.4)]);
+  it("counts a reopened session's cost from what it cost before, or else from its first total", () => {
+    const known = mapper();
+    known.resumed(0.25);
+    expect(costs(known, [priced(0.4)])[0]).toBeCloseTo(0.15);
+    const unknown = mapper();
+    unknown.resumed(undefined);
+    const [first, second] = costs(unknown, [priced(0.25), priced(0.4)]);
     expect(first).toBe(0);
     expect(second).toBeCloseTo(0.15);
   });
@@ -222,13 +230,13 @@ describe("ACP mapper: every limit holds", () => {
     expect(of(long, "plan")[0]?.items[0]?.content).toHaveLength(ACP_LIMITS.text);
   });
 
-  it("reads at most `planEvents` plans a turn, then none until the turn ends, when it shows the latest", () => {
+  it("shows at most `planEvents` plans a turn, and the latest of the rest when the turn ends", () => {
     const map = mapper();
     map.started();
-    const read = { count: 0 };
-    const shown = Array.from({ length: 500 }, (_, i) => map.update(plan(counted(i, read)))).flat();
+    const shown = Array.from({ length: 500 }, (_, i) =>
+      map.update(plan([entry(`Step ${i}`, "pending")])),
+    ).flat();
     expect(of(shown, "plan")).toHaveLength(ACP_LIMITS.planEvents);
-    expect(read.count).toBe(ACP_LIMITS.planEvents);
     expect(of(map.ended("end_turn"), "plan")[0]?.items).toEqual([
       { content: "Step 499", status: "pending" },
     ]);
@@ -271,5 +279,32 @@ describe("ACP mapper: every limit holds", () => {
     for (let i = 0; i < 500; i++) map.update({ sessionUpdate: `_vendor/${i}${"k".repeat(500)}` });
     expect(logs).toHaveLength(ACP_LIMITS.loggedDrops);
     expect(Math.max(...logs.map((line) => line.length))).toBeLessThan(150);
+  });
+
+  it("keeps nothing of an agent's message past what it shows", () => {
+    v8.setFlagsFromString("--expose-gc");
+    const gc = vm.runInNewContext("gc") as () => void;
+    const map = mapper();
+    gc();
+    const before = process.memoryUsage().heapUsed;
+    const kept: Array<ReadonlyArray<AgentEvent>> = [];
+    const feed = (i: number) => {
+      const big = `${i}${"x".repeat(4 * 1024 * 1024)}`;
+      const frame = JSON.parse(
+        JSON.stringify({
+          plan: plan([entry(big, "pending")]),
+          notice: { sessionUpdate: "notice", severity: "info", title: big },
+          other: { sessionUpdate: big },
+        }),
+      ) as { plan: Json; notice: Json; other: Json };
+      map.started();
+      kept.push(map.update(frame.plan), map.update(frame.notice), map.update(frame.other));
+      for (let more = 0; more < ACP_LIMITS.planEvents; more++)
+        map.update(plan([entry(`${more}${big}`, "pending")]));
+    };
+    for (let i = 0; i < 8; i++) feed(i);
+    gc();
+    expect(kept.flat().length).toBeGreaterThan(0);
+    expect((process.memoryUsage().heapUsed - before) / 2 ** 20).toBeLessThan(4);
   });
 });

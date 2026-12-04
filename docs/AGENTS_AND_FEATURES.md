@@ -530,16 +530,18 @@ else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key
 only once a session finds no sign-in, so a key you keep for other tools never replaces your plan.
 
-Both ACP agents show, where the CLI sends them, the agent's plan checklist, its notices, and a
-session price in US dollars as the thread's cost. These only show: none of them asks you anything
-or changes what runs unasked. A notice is quoted under the agent's name ("Antigravity says: …")
-and never shown as an error, so it can't pass for one of Gram's own. Gram doesn't offer the agent
-Markdown plans, so it sends its plan as a checklist. A reopened session's price counts from the
-first total it reports there, so nothing is counted twice; Grok Build keeps pricing its own turns.
-Gram keeps what it takes in within fixed bounds
+Both ACP agents show, where the CLI sends them, the agent's plan checklist and its notices, and
+Gram records a session price in US dollars as the thread's cost. These only show: none of them asks
+you anything or changes what runs unasked. A notice is quoted under the agent's name ("Antigravity
+says: …"), with quote marks and control and direction characters taken out, and never shown as an
+error, so it can't pass for one of Gram's own. Gram doesn't offer the agent Markdown plans, so it
+sends its plan as a checklist. A reopened session's price counts from the total the agent reports
+while reopening (else from its first total after), so nothing is counted twice; Grok Build keeps
+pricing its own turns. Gram keeps what it takes in within fixed bounds
 ([`bounds.ts`](../packages/agents/src/acp/bounds.ts)), such as 100 plan items and 10 notices a
-turn; past one it drops the rest with a log line, and an agent that sends a message over 32 MB is
-stopped.
+turn, and keeps none of an agent's message beyond what it shows; past a bound it drops the rest with
+a log line. An agent that sends a single message over 8 MB is stopped: the thread says why, its
+session ends, and the next message starts it again on the same conversation.
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).

@@ -2,6 +2,7 @@ import { MessageId, ThreadId, type AgentEvent } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 
@@ -11,6 +12,7 @@ import type { AcpConnection, AcpHandlers, StartAcpAgent } from "./connection.ts"
 import { commandsOf } from "./content.ts";
 import { type Json, text } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
+import { OVERSIZED_FRAME } from "./connection.ts";
 import { openAcpSession } from "./session.ts";
 
 const SESSION = "parent";
@@ -62,48 +64,73 @@ const SPEC: AcpAgentSpec = {
     }),
 };
 
-/** A stand-in ACP agent that advertises `initialized` and sends `updates` on each prompt. */
-const fakeAgent = (updates: ReadonlyArray<Json>, initialized: Json = {}) => {
+/**
+ * A stand-in ACP agent that advertises `initialized`, sends `onOpen` while it opens or reopens the
+ * session and `updates` on each prompt. `end` ends its process for `reason`, failing what waits on
+ * it, as the transport does.
+ */
+const fakeAgent = (
+  updates: ReadonlyArray<Json>,
+  initialized: Json = {},
+  onOpen: ReadonlyArray<Json> = [],
+) => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let handlers: AcpHandlers | undefined;
+  let finish: ((reason: string) => void) | undefined;
+  const waiting = new Set<(error: Error) => void>();
+  const ended = new Promise<string>((resolve) => {
+    finish = (reason) => {
+      for (const fail of waiting) fail(new Error(reason));
+      resolve(reason);
+    };
+  });
+  const send = (update: Json) =>
+    handlers!.notification("session/update", { sessionId: SESSION, update });
   const start = (input: StartAcpAgent): AcpConnection => {
     handlers = input.handlers;
     return {
       request: async (method, params) => {
         calls.push({ method, params });
         if (method === "initialize") return initialized;
-        if (method === "session/new") return { sessionId: SESSION };
+        if (method === "session/new" || method === "session/resume" || method === "session/load") {
+          for (const update of onOpen) send(update);
+          return { sessionId: SESSION };
+        }
         if (method === "session/prompt") {
-          for (const update of updates)
-            handlers!.notification("session/update", { sessionId: SESSION, update });
+          for (const update of updates) send(update);
+          if (updates.some((update) => update["sessionUpdate"] === "_hang"))
+            return new Promise((_resolve, reject) => waiting.add(reject));
           return { stopReason: "end_turn" };
         }
         return {};
       },
       notify: () => {},
-      ended: new Promise(() => {}),
+      ended,
       pid: 1,
       stop: async () => {},
     };
   };
-  return { calls, start };
+  return { calls, start, end: (reason: string) => finish?.(reason) };
 };
+
+const openSession = (agent: ReturnType<typeof fakeAgent>, open: Partial<OpenSessionOptions> = {}) =>
+  openAcpSession(
+    {
+      binary: Effect.succeed("agent"),
+      env: Effect.succeed({}),
+      start: agent.start,
+      newMessageId: () => MessageId.make("m1"),
+    },
+    SPEC,
+    { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default", ...open },
+  );
 
 const runTurn = (agent: ReturnType<typeof fakeAgent>, open: Partial<OpenSessionOptions> = {}) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const events: Array<AgentEvent> = [];
-        const session = yield* openAcpSession(
-          {
-            binary: Effect.succeed("agent"),
-            env: Effect.succeed({}),
-            start: agent.start,
-            newMessageId: () => MessageId.make("m1"),
-          },
-          SPEC,
-          { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default", ...open },
-        );
+        const session = yield* openSession(agent, open);
         const turnEnded = yield* Deferred.make<void>();
         const fiber = yield* Stream.runForEach(session.events, (event) =>
           Effect.gen(function* () {
@@ -171,13 +198,66 @@ describe("ACP session: what it advertises and sends", () => {
   });
 });
 
+const priced = (amount: number) => ({
+  sessionUpdate: "usage_update",
+  used: 1,
+  size: 2,
+  cost: { amount, currency: "USD" },
+});
+
 describe("ACP session: a reopened session's cost", () => {
-  it("counts from the first total the reopened session reports", async () => {
-    const agent = fakeAgent([
-      { sessionUpdate: "usage_update", used: 1, size: 2, cost: { amount: 0.25, currency: "USD" } },
-    ]);
+  it("counts the first new turn from the total the agent reported while reopening", async () => {
+    const agent = fakeAgent([priced(0.4)], {}, [priced(0.1), priced(0.25)]);
     const events = await runTurn(agent, { resumeId: SESSION });
-    expect(events.find((event) => event.type === "usage")).toMatchObject({ costUsd: 0 });
+    expect(events.find((event) => event.type === "usage")).toMatchObject({
+      costUsd: expect.closeTo(0.15),
+    });
+  });
+
+  it("counts a new session's first total in full", async () => {
+    const events = await runTurn(fakeAgent([priced(0.4)], {}, [priced(0.25)]));
+    expect(events.find((event) => event.type === "usage")).toMatchObject({ costUsd: 0.4 });
+  });
+});
+
+/** Everything the session emits until its stream ends; fails if it doesn't end in two seconds. */
+const untilEnded = (agent: ReturnType<typeof fakeAgent>, during: (send: () => void) => void) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const session = yield* openSession(agent);
+        const collected = yield* Stream.runCollect(session.events).pipe(Effect.forkScoped);
+        const run = yield* FiberSet.makeRuntime();
+        during(() => run(session.send({ text: "go" })));
+        return yield* Fiber.join(collected).pipe(Effect.timeout("2 seconds"));
+      }),
+    ),
+  );
+
+const without = (events: ReadonlyArray<AgentEvent>) =>
+  events.filter((event) => event.type !== "chunk" && event.type !== "identity");
+
+describe("ACP session: an agent that ends", () => {
+  it("ends the session when the agent is stopped while idle, saying why", async () => {
+    const agent = fakeAgent([]);
+    const events = await untilEnded(agent, () => agent.end(OVERSIZED_FRAME));
+    expect(without(events)).toEqual([
+      { type: "notice", level: "error", message: OVERSIZED_FRAME },
+      { type: "ended", reason: OVERSIZED_FRAME },
+    ]);
+  });
+
+  it("ends the turn with why, then the session, when the agent is stopped mid-turn", async () => {
+    const agent = fakeAgent([{ sessionUpdate: "_hang" }]);
+    const events = await untilEnded(agent, (send) => {
+      send();
+      setTimeout(() => agent.end(OVERSIZED_FRAME), 20);
+    });
+    expect(without(events).slice(-3)).toEqual([
+      { type: "turnEnd", reason: "error", error: OVERSIZED_FRAME },
+      { type: "status", status: "idle" },
+      { type: "ended", reason: OVERSIZED_FRAME },
+    ]);
   });
 });
 
