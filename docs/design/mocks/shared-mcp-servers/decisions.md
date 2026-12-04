@@ -1,0 +1,7 @@
+# Decisions
+
+- v1: two directions for how a row says which agents get a server: A Inline (a toggle per agent) and B Summary (words and a menu). Paste, Add, then a confirm card: three steps.
+- v2 (own round): B, since five toggles per row were the loudest thing on the page and wrapped badly at 390 px. The confirm card is gone: what Gram will add shows under the field as you paste, and Enter adds it, so two steps. One control per row: unticking every agent turns a server off, so there is no switch beside the menu.
+- v3 (own round): shared servers reach agents on this computer only, so the section says that once and no row repeats it. A row says when an agent keeps its own server of that name, and when a workspace leaves it out. The agents menu is no longer clipped by its rows.
+- v4 (review of the server): a server written past Gram, or changed there since it was confirmed, is shown with its exact command or address, and with what was confirmed before; it gets a Confirm of its own and no agents menu, and no agent gets it until then. Built from v4.
+- Rating of v3 (another model, 6 of 10 overall): folded into the build. A program's whole command line shows before Enter, the agents menu names its server and has "Give to every agent" and "Turn off for every agent", a refused paste offers the per-agent form, the empty list says "No shared servers yet", and a filter shows past eight servers. Not built: a health state per row, since Gram learns it only from a running session.

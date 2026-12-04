@@ -14,4 +14,8 @@ export const connectorsRpc = ({ client }: RpcContext): ConnectorsApi => ({
   listConfiguredConnectors: (input) => run(client["connectors.configured"](input)),
   signInConnector: (input) => run(client["connectors.signIn"](input)),
   listConnectorCatalogue: () => run(client["connectors.catalogue"](undefined)),
+  getSharedConnectors: () => run(client["connectors.shared.state"](undefined)),
+  setSharedConnectors: (servers, revision) =>
+    run(client["connectors.shared.set"]({ servers, revision })),
+  confirmSharedConnector: (server) => run(client["connectors.shared.confirm"]({ server })),
 });

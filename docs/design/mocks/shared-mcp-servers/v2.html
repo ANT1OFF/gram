@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shared MCP servers · v2</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .settings {
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        height: 100%;
+        background: var(--surface-1);
+      }
+      .settings nav {
+        border-right: 1px solid var(--border-subtle);
+        padding: 12px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .settings nav .sub {
+        padding-left: 28px;
+      }
+      .pane {
+        overflow: auto;
+        padding: 28px 32px;
+      }
+      .column {
+        max-width: 896px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .crumb {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      h1 {
+        font-size: 24px;
+        line-height: 32px;
+        margin: 0;
+      }
+      .lede {
+        color: var(--fg-muted);
+        margin: 4px 0 0;
+      }
+      .group {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .group-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .group-head h2 {
+        font-size: 15px;
+        margin: 0;
+        font-weight: 600;
+      }
+      .group-head .desc {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .rows {
+        background: var(--surface-2);
+        border-radius: 12px;
+        border: 1px solid var(--border-subtle);
+        overflow: hidden;
+      }
+      .srow {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto auto auto;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 12px;
+        min-height: 44px;
+      }
+      .srow + .srow,
+      .rows > * + * {
+        border-top: 1px solid var(--border-subtle);
+      }
+      .who {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .who .name {
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .who .where {
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .off .name,
+      .off .where {
+        color: var(--fg-subtle);
+      }
+      .agents {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+      .agent {
+        font-size: 12px;
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 2px 6px;
+        background: transparent;
+        color: var(--fg);
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .agent[aria-pressed="false"] {
+        color: var(--fg-subtle);
+        text-decoration: line-through;
+      }
+      .agent .icon {
+        width: 12px;
+        height: 12px;
+      }
+      .summary {
+        font-size: 13px;
+        color: var(--fg-muted);
+        background: none;
+        border: 0;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 6px;
+        border-radius: 6px;
+      }
+      .summary:hover {
+        background: var(--surface-3);
+        color: var(--fg);
+      }
+      .note {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .paste {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .paste .input {
+        flex: 1;
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .confirm {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px 12px;
+        padding: 12px;
+        align-items: center;
+      }
+      .confirm .what {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .confirm .what strong {
+        font-weight: 600;
+      }
+      .confirm .actions {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+      }
+      .confirm .name-input {
+        width: 160px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .err {
+        color: var(--danger);
+        font-size: 13px;
+        display: flex;
+        gap: 6px;
+        align-items: flex-start;
+      }
+      .menu-pop {
+        position: absolute;
+        right: 56px;
+        top: 36px;
+        z-index: 2;
+        min-width: 200px;
+      }
+      .rel {
+        position: relative;
+      }
+      .table-lite {
+        display: grid;
+        grid-template-columns: minmax(0, 1.4fr) 1fr 1fr;
+        gap: 0 12px;
+        font-size: 13px;
+      }
+      .table-lite > div {
+        padding: 8px 12px;
+        border-top: 1px solid var(--border-subtle);
+      }
+      .table-lite .h {
+        border-top: 0;
+        color: var(--fg-muted);
+        background: var(--surface-1);
+      }
+      .chipbtn {
+        font-size: 12px;
+        color: var(--fg-muted);
+        background: none;
+        border: 1px solid var(--border-subtle);
+        border-radius: 6px;
+        padding: 1px 6px;
+        cursor: pointer;
+      }
+      .card-thread {
+        max-width: 560px;
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+        border-radius: 12px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 110px 1fr;
+        gap: 4px 12px;
+        font-size: 13px;
+      }
+      .kv dt {
+        color: var(--fg-muted);
+      }
+      .kv dd {
+        margin: 0;
+        font-family: var(--font-mono);
+        overflow-wrap: anywhere;
+      }
+      @media (max-width: 600px) {
+        .settings {
+          grid-template-columns: 1fr;
+        }
+        .settings nav {
+          display: none;
+        }
+        .pane {
+          padding: 16px;
+        }
+        .srow {
+          grid-template-columns: minmax(0, 1fr) auto;
+        }
+        .srow .agents,
+        .srow .summary {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+        }
+        .confirm {
+          grid-template-columns: 1fr;
+        }
+        .confirm .actions {
+          justify-content: flex-start;
+        }
+        .table-lite {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .preview {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+        margin: 0;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .preview strong {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .preview .icon {
+        margin-top: 2px;
+        flex: none;
+      }
+      .linkbtn {
+        background: none;
+        border: 0;
+        padding: 0;
+        color: var(--accent-text, var(--accent));
+        font-size: 13px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .menu-foot {
+        margin: 0;
+        padding: 4px 8px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        max-width: 200px;
+      }
+      .srow {
+        grid-template-columns: minmax(0, 1fr) auto auto;
+      }
+      .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      .stack-phone {
+        grid-template-columns: minmax(0, 1fr) auto;
+      }
+      .stack-phone .summary {
+        grid-column: 1 / -1;
+        justify-self: start;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        v2 takes B and cuts a step: a paste shows what Gram will add right under the field, and
+        Enter adds it. Each row has one control, which agents get it; unticking every agent turns it
+        off. States: full, after a paste (remote and program), refused, the agents menu, empty.
+      </p>
+
+      <section
+        class="board"
+        data-name="B Summary"
+        data-size="1280x800"
+        data-states="full,pasted,program,error,menu,empty"
+      >
+        <div class="board-frame">
+          <div class="settings">
+            <nav aria-label="Settings">
+              <a class="nav-item" href="#"><i data-icon="sliders"></i>General</a>
+              <a class="nav-item" href="#"><i data-icon="sparkle"></i>Agents &amp; models</a>
+              <a class="nav-item sub" href="#">AI helpers</a>
+              <a class="nav-item sub" href="#" aria-current="page">Connectors</a>
+              <a class="nav-item sub" href="#">Gateways</a>
+              <a class="nav-item" href="#"><i data-icon="orch"></i>Workspaces &amp; merging</a>
+              <a class="nav-item" href="#"><i data-icon="terminal"></i>Machines</a>
+            </nav>
+            <div class="pane">
+              <div class="column">
+                <div>
+                  <div class="crumb">‹ Agents &amp; models</div>
+                  <h1>Connectors</h1>
+                  <p class="lede">MCP servers your agents can use.</p>
+                </div>
+
+                <section class="group">
+                  <div class="group-head">
+                    <h2>For every agent</h2>
+                    <span class="desc">Gram gives these to each agent when a session starts.</span>
+                  </div>
+                  <form class="paste" onsubmit="return false;">
+                    <label class="grow">
+                      <span class="sr-only">Server URL or command</span>
+                      <input
+                        class="input"
+                        style="width: 100%"
+                        placeholder="Paste a server URL or command, then Enter"
+                        data-when="full,menu,empty"
+                      />
+                      <input
+                        class="input"
+                        style="width: 100%"
+                        value="https://mcp.example.test/search/mcp"
+                        data-when="pasted"
+                      />
+                      <input
+                        class="input"
+                        style="width: 100%"
+                        value="npx -y [filesystem server package] ~/notes"
+                        data-when="program"
+                      />
+                      <input
+                        class="input"
+                        style="width: 100%"
+                        aria-invalid="true"
+                        value="https://mcp.example.test/search?api_key=•••••"
+                        data-when="error"
+                      />
+                    </label>
+                    <button class="btn primary" type="submit" data-when="pasted,program">
+                      Add
+                    </button>
+                  </form>
+                  <p class="preview" data-when="pasted">
+                    <i data-icon="globe"></i>
+                    <span
+                      >A remote server at <strong>mcp.example.test</strong>, as
+                      <span class="mono">search</span>, for every agent.</span
+                    >
+                    <button class="linkbtn" type="button">Rename</button>
+                  </p>
+                  <p class="preview" data-when="program">
+                    <i data-icon="terminal"></i>
+                    <span
+                      >Runs <span class="mono">npx</span> on this computer, as
+                      <span class="mono">filesystem</span>, for every agent here. Agents on other
+                      machines don't get it.</span
+                    >
+                    <button class="linkbtn" type="button">Rename</button>
+                  </p>
+                  <p class="err" data-when="error">
+                    <i data-icon="alert"></i>That URL carries a key in its query (api_key). Gram
+                    doesn't keep keys yet: add this server in an agent's own config below.
+                  </p>
+
+                  <div class="rows rel" data-when="full,pasted,program,error,menu">
+                    <div class="srow">
+                      <div class="who">
+                        <span class="name">docs</span>
+                        <span class="where">https://mcp.example.test/docs/mcp</span>
+                      </div>
+                      <button class="summary" type="button" aria-haspopup="menu">
+                        Every agent <i data-icon="down"></i>
+                      </button>
+                      <button class="btn sm ghost icon" type="button" aria-label="docs actions">
+                        <i data-icon="more"></i>
+                      </button>
+                    </div>
+                    <div class="srow">
+                      <div class="who">
+                        <span class="name">filesystem</span>
+                        <span class="where"
+                          >npx -y [filesystem server package] ~/notes · on this computer · left out
+                          in [Workspace name]</span
+                        >
+                      </div>
+                      <button
+                        class="summary"
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                      >
+                        All but Codex <i data-icon="down"></i>
+                      </button>
+                      <button
+                        class="btn sm ghost icon"
+                        type="button"
+                        aria-label="filesystem actions"
+                      >
+                        <i data-icon="more"></i>
+                      </button>
+                    </div>
+                    <div class="srow off">
+                      <div class="who">
+                        <span class="name">kb</span>
+                        <span class="where">https://kb.example.test/mcp</span>
+                      </div>
+                      <button class="summary" type="button" aria-haspopup="menu">
+                        Off <i data-icon="down"></i>
+                      </button>
+                      <button class="btn sm ghost icon" type="button" aria-label="kb actions">
+                        <i data-icon="more"></i>
+                      </button>
+                    </div>
+                    <div
+                      class="menu menu-pop"
+                      data-when="menu"
+                      role="menu"
+                      style="top: 92px; right: 48px"
+                    >
+                      <label class="menu-item check"><input type="checkbox" />Every agent</label>
+                      <div class="divider"></div>
+                      <label class="menu-item check"
+                        ><input type="checkbox" checked />Claude Code</label
+                      >
+                      <label class="menu-item check"><input type="checkbox" />Codex</label>
+                      <label class="menu-item check"
+                        ><input type="checkbox" checked />Antigravity</label
+                      >
+                      <label class="menu-item check"
+                        ><input type="checkbox" checked />Grok Build</label
+                      >
+                      <label class="menu-item check"
+                        ><input type="checkbox" checked />OpenCode</label
+                      >
+                      <div class="divider"></div>
+                      <p class="menu-foot">A workspace leaves it out in its own Connectors.</p>
+                    </div>
+                  </div>
+                  <div class="rows" data-when="empty">
+                    <div class="srow">
+                      <span class="note"
+                        >None yet. Paste a server's URL or command above, or use one an agent
+                        already has below.</span
+                      >
+                    </div>
+                  </div>
+                </section>
+
+                <section class="group">
+                  <div class="group-head">
+                    <h2>In each agent's own config</h2>
+                    <span class="desc">Read from Claude Code and Codex. Gram stores neither.</span>
+                  </div>
+                  <div class="rows">
+                    <div class="table-lite">
+                      <div class="h">Server</div>
+                      <div class="h">Claude Code</div>
+                      <div class="h">Codex</div>
+                      <div>
+                        <span class="mono">github</span><br /><span class="muted"
+                          >https://[github MCP host]/mcp</span
+                        >
+                      </div>
+                      <div><i data-icon="okcircle"></i> Signed in</div>
+                      <div><i data-icon="check"></i> Configured</div>
+                      <div>
+                        <span class="mono">registry</span><br /><span class="muted"
+                          >https://[registry host]/mcp</span
+                        ><br />
+                        <button class="linkbtn" type="button">Use for every agent</button>
+                      </div>
+                      <div><i data-icon="check"></i> Configured</div>
+                      <div class="muted">Add</div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Later keys and sign-in" data-size="900x300">
+        <div class="board-frame">
+          <div class="content">
+            <p class="note" style="margin: 0">
+              Step 3, once Gram keeps keys and signs in for every agent.
+            </p>
+            <div class="rows">
+              <div class="srow">
+                <div class="who">
+                  <span class="name">search</span>
+                  <span class="where">https://mcp.example.test/search/mcp · needs a key</span>
+                </div>
+                <button class="btn sm" type="button"><i data-icon="lock"></i>Add key</button>
+                <button class="btn sm ghost icon" type="button" aria-label="search actions">
+                  <i data-icon="more"></i>
+                </button>
+              </div>
+              <div class="srow">
+                <div class="who">
+                  <span class="name">tracker</span>
+                  <span class="where"
+                    >https://tracker.example.test/mcp · needs you to sign in once</span
+                  >
+                </div>
+                <button class="btn sm" type="button">Sign in</button>
+                <button class="btn sm ghost icon" type="button" aria-label="tracker actions">
+                  <i data-icon="more"></i>
+                </button>
+              </div>
+              <div class="srow">
+                <div class="who">
+                  <span class="name">tracker</span>
+                  <span class="where">https://tracker.example.test/mcp · signed in at 14:02</span>
+                </div>
+                <button class="summary" type="button">Every agent <i data-icon="down"></i></button>
+                <button class="btn sm ghost icon" type="button" aria-label="tracker actions">
+                  <i data-icon="more"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Phone" data-size="390x700" data-states="full,pasted">
+        <div class="board-frame">
+          <div class="pane" style="padding: 16px">
+            <div class="column">
+              <h1 style="font-size: 20px">Connectors</h1>
+              <section class="group">
+                <div class="group-head"><h2>For every agent</h2></div>
+                <span class="desc note">Gram gives these to each agent when a session starts.</span>
+                <form class="paste" onsubmit="return false;">
+                  <label class="grow">
+                    <span class="sr-only">Server URL or command</span>
+                    <input
+                      class="input"
+                      style="width: 100%"
+                      placeholder="Paste a URL or command"
+                      data-when="full"
+                    />
+                    <input
+                      class="input"
+                      style="width: 100%"
+                      value="https://mcp.example.test/search/mcp"
+                      data-when="pasted"
+                    />
+                  </label>
+                  <button class="btn primary" type="submit" data-when="pasted">Add</button>
+                </form>
+                <p class="preview" data-when="pasted">
+                  <i data-icon="globe"></i>
+                  <span
+                    >A remote server at <strong>mcp.example.test</strong>, as
+                    <span class="mono">search</span>, for every agent.</span
+                  >
+                  <button class="linkbtn" type="button">Rename</button>
+                </p>
+                <div class="rows">
+                  <div class="srow stack-phone">
+                    <div class="who">
+                      <span class="name">docs</span>
+                      <span class="where">https://mcp.example.test/docs/mcp</span>
+                    </div>
+                    <button class="btn sm ghost icon" type="button" aria-label="docs actions">
+                      <i data-icon="more"></i>
+                    </button>
+                    <button class="summary" type="button">
+                      Every agent <i data-icon="down"></i>
+                    </button>
+                  </div>
+                  <div class="srow stack-phone">
+                    <div class="who">
+                      <span class="name">filesystem</span>
+                      <span class="where">npx -y [filesystem server package] ~/notes</span>
+                    </div>
+                    <button class="btn sm ghost icon" type="button" aria-label="filesystem actions">
+                      <i data-icon="more"></i>
+                    </button>
+                    <button class="summary" type="button">
+                      All but Codex <i data-icon="down"></i>
+                    </button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Proposal card" data-size="640x360">
+        <div class="board-frame">
+          <div class="content">
+            <div class="card-thread">
+              <div class="row between">
+                <strong>Add MCP server for every agent</strong>
+              </div>
+              <p class="note" style="margin: 0">
+                Add the MCP server “lint”, a program run on this computer, for every agent.
+              </p>
+              <dl class="kv">
+                <dt>Runs</dt>
+                <dd>lint-mcp --stdio</dd>
+                <dt>Where</dt>
+                <dd style="font-family: inherit">
+                  Gram's list, for every agent on this computer. No agent's own config is written.
+                </dd>
+                <dt>Why</dt>
+                <dd style="font-family: inherit">[The agent's reason, as it wrote it]</dd>
+              </dl>
+              <div class="row" style="gap: 8px">
+                <button class="btn primary" type="button">Allow once</button>
+                <button class="btn ghost" type="button">Deny</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
