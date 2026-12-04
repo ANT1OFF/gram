@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { inputCls } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CHOICE_CARD } from "@/lib/selection";
+import { CHOICE_CARD, SEGMENT, SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion";
 
@@ -250,30 +250,10 @@ export function ExpandableError({ message }: { message: string }) {
 }
 
 /**
- * A segmented control's track: a `surface-hover` fill the selected segment's `SEGMENT_SLAB` sits
- * on, so the selection shows on a card or popover as well as on the page.
- */
-export const SEGMENT_TRACK = "isolate flex gap-0.5 rounded-lg bg-accent p-0.5";
-
-/**
  * A row of choices, framed as one control; right-aligned when it wraps on a `SettingRow`. As wide
  * as its choices: under a field's name the track otherwise ran the card's width, mostly empty.
  */
 export const OPTION_GROUP = `${SEGMENT_TRACK} w-fit max-w-full flex-wrap @min-[32rem]/row:justify-end`;
-
-/**
- * A ghost Button as one segment of a row whose selection is a sliding `SegmentSlab`: unselected
- * labels are muted and brighten under the pointer without a tint, and the selected one takes the
- * foreground over its slab.
- */
-export const SEGMENT =
-  "relative text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent aria-checked:text-foreground aria-pressed:text-foreground";
-
-/**
- * The selected segment's slab: the one selected style (`choice-selected`), an accent-tinted fill
- * with an accent edge, so a pick reads the same in Settings, New and the first run.
- */
-export const SEGMENT_SLAB = "choice-selected";
 
 /**
  * A settings segment's size: a full 32 px target with room either side of its word, since these are

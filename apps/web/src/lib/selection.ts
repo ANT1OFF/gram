@@ -35,3 +35,23 @@ export const MENU_LABEL = "px-2 pt-1.5 pb-0.5 text-caption font-medium text-mute
  */
 export const CHOICE_CARD =
   "relative flex flex-col items-start gap-0.5 rounded-md px-2.5 py-1.5 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:focus-ring-inset disabled:cursor-not-allowed disabled:opacity-50 aria-checked:text-foreground";
+
+/**
+ * A segmented control's track: a `surface-hover` fill the selected segment's `SEGMENT_SLAB` sits
+ * on, so the selection shows on a card or popover as well as on the page.
+ */
+export const SEGMENT_TRACK = "isolate flex gap-0.5 rounded-lg bg-accent p-0.5";
+
+/**
+ * A ghost Button as one segment of a row whose selection is a sliding `SegmentSlab`: unselected
+ * labels are muted and brighten under the pointer without a tint, and the selected one takes the
+ * foreground over its slab.
+ */
+export const SEGMENT =
+  "relative text-muted-foreground hover:bg-transparent hover:text-foreground dark:hover:bg-transparent aria-checked:text-foreground aria-pressed:text-foreground";
+
+/**
+ * The selected segment's slab: the one selected style (`choice-selected`), an accent-tinted fill
+ * with an accent edge, so a pick reads the same in Settings, New and the first run.
+ */
+export const SEGMENT_SLAB = "choice-selected";

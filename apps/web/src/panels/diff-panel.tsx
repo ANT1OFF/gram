@@ -26,7 +26,7 @@ import { radioGroupKeyDown } from "@/lib/list-keys";
 import { useStableSelector } from "@/lib/use-stable";
 import { cn } from "@/lib/utils";
 import { NumberTicker, SegmentSlab } from "@/motion";
-import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/settings/fields";
+import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { useThreadFeed } from "@/stores/feeds";
 import { useLayoutStore, type DiffLayout, type PanelTarget } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";

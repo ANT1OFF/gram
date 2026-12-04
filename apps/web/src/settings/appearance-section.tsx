@@ -22,6 +22,7 @@ import { GlideItem, GlideList } from "@/motion/glide";
 import { NumberTicker } from "@/motion/number-ticker";
 import { PressScale } from "@/motion/press-scale";
 import { ChoiceCheck } from "@/components/choice-check";
+import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { SegmentSlab } from "@/motion/segment-slab";
 import { Shimmer } from "@/motion/shimmer";
 import { Spinner } from "@/motion/spinner";
@@ -31,14 +32,7 @@ import { useThemeStore } from "@/theme/store";
 import { CONTRAST_PREFS, DENSITY_PREFS, MODE_PREFS, MOTION_PREFS } from "@/theme/theme";
 import { switchTheme, type Point } from "@/theme/transition";
 
-import {
-  LONG_COPY,
-  OPTION_GROUP,
-  SEGMENT,
-  SEGMENT_ROOMY,
-  SEGMENT_SLAB,
-  SettingRow,
-} from "./fields";
+import { LONG_COPY, OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
 import { FontsSection } from "./fonts-section";
 import { LookRows } from "./look-section";
 import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
