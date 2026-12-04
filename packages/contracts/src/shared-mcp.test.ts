@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkSharedServers,
+  confirmedSharedServers,
   confirmShared,
   NOT_AS_SEEN,
   sharedServersForSession,
@@ -181,5 +182,30 @@ describe("a shared server's definition", () => {
       }
     }
     expect(errorsOf([http("https://mcp.example.test/${PATH}")])).not.toBe("");
+  });
+
+  it("is refused in a URL's query or fragment, which URL parsing keeps as typed", () => {
+    for (const url of [
+      "https://mcp.example.test/?k={env:GRAM_OPENCODE_GATEWAY_KEY}",
+      "https://mcp.example.test/?k=${HOME}",
+      "https://mcp.example.test/mcp#{file:~/.ssh/id_ed25519}",
+    ]) {
+      const entry = http(url);
+      expect(errorsOf([entry]), url).toContain(EXPANSION_REFUSED);
+      expect(confirmShared([entry], [], { confirm: entry }), url).toMatchObject({ ok: false });
+    }
+  });
+
+  it("isn't delivered when it was confirmed before the checks refused it", () => {
+    const older: SharedMcpServer = {
+      name: "lint",
+      server: {
+        type: "stdio",
+        command: "lint-mcp",
+        args: ["--key", "{env:GRAM_OPENCODE_GATEWAY_KEY}"],
+      },
+    };
+    const query = http("https://mcp.example.test/?k=${HOME}");
+    expect(confirmedSharedServers([older, query, DOCS], [older, query, DOCS])).toEqual([DOCS]);
   });
 });

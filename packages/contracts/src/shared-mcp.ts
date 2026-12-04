@@ -175,17 +175,21 @@ const named = (list: ReadonlyArray<SharedMcpServer>, name: string) =>
 
 /**
  * The entries of `stored` an agent may get: each the exact definition the person confirmed
- * (`confirmed`), under a name no other stored entry has. Two stored entries of one name are both
- * withheld, so a planted twin can never pass for the confirmed one. The only rule delivery uses.
+ * (`confirmed`), under a name no other stored entry has, that still passes the checks a save runs
+ * (`checkMcpTransport`). Two stored entries of one name are both withheld, so a planted twin can
+ * never pass for the confirmed one; one confirmed before a check was added or tightened is withheld
+ * too. The only rule delivery uses.
  */
 export const confirmedSharedServers = (
   stored: ReadonlyArray<SharedMcpServer>,
   confirmed: ReadonlyArray<SharedMcpServer>,
+  platform: CommandPlatform = "posix",
 ): ReadonlyArray<SharedMcpServer> =>
   stored.filter(
     (entry) =>
       named(stored, entry.name).length === 1 &&
-      confirmed.some((agreed) => sameSharedServer(entry, agreed)),
+      confirmed.some((agreed) => sameSharedServer(entry, agreed)) &&
+      checkMcpTransport(entry.server, platform).ok,
   );
 
 /** What the person asks to keep: the whole list from a save, or one definition they confirmed. */

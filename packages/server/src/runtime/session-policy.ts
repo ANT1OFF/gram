@@ -169,6 +169,7 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
           : confirmedSharedServers(
               list,
               yield* seal.confirmed.pipe(Effect.orElseSucceed(() => [])),
+              process.platform === "win32" ? "windows" : "posix",
             );
       const given =
         confirmed.length === 0

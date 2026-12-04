@@ -81,7 +81,7 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
       Effect.gen(function* () {
         const list = yield* stored;
         const confirmed = yield* seal.confirmed.pipe(Effect.orElseSucceed(() => []));
-        const given = confirmedSharedServers(list, confirmed);
+        const given = confirmedSharedServers(list, confirmed, platform);
         const workspaces = yield* store.listWorkspaces;
         return {
           entries: list.map((server): SharedMcpServerEntry => {
@@ -135,8 +135,8 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
           yield* seal.keep(confirmed).pipe(Effect.ignore);
           return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
         }
-        const given = confirmedSharedServers(before, confirmed);
-        const after = confirmedSharedServers(decided.list, decided.confirmed);
+        const given = confirmedSharedServers(before, confirmed, platform);
+        const after = confirmedSharedServers(decided.list, decided.confirmed, platform);
         if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
         yield* Effect.forEach(
           AgentKind.literals,
