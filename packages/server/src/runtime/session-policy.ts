@@ -132,6 +132,15 @@ export const sameWorkerAndMachine = (row: Thread, decided: Thread): boolean =>
 
 const NOT_ADMITTED = "Whether this thread may run where its folder is couldn't be decided now.";
 
+/** The MCP servers and lists `policy` opens a session with, as `OpenSessionOptions` takes them. */
+export const mcpOptionsOf = (policy: SessionPolicy) => ({
+  ...(policy.mcpAllowlist === undefined ? {} : { mcpAllowlist: policy.mcpAllowlist }),
+  ...(policy.mcpDenylist === undefined ? {} : { mcpDenylist: policy.mcpDenylist }),
+  ...(policy.mcpServer === undefined ? {} : { mcpServer: policy.mcpServer }),
+  ...(policy.sharedMcpServers === undefined ? {} : { sharedMcpServers: policy.sharedMcpServers }),
+  ...(policy.mcpNoneWithoutToolSearch === true ? { mcpNoneWithoutToolSearch: true } : {}),
+});
+
 export const PLAIN_POLICY: SessionPolicy = { audience: "plain", outwardGate: undefined };
 
 /** What a thread's session policy reads beside the policy port. */
