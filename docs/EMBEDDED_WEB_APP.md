@@ -1001,9 +1001,10 @@ tag), which the web turns into the same `NotImplemented` and remembers. A contro
 missing RPC is hidden, or greyed with a hover text (`useServes`). A new RPC behind a control
 gets the same check.
 
-Embedding work lands on the `integration/embedding` branch, which takes `main` by merge. A UI
-change merged to `main` reaches embedders only after that merge, so merge `main` in soon after
-one lands, and carry its "Embedders" line into the merge's description.
+Embedding work lands on `main` like any other change; there is no separate branch to merge it
+into. An embedding app gets a change when it moves its pinned commit past it, and one that follows
+Gram's releases gets it with the first release that contains it. Whoever moves the pin reads each
+change's "Embedders" line, so write it before the change merges.
 
 ## Limits today
 
