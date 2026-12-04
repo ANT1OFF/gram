@@ -161,6 +161,8 @@ describe("an unconfirmed server's definition, as it is shown", () => {
       // Text that spells an escape, against the character it names.
       [args(["/srv/a\u00a0b"]), args(["/srv/a\\u{00a0}b"])],
       [args(["/srv/a\u00a0b"]), args(["/srv/aU+00A0b"])],
+      // Both quoted, so only the mark's delimiting tells them apart.
+      [args(["/srv/a b\u00a0"]), args(["/srv/a bU+00A0"])],
       [
         { name: "fs", server: { type: "http", url: "https://npx.example.test/" } },
         { name: "fs", server: { type: "stdio", command: "https://npx.example.test/" } },
