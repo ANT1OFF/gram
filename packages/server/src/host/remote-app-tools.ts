@@ -78,16 +78,16 @@ export const APP_TOOLS_HANDSHAKE: AppToolsHandshake = {
   backoffMs: 5_000,
 };
 
-/** The endpoint refused this connection itself (a revoked or unknown token): a retry can't help. */
-const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
+const TOKEN_REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404]);
 
-/** An MCP error's code or an HTTP status, the one part of a failed handshake safe to log. */
 const codeOf = (error: Error): number | undefined =>
   "code" in error && typeof error.code === "number" ? error.code : undefined;
 
 const refused = (error: Error): boolean => {
   const code = codeOf(error);
-  return error instanceof StreamableHTTPError && code !== undefined && REFUSED_STATUSES.has(code);
+  return (
+    error instanceof StreamableHTTPError && code !== undefined && TOKEN_REFUSED_STATUSES.has(code)
+  );
 };
 
 const asError = (error: unknown): Error =>
