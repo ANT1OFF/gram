@@ -1,0 +1,593 @@
+import { RECOMMENDED, type Project, type RepositoryCandidate } from "@gram/contracts";
+import { Menu } from "@base-ui/react/menu";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  ChevronDown,
+  Circle,
+  CircleAlert,
+  CircleCheck,
+  ExternalLink,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitPullRequest,
+  Globe,
+  Search,
+  type LucideIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+
+import { AgentIcon } from "@/agents/agent-display";
+import { useApi } from "@/api/context";
+import { errorMessage } from "@/api/errors";
+import { ChoiceCheck } from "@/components/choice-check";
+import { Hint } from "@/components/hint";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { CommandText } from "@/launch-checks/command-text";
+import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
+import { CopyButton } from "@/thread/copy-command";
+import { MENU_ITEM, MENU_POPUP } from "@/lib/selection";
+import { focusLost } from "@/lib/use-return-focus";
+import { cn } from "@/lib/utils";
+import { Expand, Spinner } from "@/motion";
+import { OutboundLink } from "@/panels/outbound-link";
+import { AddRepository } from "@/new-thread/add-repository";
+import { tildify } from "@/new-thread/path";
+import { useHome } from "@/new-thread/use-folder";
+import { useSaveSettings } from "@/settings/use-save-settings";
+import { useServerSettings } from "@/settings-sync/store";
+
+import { matchRepos, RECENT_LIMIT } from "./repo-search";
+import { runsWith, toolRows, type ToolRow, type ToolState } from "./tools";
+import { useFirstRunRepos } from "./first-run-repos";
+import { MoreAboutGram } from "./welcome-more";
+import { KeepRunningWelcome, RecommendedSetupWelcome, useKeepRunningAsk } from "./welcome-choices";
+import { useFirstRun, useWelcome } from "./welcome-state";
+
+/**
+ * First run, on one screen: a repository to start on, whether Claude Code and Codex are installed
+ * and signed in beside the action that opens it, and what Gram does in three rows under How it
+ * works, folded until asked for. The pick opens the new-workspace sheet on
+ * it, which marks the first run done once the workspace is made. Past CLI sessions can be picked up
+ * from here too. Gateways stay in Settings.
+ */
+export function Welcome() {
+  const shown = useFirstRun();
+  return shown ? <FirstRun /> : null;
+}
+
+function FirstRun() {
+  const api = useApi();
+  useEffect(() => {
+    useWelcome.setState({ onScreen: true });
+    return () => useWelcome.setState({ onScreen: false });
+  }, []);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const save = useSaveSettings();
+  const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<string>();
+  const [error, setError] = useState<string>();
+
+  const record = () =>
+    save({ onboarding: { welcomeSeen: true } }).catch((e: unknown) =>
+      console.error("welcome: record", e),
+    );
+
+  const mode = useServerSettings((s) => s.settings?.agents.recommendedSetup);
+  const [recommended, setRecommended] = useState(true);
+  const recommendedOn = mode === undefined ? recommended : mode.enabled;
+  const changeRecommended = (next: boolean) => {
+    if (mode === undefined) setRecommended(next);
+    else
+      void save({ agents: { recommendedSetup: { ...mode, enabled: next } } }).catch((e: unknown) =>
+        console.error("welcome: recommended setup", e),
+      );
+  };
+  const keepRunning = useKeepRunningAsk();
+  const keepRecommended = () => {
+    const agents = {
+      ...(mode === undefined
+        ? { recommendedSetup: { enabled: recommended, seen: RECOMMENDED.version } }
+        : {}),
+      ...keepRunning.patch,
+    };
+    return Object.keys(agents).length === 0
+      ? Promise.resolve()
+      : save({ agents }).then(
+          () => undefined,
+          (e: unknown) => console.error("welcome: recommended setup", e),
+        );
+  };
+
+  const start = async (project: Project) => {
+    await keepRecommended();
+    await navigate({ to: "/new-workspace", search: { repo: project.id, read: true } });
+  };
+
+  const startAt = async (root: string, known?: Project) => {
+    if (pending !== undefined) return;
+    setPending(root);
+    setError(undefined);
+    try {
+      const project = known ?? (await api.addProject(root));
+      if (known === undefined) await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await start(project);
+    } catch (e) {
+      setError(errorMessage(e) || "Couldn't add that folder.");
+    } finally {
+      setPending(undefined);
+    }
+  };
+
+  const { projects, all, listed } = useFirstRunRepos();
+  const { checks } = useLaunchChecks();
+  const noAgent = checks !== undefined && runsWith(toolRows(checks)).agents.length === 0;
+  const home = useHome();
+  const [query, setQuery] = useState("");
+  const searchable = all.length > RECENT_LIMIT;
+  const matches = matchRepos(all, query);
+  const repos = matches.slice(0, RECENT_LIMIT);
+  const [pickedRoot, setPickedRoot] = useState<string>();
+  const picked = repos.find((repo) => repo.root === pickedRoot) ?? repos[0];
+  const openRepo = (repo: RepositoryCandidate) =>
+    void startAt(
+      repo.root,
+      projects.find((project) => project.id === repo.projectId),
+    );
+
+  const chooseFolder = async () => {
+    const choose = typeof window === "undefined" ? undefined : window.gram?.chooseFolder;
+    if (choose === undefined) return setAdding(true);
+    const path = await choose({});
+    if (path !== undefined) await startAt(path);
+  };
+
+  const skip = () => {
+    useWelcome.setState({ open: false });
+    void keepRecommended().then(record);
+  };
+
+  if (!listed || !keepRunning.settled) return null;
+
+  return (
+    <section
+      aria-labelledby="welcome-title"
+      data-testid="welcome"
+      className="flex w-full max-w-2xl flex-col gap-5 rounded-xl border border-edge bg-card p-6 text-reading text-card-foreground shadow-raised"
+    >
+      <div className="flex flex-col gap-1">
+        <h2 id="welcome-title" className="font-heading text-heading">
+          Open a repository
+        </h2>
+        <p data-testid="welcome-line" className="text-reading text-muted-foreground">
+          Gram makes it a workspace, whose orchestrator hands your tasks to agents.
+        </p>
+      </div>
+      {noAgent && <Readiness lead />}
+      <div className="flex flex-col gap-2">
+        {searchable && (
+          <RepoSearch
+            query={query}
+            total={all.length}
+            listed={repos.length > 0}
+            onQuery={setQuery}
+            onOpen={() => {
+              if (picked !== undefined) openRepo(picked);
+            }}
+          />
+        )}
+        <RecentRepos
+          repos={repos}
+          home={home}
+          picked={picked}
+          pending={pending}
+          onSelect={setPickedRoot}
+          onOpen={openRepo}
+        />
+        {searchable && matches.length === 0 && (
+          <p data-testid="welcome-repos-none" className="px-3 text-meta text-muted-foreground">
+            No repository matches “{query.trim()}”. Add it below.
+          </p>
+        )}
+        {matches.length > repos.length && (
+          <p data-testid="welcome-repos-more" className="px-3 text-meta text-muted-foreground">
+            {matches.length - repos.length} more. Type to narrow the list.
+          </p>
+        )}
+        {picked !== undefined && (
+          <AddRepositoryMenu
+            disabled={pending !== undefined}
+            onFolder={() => void chooseFolder()}
+            onClone={() => setAdding(true)}
+          />
+        )}
+        <Expand open={adding}>
+          {adding && <AddRepository onAdded={(project) => start(project)} />}
+        </Expand>
+      </div>
+      <RecommendedSetupWelcome on={recommendedOn} onChange={changeRecommended} />
+      {keepRunning.asked && (
+        <KeepRunningWelcome answer={keepRunning.answer} onAnswer={keepRunning.setAnswer} />
+      )}
+      <div className="flex flex-col gap-3">
+        <div data-testid="welcome-actions" className="flex flex-wrap items-center gap-2">
+          {picked !== undefined ? (
+            <Button
+              type="button"
+              data-testid="welcome-open"
+              data-setup={noAgent ? "true" : undefined}
+              variant={noAgent ? "outline" : "default"}
+              disabled={pending !== undefined}
+              onClick={() => openRepo(picked)}
+            >
+              {pending === picked.root ? (
+                <Spinner aria-hidden data-icon="inline-start" />
+              ) : (
+                <FolderGit2 data-icon="inline-start" />
+              )}
+              {noAgent ? `Set up ${picked.name}` : `Open ${picked.name}`}
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                data-testid="welcome-open-folder"
+                variant={noAgent ? "outline" : "default"}
+                disabled={pending !== undefined}
+                onClick={() => void chooseFolder()}
+              >
+                Open a folder…
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                aria-expanded={adding}
+                disabled={pending !== undefined}
+                onClick={() => setAdding((open) => !open)}
+              >
+                Clone from GitHub
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant={picked === undefined || noAgent ? "ghost" : "outline"}
+            data-testid="welcome-skip"
+            onClick={skip}
+          >
+            Skip
+          </Button>
+        </div>
+        {error !== undefined && (
+          <p role="alert" className="text-meta text-destructive">
+            {error}
+          </p>
+        )}
+        {!noAgent && <Readiness />}
+        {picked !== undefined && !noAgent && (
+          <p data-testid="welcome-next" className="text-meta text-muted-foreground">
+            Next: choose how much it may do on its own. Its orchestrator then surveys {picked.name}{" "}
+            and suggests first tasks; nothing starts until you pick one.
+          </p>
+        )}
+      </div>
+      <MoreAboutGram />
+    </section>
+  );
+}
+
+function AddRepositoryMenu({
+  disabled,
+  onFolder,
+  onClone,
+}: {
+  disabled: boolean;
+  onFolder: () => void;
+  onClone: () => void;
+}) {
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        disabled={disabled}
+        data-testid="welcome-add"
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="self-start text-muted-foreground"
+          />
+        }
+      >
+        Add repository
+        <ChevronDown data-icon="inline-end" />
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="bottom" align="start" sideOffset={4} className="isolate z-50">
+          <Menu.Popup className={MENU_POPUP}>
+            <Menu.Item className={MENU_ITEM} data-testid="welcome-open-folder" onClick={onFolder}>
+              <FolderOpen aria-hidden />
+              Open a folder…
+            </Menu.Item>
+            <Menu.Item className={MENU_ITEM} data-testid="welcome-clone" onClick={onClone}>
+              <Globe aria-hidden />
+              Clone from GitHub
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+function RepoSearch({
+  query,
+  total,
+  listed,
+  onQuery,
+  onOpen,
+}: {
+  query: string;
+  total: number;
+  listed: boolean;
+  onQuery: (query: string) => void;
+  onOpen: () => void;
+}) {
+  const focusFree = useCallback((input: HTMLInputElement | null) => {
+    if (input !== null && focusLost()) input.focus();
+  }, []);
+  return (
+    <label className="flex h-8 items-center gap-2 rounded-md border border-border bg-background px-2 text-meta focus-within:focus-ring">
+      <Search aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+      <input
+        ref={focusFree}
+        type="search"
+        data-testid="welcome-repo-search"
+        aria-label="Find a repository"
+        aria-controls={listed ? "welcome-repos" : undefined}
+        placeholder={`Find a repository among ${total}`}
+        value={query}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => onQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            document
+              .querySelector<HTMLElement>('#welcome-repos [role=radio][aria-checked="true"]')
+              ?.focus();
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            onOpen();
+          } else if (event.key === "Escape" && query !== "") {
+            event.preventDefault();
+            event.stopPropagation();
+            onQuery("");
+          }
+        }}
+        className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+      />
+    </label>
+  );
+}
+
+function RecentRepos({
+  repos,
+  home,
+  picked,
+  pending,
+  onSelect,
+  onOpen,
+}: {
+  repos: readonly RepositoryCandidate[];
+  home: string | undefined;
+  picked: RepositoryCandidate | undefined;
+  pending: string | undefined;
+  onSelect: (root: string) => void;
+  onOpen: (repo: RepositoryCandidate) => void;
+}) {
+  if (repos.length === 0) return null;
+  const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step =
+      event.key === "ArrowDown" || event.key === "ArrowRight"
+        ? 1
+        : event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? -1
+          : 0;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onOpen(repos[index]!);
+      return;
+    }
+    if (step === 0) return;
+    event.preventDefault();
+    const next = (index + step + repos.length) % repos.length;
+    onSelect(repos[next]!.root);
+    const list = event.currentTarget.closest("[role=radiogroup]");
+    list?.querySelectorAll<HTMLElement>("[role=radio]")[next]?.focus();
+  };
+  return (
+    <div
+      id="welcome-repos"
+      role="radiogroup"
+      aria-label="Repositories"
+      data-testid="welcome-repos"
+      className="flex flex-col gap-0.5"
+    >
+      {repos.map((repo, index) => {
+        const checked = repo.root === picked?.root;
+        return (
+          <button
+            key={repo.projectId ?? repo.root}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            data-testid="welcome-repo"
+            disabled={pending !== undefined}
+            onClick={() => onSelect(repo.root)}
+            onDoubleClick={() => onOpen(repo)}
+            onKeyDown={(event) => move(event, index)}
+            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left outline-none hover:row-cursor focus-visible:focus-ring-inset disabled:opacity-60 aria-checked:choice-selected"
+          >
+            {pending === repo.root ? (
+              <Spinner aria-hidden className="size-icon-row shrink-0" />
+            ) : (
+              <FolderGit2 aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+            )}
+            <span className="shrink-0 text-body-strong whitespace-nowrap">{repo.name}</span>
+            <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">
+              {tildify(repo.root, home)}
+            </span>
+            <ChoiceCheck checked={checked} className="ml-auto" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const STATE: Readonly<Record<ToolState, { icon: LucideIcon; words: string; className: string }>> = {
+  ready: { icon: CircleCheck, words: "Ready", className: "text-success" },
+  attention: { icon: CircleAlert, words: "Needs sign-in", className: "text-foreground" },
+  missing: { icon: CircleAlert, words: "Not installed", className: "text-warning" },
+  optional: { icon: Circle, words: "Not installed", className: "text-muted-foreground" },
+};
+
+const GH_FOR = "For pull requests and their checks";
+
+function Readiness({ lead = false }: { lead?: boolean }) {
+  const { checks, recheck } = useLaunchChecks();
+  const [checking, setChecking] = useState(false);
+  if (checks === undefined) {
+    return (
+      <p role="status" data-testid="welcome-agents" className="text-meta text-muted-foreground">
+        Checking your agents…
+      </p>
+    );
+  }
+  const all = toolRows(checks);
+  const { ready, agents, words } = runsWith(all);
+  const rows = all
+    .filter((row) => row.state !== "ready")
+    .toSorted((a, b) => Number(a.state === "optional") - Number(b.state === "optional"));
+  const signIn = rows.some(
+    (row) => (row.tool === "claude" || row.tool === "codex") && row.state === "attention",
+  );
+  const primary =
+    lead && !signIn ? rows.find((row) => row.installUrl !== undefined)?.tool : undefined;
+  const checkLeads = lead && primary === undefined;
+  const again = () => {
+    setChecking(true);
+    recheck()
+      .catch((error: unknown) => console.error("welcome: re-check tools", error))
+      .finally(() => setChecking(false));
+  };
+  return (
+    <div
+      data-testid="welcome-agents"
+      data-ready={ready}
+      className="flex flex-col gap-1 rounded-md bg-accent/60 px-3 py-2 text-meta"
+    >
+      <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
+        <span
+          data-testid="welcome-runs-with"
+          data-ready={ready}
+          className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"
+        >
+          {ready ? (
+            agents.map((agent) => <AgentIcon key={agent} agent={agent} className="size-icon-row" />)
+          ) : (
+            <CircleAlert aria-hidden className="size-icon-row shrink-0" />
+          )}
+          {words}
+        </span>
+        {rows.length > 0 && (
+          <Button
+            size="xs"
+            variant={checkLeads ? "default" : "ghost"}
+            className="ml-auto"
+            pending={checking}
+            pendingLabel="Checking…"
+            onClick={again}
+          >
+            Check again
+          </Button>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <ul aria-label="Tools to set up" className="flex flex-col">
+          {rows.map((row) => (
+            <ToolLine key={row.tool} row={row} primary={row.tool === primary} />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function ToolLine({ row, primary = false }: { row: ToolRow; primary?: boolean }) {
+  const state = STATE[row.state];
+  const Icon = state.icon;
+  const needed = row.state === "missing" || row.state === "attention";
+  const note = row.tool === "gh" ? GH_FOR : undefined;
+  return (
+    <li
+      data-state={row.state}
+      data-tool={row.tool}
+      className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-0.5 py-0.5"
+    >
+      <Hint
+        label={<CommandText text={row.detail} />}
+        render={
+          <span
+            tabIndex={0}
+            className="flex items-center gap-1.5 rounded-sm text-muted-foreground outline-none focus-visible:focus-ring"
+          />
+        }
+      >
+        {row.tool === "claude" || row.tool === "codex" ? (
+          <AgentIcon agent={row.tool} className="size-icon-row" />
+        ) : row.tool === "gh" ? (
+          <GitPullRequest aria-hidden className="size-icon-row" />
+        ) : (
+          <GitBranch aria-hidden className="size-icon-row" />
+        )}
+        <span className={needed ? "font-medium text-foreground" : undefined}>{row.name}</span>
+        <Icon aria-hidden className={cn("ml-1 size-icon-chip", state.className)} />
+        <span>{state.words}</span>
+        {note !== undefined && <span>· {note}</span>}
+        <span className="sr-only">: {row.detail.replaceAll("`", "")}</span>
+      </Hint>
+      {row.installUrl !== undefined && (
+        <OutboundLink
+          href={row.installUrl}
+          title={`How to install ${row.name}`}
+          className={buttonVariants({
+            size: "xs",
+            variant: primary ? "default" : needed ? "outline" : "ghost",
+            className: cn("ml-auto", !needed && "text-muted-foreground"),
+          })}
+        >
+          Install {row.name}
+          <ExternalLink data-icon="inline-end" aria-hidden />
+        </OutboundLink>
+      )}
+      {needed && (
+        <p
+          data-testid="welcome-remedy"
+          className="flex basis-full items-start gap-1.5 pl-5.5 text-muted-foreground"
+        >
+          <span className="min-w-0">
+            <CommandText text={row.detail} />
+          </span>
+          {row.installCommand !== undefined && (
+            <CopyButton command={row.installCommand} testId={`welcome-copy-${row.tool}`} />
+          )}
+        </p>
+      )}
+    </li>
+  );
+}

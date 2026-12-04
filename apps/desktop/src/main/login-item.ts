@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
+
+import { errnoCode, type LaunchAtLogin } from "@gram/contracts";
+
+import { appImageOrigin, nodeExecFs, type ExecFs } from "./appimage-origin.ts";
+
+/** The argument a Windows or Linux login launch carries; macOS reports a login launch itself. */
+export const LOGIN_ARG = "--launched-at-login";
+
+/** macOS System Settings → General → Login Items. */
+export const LOGIN_ITEMS_SETTINGS_URL =
+  "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
+
+/** The slice of Electron's `app` this needs. */
+export interface LoginItemApi {
+  getLoginItemSettings(options?: { readonly args?: string[] }): {
+    readonly openAtLogin: boolean;
+    readonly wasOpenedAtLogin?: boolean;
+    readonly status?: string;
+  };
+  setLoginItemSettings(settings: { readonly openAtLogin: boolean; readonly args?: string[] }): void;
+}
+
+/** Linux's login item: an XDG autostart entry, and what it launches. */
+export interface Autostart {
+  /** The executable to start: the AppImage itself (`$APPIMAGE`), else the installed binary. */
+  readonly exec: string;
+  /** The entry's text; undefined when there is none. Throws when one is there but can't be read. */
+  read(): string | undefined;
+  write(text: string): void;
+  remove(): void;
+  /** Whether an executable an entry names is still there. */
+  exists(path: string): boolean;
+}
+
+export type { ExecFs } from "./appimage-origin.ts";
+
+/**
+ * What a login launch starts, or undefined when nothing lasting can be named: the AppImage file
+ * when this process runs from that AppImage (`appImageOrigin`, which an inherited `$APPIMAGE`
+ * never satisfies: a .deb install started from another AppImage's terminal would otherwise point
+ * the entry at that app); nothing when it runs from a mount without a usable `$APPIMAGE`, which is
+ * gone by the next login; otherwise the binary itself.
+ */
+export const autostartExec = (
+  env: Readonly<Record<string, string | undefined>>,
+  execPath: string,
+  fs: ExecFs = nodeExecFs,
+): string | undefined => {
+  const origin = appImageOrigin(env, execPath, fs);
+  return origin.fromMount ? origin.appImage : execPath;
+};
+
+/**
+ * One argument of a desktop entry's `Exec` key, as the Desktop Entry spec reads it back. `%` is
+ * doubled everywhere, since field codes start with it. Anything beyond plain path characters is
+ * double-quoted, with `"`, `` ` ``, `$` and `\` backslash-escaped inside; the key is also a string
+ * value, whose own escapes are undone first, so every backslash is then doubled once more.
+ */
+export const desktopExecArg = (arg: string): string => {
+  // oxlint-disable-next-line no-control-regex -- control characters are what this refuses
+  if (/[\u0000-\u001f\u007f]/.test(arg))
+    throw new Error("the app's path can't be started at login");
+  const percent = arg.replaceAll("%", "%%");
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(percent)) return percent;
+  return `"${percent.replace(/(["`$\\])/g, "\\$1")}"`.replaceAll("\\", "\\\\");
+};
+
+const GRAM_ENTRY_MARK = "X-Gram-Autostart=true";
+
+/** The autostart entry that starts `exec` at login, marked as a login launch. */
+export const autostartEntry = (exec: string): string =>
+  [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Name=Gram",
+    "Comment=Starts Gram when you log in",
+    `Exec=${desktopExecArg(exec)} ${LOGIN_ARG}`,
+    "Icon=gram",
+    "Terminal=false",
+    "X-GNOME-Autostart-enabled=true",
+    GRAM_ENTRY_MARK,
+    "",
+  ].join("\n");
+
+/** Whether `text` is an entry Gram wrote: marked, or (before the mark) Gram's name and argument. */
+export const isGramEntry = (text: string): boolean =>
+  text.split(/\r?\n/).includes(GRAM_ENTRY_MARK) ||
+  (/^Name=Gram\s*$/m.test(text) && new RegExp(`^Exec=.* ${LOGIN_ARG}\\s*$`, "m").test(text));
+
+/**
+ * The executable an `Exec` line names when it has the one shape Gram writes: one argument, quoted
+ * as `desktopExecArg` quotes it, then `--launched-at-login`. Undefined for anything a person wrote
+ * (an `env` prefix, more arguments), which Gram then leaves as it is.
+ */
+export const gramExecTarget = (line: string): string | undefined => {
+  const rest = /^Exec=(.*) --launched-at-login\s*$/.exec(line)?.[1];
+  if (rest === undefined) return undefined;
+  const target =
+    rest.length >= 2 && rest.startsWith('"') && rest.endsWith('"')
+      ? rest
+          .slice(1, -1)
+          .replaceAll("\\\\", "\\")
+          .replace(/\\(["`$\\])/g, "$1")
+          .replaceAll("%%", "%")
+      : rest.replaceAll("%%", "%");
+  try {
+    return desktopExecArg(target) === rest ? target : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const EXEC_LINE = /^Exec=.*$/m;
+
+/** Why turning the setting on or off leaves a `gram.desktop` that isn't Gram's alone. */
+export const FOREIGN_ENTRY_MESSAGE =
+  "~/.config/autostart/gram.desktop isn't one Gram wrote, so Gram leaves it alone. Change or remove it in your desktop's autostart settings.";
+
+/** Whether an autostart entry runs at login: there, and not hidden or switched off by the desktop. */
+export const autostartEnabled = (text: string | undefined): boolean =>
+  text !== undefined &&
+  /^\[Desktop Entry\]/m.test(text) &&
+  !/^Hidden\s*=\s*true\s*$/im.test(text) &&
+  !/^X-GNOME-Autostart-enabled\s*=\s*false\s*$/im.test(text);
+
+/**
+ * The autostart entry at `path`, read and written synchronously in main. A write goes to a temp
+ * file beside it, renamed over it, so a crash leaves the old entry or the new one, never half of
+ * one; the temp name doesn't end in `.desktop`, so no desktop runs it.
+ */
+export const fileAutostart = (path: string, exec: string): Autostart => ({
+  exec,
+  read: () => {
+    try {
+      return readFileSync(path, "utf8");
+    } catch (error) {
+      if (errnoCode(error) === "ENOENT") return undefined;
+      throw error;
+    }
+  },
+  write: (text) => {
+    let target = path;
+    try {
+      if (lstatSync(path).isSymbolicLink()) target = realpathSync(path);
+    } catch (_noEntryYetOrADanglingLinkWrittenAt) {}
+    mkdirSync(dirname(target), { recursive: true });
+    const temp = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+    try {
+      writeFileSync(temp, text, { flag: "wx", mode: 0o644 });
+      renameSync(temp, target);
+    } catch (error) {
+      rmSync(temp, { force: true });
+      throw error;
+    }
+  },
+  remove: () => rmSync(path, { force: true }),
+  exists: (target) => existsSync(target),
+});
+
+export interface LoginItem {
+  /** The setting; null where it isn't offered. */
+  state(): LaunchAtLogin | null;
+  /** Registers or removes the login item, and reads back what the OS kept. */
+  set(enabled: boolean): LaunchAtLogin | null;
+  /** Whether this process is a login launch, which starts with its windows hidden. */
+  readonly launchedAtLogin: boolean;
+  openSettings(): Promise<boolean>;
+}
+
+/**
+ * The login item for an installed app on macOS or Windows, or the autostart entry on Linux. A
+ * development run would register the bare Electron binary, so it doesn't offer the setting, and
+ * neither does Linux without an `autostart`; a login launch there is never assumed.
+ */
+export function createLoginItem(deps: {
+  readonly api: LoginItemApi;
+  readonly platform: NodeJS.Platform;
+  readonly packaged: boolean;
+  readonly argv: readonly string[];
+  readonly openExternal: (url: string) => Promise<void>;
+  /** Linux's autostart entry; absent elsewhere. */
+  readonly autostart?: Autostart;
+}): LoginItem {
+  const { api, platform } = deps;
+  const autostart = platform === "linux" ? deps.autostart : undefined;
+  const supported =
+    deps.packaged && (platform === "darwin" || platform === "win32" || autostart !== undefined);
+  const args = platform === "win32" ? { args: [LOGIN_ARG] } : {};
+
+  if (supported && autostart !== undefined) {
+    try {
+      const text = autostart.read();
+      const line = text === undefined ? undefined : EXEC_LINE.exec(text)?.[0];
+      const stale = line === undefined ? undefined : gramExecTarget(line);
+      if (
+        text !== undefined &&
+        isGramEntry(text) &&
+        autostartEnabled(text) &&
+        stale !== undefined &&
+        isAbsolute(stale) &&
+        stale !== autostart.exec &&
+        !autostart.exists(stale)
+      ) {
+        const fresh = EXEC_LINE.exec(autostartEntry(autostart.exec))![0];
+        autostart.write(text.replace(EXEC_LINE, () => fresh));
+      }
+    } catch (_unreadableAPathThatCantGoInAnEntry) {}
+  }
+
+  const readEntry = (): string | undefined | "foreign" => {
+    try {
+      return autostart?.read();
+    } catch {
+      return "foreign";
+    }
+  };
+
+  const state = (): LaunchAtLogin | null => {
+    if (!supported) return null;
+    if (autostart !== undefined) {
+      const text = readEntry();
+      return { enabled: text !== "foreign" && autostartEnabled(text), needsApproval: false };
+    }
+    const settings = api.getLoginItemSettings(args);
+    const needsApproval = platform === "darwin" && settings.status === "requires-approval";
+    return { enabled: settings.openAtLogin || needsApproval, needsApproval };
+  };
+
+  let launchedAtLogin = false;
+  if (supported) {
+    launchedAtLogin =
+      platform === "darwin"
+        ? api.getLoginItemSettings().wasOpenedAtLogin === true
+        : deps.argv.includes(LOGIN_ARG);
+  }
+
+  return {
+    state,
+    set(enabled) {
+      if (!supported) return null;
+      if (autostart !== undefined) {
+        const text = readEntry();
+        if (text === "foreign" || (text !== undefined && !isGramEntry(text)))
+          throw new Error(FOREIGN_ENTRY_MESSAGE);
+        if (enabled) autostart.write(autostartEntry(autostart.exec));
+        else if (text !== undefined) autostart.remove();
+      } else {
+        api.setLoginItemSettings({ openAtLogin: enabled, ...args });
+      }
+      return state();
+    },
+    launchedAtLogin,
+    async openSettings() {
+      if (platform !== "darwin") return false;
+      try {
+        await deps.openExternal(LOGIN_ITEMS_SETTINGS_URL);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+/**
+ * Whether a launch starts with its windows hidden: a login launch with a way back. On macOS the
+ * Dock icon (and the menu bar item, when shown) is one; on Windows and Linux a hidden window leaves
+ * the taskbar, so only the tray icon is, and without it the windows show as usual.
+ */
+export const startsHidden = (
+  platform: NodeJS.Platform,
+  launchedAtLogin: boolean,
+  keepInTray: boolean,
+): boolean => launchedAtLogin && (platform === "darwin" || keepInTray);

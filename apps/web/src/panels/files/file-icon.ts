@@ -1,0 +1,109 @@
+import {
+  File,
+  FileArchive,
+  FileBraces,
+  FileCode,
+  FileCog,
+  FileImage,
+  FileKey,
+  FileLock,
+  FileSpreadsheet,
+  FileSymlink,
+  FileTerminal,
+  FileText,
+  FileType,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  type LucideIcon,
+} from "lucide-react";
+
+export interface FileIcon {
+  readonly icon: LucideIcon;
+  /**
+   * A theme text colour: the muted one for every kind. The glyph's shape tells files apart; the
+   * status colours mean a status, never a file type (DESIGN.md).
+   */
+  readonly tone: string;
+}
+
+const MUTED = "text-muted-foreground";
+
+const byExtension: ReadonlyArray<readonly [readonly string[], FileIcon]> = [
+  [["md", "mdx", "markdown", "txt", "rst", "adoc"], { icon: FileText, tone: MUTED }],
+  [["json", "jsonc", "json5"], { icon: FileBraces, tone: MUTED }],
+  [
+    [
+      "ts",
+      "tsx",
+      "mts",
+      "cts",
+      "js",
+      "jsx",
+      "mjs",
+      "cjs",
+      "py",
+      "rs",
+      "go",
+      "swift",
+      "kt",
+      "java",
+      "rb",
+      "c",
+      "h",
+      "cc",
+      "cpp",
+      "hpp",
+      "cs",
+      "php",
+      "vue",
+      "svelte",
+      "zig",
+      "lua",
+      "dart",
+      "scala",
+    ],
+    { icon: FileCode, tone: MUTED },
+  ],
+  [["css", "scss", "sass", "less", "html", "htm", "xml", "svg"], { icon: FileCode, tone: MUTED }],
+  [["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd"], { icon: FileTerminal, tone: MUTED }],
+  [["yaml", "yml", "toml", "ini", "cfg", "conf", "properties"], { icon: FileCog, tone: MUTED }],
+  [["lock", "lockb"], { icon: FileLock, tone: MUTED }],
+  [
+    ["png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "heic"],
+    { icon: FileImage, tone: MUTED },
+  ],
+  [["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar"], { icon: FileArchive, tone: MUTED }],
+  [["csv", "tsv", "xlsx", "xls", "ods"], { icon: FileSpreadsheet, tone: MUTED }],
+  [["ttf", "otf", "woff", "woff2"], { icon: FileType, tone: MUTED }],
+  [["pem", "key", "crt", "p12"], { icon: FileKey, tone: MUTED }],
+];
+
+const extensions = new Map(
+  byExtension.flatMap(([names, icon]) => names.map((name) => [name, icon] as const)),
+);
+
+const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"]);
+
+/**
+ * The icon and colour a file tree row shows for `name`: by what the file is (git metadata, a
+ * lockfile, an env file, a dotfile's config) before its extension.
+ */
+export function fileIcon(
+  name: string,
+  kind: "file" | "dir" | "symlink" | (string & {}),
+  expanded = false,
+): FileIcon {
+  if (kind === "dir") return { icon: expanded ? FolderOpen : Folder, tone: MUTED };
+  if (kind === "symlink") return { icon: FileSymlink, tone: MUTED };
+  const lower = name.toLowerCase();
+  if (lower.startsWith(".git")) return { icon: GitBranch, tone: MUTED };
+  if (LOCKFILES.has(lower)) return { icon: FileLock, tone: MUTED };
+  if (lower === ".env" || lower.startsWith(".env.")) return { icon: FileKey, tone: MUTED };
+  const dot = lower.lastIndexOf(".");
+  const extension = dot > 0 ? lower.slice(dot + 1) : undefined;
+  const known = extension === undefined ? undefined : extensions.get(extension);
+  if (known) return known;
+  if (dot === 0) return { icon: FileCog, tone: MUTED };
+  return { icon: File, tone: MUTED };
+}

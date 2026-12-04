@@ -1,0 +1,650 @@
+import {
+  ThreadRpcs,
+  effectiveCheckout,
+  GitError,
+  hideDoc,
+  InvalidState,
+  KEPT_WORK_GONE_CODE,
+  isLocalHost,
+  checkoutRequestHost,
+  type HostId,
+  LOCAL_HOST_ID,
+  machineOfProject,
+  machineProjectRoot,
+  NotFound,
+  ThreadId,
+  waitsFor,
+  type Thread,
+  type CheckoutRequest,
+  type TaskChipData,
+  type UserInput,
+} from "@gram/contracts";
+import {
+  Checkpoints,
+  checkpointRef,
+  git as runGit,
+  Pr,
+  Proc,
+  samePath,
+  sanitizeBase,
+} from "@gram/git";
+import { trustArrived } from "../../host/move-end.ts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { randomUUID } from "node:crypto";
+import { isAbsolute, join } from "node:path";
+import { attachmentsDir, withDraftAttachments } from "../../attachments/attachments.ts";
+import { ServerConfig } from "../../config.ts";
+import { LentDeviceTurns } from "../../device/turns.ts";
+import { ActingPerson } from "../../embedding/person.ts";
+import { EventHub } from "../../events/event-hub.ts";
+import { expandHome, resolveFolder } from "../../fs/folders.ts";
+import { deleteMergedBranch } from "../../git/branch-cleanup.ts";
+import { GitStatePublisher } from "../../git/publisher.ts";
+import { restoreThreadWorktree } from "../../git/restore-worktree.ts";
+import { forkHostRefusal } from "../../runtime/history-plans.ts";
+import { Orchestration } from "../../orchestration/service.ts";
+import { ThreadStore } from "../../persistence/thread-store.ts";
+import { resumeAfterMachineLost } from "../../runtime/machine-lost.ts";
+import { ThreadPlans } from "../../plans/service.ts";
+import { ThreadPorts } from "../../ports/service.ts";
+import { endCheckpointId } from "../../git/turn-hooks.ts";
+import { GitRefresh } from "../../git/platform.ts";
+import { makeTurnUndo } from "../../git/turn-undo.ts";
+import { closeAtRest } from "../../runtime/close-at-rest.ts";
+import { TerminalGate } from "../../terminal/gate.ts";
+import { makeThreadCreator, prepareWithOthers } from "../../runtime/create-in-checkout.ts";
+import { CheckoutService } from "../../runtime/hooks.ts";
+import { WorkerHosts } from "../../host/worker-host.ts";
+import { RemoteHosts } from "../../host/remote-hosts.ts";
+import { restoreFromBranch, savedDiffOf } from "../../host/stop-resume.ts";
+import { isLocalApp } from "../../http/local-app.ts";
+import { profileStarter } from "../../thread-profiles/service.ts";
+
+/** What a phone, or any caller but the local app, hears when it asks for a machine folder. */
+export const MACHINE_FOLDER_LOCAL_ONLY =
+  "A chat in a folder on another machine starts only from the Gram app on this computer.";
+
+/** What a signed-in person hears when they name the id of a thread they start from a profile. */
+export const PERSON_NAMES_NO_ID =
+  "A thread started from a profile by a signed-in person gets its own id. Leave threadId out.";
+import { ThreadRuntimes, type ForkPlan } from "../../runtime/thread-runtimes.ts";
+import type { Handlers } from "./common.ts";
+import { clientInput } from "../../runtime/user-input.ts";
+import { makeRespondHandlers } from "./respond.ts";
+import { taskCheckoutRequest } from "./task-checkout.ts";
+
+const messageRpcs = [...ThreadRpcs.requests.values()];
+const sendRpc = messageRpcs.find((rpc) => rpc._tag === "thread.send")!;
+const steerRpc = messageRpcs.find((rpc) => rpc._tag === "thread.steer")!;
+const queueSteerRpc = messageRpcs.find((rpc) => rpc._tag === "thread.queue.steer")!;
+
+/**
+ * The checkouts a close holds while it removes a worktree: the worktree `checkouts.release` deletes,
+ * and the checkout the thread follows the agent in when that's elsewhere.
+ */
+export const heldForRemoval = (
+  thread: Pick<Thread, "checkout" | "currentCheckout">,
+  removing: boolean,
+): Array<string> => {
+  if (!removing || thread.checkout.kind !== "worktree") return [];
+  const effective = effectiveCheckout(thread).path;
+  return samePath(effective, thread.checkout.path)
+    ? [thread.checkout.path]
+    : [thread.checkout.path, effective];
+};
+
+/** `thread.*`, `task.*` and `ui.showPanel`. */
+export const threadHandlers = Effect.gen(function* () {
+  const runtimes = yield* ThreadRuntimes;
+  const store = yield* ThreadStore;
+  const plans = yield* ThreadPlans;
+  const hub = yield* EventHub;
+  const checkouts = yield* CheckoutService;
+  const hosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
+  const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
+  const checkpoints = yield* Checkpoints;
+  const config = yield* ServerConfig;
+  const pr = yield* Effect.serviceOption(Pr);
+  const proc = yield* Effect.serviceOption(Proc);
+  const publisher = yield* Effect.serviceOption(GitStatePublisher);
+  const releaseWatchers = Option.match(publisher, {
+    onNone: () => Effect.void,
+    onSome: (git) => git.sync,
+  });
+  const ports = Option.getOrUndefined(yield* Effect.serviceOption(ThreadPorts));
+  const deviceTurns = Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns));
+  const gate = Option.getOrUndefined(yield* Effect.serviceOption(TerminalGate));
+  const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
+  const holdWatch = (path: string) =>
+    Option.match(publisher, {
+      onNone: () => Effect.succeed(Effect.void),
+      onSome: (git) => git.hold(path),
+    });
+
+  const commitOf = (path: string, ref: string) =>
+    Option.match(proc, {
+      onNone: () => Effect.succeed<string | undefined>(undefined),
+      onSome: (service) =>
+        Effect.gen(function* () {
+          if ((yield* sanitizeBase(path, ref)) === undefined) return undefined;
+          const out = yield* runGit(path, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `${ref.trim()}^{commit}`,
+          ]);
+          return out.status === 0 ? out.stdout.trim() || undefined : undefined;
+        }).pipe(
+          Effect.orElseSucceed(() => undefined),
+          Effect.provideService(Proc, service),
+        ),
+    });
+
+  const gitRefresh = yield* Effect.serviceOption(GitRefresh);
+  const undoTurn = makeTurnUndo({
+    store,
+    runtimes,
+    checkpoints,
+    ...(Option.isSome(gitRefresh)
+      ? { refresh: (cwd: string) => gitRefresh.value.request(cwd, false) }
+      : {}),
+  });
+
+  const machineProject = (hostId: HostId) =>
+    Effect.gen(function* () {
+      const root = machineProjectRoot(hostId);
+      const named =
+        hosts === undefined
+          ? undefined
+          : yield* hosts.get(hostId).pipe(
+              Effect.map((host) => host.name),
+              Effect.orElseSucceed(() => undefined),
+            );
+      yield* store.ensureProject({ root, name: named ?? hostId });
+      return root;
+    });
+
+  const creator = makeThreadCreator({ store, checkouts, runtimes });
+  const profiles = yield* profileStarter;
+  const prepareCheckout = creator.prepare;
+
+  const prepareForkCheckout = (plan: ForkPlan, request: CheckoutRequest) =>
+    Effect.gen(function* () {
+      const { source } = plan;
+      const project = (yield* store.listProjects).find((p) => p.id === source.projectId);
+      if (project === undefined) {
+        return yield* new NotFound({ entity: "project", id: source.projectId });
+      }
+      const branched =
+        request.kind === "newWorktree" &&
+        request.base === undefined &&
+        source.checkout.branch !== undefined
+          ? { ...request, base: source.checkout.branch }
+          : request;
+      const checkout = yield* prepareCheckout(branched, project.root).pipe(
+        Effect.catchTag("CheckoutInUse", (e) =>
+          Effect.fail(new InvalidState({ message: e.message })),
+        ),
+      );
+      if (
+        request.kind === "newWorktree" &&
+        plan.turnId !== undefined &&
+        isLocalHost(checkout) &&
+        isLocalHost(source.checkout)
+      ) {
+        const checkpoint = plan.role === "user" ? plan.turnId : endCheckpointId(plan.turnId);
+        yield* checkpoints
+          .restoreFiles(checkout.path, checkpointRef(source.id, checkpoint))
+          .pipe(
+            Effect.catch((e) =>
+              Effect.logWarning("couldn't restore the fork point's files").pipe(
+                Effect.annotateLogs({ threadId: source.id, cause: e.message }),
+              ),
+            ),
+          );
+      }
+      return checkout;
+    });
+
+  const setTaskStatus = (
+    threadId: Parameters<typeof store.getTask>[0],
+    taskId: Parameters<typeof store.getTask>[1],
+    status: TaskChipData["status"],
+  ) =>
+    Effect.gen(function* () {
+      const { messageId, task } = yield* store.getTask(threadId, taskId);
+      if (task.status !== "offered") {
+        return yield* new InvalidState({ message: `task is already ${task.status}`, threadId });
+      }
+      const next: TaskChipData = { ...task, status };
+      yield* store.putTask(threadId, messageId, next);
+      yield* runtimes.updateDataPart(threadId, messageId, {
+        type: "data-task-chip",
+        id: task.id,
+        data: next,
+      });
+      return next;
+    });
+
+  return {
+    "thread.create": (
+      {
+        projectRoot,
+        checkout,
+        model,
+        mode,
+        title,
+        input: sentInput,
+        resumeSessionId,
+        codexHome,
+        draftId,
+        alsoIn,
+      },
+      call?: { readonly headers?: Readonly<Record<string, string | undefined>> },
+    ) =>
+      Effect.gen(function* () {
+        const input = sentInput === undefined ? undefined : clientInput(sentInput);
+        if (checkout.kind === "machineFolder" && !isLocalApp(call?.headers)) {
+          return yield* new InvalidState({ message: MACHINE_FOLDER_LOCAL_ONLY });
+        }
+        if (resumeSessionId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(resumeSessionId)) {
+          return yield* new InvalidState({ message: `Not a session id: ${resumeSessionId}` });
+        }
+        if (checkout.kind === "machineFolder" && resumeSessionId !== undefined) {
+          return yield* new InvalidState({
+            message: "A past session resumes on this machine, not in a folder on another.",
+          });
+        }
+        const root =
+          checkout.kind === "machineFolder"
+            ? yield* machineProject(checkout.hostId)
+            : yield* resolveFolder(projectRoot);
+        const request: CheckoutRequest =
+          checkout.kind === "existingWorktree"
+            ? { ...checkout, path: yield* resolveFolder(checkout.path) }
+            : checkout;
+        const others = alsoIn ?? [];
+        if (others.length > 0 && checkout.kind === "machineFolder") {
+          return yield* new InvalidState({
+            message: "A thread in a folder on another machine uses that folder alone.",
+          });
+        }
+        const otherRoots: Array<string> = [];
+        for (const other of others) {
+          const folder = yield* resolveFolder(other);
+          if (folder !== root && !otherRoots.includes(folder)) otherRoots.push(folder);
+        }
+        const {
+          checkout: resolved,
+          extraCheckouts,
+          additionalDirectories,
+        } = yield* prepareWithOthers(
+          { prepare: prepareCheckout, discard: checkouts.discard },
+          request,
+          root,
+          otherRoots,
+        );
+        const id = Schema.decodeSync(ThreadId)(randomUUID());
+        const create = (firstInput: UserInput | undefined) =>
+          runtimes.create({
+            id,
+            projectRoot: root,
+            checkout: resolved,
+            ...(extraCheckouts.length === 0 ? {} : { extraCheckouts }),
+            ...(additionalDirectories.length === 0 ? {} : { additionalDirectories }),
+            ...(model === undefined ? {} : { model }),
+            ...(mode === undefined ? {} : { mode }),
+            ...(title === undefined ? {} : { title }),
+            ...(firstInput === undefined ? {} : { input: firstInput }),
+            ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
+            ...(codexHome === undefined ? {} : { codexHome }),
+          });
+        return yield* draftId === undefined
+          ? create(input)
+          : withDraftAttachments(attachmentsDir(config.dataDir), draftId, id, input, create);
+      }),
+    "thread.createFromProfile": ({ profile, threadId }) =>
+      Effect.gen(function* () {
+        if (threadId !== undefined && (yield* ActingPerson) !== undefined)
+          return yield* new InvalidState({ message: PERSON_NAMES_NO_ID });
+        return yield* profiles.start(profile, { threadId });
+      }),
+    "thread.send": ({ threadId, input: sent, clientMessageId, deviceGrant }) => {
+      const input = clientInput(sent);
+      const send = runtimes.send(threadId, input);
+      return store.messageReceipt(
+        threadId,
+        clientMessageId,
+        ["send", input],
+        sendRpc.successSchema,
+        sendRpc.errorSchema,
+        deviceTurns === undefined || deviceGrant === undefined
+          ? send
+          : Effect.flatMap(ActingPerson, (person) =>
+              deviceTurns.sending(threadId, person, deviceGrant, send),
+            ),
+      );
+    },
+    "thread.steer": ({ threadId, input: sent, clientMessageId, interrupt }) => {
+      const input = clientInput(sent);
+      return store.messageReceipt(
+        threadId,
+        clientMessageId,
+        interrupt === true ? ["interrupt", input] : ["steer", input],
+        steerRpc.successSchema,
+        steerRpc.errorSchema,
+        runtimes.steer(
+          threadId,
+          input,
+          interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
+        ),
+      );
+    },
+    "thread.interrupt": ({ threadId }) =>
+      runtimes.interrupt(threadId, { endLimitWait: true, by: { kind: "user" } }),
+    "thread.resumeLimitWait": ({ threadId }) => runtimes.resumeLimitWait(threadId),
+    "thread.cancelLimitWait": ({ threadId }) => runtimes.cancelLimitWait(threadId),
+    "thread.resumeAfterMachineLost": ({ threadId }) =>
+      Effect.asVoid(resumeAfterMachineLost(store, runtimes, threadId)),
+    "thread.restoreFromBranch": ({ threadId }) =>
+      remoteHosts === undefined
+        ? Effect.fail(new InvalidState({ threadId, message: "This Gram has no joined machines." }))
+        : restoreFromBranch({ hosts: remoteHosts, store, runtimes }, threadId).pipe(
+            Effect.andThen(
+              runtimes.updateThread(threadId, (t) => {
+                if (t.lastError?.code !== KEPT_WORK_GONE_CODE) return t;
+                const { lastError: _, ...rest } = t;
+                return rest;
+              }),
+            ),
+            Effect.asVoid,
+          ),
+    "thread.savedDiff": ({ threadId }) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(threadId);
+        const saved =
+          remoteHosts === undefined ? undefined : savedDiffOf(remoteHosts.stops, thread);
+        return saved === undefined ? {} : { saved };
+      }),
+    "thread.stopTask": ({ threadId, taskId }) => runtimes.stopTask(threadId, taskId),
+    "thread.restartSession": ({ threadId, midTurn }) =>
+      runtimes.restartSession(threadId, midTurn, { kind: "user" }),
+    "thread.startSession": ({ threadId }) => runtimes.startSession(threadId),
+    ...makeRespondHandlers(store, runtimes),
+    "thread.setMode": ({ threadId, mode }) =>
+      (orchestration === undefined ? Effect.void : orchestration.userChoseMode(threadId)).pipe(
+        Effect.andThen(runtimes.setMode(threadId, mode)),
+      ),
+    "thread.setModel": ({ threadId, model }) =>
+      (orchestration === undefined
+        ? Effect.void
+        : orchestration.checkModelChange(threadId, model)
+      ).pipe(Effect.andThen(runtimes.setModel(threadId, model))),
+    "thread.startFreshOn": ({ threadId, model }) =>
+      (orchestration === undefined
+        ? Effect.void
+        : orchestration.checkModelChange(threadId, model)
+      ).pipe(Effect.andThen(runtimes.startFreshOn(threadId, model))),
+    "thread.switchAgent": ({ threadId, target, note }) =>
+      (orchestration === undefined
+        ? Effect.void
+        : orchestration.checkModelChange(threadId, target)
+      ).pipe(
+        Effect.andThen(
+          runtimes.switchAgent(threadId, target, note === undefined ? undefined : { note }),
+        ),
+      ),
+    "thread.rename": ({ threadId, title }) =>
+      runtimes
+        .updateThread(threadId, (t) => ({ ...t, title, userNamed: true }))
+        .pipe(Effect.asVoid),
+    "thread.addDirectory": ({ threadId, path }) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(threadId);
+        const expanded = expandHome(path.trim());
+        const folder = yield* resolveFolder(
+          isAbsolute(expanded) ? expanded : join(effectiveCheckout(thread).path, expanded),
+        );
+        yield* runtimes.addDirectories(threadId, [folder]);
+        return folder;
+      }),
+    "thread.setBrowser": ({ threadId, browser }) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(threadId);
+        if (thread.role !== undefined) {
+          return yield* new InvalidState({
+            message:
+              thread.role === "orchestrator"
+                ? "An orchestrator's browser is the “Orchestrators use your browser” setting."
+                : "This thread can't be given the browser.",
+            threadId,
+          });
+        }
+        if ((thread.browser === true) === browser) return thread;
+        if (browser) {
+          const { cannot } = yield* runtimes.browserStatusOf(threadId);
+          if (cannot !== undefined) return yield* new InvalidState({ message: cannot, threadId });
+        }
+        const updated = yield* runtimes.updateThread(threadId, (t) => {
+          const { browser: _browser, ...rest } = t;
+          return browser ? { ...rest, browser: true } : rest;
+        });
+        yield* runtimes.reloadSession(threadId);
+        return updated;
+      }),
+    "thread.browserStatus": ({ threadId }) =>
+      Effect.gen(function* () {
+        const status = yield* runtimes.browserStatusOf(threadId);
+        if (status.state !== "on") return status;
+        const notReady = yield* runtimes.browserNotReadyOf(threadId);
+        return notReady === undefined ? status : { ...status, notReady };
+      }),
+    "thread.pin": ({ threadId, pinned }) =>
+      runtimes.updateThread(threadId, (t) => ({ ...t, pinned })).pipe(Effect.asVoid),
+    "thread.hideDoc": ({ threadId, docId }) =>
+      runtimes.updateThread(threadId, (t) => hideDoc(t, docId)).pipe(Effect.asVoid),
+    "thread.trustFolder": ({ threadId }) =>
+      store.getThread(threadId).pipe(Effect.flatMap((thread) => trustArrived(runtimes, thread))),
+    "thread.park": ({ threadId, parked }) =>
+      runtimes
+        .updateThread(threadId, (t) => ({ ...t, parked }))
+        .pipe(Effect.andThen(releaseWatchers), Effect.asVoid),
+    "thread.label": ({ threadId, labels }) =>
+      Effect.gen(function* () {
+        const known = new Set((yield* store.listLabels).map((l) => l.id));
+        const unknown = labels.find((id) => !known.has(id));
+        if (unknown !== undefined) return yield* new NotFound({ entity: "label", id: unknown });
+        yield* runtimes.updateThread(threadId, (t) => ({ ...t, labels }));
+      }),
+    "thread.restoreWorktree": ({ threadId, fromPr }) =>
+      restoreThreadWorktree(threadId, fromPr === true).pipe(
+        Effect.provideService(ThreadStore, store),
+        Effect.provideService(CheckoutService, checkouts),
+        Option.isSome(publisher)
+          ? Effect.provideService(GitStatePublisher, publisher.value)
+          : (effect) => effect,
+      ),
+    "thread.close": ({ threadId, removeWorktree, permissionRules, onlyAtRest }) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(threadId);
+        const { checkout } = thread;
+        yield* Effect.acquireUseRelease(
+          Effect.forEach(heldForRemoval(thread, removeWorktree !== undefined), holdWatch),
+          () => {
+            const options = {
+              ...(removeWorktree === undefined
+                ? {}
+                : { removeWorktree: { force: removeWorktree.force } }),
+              ...(permissionRules === undefined ? {} : { permissionRules }),
+            };
+            return onlyAtRest === true
+              ? closeAtRest(runtimes, ports, gate, threadId, options)
+              : runtimes.close(threadId, options);
+          },
+          (releases) =>
+            runtimes.releaseAfterClose(
+              threadId,
+              Effect.forEach(releases, (release) => release, { discard: true }),
+            ),
+        );
+        yield* releaseWatchers;
+        const merged = removeWorktree?.deleteBranch;
+        if (merged === undefined || checkout.kind !== "worktree" || checkout.branch === undefined) {
+          return {};
+        }
+        const name = checkout.branch;
+        const keep = (reason: string) => ({ branch: { name, deleted: false, reason } });
+        if (checkout.repoRoot === undefined) {
+          return keep("the repository's main checkout is unknown");
+        }
+        if (Option.isNone(pr) || Option.isNone(proc)) return keep("git and gh aren't available");
+        const branch = yield* deleteMergedBranch({
+          repoPath: checkout.repoRoot,
+          branch: name,
+          pr: merged,
+        }).pipe(Effect.provideService(Pr, pr.value), Effect.provideService(Proc, proc.value));
+        return { branch };
+      }),
+    "thread.markUnread": ({ threadId, unread }) =>
+      runtimes.updateThread(threadId, (t) => ({ ...t, unread })).pipe(Effect.asVoid),
+    "thread.queue.edit": ({ threadId, itemId, input }) =>
+      runtimes.editQueued(threadId, itemId, clientInput(input)),
+    "thread.queue.reorder": ({ threadId, itemIds }) => runtimes.reorderQueue(threadId, itemIds),
+    "thread.queue.remove": ({ threadId, itemId }) => runtimes.removeQueued(threadId, itemId),
+    "thread.queue.steer": ({ threadId, itemId, clientMessageId }) =>
+      store.messageReceipt(
+        threadId,
+        clientMessageId,
+        ["queue.steer", itemId],
+        queueSteerRpc.successSchema,
+        queueSteerRpc.errorSchema,
+        runtimes.steerQueued(threadId, itemId),
+      ),
+    "thread.setPlan": ({ threadId, plan }) =>
+      store.getThread(threadId).pipe(
+        Effect.andThen(plans.edit(threadId, plan)),
+        Effect.map((saved) => saved ?? null),
+      ),
+    "thread.listWaits": ({ threadId, state }) =>
+      Effect.gen(function* () {
+        yield* store.getThread(threadId);
+        return waitsFor(yield* store.listWaits(threadId, state ?? "open"), yield* ActingPerson);
+      }),
+    "thread.markCompleted": ({ threadId, completed }) =>
+      runtimes.markCompleted(threadId, completed ? "user" : undefined).pipe(Effect.asVoid),
+    "thread.subscribe": ({ threadId, afterRev, from }) =>
+      hub.threadFeed(
+        threadId,
+        runtimes.replay(threadId, afterRev, from),
+        runtimes.replay(threadId),
+      ),
+    "thread.history": ({ threadId, before }) => runtimes.history(threadId, before),
+    "thread.rewind": ({ threadId, toMessageId, files }) =>
+      Effect.gen(function* () {
+        const target = yield* runtimes.rewindTarget(threadId, toMessageId);
+        let restoreFiles: Effect.Effect<void, GitError> | undefined;
+        if (files) {
+          if (target.turnId === undefined) {
+            return yield* new InvalidState({ message: "that message has no checkpoint", threadId });
+          }
+          const checkpoint =
+            target.role === "user" ? target.turnId : endCheckpointId(target.turnId);
+          restoreFiles = Effect.suspend(() =>
+            checkpoints
+              .restoreFiles(target.cwd, checkpointRef(threadId, checkpoint))
+              .pipe(Effect.mapError((e) => new GitError({ message: e.message }))),
+          );
+        }
+        yield* runtimes.rewind(threadId, target, restoreFiles);
+      }),
+
+    "thread.undoTurn": ({ threadId, turnId }) => undoTurn(threadId, turnId),
+
+    "thread.fork": ({ threadId, fromMessageId, checkout, title }) =>
+      Effect.gen(function* () {
+        if (checkout?.kind === "machineFolder") {
+          return yield* new InvalidState({
+            message: "A fork goes in its chat's folder or a new worktree, not another folder.",
+          });
+        }
+        const plan = yield* runtimes.forkTarget(threadId, fromMessageId);
+        if (checkout !== undefined) {
+          const elsewhere = forkHostRefusal(
+            plan.source,
+            checkoutRequestHost(checkout) ?? LOCAL_HOST_ID,
+          );
+          if (elsewhere !== undefined) return yield* elsewhere;
+        }
+        const prepared =
+          checkout === undefined
+            ? plan.source.checkout
+            : yield* prepareForkCheckout(plan, checkout);
+        return yield* runtimes.fork(plan, { checkout: prepared, title });
+      }),
+
+    "task.accept": ({ threadId, taskId }) =>
+      Effect.gen(function* () {
+        const parent = yield* store.getThread(threadId);
+        const { task } = yield* store.getTask(threadId, taskId);
+        const project = (yield* store.listProjects).find((p) => p.id === parent.projectId);
+        if (project === undefined) {
+          return yield* new NotFound({ entity: "project", id: parent.projectId });
+        }
+        if (machineOfProject(project) !== undefined) {
+          return yield* new InvalidState({
+            message:
+              "A task from a chat on another machine starts from New task: pick the machine and folder there.",
+          });
+        }
+        const own = effectiveCheckout(parent);
+        const base = task.base === undefined ? undefined : yield* commitOf(own.path, task.base);
+        if (task.base !== undefined && task.checkout !== "current" && base === undefined) {
+          return yield* new InvalidState({
+            message: `Can't start this task: "${task.base}" isn't a branch or commit in this repository.`,
+          });
+        }
+        const { base: _named, ...unbased } = task;
+        const request = taskCheckoutRequest(
+          base === undefined ? unbased : { ...unbased, base },
+          yield* commitOf(own.path, "HEAD"),
+        );
+        const start = {
+          model: parent.model,
+          mode: parent.mode,
+          title: task.title,
+          input: { text: task.prompt },
+        };
+        const accept = setTaskStatus(threadId, taskId, "accepted").pipe(Effect.asVoid);
+        if (request === undefined) {
+          const checkout = yield* resolveFolder(own.path).pipe(Effect.as(own));
+          yield* accept;
+          return yield* runtimes.create({ ...start, projectRoot: project.root, checkout });
+        }
+        return yield* creator
+          .createIn(request, project.root, start, () => accept)
+          .pipe(
+            Effect.catchTag("CheckoutInUse", (e) =>
+              Effect.fail(new InvalidState({ message: e.message })),
+            ),
+          );
+      }),
+    "task.dismiss": ({ threadId, taskId }) =>
+      setTaskStatus(threadId, taskId, "dismissed").pipe(
+        Effect.asVoid,
+        Effect.catchTag("InvalidState", () => Effect.void),
+      ),
+
+    "ui.showPanel": ({ threadId, panel, target }) =>
+      Effect.gen(function* () {
+        yield* store.getThread(threadId);
+        yield* hub.publish({
+          type: "ui.showPanel",
+          threadId,
+          panel,
+          ...(target === undefined ? {} : { target }),
+        });
+      }),
+  } satisfies Partial<Handlers>;
+});

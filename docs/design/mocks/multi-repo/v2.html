@@ -1,0 +1,3223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Threads across several repos directions · v2</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .m-shell {
+        display: grid;
+        grid-template-columns: 320px minmax(0, 1fr) 520px;
+        height: 800px;
+        background: var(--surface-2);
+        color: var(--fg);
+        font-family: var(--font-ui);
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .m-sb {
+        background: var(--surface-1);
+        border-right: 1px solid var(--border-subtle);
+        padding: 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        position: relative;
+      }
+      .m-find {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 32px;
+        padding: 0 8px;
+        margin-bottom: 8px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+        color: var(--fg-subtle);
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .m-find.typed {
+        color: var(--fg);
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .m-sec {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 28px;
+        padding: 0 8px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .m-sec .n {
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+      }
+      .m-sr {
+        all: unset;
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 36px;
+        padding: 0 8px;
+        border-radius: var(--radius-md);
+        min-width: 0;
+        cursor: default;
+      }
+      .m-sr[aria-current="true"] {
+        background: var(--surface-hover);
+      }
+      .m-sr .t {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .m-sr .trail {
+        margin-left: auto;
+        flex: none;
+        max-width: 7rem;
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-sr.ws {
+        font-weight: 600;
+      }
+      .m-sr.ws .trail {
+        font-weight: 400;
+      }
+      .m-sub {
+        margin-left: 15px;
+        padding-left: 7px;
+        border-left: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .m-ring {
+        width: 8px;
+        height: 8px;
+        flex: none;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--status-working);
+      }
+      .m-ring.n {
+        box-shadow: inset 0 0 0 1.5px var(--fg-muted);
+      }
+      .m-chips {
+        display: inline-flex;
+        gap: 4px;
+        flex: none;
+      }
+      .m-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 6px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-hover);
+        color: var(--fg-muted);
+        font-size: 12px;
+        white-space: nowrap;
+        font-weight: 400;
+      }
+      .m-chip.danger {
+        background: transparent;
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+        color: var(--fg);
+      }
+      .m-chip svg.icon {
+        width: 13px;
+        height: 13px;
+      }
+      .num,
+      .mono {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .ok {
+        color: var(--success-text);
+      }
+      .bad {
+        color: var(--danger-text);
+      }
+      .mer {
+        color: var(--merged);
+      }
+      .mut {
+        color: var(--fg-muted);
+      }
+      .sub {
+        color: var(--fg-subtle);
+      }
+      .add {
+        color: var(--success-text);
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+      .del {
+        color: var(--danger-text);
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+      .m-mark {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        display: inline-grid;
+        place-items: center;
+        color: var(--accent-text);
+      }
+      .m-mark svg.icon {
+        width: 15px;
+        height: 15px;
+      }
+      .m-card {
+        position: absolute;
+        left: 270px;
+        top: 150px;
+        width: 300px;
+        z-index: 3;
+        padding: 6px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-3);
+        box-shadow:
+          0 0 0 1px var(--border-subtle),
+          0 12px 32px -8px color-mix(in oklab, var(--fg) 24%, transparent);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .m-card .lab {
+        padding: 6px 8px 2px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .m-card .ent {
+        padding: 6px 8px;
+        border-radius: var(--radius-sm);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .m-card .l1 {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 550;
+      }
+      .m-card .l2 {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .m-card .l2 .size {
+        margin-left: auto;
+      }
+      .m-card .none {
+        padding: 2px 8px 8px;
+        font-size: 12px;
+        color: var(--fg-subtle);
+      }
+      .m-thread {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .m-tbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 44px;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .m-tbar strong {
+        font-weight: 600;
+      }
+      .m-tbar .muted {
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .m-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 4px 16px;
+        border-bottom: 1px solid var(--border-subtle);
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .m-banner b {
+        color: var(--fg);
+        font-weight: 500;
+      }
+      .m-talk {
+        flex: 1;
+        padding: 20px 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow: hidden;
+      }
+      .m-said {
+        align-self: flex-end;
+        max-width: 80%;
+        padding: 8px 12px;
+        border-radius: var(--radius-lg);
+        background: var(--surface-3);
+      }
+      .m-turn {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 12px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-strong);
+      }
+      .m-turn .head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 12px;
+      }
+      .m-turn .head .what {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 550;
+      }
+      .m-turn .head .acts {
+        margin-left: auto;
+        display: inline-flex;
+        gap: 6px;
+      }
+      .m-turn .per {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 10px;
+        row-gap: 2px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .m-turn .per .r,
+      .m-turn .paths .r {
+        color: var(--fg);
+      }
+      .m-turn .note {
+        font-size: 12px;
+        color: var(--fg-subtle);
+      }
+      .m-turn .paths {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .m-composer {
+        margin: 0 28px 20px;
+        padding: 12px 14px;
+        border-radius: 22px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-3);
+        color: var(--fg-subtle);
+      }
+      .m-rp {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        border-left: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        overflow: hidden;
+      }
+      .m-tabs {
+        display: flex;
+        gap: 2px;
+        padding: 0 8px;
+        height: 44px;
+        flex: none;
+        align-items: flex-end;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .m-tabs button {
+        all: unset;
+        cursor: default;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px 10px;
+        color: var(--fg-muted);
+        border-bottom: 2px solid transparent;
+        font-size: 13px;
+      }
+      .m-tabs button[aria-selected="true"] {
+        color: var(--fg);
+        border-bottom-color: var(--fg);
+        font-weight: 550;
+      }
+      .m-tabs svg.icon {
+        width: 14px;
+        height: 14px;
+      }
+      .m-tabs.sm {
+        height: 36px;
+        padding: 0 4px;
+      }
+      .m-tabs.sm button {
+        padding-bottom: 7px;
+      }
+      .m-tabs .c {
+        color: var(--fg-muted);
+        font-weight: 400;
+      }
+      .m-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--border-subtle);
+        font-size: 13px;
+        flex: none;
+      }
+      .m-bar .m-find {
+        flex: 1;
+        margin: 0;
+      }
+      .m-seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--radius-md);
+        background: var(--surface-2);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+      }
+      .m-seg button {
+        all: unset;
+        cursor: default;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 8px;
+        border-radius: var(--radius-sm);
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      .m-seg button[aria-checked="true"] {
+        background: var(--surface-3);
+        color: var(--fg);
+        box-shadow: 0 0 0 1px var(--border-subtle);
+      }
+      .m-seg .c {
+        color: var(--fg-subtle);
+        font-variant-numeric: tabular-nums;
+      }
+      .m-seg svg.icon {
+        width: 13px;
+        height: 13px;
+      }
+      .m-sum {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .m-sum b {
+        font-weight: 550;
+      }
+      .m-pick {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-subtle);
+        color: var(--fg);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .m-pick.l {
+        margin-left: 0;
+      }
+      .m-pick svg.icon,
+      .m-ib svg.icon {
+        width: 14px;
+        height: 14px;
+      }
+      .m-ib {
+        display: inline-grid;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border-radius: var(--radius-sm);
+        color: var(--fg-muted);
+        flex: none;
+      }
+      .m-branch {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 400;
+      }
+      .m-branch svg.icon {
+        width: 13px;
+        height: 13px;
+        flex: none;
+      }
+      .m-branch .vs {
+        font-family: var(--font-ui);
+      }
+      .m-body {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .m-repo {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        flex: none;
+        padding: 0 10px;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--border-subtle);
+        min-width: 0;
+      }
+      .m-repo .name {
+        font-weight: 600;
+        flex: none;
+      }
+      .m-repo .size {
+        margin-left: auto;
+        flex: none;
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .m-repo.quiet {
+        color: var(--fg-muted);
+        background: transparent;
+      }
+      .m-repo.quiet .name {
+        font-weight: 500;
+      }
+      .m-repo svg.icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        color: var(--fg-muted);
+      }
+      .m-file {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        flex: none;
+        padding: 0 10px 0 28px;
+        border-bottom: 1px solid var(--border-subtle);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        min-width: 0;
+      }
+      .m-file .p {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .m-file .p .dir,
+      .m-file .p .repo {
+        color: var(--fg-muted);
+      }
+      .m-file .p .repo {
+        font-family: var(--font-ui);
+      }
+      .m-file .s {
+        margin-left: auto;
+        flex: none;
+        display: inline-flex;
+        gap: 6px;
+      }
+      .m-file svg.icon {
+        width: 13px;
+        height: 13px;
+        flex: none;
+        color: var(--fg-muted);
+      }
+      .m-file.flat {
+        padding-left: 10px;
+      }
+      .m-hunk {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        line-height: 19px;
+        border-bottom: 1px solid var(--border-subtle);
+        flex: none;
+        tab-size: 4;
+      }
+      .m-hunk div {
+        padding: 0 10px 0 28px;
+        white-space: pre;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-hunk .h {
+        color: var(--fg-subtle);
+        background: var(--surface-2);
+      }
+      .m-hunk .a {
+        background: var(--success-tint);
+      }
+      .m-hunk .d {
+        background: var(--danger-tint);
+      }
+      .m-hunk.flat div {
+        padding-left: 10px;
+      }
+      .m-tree {
+        padding: 4px 0;
+        display: flex;
+        flex-direction: column;
+        flex: none;
+      }
+      .m-node {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        flex: none;
+        padding: 0 10px 0 calc(10px + var(--d, 0) * 16px);
+        font-size: 13px;
+        min-width: 0;
+        white-space: nowrap;
+      }
+      .m-node[aria-selected="true"] {
+        background: var(--surface-hover);
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+      .m-node svg.icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        color: var(--fg-muted);
+      }
+      .m-node .x {
+        width: 14px;
+        flex: none;
+      }
+      .m-node .s {
+        margin-left: auto;
+        display: inline-flex;
+        gap: 6px;
+        flex: none;
+        align-items: center;
+      }
+      .m-node .meta {
+        color: var(--fg-subtle);
+        font-size: 12px;
+      }
+      .m-node .hit {
+        background: var(--accent-tint);
+        color: var(--accent-text);
+        border-radius: 3px;
+      }
+      .m-node.root {
+        height: 34px;
+        font-weight: 600;
+        background: var(--surface-2);
+        border-block: 1px solid var(--border-subtle);
+      }
+      .m-node.quiet {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .m-node.load {
+        color: var(--fg-subtle);
+        font-size: 12px;
+      }
+      .m-skel {
+        height: 10px;
+        border-radius: 5px;
+        background: var(--surface-hover);
+        flex: none;
+      }
+      .m-hint {
+        padding: 6px 10px;
+        font-size: 12px;
+        color: var(--fg-subtle);
+      }
+      /* File preview. */
+      .m-split {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-height: 0;
+      }
+      .m-split > .top {
+        flex: 0 0 auto;
+        max-height: 52%;
+        overflow: hidden;
+        border-bottom: 1px solid var(--border-strong);
+        display: flex;
+        flex-direction: column;
+      }
+      .m-ftabs {
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 34px;
+        flex: none;
+        padding: 0 6px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+      }
+      .m-ftab {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+        font-size: 12px;
+        color: var(--fg-muted);
+        white-space: nowrap;
+      }
+      .m-ftab[aria-selected="true"] {
+        background: var(--surface-1);
+        color: var(--fg);
+        box-shadow: 0 0 0 1px var(--border-subtle);
+      }
+      .m-ftab .rp {
+        color: var(--fg-subtle);
+      }
+      .m-ftab svg.icon {
+        width: 12px;
+        height: 12px;
+      }
+      .m-crumb {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        flex: none;
+        padding: 0 10px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        border-bottom: 1px solid var(--border-subtle);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .m-crumb b {
+        color: var(--fg);
+        font-weight: 550;
+      }
+      .m-crumb svg.icon {
+        width: 12px;
+        height: 12px;
+        flex: none;
+      }
+      .m-crumb .end {
+        margin-left: auto;
+        display: inline-flex;
+        gap: 4px;
+      }
+      .m-code {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        line-height: 19px;
+        padding: 4px 0;
+        tab-size: 4;
+        overflow: hidden;
+      }
+      .m-code div {
+        display: grid;
+        grid-template-columns: 40px 1fr;
+        white-space: pre;
+      }
+      .m-code div > span:first-child {
+        color: var(--fg-subtle);
+        text-align: right;
+        padding-right: 12px;
+        user-select: none;
+      }
+      .m-code .hl {
+        background: var(--accent-tint);
+      }
+      .m-code .k {
+        color: var(--accent-text);
+      }
+      .m-code .st {
+        color: var(--success-text);
+      }
+      /* PR panel. */
+      .m-scrollbody {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .m-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 20px;
+        padding: 0 8px 0 6px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      .m-pill.open {
+        background: var(--success-tint);
+        color: var(--success-text);
+      }
+      .m-pill svg.icon {
+        width: 13px;
+        height: 13px;
+      }
+      .m-prh {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px 8px;
+      }
+      .m-prh .l1 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .m-prh .l1 .ext {
+        margin-left: auto;
+      }
+      .m-prh h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 550;
+        line-height: 20px;
+      }
+      .m-prh .l3 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 10px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .m-prh .acts {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding-top: 4px;
+      }
+      .m-block {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 8px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-2);
+        font-size: 12px;
+      }
+      .m-block .r {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .m-block svg.icon {
+        width: 13px;
+        height: 13px;
+        flex: none;
+      }
+      .m-ready {
+        display: flex;
+        flex-direction: column;
+        padding: 0 4px 6px;
+      }
+      .m-rd {
+        display: grid;
+        grid-template-columns: 18px 84px minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 8px;
+        min-height: 30px;
+        padding: 2px 8px;
+        font-size: 13px;
+        border-radius: var(--radius-sm);
+      }
+      .m-rd .k {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .m-rd .v {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .m-rd .v small {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .m-rd svg.icon {
+        width: 15px;
+        height: 15px;
+      }
+      .m-rd .pend {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--fg-muted);
+        margin: auto;
+      }
+      .m-rd .dash {
+        width: 10px;
+        height: 1.5px;
+        background: var(--fg-subtle);
+        margin: auto;
+      }
+      .m-prsec {
+        border-bottom: 1px solid var(--border-subtle);
+        flex: none;
+      }
+      .m-prsec .hd {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 36px;
+        padding: 0 10px;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .m-prsec .hd .name {
+        font-weight: 600;
+      }
+      .m-prsec .hd .end {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .m-prsec .hd svg.icon {
+        width: 14px;
+        height: 14px;
+        color: var(--fg-muted);
+      }
+      .m-prsec .ti {
+        padding: 6px 12px 2px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .m-prsec .ti b {
+        font-weight: 550;
+      }
+      .m-prsec .ti span {
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .m-prsec.quiet .hd {
+        background: transparent;
+        color: var(--fg-muted);
+      }
+      .m-prsec.quiet .hd .name {
+        font-weight: 500;
+      }
+      .m-section h4 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+        height: 34px;
+        padding: 0 12px;
+        font-size: 13px;
+        font-weight: 550;
+        border-top: 1px solid var(--border-subtle);
+      }
+      .m-section h4 .meta {
+        color: var(--fg-muted);
+        font-weight: 400;
+      }
+      .m-section h4 .end {
+        margin-left: auto;
+      }
+      .m-section h4 svg.icon {
+        width: 13px;
+        height: 13px;
+        color: var(--fg-muted);
+      }
+      .m-check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 26px;
+        padding: 0 12px;
+        font-size: 12px;
+      }
+      .m-check .n {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .m-check svg.icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .m-tools {
+        margin: 6px 12px;
+        display: flex;
+        flex-direction: column;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        font-size: 12px;
+        flex: none;
+      }
+      .m-tools .tr {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 34px;
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .m-tools .tr:last-child {
+        border-bottom: 0;
+      }
+      .m-tools .tr .end {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .m-tools .tr b {
+        font-weight: 550;
+        font-size: 13px;
+      }
+      .m-tools svg.icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .m-sw {
+        width: 28px;
+        height: 16px;
+        border-radius: 8px;
+        background: var(--border-strong);
+        position: relative;
+        flex: none;
+      }
+      .m-sw::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: var(--surface-3);
+      }
+      .m-sw.on {
+        background: var(--accent);
+      }
+      .m-sw.on::after {
+        left: 14px;
+      }
+      .m-empty {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 24px;
+        text-align: center;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+      .m-empty b {
+        color: var(--fg);
+        font-weight: 550;
+        font-size: 14px;
+      }
+      .m-empty svg.icon {
+        width: 22px;
+        height: 22px;
+      }
+      .m-plan {
+        margin: 8px 12px;
+        padding: 8px 10px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 13px;
+        flex: none;
+      }
+      .m-plan .t {
+        font-weight: 550;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .m-plan .t .end {
+        margin-left: auto;
+        font-weight: 400;
+      }
+      .m-plan ol {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .m-plan li {
+        display: grid;
+        grid-template-columns: 18px auto minmax(0, 1fr);
+        gap: 8px;
+        align-items: center;
+      }
+      .m-plan li .i {
+        color: var(--fg-subtle);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        text-align: right;
+      }
+      .m-plan li .w {
+        color: var(--fg-muted);
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-mx {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .m-mx th {
+        text-align: left;
+        font-weight: 500;
+        color: var(--fg-muted);
+        padding: 0 8px;
+        height: 28px;
+        border-bottom: 1px solid var(--border-subtle);
+        white-space: nowrap;
+      }
+      .m-mx td {
+        padding: 0 8px;
+        height: 36px;
+        border-bottom: 1px solid var(--border-subtle);
+        white-space: nowrap;
+      }
+      .m-mx tr[aria-selected="true"] td {
+        background: var(--surface-hover);
+      }
+      .m-mx td:first-child,
+      .m-mx th:first-child {
+        padding-left: 12px;
+      }
+      .m-mx .cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .m-mx svg.icon {
+        width: 14px;
+        height: 14px;
+      }
+      .m-mx .pend {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1.5px var(--fg-muted);
+        display: inline-block;
+      }
+      /* Phone. */
+      .m-ph {
+        display: flex;
+        flex-direction: column;
+        height: 844px;
+        background: var(--surface-2);
+        color: var(--fg);
+        font-family: var(--font-ui);
+        font-size: 15px;
+        line-height: 21px;
+        overflow: hidden;
+      }
+      .m-ph .m-sr {
+        height: 44px;
+      }
+      .m-phead {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        flex: none;
+      }
+      .m-round {
+        display: inline-grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        color: var(--fg-muted);
+        flex: none;
+      }
+      .m-phead .title {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .m-phead .title strong {
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-phead .title span {
+        color: var(--fg-muted);
+        font-size: 13px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .m-ph .m-tabs {
+        background: var(--surface-1);
+      }
+      .m-ph .m-tabs button {
+        padding-bottom: 12px;
+        font-size: 14px;
+      }
+      .m-ph .m-sb {
+        border-right: 0;
+        flex: 1;
+        padding: 8px 10px;
+      }
+      .m-ph .m-file,
+      .m-ph .m-node {
+        height: 44px;
+      }
+      .m-ph .m-node.root,
+      .m-ph .m-repo,
+      .m-ph .m-prsec .hd {
+        height: 44px;
+      }
+      .m-ph .m-rd {
+        min-height: 40px;
+        grid-template-columns: 18px 76px minmax(0, 1fr) auto;
+      }
+      .m-ph .m-seg button {
+        height: 36px;
+        padding: 0 12px;
+      }
+      .m-ph .btn {
+        min-height: 36px;
+      }
+      .m-scroll {
+        overflow-x: auto;
+        max-width: 100%;
+        flex-wrap: nowrap;
+      }
+      .m-wrap {
+        display: contents;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        v2: the PR panel and the Files panel in full, for each direction. The thread works in web
+        (where its session opens), api and infra. web #1109 passes and merges when ready, after api
+        #412, which fails a check while its review bot runs round 2. infra has no PR. Every bound PR
+        gets the same tooling: watching, the local check and merge when ready. Each desktop board
+        has PR, Files, a filtered Files (empty and loading) and Diff states. Each phone board has
+        sidebar, Diff, PR, Files and an open file.
+      </p>
+
+      <!-- ===================================================================== A -->
+      <section
+        class="board"
+        data-name="A Repo sections"
+        data-size="1280x800"
+        data-states="pr,files,files-filter,diff"
+      >
+        <div class="board-frame">
+          <div class="m-shell">
+            <aside class="m-sb" aria-label="Sidebar">
+              <div class="m-find"><i data-icon="search"></i>Search</div>
+              <div class="m-sec"><i data-icon="down"></i>Orchestrators<span class="n">1</span></div>
+              <button class="m-sr ws" type="button">
+                <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                ><span class="trail">2 working</span>
+              </button>
+              <div class="m-sub">
+                <button class="m-sr" type="button" aria-current="true">
+                  <span class="dot working"></span><span class="t">Shared sign-in</span>
+                  <span class="m-chips">
+                    <span class="m-chip"
+                      ><i data-icon="pr" class="ok"></i>web<i data-icon="clock" class="mer"></i
+                    ></span>
+                    <span class="m-chip danger"
+                      ><i data-icon="pr" class="ok"></i>api<i data-icon="x" class="bad"></i
+                    ></span>
+                  </span>
+                </button>
+                <button class="m-sr" type="button">
+                  <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                  ><span class="trail">checks on #415</span>
+                </button>
+              </div>
+              <div class="m-sec"><i data-icon="down"></i>Solo threads<span class="n">1</span></div>
+              <button class="m-sr" type="button">
+                <span class="dot"></span><span class="t">Read the release notes</span
+                ><span class="trail">13:05</span>
+              </button>
+            </aside>
+            <section class="m-thread">
+              <div class="m-tbar">
+                <strong>Shared sign-in</strong><span class="muted">Acme · worker</span>
+              </div>
+              <p class="m-banner">
+                <i data-icon="folder"></i
+                ><span
+                  >Works in <b>web</b>, <b>api</b> and <b>infra</b>. Undo and rewind put back web
+                  only, for now.</span
+                >
+              </p>
+              <div class="m-talk">
+                <div class="m-said">Move the session cookie so web and api read the same one.</div>
+                <div>
+                  Both PRs are up. api's lint failed on an unused import; I'm fixing it. web merges
+                  once api has.
+                </div>
+                <div class="m-turn">
+                  <div class="head">
+                    <span class="what"><i data-icon="diff"></i>5 files changed in 2 repos</span
+                    ><span class="add">+79</span><span class="del">−16</span
+                    ><span class="acts"
+                      ><button class="btn sm" type="button">View changes</button
+                      ><button class="btn sm" type="button">Undo</button></span
+                    >
+                  </div>
+                  <div class="per">
+                    <span class="r">web</span><span>3 files</span
+                    ><span><span class="add">+48</span> <span class="del">−12</span></span
+                    ><span class="r">api</span><span>2 files</span
+                    ><span><span class="add">+31</span> <span class="del">−4</span></span>
+                  </div>
+                  <span class="note">Undo puts back web's files only, for now.</span>
+                </div>
+              </div>
+              <div class="m-composer">Queue a message…</div>
+            </section>
+            <aside class="m-rp" aria-label="Right panel">
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="pr,files,files-filter"
+                >
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr">
+                  <i data-icon="pr"></i>PRs <span class="c">2</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="diff,files,files-filter"
+                >
+                  <i data-icon="pr"></i>PRs <span class="c">2</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-when="files,files-filter"
+                >
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-when="diff,pr">
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false">
+                  <i data-icon="terminal"></i>Terminal
+                </button>
+              </div>
+
+              <!-- A · PR -->
+              <div class="m-body" data-when="pr">
+                <div class="m-bar">
+                  <span class="m-sum"
+                    ><b>2 pull requests</b
+                    ><span class="mut">in web and api · none in infra</span></span
+                  >
+                  <span class="m-ib" style="margin-left: auto"><i data-icon="refresh"></i></span>
+                </div>
+                <div class="m-prsec">
+                  <div class="hd">
+                    <i data-icon="down"></i><span class="name">web</span
+                    ><span class="m-pill open"><i data-icon="pr"></i>Open</span
+                    ><span class="num mut">#1109</span
+                    ><span class="end"
+                      ><span class="add">+48</span><span class="del">−12</span
+                      ><i data-icon="external"></i
+                    ></span>
+                  </div>
+                  <div class="ti">
+                    <b>Share the session cookie with api</b
+                    ><span class="mono">main ← feat/shared-session</span>
+                  </div>
+                  <div class="m-ready">
+                    <div class="m-rd">
+                      <i data-icon="okcircle" class="ok"></i><span class="k">Checks</span
+                      ><span class="v">6 of 6 passing</span><span></span>
+                    </div>
+                    <div class="m-rd">
+                      <i data-icon="okcircle" class="ok"></i><span class="k">Review</span
+                      ><span class="v">Review bot: no findings <small>· round 1</small></span
+                      ><span></span>
+                    </div>
+                    <div class="m-rd">
+                      <i data-icon="okcircle" class="ok"></i><span class="k">Local check</span
+                      ><span class="v">Passed <small>· a1c94e2 onto main, 14:41</small></span
+                      ><button class="btn sm ghost" type="button">Run again</button>
+                    </div>
+                    <div class="m-rd">
+                      <i data-icon="link" class="mut"></i><span class="k">Merge</span
+                      ><span class="v"
+                        >Merges when ready, after <span class="mono">api#412</span></span
+                      ><span style="display: inline-flex; gap: 4px"
+                        ><button class="btn sm" type="button">Merge…</button
+                        ><span class="m-ib"><i data-icon="more"></i></span
+                      ></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="m-prsec">
+                  <div class="hd">
+                    <i data-icon="down"></i><span class="name">api</span
+                    ><span class="m-pill open"><i data-icon="pr"></i>Open</span
+                    ><span class="num mut">#412</span
+                    ><span class="end"
+                      ><span class="add">+31</span><span class="del">−4</span
+                      ><i data-icon="external"></i
+                    ></span>
+                  </div>
+                  <div class="ti">
+                    <b>Read the shared session cookie</b
+                    ><span class="mono">main ← feat/shared-session</span>
+                  </div>
+                  <div class="m-ready">
+                    <div class="m-rd">
+                      <i data-icon="xcircle" class="bad"></i><span class="k">Checks</span
+                      ><span class="v">5 of 6 passing <small>· lint failing</small></span
+                      ><button class="btn sm ghost" type="button">Rerun failed</button>
+                    </div>
+                    <div class="m-rd">
+                      <span class="pend"></span><span class="k">Review</span
+                      ><span class="v"
+                        >Review bot round 2 under way <small>· 1 open finding</small></span
+                      ><span></span>
+                    </div>
+                    <div class="m-rd">
+                      <span class="dash"></span><span class="k">Local check</span
+                      ><span class="v mut">Runs once checks pass</span><span></span>
+                    </div>
+                    <div class="m-rd">
+                      <i data-icon="xcircle" class="mut"></i><span class="k">Merge</span
+                      ><span class="v">Blocked <small>· 1 check failing</small></span
+                      ><span style="display: inline-flex; gap: 4px"
+                        ><button class="btn sm" type="button">Merge…</button
+                        ><span class="m-ib"><i data-icon="more"></i></span
+                      ></span>
+                    </div>
+                    <div class="m-rd">
+                      <i data-icon="eye" class="mut"></i><span class="k">Watching</span
+                      ><span class="v">Fixing lint <small>· round 2 of 5</small></span
+                      ><button class="btn sm ghost" type="button">Stop</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="m-prsec quiet">
+                  <div class="hd">
+                    <i data-icon="right"></i><span class="name">infra</span
+                    ><span class="end" style="font-size: 12px"
+                      >No pull request · no commits ahead of main</span
+                    >
+                  </div>
+                </div>
+                <p class="m-hint">
+                  A section's header opens that PR in full: Overview, Review and Commits, as the PR
+                  tab shows them today.
+                </p>
+              </div>
+
+              <!-- A · Files -->
+              <div class="m-body" data-when="files" hidden>
+                <div class="m-bar">
+                  <span class="m-find"
+                    ><i data-icon="search"></i>Filter, or ? to search in files</span
+                  ><span class="m-ib"><i data-icon="eye"></i></span
+                  ><span class="m-ib"><i data-icon="refresh"></i></span>
+                </div>
+                <div class="m-split">
+                  <div class="top">
+                    <div class="m-tree" role="tree">
+                      <div class="m-node root">
+                        <i data-icon="right"></i>web<span class="m-branch"
+                          ><i data-icon="branch"></i>feat/shared-session</span
+                        ><span class="s"
+                          ><span class="m-chip"
+                            ><i data-icon="pr" class="ok"></i><span class="num">#1109</span></span
+                          ></span
+                        >
+                      </div>
+                      <div class="m-node root">
+                        <i data-icon="down"></i>api<span class="m-branch"
+                          ><i data-icon="branch"></i>feat/shared-session</span
+                        ><span class="s"
+                          ><span class="m-chip danger"
+                            ><i data-icon="pr" class="ok"></i><span class="num">#412</span
+                            ><i data-icon="x" class="bad"></i></span
+                        ></span>
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <i data-icon="right"></i><i data-icon="folder"></i>cmd
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                      </div>
+                      <div class="m-node" style="--d: 2" aria-selected="true">
+                        <span class="x"></span><i data-icon="file"></i>cookie.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node" style="--d: 2">
+                        <span class="x"></span><i data-icon="file"></i>cookie_test.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <span class="x"></span><i data-icon="file"></i>go.mod
+                      </div>
+                      <div class="m-node root">
+                        <i data-icon="right"></i>infra<span class="m-branch"
+                          ><i data-icon="branch"></i>feat/shared-session</span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                  <div class="m-ftabs">
+                    <span class="m-ftab"
+                      ><span class="rp">web</span> session.ts<i data-icon="x"></i></span
+                    ><span class="m-ftab" aria-selected="true"
+                      ><span class="rp">api</span> cookie.go<i data-icon="x"></i
+                    ></span>
+                  </div>
+                  <div class="m-crumb">
+                    <b>api</b><i data-icon="right"></i>internal<i data-icon="right"></i>session<i
+                      data-icon="right"
+                    ></i
+                    ><b>cookie.go</b
+                    ><span class="end"
+                      ><span class="m-ib"><i data-icon="diff"></i></span
+                      ><span class="m-ib"><i data-icon="copy"></i></span
+                    ></span>
+                  </div>
+                  <div class="m-code">
+                    <div>
+                      <span>1</span><span><span class="k">package</span> session</span>
+                    </div>
+                    <div><span>2</span><span></span></div>
+                    <div>
+                      <span>3</span><span><span class="k">import</span> (</span>
+                    </div>
+                    <div>
+                      <span>4</span><span> <span class="st">"errors"</span></span>
+                    </div>
+                    <div>
+                      <span>5</span><span> <span class="st">"net/http"</span></span>
+                    </div>
+                    <div><span>6</span><span>)</span></div>
+                    <div><span>7</span><span></span></div>
+                    <div>
+                      <span>8</span
+                      ><span
+                        ><span class="k">const</span> SessionCookie =
+                        <span class="st">"acme_session"</span></span
+                      >
+                    </div>
+                    <div><span>9</span><span></span></div>
+                    <div>
+                      <span>10</span
+                      ><span
+                        ><span class="k">func</span> ReadSession(r *http.Request) (Session,
+                        <span class="k">error</span>) {</span
+                      >
+                    </div>
+                    <div class="hl">
+                      <span>11</span><span> c, err := r.Cookie(SessionCookie)</span>
+                    </div>
+                    <div>
+                      <span>12</span
+                      ><span> <span class="k">if</span> errors.Is(err, http.ErrNoCookie) {</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- A · Files filtered: per-repo empty and loading -->
+              <div class="m-body" data-when="files-filter" hidden>
+                <div class="m-bar">
+                  <span class="m-find typed"><i data-icon="search"></i>cookie</span
+                  ><span class="m-ib"><i data-icon="x"></i></span
+                  ><span class="m-ib"><i data-icon="refresh"></i></span>
+                </div>
+                <div class="m-tree" role="tree">
+                  <div class="m-node root">
+                    <i data-icon="down"></i>web<span class="m-branch"
+                      ><i data-icon="branch"></i>feat/shared-session</span
+                    ><span class="s"><span class="meta">0</span></span>
+                  </div>
+                  <div class="m-node quiet" style="--d: 1">No file names match “cookie” in web</div>
+                  <div class="m-node root">
+                    <i data-icon="down"></i>api<span class="m-branch"
+                      ><i data-icon="branch"></i>feat/shared-session</span
+                    ><span class="s"><span class="meta">2</span></span>
+                  </div>
+                  <div class="m-node" style="--d: 1">
+                    <span class="x"></span><i data-icon="file"></i>internal/session/<span
+                      class="hit"
+                      >cookie</span
+                    >.go
+                  </div>
+                  <div class="m-node" style="--d: 1">
+                    <span class="x"></span><i data-icon="file"></i>internal/session/<span
+                      class="hit"
+                      >cookie</span
+                    >_test.go
+                  </div>
+                  <div class="m-node root">
+                    <i data-icon="down"></i>infra<span class="m-branch"
+                      ><i data-icon="branch"></i>feat/shared-session</span
+                    ><span class="s"><span class="spinner" aria-label="Loading"></span></span>
+                  </div>
+                  <div class="m-node load" style="--d: 1">
+                    <span class="m-skel" style="width: 140px"></span>
+                  </div>
+                  <div class="m-node load" style="--d: 1">
+                    <span class="m-skel" style="width: 96px"></span>
+                  </div>
+                </div>
+                <p class="m-hint">
+                  Each repo empties and loads on its own row: web has nothing, api has two, and
+                  infra is still listing on its machine.
+                </p>
+              </div>
+
+              <!-- A · Diff (as v1) -->
+              <div class="m-body" data-when="diff" hidden>
+                <div class="m-bar">
+                  <div class="m-seg" role="radiogroup" aria-label="Diff scope">
+                    <button type="button" role="radio" aria-checked="false">Uncommitted</button
+                    ><button type="button" role="radio" aria-checked="false">Branch</button
+                    ><button type="button" role="radio" aria-checked="true">Turn</button>
+                  </div>
+                  <span class="m-sum"
+                    ><b>5 files</b><span class="add">+79</span><span class="del">−16</span></span
+                  ><span class="m-pick">14:32 Move the session cookie<i data-icon="down"></i></span>
+                </div>
+                <div class="m-repo">
+                  <i data-icon="down"></i><span class="name">web</span
+                  ><span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session
+                    <span class="vs">vs main</span></span
+                  ><span class="size"
+                    >3 files <span class="add">+48</span><span class="del">−12</span></span
+                  >
+                </div>
+                <div class="m-file">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">src/auth/</span>session.ts</span
+                  ><span class="s"><span class="add">+30</span><span class="del">−10</span></span>
+                </div>
+                <div class="m-file">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">src/auth/</span>session.test.ts</span
+                  ><span class="s"><span class="add">+12</span></span>
+                </div>
+                <div class="m-file">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">src/routes/</span>login.tsx</span
+                  ><span class="s"><span class="add">+6</span><span class="del">−2</span></span>
+                </div>
+                <div class="m-repo">
+                  <i data-icon="down"></i><span class="name">api</span
+                  ><span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session
+                    <span class="vs">vs main</span></span
+                  ><span class="size"
+                    >2 files <span class="add">+31</span><span class="del">−4</span></span
+                  >
+                </div>
+                <div class="m-file">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">internal/session/</span>cookie.go</span
+                  ><span class="s"><span class="add">+25</span><span class="del">−4</span></span>
+                </div>
+                <div class="m-file">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">internal/session/</span>cookie_test.go</span
+                  ><span class="s"><span class="add">+6</span></span>
+                </div>
+                <div class="m-repo quiet">
+                  <i data-icon="right"></i><span class="name">infra</span
+                  ><span class="size">No changes in this turn</span>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="A Repo sections · phone"
+        data-size="390x844"
+        data-states="pr,files,file,sidebar,diff"
+      >
+        <div class="board-frame">
+          <div class="m-ph">
+            <div class="m-wrap" data-when="sidebar" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="menu"></i></span>
+                <div class="title"><strong>Gram</strong></div>
+              </div>
+              <aside class="m-sb" aria-label="Sidebar">
+                <div class="m-sec">
+                  <i data-icon="down"></i>Orchestrators<span class="n">1</span>
+                </div>
+                <button class="m-sr ws" type="button">
+                  <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                  ><span class="trail">2 working</span>
+                </button>
+                <div class="m-sub">
+                  <button class="m-sr" type="button" aria-current="true">
+                    <span class="dot working"></span><span class="t">Shared sign-in</span
+                    ><span class="m-chips"
+                      ><span class="m-chip"
+                        ><i data-icon="pr" class="ok"></i>web<i
+                          data-icon="clock"
+                          class="mer"
+                        ></i></span
+                      ><span class="m-chip danger"
+                        ><i data-icon="pr" class="ok"></i>api<i data-icon="x" class="bad"></i></span
+                    ></span>
+                  </button>
+                  <button class="m-sr" type="button">
+                    <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                    ><span class="trail">checks on #415</span>
+                  </button>
+                </div>
+              </aside>
+            </div>
+            <div class="m-wrap" data-when="pr,files,diff">
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title"><strong>Shared sign-in</strong><span>Acme · worker</span></div>
+              </div>
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">Diff</button
+                ><button type="button" role="tab" aria-selected="false" data-when="pr,files">
+                  Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr">
+                  PRs <span class="c">2</span></button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,files">
+                  PRs <span class="c">2</span>
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="files">
+                  Files</button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,pr">
+                  Files
+                </button>
+              </div>
+            </div>
+            <div class="m-body" data-when="pr">
+              <div class="m-prsec">
+                <div class="hd">
+                  <i data-icon="down"></i><span class="name">web</span
+                  ><span class="m-pill open"><i data-icon="pr"></i>Open</span
+                  ><span class="num mut">#1109</span
+                  ><span class="end"><i data-icon="external"></i></span>
+                </div>
+                <div class="m-ready">
+                  <div class="m-rd">
+                    <i data-icon="okcircle" class="ok"></i><span class="k">Checks</span
+                    ><span class="v">6 of 6 passing</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="okcircle" class="ok"></i><span class="k">Review</span
+                    ><span class="v">No findings</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="okcircle" class="ok"></i><span class="k">Local check</span
+                    ><span class="v">Passed, 14:41</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="link" class="mut"></i><span class="k">Merge</span
+                    ><span class="v">After <span class="mono">api#412</span></span
+                    ><button class="btn sm" type="button">Merge…</button>
+                  </div>
+                </div>
+              </div>
+              <div class="m-prsec">
+                <div class="hd">
+                  <i data-icon="down"></i><span class="name">api</span
+                  ><span class="m-pill open"><i data-icon="pr"></i>Open</span
+                  ><span class="num mut">#412</span
+                  ><span class="end"><i data-icon="external"></i></span>
+                </div>
+                <div class="m-ready">
+                  <div class="m-rd">
+                    <i data-icon="xcircle" class="bad"></i><span class="k">Checks</span
+                    ><span class="v">lint failing</span
+                    ><button class="btn sm ghost" type="button">Rerun</button>
+                  </div>
+                  <div class="m-rd">
+                    <span class="pend"></span><span class="k">Review</span
+                    ><span class="v">Round 2 under way</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <span class="dash"></span><span class="k">Local check</span
+                    ><span class="v mut">After checks</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="xcircle" class="mut"></i><span class="k">Merge</span
+                    ><span class="v">Blocked</span
+                    ><button class="btn sm" type="button">Merge…</button>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="eye" class="mut"></i><span class="k">Watching</span
+                    ><span class="v">Fixing lint, 2 of 5</span
+                    ><button class="btn sm ghost" type="button">Stop</button>
+                  </div>
+                </div>
+              </div>
+              <div class="m-prsec quiet">
+                <div class="hd">
+                  <i data-icon="right"></i><span class="name">infra</span
+                  ><span class="end" style="font-size: 13px">No pull request</span>
+                </div>
+              </div>
+            </div>
+            <div class="m-body" data-when="files" hidden>
+              <div class="m-bar">
+                <span class="m-find" style="height: 40px"><i data-icon="search"></i>Filter</span>
+              </div>
+              <div class="m-tree" role="tree">
+                <div class="m-node root">
+                  <i data-icon="right"></i>web<span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session</span
+                  ><span class="s"
+                    ><span class="m-chip"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#1109</span></span
+                    ></span
+                  >
+                </div>
+                <div class="m-node root">
+                  <i data-icon="down"></i>api<span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session</span
+                  ><span class="s"
+                    ><span class="m-chip danger"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#412</span></span
+                    ></span
+                  >
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <i data-icon="right"></i><i data-icon="folder"></i>cmd
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                </div>
+                <div class="m-node" style="--d: 2">
+                  <span class="x"></span><i data-icon="file"></i>cookie.go
+                </div>
+                <div class="m-node" style="--d: 2">
+                  <span class="x"></span><i data-icon="file"></i>cookie_test.go
+                </div>
+                <div class="m-node root">
+                  <i data-icon="right"></i>infra<span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session</span
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="m-wrap" data-when="file" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title">
+                  <strong>cookie.go</strong><span>api · internal/session</span>
+                </div>
+              </div>
+              <div class="m-code">
+                <div>
+                  <span>8</span
+                  ><span
+                    ><span class="k">const</span> SessionCookie =
+                    <span class="st">"acme_session"</span></span
+                  >
+                </div>
+                <div><span>9</span><span></span></div>
+                <div>
+                  <span>10</span
+                  ><span><span class="k">func</span> ReadSession(r *http.Request) (</span>
+                </div>
+                <div>
+                  <span></span><span> Session, <span class="k">error</span>) {</span>
+                </div>
+                <div class="hl"><span>11</span><span> c, err := r.Cookie(SessionCookie)</span></div>
+                <div>
+                  <span>12</span
+                  ><span> <span class="k">if</span> errors.Is(err, http.ErrNoCookie) {</span>
+                </div>
+                <div>
+                  <span>13</span><span> <span class="k">return</span> Session{}, ErrNoSession</span>
+                </div>
+                <div><span>14</span><span> }</span></div>
+              </div>
+            </div>
+            <div class="m-body" data-when="diff" hidden>
+              <div class="m-repo">
+                <i data-icon="down"></i><span class="name">web</span
+                ><span class="m-branch"><i data-icon="branch"></i>feat/shared-session</span
+                ><span class="size"><span class="add">+48</span><span class="del">−12</span></span>
+              </div>
+              <div class="m-file">
+                <i data-icon="right"></i
+                ><span class="p"><span class="dir">src/auth/</span>session.ts</span
+                ><span class="s"><span class="add">+30</span><span class="del">−10</span></span>
+              </div>
+              <div class="m-file">
+                <i data-icon="right"></i
+                ><span class="p"><span class="dir">src/auth/</span>session.test.ts</span
+                ><span class="s"><span class="add">+12</span></span>
+              </div>
+              <div class="m-repo">
+                <i data-icon="down"></i><span class="name">api</span
+                ><span class="m-branch"><i data-icon="branch"></i>feat/shared-session</span
+                ><span class="size"><span class="add">+31</span><span class="del">−4</span></span>
+              </div>
+              <div class="m-file">
+                <i data-icon="right"></i
+                ><span class="p"><span class="dir">internal/session/</span>cookie.go</span
+                ><span class="s"><span class="add">+25</span><span class="del">−4</span></span>
+              </div>
+              <div class="m-repo quiet">
+                <i data-icon="right"></i><span class="name">infra</span
+                ><span class="size">No changes</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== B -->
+      <section
+        class="board"
+        data-name="B Repo picker"
+        data-size="1280x800"
+        data-states="pr,pr-none,files,files-filter,diff"
+      >
+        <div class="board-frame">
+          <div class="m-shell">
+            <aside class="m-sb" aria-label="Sidebar">
+              <div class="m-find"><i data-icon="search"></i>Search</div>
+              <div class="m-sec"><i data-icon="down"></i>Orchestrators<span class="n">1</span></div>
+              <button class="m-sr ws" type="button">
+                <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                ><span class="trail">2 working</span>
+              </button>
+              <div class="m-sub">
+                <button class="m-sr" type="button" aria-current="true">
+                  <span class="dot working"></span><span class="t">Shared sign-in</span
+                  ><span class="m-chips"
+                    ><span class="m-chip"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#1109</span
+                      ><i data-icon="clock" class="mer"></i></span
+                    ><span class="m-chip danger"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#412</span
+                      ><i data-icon="x" class="bad"></i></span
+                  ></span>
+                </button>
+                <button class="m-sr" type="button">
+                  <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                  ><span class="trail">checks on #415</span>
+                </button>
+              </div>
+              <div class="m-sec"><i data-icon="down"></i>Solo threads<span class="n">1</span></div>
+              <button class="m-sr" type="button">
+                <span class="dot"></span><span class="t">Read the release notes</span
+                ><span class="trail">13:05</span>
+              </button>
+            </aside>
+            <section class="m-thread">
+              <div class="m-tbar">
+                <strong>Shared sign-in</strong><span class="muted">Acme · worker</span>
+              </div>
+              <p class="m-banner">
+                <i data-icon="folder"></i
+                ><span
+                  >Works in <b>web</b>, <b>api</b> and <b>infra</b>. Undo and rewind put back web
+                  only, for now.</span
+                >
+              </p>
+              <div class="m-talk">
+                <div class="m-said">Move the session cookie so web and api read the same one.</div>
+                <div>
+                  Both PRs are up. api's lint failed on an unused import; I'm fixing it. web merges
+                  once api has.
+                </div>
+                <div class="m-turn">
+                  <div class="head">
+                    <span class="what"><i data-icon="diff"></i>5 files changed in web and api</span
+                    ><span class="add">+79</span><span class="del">−16</span
+                    ><span class="acts"
+                      ><button class="btn sm" type="button">View changes</button
+                      ><button class="btn sm" type="button">Undo</button></span
+                    >
+                  </div>
+                  <span class="note">Undo puts back web's files only, for now.</span>
+                </div>
+              </div>
+              <div class="m-composer">Queue a message…</div>
+            </section>
+            <aside class="m-rp" aria-label="Right panel">
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="pr,pr-none,files,files-filter"
+                >
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr,pr-none">
+                  <i data-icon="pr"></i>PR
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="diff,files,files-filter"
+                >
+                  <i data-icon="pr"></i>PR
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-when="files,files-filter"
+                >
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-when="diff,pr,pr-none">
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false">
+                  <i data-icon="terminal"></i>Terminal
+                </button>
+              </div>
+
+              <!-- B · picker shared by PR states -->
+              <div class="m-bar" data-when="pr,pr-none">
+                <div class="m-seg" role="radiogroup" aria-label="Repository">
+                  <button type="button" role="radio" aria-checked="false">
+                    web <i data-icon="pr" class="ok"></i><span class="num c">#1109</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked="true" data-when="pr">
+                    api <i data-icon="pr" class="ok"></i><span class="num c">#412</span
+                    ><i data-icon="x" class="bad"></i>
+                  </button>
+                  <button type="button" role="radio" aria-checked="false" data-when="pr-none">
+                    api <i data-icon="pr" class="ok"></i><span class="num c">#412</span
+                    ><i data-icon="x" class="bad"></i>
+                  </button>
+                  <button type="button" role="radio" aria-checked="false" data-when="pr">
+                    infra <span class="c">no PR</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked="true" data-when="pr-none">
+                    infra <span class="c">no PR</span>
+                  </button>
+                </div>
+                <span class="m-ib" style="margin-left: auto"><i data-icon="refresh"></i></span>
+              </div>
+
+              <!-- B · PR (api picked): today's panel for that repo, with the tooling every PR gets -->
+              <div class="m-body" data-when="pr">
+                <div class="m-tabs sm" role="tablist">
+                  <button type="button" role="tab" aria-selected="true">Overview</button
+                  ><button type="button" role="tab" aria-selected="false">
+                    Review <span class="c">1</span>
+                  </button>
+                </div>
+                <div class="m-prh">
+                  <div class="l1">
+                    <span class="m-pill open"><i data-icon="pr"></i>Open</span
+                    ><span class="num">#412</span
+                    ><span>in <b style="color: var(--fg); font-weight: 500">api</b></span
+                    ><span>by you</span><span class="ext m-ib"><i data-icon="external"></i></span>
+                  </div>
+                  <h3>Read the shared session cookie</h3>
+                  <div class="l3">
+                    <span class="mono">main ← feat/shared-session</span
+                    ><span><span class="add">+31</span> <span class="del">−4</span></span
+                    ><span>No reviews yet</span>
+                  </div>
+                  <div class="m-block">
+                    <span class="r"
+                      ><i data-icon="xcircle" class="mut"></i
+                      ><b style="font-weight: 550">Merge blocked</b> 1 check failing</span
+                    ><span class="r mut"
+                      ><i data-icon="x" class="bad"></i>lint · golangci-lint: unused import
+                      "strings"</span
+                    >
+                  </div>
+                  <div class="acts">
+                    <button class="btn sm primary" type="button">Fix checks</button
+                    ><button class="btn sm" type="button">Merge…</button
+                    ><span class="m-ib"><i data-icon="more"></i></span>
+                  </div>
+                </div>
+                <div class="m-tools" aria-label="What Gram does for this PR">
+                  <div class="tr">
+                    <i data-icon="eye" class="mut"></i><b>Watch this PR</b
+                    ><span class="mut">Fixing lint · round 2 of 5</span
+                    ><span class="end"><span class="m-sw on"></span></span>
+                  </div>
+                  <div class="tr">
+                    <i data-icon="shield" class="mut"></i><b>Local check</b
+                    ><span class="mut">Runs once checks pass</span
+                    ><span class="end"
+                      ><button class="btn sm ghost" type="button">Run now</button></span
+                    >
+                  </div>
+                  <div class="tr">
+                    <i data-icon="clock" class="mut"></i><b>Merge when ready</b
+                    ><span class="mut">Off · web#1109 waits for this one</span
+                    ><span class="end"><span class="m-sw"></span></span>
+                  </div>
+                </div>
+                <div class="m-section">
+                  <h4>
+                    <i data-icon="down"></i>Checks <span class="meta">5/6 passing</span
+                    ><span class="end"
+                      ><button class="btn sm ghost" type="button">Rerun failed</button></span
+                    >
+                  </h4>
+                  <div class="m-check">
+                    <i data-icon="xcircle" class="bad"></i><span class="n">lint</span
+                    ><span class="mut">1m 12s</span><span class="bad">Failing</span>
+                  </div>
+                  <div class="m-check">
+                    <i data-icon="okcircle" class="ok"></i><span class="n">build</span
+                    ><span class="mut">2m 03s</span><span class="ok">Passed</span>
+                  </div>
+                  <div class="m-check">
+                    <i data-icon="okcircle" class="ok"></i><span class="n">test</span
+                    ><span class="mut">3m 40s</span><span class="ok">Passed</span>
+                  </div>
+                  <div class="m-check">
+                    <i data-icon="okcircle" class="ok"></i><span class="n">vet</span
+                    ><span class="mut">41s</span><span class="ok">Passed</span>
+                  </div>
+                  <div class="m-check">
+                    <i data-icon="okcircle" class="ok"></i><span class="n">integration</span
+                    ><span class="mut">5m 12s</span><span class="ok">Passed</span>
+                  </div>
+                </div>
+                <div class="m-section">
+                  <h4><i data-icon="right"></i>Commits <span class="meta">3</span></h4>
+                </div>
+              </div>
+
+              <!-- B · PR (infra picked): no PR -->
+              <div class="m-body" data-when="pr-none" hidden>
+                <div class="m-empty">
+                  <i data-icon="pr"></i><b>No pull request in infra</b
+                  ><span
+                    >feat/shared-session has no commits ahead of main, so there is nothing to open
+                    one from.</span
+                  ><span class="m-branch"
+                    ><i data-icon="branch"></i>feat/shared-session · up to date with main</span
+                  >
+                </div>
+              </div>
+
+              <!-- B · Files -->
+              <div class="m-body" data-when="files" hidden>
+                <div class="m-bar">
+                  <span class="m-pick l"><i data-icon="folder"></i>api<i data-icon="down"></i></span
+                  ><span class="m-find"
+                    ><i data-icon="search"></i>Filter, or ? to search in files</span
+                  ><span class="m-ib"><i data-icon="eye"></i></span
+                  ><span class="m-ib"><i data-icon="refresh"></i></span>
+                </div>
+                <div class="m-split">
+                  <div class="top">
+                    <div class="m-crumb" style="border-bottom: 1px solid var(--border-subtle)">
+                      <span class="m-branch"><i data-icon="branch"></i>feat/shared-session</span
+                      ><span class="end"
+                        ><span class="m-chip danger"
+                          ><i data-icon="pr" class="ok"></i><span class="num">#412</span
+                          ><i data-icon="x" class="bad"></i></span
+                      ></span>
+                    </div>
+                    <div class="m-tree" role="tree">
+                      <div class="m-node">
+                        <i data-icon="right"></i><i data-icon="folder"></i>cmd
+                      </div>
+                      <div class="m-node">
+                        <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                      </div>
+                      <div class="m-node" style="--d: 1" aria-selected="true">
+                        <span class="x"></span><i data-icon="file"></i>cookie.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <span class="x"></span><i data-icon="file"></i>cookie_test.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node">
+                        <span class="x"></span><i data-icon="file"></i>AGENTS.md
+                      </div>
+                      <div class="m-node">
+                        <span class="x"></span><i data-icon="file"></i>go.mod
+                      </div>
+                    </div>
+                  </div>
+                  <div class="m-ftabs">
+                    <span class="m-ftab"
+                      ><span class="rp">web</span> session.ts<i data-icon="x"></i></span
+                    ><span class="m-ftab" aria-selected="true"
+                      ><span class="rp">api</span> cookie.go<i data-icon="x"></i
+                    ></span>
+                  </div>
+                  <div class="m-crumb">
+                    internal<i data-icon="right"></i>session<i data-icon="right"></i><b>cookie.go</b
+                    ><span class="end"
+                      ><span class="m-ib"><i data-icon="diff"></i></span
+                      ><span class="m-ib"><i data-icon="copy"></i></span
+                    ></span>
+                  </div>
+                  <div class="m-code">
+                    <div>
+                      <span>1</span><span><span class="k">package</span> session</span>
+                    </div>
+                    <div><span>2</span><span></span></div>
+                    <div>
+                      <span>3</span><span><span class="k">import</span> (</span>
+                    </div>
+                    <div>
+                      <span>4</span><span> <span class="st">"errors"</span></span>
+                    </div>
+                    <div>
+                      <span>5</span><span> <span class="st">"net/http"</span></span>
+                    </div>
+                    <div><span>6</span><span>)</span></div>
+                    <div><span>7</span><span></span></div>
+                    <div>
+                      <span>8</span
+                      ><span
+                        ><span class="k">const</span> SessionCookie =
+                        <span class="st">"acme_session"</span></span
+                      >
+                    </div>
+                    <div><span>9</span><span></span></div>
+                    <div>
+                      <span>10</span
+                      ><span
+                        ><span class="k">func</span> ReadSession(r *http.Request) (Session,
+                        <span class="k">error</span>) {</span
+                      >
+                    </div>
+                    <div class="hl">
+                      <span>11</span><span> c, err := r.Cookie(SessionCookie)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- B · Files filtered: the picked repo is empty, others counted -->
+              <div class="m-body" data-when="files-filter" hidden style="position: relative">
+                <div class="m-bar">
+                  <span class="m-pick l"><i data-icon="folder"></i>web<i data-icon="down"></i></span
+                  ><span class="m-find typed"><i data-icon="search"></i>cookie</span
+                  ><span class="m-ib"><i data-icon="x"></i></span>
+                </div>
+                <div class="m-empty">
+                  <i data-icon="search"></i><b>No file names match “cookie” in web</b
+                  ><span>2 match in api. infra is still being searched.</span
+                  ><span style="display: inline-flex; gap: 6px"
+                    ><button class="btn sm" type="button">Show api</button></span
+                  >
+                </div>
+                <div
+                  class="menu"
+                  role="menu"
+                  aria-label="Repository"
+                  style="position: absolute; top: 40px; left: 8px; width: 220px; z-index: 2"
+                >
+                  <div class="menu-item" role="menuitem" aria-checked="true">
+                    web <span class="muted small" style="margin-left: auto">0</span>
+                  </div>
+                  <div class="menu-item" role="menuitem">
+                    api <span class="muted small" style="margin-left: auto">2</span>
+                  </div>
+                  <div class="menu-item" role="menuitem">
+                    infra
+                    <span class="spinner" style="margin-left: auto" aria-label="Searching"></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- B · Diff (as v1, api picked) -->
+              <div class="m-body" data-when="diff" hidden>
+                <div class="m-bar">
+                  <div class="m-seg" role="radiogroup" aria-label="Diff scope">
+                    <button type="button" role="radio" aria-checked="false">Uncommitted</button
+                    ><button type="button" role="radio" aria-checked="false">Branch</button
+                    ><button type="button" role="radio" aria-checked="true">Turn</button>
+                  </div>
+                  <span class="m-pick">14:32 Move the session cookie<i data-icon="down"></i></span>
+                </div>
+                <div class="m-bar">
+                  <div class="m-seg" role="radiogroup" aria-label="Repository">
+                    <button type="button" role="radio" aria-checked="false">
+                      All <span class="c">5</span></button
+                    ><button type="button" role="radio" aria-checked="false">
+                      web <span class="c">3</span></button
+                    ><button type="button" role="radio" aria-checked="true">
+                      api <span class="c">2</span></button
+                    ><button type="button" role="radio" aria-checked="false">
+                      infra <span class="c">0</span>
+                    </button>
+                  </div>
+                  <span class="m-sum"
+                    ><b>2 files</b><span class="add">+31</span><span class="del">−4</span></span
+                  >
+                </div>
+                <div class="m-file flat">
+                  <i data-icon="down"></i
+                  ><span class="p"><span class="dir">internal/session/</span>cookie.go</span
+                  ><span class="s"><span class="add">+25</span><span class="del">−4</span></span>
+                </div>
+                <div class="m-hunk flat">
+                  <div class="h">@@ -8,6 +8,11 @@ func ReadSession</div>
+                  <div class="d">- c, err := r.Cookie("sid")</div>
+                  <div class="a">+ c, err := r.Cookie(SessionCookie)</div>
+                  <div class="a">+ if errors.Is(err, http.ErrNoCookie) {</div>
+                  <div class="a">+ return Session{}, ErrNoSession</div>
+                  <div class="a">+ }</div>
+                </div>
+                <div class="m-file flat">
+                  <i data-icon="right"></i
+                  ><span class="p"><span class="dir">internal/session/</span>cookie_test.go</span
+                  ><span class="s"><span class="add">+6</span></span>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="B Repo picker · phone"
+        data-size="390x844"
+        data-states="pr,files,file,sidebar,diff"
+      >
+        <div class="board-frame">
+          <div class="m-ph">
+            <div class="m-wrap" data-when="sidebar" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="menu"></i></span>
+                <div class="title"><strong>Gram</strong></div>
+              </div>
+              <aside class="m-sb" aria-label="Sidebar">
+                <div class="m-sec">
+                  <i data-icon="down"></i>Orchestrators<span class="n">1</span>
+                </div>
+                <button class="m-sr ws" type="button">
+                  <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                  ><span class="trail">2 working</span>
+                </button>
+                <div class="m-sub">
+                  <button class="m-sr" type="button" aria-current="true">
+                    <span class="dot working"></span><span class="t">Shared sign-in</span
+                    ><span class="m-chips"
+                      ><span class="m-chip"
+                        ><i data-icon="pr" class="ok"></i><span class="num">#1109</span
+                        ><i data-icon="clock" class="mer"></i></span
+                      ><span class="m-chip danger"
+                        ><i data-icon="pr" class="ok"></i><span class="num">#412</span
+                        ><i data-icon="x" class="bad"></i></span
+                    ></span>
+                  </button>
+                  <button class="m-sr" type="button">
+                    <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                    ><span class="trail">checks on #415</span>
+                  </button>
+                </div>
+              </aside>
+            </div>
+            <div class="m-wrap" data-when="pr,files,diff">
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title"><strong>Shared sign-in</strong><span>Acme · worker</span></div>
+              </div>
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">Diff</button
+                ><button type="button" role="tab" aria-selected="false" data-when="pr,files">
+                  Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr">PR</button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,files">
+                  PR
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="files">
+                  Files</button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,pr">
+                  Files
+                </button>
+              </div>
+            </div>
+            <div class="m-body" data-when="pr">
+              <div class="m-bar m-scroll">
+                <div class="m-seg" role="radiogroup" aria-label="Repository">
+                  <button type="button" role="radio" aria-checked="false">
+                    web <span class="num c">#1109</span></button
+                  ><button type="button" role="radio" aria-checked="true">
+                    api <span class="num c">#412</span><i data-icon="x" class="bad"></i></button
+                  ><button type="button" role="radio" aria-checked="false">
+                    infra <span class="c">no PR</span>
+                  </button>
+                </div>
+              </div>
+              <div class="m-prh">
+                <div class="l1">
+                  <span class="m-pill open"><i data-icon="pr"></i>Open</span
+                  ><span class="num">#412</span><span>by you</span
+                  ><span class="ext m-ib"><i data-icon="external"></i></span>
+                </div>
+                <h3>Read the shared session cookie</h3>
+                <div class="m-block">
+                  <span class="r"
+                    ><i data-icon="xcircle" class="mut"></i
+                    ><b style="font-weight: 550">Merge blocked</b> 1 check failing</span
+                  >
+                </div>
+                <div class="acts">
+                  <button class="btn sm primary" type="button">Fix checks</button
+                  ><button class="btn sm" type="button">Merge…</button>
+                </div>
+              </div>
+              <div class="m-tools">
+                <div class="tr">
+                  <b>Watch this PR</b><span class="mut">round 2 of 5</span
+                  ><span class="end"><span class="m-sw on"></span></span>
+                </div>
+                <div class="tr">
+                  <b>Local check</b><span class="mut">after checks</span
+                  ><span class="end"
+                    ><button class="btn sm ghost" type="button">Run now</button></span
+                  >
+                </div>
+                <div class="tr">
+                  <b>Merge when ready</b><span class="end"><span class="m-sw"></span></span>
+                </div>
+              </div>
+              <div class="m-section">
+                <h4><i data-icon="down"></i>Checks <span class="meta">5/6 passing</span></h4>
+                <div class="m-check">
+                  <i data-icon="xcircle" class="bad"></i><span class="n">lint</span
+                  ><span class="bad">Failing</span>
+                </div>
+                <div class="m-check">
+                  <i data-icon="okcircle" class="ok"></i><span class="n">build</span
+                  ><span class="ok">Passed</span>
+                </div>
+              </div>
+            </div>
+            <div class="m-body" data-when="files" hidden>
+              <div class="m-bar">
+                <span class="m-pick l" style="height: 40px"
+                  ><i data-icon="folder"></i>api<i data-icon="down"></i></span
+                ><span class="m-find" style="height: 40px"><i data-icon="search"></i>Filter</span>
+              </div>
+              <div class="m-tree" role="tree">
+                <div class="m-node"><i data-icon="right"></i><i data-icon="folder"></i>cmd</div>
+                <div class="m-node">
+                  <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <span class="x"></span><i data-icon="file"></i>cookie.go
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <span class="x"></span><i data-icon="file"></i>cookie_test.go
+                </div>
+                <div class="m-node"><span class="x"></span><i data-icon="file"></i>AGENTS.md</div>
+                <div class="m-node"><span class="x"></span><i data-icon="file"></i>go.mod</div>
+              </div>
+            </div>
+            <div class="m-wrap" data-when="file" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title">
+                  <strong>cookie.go</strong><span>api · internal/session</span>
+                </div>
+              </div>
+              <div class="m-code">
+                <div>
+                  <span>8</span
+                  ><span
+                    ><span class="k">const</span> SessionCookie =
+                    <span class="st">"acme_session"</span></span
+                  >
+                </div>
+                <div><span>9</span><span></span></div>
+                <div>
+                  <span>10</span
+                  ><span><span class="k">func</span> ReadSession(r *http.Request) (</span>
+                </div>
+                <div>
+                  <span></span><span> Session, <span class="k">error</span>) {</span>
+                </div>
+                <div class="hl"><span>11</span><span> c, err := r.Cookie(SessionCookie)</span></div>
+                <div>
+                  <span>12</span
+                  ><span> <span class="k">if</span> errors.Is(err, http.ErrNoCookie) {</span>
+                </div>
+              </div>
+            </div>
+            <div class="m-body" data-when="diff" hidden>
+              <div class="m-bar m-scroll">
+                <div class="m-seg" role="radiogroup" aria-label="Repository">
+                  <button type="button" role="radio" aria-checked="false">
+                    All <span class="c">5</span></button
+                  ><button type="button" role="radio" aria-checked="false">
+                    web <span class="c">3</span></button
+                  ><button type="button" role="radio" aria-checked="true">
+                    api <span class="c">2</span></button
+                  ><button type="button" role="radio" aria-checked="false">
+                    infra <span class="c">0</span>
+                  </button>
+                </div>
+              </div>
+              <div class="m-file flat">
+                <i data-icon="right"></i
+                ><span class="p"><span class="dir">internal/session/</span>cookie.go</span
+                ><span class="s"><span class="add">+25</span><span class="del">−4</span></span>
+              </div>
+              <div class="m-file flat">
+                <i data-icon="right"></i
+                ><span class="p"><span class="dir">internal/session/</span>cookie_test.go</span
+                ><span class="s"><span class="add">+6</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== C -->
+      <section
+        class="board"
+        data-name="C One tree"
+        data-size="1280x800"
+        data-states="pr,files,files-filter,diff"
+      >
+        <div class="board-frame">
+          <div class="m-shell">
+            <aside class="m-sb" aria-label="Sidebar">
+              <div class="m-find"><i data-icon="search"></i>Search</div>
+              <div class="m-sec"><i data-icon="down"></i>Orchestrators<span class="n">1</span></div>
+              <button class="m-sr ws" type="button">
+                <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                ><span class="trail">2 working</span>
+              </button>
+              <div class="m-sub">
+                <button class="m-sr" type="button" aria-current="true">
+                  <span class="dot working"></span><span class="t">Shared sign-in</span
+                  ><span class="m-chips"
+                    ><span class="m-chip"
+                      ><i data-icon="pr" class="ok"></i>web<i
+                        data-icon="clock"
+                        class="mer"
+                      ></i></span
+                    ><span class="m-chip danger"
+                      ><i data-icon="pr" class="ok"></i>api<i data-icon="x" class="bad"></i></span
+                  ></span>
+                </button>
+                <button class="m-sr" type="button">
+                  <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                  ><span class="trail">checks on #415</span>
+                </button>
+              </div>
+              <div class="m-sec"><i data-icon="down"></i>Solo threads<span class="n">1</span></div>
+              <button class="m-sr" type="button">
+                <span class="dot"></span><span class="t">Read the release notes</span
+                ><span class="trail">13:05</span>
+              </button>
+            </aside>
+            <section class="m-thread">
+              <div class="m-tbar">
+                <strong>Shared sign-in</strong><span class="muted">Acme · worker</span>
+              </div>
+              <p class="m-banner">
+                <i data-icon="folder"></i
+                ><span
+                  >Works in <b>web</b>, <b>api</b> and <b>infra</b>. Undo and rewind put back web
+                  only, for now.</span
+                >
+              </p>
+              <div class="m-talk">
+                <div class="m-said">Move the session cookie so web and api read the same one.</div>
+                <div>
+                  Both PRs are up. api's lint failed on an unused import; I'm fixing it. web merges
+                  once api has.
+                </div>
+                <div class="m-turn">
+                  <div class="head">
+                    <span class="what"><i data-icon="diff"></i>5 files changed</span
+                    ><span class="add">+79</span><span class="del">−16</span
+                    ><span class="acts"
+                      ><button class="btn sm" type="button">View changes</button
+                      ><button class="btn sm" type="button">Undo</button></span
+                    >
+                  </div>
+                  <div class="paths">
+                    <span><span class="r">web/</span>src/auth/session.ts</span
+                    ><span><span class="r">web/</span>src/auth/session.test.ts</span
+                    ><span><span class="r">api/</span>internal/session/cookie.go</span
+                    ><span>and 2 more</span>
+                  </div>
+                  <span class="note">Undo puts back web's files only, for now.</span>
+                </div>
+              </div>
+              <div class="m-composer">Queue a message…</div>
+            </section>
+            <aside class="m-rp" aria-label="Right panel">
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="pr,files,files-filter"
+                >
+                  <i data-icon="diff"></i>Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr">
+                  <i data-icon="pr"></i>PRs <span class="c">2</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  data-when="diff,files,files-filter"
+                >
+                  <i data-icon="pr"></i>PRs <span class="c">2</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  data-when="files,files-filter"
+                >
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false" data-when="diff,pr">
+                  <i data-icon="folder"></i>Files
+                </button>
+                <button type="button" role="tab" aria-selected="false">
+                  <i data-icon="terminal"></i>Terminal
+                </button>
+              </div>
+
+              <!-- C · PR: one list, with the order they merge in -->
+              <div class="m-body" data-when="pr">
+                <div class="m-plan">
+                  <span class="t"
+                    ><i data-icon="merge" class="mut"></i>Merge order<span
+                      class="end mut"
+                      style="font-size: 12px"
+                      >1 blocked</span
+                    ></span
+                  >
+                  <ol>
+                    <li>
+                      <span class="i">1</span><span class="mono">api#412</span
+                      ><span class="w"
+                        ><span class="bad">Blocked</span> · 1 check failing · watching, round 2 of
+                        5</span
+                      >
+                    </li>
+                    <li>
+                      <span class="i">2</span><span class="mono">web#1109</span
+                      ><span class="w">Merges when ready, after api#412</span>
+                    </li>
+                    <li>
+                      <span class="i">–</span><span class="mono sub">infra</span
+                      ><span class="w">No pull request · no commits ahead of main</span>
+                    </li>
+                  </ol>
+                </div>
+                <table class="m-mx">
+                  <thead>
+                    <tr>
+                      <th>Pull request</th>
+                      <th>Checks</th>
+                      <th>Review</th>
+                      <th>Local check</th>
+                      <th>Merge</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr aria-selected="true">
+                      <td>
+                        <span class="cell"
+                          ><i data-icon="pr" class="ok"></i><span class="mono">api#412</span></span
+                        >
+                      </td>
+                      <td>
+                        <span class="cell"><i data-icon="xcircle" class="bad"></i>5/6</span>
+                      </td>
+                      <td>
+                        <span class="cell"><span class="pend"></span>round 2</span>
+                      </td>
+                      <td><span class="cell mut">after checks</span></td>
+                      <td>
+                        <span class="cell"><i data-icon="xcircle" class="mut"></i>blocked</span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <span class="cell"
+                          ><i data-icon="pr" class="ok"></i><span class="mono">web#1109</span></span
+                        >
+                      </td>
+                      <td>
+                        <span class="cell"><i data-icon="okcircle" class="ok"></i>6/6</span>
+                      </td>
+                      <td>
+                        <span class="cell"><i data-icon="okcircle" class="ok"></i>no findings</span>
+                      </td>
+                      <td>
+                        <span class="cell"><i data-icon="okcircle" class="ok"></i>passed</span>
+                      </td>
+                      <td>
+                        <span class="cell"><i data-icon="link" class="mut"></i>waits</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="m-prh" style="border-top: 1px solid var(--border-subtle)">
+                  <div class="l1">
+                    <span class="m-pill open"><i data-icon="pr"></i>Open</span
+                    ><span class="num">api#412</span><span>by you</span
+                    ><span class="ext m-ib"><i data-icon="external"></i></span>
+                  </div>
+                  <h3>Read the shared session cookie</h3>
+                  <div class="m-block">
+                    <span class="r"
+                      ><i data-icon="x" class="bad"></i>lint · golangci-lint: unused import
+                      "strings"</span
+                    >
+                  </div>
+                  <div class="acts">
+                    <button class="btn sm primary" type="button">Fix checks</button
+                    ><button class="btn sm" type="button">Merge…</button
+                    ><button class="btn sm ghost" type="button">Run local check</button
+                    ><span class="m-ib"><i data-icon="more"></i></span>
+                  </div>
+                </div>
+                <div class="m-tools">
+                  <div class="tr">
+                    <i data-icon="eye" class="mut"></i><b>Watch this PR</b
+                    ><span class="mut">Fixing lint · round 2 of 5</span
+                    ><span class="end"><span class="m-sw on"></span></span>
+                  </div>
+                  <div class="tr">
+                    <i data-icon="clock" class="mut"></i><b>Merge when ready</b
+                    ><span class="mut">Off</span><span class="end"><span class="m-sw"></span></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- C · Files -->
+              <div class="m-body" data-when="files" hidden>
+                <div class="m-bar">
+                  <span class="m-find"
+                    ><i data-icon="search"></i>Filter, or ? to search in files</span
+                  ><span class="m-ib"><i data-icon="eye"></i></span
+                  ><span class="m-ib"><i data-icon="refresh"></i></span>
+                </div>
+                <div class="m-split">
+                  <div class="top">
+                    <div class="m-tree" role="tree">
+                      <div class="m-node">
+                        <i data-icon="right"></i><i data-icon="folder"></i>web<span class="s"
+                          ><span class="meta mono">feat/shared-session</span
+                          ><span class="m-chip"
+                            ><i data-icon="pr" class="ok"></i><span class="num">#1109</span></span
+                          ></span
+                        >
+                      </div>
+                      <div class="m-node">
+                        <i data-icon="down"></i><i data-icon="folder"></i>api<span class="s"
+                          ><span class="meta mono">feat/shared-session</span
+                          ><span class="m-chip danger"
+                            ><i data-icon="pr" class="ok"></i><span class="num">#412</span
+                            ><i data-icon="x" class="bad"></i></span
+                        ></span>
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <i data-icon="right"></i><i data-icon="folder"></i>cmd
+                      </div>
+                      <div class="m-node" style="--d: 1">
+                        <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                      </div>
+                      <div class="m-node" style="--d: 2" aria-selected="true">
+                        <span class="x"></span><i data-icon="file"></i>cookie.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node" style="--d: 2">
+                        <span class="x"></span><i data-icon="file"></i>cookie_test.go<span class="s"
+                          ><span class="meta">M</span></span
+                        >
+                      </div>
+                      <div class="m-node">
+                        <i data-icon="right"></i><i data-icon="folder"></i>infra<span class="s"
+                          ><span class="meta mono">feat/shared-session</span></span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                  <div class="m-ftabs">
+                    <span class="m-ftab">web/…/session.ts<i data-icon="x"></i></span
+                    ><span class="m-ftab" aria-selected="true"
+                      >api/…/cookie.go<i data-icon="x"></i
+                    ></span>
+                  </div>
+                  <div class="m-crumb mono">
+                    api/internal/session/<b>cookie.go</b
+                    ><span class="end"
+                      ><span class="m-ib"><i data-icon="diff"></i></span
+                      ><span class="m-ib"><i data-icon="copy"></i></span
+                    ></span>
+                  </div>
+                  <div class="m-code">
+                    <div>
+                      <span>1</span><span><span class="k">package</span> session</span>
+                    </div>
+                    <div><span>2</span><span></span></div>
+                    <div>
+                      <span>3</span><span><span class="k">import</span> (</span>
+                    </div>
+                    <div>
+                      <span>4</span><span> <span class="st">"errors"</span></span>
+                    </div>
+                    <div>
+                      <span>5</span><span> <span class="st">"net/http"</span></span>
+                    </div>
+                    <div><span>6</span><span>)</span></div>
+                    <div><span>7</span><span></span></div>
+                    <div>
+                      <span>8</span
+                      ><span
+                        ><span class="k">const</span> SessionCookie =
+                        <span class="st">"acme_session"</span></span
+                      >
+                    </div>
+                    <div><span>9</span><span></span></div>
+                    <div>
+                      <span>10</span
+                      ><span
+                        ><span class="k">func</span> ReadSession(r *http.Request) (Session,
+                        <span class="k">error</span>) {</span
+                      >
+                    </div>
+                    <div class="hl">
+                      <span>11</span><span> c, err := r.Cookie(SessionCookie)</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- C · Files filtered: one flat list, with a footer for the repos with none or still loading -->
+              <div class="m-body" data-when="files-filter" hidden>
+                <div class="m-bar">
+                  <span class="m-find typed"><i data-icon="search"></i>cookie</span
+                  ><span class="m-ib"><i data-icon="x"></i></span>
+                </div>
+                <div class="m-tree" role="tree">
+                  <div class="m-node">
+                    <span class="x"></span><i data-icon="file"></i
+                    ><span class="mut">api/internal/session/</span
+                    ><span class="hit">cookie</span>.go
+                  </div>
+                  <div class="m-node">
+                    <span class="x"></span><i data-icon="file"></i
+                    ><span class="mut">api/internal/session/</span
+                    ><span class="hit">cookie</span>_test.go
+                  </div>
+                </div>
+                <p class="m-hint" style="display: flex; align-items: center; gap: 6px">
+                  None in web · <span class="spinner" aria-label="Searching"></span> still searching
+                  infra
+                </p>
+              </div>
+
+              <!-- C · Diff (as v1) -->
+              <div class="m-body" data-when="diff" hidden>
+                <div class="m-bar">
+                  <div class="m-seg" role="radiogroup" aria-label="Diff scope">
+                    <button type="button" role="radio" aria-checked="false">Uncommitted</button
+                    ><button type="button" role="radio" aria-checked="false">Branch</button
+                    ><button type="button" role="radio" aria-checked="true">Turn</button>
+                  </div>
+                  <span class="m-sum"
+                    ><b>5 files</b><span class="add">+79</span><span class="del">−16</span></span
+                  ><span class="m-pick">14:32 Move the session cookie<i data-icon="down"></i></span>
+                </div>
+                <div
+                  class="m-tree"
+                  role="tree"
+                  style="border-bottom: 1px solid var(--border-subtle)"
+                >
+                  <div class="m-node">
+                    <i data-icon="down"></i><i data-icon="folder"></i>web<span class="meta mono"
+                      >feat/shared-session vs main</span
+                    >
+                  </div>
+                  <div class="m-node" style="--d: 1" aria-selected="true">
+                    <span class="x"></span><i data-icon="file"></i>src/auth/session.ts<span
+                      class="s"
+                      ><span class="add">+30</span><span class="del">−10</span></span
+                    >
+                  </div>
+                  <div class="m-node" style="--d: 1">
+                    <span class="x"></span><i data-icon="file"></i>src/auth/session.test.ts<span
+                      class="s"
+                      ><span class="add">+12</span></span
+                    >
+                  </div>
+                  <div class="m-node">
+                    <i data-icon="down"></i><i data-icon="folder"></i>api<span class="meta mono"
+                      >feat/shared-session vs main</span
+                    >
+                  </div>
+                  <div class="m-node" style="--d: 1">
+                    <span class="x"></span><i data-icon="file"></i>internal/session/cookie.go<span
+                      class="s"
+                      ><span class="add">+25</span><span class="del">−4</span></span
+                    >
+                  </div>
+                  <div class="m-node quiet">
+                    <span class="x"></span><i data-icon="folder"></i>infra
+                    <span class="meta">no changes</span>
+                  </div>
+                </div>
+                <div class="m-file flat">
+                  <i data-icon="down"></i
+                  ><span class="p"
+                    ><span class="repo">web / </span
+                    ><span class="dir">src/auth/</span>session.ts</span
+                  ><span class="s"><span class="add">+30</span><span class="del">−10</span></span>
+                </div>
+                <div class="m-hunk flat">
+                  <div class="h">@@ -12,9 +12,14 @@ export function readSession</div>
+                  <div class="d">- const cookie = req.cookies["sid"];</div>
+                  <div class="a">+ const cookie = req.cookies[SESSION_COOKIE];</div>
+                  <div class="a">+ if (!cookie) return undefined;</div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="C One tree · phone"
+        data-size="390x844"
+        data-states="pr,files,file,sidebar,diff"
+      >
+        <div class="board-frame">
+          <div class="m-ph">
+            <div class="m-wrap" data-when="sidebar" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="menu"></i></span>
+                <div class="title"><strong>Gram</strong></div>
+              </div>
+              <aside class="m-sb" aria-label="Sidebar">
+                <div class="m-sec">
+                  <i data-icon="down"></i>Orchestrators<span class="n">1</span>
+                </div>
+                <button class="m-sr ws" type="button">
+                  <span class="m-mark"><i data-icon="orch"></i></span><span class="t">Acme</span
+                  ><span class="trail">2 working</span>
+                </button>
+                <div class="m-sub">
+                  <button class="m-sr" type="button" aria-current="true">
+                    <span class="dot working"></span><span class="t">Shared sign-in</span
+                    ><span class="m-chips"
+                      ><span class="m-chip"
+                        ><i data-icon="pr" class="ok"></i>web<i
+                          data-icon="clock"
+                          class="mer"
+                        ></i></span
+                      ><span class="m-chip danger"
+                        ><i data-icon="pr" class="ok"></i>api<i data-icon="x" class="bad"></i></span
+                    ></span>
+                  </button>
+                  <button class="m-sr" type="button">
+                    <span class="m-ring"></span><span class="t">Fix flaky retry test</span
+                    ><span class="trail">checks on #415</span>
+                  </button>
+                </div>
+              </aside>
+            </div>
+            <div class="m-wrap" data-when="pr,files,diff">
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title"><strong>Shared sign-in</strong><span>Acme · worker</span></div>
+              </div>
+              <div class="m-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected="true" data-when="diff">Diff</button
+                ><button type="button" role="tab" aria-selected="false" data-when="pr,files">
+                  Diff
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="pr">
+                  PRs <span class="c">2</span></button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,files">
+                  PRs <span class="c">2</span>
+                </button>
+                <button type="button" role="tab" aria-selected="true" data-when="files">
+                  Files</button
+                ><button type="button" role="tab" aria-selected="false" data-when="diff,pr">
+                  Files
+                </button>
+              </div>
+            </div>
+            <div class="m-body" data-when="pr">
+              <div class="m-plan">
+                <span class="t"
+                  ><i data-icon="merge" class="mut"></i>Merge order<span
+                    class="end mut"
+                    style="font-size: 12px"
+                    >1 blocked</span
+                  ></span
+                >
+                <ol>
+                  <li>
+                    <span class="i">1</span><span class="mono">api#412</span
+                    ><span class="w"><span class="bad">Blocked</span> · lint failing</span>
+                  </li>
+                  <li>
+                    <span class="i">2</span><span class="mono">web#1109</span
+                    ><span class="w">After api#412</span>
+                  </li>
+                  <li>
+                    <span class="i">–</span><span class="mono sub">infra</span
+                    ><span class="w">No pull request</span>
+                  </li>
+                </ol>
+              </div>
+              <div class="m-prsec">
+                <div class="hd">
+                  <i data-icon="down"></i
+                  ><span class="name mono" style="font-weight: 500">api#412</span
+                  ><span class="end"><i data-icon="external"></i></span>
+                </div>
+                <div class="m-ready">
+                  <div class="m-rd">
+                    <i data-icon="xcircle" class="bad"></i><span class="k">Checks</span
+                    ><span class="v">5/6 · lint</span
+                    ><button class="btn sm ghost" type="button">Rerun</button>
+                  </div>
+                  <div class="m-rd">
+                    <span class="pend"></span><span class="k">Review</span
+                    ><span class="v">Round 2</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <span class="dash"></span><span class="k">Local check</span
+                    ><span class="v mut">After checks</span><span></span>
+                  </div>
+                  <div class="m-rd">
+                    <i data-icon="xcircle" class="mut"></i><span class="k">Merge</span
+                    ><span class="v">Blocked</span
+                    ><button class="btn sm" type="button">Merge…</button>
+                  </div>
+                </div>
+              </div>
+              <div class="m-prsec quiet">
+                <div class="hd">
+                  <i data-icon="right"></i><span class="name mono">web#1109</span
+                  ><span class="end" style="font-size: 13px">waits for api#412</span>
+                </div>
+              </div>
+            </div>
+            <div class="m-body" data-when="files" hidden>
+              <div class="m-bar">
+                <span class="m-find" style="height: 40px"><i data-icon="search"></i>Filter</span>
+              </div>
+              <div class="m-tree" role="tree">
+                <div class="m-node">
+                  <i data-icon="right"></i><i data-icon="folder"></i>web<span class="s"
+                    ><span class="m-chip"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#1109</span></span
+                    ></span
+                  >
+                </div>
+                <div class="m-node">
+                  <i data-icon="down"></i><i data-icon="folder"></i>api<span class="s"
+                    ><span class="m-chip danger"
+                      ><i data-icon="pr" class="ok"></i><span class="num">#412</span></span
+                    ></span
+                  >
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <i data-icon="right"></i><i data-icon="folder"></i>cmd
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <i data-icon="down"></i><i data-icon="folder"></i>internal/session
+                </div>
+                <div class="m-node" style="--d: 2">
+                  <span class="x"></span><i data-icon="file"></i>cookie.go
+                </div>
+                <div class="m-node" style="--d: 2">
+                  <span class="x"></span><i data-icon="file"></i>cookie_test.go
+                </div>
+                <div class="m-node"><i data-icon="right"></i><i data-icon="folder"></i>infra</div>
+              </div>
+            </div>
+            <div class="m-wrap" data-when="file" hidden>
+              <div class="m-phead">
+                <span class="m-round"><i data-icon="left"></i></span>
+                <div class="title">
+                  <strong>cookie.go</strong><span class="mono">api/internal/session</span>
+                </div>
+              </div>
+              <div class="m-code">
+                <div>
+                  <span>8</span
+                  ><span
+                    ><span class="k">const</span> SessionCookie =
+                    <span class="st">"acme_session"</span></span
+                  >
+                </div>
+                <div><span>9</span><span></span></div>
+                <div>
+                  <span>10</span
+                  ><span><span class="k">func</span> ReadSession(r *http.Request) (</span>
+                </div>
+                <div>
+                  <span></span><span> Session, <span class="k">error</span>) {</span>
+                </div>
+                <div class="hl"><span>11</span><span> c, err := r.Cookie(SessionCookie)</span></div>
+                <div>
+                  <span>12</span
+                  ><span> <span class="k">if</span> errors.Is(err, http.ErrNoCookie) {</span>
+                </div>
+              </div>
+            </div>
+            <div class="m-body" data-when="diff" hidden>
+              <div class="m-tree" role="tree">
+                <div class="m-node">
+                  <i data-icon="down"></i><i data-icon="folder"></i>web<span class="s"
+                    ><span class="add">+48</span><span class="del">−12</span></span
+                  >
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <span class="x"></span><i data-icon="file"></i>src/auth/session.ts
+                </div>
+                <div class="m-node">
+                  <i data-icon="down"></i><i data-icon="folder"></i>api<span class="s"
+                    ><span class="add">+31</span><span class="del">−4</span></span
+                  >
+                </div>
+                <div class="m-node" style="--d: 1">
+                  <span class="x"></span><i data-icon="file"></i>internal/session/cookie.go
+                </div>
+                <div class="m-node quiet">
+                  <span class="x"></span><i data-icon="folder"></i>infra
+                  <span class="meta">no changes</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

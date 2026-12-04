@@ -1,0 +1,14 @@
+{
+  "printWidth": 100,
+  "ignorePatterns": [
+    "packages/agents/fixtures/**",
+    "packages/contracts/src/rpc/host-released.json",
+    "**/dist/**",
+    "**/out/**",
+    "**/release/**",
+    "**/routeTree.gen.ts",
+    "packages/agents/src/codex/protocol/**",
+    "pnpm-lock.yaml",
+    "CHANGELOG.md"
+  ]
+}

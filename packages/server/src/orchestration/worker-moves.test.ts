@@ -1,0 +1,450 @@
+// Who may move a worker, and where to: an orchestrator its own workers, placed as a spawn is, with
+// a card unless both machines are a provider's. The move itself is `host/worker-move.acceptance.test.ts`.
+import { describe, expect, it } from "@effect/vitest";
+import { HostId, type Thread, type ThreadId, type WorkerPlacement } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import { ServerWork } from "../host/ownership.ts";
+import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import { makeStopMarks } from "../host/stop-marks.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { makeMoveWorker, RESCAN_OWED_MS } from "./move-worker-tool.ts";
+import { Orchestration } from "./service.ts";
+import { CALLER, prepare, setup, worker as placedWorker } from "./worker-packing-harness.ts";
+import {
+  makeWorld,
+  openOrchestrator,
+  serverLayer,
+  spawn,
+  withServer,
+  type Server,
+  type World,
+} from "./test-harness.ts";
+
+const machine = (id: string, name: string, kind?: "provisioned") => ({
+  id: HostId.make(id),
+  name,
+  confirmed: true,
+  ...(kind === undefined ? {} : { kind }),
+});
+const HOSTED_A = machine("m-0123456789abcdef0hosted0a", "hosted-a", "provisioned");
+const HOSTED_B = machine("m-0123456789abcdef0hosted0b", "hosted-b", "provisioned");
+const HOSTED_VM = machine("m-0123456789abcdef0hosted0c", "hosted-vm", "provisioned");
+const JOINED = machine("m-0123456789abcdef0joined01", "build box");
+/** How each hosted machine is kept apart from the others, as its claim says. */
+const ISOLATION: Readonly<Record<string, string>> = {
+  [HOSTED_A.name]: "container",
+  [HOSTED_B.name]: "container",
+  [HOSTED_VM.name]: "vm",
+};
+
+const withMachines = Layer.succeed(RemoteHosts, {
+  machines: { list: () => [] },
+  stops: makeStopMarks(),
+  watch: () => () => undefined,
+  list: () => [HOSTED_A, HOSTED_B, HOSTED_VM, JOINED],
+} as unknown as RemoteHostsShape);
+
+const inServerWithMachines = <A, E>(
+  world: World,
+  body: Effect.Effect<A, E, Server | Scope.Scope>,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const context = yield* Layer.build(serverLayer(world).pipe(Layer.provide(withMachines)));
+      return yield* body.pipe(Effect.provide(context), Effect.provideService(ServerWork, true));
+    }),
+  );
+
+/** `move_worker`'s own decisions over this server, with a planner that places nothing itself. */
+const moverHere = (machines: ReadonlyArray<ReturnType<typeof machine>> = []) =>
+  Effect.gen(function* () {
+    return makeMoveWorker({
+      orchestration: yield* Orchestration,
+      store: yield* ThreadStore,
+      runtimes: yield* ThreadRuntimes,
+      joined: () => machines,
+      ownerOf: () => undefined,
+      headless: false,
+      planner: Object.assign(() => Effect.succeed(undefined), {
+        byName: () => undefined,
+        picksOf: (name: string) =>
+          ISOLATION[name] === undefined ? undefined : { isolation: ISOLATION[name] },
+        admission: {
+          handOver: () => Effect.succeed("done" as const),
+          moving: (_caller: ThreadId, _thread: unknown, _to: unknown, given?: WorkerPlacement) =>
+            Effect.succeed({ placement: given, giveUp: Effect.void }),
+        },
+      }),
+    });
+  });
+
+/** Records the worker as placed on a machine, as a spawn there would have left it. */
+const placeOn = (
+  threadId: ThreadId,
+  on: { readonly id: HostId; readonly name: string },
+  packing?: "exclusive",
+) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    return yield* store.updateThread(threadId, (thread) => ({
+      ...thread,
+      checkout: { ...thread.checkout, hostId: on.id },
+      ...(thread.spawnedBy === undefined || packing === undefined
+        ? {}
+        : { spawnedBy: { ...thread.spawnedBy, placement: { machine: on.name, packing } } }),
+    }));
+  });
+
+describe("move_worker", () => {
+  it.effect("is an orchestrator's, for its own workers alone", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const orchestrator = yield* openOrchestrator(world);
+          const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+          const other = yield* spawn(orchestrator.session, { feature: "checkout" });
+          const runtimes = yield* ThreadRuntimes;
+          const plain = yield* runtimes.create({
+            projectRoot: world.repo,
+            checkout: { kind: "main", path: world.repo },
+          } as never);
+          const store = yield* ThreadStore;
+          const before = (yield* store.getThread(other.thread.id)).checkout;
+
+          // A thread that isn't the caller's worker isn't the caller's to move.
+          const notMine = yield* orchestrator.session
+            .callTool("move_worker", { threadId: plain.id, sandbox: { own: false } })
+            .pipe(Effect.flip);
+          expect(notMine.message).toContain("isn't one of your workers");
+          // A worker has no such tool: it never moves another worker, or itself.
+          const fromWorker = yield* worker.session
+            .callTool("move_worker", { threadId: other.thread.id, sandbox: { own: false } })
+            .pipe(Effect.exit);
+          expect(fromWorker._tag).toBe("Failure");
+          // Asked as the worker, past the tool list: only a workspace's orchestrator moves one.
+          const mover = yield* moverHere();
+          const direct = yield* mover
+            .move(worker.thread.id, { threadId: other.thread.id, machine: "local", key: "k" })
+            .pipe(Effect.flip);
+          expect(direct.message).toContain("Only a workspace's orchestrator");
+          expect((yield* store.getThread(other.thread.id)).checkout).toEqual(before);
+        }),
+      );
+    }),
+  );
+
+  it.effect(
+    "asks the user unless both machines are a provider's, and keeps an exclusive worker exclusive",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* inServerWithMachines(
+          world,
+          Effect.gen(function* () {
+            const orchestrator = yield* openOrchestrator(world);
+            const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+            const mover = yield* moverHere([HOSTED_A, HOSTED_B, HOSTED_VM, JOINED]);
+            const caller = orchestrator.thread.id;
+            const asks = (to: string) =>
+              mover.needsApproval(caller, { threadId: worker.thread.id, machine: to, key: "k" });
+
+            // On this computer: a move to a hosted machine sends its work there, so it asks, and
+            // its card names the folder here that goes once its session is open there.
+            expect(yield* asks(HOSTED_B.name)).toBe(true);
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                key: "k",
+              }),
+            ).toContain(`Its folder here, ${worker.thread.checkout.path}, is removed`);
+            // Every folder it has here is named, the ones in other repositories too.
+            const extra = { ...worker.thread.checkout, path: "/repos/other/.worktrees/cart" };
+            yield* (yield* ThreadStore).updateThread(worker.thread.id, (t) => ({
+              ...t,
+              extraCheckouts: [extra],
+            }));
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                key: "k",
+              }),
+            ).toContain(
+              `Its folders here, ${worker.thread.checkout.path}, /repos/other/.worktrees/cart, are removed`,
+            );
+            // Between two machines a provider started: no card.
+            yield* placeOn(worker.thread.id, HOSTED_A);
+            expect(yield* asks(HOSTED_B.name)).toBe(false);
+            // To a hosted machine kept apart another way (a VM, not a container): asks.
+            expect(yield* asks(HOSTED_VM.name)).toBe(true);
+            // To this computer, the one Gram runs on: asks, and the card says where it lands.
+            expect(yield* asks("this machine")).toBe(true);
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: "this machine",
+                key: "k",
+              }),
+            ).toContain("It arrives untrusted until you trust it");
+            // Coming back while an earlier move still holds a folder here: the card names it.
+            const store = yield* ThreadStore;
+            yield* store.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              relocated: {
+                from: "this computer",
+                fromHost: HostId.make("local"),
+                fromPath: "/repos/shop/.worktrees/held",
+                to: HOSTED_A.name,
+                at: 1,
+                session: "carried",
+                sourceHeld: [{ cwd: "/repos/shop/.worktrees/held", repoRoot: "/repos/shop" }],
+              },
+            }));
+            expect(
+              yield* mover.describe(caller, {
+                threadId: worker.thread.id,
+                machine: "this machine",
+                key: "k",
+              }),
+            ).toContain(
+              "Its folder here, /repos/shop/.worktrees/held, is what an earlier move left here",
+            );
+            // To a machine a person joined: asks. A machine nobody knows: asks, never guesses.
+            expect(yield* asks(JOINED.name)).toBe(true);
+            expect(yield* asks("no such machine")).toBe(true);
+
+            // Placed exclusive, it moves only to a machine asked for as exclusive.
+            const placed = yield* placeOn(worker.thread.id, HOSTED_A, "exclusive");
+            const shared = yield* mover
+              .move(caller, { threadId: worker.thread.id, machine: HOSTED_B.name, key: "k" })
+              .pipe(Effect.flip);
+            expect(shared.message).toContain("exclusive machine");
+            const named = yield* mover
+              .move(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                placement: { machine: HOSTED_B.name, packing: "own" },
+                key: "k",
+              })
+              .pipe(Effect.flip);
+            expect(named.message).toContain("exclusive machine");
+            expect((yield* (yield* ThreadStore).getThread(worker.thread.id)).checkout).toEqual(
+              placed.checkout,
+            );
+          }),
+        );
+      }),
+  );
+});
+
+/** Two machines of the caller's, each started for a worker of its own in the `data` environment. */
+const twoMachines = (options: Parameters<typeof setup>[0]) =>
+  Effect.gen(function* () {
+    const made = yield* setup(options);
+    const names: Array<string> = [];
+    for (const title of ["First", "Second"]) {
+      const planned = yield* made.spawn({ own: true, environment: "data" }, title);
+      yield* prepare(planned!);
+      names.push(planned!.name);
+    }
+    const [from, to] = names as [string, string];
+    const leaving = placedWorker("w", `m-${from}`, {
+      machine: from,
+      packing: "own",
+      seat: "seat-there",
+      picks: { environment: "data" },
+    });
+    return { ...made, from, to, leaving, admission: made.plan.admission };
+  });
+const branches = [{ repository: "github.com/acme/shop", branch: "feat/cart" }];
+
+describe("a provider that is told of moves", () => {
+  it.effect(
+    "hears where the worker came from once it is switched, with the machine's own environment",
+    () =>
+      Effect.gen(function* () {
+        const { admission, calls, from, to, leaving, handed } = yield* twoMachines({
+          moves: true,
+        });
+        // Before anything is made: its seat on the machine it moves to, and where it came from.
+        const place = yield* admission.moving(CALLER, leaving, `m-${to}`, undefined);
+        expect(place.movedFrom).toEqual({ machine: from, seat: "seat-there" });
+        const seat = place.placement?.seat;
+        expect(calls.at(-1)).toMatchObject({
+          call: "workers",
+          body: { name: to, attach: { worker: seat } },
+        });
+        expect(calls.at(-1)?.body["attach"]).not.toHaveProperty("movedFrom");
+
+        // After the switch, from the thread's own record. The machine was named outright, so the
+        // environment is the one it was started in, not left out.
+        const moved = {
+          ...leaving,
+          spawnedBy: { ...leaving.spawnedBy!, placement: place.placement },
+          relocated: { handOver: { machine: from, seat: "seat-there", branches } },
+        } as unknown as Thread;
+        expect(yield* admission.handOver(moved)).toBe("done");
+        expect(calls.at(-1)).toEqual({
+          call: "workers",
+          body: {
+            name: to,
+            orchestrator: CALLER,
+            attach: {
+              worker: seat,
+              environment: "data",
+              movedFrom: { name: from, seat: "seat-there", branches },
+            },
+          },
+        });
+        // It moved them, as it says; or it took the hand-over and moved none of them, which is said.
+        handed.branches = 1;
+        expect(yield* admission.handOver(moved)).toBe("done");
+        handed.branches = 0;
+        expect(yield* admission.handOver(moved)).toBe("none");
+        // Nothing owed, nothing asked.
+        const asked = calls.length;
+        expect(yield* admission.handOver({ ...moved, relocated: {} } as unknown as Thread)).toBe(
+          "done",
+        );
+        expect(calls).toHaveLength(asked);
+      }),
+  );
+
+  it.effect(
+    "is told nothing where it doesn't say it takes moves, and its refusal is passed on",
+    () =>
+      Effect.gen(function* () {
+        const silent = yield* twoMachines({});
+        const place = yield* silent.admission.moving(
+          CALLER,
+          silent.leaving,
+          `m-${silent.to}`,
+          undefined,
+        );
+        expect(place.movedFrom).toBeUndefined();
+        // It still keeps seats per machine: its branches stay where they were, and that is said.
+        expect(place.untold).toBe(true);
+
+        const refusing = yield* twoMachines({ moves: true });
+        const placed = yield* refusing.admission.moving(
+          CALLER,
+          refusing.leaving,
+          `m-${refusing.to}`,
+          undefined,
+        );
+        const moved = {
+          ...refusing.leaving,
+          spawnedBy: { ...refusing.leaving.spawnedBy!, placement: placed.placement },
+          relocated: { handOver: { machine: "worker-0000000000", branches } },
+        } as unknown as Thread;
+        refusing.refuse.code = "other_orchestrator";
+        expect(yield* refusing.admission.handOver(moved)).toEqual({ refused: "Refused there." });
+      }),
+  );
+});
+
+describe("a provider that takes a worker's move up from this computer", () => {
+  it.effect(
+    "is given its one branch at the commit named, and nothing where it doesn't say so",
+    () =>
+      Effect.gen(function* () {
+        const up = yield* twoMachines({ moves: true, movesUp: true });
+        const here = placedWorker("w-here", "local", undefined, {
+          checkout: { kind: "worktree", path: "/repos/shop/.worktrees/w-here" },
+        } as never);
+        const place = yield* up.admission.moving(CALLER, here, `m-${up.to}`, undefined);
+        expect(place.movedUp).toBe(true);
+        expect(place.movedFrom).toBeUndefined();
+        const head = "d".repeat(40);
+        const moved = {
+          ...here,
+          spawnedBy: { ...here.spawnedBy!, placement: place.placement },
+          relocated: {
+            handOver: {
+              machine: "this computer",
+              up: true,
+              branches: [{ repository: "github.com/acme/shop", branch: "feat/cart", head }],
+            },
+          },
+        } as unknown as Thread;
+        up.handed.branches = 1;
+        expect(yield* up.admission.handOver(moved)).toBe("done");
+        expect(up.calls.at(-1)?.body["attach"]).toEqual({
+          worker: place.placement?.seat,
+          environment: "data",
+          movedUp: {
+            branches: [{ repository: "github.com/acme/shop", branch: "feat/cart", head }],
+          },
+        });
+
+        // A worker that moves from one of its machines to another is never said to move up.
+        expect(
+          (yield* up.admission.moving(CALLER, up.leaving, `m-${up.to}`, undefined)).movedUp,
+        ).toBeUndefined();
+        // A provider that says only `moves` is told nothing of a move up.
+        const moves = yield* twoMachines({ moves: true });
+        expect(
+          (yield* moves.admission.moving(CALLER, here, `m-${moves.to}`, undefined)).movedUp,
+        ).toBeUndefined();
+      }),
+  );
+});
+
+describe("what moved workers still owe", () => {
+  it.effect("is found again by a full read of the threads, however the debt was written", () =>
+    Effect.gen(function* () {
+      const asked: Array<string> = [];
+      let threads: ReadonlyArray<Thread> = [];
+      const owing = {
+        id: "t-owes",
+        spawnedBy: { threadId: CALLER, feature: "f" },
+        relocated: { at: 1, handOver: { machine: "worker-00000000aa", branches: [] } },
+      } as unknown as Thread;
+      let now = 1_000;
+      const mover = makeMoveWorker({
+        now: () => now,
+        orchestration: {} as never,
+        store: {
+          listThreads: Effect.sync(() => threads),
+          listProjects: Effect.succeed([]),
+          getThread: (id: ThreadId) =>
+            Effect.sync(() => threads.find((each) => each.id === id) ?? (undefined as never)),
+        },
+        runtimes: { updateThread: () => Effect.void } as never,
+        joined: () => [],
+        ownerOf: () => undefined,
+        headless: false,
+        hosts: {} as never,
+        planner: Object.assign(() => Effect.succeed(undefined), {
+          byName: () => undefined,
+          picksOf: () => undefined,
+          admission: {
+            moving: () => Effect.succeed({ placement: undefined, giveUp: Effect.void }),
+            handOver: (thread: Thread) =>
+              Effect.sync(() => {
+                asked.push(thread.id);
+                return "unknown" as const;
+              }),
+          },
+        }),
+      });
+      // Nothing owes at the first look.
+      yield* mover.settleOwed;
+      // A debt this server's own moves didn't write: another server's, or a record put back.
+      threads = [owing];
+      yield* mover.settleOwed;
+      expect(asked).toEqual([]);
+      // The next full read finds it, and it is asked from then on, each look.
+      now += RESCAN_OWED_MS;
+      yield* mover.settleOwed;
+      yield* mover.settleOwed;
+      expect(asked).toEqual(["t-owes", "t-owes"]);
+    }),
+  );
+});

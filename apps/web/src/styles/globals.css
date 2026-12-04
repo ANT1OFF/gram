@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Studio */
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+/* Glass */
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+/* Additional bundled fonts remain available for saved font overrides. */
+@import "@fontsource/commit-mono/400.css";
+@import "@fontsource/commit-mono/700.css";
+@import "@fontsource/vt323/400.css";
+@import "@fontsource/instrument-serif/400.css";
+@import "@fontsource/instrument-serif/400-italic.css";
+@import "@fontsource-variable/ibm-plex-sans";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@import "./generated/themes.css";
+@import "./tokens.css";
+@import "./motion.css";
+@import "./looks.css";
+
+/* The variants, the token names Tailwind takes and the app's own utilities. */
+@import "./theme.css";
+/* The page's base styles, shared with the kit's light entry. */
+@import "./base.css";
+
+/* The fixture app of the embeddable package's acceptance run builds its own styles. */
+@source not "../../e2e-embed";
+
+/* Settings → Appearance → Reading (thread/reading.ts): a transcript's messages at the reading size,
+   and the markdown in them scaled with it, so headings, code and tables keep their proportions.
+   Unlayered, so it wins over the text-reading the message and streamdown's elements carry; the
+   fallbacks are those classes' own sizes, the original look. Tool cards keep their sizes. */
+[data-transcript] [data-slot="message-content"],
+[data-transcript]
+  :is(
+    [data-streamdown="inline-code"],
+    [data-streamdown="code-block-body"],
+    [data-streamdown="table-cell"],
+    [data-streamdown="table-header-cell"],
+    [data-streamdown="heading-6"]
+  ) {
+  font-size: var(--transcript-text-size, 0.875rem);
+}
+/* Its line height follows its own size, 22 px at the default 14 px, rather than text-reading's,
+   which is set for the interface's larger reading step: prose leads a little more openly than UI
+   text, so a long answer reads as paragraphs rather than a block. */
+[data-transcript] [data-slot="message-content"] {
+  line-height: calc(22 / 14);
+}
+/* Prose keeps a reading measure, about 85 characters, however wide the column is set: a paragraph,
+   a list or a quote stops there, while code, tables and the cards beside them use the column's full
+   width. In ch of its own size, so it follows Settings → Appearance → Reading's text size. */
+[data-transcript] [data-slot="message-content"] :is(p, ul, ol, blockquote) {
+  max-width: var(--reading-measure);
+}
+[data-transcript] [data-streamdown="heading-5"] {
+  font-size: calc(1rem * var(--transcript-scale, 1));
+}
+[data-transcript] [data-streamdown="heading-4"] {
+  font-size: calc(1.125rem * var(--transcript-scale, 1));
+}
+[data-transcript] [data-streamdown="heading-3"] {
+  font-size: calc(1.25rem * var(--transcript-scale, 1));
+}
+[data-transcript] [data-streamdown="heading-2"] {
+  font-size: calc(1.5rem * var(--transcript-scale, 1));
+}
+[data-transcript] [data-streamdown="heading-1"] {
+  font-size: calc(1.875rem * var(--transcript-scale, 1));
+}
+/* What a switched thread's new agent was given (`HandoffDivider`'s fold) is a record, not a reply:
+   its Markdown's headings read as bold lines at the fold's own size. */
+[data-transcript] [data-handoff-given] [data-streamdown^="heading-"] {
+  margin: 0.5rem 0 0.125rem;
+  font-size: inherit;
+  font-weight: 500;
+}
+
+/* One frame for a block of code or a table in a reply (and in a doc): streamdown draws each as a
+   box in a padded box, under a band that holds the language and the copy and download buttons.
+   Only the inner frame stays, the code's or the table's own; the band is gone, and the buttons
+   float at the block's corner while the pointer or focus is in it, as a message's own actions do.
+   A block a scroll slides under a resting pointer doesn't count as pointed at, so scrolling past
+   code and tables doesn't flash their buttons (lib/scroll-under-pointer.ts). On touch, where
+   nothing hovers, they stay in sight. Unlayered, so it wins over the utilities
+   streamdown's markup carries. The table's full-screen view (`role="presentation"`) keeps its bar. */
+:is([data-streamdown="code-block"], [data-streamdown="table-wrapper"]:not([role="presentation"])) {
+  position: relative;
+  gap: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+[data-streamdown="code-block-header"] {
+  display: none;
+}
+/* A table's buttons: the wrapper's first child while it has them, a row before the table's frame. */
+[data-streamdown="table-wrapper"]:not([role="presentation"]) > div:first-child:not(:last-child) {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  z-index: 1;
+  padding: 0.125rem 0.25rem;
+  border: 1px solid var(--color-edge);
+  border-radius: var(--radius-xs);
+  background: var(--color-popover);
+}
+@media (hover: hover) {
+  [data-streamdown="code-block"] [data-streamdown="code-block-actions"],
+  [data-streamdown="table-wrapper"]:not([role="presentation"]) > div:first-child:not(:last-child) {
+    opacity: 0;
+    transition: opacity var(--dur-fast);
+  }
+  :root:not([data-scrolled-under-pointer])
+    [data-streamdown="code-block"]:hover
+    [data-streamdown="code-block-actions"],
+  [data-streamdown="code-block"]:focus-within [data-streamdown="code-block-actions"],
+  :root:not([data-scrolled-under-pointer])
+    [data-streamdown="table-wrapper"]:not([role="presentation"]):hover
+    > div:first-child:not(:last-child),
+  [data-streamdown="table-wrapper"]:not([role="presentation"]):focus-within
+    > div:first-child:not(:last-child) {
+    opacity: 1;
+  }
+}
+
+/* The conversation rail's marks (`ConversationRail`): short ticks that grow toward the one under the
+   pointer or keyboard focus, its two neighbours each side a step less, so where a click lands reads
+   before it. Only a tick's transform and colour change, never its box, so nothing beside the rail
+   moves; the growth is movement and stops with reduced motion (`--dur-move-fast`). Pure CSS, so a
+   hover re-renders nothing however long the thread. The current turn keeps the accent throughout. */
+[data-rail-mark] {
+  --mark-rest: 0.333;
+}
+[data-rail-mark][data-kind="chapter"] {
+  --mark-rest: 0.5;
+}
+[data-rail-mark][aria-current] {
+  --mark-rest: 0.667;
+}
+[data-rail-mark] > span {
+  background-color: var(--mark-tone, color-mix(in oklab, var(--fg-muted) 55%, transparent));
+  transform: scaleX(max(var(--mark-rest), var(--mark-near, 0)));
+  transition:
+    transform var(--dur-move-fast) var(--ease-out),
+    background-color var(--dur-fast);
+}
+:is([data-rail-mark]:hover, [data-rail-mark]:focus-visible) + [data-rail-mark] + [data-rail-mark],
+[data-rail-mark]:has(
+  + [data-rail-mark] + :is([data-rail-mark]:hover, [data-rail-mark]:focus-visible)
+) {
+  --mark-near: 0.5;
+}
+:is([data-rail-mark]:hover, [data-rail-mark]:focus-visible) + [data-rail-mark],
+[data-rail-mark]:has(+ :is([data-rail-mark]:hover, [data-rail-mark]:focus-visible)) {
+  --mark-near: 0.667;
+  --mark-tone: var(--fg-muted);
+}
+[data-rail-mark]:is(:hover, :focus-visible) {
+  --mark-near: 1;
+  --mark-tone: var(--fg);
+}
+[data-rail-mark][aria-current] > span {
+  background-color: var(--accent);
+}

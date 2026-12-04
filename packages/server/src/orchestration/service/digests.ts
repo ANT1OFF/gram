@@ -1,0 +1,668 @@
+import {
+  autonomyOf,
+  serializeDigest,
+  prioritizeDigestReports,
+  DIGEST_REPORTS_MAX,
+  DIGEST_REPORT_INTERFACE_MAX,
+  type DigestVariant,
+  type OrchestrationDigest,
+  type WorkerLedgerEntry,
+  type Thread,
+  type ThreadId,
+  type TurnId,
+  type UserInput,
+  type WorkspaceState,
+  type WorkspaceId,
+} from "@gram/contracts";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Option from "effect/Option";
+import { clockText, resumeText, spanText } from "../../runtime/limit-wait.ts";
+import type { SystemDelivery, SystemDeliveryFailure } from "../../runtime/thread-runtimes.ts";
+import { findUserMessages } from "../../persistence/thread-store.ts";
+import { visibleFeatures } from "../ledger.ts";
+import { DECISIONS_FILE } from "../memory.ts";
+import {
+  readOutbox as readStoredOutbox,
+  notesEnd,
+  NOTE_KEYS_KEPT,
+  storedSnapshot,
+  withNotes,
+  withNotesAcked,
+  type OutboxState,
+} from "../outbox.ts";
+import { digestQuestions, withCopiesTold } from "../worker-questions.ts";
+import { bootContext } from "../prompt.ts";
+import { switchBootNote } from "./switch-boot.ts";
+import {
+  contextNote,
+  digestDiff,
+  newDigestReports,
+  digestGroups,
+  markRepeatedInterfaces,
+  quietWorkers,
+  unchangedWorkers,
+  userStillAway,
+  startMode,
+  tidyNotes,
+  orchestratorWakeNote,
+  wakesWithoutDiff,
+  wakeWorthy,
+  coalesceReasons,
+  type PendingReason,
+  type WakeEvent,
+  userAwayMinutes,
+  userWroteMinutesAgo,
+} from "../rules.ts";
+import { digestWaiting, waitsStaleIn } from "../digest-waiting.ts";
+import { charterLines } from "./charter-lines.ts";
+import {
+  DIGEST_KEY,
+  IN_ERROR_DETAIL,
+  AWAY_REASON,
+  pausedFeatureOf,
+  type OrchestrationKit,
+} from "./kit.ts";
+import type { OrchestrationShape } from "./shape.ts";
+import type { LedgerWatch } from "./ledger-watch.ts";
+import type { Pauses } from "./pauses.ts";
+import { digestReports } from "./digest-reports.ts";
+import { makeCoalesce } from "./coalesce.ts";
+
+/** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
+export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
+  Duration.seconds(30),
+  Duration.minutes(2),
+];
+/** Consecutive failed deliveries after which orchestration pauses instead of trying again. */
+export const DELIVERY_FAILURES_BEFORE_PAUSE = 3;
+/** What digests take from the rest of the service. */
+export interface DigestsDeps {
+  readonly survey: LedgerWatch["survey"];
+  readonly endRecovery: Pauses["endRecovery"];
+  readonly pause: Pauses["pause"];
+}
+
+/** Wake reasons, digests and their delivery. */
+export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
+  const {
+    wakeTimers,
+    wakeAlarms,
+    runtimes,
+    signals,
+    reasons,
+    reasonsAbout,
+    firstReasonAt,
+    diffless,
+    retryingIn,
+    debounce,
+    maxWait,
+    findWorkspace,
+    store,
+    bootWhilePaused,
+    readOutbox,
+    signalUnreadable,
+    memory,
+    rosterHere,
+    appActivity,
+    app,
+    updateOutbox,
+    carried,
+    selfResumed,
+    hub,
+    recovering,
+    orchestrationChanged,
+    findThread,
+  } = kit;
+  const { survey, endRecovery, pause } = deps;
+
+  const cancelDelivery = (workspaceId: WorkspaceId, orchestratorId: ThreadId | undefined) =>
+    Effect.gen(function* () {
+      yield* FiberMap.remove(wakeTimers, workspaceId);
+      if (orchestratorId !== undefined) {
+        yield* runtimes.cancelSystemDelivery(orchestratorId, DIGEST_KEY);
+      }
+    });
+
+  const armWake = (workspaceId: WorkspaceId, delay: Duration.Duration) =>
+    Effect.gen(function* () {
+      yield* FiberMap.run(
+        wakeTimers,
+        workspaceId,
+        Effect.sleep(delay).pipe(Effect.andThen(signals.offer({ type: "wakeDue", workspaceId }))),
+      );
+    });
+
+  const wake = (
+    workspaceId: WorkspaceId,
+    reason: string,
+    withoutDiff = false,
+    about?: Omit<PendingReason, "reason">,
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      reasons.set(workspaceId, (reasons.get(workspaceId) ?? new Set()).add(reason));
+      if (about !== undefined) {
+        const kept = reasonsAbout.get(workspaceId) ?? new Map<string, PendingReason>();
+        reasonsAbout.set(workspaceId, kept.set(reason, { reason, ...about }));
+      }
+      if (!firstReasonAt.has(workspaceId)) firstReasonAt.set(workspaceId, now);
+      if (withoutDiff) diffless.add(workspaceId);
+      yield* Effect.logDebug("orchestration wake scheduled").pipe(
+        Effect.annotateLogs({ workspaceId, reason }),
+      );
+      const window = retryingIn(workspaceId) === undefined ? debounce : Duration.times(debounce, 2);
+      const left = firstReasonAt.get(workspaceId)! + Duration.toMillis(maxWait) - now;
+      yield* armWake(workspaceId, Duration.min(window, Duration.millis(Math.max(0, left))));
+    });
+
+  const coalesce = makeCoalesce({ alarms: wakeAlarms, wake });
+
+  const wakeFor = (workspaceId: WorkspaceId, event: WakeEvent, from?: Thread) =>
+    Effect.gen(function* () {
+      const reason = wakeWorthy(event);
+      if (reason === undefined) return;
+      if (from !== undefined && pausedFeatureOf(yield* findWorkspace(workspaceId), from)) return;
+      yield* wake(workspaceId, reason, wakesWithoutDiff(event), {
+        ...("worker" in event ? { worker: event.worker } : {}),
+        type: event.type,
+      });
+    });
+
+  const forgetReasons = (workspaceId: WorkspaceId) => {
+    reasons.delete(workspaceId);
+    reasonsAbout.delete(workspaceId);
+    firstReasonAt.delete(workspaceId);
+    diffless.delete(workspaceId);
+  };
+
+  const planDigest = (workspaceId: WorkspaceId, owedBoot = false) =>
+    Effect.gen(function* () {
+      const readAt = yield* Clock.currentTimeMillis;
+      const state = yield* findWorkspace(workspaceId);
+      const settings = yield* store.getSettings;
+      if (state === undefined) return undefined;
+      const bootsAnyway =
+        (owedBoot || bootWhilePaused.has(workspaceId)) && !(yield* readOutbox(workspaceId)).booted;
+      if (state.paused !== undefined && !bootsAnyway) return undefined;
+      const found = yield* survey(state, true);
+      const { outbox } = found;
+      const records = yield* store.listWorkerReports(workspaceId, outbox.ackedReportSeq);
+      const reports = newDigestReports(digestReports(records, found.features), outbox.snapshot);
+      const diff = digestDiff({
+        now: yield* Clock.currentTimeMillis,
+        snapshot: outbox.snapshot,
+        ledger: { features: found.features },
+        reports,
+        archivedRemovals: outbox.archivedRemovals,
+        interfaces: found.interfaces,
+        turnEnds: Object.fromEntries(
+          Object.entries(outbox.workers).map(([threadId, memo]) => [threadId, memo.turnEnds]),
+        ),
+        turnEndsAtReport: Object.fromEntries(
+          Object.entries(outbox.workers).flatMap(([threadId, memo]) =>
+            memo.turnEndsAtReport === undefined ? [] : [[threadId, memo.turnEndsAtReport]],
+          ),
+        ),
+        wrappingUp: new Set(
+          Object.entries(outbox.workers).flatMap(([threadId, memo]) =>
+            memo.wrapUp === true ? [threadId] : [],
+          ),
+        ),
+        autonomy: autonomyOf(state.charter),
+        paused: new Set(state.pausedFeatures ?? []),
+        wakeAlso: state.charter.digestWakeAlso,
+      });
+      const variant: DigestVariant = !outbox.booted
+        ? "boot"
+        : reasons.get(workspaceId)?.has(AWAY_REASON) === true
+          ? "away"
+          : "digest";
+      const wakeDue = (outbox.dueWakes ?? []).length > 0;
+      const liveRemoved = (outbox.liveRemovals ?? []).length > 0;
+      if (
+        variant !== "boot" &&
+        !diff.worthWaking &&
+        !diffless.has(workspaceId) &&
+        !wakeDue &&
+        !liveRemoved
+      ) {
+        if (diff.later) yield* coalesce.hold(workspaceId);
+        return undefined;
+      }
+      return { state, settings, found, records, reports, diff, variant, readAt };
+    });
+
+  const buildDigest = (workspaceId: WorkspaceId, turnId: TurnId, owedBoot = false) =>
+    Effect.gen(function* () {
+      const stored = readStoredOutbox(yield* store.getOutbox(workspaceId));
+      if (
+        stored._tag === "unreadable" ||
+        (stored._tag === "read" && stored.setAside !== undefined)
+      ) {
+        yield* signalUnreadable(workspaceId, stored);
+        yield* Effect.logDebug("orchestration digest dropped: outbox set aside").pipe(
+          Effect.annotateLogs({ workspaceId }),
+        );
+        return undefined;
+      }
+      const plan = yield* planDigest(workspaceId, owedBoot);
+      if (plan === undefined) {
+        forgetReasons(workspaceId);
+        yield* Effect.logDebug("orchestration digest dropped: nothing to say").pipe(
+          Effect.annotateLogs({ workspaceId }),
+        );
+        return undefined;
+      }
+      const { state, settings, found, records, reports, diff, variant, readAt } = plan;
+      const { outbox } = found;
+      const taken = [...(reasons.get(workspaceId) ?? [])];
+      firstReasonAt.delete(workspaceId);
+      const about = reasonsAbout.get(workspaceId);
+      const boot =
+        variant === "boot"
+          ? bootContext({
+              memoryIndex: yield* memory.index(workspaceId).pipe(Effect.orElseSucceed(() => "")),
+              decisions: yield* memory.read(workspaceId, DECISIONS_FILE).pipe(
+                Effect.catchTag("NotFound", () => Effect.succeed("")),
+                Effect.catch((e) => Effect.succeed({ unreadable: e.message })),
+              ),
+              charterLines: charterLines(state.charter, startMode(settings, state.charter), {
+                ...(yield* rosterHere(state.charter.workerModels ?? [], state.charter)),
+                ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
+              }),
+            })
+          : [];
+      const holder = state.workspace.orchestratorThreadId;
+      const switchBoot = variant === "boot" ? outbox.switchBoot : undefined;
+      const switchNote =
+        switchBoot === undefined || holder === undefined
+          ? undefined
+          : yield* switchBootNote(store, holder, switchBoot);
+      const context =
+        variant === "boot"
+          ? { note: undefined, noted: outbox.contextNoted === true }
+          : contextNote(found.ownContextPct, outbox.contextNoted === true);
+      const tidy = tidyNotes({
+        snapshot: outbox.snapshot,
+        features: found.features,
+        groups: found.groups,
+        noted: outbox.tidyNoted ?? [],
+      });
+      const features = visibleFeatures(found.features, () => 0, { includeArchived: false });
+      const quiet = quietWorkers({
+        variant,
+        features,
+        groups: found.groups,
+        changes: diff.changes,
+        reports,
+      });
+      const excerpts = prioritizeDigestReports(reports).slice(0, DIGEST_REPORTS_MAX);
+      const interfaces = markRepeatedInterfaces(
+        excerpts,
+        outbox.interfacesRead ?? {},
+        DIGEST_REPORT_INTERFACE_MAX,
+      );
+      const annotated = new Map(
+        excerpts.map((report, index) => [report, interfaces.reports[index]!]),
+      );
+      const waitThreads = (yield* store.listThreads).filter(
+        (thread) =>
+          thread.workspaceId === workspaceId || thread.id === state.workspace.orchestratorThreadId,
+      );
+      const waiting = digestWaiting({
+        variant,
+        threads: yield* Effect.forEach(waitThreads, (thread) =>
+          store.listWaits(thread.id, "all").pipe(
+            Effect.map((items) => ({
+              threadId: thread.id,
+              items,
+              title: thread.title,
+              stale: waitsStaleIn(thread),
+            })),
+          ),
+        ),
+        now: readAt,
+        since: outbox.lastDigestAt,
+        orchestrator: state.workspace.orchestratorThreadId,
+      });
+      const limitNote = yield* orchestratorLimitNote(state, outbox, features, readAt);
+      const questions = digestQuestions(outbox);
+      const unchanged = unchangedWorkers({
+        variant,
+        features,
+        changes: diff.changes,
+        reports,
+        asked: [...(questions?.triage ?? []), ...(questions?.closed ?? [])].map(
+          (question) => question.threadId,
+        ),
+        quiet,
+      });
+      const awayMinutes = userAwayMinutes(
+        Option.isSome(appActivity) ? yield* appActivity.value.inactiveSince : undefined,
+        readAt,
+      );
+      const orchestratorId = state.workspace.orchestratorThreadId;
+      const [lastTyped] =
+        variant === "boot" || orchestratorId === undefined
+          ? []
+          : yield* findUserMessages(store, orchestratorId, {
+              from: "newest",
+              count: 1,
+              keep: (message) => message.metadata?.author === "user",
+            });
+      const wroteMinutesAgo = userWroteMinutesAgo(
+        lastTyped?.metadata?.createdAt,
+        readAt,
+        awayMinutes,
+      );
+      const digest: OrchestrationDigest = {
+        kind: "orchestration",
+        variant,
+        generation: outbox.generation + 1,
+        workspaceId,
+        workspaceName: state.workspace.name,
+        ...(app === undefined ? {} : { app }),
+        reasons: coalesceReasons(taken.map((reason) => about?.get(reason) ?? { reason })),
+        changes: diff.changes,
+        reports: reports.map((report) => annotated.get(report) ?? report),
+        features,
+        ...(found.groups.length === 0
+          ? {}
+          : { groups: digestGroups(found.groups, found.features, features) }),
+        ...(found.groups.some((group) => group.state === "archived")
+          ? {
+              archivedGroupCount: found.groups.filter((group) => group.state === "archived").length,
+            }
+          : {}),
+        ...(quiet.length === 0 ? {} : { quiet }),
+        ...(unchanged.length === 0 ? {} : { unchanged }),
+        ...(variant === "boot" || outbox.lastDigestAt === undefined
+          ? {}
+          : { lastDigestAt: outbox.lastDigestAt }),
+        budget: found.budget,
+        notes: [
+          ...boot,
+          ...diff.notes,
+          ...tidy.notes,
+          ...outbox.notes,
+          ...(outbox.liveRemovals ?? []).map(
+            (removal) =>
+              `Worker [thread ${removal.threadId}] was ${removal.action === "moved" ? "moved to another workspace" : removal.action} while live; it is no longer your worker.`,
+          ),
+          ...(outbox.dueWakes ?? []).map(orchestratorWakeNote),
+          ...(context.note === undefined ? [] : [context.note]),
+          ...(limitNote === undefined ? [] : [limitNote]),
+          ...(switchNote === undefined ? [] : [switchNote]),
+        ],
+        ...(state.paused === undefined ? {} : { paused: state.paused }),
+        ...(waiting === undefined ? {} : { waiting }),
+        ...(awayMinutes === undefined ? {} : { userAwayMinutes: awayMinutes }),
+        ...(userStillAway(awayMinutes, outbox.lastDigestAt, readAt, variant)
+          ? { userStillAway: true as const }
+          : {}),
+        ...(wroteMinutesAgo === undefined ? {} : { userWroteMinutesAgo: wroteMinutesAgo }),
+        ...(questions === undefined ? {} : { questions }),
+      };
+      yield* updateOutbox(workspaceId, (current) => [
+        {
+          ...current,
+          inFlight: {
+            generation: digest.generation,
+            turnId,
+            reportSeqUpTo: records.at(-1)?.seq ?? current.ackedReportSeq,
+            nextSnapshot: storedSnapshot(diff.nextSnapshot),
+            notesUpTo: notesEnd(outbox),
+            liveRemovalsTaken: (outbox.liveRemovals ?? []).map((removal) => removal.id),
+            ...(outbox.dueWakes === undefined
+              ? {}
+              : { dueWakesTaken: outbox.dueWakes.map((due) => due.id) }),
+            ...(questions === undefined || questions.closed.length === 0
+              ? {}
+              : { questionCopiesTaken: questions.closed.map((question) => question.id) }),
+            contextNoted: context.noted,
+            tidyNoted: tidy.noted,
+            interfacesRead: interfaces.read,
+            claimedAt: readAt,
+            ...(limitNote === undefined ? {} : { limitNoted: true }),
+          },
+        },
+        undefined,
+      ]);
+      carried.set(turnId, taken);
+      const input: UserInput = { text: serializeDigest(digest), notice: digest };
+      return input;
+    });
+
+  const onAccepted = (workspaceId: WorkspaceId, turnId: TurnId) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const generation = yield* updateOutbox(workspaceId, (outbox) => {
+        const flight = outbox.inFlight;
+        if (flight === undefined || flight.turnId !== turnId) return [outbox, undefined];
+        const {
+          inFlight: _,
+          dueWakes,
+          limited,
+          ...acked
+        } = withNotesAcked(outbox, flight.notesUpTo);
+        const rest =
+          limited === undefined || flight.limitNoted === true ? acked : { ...acked, limited };
+        const { switchBoot: _boot, ...copied } = withCopiesTold(
+          rest,
+          flight.questionCopiesTaken ?? [],
+        );
+        const told = new Set(flight.dueWakesTaken ?? []);
+        const stillDue = (dueWakes ?? []).filter((due) => !told.has(due.id));
+        const removalsTold = new Set(flight.liveRemovalsTaken ?? []);
+        return [
+          {
+            ...copied,
+            ...(stillDue.length === 0 ? {} : { dueWakes: stillDue }),
+            booted: true,
+            generation: flight.generation,
+            lastDigestAt: flight.claimedAt,
+            snapshot: flight.nextSnapshot,
+            archivedRemovals: (outbox.archivedRemovals ?? []).filter(
+              (id) => flight.nextSnapshot[id] !== undefined,
+            ),
+            liveRemovals: (outbox.liveRemovals ?? []).filter(
+              (removal) => !removalsTold.has(removal.id),
+            ),
+            ackedReportSeq: flight.reportSeqUpTo,
+            failures: 0,
+            ...(flight.contextNoted === undefined ? {} : { contextNoted: flight.contextNoted }),
+            ...(flight.tidyNoted === undefined ? {} : { tidyNoted: flight.tidyNoted }),
+            ...(flight.interfacesRead === undefined
+              ? {}
+              : { interfacesRead: flight.interfacesRead }),
+          },
+          flight.generation,
+        ];
+      });
+      const taken = carried.get(turnId) ?? [];
+      carried.delete(turnId);
+      if (generation === undefined) return;
+      yield* coalesce.release(workspaceId);
+      bootWhilePaused.delete(workspaceId);
+      if (selfResumed.has(workspaceId)) {
+        const workspace = (yield* findWorkspace(workspaceId))?.workspace;
+        const holder = workspace?.orchestratorThreadId;
+        yield* hub.publish({
+          type: "notify",
+          kind: "info",
+          title: `Orchestration resumed${workspace === undefined ? "" : ` (${workspace.name})`}`,
+          body: "The orchestrator could be reached again, so its workspace resumed by itself.",
+          ...(holder === undefined ? {} : { threadId: holder }),
+        });
+      }
+      if (recovering.has(workspaceId)) yield* endRecovery(workspaceId);
+      const pending = reasons.get(workspaceId);
+      for (const reason of taken) {
+        pending?.delete(reason);
+        reasonsAbout.get(workspaceId)?.delete(reason);
+      }
+      if (pending === undefined || pending.size === 0) forgetReasons(workspaceId);
+      yield* store.appendOrchestrationEvent(workspaceId, {
+        at: now,
+        kind: "wake",
+        data: { generation, reasons: taken },
+      });
+      yield* orchestrationChanged(workspaceId);
+    });
+
+  const onFailed = (
+    workspaceId: WorkspaceId,
+    turnId: TurnId | undefined,
+    reason: SystemDeliveryFailure,
+  ) =>
+    Effect.gen(function* () {
+      if (turnId !== undefined) carried.delete(turnId);
+      if (reason === "limited") {
+        yield* updateOutbox(workspaceId, (outbox) => {
+          const { inFlight: _, ...rest } = outbox;
+          return [rest, undefined];
+        });
+        const holder = (yield* findWorkspace(workspaceId))?.workspace.orchestratorThreadId;
+        if (holder === undefined) return;
+        return yield* runtimes
+          .requestSystemDelivery(holder, DIGEST_KEY, deliveryFor(workspaceId))
+          .pipe(Effect.catchTag("ThreadNotFound", () => Effect.void));
+      }
+      const failures = yield* updateOutbox(workspaceId, (outbox) => {
+        const { inFlight: _, ...rest } = outbox;
+        const next = { ...rest, failures: outbox.failures + 1 };
+        return [next, next.failures];
+      });
+      yield* Effect.logWarning("orchestration digest not delivered").pipe(
+        Effect.annotateLogs({ workspaceId, reason, failures }),
+      );
+      if (reason === "error" || reason === "ended") {
+        return yield* pause(
+          workspaceId,
+          "deliveryFailed",
+          reason === "ended"
+            ? "The orchestrator thread has ended. Close it and open a new orchestrator."
+            : IN_ERROR_DETAIL,
+        );
+      }
+      if (failures >= DELIVERY_FAILURES_BEFORE_PAUSE) {
+        return yield* pause(
+          workspaceId,
+          "deliveryFailed",
+          `A digest failed to reach the orchestrator ${failures} times in a row (${reason}).`,
+        );
+      }
+      const delay = DELIVERY_RETRY_DELAYS[failures - 1] ?? DELIVERY_RETRY_DELAYS.at(-1)!;
+      yield* armWake(workspaceId, delay);
+    });
+
+  const bootDelivery = (workspaceId: WorkspaceId): SystemDelivery => ({
+    build: (turnId) => buildDigest(workspaceId, turnId, true),
+    accepted: (turnId) => onAccepted(workspaceId, turnId),
+    failed: (turnId) =>
+      Effect.gen(function* () {
+        if (turnId !== undefined) carried.delete(turnId);
+        yield* updateOutbox(workspaceId, (outbox) => {
+          if (outbox.inFlight === undefined || outbox.inFlight.turnId !== turnId)
+            return [outbox, undefined];
+          const { inFlight: _, ...rest } = outbox;
+          return [rest, undefined];
+        });
+      }),
+  });
+
+  const deliveryFor = (workspaceId: WorkspaceId): SystemDelivery => ({
+    steer: true,
+    build: (turnId) => buildDigest(workspaceId, turnId),
+    accepted: (turnId) => onAccepted(workspaceId, turnId),
+    failed: (turnId, reason) => onFailed(workspaceId, turnId, reason),
+  });
+
+  const onWakeDue = (workspaceId: WorkspaceId) =>
+    Effect.gen(function* () {
+      const state = yield* findWorkspace(workspaceId);
+      const holder = state?.workspace.orchestratorThreadId;
+      if (state === undefined || holder === undefined || state.paused !== undefined) return;
+      if ((yield* findThread(holder))?.parked === true) return;
+      if ((yield* readOutbox(workspaceId)).handoff !== undefined) return;
+      if ((yield* planDigest(workspaceId)) === undefined) {
+        forgetReasons(workspaceId);
+        return;
+      }
+      yield* runtimes
+        .requestSystemDelivery(holder, DIGEST_KEY, deliveryFor(workspaceId))
+        .pipe(Effect.catchTag("ThreadNotFound", () => Effect.void));
+    });
+
+  const addNote: OrchestrationShape["addNote"] = (workspaceId, note, reason, key) =>
+    Effect.gen(function* () {
+      const added = yield* updateOutbox(workspaceId, (outbox) => {
+        if (key === undefined) return [withNotes(outbox, [note]), true];
+        const keys = outbox.noteKeys ?? [];
+        if (keys.includes(key)) return [outbox, false];
+        return [
+          { ...withNotes(outbox, [note]), noteKeys: [...keys, key].slice(-NOTE_KEYS_KEPT) },
+          true,
+        ];
+      });
+      if (!added) return;
+      yield* wake(workspaceId, reason ?? "memory consolidated", true);
+    });
+
+  const noteQuietly: OrchestrationShape["noteQuietly"] = (workspaceId, note) =>
+    updateOutbox(workspaceId, (outbox) => [withNotes(outbox, [note]), undefined]);
+
+  const orchestratorLimitNote = (
+    state: WorkspaceState,
+    outbox: OutboxState,
+    features: ReadonlyArray<{ readonly workers: ReadonlyArray<WorkerLedgerEntry> }>,
+    now: number,
+  ) =>
+    Effect.gen(function* () {
+      const limited = outbox.limited;
+      const holder = state.workspace.orchestratorThreadId;
+      if (limited === undefined || holder === undefined) return undefined;
+      if ((yield* findThread(holder))?.limitWait !== undefined) return undefined;
+      const workers = features.flatMap((feature) => feature.workers);
+      const named = (threadId: ThreadId) => {
+        const title = workers.find((worker) => worker.threadId === threadId)?.title;
+        return title === undefined ? `[thread ${threadId}]` : `"${title}" [thread ${threadId}]`;
+      };
+      const ended = limited.endedAt ?? now;
+      const waiting = workers
+        .flatMap((worker) =>
+          worker.limitWait === undefined ? [] : [{ worker, at: worker.limitWait.resumeAt }],
+        )
+        .toSorted((a, b) => a.at - b.at);
+      return [
+        `You were stopped by a usage limit from ${clockText(limited.since)} to ${clockText(ended)} local time (${spanText(ended - limited.since)}). Digests were held; this one covers the whole wait. Carry on from where you stopped.`,
+        ...(limited.resumed.length === 0
+          ? []
+          : [`Workers resumed: ${limited.resumed.map(named).join(", ")}.`]),
+        ...(waiting.length === 0
+          ? []
+          : [
+              `Workers resuming on their own, staggered: ${waiting.map(({ worker, at }) => `${named(worker.threadId)} at ${resumeText(at, now)}`).join(", ")}. Don't message them to restart; it isn't a failure.`,
+            ]),
+      ].join(" ");
+    });
+
+  return {
+    cancelDelivery,
+    armWake,
+    wake,
+    wakeFor,
+    forgetReasons,
+    deliveryFor,
+    bootDelivery,
+    onWakeDue,
+    addNote,
+    noteQuietly,
+  };
+};
+
+/** What `makeDigests` makes, for the parts whose `deps` take some of it. */
+export type Digests = ReturnType<typeof makeDigests>;

@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat turn rail directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .panes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        padding: 16px;
+        background: var(--surface-1);
+      }
+      .pane-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+      }
+      .pane-wrap.long {
+        flex: 1 1 540px;
+      }
+      .pane-wrap.short {
+        flex: 1 1 320px;
+      }
+      .pane {
+        position: relative;
+        height: 580px;
+        overflow: hidden;
+        border-radius: var(--radius-sm);
+        background: var(--surface-2);
+        border: 1px solid var(--border-subtle);
+      }
+      .reading {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        margin-left: 96px;
+        padding: 24px 24px 24px 0;
+        font-size: var(--text-md);
+        line-height: 1.6;
+      }
+      .reading .prompt {
+        align-self: flex-end;
+        max-width: 85%;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+      }
+      .reading .reply {
+        color: var(--fg);
+      }
+      .reading .chapter {
+        font-size: var(--text-sm);
+        color: var(--fg-muted);
+        font-weight: 600;
+      }
+
+      /* The rail: an overlay in the gutter, never in the reading column's flow. */
+      .rail {
+        position: absolute;
+        inset: 0 auto 0 8px;
+        width: 64px;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 16px 0;
+      }
+      .rail .marks {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+      }
+      .earlier {
+        display: flex;
+        align-items: center;
+        height: 20px;
+        width: 56px;
+        padding: 0 0 0 6px;
+        border: 0;
+        background: none;
+        color: var(--fg-subtle);
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      .earlier:hover {
+        color: var(--fg);
+      }
+      .earlier svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .tick {
+        position: relative;
+        display: flex;
+        align-items: center;
+        height: 8px;
+        width: 56px;
+        padding: 0 0 0 8px;
+        border: 0;
+        background: none;
+        cursor: pointer;
+        border-radius: 3px;
+      }
+      .tick:focus-visible,
+      .tick.pin.focus {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 0;
+      }
+      .tick i {
+        display: block;
+        height: 2px;
+        width: 24px;
+        border-radius: 1px;
+        transform-origin: left center;
+        background: color-mix(in oklab, var(--fg-subtle) 55%, transparent);
+        transition:
+          transform 220ms var(--ease-out),
+          background-color 220ms var(--ease-out);
+      }
+      .preview {
+        position: absolute;
+        left: 60px;
+        z-index: 3;
+        width: 300px;
+        padding: 8px 12px;
+        border-radius: var(--radius-xs);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-3);
+        box-shadow: var(--shadow-overlay);
+        transform: translateY(-50%);
+        pointer-events: none;
+        transition:
+          top 160ms var(--ease-out),
+          opacity 160ms var(--ease-out);
+      }
+      .preview[hidden] {
+        display: none;
+      }
+      .preview .t {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+        font-size: var(--text-md);
+        line-height: 20px;
+      }
+      .preview .m {
+        margin-top: 2px;
+        font-size: var(--text-xs);
+        color: var(--fg-muted);
+      }
+
+      /* A · Fisheye: tight ticks that grow near the pointer, a preview card beside them. */
+      .dir-a .tick i {
+        transform: scaleX(0.333);
+      }
+      .dir-a .tick.chap i {
+        transform: scaleX(0.5);
+      }
+      .dir-a .tick.seen i {
+        background: var(--fg-muted);
+      }
+      .dir-a .tick[aria-current] i {
+        transform: scaleX(0.667);
+      }
+      .dir-a .tick:is(:hover, .pin, :focus-visible) + .tick + .tick i,
+      .dir-a .tick:has(+ .tick + .tick:is(:hover, .pin, :focus-visible)) i {
+        transform: scaleX(0.5);
+      }
+      .dir-a .tick:is(:hover, .pin, :focus-visible) + .tick i,
+      .dir-a .tick:has(+ .tick:is(:hover, .pin, :focus-visible)) i {
+        transform: scaleX(0.667);
+        background: var(--fg-muted);
+      }
+      .dir-a .tick:is(:hover, .pin, :focus-visible) i {
+        transform: scaleX(1);
+        background: var(--fg);
+      }
+      .dir-a .marks .tick[aria-current] i {
+        background: var(--accent);
+      }
+
+      /* B · Scrubber: ticks where each turn sits in the transcript, and a window for what's in view. */
+      .dir-b .rail {
+        justify-content: stretch;
+        padding: 24px 0;
+      }
+      .dir-b .rail .marks {
+        flex: 1;
+        display: block;
+      }
+      .dir-b .rail .marks::before {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 12px;
+        width: 1px;
+        background: var(--border-subtle);
+      }
+      .dir-b .window {
+        position: absolute;
+        left: 4px;
+        width: 32px;
+        border-radius: 4px;
+        background: color-mix(in oklab, var(--fg) 7%, transparent);
+        border: 1px solid var(--border-subtle);
+      }
+      .dir-b .tick {
+        position: absolute;
+        left: 0;
+        height: 6px;
+        width: 48px;
+        transform: translateY(-50%);
+      }
+      .dir-b .tick i {
+        width: 20px;
+        transform: scaleX(0.4);
+        background: color-mix(in oklab, var(--fg-subtle) 70%, transparent);
+      }
+      .dir-b .tick.chap i {
+        transform: scaleX(0.7);
+      }
+      .dir-b .tick:is(:hover, .pin, :focus-visible) i {
+        transform: scaleX(1);
+        background: var(--fg);
+      }
+      .dir-b .marks .tick[aria-current] i {
+        transform: scaleX(0.7);
+        background: var(--accent);
+      }
+      .dir-b .marks .tick[aria-current]:is(:hover, .pin, :focus-visible) i {
+        transform: scaleX(1);
+      }
+      .dir-b .preview {
+        left: 40px;
+        width: auto;
+        max-width: 300px;
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 2px 8px;
+        border-radius: 4px;
+      }
+      .dir-b .preview .t {
+        display: block;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-size: var(--text-sm);
+      }
+      .dir-b .preview .m {
+        order: -1;
+        margin: 0;
+        font-family: var(--font-mono);
+      }
+
+      /* C · Outline: quiet ticks; hovering the rail opens the turns' titles beside them. */
+      .dir-c .tick {
+        height: 6px;
+      }
+      .dir-c .tick i {
+        width: 12px;
+      }
+      .dir-c .tick.chap i {
+        width: 18px;
+      }
+      .dir-c .tick.seen i {
+        background: var(--fg-muted);
+      }
+      .dir-c .marks .tick[aria-current] i {
+        width: 18px;
+        background: var(--accent);
+      }
+      .dir-c .tick:is(:hover, .pin, :focus-visible) i {
+        background: var(--fg);
+      }
+      .dir-c .outline {
+        position: absolute;
+        left: 40px;
+        z-index: 3;
+        width: 300px;
+        max-height: 348px;
+        overflow-y: auto;
+        padding: 4px;
+        border-radius: var(--radius-xs);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-3);
+        box-shadow: var(--shadow-overlay);
+        transform: translateY(-50%);
+        transition: opacity 220ms var(--ease-out);
+      }
+      .dir-c .outline[hidden] {
+        display: none;
+      }
+      .dir-c .orow {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        width: 100%;
+        height: 28px;
+        padding: 4px 8px;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        color: var(--fg);
+        font: inherit;
+        font-size: var(--text-sm);
+        text-align: left;
+        cursor: pointer;
+      }
+      .dir-c .orow span:last-child {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .dir-c .orow .n {
+        flex: 0 0 22px;
+        text-align: right;
+        font-family: var(--font-mono);
+        font-size: var(--text-xs);
+        color: var(--fg-subtle);
+      }
+      .dir-c .orow.chap {
+        color: var(--fg-muted);
+        font-weight: 600;
+      }
+      .dir-c .orow.active {
+        background: var(--surface-hover);
+      }
+      .dir-c .orow[aria-current] {
+        color: var(--accent-text);
+        background: var(--accent-tint);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tick i,
+        .preview,
+        .dir-c .outline {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Which rail replaces today's 24 px notches? Each board is live: hover the ticks, Tab into
+        them and use the arrows. The strip's states pin rest, hover and keyboard focus; the theme
+        switch in the bar flips light and dark. Pick one by name.
+      </p>
+
+      <section
+        class="board"
+        data-name="A Fisheye"
+        data-size="960x660"
+        data-states="rest,hover,focus"
+      >
+        <div class="board-frame">
+          <div class="panes">
+            <div class="pane-wrap long">
+              <span class="small muted">64 turns, 2 chapters · reading turn 38</span>
+              <div
+                class="pane dir-a"
+                data-turns="64"
+                data-current="38"
+                data-seen="36,39"
+                data-hover="44"
+                data-focus="41"
+                data-earlier
+              ></div>
+            </div>
+            <div class="pane-wrap short">
+              <span class="small muted">3 turns · reading the latest</span>
+              <div
+                class="pane dir-a"
+                data-turns="3"
+                data-current="3"
+                data-seen="2,3"
+                data-hover="2"
+                data-focus="1"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="B Scrubber"
+        data-size="960x660"
+        data-states="rest,hover,focus"
+      >
+        <div class="board-frame">
+          <div class="panes">
+            <div class="pane-wrap long">
+              <span class="small muted">64 turns, 2 chapters · reading turn 38</span>
+              <div
+                class="pane dir-b"
+                data-turns="64"
+                data-current="38"
+                data-seen="36,39"
+                data-hover="44"
+                data-focus="41"
+                data-earlier
+              ></div>
+            </div>
+            <div class="pane-wrap short">
+              <span class="small muted">3 turns · reading the latest</span>
+              <div
+                class="pane dir-b"
+                data-turns="3"
+                data-current="3"
+                data-seen="2,3"
+                data-hover="2"
+                data-focus="1"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="C Outline"
+        data-size="960x660"
+        data-states="rest,hover,focus"
+      >
+        <div class="board-frame">
+          <div class="panes">
+            <div class="pane-wrap long">
+              <span class="small muted">64 turns, 2 chapters · reading turn 38</span>
+              <div
+                class="pane dir-c"
+                data-turns="64"
+                data-current="38"
+                data-seen="36,39"
+                data-hover="44"
+                data-focus="41"
+                data-earlier
+              ></div>
+            </div>
+            <div class="pane-wrap short">
+              <span class="small muted">3 turns · reading the latest</span>
+              <div
+                class="pane dir-c"
+                data-turns="3"
+                data-current="3"
+                data-seen="2,3"
+                data-hover="2"
+                data-focus="1"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      // Synthetic prompts; the rail shows a prompt's first 80 characters, cut with "…", as chaptersOf does.
+      const PROMPTS = [
+        "Set up the storage layer for drafts so a reload keeps what was typed",
+        "Why does the sync test time out on CI but pass locally?",
+        "Rename the settings keys to match the docs",
+        "Add a retry with backoff to the uploader, three tries at most",
+        "Split the parser into a lexer and a reader",
+        "The empty state on the list is centred wrong on narrow windows, fix it",
+        "Write a migration that moves old drafts into the new table without losing the ones mid-edit",
+        "Can you explain what the cache invalidation does on a branch switch?",
+        "Make the export run in the background and report progress",
+        "Drop the unused feature flag and its tests",
+        "Show the error from the server instead of a generic failure",
+        "Benchmark the search index with ten thousand rows",
+        "Keep the scroll position when a reply streams in above the fold",
+        "Add keyboard shortcuts for next and previous file in the diff",
+        "Review the PR for anything that breaks the public API",
+        "Move the date formatting into one helper with 24-hour times",
+        "The build warns about a circular import in the store, track it down",
+        "Port the settings page to the new form components",
+        "Add a test for the case where the upload is cancelled half way",
+        "Tidy the README's install section",
+        "Make the sidebar remember which groups were folded",
+        "Why is the first paint 200 ms slower since yesterday?",
+        "Bump the date library and check the changelog for breaking changes",
+        "Handle the offline case in the uploader: queue and retry when back",
+        "Add an undo for deleting a draft",
+        "Merge the two toast components into one",
+        "Explain the failing snapshot and update it if the change is intended",
+        "Turn the long switch in the reducer into a lookup table",
+        "Add a confirm before closing a window with unsent text",
+        "Check the new dialog with a screen reader and fix the labels",
+        "Profile the list with five hundred rows and remove the jank",
+        "Write the release notes for this week",
+      ];
+      const REPLIES = [
+        "Done. The draft store now writes on every pause of 300 ms and reads back on load; the old reader stays for one release.",
+        "The test waits on a real timer. I swapped it for the fake clock the other tests use, and it passes in 40 ms both places.",
+        "Renamed eleven keys, kept aliases for the old names, and added a test that the docs list every key the code reads.",
+        "Moved it behind one helper and added two tests. Nothing else changed.",
+      ];
+      const CHAPTERS = { 1: "Storage groundwork", 31: "Uploader and offline" };
+
+      function entriesFor(n) {
+        const out = [];
+        for (let t = 1; t <= n; t++) {
+          if (n > 3 && CHAPTERS[t]) out.push({ kind: "chapter", turn: t, title: CHAPTERS[t] });
+          const raw = PROMPTS[(t - 1) % PROMPTS.length];
+          const title = raw.length > 80 ? raw.slice(0, 80) + "…" : raw;
+          out.push({ kind: "prompt", turn: t, title });
+        }
+        return out;
+      }
+      // Deterministic turn lengths for the scrubber, in arbitrary units.
+      const lengthOf = (t) => [3, 14, 2, 6, 9, 1, 4, 22][(t * 7) % 8];
+
+      const UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>';
+
+      function build(pane) {
+        const n = Number(pane.dataset.turns);
+        const entries = entriesFor(n);
+        const [seenFrom, seenTo] = pane.dataset.seen.split(",").map(Number);
+        const dir = pane.classList.contains("dir-a")
+          ? "a"
+          : pane.classList.contains("dir-b")
+            ? "b"
+            : "c";
+        pane._entries = entries;
+        pane._current = Number(pane.dataset.current);
+
+        // The reading column: the turns around the current one.
+        const reading = document.createElement("div");
+        reading.className = "reading";
+        for (let t = Math.max(1, pane._current - 1); t <= Math.min(n, pane._current + 2); t++) {
+          if (n > 3 && CHAPTERS[t])
+            reading.insertAdjacentHTML("beforeend", `<div class="chapter">${CHAPTERS[t]}</div>`);
+          reading.insertAdjacentHTML(
+            "beforeend",
+            `<div class="prompt">${PROMPTS[(t - 1) % PROMPTS.length]}</div><div class="reply">${REPLIES[t % REPLIES.length]}</div>`,
+          );
+        }
+        pane.append(reading);
+
+        const rail = document.createElement("nav");
+        rail.className = "rail";
+        rail.setAttribute("aria-label", "Loaded conversation");
+        if (pane.hasAttribute("data-earlier"))
+          rail.insertAdjacentHTML(
+            "beforeend",
+            `<button class="earlier" type="button" aria-label="Load earlier prompts and chapters">${UP}</button>`,
+          );
+        const marks = document.createElement("div");
+        marks.className = "marks";
+        rail.append(marks);
+
+        let total = 0;
+        const starts = [];
+        for (let t = 1; t <= n; t++) {
+          starts[t] = total;
+          total += lengthOf(t);
+        }
+        if (dir === "b") {
+          const win = document.createElement("div");
+          win.className = "window";
+          const top = starts[seenFrom] / total;
+          const bottom = (starts[seenTo] + lengthOf(seenTo)) / total;
+          win.style.top = `${top * 100}%`;
+          win.style.height = `${(bottom - top) * 100}%`;
+          marks.append(win);
+        }
+
+        entries.forEach((entry, i) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tick" + (entry.kind === "chapter" ? " chap" : "");
+          b.dataset.i = i;
+          b.setAttribute("aria-label", entry.title);
+          if (entry.turn >= seenFrom && entry.turn <= seenTo) b.classList.add("seen");
+          if (dir === "b") b.style.top = `${(starts[entry.turn] / total) * 100}%`;
+          b.innerHTML = "<i></i>";
+          marks.append(b);
+        });
+
+        let pop;
+        if (dir === "c") {
+          pop = document.createElement("div");
+          pop.className = "outline";
+          entries.forEach((entry, i) => {
+            const r = document.createElement("button");
+            r.type = "button";
+            r.tabIndex = -1;
+            r.className = "orow" + (entry.kind === "chapter" ? " chap" : "");
+            r.dataset.i = i;
+            r.innerHTML = `<span class="n">${entry.kind === "chapter" ? "" : entry.turn}</span><span>${entry.title}</span>`;
+            r.addEventListener("click", () => setCurrent(pane, i));
+            pop.append(r);
+          });
+        } else {
+          pop = document.createElement("div");
+          pop.className = "preview";
+          pop.innerHTML = '<div class="t"></div><div class="m"></div>';
+        }
+        pop.hidden = true;
+        marks.append(pop);
+        pane._pop = pop;
+        pane.append(rail);
+
+        marks.addEventListener("pointerover", (e) => {
+          const tick = e.target.closest(".tick");
+          if (!tick) return;
+          clearPins(pane);
+          show(pane, Number(tick.dataset.i));
+        });
+        rail.addEventListener("pointerleave", () => applyState(pane));
+        marks.addEventListener("focusin", (e) => {
+          const tick = e.target.closest(".tick");
+          if (tick) {
+            clearPins(pane);
+            show(pane, Number(tick.dataset.i));
+          }
+        });
+        marks.addEventListener("focusout", () => applyState(pane));
+        marks.addEventListener("click", (e) => {
+          const tick = e.target.closest(".tick");
+          if (tick) setCurrent(pane, Number(tick.dataset.i));
+        });
+        rail.addEventListener("keydown", (e) => {
+          if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+          const ticks = [...marks.querySelectorAll(".tick")];
+          const from = ticks.indexOf(document.activeElement);
+          if (from < 0) return;
+          e.preventDefault();
+          const to =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? ticks.length - 1
+                : Math.max(0, Math.min(ticks.length - 1, from + (e.key === "ArrowUp" ? -1 : 1)));
+          ticks[to].focus();
+        });
+        setCurrent(
+          pane,
+          entries.findIndex((e) => e.kind === "prompt" && e.turn === pane._current),
+          true,
+        );
+      }
+
+      function setCurrent(pane, i, quiet) {
+        for (const el of pane.querySelectorAll("[aria-current]"))
+          el.removeAttribute("aria-current");
+        pane.querySelector(`.tick[data-i="${i}"]`)?.setAttribute("aria-current", "location");
+        pane.querySelector(`.orow[data-i="${i}"]`)?.setAttribute("aria-current", "location");
+      }
+
+      function show(pane, i) {
+        const entry = pane._entries[i];
+        const tick = pane.querySelector(`.tick[data-i="${i}"]`);
+        const pop = pane._pop;
+        const marks = tick.parentElement;
+        const y = tick.offsetTop + (pane.classList.contains("dir-b") ? 0 : tick.offsetHeight / 2);
+        if (pane.classList.contains("dir-c")) {
+          for (const r of pop.querySelectorAll(".orow.active")) r.classList.remove("active");
+          const row = pop.querySelector(`.orow[data-i="${i}"]`);
+          row.classList.add("active");
+          // Hold the outline beside the pointer, inside the pane.
+          const half = Math.min(174, (pop.scrollHeight || 348) / 2);
+          const min = -marks.offsetTop + half + 8;
+          const max = pane.clientHeight - marks.offsetTop - half - 8;
+          pop.style.top = `${Math.max(min, Math.min(max, y))}px`;
+          pop.hidden = false;
+          pop.scrollTop = row.offsetTop - pop.clientHeight / 2 + 14;
+          return;
+        }
+        const prompts = pane._entries.filter((e) => e.kind === "prompt").length;
+        pop.querySelector(".t").textContent = entry.title;
+        pop.querySelector(".m").textContent = pane.classList.contains("dir-b")
+          ? entry.kind === "chapter"
+            ? "§"
+            : String(entry.turn)
+          : entry.kind === "chapter"
+            ? `Chapter · from turn ${entry.turn}`
+            : `Turn ${entry.turn} of ${prompts}`;
+        pop.style.top = `${y}px`;
+        pop.hidden = false;
+      }
+
+      function clearPins(pane) {
+        for (const el of pane.querySelectorAll(".tick.pin")) el.classList.remove("pin", "focus");
+        pane._pop.hidden = true;
+      }
+
+      function applyState(pane) {
+        clearPins(pane);
+        const board = pane.closest(".board");
+        const state = board.dataset.state ?? "rest";
+        if (state === "rest") return;
+        const turn = Number(pane.dataset[state]);
+        const i = pane._entries.findIndex((e) => e.kind === "prompt" && e.turn === turn);
+        const tick = pane.querySelector(`.tick[data-i="${i}"]`);
+        tick.classList.add("pin");
+        if (state === "focus") tick.classList.add("focus");
+        show(pane, i);
+      }
+
+      for (const pane of document.querySelectorAll(".pane")) build(pane);
+      for (const board of document.querySelectorAll(".board")) {
+        const panes = board.querySelectorAll(".pane");
+        new MutationObserver(() => panes.forEach(applyState)).observe(board, {
+          attributes: true,
+          attributeFilter: ["data-state"],
+        });
+      }
+    </script>
+  </body>
+</html>

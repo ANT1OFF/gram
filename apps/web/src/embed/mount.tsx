@@ -1,0 +1,237 @@
+import { embeddingOn, ThreadId } from "@gram/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createRoute,
+  Link,
+  RouterProvider,
+  useNavigate,
+  useParams,
+  useRouterState,
+  type AnyRoute,
+} from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+
+import { ApiProvider, createApi } from "@/api/context";
+import { setServerBase } from "@/api/server-base";
+import type { Api } from "@/api/types";
+import { installKeyboard } from "@/keyboard/registry";
+import { setAppBasePath, appBasePath } from "@/lib/app-path";
+import { PanelMessage } from "@/panels/panel-message";
+import { keepAppearanceOn } from "@/settings-sync";
+import { createAppRouter } from "@/router";
+import { ThreadView } from "@/thread/thread-view";
+import { routeTree } from "@/routeTree.gen";
+
+import type {
+  GramHandle,
+  MountGram,
+  ShellContributions,
+  ShellLinkComponent,
+  ShellThreadComponent,
+  ShellRoute,
+  UseShellLocation,
+} from "./contract";
+import { carryMessages } from "./carried-messages";
+import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
+import { useNavigationStore } from "@/stores/navigation";
+import { installHostTheme } from "@/theme/host-theme";
+import { installLookDefaults } from "@/theme/look-defaults";
+
+import { bootTheme } from "./theme-boot";
+
+const isThreadId = Schema.is(ThreadId);
+
+function ShellPage({ route }: { route: ShellRoute }) {
+  const params: Readonly<Record<string, string>> = useParams({ strict: false });
+  const Page = route.component;
+  return (
+    <section
+      data-testid="embed-page"
+      data-path={route.path}
+      className="min-h-0 flex-1 overflow-y-auto"
+    >
+      <Page params={params} />
+    </section>
+  );
+}
+
+const addedRoutes = (routes: readonly ShellRoute[]): AnyRoute[] => {
+  const taken = new Set<string>();
+  return routes.map((route) => {
+    const problem = routeProblem(route.path, taken);
+    if (problem !== undefined) throw new Error(`gram: ${problem}`);
+    taken.add(route.path);
+    return createRoute({
+      getParentRoute: () => routeTree,
+      path: route.path,
+      component: () => <ShellPage route={route} />,
+    });
+  });
+};
+
+const withHostedMock = async (api: Api): Promise<void> => {
+  await api.updateSettings({ hosting: { enabled: true } });
+};
+
+let mounted = false;
+
+/**
+ * Mounts the whole app in `options.element`, against the server the options name. What `shell`
+ * adds (pages, navigation groups, a switcher) is taken only from a server whose hosted features
+ * are on: anywhere else the app is exactly as it is on its own.
+ */
+export const mountGram: MountGram = async (options) => {
+  if (mounted) throw new Error("gram: the app is already mounted on this page");
+  mounted = true;
+  try {
+    const mock = options.server === "mock";
+    setServerBase(mock ? undefined : options.server?.base);
+    setAppBasePath(options.basePath);
+    installHostTheme(document, options.theme);
+    installLookDefaults(options.defaults);
+    keepAppearanceOn(options.appearance ?? "server");
+    bootTheme(
+      document.documentElement,
+      window.localStorage,
+      undefined,
+      options.theme,
+      options.defaults,
+    );
+    useNavigationStore.getState().setHost(options.defaults?.navigation);
+
+    const gram = await createApi(
+      mock ? "mock" : "rpc",
+      typeof options.server === "object" ? options.server.session : undefined,
+    );
+    if (mock) {
+      await withHostedMock(gram);
+      for (const thread of options.mockThreads ?? []) await window.gramMock?.simulateThread(thread);
+    }
+    const settings = await gram.getSettings();
+    const hosted = embeddingOn(settings);
+    const shell: ShellContributions = shellFor(settings, options.shell);
+    const api = shell.messages === undefined ? gram : carryMessages(gram, shell.messages);
+
+    const queryClient = new QueryClient();
+    const router = createAppRouter(queryClient, {
+      basepath: appBasePath(),
+      extra: addedRoutes(shell.routes ?? []),
+    });
+    useEmbedShell.setState({
+      navigation: shell.navigation ?? [],
+      workspaceSwitcher: shell.workspaceSwitcher,
+      threads: shell.threads ?? "shown",
+      panel: shell.panel ?? "shown",
+      hosted,
+      attention: shell.attention,
+      threadsPage: shell.threadsPage ?? {},
+      machines: shell.machines ?? {},
+      models: shell.models ?? {},
+      palette: shell.palette ?? {},
+      newEntry: shell.newEntry,
+      toolCards: shell.toolCards ?? [],
+      home: shell.home?.component,
+      sidebar: shell.sidebar ?? {},
+      document: shell.document ?? {},
+      repositories: shell.repositories,
+      environments: shell.environments,
+      settings: shell.settings ?? {},
+      chrome: options.chrome === "pane" ? "pane" : "window",
+      roleAgents: (shell.roleAgents ?? []).filter(
+        (agent) => agent === "grok" || agent === "antigravity",
+      ),
+      titles: Object.fromEntries([
+        ...(shell.routes ?? []).flatMap((route) =>
+          route.title === undefined ? [] : [[route.path, route.title] as const],
+        ),
+        ...(shell.home?.title === undefined ? [] : [["/", shell.home.title] as const]),
+      ]),
+    });
+    const stopKeyboard = installKeyboard();
+
+    const root = createRoot(options.element);
+    root.render(
+      <StrictMode>
+        <ApiProvider api={api}>
+          <QueryClientProvider client={queryClient}>
+            <RouterProvider router={router} />
+          </QueryClientProvider>
+        </ApiProvider>
+      </StrictMode>,
+    );
+
+    const handle: GramHandle = {
+      shell: hosted ? "on" : "off",
+      update: (next) => {
+        if (!hosted) return;
+        useEmbedShell.setState({
+          ...("navigation" in next ? { navigation: next.navigation ?? [] } : {}),
+          ...("workspaceSwitcher" in next ? { workspaceSwitcher: next.workspaceSwitcher } : {}),
+          ...("threads" in next ? { threads: next.threads ?? "shown" } : {}),
+          ...("panel" in next ? { panel: next.panel ?? "shown" } : {}),
+          ...("attention" in next ? { attention: next.attention } : {}),
+          ...("threadsPage" in next ? { threadsPage: next.threadsPage ?? {} } : {}),
+          ...("newEntry" in next ? { newEntry: next.newEntry } : {}),
+          ...("sidebar" in next ? { sidebar: next.sidebar ?? {} } : {}),
+          ...("document" in next ? { document: next.document ?? {} } : {}),
+          ...("models" in next ? { models: next.models ?? {} } : {}),
+          ...("palette" in next ? { palette: next.palette ?? {} } : {}),
+        });
+      },
+      navigate: (to) => router.navigate({ to }),
+      unmount: () => {
+        stopKeyboard();
+        root.unmount();
+        useEmbedShell.setState(EMPTY_SHELL);
+      },
+    };
+    return handle;
+  } catch (error) {
+    mounted = false;
+    throw error;
+  }
+};
+
+/** A link for the embedding app's pages and switcher: it moves the window, never reloads it. */
+export const ShellLink: ShellLinkComponent = ({ to, className, children }) => (
+  <Link to={to} {...(className === undefined ? {} : { className })}>
+    {children}
+  </Link>
+);
+
+/** A thread for the embedding app's pages: beside what the page shows, as a worker's is in a dock. */
+export const ShellThread: ShellThreadComponent = ({ threadId, placeholder }) => (
+  <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
+    {isThreadId(threadId) ? (
+      <ThreadView
+        key={threadId}
+        threadId={threadId}
+        focused
+        beside={{
+          header: null,
+          ...(placeholder === undefined ? {} : { placeholder }),
+        }}
+      />
+    ) : (
+      <PanelMessage>This thread no longer exists.</PanelMessage>
+    )}
+  </div>
+);
+
+/** Where the window is under the app, and a way to move it, for the embedding app's components. */
+export const useShellLocation: UseShellLocation = () => {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+  const navigate = useNavigate();
+  return {
+    pathname,
+    navigate: (to, options) =>
+      navigate({
+        to,
+        ...(options?.replace === true ? { replace: true } : {}),
+      }),
+  };
+};

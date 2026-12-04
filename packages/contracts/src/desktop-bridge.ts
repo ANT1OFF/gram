@@ -1,0 +1,834 @@
+import type { DesktopWindows } from "./app-windows.ts";
+import type { DeviceRefusalReason, SignedTurnGrant } from "./device.ts";
+import type { DesktopPreview } from "./preview.ts";
+import type { DesktopPages } from "./page-url.ts";
+import type { UpdateChannel } from "./settings.ts";
+import type { DesktopSpeech } from "./speech-bridge.ts";
+import type { TrayAction, TrayMenu } from "./tray-menu.ts";
+
+export * from "./tray-menu.ts";
+
+/**
+ * The app icons Settings offers, in its order. The first is the one the app ships with; the others
+ * replace it in the Dock or taskbar while Gram runs.
+ */
+export const APP_ICONS = ["gift", "fanout", "blade", "glass"] as const;
+
+export type AppIconId = (typeof APP_ICONS)[number];
+
+export const isAppIconId = (value: unknown): value is AppIconId =>
+  typeof value === "string" && (APP_ICONS as readonly string[]).includes(value);
+
+/** One step of window zoom. */
+export type WindowZoomStep = "in" | "out" | "reset";
+
+/** A menu command the desktop shell forwards to the focused window. */
+/** `closePane` empties the focused pane; `closeThread` asks to close its thread. */
+export type DesktopMenuAction =
+  | "closePane"
+  | "closeThread"
+  | "closeAllThreads"
+  | "newWindow"
+  | "newThread"
+  | "palette"
+  | "settings"
+  | "whatsNew"
+  | "shortcuts"
+  | "openLogsFolder"
+  | "copyDiagnostics"
+  | "reportIssue";
+
+/** The shortcuts the desktop menu shows and answers to, by keyboard catalog id. */
+export const MENU_SHORTCUT_IDS = [
+  "settings.open",
+  "thread.new",
+  "window.new",
+  "pane.close",
+  "thread.close",
+  "palette.open",
+  "overlay.shortcutsAnywhere",
+] as const;
+
+export type MenuShortcutId = (typeof MENU_SHORTCUT_IDS)[number];
+
+/** Each menu shortcut's effective keys (`mod+shift+n`), or `null` when the user turned it off. */
+export type MenuShortcuts = Readonly<Partial<Record<MenuShortcutId, string | null>>>;
+
+export interface DesktopNotification {
+  readonly title: string;
+  readonly body: string;
+  /** Echoed back through `onNotificationClick` when the user clicks the notification. */
+  readonly threadId?: string;
+  /**
+   * An ask's notification: echoed back through `onNotificationAction`, never through
+   * `onNotificationClick`. One live notification per id; showing an id again replaces it.
+   */
+  readonly id?: string;
+  /** A line under the title, on macOS. */
+  readonly subtitle?: string;
+  /**
+   * Buttons that answer (`NOTICE_ACTIONS`), before an Open the shell adds. The shell drops them
+   * unless the body is shown whole (`noticeBodyFits`), and on platforms without buttons.
+   */
+  readonly actions?: readonly string[];
+}
+
+/** What the user did with an ask's notification: one of its `actions` by index, or opened it. */
+export interface DesktopNotificationAction {
+  readonly id: string;
+  readonly action: number | "open";
+}
+
+export interface TitleBarTheme {
+  /** `#rrggbb` (or `#rgb` / `#rrggbbaa`) window and title-bar background. */
+  readonly background: string;
+  /** Colour of the Windows caption buttons. */
+  readonly foreground: string;
+  /** Drives native controls and `prefers-color-scheme`. */
+  readonly mode: "light" | "dark" | "system";
+}
+
+/** How a release relates to the running version; an older pick is an explicit downgrade. */
+export type ReleaseRelation = "newer" | "older" | "current";
+
+/** One installable release of the channel: a version-picker row. */
+export interface ReleaseInfo {
+  /** Main-issued short-lived install capability, where the updater issues one. */
+  readonly installId?: string;
+  readonly tag: string;
+  readonly version: string;
+  readonly prerelease: boolean;
+  readonly relation: ReleaseRelation;
+  /** Display-only metadata from the authenticated release, never installation authority. */
+  readonly notes?: string;
+  readonly htmlUrl?: string;
+  readonly sourceCommit?: string;
+  /** A Developer ID signed, notarized macOS build this app verifies against its publisher's team. */
+  readonly signed?: true;
+}
+
+export interface UpdateCheck {
+  readonly installId?: string;
+  /** Epoch ms when the release check finished (including failure); cached answers retain it. */
+  readonly checkedAt?: number;
+  readonly available: boolean;
+  /** `gh` is missing, logged out or failed: the feature is silently off. */
+  readonly unavailable?: true;
+  /** With `unavailable`: Gram has no releases repo yet, so nothing was checked. */
+  readonly noReleaseChannel?: true;
+  /**
+   * With `unavailable`: what to do about it, in the release source's words. Absent, the source is
+   * the desktop's `gh`, and the page says what that needs.
+   */
+  readonly unavailableMessage?: string;
+  readonly currentVersion: string;
+  /** True only where the current build can safely self-install. */
+  readonly canSelfInstall: boolean;
+  /** The requested channel when reported; older/unavailable checks may omit it. */
+  readonly channel?: UpdateChannel;
+  readonly latestVersion?: string;
+  readonly tag?: string;
+  /** The latest release is Developer ID signed; see `ReleaseInfo.signed`. */
+  readonly signed?: true;
+  /** The release page; empty on self-install builds, which never open it. */
+  readonly htmlUrl?: string;
+  /** The channel's installable releases, newest first, present even when nothing is newer. */
+  readonly releases?: readonly ReleaseInfo[];
+}
+
+/** What an update needs from the old server's stop before main may kill the rest of it. */
+export type UpdateEssential = "sessions" | "agents" | "database";
+
+/**
+ * How the old server stopped for an update: its whole teardown finished (`clean`); its essentials
+ * were attested and the rest of its process tree was killed, none of it surviving (`forced`, with
+ * the executable names killed and the handle kinds its teardown still waited on); or the update was
+ * refused before the bundle was touched (`refused`, with the essential that failed, `survivor`
+ * for a process the kill left, `unverified` when the tree couldn't be read, `teardown` for any
+ * other incomplete stop).
+ */
+export type UpdateTeardown =
+  | { readonly path: "clean" }
+  | {
+      readonly path: "forced";
+      readonly killed: number;
+      readonly names: ReadonlyArray<string>;
+      readonly waitingOn: Readonly<Record<string, number>>;
+    }
+  | {
+      readonly path: "refused";
+      readonly reason: UpdateEssential | "survivor" | "unverified" | "teardown";
+    };
+
+/**
+ * What the user asked to install: a `ReleaseInfo.tag` from a check of `channel`, and whether they
+ * chose it as a downgrade. The desktop shell re-checks all three before downloading anything.
+ */
+export interface UpdateInstallIntent {
+  readonly installId?: string;
+  readonly channel: UpdateChannel;
+  readonly tag: string;
+  /** The user picked an older release than the running one, as a downgrade. */
+  readonly downgrade: boolean;
+}
+
+/** `updating: true` means the installer is verified and launched; the app is about to exit. */
+export type UpdateInstallResult =
+  | { readonly updating: true }
+  | { readonly updating: false; readonly error: string };
+
+export interface UpdateProgress {
+  readonly stage: "downloading" | "verifying" | "installing" | "failed";
+  readonly tag: string;
+  readonly error?: string;
+}
+
+/**
+ * Where a signed install's update stands, from Electron's updater (Squirrel.Mac): `idle` before
+ * the first check, `ready` once the download is verified and a restart installs it, `installing`
+ * while Gram stops for it.
+ */
+export type AppUpdateStatus =
+  | "idle"
+  | "checking"
+  | "upToDate"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "installing"
+  | "error";
+
+/** Which step an `error` came from, so a retry knows what to do again. */
+export type AppUpdateErrorStep = "check" | "download" | "install";
+
+/** An update the last restart was for that didn't land: the app came back on the old version. */
+export interface AppUpdateNotApplied {
+  readonly version: string;
+  /** What went wrong, or where its log is, in words. */
+  readonly reason: string;
+}
+
+/**
+ * Where this install's updater reads releases. `public` reads `repo` anonymously (a signed Mac's
+ * Electron updater), `private` with the user's own `gh` login (the `gh` updater). `repo` is null
+ * when the build has no release channel.
+ */
+export interface UpdateSource {
+  readonly repo: string | null;
+  readonly visibility: "private" | "public";
+}
+
+/**
+ * What an install updates from: `mac` a Developer ID signed app (Squirrel.Mac), `appimage` the
+ * Linux AppImage, which replaces its own file, and `deb` the Linux .deb, which never installs
+ * anything itself: it links to the release for apt to install.
+ */
+export type AppUpdateTarget = "mac" | "appimage" | "deb";
+
+export interface AppUpdateState {
+  readonly status: AppUpdateStatus;
+  /** Absent in older shells, which only ever had `mac`. */
+  readonly target?: AppUpdateTarget;
+  /** The available release's GitHub page, for a `deb` install to download from. */
+  readonly releaseUrl?: string | null;
+  readonly channel: UpdateChannel;
+  readonly currentVersion: string;
+  /** The newer release found, from `available` on. */
+  readonly availableVersion: string | null;
+  /** The verified download a restart would install. */
+  readonly downloadedVersion: string | null;
+  /** The release's plain-text notes, bounded; null when it has none. */
+  readonly releaseNotes: string | null;
+  /** ISO time the release was published. */
+  readonly releaseDate: string | null;
+  /** 0 to 100 while downloading. */
+  readonly percent: number | null;
+  /** Epoch ms the last check finished. */
+  readonly checkedAt: number | null;
+  /** The running check, or the last one, was asked for by the user rather than the timer. */
+  readonly manual: boolean;
+  /** Why the last step failed or was refused, in one line. */
+  readonly message: string | null;
+  readonly errorStep: AppUpdateErrorStep | null;
+  readonly notApplied: AppUpdateNotApplied | null;
+  /**
+   * This installation can replace itself: packaged, in Applications and writable on macOS; an
+   * AppImage whose file and folder this user can write on Linux. Always false for a `deb`.
+   */
+  readonly canInstall: boolean;
+}
+
+/**
+ * Electron's updater on Developer ID signed macOS installs and the Linux AppImage, and the
+ * check-only updater of the Linux .deb. Absent in older shells; `state` resolves null everywhere
+ * else: Windows' `gh` updater, and unsigned macOS builds, which have no in-app updater.
+ */
+export interface DesktopNativeUpdates {
+  state(): Promise<AppUpdateState | null>;
+  onState(callback: (state: AppUpdateState) => void): () => void;
+  /** Checks `channel` now, as the user asked; resolves once the check settled. */
+  check(channel: UpdateChannel): Promise<AppUpdateState>;
+  /** Downloads and verifies the available update; progress arrives through `onState`. */
+  download(): Promise<AppUpdateState>;
+  /**
+   * Stops Gram for the update `version` (the stop fence) and restarts into it. Resolves with the
+   * state: `installing` on the way out, or the refusal's reason with nothing quit.
+   */
+  install(version: string): Promise<AppUpdateState>;
+  /** Clears a shown error or "not applied" notice. */
+  dismiss(): Promise<AppUpdateState>;
+}
+
+/** A window's socket to the server, as `DesktopBridge.reportConnection` sends it. */
+export interface DesktopConnectionReport {
+  readonly status: "connecting" | "open" | "reconnecting" | "expired";
+  /** Failed attempts since it was last open. */
+  readonly attempt?: number | undefined;
+}
+
+/** Identity of this running desktop process, independent of release checks. */
+export interface AppBuildInfo {
+  readonly version: string;
+  readonly packaged: boolean;
+  /** Captured from a clean checkout at build time. Absent for dirty/unknown source. */
+  readonly sourceCommit?: string;
+}
+
+/** Native affordances the desktop preload exposes on `window.gram`. Absent in a browser. */
+/**
+ * "Open at login", as the OS keeps it: macOS's Login Items (`SMAppService`) or the Windows run key.
+ * `needsApproval` means macOS registered the app but waits for the user to allow it in System
+ * Settings → General → Login Items.
+ */
+export interface LaunchAtLogin {
+  readonly enabled: boolean;
+  readonly needsApproval: boolean;
+}
+
+/**
+ * What the shell saw happen to the newest of Gram's notifications since it started. Electron can't
+ * read whether the OS allows them, so this is the only honest status: `sent` (no answer from the OS
+ * yet), `shown` (the OS accepted it, though Focus or the alert style can still keep it off screen),
+ * `clicked`, or `failed` with the OS's error, which on macOS is what not being allowed looks like.
+ */
+export interface NotificationStatus {
+  readonly supported: boolean;
+  readonly last: {
+    readonly outcome: "sent" | "shown" | "clicked" | "failed";
+    readonly at: number;
+    /** Whether it was Settings' test notification. */
+    readonly test: boolean;
+    readonly error?: string;
+  } | null;
+}
+
+/** This machine as a personal device of hosted servers, as Settings shows it. */
+export interface HostedDeviceView {
+  /** Why lending can't be offered on this computer; signing in may still work. */
+  readonly unavailable?: "no-keyring" | "no-lock-signal" | "settings-edited";
+  readonly servers: ReadonlyArray<{
+    readonly origin: string;
+    /** The server's own words. */
+    readonly name: string;
+    readonly signedIn: boolean;
+    readonly paused: boolean;
+    readonly problem?: string;
+    /** It takes threads moved from this computer. Absent from shells older than it. */
+    readonly takesThreads?: boolean;
+    /** It gives threads that moved there back to this computer. Absent from shells older than it. */
+    readonly givesThreads?: boolean;
+    /** It runs work sent from this computer. Absent from shells older than it. */
+    readonly runsWork?: boolean;
+    /** It takes what waits on the person here, for its inbox. Absent from shells older than it. */
+    readonly takesAsks?: boolean;
+    /**
+     * Where the person allowed what waits on them here to go on this server, and from which of
+     * this computer's workspaces (Gram's ids, with their names then). Absent: nothing goes.
+     */
+    readonly asks?: {
+      readonly workspaceId: string;
+      readonly local: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    };
+    /**
+     * Whether its workspaces show in the sidebar beside this computer's (Settings → Hosted
+     * servers → Show in the sidebar). On unless the person turned it off. Absent from shells
+     * older than it, which show none there.
+     */
+    readonly sidebar?: boolean;
+    /**
+     * It shows its workspaces in a pane of the main window (`workspace_pane_pages`), so a
+     * workspace opens there rather than in a window of its own. Absent from shells older than it.
+     */
+    readonly panes?: boolean;
+    /**
+     * Its workspaces' names as last listed, kept while the server can't be listed now (signed
+     * out, or not answering), so the sidebar still names them. Absent from shells older than it.
+     */
+    readonly listed?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    readonly workspaces: ReadonlyArray<{
+      readonly id: string;
+      readonly name: string;
+      readonly organisation: string;
+      readonly policy: "off" | "read" | "on";
+      readonly lending: "off" | "on" | "resume";
+      readonly readOnly: boolean;
+      readonly folders: ReadonlyArray<{
+        readonly id: string;
+        readonly label: string;
+        readonly path: string;
+      }>;
+      readonly connected: boolean;
+    }>;
+  }>;
+}
+
+/** What hosted workspaces asked of this computer and how it was answered, newest first. */
+export interface HostedDeviceActivity {
+  /** A record is kept on this computer: not without a keyring, or while the settings are edited. */
+  readonly kept: boolean;
+  /** The file is as Gram wrote it. When it isn't, only the lines before the edit are listed. */
+  readonly intact: boolean;
+  /** The file was found edited when Gram started and was set aside beside the new one. */
+  readonly setAside: boolean;
+  readonly entries: ReadonlyArray<{
+    /** Milliseconds since the epoch, by this computer's clock. */
+    readonly time: number;
+    readonly origin: string;
+    readonly workspace: string;
+    /** The server's words. */
+    readonly threadTitle: string;
+    readonly folder: string;
+    readonly kind: "exec" | "read" | "list";
+    readonly what: string;
+    readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;
+    readonly exitCode?: number;
+    readonly signal?: string;
+    readonly timedOut?: boolean;
+  }>;
+  /** Older lines than these are in the file. */
+  readonly more: boolean;
+}
+
+export type HostedDeviceDone = { readonly ok: true } | { readonly ok: false; readonly why: string };
+
+/**
+ * What a hosted server says of a workspace before it is moved there: which of its repositories
+ * the server reaches, and the most autonomy the organisation allows where that is less than the
+ * workspace has. Asked with the person's sign-in; nothing is sent or changed by asking.
+ */
+export type HostedMoveCheck =
+  | {
+      readonly ok: true;
+      readonly repositories: ReadonlyArray<{
+        /** As the server names it: `owner/name`. */
+        readonly name: string;
+        readonly reached: boolean;
+      }>;
+      readonly autonomyCeiling?: "supervised" | "publish" | "full";
+    }
+  | { readonly ok: false; readonly why: string };
+
+/** Where a move is: workers stopping here, the bundle going up, the server setting it up. */
+export interface HostedMoveProgress {
+  readonly stage: "stopping" | "sending" | "settingUp";
+  /** While sending: how much of the bundle the server has. */
+  readonly sentBytes?: number;
+  readonly totalBytes?: number;
+}
+
+/** How a move ended. `left` is what did not come, in the words the server's orchestrator was told. */
+export type HostedMoveDone =
+  | {
+      readonly ok: true;
+      /** Milliseconds since the epoch. */
+      readonly movedAt: number;
+      /** The workspace's address on the server, for the browser. */
+      readonly url?: string;
+      readonly left: readonly string[];
+    }
+  | { readonly ok: false; readonly cancelled?: boolean; readonly why: string };
+
+/** How a thread's move to a server ended: the thread there, or why not, in the server's words. */
+export type HostedThreadMoved =
+  | {
+      readonly ok: true;
+      readonly threadId: string;
+      /** What the server says to tell the person. */
+      readonly notes: readonly string[];
+      /** Where to open it there, when the server says. */
+      readonly url?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly why: string;
+      /** No clear answer: the server may have it. Sending it again answers the thread it made. */
+      readonly unknown?: true;
+    };
+
+/** A thread asked for from a server, to bring back: its bundle, or why not, in the server's words. */
+export type HostedThreadFetched =
+  | { readonly ok: true; readonly bundle: unknown }
+  | { readonly ok: false; readonly why: string };
+
+/**
+ * How settling a thread's copy on a server ended. `unknown`: no clear answer, so the copy there
+ * may still take work; settling again is safe.
+ */
+export type HostedThreadSettled =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly why: string; readonly unknown?: true };
+
+/** Work to run on a server, as a new thread of a workspace there. */
+export interface HostedWorkToSend {
+  /** `owner/name` or a git URL, the main one first. */
+  readonly repositories: readonly string[];
+  readonly text: string;
+  readonly title?: string;
+  readonly branch?: string;
+  /** The caller's own id for this send: sent again, it is the same send. */
+  readonly clientKey: string;
+}
+
+/** How sending work ended. `unknown`: no clear answer; sending again with its key is safe. */
+export type HostedWorkSent =
+  | { readonly ok: true; readonly threadId: string; readonly branch?: string }
+  | { readonly ok: false; readonly why: string; readonly unknown?: true };
+
+/** What a wait on a thread sent from here saw. The server's words. */
+export type HostedWorkWaited =
+  | {
+      readonly ok: true;
+      readonly happened: boolean;
+      /** The newest message: the next wait starts after it. */
+      readonly latest?: string;
+      /** Its last reply, when it replied. */
+      readonly reply?: string;
+      readonly title: string;
+      /** `waiting` is waiting on a person there. */
+      readonly state: "running" | "waiting" | "done" | "failed" | "stopped";
+      readonly working: boolean;
+    }
+  | { readonly ok: false; readonly why: string };
+
+/** How a message into a thread sent from here ended. */
+export type HostedWorkMessaged =
+  | { readonly ok: true; readonly queued: boolean; readonly after?: string }
+  | { readonly ok: false; readonly why: string; readonly unknown?: true };
+
+export interface DesktopBridge extends DesktopWindows {
+  readonly platform: "darwin" | "win32" | "linux" | (string & {});
+  /** Absolute filesystem path of a dropped/selected `File`. */
+  getPathForFile(file: File): string;
+  /**
+   * Subscribes to menu commands; returns the unsubscribe function. `newWindow` is handled by the
+   * shell and not delivered.
+   */
+  onMenu(callback: (action: DesktopMenuAction) => void): () => void;
+  /** The "needs you" count: the dock badge on macOS, a taskbar overlay + flash on Windows. 0 clears. */
+  setBadge(count: number): void;
+  /** Shows a native notification. The renderer decides when (e.g. only while unfocused). */
+  notify(notification: DesktopNotification): void;
+  /**
+   * Tells the shell how this window's socket to the server stands, as the reconnect banner shows
+   * it, so its log can tell a hung window from a lost server. Absent in shells older than it.
+   */
+  reportConnection?(connection: DesktopConnectionReport): void;
+  /** Subscribes to notification clicks; the shell focuses the window first. */
+  onNotificationClick(callback: (threadId: string | null) => void): () => void;
+  /**
+   * Subscribes to what the user does with a notification that has an `id`: an action button, or a
+   * click (`"open"`, after the shell focuses the window). Absent in shells older than it.
+   */
+  onNotificationAction?(callback: (action: DesktopNotificationAction) => void): () => void;
+  /** Takes back the notification with `id`, from the screen and Notification Center. */
+  withdrawNotification?(id: string): void;
+  /** Syncs the native window background, title-bar overlay and appearance with the active palette. */
+  setTitleBarTheme(theme: TitleBarTheme): void;
+  /** Glass look: macOS vibrancy / Windows Mica, skipped while the OS asks for reduced transparency. */
+  setVibrancy(enabled: boolean): void;
+  /**
+   * The Dock or taskbar icon (`APP_ICONS`), which the shell remembers and applies at launch. Absent
+   * in shells older than it.
+   */
+  appIcon?: {
+    get(): Promise<AppIconId>;
+    set(icon: AppIconId): Promise<void>;
+  };
+  /** Gives the menu the user's keybindings, so its accelerators match the renderer's shortcuts. */
+  setMenuShortcuts?(shortcuts: MenuShortcuts): void;
+  /**
+   * Zooms this window one step, or back to actual size: the same zoom as View → Zoom In / Out, for
+   * a key press the menu's accelerator didn't catch (see `window-zoom-keys.ts`).
+   */
+  zoom?(step: WindowZoomStep): void;
+  /**
+   * This window's zoom factor, 1 at actual size. Zoom scales CSS pixels but not macOS's window
+   * buttons, so the room kept for them divides by it. Absent in shells older than it.
+   */
+  zoomFactor?(): number;
+  /**
+   * Whether this window is full screen, where macOS hides its window buttons. Absent in shells
+   * older than it.
+   */
+  readonly fullScreen?: {
+    get(): Promise<boolean>;
+    /** Subscribes to this window entering and leaving full screen; returns the unsubscribe. */
+    onChange(callback: (fullScreen: boolean) => void): () => void;
+  };
+  /**
+   * Whether the person is at the machine, as the operating system tells it: `false` while it sleeps,
+   * its screen is locked, its session is switched away or it has had no input for minutes; `null`
+   * where it can't say. Windows count someone as present only while this isn't `false`. Absent in
+   * shells older than it.
+   */
+  readonly systemPresence?: {
+    get(): Promise<boolean | null>;
+    /** Subscribes to changes; returns the unsubscribe. */
+    onChange(callback: (present: boolean | null) => void): () => void;
+  };
+  /**
+   * Opens an http(s) URL in the default browser. The shell asks first, in a native dialog, unless
+   * the link is https to a host in `trustedLinks`; resolves false when nothing opened.
+   */
+  openExternal(url: string): Promise<boolean>;
+  /**
+   * Opens `http://localhost:<port>` without asking. The page picks only the port, never a host,
+   * path or query, so there is nothing in it for an injected link to carry.
+   */
+  openLocalPort?(port: number): Promise<boolean>;
+  /**
+   * The hosts whose links open without asking. Only the shell's own link dialog adds one, so the
+   * renderer can read and shrink the list but never grow it. Present when the shell asks about
+   * links itself, so the page shouldn't ask as well.
+   */
+  readonly trustedLinks?: {
+    list(): Promise<readonly string[]>;
+    remove(host: string): Promise<void>;
+    onChange(callback: (hosts: readonly string[]) => void): () => void;
+  };
+  /**
+   * This machine as a personal device of hosted servers, while the hosted features are on:
+   * `state` is null while there is none. The page can read it, sign in, sign out and stop
+   * lending; lending, resuming, lifting a pause and starting afresh only open a decision the
+   * shell draws and the person answers there, so the page can never choose them itself.
+   */
+  readonly hostedDevice?: {
+    state(): Promise<HostedDeviceView | null>;
+    signIn(server: string): Promise<HostedDeviceDone>;
+    /** Not ok when the server didn't confirm it ended this sign-in there; signed out here all the same. */
+    signOut(origin: string): Promise<HostedDeviceDone | void>;
+    refresh(origin: string): Promise<HostedDeviceDone>;
+    lend(origin: string, workspace: string): Promise<HostedDeviceDone>;
+    resume(origin: string, workspace: string): Promise<HostedDeviceDone>;
+    stop(origin: string, workspace: string): Promise<void>;
+    liftPause(origin: string): Promise<HostedDeviceDone>;
+    /**
+     * Asks the person, in a dialog the shell draws, to let `origin`'s `workspace` take what waits
+     * on them in the local workspaces `local`: each item's kind and a screened title, nothing
+     * else. Nothing is sent before they say yes. Absent from shells older than it.
+     */
+    allowAsks?(
+      origin: string,
+      workspace: string,
+      local: ReadonlyArray<{ readonly id: string; readonly name: string }>,
+    ): Promise<HostedDeviceDone>;
+    /** Stops sending what waits on the person to `origin`, at once. */
+    stopAsks?(origin: string): Promise<void>;
+    startAfresh(): Promise<HostedDeviceDone>;
+    /** The local record, read again on each call. */
+    activity(): Promise<HostedDeviceActivity | null>;
+    /**
+     * Moving a workspace of this machine to a server signed in to, where the shell can: `check`
+     * asks the server what it would take, `start` stops the workspace's workers, sends its bundle
+     * and answers once the server has set it up, and `cancel` stops a move under way. Nothing here
+     * is deleted by a move, and nothing changes here until the server has it all.
+     */
+    readonly move?: {
+      check(origin: string, workspace: string, workspaceId: string): Promise<HostedMoveCheck>;
+      start(origin: string, workspace: string, workspaceId: string): Promise<HostedMoveDone>;
+      cancel(): Promise<void>;
+      onProgress(callback: (progress: HostedMoveProgress) => void): () => void;
+    };
+    /**
+     * Sends a thread this computer exported (`POST /threads/export`) to a workspace of a server
+     * signed in to, with the person's sign-in. Nothing changes here: the caller settles the copy
+     * here (`POST /threads/settle`) once this answers. Absent from shells older than it.
+     */
+    moveThread?(origin: string, workspace: string, bundle: unknown): Promise<HostedThreadMoved>;
+    /**
+     * Asks a server signed in to for a thread of a workspace there, as a bundle to bring back.
+     * Nothing changes there but the ref its edits are kept on: the caller imports it here
+     * (`POST /threads/import`), then settles the copy there (`settleThread`).
+     */
+    fetchThread?(origin: string, workspace: string, threadId: string): Promise<HostedThreadFetched>;
+    /** The thread is here now: its copy on the server becomes read-only, saying it came here. */
+    settleThread?(
+      origin: string,
+      workspace: string,
+      threadId: string,
+      exportedAt: number,
+    ): Promise<HostedThreadSettled>;
+    /**
+     * Work sent from this computer to run on a server signed in to, as a thread of a workspace
+     * there, under its rules: `send` starts it, `wait` follows it (at most 20 seconds a call),
+     * `message` answers it and `stop` stops its turn. Only threads sent from here, as the server
+     * checks. Absent from shells older than it.
+     */
+    readonly work?: {
+      send(origin: string, workspace: string, work: HostedWorkToSend): Promise<HostedWorkSent>;
+      wait(
+        origin: string,
+        workspace: string,
+        threadId: string,
+        wait: {
+          readonly after?: string;
+          readonly until?: "reply" | "idle" | "waiting" | "message";
+          readonly timeoutSeconds?: number;
+        },
+      ): Promise<HostedWorkWaited>;
+      message(
+        origin: string,
+        workspace: string,
+        threadId: string,
+        message: {
+          readonly text: string;
+          readonly mode?: "queue" | "steer" | "interrupt";
+          readonly clientKey: string;
+        },
+      ): Promise<HostedWorkMessaged>;
+      stop(origin: string, workspace: string, threadId: string): Promise<HostedDeviceDone>;
+    };
+    /**
+     * Opens the server's own site for a workspace there in a window of its own, signed in to
+     * there as in any browser. A message the person sends from it may carry a turn grant this
+     * machine signs (`HostedSiteBridge`). Absent from shells older than it.
+     */
+    openSite?(origin: string, workspace: string): Promise<HostedDeviceDone>;
+    /**
+     * Shows the server's own site for a workspace in a pane of this window, over `bounds` (this
+     * page's CSS pixels): the site window's partition, preload and rules, drawn by main over the
+     * page, which never sees what it shows. Called again as the box moves; the first call after
+     * the person's own click or Enter signs it in as the window is. Not ok where the server names
+     * no pane page (`panes`). Absent from shells older than it.
+     */
+    showPane?(
+      origin: string,
+      workspace: string,
+      bounds: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+    ): Promise<HostedDeviceDone>;
+    /** Hides this window's pane, kept for a return: another page, or an overlay over it. */
+    hidePane?(): Promise<void>;
+    /**
+     * Shows a server's workspaces in the sidebar, or stops showing them, and keeps the choice.
+     * Absent from shells older than it.
+     */
+    showInSidebar?(origin: string, shown: boolean): Promise<void>;
+    onChange(callback: () => void): () => void;
+  };
+  /**
+   * "Agent may browse": the public hosts agents may open and read in the Preview pane without a
+   * card, apart from `trustedLinks`, since trusting a link to open isn't trusting an agent on the
+   * site. Only an approval card's "Always for this host" adds one, so the renderer can read and
+   * shrink the list but never grow it. Absent from shells that predate it.
+   */
+  readonly agentBrowse?: {
+    list(): Promise<readonly string[]>;
+    remove(host: string): Promise<void>;
+    onChange(callback: (hosts: readonly string[]) => void): () => void;
+  };
+  /** Writes plain text to the system clipboard. */
+  copyText(text: string): Promise<void>;
+  /** Shows an absolute path selected in Finder / Explorer; resolves false when it doesn't exist. */
+  showItemInFolder?(path: string): Promise<boolean>;
+  /** The font families installed on this computer, sorted; empty when they can't be listed. */
+  listFonts?(): Promise<readonly string[]>;
+  /** Opens macOS Privacy & Security → Files & Folders; resolves false elsewhere or on failure. */
+  openPrivacySettings?(): Promise<boolean>;
+  /**
+   * Opens the third-party notices that ship with the app in the system's text viewer; resolves
+   * false when the file is missing or won't open. Absent in shells older than it.
+   */
+  openAcknowledgements?(): Promise<boolean>;
+  /** The system folder dialog; the chosen folder, or `undefined` when cancelled. */
+  chooseFolder?(options?: { readonly defaultPath?: string }): Promise<string | undefined>;
+  /** The app bundle (the `.app` on macOS, else the executable), for diagnostic details. */
+  appBundlePath?(): Promise<string>;
+  /** Older shells do not supply build provenance. This never reads runtime Git state. */
+  appBuildInfo?(): Promise<AppBuildInfo>;
+  /**
+   * "Keep running in the tray": whether closing the last window leaves the app running in the
+   * system tray rather than quitting. Kept by the shell, off unless turned on. On macOS, whose Dock
+   * keeps a windowless app anyway, it only shows the menu bar item. Absent in shells older than it.
+   */
+  readonly keepInTray?: {
+    get(): Promise<boolean>;
+    set(enabled: boolean): Promise<void>;
+    /** Subscribes to changes from any window; returns the unsubscribe function. */
+    onChange(callback: (enabled: boolean) => void): () => void;
+  };
+  /**
+   * "Open at login". `get` resolves null where the shell can't offer it (Linux, a development or
+   * smoke run). A login launch starts with its windows hidden. Absent in shells older than it.
+   */
+  readonly launchAtLogin?: {
+    get(): Promise<LaunchAtLogin | null>;
+    set(enabled: boolean): Promise<LaunchAtLogin | null>;
+    /** Opens System Settings → General → Login Items; resolves false elsewhere or on failure. */
+    openSettings(): Promise<boolean>;
+  };
+  /**
+   * Settings' notification row: the newest notification's outcome, a test notification, and the
+   * system's notification settings. Absent in shells older than it.
+   */
+  readonly notificationStatus?: {
+    get(): Promise<NotificationStatus>;
+    /** Subscribes to changes; returns the unsubscribe function. */
+    onChange(callback: (status: NotificationStatus) => void): () => void;
+    sendTest(): Promise<void>;
+    /** Opens the system's notification settings for Gram; resolves false where it can't. */
+    openSettings(): Promise<boolean>;
+  };
+  /**
+   * The menu bar's (tray's) asks and workspace status, shown while "Keep running in the tray" (on
+   * macOS, "Show in menu bar") is on. `show` replaces what this window last sent; the shell offers
+   * an answer only under lines it shows whole (`trayLinesWhole`). What the user picks comes back
+   * through `onAction`, to the window that sent the menu. Absent in shells older than it.
+   */
+  readonly tray?: {
+    show(menu: TrayMenu): void;
+    onAction(callback: (action: TrayAction) => void): () => void;
+  };
+  /** Local dictation, behind the voice input setting; absent from shells that predate it. */
+  readonly speech?: DesktopSpeech;
+  /** The Preview tab's page, loopback only; absent from shells that predate it. */
+  readonly preview?: DesktopPreview;
+  /** Pinned pages, in the `gram-pages` session; absent from shells that predate them. */
+  readonly pages?: DesktopPages;
+  readonly updates: {
+    check(channel: UpdateChannel): Promise<UpdateCheck>;
+    /** Installs what `intent` names. Windows only; elsewhere resolves with an error. */
+    install(intent: UpdateInstallIntent): Promise<UpdateInstallResult>;
+    onProgress(callback: (progress: UpdateProgress) => void): () => void;
+    /** Whether windows should check on their own at launch and while running (not in smoke or CI). */
+    autoCheck(): Promise<boolean>;
+    /** Where this install's updater reads releases, for Settings' copy. Absent in older shells. */
+    source?(): Promise<UpdateSource>;
+    readonly native?: DesktopNativeUpdates;
+  };
+}
+
+/**
+ * What a hosted server's own site gets as `window.gramHostedSite` in the window `openSite` opens:
+ * one call. `turnGrant` answers a grant for the message the person is sending to `threadId` now,
+ * signed by this machine's device key for that server and workspace, or null: when this machine
+ * isn't lending to that workspace, the call didn't come from the server's own page, or no key
+ * was pressed or button clicked in the window just before. One gesture gives one grant.
+ */
+export interface HostedSiteBridge {
+  turnGrant(threadId: string): Promise<SignedTurnGrant | null>;
+}

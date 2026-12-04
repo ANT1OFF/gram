@@ -1,0 +1,910 @@
+// merge_when_ready: unbinding, worker ownership and stacked PRs.
+import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_CHARTER, HostId, initialBabysitState, LOCAL_HOST_ID } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { hasGit, removeDir, run, tempDir } from "../git/test-repo.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import {
+  atAutonomy,
+  completeTurn,
+  makeWorld,
+  openOrchestrator,
+  openProject,
+  waitSent,
+  publishGit,
+  spawn,
+  waitReal,
+  withServer,
+} from "../orchestration/test-harness.ts";
+import { Orchestration } from "../orchestration/service.ts";
+import { withOwnedBranch } from "../git/worker-pr.ts";
+import { cloneFolderOf, cloneIdentityOf } from "../host/repos.ts";
+import { AppToolRegistry } from "./registry.ts";
+import { ready, armedWorkerBadge } from "./pr-tools-kit.ts";
+
+describe("merge_when_ready", () => {
+  for (const change of ["unbind", "author", "hold"] as const) {
+    it.effect.skipIf(!hasGit)(`rechecks a waived target after ${change}`, () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "recheck" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
+            yield* registry
+              .forThread(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === "pr_bind")!
+              .run({ repo: "acme/app", number: 12 });
+            const definition = registry.definitions.find(
+              (t) => t.descriptor.name === "merge_when_ready",
+            )!;
+            const target = yield* definition.resolve!(worker.thread.id, {});
+            expect(yield* definition.delegatedAtFullAutonomy!(worker.thread.id, {}, target)).toBe(
+              true,
+            );
+            if (change === "unbind") {
+              yield* runtimes.updateThread(worker.thread.id, ({ boundPr: _bound, ...t }) => t);
+            } else if (change === "author") {
+              world.prHeads.set(12, {
+                headRefName: worker.thread.checkout.branch!,
+                author: { login: "collaborator" },
+              });
+            } else {
+              yield* runtimes.updateThread(worker.thread.id, (t) => ({
+                ...t,
+                boundPr: {
+                  ...t.boundPr!,
+                  mergeWhenReady: {
+                    allowedBy: "autonomy",
+                    method: "squash",
+                    heldBy: "orchestrator",
+                    hold: "release order",
+                    setAt: 0,
+                  },
+                },
+              }));
+            }
+            const result = definition.handle(worker.thread.id, target, { carded: false });
+            if (change === "unbind") {
+              yield* result;
+              expect((yield* store.getThread(worker.thread.id)).boundPr).toMatchObject({
+                number: 12,
+                mergeWhenReady: { allowedBy: "autonomy" },
+              });
+            } else {
+              expect((yield* result.pipe(Effect.flip)).message).toContain(
+                "changed during the call",
+              );
+            }
+            expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  for (const unbound of [true, false]) {
+    it.effect.skipIf(!hasGit)(`waives a worker's own PR when unbound=${unbound}`, () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "new-pr" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
+            const tools = registry.forTransport(worker.thread.id, "worker");
+            if (!unbound)
+              yield* tools
+                .find((t) => t.descriptor.name === "pr_bind")!
+                .run({ repo: "acme/app", number: 12 });
+            yield* publishGit(world, worker.thread, { pr: armedWorkerBadge(false) });
+            const merge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
+            expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(true);
+            yield* merge.run({});
+            expect(
+              (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
+            ).toMatchObject({ allowedBy: "autonomy" });
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  it.effect.skipIf(!hasGit)(
+    "a user writing to an archived worker brings it back as its orchestrator's live worker",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const orchestration = yield* Orchestration;
+            const { session, thread, workspaceId } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "archived-then-typed" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
+            const tools = registry.forTransport(worker.thread.id, "worker");
+            const tool = (name: string) => tools.find((t) => t.descriptor.name === name)!;
+            yield* tool("pr_bind").run({ repo: "acme/app", number: 12 });
+            yield* publishGit(world, worker.thread, { pr: armedWorkerBadge(false) });
+            // The orchestrator archived it; its binding stays.
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({ ...t, parked: true }));
+            expect((yield* store.getThread(worker.thread.id)).parked).toBe(true);
+
+            yield* runtimes.send(worker.thread.id, { text: "Pick this back up and merge it." });
+            yield* waitReal(
+              "the worker back from the archive",
+              store.getThread(worker.thread.id).pipe(Effect.map((t) => !t.parked)),
+            );
+            const latest = yield* store.getThread(worker.thread.id);
+            expect(latest.spawnedBy?.threadId).toBe(thread.id);
+            expect(latest.workspaceId).toBe(workspaceId);
+
+            // Its own tools work as a live worker's, and none asks the user.
+            expect(yield* tool("message_orchestrator").needsApproval!({ text: "Back." })).toBe(
+              false,
+            );
+            expect(yield* tool("message_orchestrator").run({ text: "Back." })).toMatchObject({
+              threadId: thread.id,
+            });
+            expect(yield* tool("merge_when_ready").delegatedAtFullAutonomy!({})).toBe(true);
+            yield* tool("merge_when_ready").run({});
+            expect(
+              (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
+            ).toMatchObject({ allowedBy: "autonomy" });
+            yield* worker.session.callTool("report", {
+              state: "progress",
+              summary: "Armed the merge.",
+            });
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+            const row = (yield* orchestration.ledger(workspaceId)).features
+              .flatMap((f) => f.workers)
+              .find((w) => w.threadId === worker.thread.id);
+            expect(row?.state).not.toBe("archived");
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)("remembers branches a worker observed in its held worktree", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const registry = yield* AppToolRegistry;
+          const { session, thread } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "stacked-pr" });
+          yield* completeTurn(worker.session);
+          yield* atAutonomy(thread, "full");
+          run(worker.thread.checkout.path, "switch", "-c", "feat/stacked");
+          yield* publishGit(world, worker.thread, { branch: "feat/stacked" });
+          run(worker.thread.checkout.path, "switch", worker.thread.checkout.branch!);
+          yield* publishGit(world, worker.thread, { branch: worker.thread.checkout.branch! });
+          world.prHeads.set(13, { headRefName: "feat/stacked" });
+          const tools = registry.forTransport(worker.thread.id, "worker");
+          yield* tools
+            .find((t) => t.descriptor.name === "pr_bind")!
+            .run({ repo: "acme/app", number: 13 });
+          const merge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
+          expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(true);
+          yield* merge.run({});
+          expect((yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady).toMatchObject({
+            allowedBy: "autonomy",
+          });
+          const latest = yield* store.getThread(worker.thread.id);
+          yield* publishGit(world, latest, {
+            pr: ready({ number: 13, url: "https://github.com/acme/app/pull/13" }),
+          });
+          yield* waitReal(
+            "the stacked PR merged",
+            store
+              .getThread(worker.thread.id)
+              .pipe(Effect.map((t) => t.boundPr?.mergeWhenReady === undefined)),
+          );
+          expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([
+            [
+              "gh",
+              "pr",
+              "merge",
+              "13",
+              "--squash",
+              "--match-head-commit",
+              "h1",
+              "--repo",
+              "acme/app",
+            ],
+          ]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  for (const scenario of [
+    "fork",
+    "other worker",
+    "collaborator",
+    "outside repo",
+    "supervised",
+    "publish",
+    "orchestrator hold",
+    "held fork",
+  ] as const) {
+    it.effect.skipIf(!hasGit)(`keeps the ${scenario} boundary`, () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "ownership" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            if (scenario === "supervised" || scenario === "publish") {
+              yield* store.updateWorkspace(thread.workspaceId!, (state) => ({
+                ...state,
+                charter: { ...state.charter, autonomy: scenario },
+              }));
+            }
+            const headRefName = worker.thread.checkout.branch!;
+            // Another live worker has it as its pull request: that worker's to merge.
+            if (scenario === "other worker") {
+              const other = yield* spawn(session, { feature: "other-owner" });
+              yield* completeTurn(other.session);
+              yield* runtimes.updateThread(other.thread.id, (t) => ({
+                ...t,
+                boundPr: { repo: "acme/app", number: 12, monitor: false },
+              }));
+            }
+            world.prHeads.set(12, {
+              headRefName,
+              ...(scenario === "fork" || scenario === "held fork" ? { fork: true } : {}),
+              ...(scenario === "collaborator" ? { author: { login: "collaborator" } } : {}),
+            });
+            const repo = scenario === "outside repo" ? "elsewhere/tools" : "acme/app";
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              boundPr: {
+                repo,
+                number: 12,
+                monitor: false,
+                ...(scenario === "orchestrator hold" || scenario === "held fork"
+                  ? {
+                      mergeWhenReady: {
+                        method: "squash" as const,
+                        allowedBy: "autonomy" as const,
+                        hold: "release order",
+                        heldBy: "orchestrator" as const,
+                        setAt: 0,
+                      },
+                    }
+                  : {}),
+              },
+            }));
+            const merge = registry
+              .forTransport(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === "merge_when_ready")!;
+            expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(false);
+            const before = (yield* store.getThread(worker.thread.id)).boundPr;
+            const explained: Partial<Record<typeof scenario, string>> = {
+              fork: "it is from a fork",
+              "held fork": "it is from a fork",
+              "other worker": "another thread has it as its pull request",
+              collaborator: "it was opened by collaborator, not this workspace's GitHub account",
+              "outside repo": "its repository isn't one of the workspace's projects",
+            };
+            const reason = explained[scenario];
+            if (reason !== undefined) {
+              const refused = yield* merge.run({ release: true }).pipe(Effect.flip);
+              expect(refused.message).toContain(reason);
+              expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+            } else {
+              const call = yield* Effect.forkScoped(merge.run({ release: true }).pipe(Effect.flip));
+              const card = yield* waitReal(
+                "the approval card",
+                store.listRequests(worker.thread.id).pipe(Effect.map((all) => all[0])),
+              );
+              expect(card).toMatchObject({
+                kind: "approval",
+                displayName: "merge_when_ready",
+                scopes: ["once"],
+              });
+              if (card.kind !== "approval") throw new Error("not an approval");
+              expect(card.decisionReason).toBeUndefined();
+              expect(card.autonomyNote).toBeUndefined();
+              yield* runtimes.respond(worker.thread.id, card.id, {
+                kind: "approval",
+                decision: "deny",
+                scope: "once",
+              });
+              expect(yield* Fiber.join(call)).toMatchObject({
+                approvalRequired: true,
+                message: "The user declined merge_when_ready.",
+              });
+            }
+            expect((yield* store.getThread(worker.thread.id)).boundPr).toEqual(before);
+            expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  it.effect.skipIf(!hasGit)(
+    "merges a PR from a worktree the worker made itself, without asking",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "own-worktree" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            // The follow-up's branch was checked out in a worktree the worker made for itself.
+            const selfMade = tempDir();
+            yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(selfMade)));
+            run(world.repo, "worktree", "add", "-q", "-b", "feat/self-made", selfMade);
+            world.prHeads.set(12, { headRefName: "feat/self-made" });
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              boundPr: { repo: "acme/app", number: 12, monitor: false },
+            }));
+            const merge = registry
+              .forTransport(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === "merge_when_ready")!;
+            expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(true);
+            yield* merge.run({});
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+            expect(
+              (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
+            ).toMatchObject({ allowedBy: "autonomy" });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  for (const registered of [true, false]) {
+    it.effect.skipIf(!hasGit)(
+      `an orchestrator arms its worker's follow-on PR from a ${registered ? "registered" : "followed-only"} worktree`,
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          yield* withServer(
+            world,
+            Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const runtimes = yield* ThreadRuntimes;
+              const registry = yield* AppToolRegistry;
+              yield* store.updateSettings((settings) => ({
+                ...settings,
+                agents: {
+                  ...settings.agents,
+                  defaultModel: { agent: "claude", model: "sonnet" },
+                },
+              }));
+              const project = yield* openProject(world);
+              const orchestration = yield* Orchestration;
+              const state = yield* orchestration.saveWorkspace({
+                name: "invented-full-workspace",
+                projectIds: [project.id],
+                homeProjectId: project.id,
+              });
+              yield* orchestration.setCharter(state.workspace.id, {
+                ...DEFAULT_CHARTER,
+                autonomy: "full",
+                orchestratorModel: { agent: "codex", model: "gpt-6.1-sol" },
+              });
+              const thread = yield* orchestration.open({ projectId: project.id });
+              const rootSession = yield* waitSent(thread.id, 1);
+              yield* completeTurn(rootSession);
+              const worker = yield* spawn(rootSession, { feature: "physical-follow-on" });
+              yield* completeTurn(worker.session);
+              expect((yield* store.getThread(thread.id)).model.agent).toBe("codex");
+              expect((yield* store.getThread(thread.id)).mode).toBe("bypassPermissions");
+              const path = `${world.dir}/physical-evidence-source`;
+              run(world.repo, "worktree", "add", "-b", "feat/evidence", path);
+              world.prHeads.set(13, { headRefName: "feat/evidence" });
+              const checkout = {
+                kind: "worktree" as const,
+                path,
+                repoRoot: world.repo,
+                branch: "feat/evidence",
+                // As Gram records it when it registers a worktree for the worker.
+                cloneIdentity: cloneIdentityOf("https://github.com/acme/app.git")!,
+              };
+              yield* runtimes.updateThread(worker.thread.id, (t) => ({
+                ...t,
+                ...(registered ? { extraCheckouts: [checkout] } : { currentCheckout: checkout }),
+              }));
+              const workerTools = registry.forTransport(worker.thread.id, "worker");
+              const bind = workerTools.find((t) => t.descriptor.name === "pr_bind")!;
+              yield* bind.run({ repo: "acme/app", number: 12 });
+              yield* bind.run({ repo: "acme/app", number: 13, add: true });
+              const merge = registry
+                .forTransport(thread.id, "orchestrator")
+                .find((t) => t.descriptor.name === "merge_when_ready")!;
+              // Following PR 13 beside cached PR 12 confers no ownership; select 13 explicitly.
+              expect((yield* store.getThread(worker.thread.id)).boundPr?.number).toBe(12);
+              const input = {
+                threadId: worker.thread.id,
+                pr: "acme/app#13",
+                hold: "Independent review",
+              };
+              expect(yield* merge.delegatedAtFullAutonomy!(input)).toBe(true);
+              yield* merge.run(input);
+              // The followed PR is armed where it is; the main PR stays as it was.
+              const armed = yield* store.getThread(worker.thread.id);
+              expect(armed.boundPr).toEqual({ repo: "acme/app", number: 12, monitor: false });
+              expect(armed.extraPrs).toMatchObject([
+                {
+                  number: 13,
+                  mergeWhenReady: {
+                    allowedBy: "autonomy",
+                    heldBy: "orchestrator",
+                    hold: "Independent review",
+                  },
+                },
+              ]);
+              expect(yield* store.listRequests(thread.id)).toEqual([]);
+              expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+            }),
+          );
+        }).pipe(Effect.scoped),
+    );
+  }
+
+  it.effect.skipIf(!hasGit)("an orchestrator can target a worker's stacked PR by reference", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const registry = yield* AppToolRegistry;
+          const { session, thread } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "stack-target" });
+          yield* completeTurn(worker.session);
+          yield* atAutonomy(thread, "full");
+          run(worker.thread.checkout.path, "switch", "-c", "feat/stack-next");
+          world.prHeads.set(13, { headRefName: "feat/stack-next" });
+          const tools = registry.forTransport(worker.thread.id, "worker");
+          yield* tools
+            .find((t) => t.descriptor.name === "pr_bind")!
+            .run({ repo: "acme/app", number: 12 });
+          const merge = registry
+            .forTransport(thread.id, "orchestrator")
+            .find((t) => t.descriptor.name === "merge_when_ready")!;
+          for (const pr of [13, "acme/app#13", "https://github.com/acme/app/pull/13"]) {
+            expect(yield* merge.delegatedAtFullAutonomy!({ threadId: worker.thread.id, pr })).toBe(
+              true,
+            );
+          }
+          yield* merge.run({
+            threadId: worker.thread.id,
+            pr: "acme/app#13",
+            after: ["acme/app#12"],
+          });
+          const latest = yield* store.getThread(worker.thread.id);
+          expect(latest.boundPr).toMatchObject({
+            number: 13,
+            mergeWhenReady: { allowedBy: "autonomy", heldBy: "orchestrator" },
+          });
+          yield* publishGit(world, latest, { branch: "feat/stack-next" });
+          expect((yield* store.getThread(worker.thread.id)).ownedBranches).toContainEqual({
+            path: worker.thread.checkout.path,
+            branch: "feat/stack-next",
+            hostId: LOCAL_HOST_ID,
+          });
+          expect(yield* store.listRequests(thread.id)).toEqual([]);
+          const workerMerge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
+          for (const release of [
+            { release: true },
+            { hold: null },
+            { hold: "" },
+            { hold: "   " },
+          ]) {
+            const held = yield* registry
+              .forThread(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === "merge_when_ready")!
+              .run(release)
+              .pipe(Effect.flip);
+            expect(held.message).toContain("only it can lift");
+          }
+          expect(yield* workerMerge.delegatedAtFullAutonomy!({ pr: "acme/app#13" })).toBe(false);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "an active Watch PR hands the merge to the user; a stopped one lets Gram merge",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "watch-merge" });
+            yield* completeTurn(worker.session);
+            world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
+            yield* registry
+              .forThread(worker.thread.id, "worker")
+              .find((t) => t.descriptor.name === "pr_bind")!
+              .run({ repo: "acme/app", number: 12 });
+            const definition = registry.definitions.find(
+              (t) => t.descriptor.name === "merge_when_ready",
+            )!;
+
+            // While Watch PR is actively watching, the merge is the user's: refused in plain words.
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              babysit: initialBabysitState(1),
+            }));
+            const refused = yield* definition.resolve!(worker.thread.id, {}).pipe(Effect.flip);
+            expect(refused.message).toContain("Watch PR is on");
+            expect(refused.message).not.toContain("Not in babysit mode");
+
+            // Once Watch PR has stopped, it no longer holds the merge: resolve goes through.
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              babysit: {
+                ...initialBabysitState(1),
+                phase: "stopped" as const,
+                stopReason: "rounds" as const,
+              },
+            }));
+            const target = yield* definition.resolve!(worker.thread.id, {});
+            expect((target as { pr?: { repo: string; number: number } }).pr).toMatchObject({
+              repo: "acme/app",
+              number: 12,
+            });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)("does not record branches observed in a followed worktree", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const { session } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "held-boundary" });
+          yield* completeTurn(worker.session);
+          const foreign = {
+            ...worker.thread.checkout,
+            path: world.repo,
+            branch: "feat/foreign",
+          };
+          const following = { ...worker.thread, currentCheckout: foreign };
+          expect(withOwnedBranch(following, foreign, foreign.branch)).toBe(following);
+          expect((yield* store.getThread(worker.thread.id)).checkout).toEqual(
+            worker.thread.checkout,
+          );
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  describe("on a joined machine", () => {
+    const MACHINE = HostId.make("m-0123456789abcdef01234567");
+    const ORIGIN = "https://github.com/acme/app.git";
+    /** The host's clone of the project's origin, and the worktree Gram made from it there. */
+    const folder = cloneFolderOf(ORIGIN);
+    const CLONE = `/home/invented/gram-host/repos/${"folder" in folder ? folder.folder : ""}`;
+    const WORKTREE = "/home/invented/gram-host/worktrees/app/feat-remote";
+    const OWN = "feat/remote-own";
+    it.effect.skipIf(!hasGit)("arms a worker's own PR from its worktree there without a card", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.joinedMachine = {
+          id: MACHINE,
+          online: true,
+          worktrees: new Map([[WORKTREE, { clone: CLONE, origin: ORIGIN, branch: OWN }]]),
+        };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session, thread } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "remote-own" });
+            yield* completeTurn(worker.session);
+            yield* atAutonomy(thread, "full");
+            // The worktree Gram made for it there, as this machine recorded it.
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              checkout: {
+                kind: "worktree" as const,
+                path: WORKTREE,
+                repoRoot: CLONE,
+                branch: OWN,
+                hostId: MACHINE,
+                cloneIdentity: cloneIdentityOf(ORIGIN)!,
+              },
+              boundPr: { repo: "acme/app", number: 12, monitor: false },
+            }));
+            world.prHeads.set(12, { headRefName: OWN });
+            const tools = registry.forTransport(worker.thread.id, "worker");
+            const merge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
+            expect(yield* merge.delegatedAtFullAutonomy!({})).toBe(true);
+            yield* merge.run({});
+            expect(
+              (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
+            ).toMatchObject({ allowedBy: "autonomy" });
+            expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    // The cachyos in-thread test: a PR just opened from the worktree there, which no git state its
+    // host publishes names, since that carries neither origin nor PR.
+    it.effect.skipIf(!hasGit)(
+      "finds the PR just opened from its worktree there, its host's git state saying nothing of it",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.joinedMachine = {
+            id: MACHINE,
+            online: true,
+            worktrees: new Map([[WORKTREE, { clone: CLONE, origin: ORIGIN, branch: OWN }]]),
+          };
+          yield* withServer(
+            world,
+            Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const runtimes = yield* ThreadRuntimes;
+              const registry = yield* AppToolRegistry;
+              const { session, thread } = yield* openOrchestrator(world);
+              const worker = yield* spawn(session, { feature: "remote-new-pr" });
+              yield* completeTurn(worker.session);
+              yield* atAutonomy(thread, "full");
+              yield* runtimes.updateThread(worker.thread.id, (t) => ({
+                ...t,
+                checkout: {
+                  kind: "worktree" as const,
+                  path: WORKTREE,
+                  repoRoot: CLONE,
+                  branch: OWN,
+                  hostId: MACHINE,
+                  cloneIdentity: cloneIdentityOf(ORIGIN)!,
+                },
+              }));
+              // Its host's state: local only, no upstream, no origin, no PR.
+              world.states.set(WORKTREE, {
+                repo: true,
+                branch: OWN,
+                changedFiles: 0,
+              } as never);
+              world.openPrs.set(OWN, 12);
+              world.prHeads.set(12, { headRefName: OWN });
+              world.prBadges.set("acme/app#12", armedWorkerBadge(true));
+              const tools = registry.forTransport(worker.thread.id, "worker");
+              const tool = (name: string) => tools.find((t) => t.descriptor.name === name)!;
+              // Before this change: no PR, and merge_when_ready refused for want of one.
+              expect(yield* tool("pr_status").run({})).toMatchObject({
+                pr: { number: 12, url: "https://github.com/acme/app/pull/12" },
+              });
+              expect(world.ghDirs.at(-1)).toBe(world.repo);
+              expect(yield* tool("merge_when_ready").delegatedAtFullAutonomy!({})).toBe(true);
+              yield* tool("merge_when_ready").run({});
+              expect((yield* store.getThread(worker.thread.id)).boundPr).toMatchObject({
+                repo: "acme/app",
+                number: 12,
+                mergeWhenReady: { allowedBy: "autonomy" },
+              });
+            }),
+          );
+        }).pipe(Effect.scoped),
+    );
+
+    // The #347 review: a host that publishes another repository's origin or PR badge must not
+    // redirect a bare #12, or report a foreign PR as this branch's.
+    for (const poison of ["origin", "badge"] as const) {
+      it.effect.skipIf(!hasGit)(
+        `keeps to the recorded repository when its host publishes a poisoned ${poison}`,
+        () =>
+          Effect.gen(function* () {
+            const world = yield* makeWorld;
+            world.joinedMachine = {
+              id: MACHINE,
+              online: true,
+              worktrees: new Map([[WORKTREE, { clone: CLONE, origin: ORIGIN, branch: OWN }]]),
+            };
+            yield* withServer(
+              world,
+              Effect.gen(function* () {
+                const store = yield* ThreadStore;
+                const runtimes = yield* ThreadRuntimes;
+                const registry = yield* AppToolRegistry;
+                const { session, thread } = yield* openOrchestrator(world);
+                const worker = yield* spawn(session, { feature: `remote-poison-${poison}` });
+                yield* completeTurn(worker.session);
+                yield* atAutonomy(thread, "full");
+                yield* runtimes.updateThread(worker.thread.id, (t) => ({
+                  ...t,
+                  checkout: {
+                    kind: "worktree" as const,
+                    path: WORKTREE,
+                    repoRoot: CLONE,
+                    branch: OWN,
+                    hostId: MACHINE,
+                    cloneIdentity: cloneIdentityOf(ORIGIN)!,
+                  },
+                }));
+                // What its host published: another repository's origin, or that one's PR.
+                world.states.set(WORKTREE, {
+                  repo: true,
+                  branch: OWN,
+                  changedFiles: 0,
+                  ...(poison === "origin"
+                    ? { origin: "elsewhere/other" }
+                    : {
+                        pr: {
+                          ...armedWorkerBadge(true),
+                          number: 99,
+                          url: "https://github.com/elsewhere/other/pull/99",
+                        },
+                      }),
+                } as never);
+                world.openPrs.set(OWN, 12);
+                world.prHeads.set(12, { headRefName: OWN });
+                world.prBadges.set("acme/app#12", armedWorkerBadge(true));
+                const tools = registry.forTransport(worker.thread.id, "worker");
+                const tool = (name: string) => tools.find((t) => t.descriptor.name === name)!;
+                // Before this change: #99 of elsewhere/other was this branch's PR.
+                expect(yield* tool("pr_status").run({})).toMatchObject({
+                  pr: { number: 12, url: "https://github.com/acme/app/pull/12" },
+                });
+                // Before this change: a bare #12 resolved to elsewhere/other#12.
+                yield* tool("merge_when_ready").run({ pr: 12 });
+                expect((yield* store.getThread(worker.thread.id)).boundPr).toMatchObject({
+                  repo: "acme/app",
+                  number: 12,
+                });
+              }),
+            );
+          }).pipe(Effect.scoped),
+      );
+    }
+
+    // The #347 re-check: a PR bound here keeps its own badge, which the clone-based discovery
+    // must neither drop (an older worktree has no recorded clone) nor replace with the branch's.
+    const boundCases = {
+      "a worktree older than the clone record": {
+        identity: undefined,
+        bound: { repo: "acme/app", number: 12 },
+        url: "https://github.com/acme/app/pull/12",
+      },
+      "a PR bound in another repository": {
+        identity: cloneIdentityOf(ORIGIN),
+        bound: { repo: "elsewhere/other", number: 99 },
+        url: "https://github.com/elsewhere/other/pull/99",
+      },
+    } as const;
+    for (const [name, setup] of Object.entries(boundCases)) {
+      it.effect.skipIf(!hasGit)(`keeps the bound PR's own status for ${name}`, () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.joinedMachine = {
+            id: MACHINE,
+            online: true,
+            worktrees: new Map([[WORKTREE, { clone: CLONE, origin: ORIGIN, branch: OWN }]]),
+          };
+          yield* withServer(
+            world,
+            Effect.gen(function* () {
+              const runtimes = yield* ThreadRuntimes;
+              const registry = yield* AppToolRegistry;
+              const { session } = yield* openOrchestrator(world);
+              const worker = yield* spawn(session, { feature: "remote-bound" });
+              yield* completeTurn(worker.session);
+              yield* runtimes.updateThread(worker.thread.id, (t) => ({
+                ...t,
+                checkout: {
+                  kind: "worktree" as const,
+                  path: WORKTREE,
+                  repoRoot: CLONE,
+                  branch: OWN,
+                  hostId: MACHINE,
+                  ...(setup.identity === undefined ? {} : { cloneIdentity: setup.identity }),
+                },
+                boundPr: { ...setup.bound, monitor: false },
+              }));
+              // The publisher's state: the bound PR's badge, looked up here by the binding.
+              const bound = {
+                ...armedWorkerBadge(true),
+                number: setup.bound.number,
+                url: setup.url,
+              };
+              world.states.set(WORKTREE, {
+                repo: true,
+                branch: OWN,
+                changedFiles: 0,
+                pr: bound,
+              } as never);
+              // The branch's own PR, which must not stand in for the binding.
+              world.openPrs.set(OWN, 12);
+              world.prBadges.set("acme/app#12", armedWorkerBadge(true));
+              const tools = registry.forTransport(worker.thread.id, "worker");
+              const status = tools.find((t) => t.descriptor.name === "pr_status")!;
+              // Before this change: no `pr` at all for the older worktree, and acme/app#12 in
+              // place of elsewhere/other#99 for the other.
+              expect(yield* status.run({})).toMatchObject({
+                bound: { ...setup.bound, monitor: false },
+                pr: { number: setup.bound.number, url: setup.url },
+              });
+            }),
+          );
+        }).pipe(Effect.scoped),
+      );
+    }
+
+    it.effect.skipIf(!hasGit)("finds no PR for a branch with none open there", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.joinedMachine = { id: MACHINE, online: true, worktrees: new Map() };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const registry = yield* AppToolRegistry;
+            const { session } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "remote-no-pr" });
+            yield* completeTurn(worker.session);
+            yield* runtimes.updateThread(worker.thread.id, (t) => ({
+              ...t,
+              checkout: {
+                kind: "worktree" as const,
+                path: WORKTREE,
+                repoRoot: CLONE,
+                branch: OWN,
+                hostId: MACHINE,
+                cloneIdentity: cloneIdentityOf(ORIGIN)!,
+              },
+            }));
+            const tools = registry.forTransport(worker.thread.id, "worker");
+            const merge = tools.find((t) => t.descriptor.name === "merge_when_ready")!;
+            const refused = yield* merge.run({}).pipe(Effect.flip);
+            expect(String(refused.message)).toContain("No pull request is bound or open");
+          }),
+        );
+      }).pipe(Effect.scoped),
+    );
+  });
+});

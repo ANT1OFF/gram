@@ -1,0 +1,1162 @@
+{
+  "$comment": "The feature map: from the feature a person names to the code, tests and docs that own it, in the app's own words. Paths are globs from the repository root; a docs path may end in #heading. tools/feature-map/check.mjs (bun run lint) fails when a path matches nothing or a heading is gone. A feature with a screen has a ui block: where a person finds it, and the route, steps and landmark `bun run drive` reaches it by (docs/VERIFICATION.md#reaching-a-feature-by-name).",
+  "features": [
+    {
+      "name": "Workspaces and the orchestrator",
+      "purpose": "A workspace is one or more repositories with one orchestrator thread that briefs, spawns and steers workers.",
+      "code": [
+        "packages/server/src/orchestration/**",
+        "packages/server/src/playbooks/**",
+        "apps/web/src/orchestration/**",
+        "apps/web/src/routes/new-workspace.tsx",
+        "apps/web/src/settings/workspace*"
+      ],
+      "tests": [
+        "packages/server/src/orchestration/**/*.test.ts",
+        "packages/server/src/playbooks/*.test.ts",
+        "apps/web/src/orchestration/**/*.test.{ts,tsx}",
+        "apps/web/e2e/orchestrat*.spec.ts",
+        "apps/web/e2e/workspace*.spec.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#overview",
+        "docs/AGENTS_AND_FEATURES.md#orchestration-context",
+        "docs/AGENTS_AND_FEATURES.md#playbooks",
+        "docs/AGENTS_AND_FEATURES.md#orchestration-tool-inputs"
+      ],
+      "ui": {
+        "where": "Left sidebar, under Orchestrators: a workspace's row opens its orchestrator's chat",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "testid": "overview-workspace-row"
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "since-you-left"
+        },
+        "state": {
+          "testid": "transcript"
+        }
+      }
+    },
+    {
+      "name": "Workers and councils",
+      "purpose": "Threads the orchestrator spawns on a brief, in a worktree and branch of their own, and reviewers it asks for.",
+      "code": [
+        "packages/server/src/orchestration/{worker,spawn,council}*",
+        "apps/web/src/orchestration/finished-worker-view.tsx"
+      ],
+      "tests": [
+        "packages/server/src/orchestration/{worker,spawn,council}*.test.ts",
+        "apps/web/e2e/worker*.spec.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#workers",
+        "docs/AGENTS_AND_FEATURES.md#other-worker-models"
+      ],
+      "ui": {
+        "where": "An orchestrator's Workers list: Ctrl+J, or the right panel's Workers",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "testid": "overview-workspace-row"
+            }
+          },
+          {
+            "wait": {
+              "testid": "since-you-left"
+            }
+          },
+          {
+            "key": "ControlOrMeta+KeyJ"
+          }
+        ],
+        "landmark": {
+          "testid": "workers-panel"
+        }
+      }
+    },
+    {
+      "name": "Threads",
+      "purpose": "A conversation with one Claude Code, Codex or OpenCode session: its transcript, turns, tool rows and lifecycle.",
+      "code": [
+        "apps/web/src/thread/**",
+        "apps/web/src/threads/**",
+        "apps/web/src/routes/t/**",
+        "apps/web/src/routes/threads.tsx",
+        "packages/server/src/runtime/**"
+      ],
+      "tests": [
+        "apps/web/src/thread/**/*.test.{ts,tsx}",
+        "packages/server/src/runtime/**/*.test.ts",
+        "apps/web/e2e/{thread,turn,tool,conversation}*.spec.ts"
+      ],
+      "docs": ["docs/ARCHITECTURE.md"],
+      "ui": {
+        "where": "Left sidebar, under Solo threads: a thread's row opens its transcript",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Rewrite the README",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Solo threads"
+              }
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "transcript"
+        }
+      }
+    },
+    {
+      "name": "Composer",
+      "purpose": "Where a person writes to a thread: models and effort, mentions, slash commands, attachments, steer or queue.",
+      "code": [
+        "apps/web/src/composer/**",
+        "apps/web/src/new-thread/**",
+        "apps/web/src/routes/new*.tsx"
+      ],
+      "tests": [
+        "apps/web/src/composer/**/*.test.{ts,tsx}",
+        "apps/web/e2e/{composer,send,new}*.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#accounts-models-and-speed"],
+      "ui": {
+        "where": "New task (Ctrl+N) at the top of the left sidebar, and the box under every thread",
+        "route": "/new",
+        "landmark": {
+          "role": "form",
+          "name": "New thread"
+        }
+      }
+    },
+    {
+      "name": "Switching a thread's agent",
+      "purpose": "Move a thread between Claude Code, Codex and OpenCode, carrying its context over.",
+      "code": [
+        "packages/server/src/runtime/{agent-switch,switch-handoff,session-switch}.ts",
+        "packages/server/src/orchestration/switch*"
+      ],
+      "tests": ["packages/server/src/runtime/{agent-switch,switch-handoff}.test.ts"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#switching-a-threads-agent"]
+    },
+    {
+      "name": "Harnesses",
+      "purpose": "Adapters that drive the person's own installed Claude Code, Codex and OpenCode CLIs on their own logins.",
+      "code": [
+        "packages/agents/src/**",
+        "packages/server/src/agent-runtime/**",
+        "packages/server/src/agent-support/**",
+        "apps/web/src/agents/**"
+      ],
+      "tests": [
+        "packages/agents/src/**/*.test.ts",
+        "packages/server/src/agent-runtime/**/*.test.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#permission-modes-by-harness",
+        "docs/AGENTS_AND_FEATURES.md#codex-ownership-and-reopening"
+      ]
+    },
+    {
+      "name": "Approvals and questions",
+      "purpose": "Cards for actions the autonomy level holds back and questions a worker asks, answered in the thread or the Inbox.",
+      "code": [
+        "apps/web/src/orchestration/ask-*",
+        "apps/web/src/thread/worker-question-card.tsx",
+        "packages/server/src/preview/places.ts",
+        "packages/server/src/runtime/server-approvals.ts",
+        "packages/server/src/app-tools/**",
+        "packages/server/src/waits/**",
+        "apps/web/src/thread/waiting-*"
+      ],
+      "tests": [
+        "apps/web/src/orchestration/ask-*.test.ts",
+        "apps/web/src/thread/worker-question-card.test.tsx",
+        "packages/server/src/preview/places.test.ts",
+        "apps/web/e2e/{approval,ask,worker-question}*.spec.ts",
+        "packages/server/src/app-tools/**/*.test.ts",
+        "packages/server/src/waits/**/*.test.ts",
+        "apps/web/src/thread/waiting-*.test.ts*"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#app-tool-approval-results",
+        "docs/EMBEDDING.md#how-an-item-ends",
+        "docs/AGENTS_AND_FEATURES.md#permission-modes"
+      ],
+      "ui": {
+        "where": "A worker that asks you: its card at the end of its transcript (billing-api's Idempotent refund webhooks)",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Idempotent refund webhooks",
+              "exact": false
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "question-card"
+        },
+        "state": {
+          "testid": "transcript"
+        }
+      }
+    },
+    {
+      "name": "Inbox",
+      "purpose": "Questions, approvals, plans, review requests and errors from every workspace in one list, answered beside it.",
+      "code": ["apps/web/src/inbox/**", "apps/web/src/orchestration/inbox-*"],
+      "tests": [
+        "apps/web/src/inbox/**/*.test.{ts,tsx}",
+        "apps/web/src/orchestration/inbox-*.test.ts",
+        "apps/web/e2e/needs-you*.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
+      "ui": {
+        "where": "The \"1 error · 1 question\" line at the top of the left sidebar, or Ctrl+Shift+I",
+        "route": "/",
+        "steps": [
+          {
+            "wait": {
+              "testid": "overview-sidebar"
+            }
+          },
+          {
+            "key": "ControlOrMeta+Shift+KeyI"
+          }
+        ],
+        "landmark": {
+          "testid": "inbox"
+        }
+      }
+    },
+    {
+      "name": "Board",
+      "purpose": "A workspace's features, workers and pull requests on one surface, with checks, reviews and merge readiness.",
+      "code": [
+        "apps/web/src/views/board-*",
+        "apps/web/src/orchestration/{board,feature}-*",
+        "apps/web/src/orchestration/feature-*"
+      ],
+      "tests": ["apps/web/src/views/board-*.test.{ts,tsx}", "apps/web/e2e/board*.spec.ts"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
+      "ui": {
+        "where": "Board beside Chat in an orchestrator's title bar",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "testid": "overview-workspace-row"
+            }
+          },
+          {
+            "wait": {
+              "testid": "since-you-left"
+            }
+          },
+          {
+            "click": {
+              "role": "radio",
+              "name": "Board",
+              "exact": false
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "rail-board"
+        }
+      }
+    },
+    {
+      "name": "Quiet mode and views",
+      "purpose": "The shell's views of a workspace and solo threads, and the quiet view that holds back what can wait.",
+      "code": ["apps/web/src/views/**", "apps/web/src/shell/**"],
+      "tests": ["apps/web/src/views/*.test.{ts,tsx}", "apps/web/e2e/quiet*.spec.ts"],
+      "docs": ["DESIGN.md"]
+    },
+    {
+      "name": "Sidebar and title bar",
+      "purpose": "Workspaces, threads and the Workspace menu around every screen.",
+      "code": ["apps/web/src/sidebar/**"],
+      "tests": ["apps/web/e2e/{sidebar,titlebar}*.spec.ts"],
+      "docs": ["DESIGN.md"],
+      "ui": {
+        "where": "The left sidebar (Orchestrators, Solo threads, At rest, History, Settings) and the bar above the chat",
+        "route": "/",
+        "landmark": {
+          "testid": "overview-sidebar"
+        }
+      }
+    },
+    {
+      "name": "Command palette and keyboard",
+      "purpose": "Every command by name, and the keyboard shortcuts a person can rebind.",
+      "code": [
+        "apps/web/src/palette/**",
+        "apps/web/src/keyboard/**",
+        "packages/server/src/keybindings/**",
+        "apps/web/src/routes/settings.keyboard.tsx"
+      ],
+      "tests": [
+        "apps/web/src/palette/**/*.test.{ts,tsx}",
+        "apps/web/e2e/{command,keyboard}*.spec.ts"
+      ],
+      "docs": ["docs/README.md"],
+      "ui": {
+        "where": "Search (Ctrl+K) at the top of the left sidebar",
+        "route": "/",
+        "steps": [
+          {
+            "wait": {
+              "testid": "overview-sidebar"
+            }
+          },
+          {
+            "key": "ControlOrMeta+KeyK"
+          }
+        ],
+        "landmark": {
+          "testid": "command-palette"
+        }
+      }
+    },
+    {
+      "name": "Workspace memory and memory updates",
+      "purpose": "The orchestrator's file-based memory of goals, decisions and rulings, and the memory updates that file what happened since the last one, drafted for review or applied in Auto with Revert, started on their own only once enough time has passed and enough has happened.",
+      "code": [
+        "packages/server/src/orchestration/{memory,dream,dreams}*",
+        "packages/server/src/orchestration/automatic-dream.ts",
+        "apps/web/src/settings/automatic-dream-field.tsx",
+        "packages/server/src/persistence/dream-cursor.ts",
+        "apps/web/src/orchestration/{memory,dream}*",
+        "apps/web/src/routes/w/$workspaceId.memory.tsx"
+      ],
+      "tests": ["packages/server/src/orchestration/{memory,dream,dreams}*.test.ts"],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#workspace-memory",
+        "docs/AGENTS_AND_FEATURES.md#memory-updates-and-selected-harness-support"
+      ],
+      "ui": {
+        "where": "An orchestrator's title bar: … → Workspace → Memory",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "testid": "overview-workspace-row"
+            }
+          },
+          {
+            "wait": {
+              "testid": "since-you-left"
+            }
+          },
+          {
+            "click": {
+              "testid": "titlebar-overflow"
+            }
+          },
+          {
+            "click": {
+              "testid": "menu-workspace"
+            }
+          },
+          {
+            "click": {
+              "testid": "menu-memory"
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "memory-overview"
+        }
+      }
+    },
+    {
+      "name": "Files and the shared folder",
+      "purpose": "A workspace's files and the shared folder its threads read and write.",
+      "code": [
+        "apps/web/src/panels/files/**",
+        "apps/web/src/routes/w/$workspaceId.files.tsx",
+        "packages/server/src/fs/**",
+        "packages/server/src/transfer/**",
+        "packages/server/src/attachments/**"
+      ],
+      "tests": [
+        "packages/server/src/fs/**/*.test.ts",
+        "packages/server/src/rpc/handlers/fs.test.ts",
+        "apps/web/e2e/{files,folder,multi-repo}*.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#workspace-shared-folder"],
+      "ui": {
+        "where": "The right panel's Files tab",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "wait": {
+              "testid": "transcript"
+            }
+          },
+          {
+            "click": {
+              "role": "tab",
+              "name": "Files"
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "files-panel"
+        }
+      }
+    },
+    {
+      "name": "Diff and review panel",
+      "purpose": "A thread's changes by file and turn, with comments a person sends back to the agent.",
+      "code": [
+        "apps/web/src/panels/{diff,turn-diff,patch}*",
+        "apps/web/src/panels/review/**",
+        "packages/server/src/git/**",
+        "packages/git/src/**"
+      ],
+      "tests": [
+        "apps/web/src/panels/{diff,turn-diff,patch}*.test.{ts,tsx}",
+        "packages/git/src/**/*.test.ts",
+        "apps/web/e2e/review*.spec.ts"
+      ],
+      "docs": ["docs/ARCHITECTURE.md"],
+      "ui": {
+        "where": "The right panel's Diff tab (the panel button at the right of the title bar)",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "wait": {
+              "testid": "transcript"
+            }
+          },
+          {
+            "click": {
+              "role": "tab",
+              "name": "Diff"
+            }
+          }
+        ],
+        "landmark": {
+          "role": "tabpanel",
+          "name": "Diff"
+        }
+      }
+    },
+    {
+      "name": "Pull requests and review requests",
+      "purpose": "A thread's pull request with checks, blockers and actions; open PRs and the reviews asked of the person.",
+      "code": [
+        "apps/web/src/panels/{pr,ci}-*",
+        "apps/web/src/reviews/**",
+        "packages/server/src/github/**",
+        "packages/server/src/babysit/**",
+        "packages/server/src/app-tools/ci-rerun-tool.ts"
+      ],
+      "tests": [
+        "apps/web/src/panels/pr-*.test.{ts,tsx}",
+        "packages/server/src/app-tools/ci-rerun-tool.test.ts",
+        "apps/web/src/reviews/*.test.ts",
+        "packages/server/src/github/*.test.ts",
+        "packages/server/src/babysit/*.test.ts",
+        "apps/web/e2e/pr*.spec.ts",
+        "apps/web/e2e/multi-repo.spec.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#watching-the-default-branch-after-merges",
+        "docs/AGENTS_AND_FEATURES.md#events-instead-of-polling"
+      ],
+      "ui": {
+        "where": "The right panel's PR tab",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "wait": {
+              "testid": "transcript"
+            }
+          },
+          {
+            "click": {
+              "role": "tab",
+              "name": "PR"
+            }
+          }
+        ],
+        "landmark": {
+          "role": "tabpanel",
+          "name": "PR"
+        }
+      }
+    },
+    {
+      "name": "Start from an issue, a PR or a branch",
+      "purpose": "New's Start from field takes an issue, a pull request or a branch (or its URL) and sets the draft and checkout from it; the palette lists the issues assigned to you.",
+      "code": [
+        "apps/web/src/composer/start-from*",
+        "apps/web/src/palette/github-items.ts",
+        "apps/web/src/api/start-from/**",
+        "packages/server/src/github/start-from.ts",
+        "packages/git/src/issues.ts",
+        "packages/contracts/src/start-from.ts"
+      ],
+      "tests": [
+        "apps/web/src/composer/start-from.test.ts",
+        "packages/server/src/github/start-from.test.ts",
+        "packages/git/src/issues.test.ts"
+      ],
+      "docs": ["docs/design/mocks/start-from/handoff.md"],
+      "ui": {
+        "where": "New, Start from above What needs doing",
+        "route": "/new",
+        "steps": [],
+        "landmark": {
+          "testid": "start-from"
+        }
+      }
+    },
+    {
+      "name": "Merge checks and merge freezes",
+      "purpose": "A project's local checks that gate a merge, and freezes that hold merges back.",
+      "code": [
+        "packages/server/src/host/checks.ts",
+        "packages/server/src/git/check-process.ts",
+        "packages/server/src/git/local-checks.ts",
+        "packages/server/src/git/local-check-record.ts",
+        "packages/server/src/git/machine-check-run.ts",
+        "packages/server/src/git/repository-check-setup.ts",
+        "packages/server/src/git/local-check-cancel.ts",
+        "packages/server/src/git/merge-check-cancel.ts",
+        "packages/server/src/launch-checks/**",
+        "apps/web/src/launch-checks/**",
+        "apps/web/src/settings/merge-review-policy-field.tsx"
+      ],
+      "tests": [
+        "packages/server/src/host/checks.test.ts",
+        "packages/server/src/git/check-process.test.ts",
+        "packages/server/src/git/repository-check-setup.test.ts",
+        "packages/server/src/git/local-check-cancel.test.ts",
+        "packages/server/src/git/merge-check-cancel.test.ts",
+        "packages/server/src/app-tools/pr-tools-local-check-cancel.test.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#project-local-merge-checks",
+        "docs/AGENTS_AND_FEATURES.md#merge-freezes"
+      ]
+    },
+    {
+      "name": "Verify recipes and Proof",
+      "purpose": "A repository's .gram/verify.json drivers, the verify tool that runs them, Gram's record of them on a done report, and a worker's Proof tool with the screenshots each run kept.",
+      "code": [
+        "packages/server/src/verify/**",
+        "packages/contracts/src/verify-recipe.ts",
+        "packages/server/src/rpc/handlers/checks.ts",
+        "apps/web/src/panels/proof-panel.tsx",
+        "packages/server/src/git/check-evidence.ts",
+        ".gram/verify.json"
+      ],
+      "tests": [
+        "packages/server/src/verify/**/*.test.ts",
+        "packages/server/src/orchestration/report-verify.test.ts",
+        "packages/server/src/git/check-evidence.test.ts",
+        "apps/web/src/panels/proof-panel.test.tsx"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#verify-recipes"]
+    },
+    {
+      "name": "Routines and wakes",
+      "purpose": "Scheduled and event routines that start work, and condition wakes that resume a thread when something happens.",
+      "code": [
+        "packages/server/src/routines/**",
+        "packages/server/src/wakes/**",
+        "packages/server/src/events/**",
+        "apps/web/src/routes/settings.routines.tsx"
+      ],
+      "tests": ["packages/server/src/routines/*.test.ts", "packages/server/src/wakes/**/*.test.ts"],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#routines",
+        "docs/AGENTS_AND_FEATURES.md#condition-wakes",
+        "docs/AGENTS_AND_FEATURES.md#events-instead-of-polling"
+      ],
+      "ui": {
+        "where": "Settings → Workspaces & merging → Routines",
+        "route": "/settings/routines",
+        "landmark": {
+          "role": "region",
+          "name": "Routines"
+        }
+      }
+    },
+    {
+      "name": "Terminal and project scripts",
+      "purpose": "Terminals beside a thread, kept across restarts, and a project's own scripts.",
+      "code": [
+        "apps/web/src/panels/terminal/**",
+        "packages/server/src/terminal/**",
+        "packages/server/src/scripts/**",
+        "packages/shell/src/**",
+        "apps/web/src/routes/settings.terminal.tsx"
+      ],
+      "tests": [
+        "packages/server/src/terminal/**/*.test.ts",
+        "packages/shell/src/**/*.test.ts",
+        "apps/web/e2e/terminal*.spec.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#terminals-after-a-restart",
+        "docs/AGENTS_AND_FEATURES.md#project-scripts"
+      ],
+      "ui": {
+        "where": "The right panel's More tabs → Terminal, a tab of its own once opened",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "wait": {
+              "testid": "transcript"
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "More tabs"
+            }
+          },
+          {
+            "click": {
+              "role": "menuitem",
+              "name": "Terminal",
+              "exact": false
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "terminal-panel"
+        }
+      }
+    },
+    {
+      "name": "Agent browser and pinned pages",
+      "purpose": "The in-app browser an agent and a person share, the preview pane, and pages pinned to a thread.",
+      "code": [
+        "packages/server/src/browser/**",
+        "packages/server/src/preview/**",
+        "packages/server/src/pages/**",
+        "apps/web/src/pages/**",
+        "apps/web/src/panels/{preview,server-preview,browser}*"
+      ],
+      "tests": ["packages/server/src/browser/**/*.test.ts", "apps/web/e2e/agent-browser.spec.ts"],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#browser-notifications-and-dictation",
+        "docs/AGENTS_AND_FEATURES.md#pinned-pages"
+      ]
+    },
+    {
+      "name": "Connectors",
+      "purpose": "MCP servers a thread may use: the ones Gram gives every agent, and each agent's own, added and signed in to from the panel or Settings.",
+      "code": [
+        "packages/server/src/connectors/**",
+        "packages/contracts/src/shared-mcp*.ts",
+        "apps/web/src/panels/connector*",
+        "apps/web/src/panels/mcp-config.ts",
+        "apps/web/src/settings/connector*",
+        "apps/web/src/settings/shared-servers*",
+        "apps/web/src/routes/settings.connectors.tsx"
+      ],
+      "tests": [
+        "packages/server/src/connectors/*.test.ts",
+        "packages/agents/src/acp/shared-servers.test.ts",
+        "apps/web/src/panels/connector*.test.tsx",
+        "apps/web/src/settings/shared-servers*.test.ts",
+        "apps/web/e2e/connectors*.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview", "docs/design/shared-mcp-servers.md"],
+      "ui": {
+        "where": "Settings → Agents & models → Connectors",
+        "route": "/settings/connectors",
+        "landmark": {
+          "role": "region",
+          "name": "Connectors"
+        }
+      }
+    },
+    {
+      "name": "Gateways and AI helpers",
+      "purpose": "Opt-in model gateways and keys, and the AI helpers that title threads and draft text, with consent per provider.",
+      "code": [
+        "packages/server/src/gateway/**",
+        "packages/server/src/helper/**",
+        "apps/web/src/settings/{gateways,ai-helpers}-section.tsx",
+        "apps/web/src/routes/settings.{gateways,ai-helpers}.tsx"
+      ],
+      "tests": ["packages/server/src/gateway/*.test.ts", "apps/web/e2e/ai-helpers.spec.ts"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#ai-helpers-and-context-consent"],
+      "ui": {
+        "where": "Settings → Agents & models → Gateways, and the helpers under Settings → Agents & models → AI helpers",
+        "route": "/settings/gateways",
+        "landmark": {
+          "role": "region",
+          "name": "Gateways"
+        }
+      }
+    },
+    {
+      "name": "Usage",
+      "purpose": "Subscription limits, cost and token use by thread and workspace, and pausing at a limit.",
+      "code": [
+        "apps/web/src/usage/**",
+        "packages/server/src/usage/**",
+        "apps/web/src/routes/{usage,settings.usage}.tsx",
+        "packages/server/src/runtime/{cost-ledger,limit-wait,limit-resume,limit-release,rate-limits}.ts"
+      ],
+      "tests": [
+        "packages/server/src/usage/**/*.test.ts",
+        "packages/server/src/runtime/limit-*.test.ts",
+        "apps/web/e2e/usage*.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#when-the-old-agent-is-out-of-usage"],
+      "ui": {
+        "where": "The usage meter at the right of the title bar, or Settings → Usage",
+        "route": "/usage",
+        "landmark": {
+          "role": "heading",
+          "name": "Usage"
+        },
+        "state": {
+          "role": "main"
+        }
+      }
+    },
+    {
+      "name": "Machines",
+      "purpose": "Running threads on other computers: joining, updating, signing in and resuming a machine's kept disk.",
+      "code": [
+        "apps/web/src/settings/machine*",
+        "apps/web/src/routes/settings.machines.tsx",
+        "packages/server/src/host/**"
+      ],
+      "tests": [
+        "apps/web/src/settings/machine*.test.{ts,tsx}",
+        "packages/server/src/host/**/*.test.ts",
+        "apps/web/e2e/machine*.spec.ts"
+      ],
+      "docs": ["docs/MACHINES.md", "docs/PROVISIONED_HOSTS.md"],
+      "ui": {
+        "where": "Settings → Machines",
+        "route": "/settings/machines",
+        "landmark": {
+          "role": "region",
+          "name": "Machines"
+        }
+      }
+    },
+    {
+      "name": "Moving a worker to another machine",
+      "purpose": "An orchestrator's move_worker: one of its workers continues on another machine with its folders, uncommitted work and its agent's own conversation.",
+      "code": [
+        "packages/server/src/host/worker-move.ts",
+        "packages/server/src/host/session-carry.ts",
+        "packages/server/src/orchestration/move-worker-tool.ts",
+        "packages/server/src/runtime/session-arrival.ts",
+        "packages/server/src/runtime/relocated-note.ts",
+        "packages/contracts/src/session-carry.ts"
+      ],
+      "tests": [
+        "packages/server/src/host/worker-move.acceptance.test.ts",
+        "packages/server/src/host/session-carry.test.ts",
+        "packages/server/src/orchestration/worker-moves.test.ts"
+      ],
+      "docs": ["docs/MACHINES.md#move-a-worker-to-another-machine", "docs/design/move-a-worker.md"]
+    },
+    {
+      "name": "Hosted servers",
+      "purpose": "Signing in to a hosted server, its workspaces in the sidebar beside this computer's (each opening in the main window's pane where the server shows one, else in the server's own window), and lending this computer to them.",
+      "code": [
+        "apps/web/src/settings/hosted-*",
+        "apps/web/src/routes/settings.hosted-servers.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.tsx",
+        "apps/web/src/orchestration/hosted-pane*.ts*",
+        "apps/web/src/routes/hosted.tsx",
+        "apps/web/src/desktop/use-hosted-device.ts",
+        "packages/shell/src/modules/device/**"
+      ],
+      "tests": [
+        "apps/web/src/settings/hosted-*.test.tsx",
+        "apps/web/src/orchestration/hosted-workspace-rows.test.tsx",
+        "apps/web/src/orchestration/hosted-pane.test.tsx",
+        "packages/shell/src/modules/device/**/*.test.ts"
+      ],
+      "docs": [
+        "docs/MACHINES.md#a-hosted-servers-workspaces-in-the-sidebar",
+        "docs/design/personal-device.md",
+        "docs/design/hosted-orchestrators-in-sidebar.md"
+      ],
+      "ui": {
+        "where": "Settings → Machines → Hosted servers",
+        "route": "/settings/hosted-servers",
+        "landmark": {
+          "role": "region",
+          "name": "Hosted servers"
+        }
+      }
+    },
+    {
+      "name": "Phones and remote access",
+      "purpose": "Opening Gram from a phone or another browser, with sign-in and access a person manages.",
+      "code": [
+        "apps/web/src/settings/phone-access-*",
+        "apps/web/src/routes/settings.phones.tsx",
+        "packages/server/src/http/**"
+      ],
+      "tests": ["apps/web/src/settings/phone-access-page.test.tsx"],
+      "docs": ["docs/REMOTE_ACCESS.md"],
+      "ui": {
+        "where": "Settings → Machines → Phones and browsers",
+        "route": "/settings/phones",
+        "landmark": {
+          "role": "region",
+          "name": "Phones and browsers"
+        }
+      }
+    },
+    {
+      "name": "Settings",
+      "purpose": "Every setting page: General, Agents & models, Usage, Workspaces & merging, Machines, Appearance, Notifications, Keyboard, Voice and About, and the pages under them.",
+      "code": [
+        "apps/web/src/settings/**",
+        "apps/web/src/routes/settings*.tsx",
+        "packages/server/src/settings/**",
+        "packages/server/src/config.ts",
+        "apps/web/src/settings-sync/**"
+      ],
+      "tests": [
+        "apps/web/src/settings/*.test.{ts,tsx}",
+        "packages/server/src/settings/*.test.ts",
+        "packages/server/src/config.test.ts",
+        "apps/web/e2e/settings*.spec.ts"
+      ],
+      "docs": ["docs/README.md"],
+      "ui": {
+        "where": "The gear at the bottom of the left sidebar, Ctrl+,",
+        "route": "/settings/general",
+        "landmark": {
+          "role": "navigation",
+          "name": "Settings sections"
+        },
+        "state": {
+          "role": "region",
+          "name": "General"
+        }
+      }
+    },
+    {
+      "name": "Appearance and themes",
+      "purpose": "Palettes, fonts and radii by theme name, the design tokens and the kit every screen draws with.",
+      "code": [
+        "packages/themes/src/**",
+        "packages/themes/scripts/**",
+        "packages/themes/palette.json",
+        "apps/web/src/theme/**",
+        "apps/web/src/styles/**",
+        "apps/web/src/components/**",
+        "tools/design-tokens/**",
+        "tools/mock-kit/**"
+      ],
+      "tests": [
+        "packages/themes/src/**/*.test.ts",
+        "tools/design-tokens/check.test.mjs",
+        "apps/web/e2e/appearance*.spec.ts"
+      ],
+      "docs": ["DESIGN.md"],
+      "ui": {
+        "where": "Settings → Appearance",
+        "route": "/settings/appearance",
+        "landmark": {
+          "role": "region",
+          "name": "Appearance"
+        }
+      }
+    },
+    {
+      "name": "Dictation",
+      "purpose": "Voice input into the composer, with on-device speech models.",
+      "code": [
+        "apps/web/src/dictation/**",
+        "apps/web/src/routes/settings.voice-input.tsx",
+        "tools/sherpa-onnx/**"
+      ],
+      "tests": ["apps/web/src/dictation/**/*.test.{ts,tsx}", "tools/sherpa-onnx/install.test.mjs"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#browser-notifications-and-dictation"],
+      "ui": {
+        "where": "Settings → Voice",
+        "route": "/settings/voice-input",
+        "landmark": {
+          "role": "region",
+          "name": "Voice"
+        }
+      }
+    },
+    {
+      "name": "Worktrees",
+      "purpose": "Worktrees and branches Gram makes for each thread, their storage and cleanup, and the rules of a thread's other repos.",
+      "code": [
+        "apps/web/src/worktrees/**",
+        "apps/web/src/thread/worktree-hook-notice.tsx",
+        "packages/server/src/host/clone-*",
+        "packages/server/src/host/worktree-hook*.ts",
+        "packages/server/src/runtime/worktree-activations.ts",
+        "packages/server/src/runtime/worktree-hook-consent.ts",
+        "packages/server/src/runtime/attached-rules.ts",
+        "packages/agents/src/claude/attached-deny.ts"
+      ],
+      "tests": [
+        "apps/web/e2e/worktree-hooks.spec.ts",
+        "packages/server/src/host/clone-worktrees.test.ts",
+        "packages/server/src/host/worktree-hooks.test.ts",
+        "packages/server/src/runtime/worktree-activations.test.ts",
+        "packages/server/src/runtime/worktree-hook-consent.test.ts",
+        "packages/server/src/runtime/attached-rules.test.ts",
+        "packages/server/src/orchestration/worker-attached-rules.test.ts",
+        "packages/agents/src/claude/attached-deny.test.ts"
+      ],
+      "docs": [
+        "docs/AGENTS_AND_FEATURES.md#worktree-storage-and-cleanup",
+        "docs/THREAD_PROFILES.md#a-workplace-of-repositories",
+        "docs/AGENTS_AND_FEATURES.md#worktree-setup-and-resume-hooks"
+      ]
+    },
+    {
+      "name": "Thread profiles",
+      "purpose": "Saved choices of agent, model and settings a new thread starts from.",
+      "code": ["packages/server/src/thread-profiles/**"],
+      "tests": ["packages/server/src/thread-profiles/**/*.test.ts"],
+      "docs": ["docs/THREAD_PROFILES.md"]
+    },
+    {
+      "name": "Updates and What's new",
+      "purpose": "The app's updater, release channels and the notes shown after an update.",
+      "code": [
+        "apps/web/src/updates/**",
+        "apps/web/src/whats-new/**",
+        "packages/server/src/updates/**",
+        "apps/desktop/src/main/update/**"
+      ],
+      "tests": [
+        "packages/server/src/updates/**/*.test.ts",
+        "apps/desktop/src/main/update/**/*.test.ts"
+      ],
+      "docs": ["docs/UPDATES.md", "docs/RELEASING.md"],
+      "ui": {
+        "where": "Settings → About: the version and updates, and the release notes under Settings → About → What's New",
+        "route": "/settings/about",
+        "landmark": {
+          "role": "region",
+          "name": "About"
+        }
+      }
+    },
+    {
+      "name": "Desktop app",
+      "purpose": "The Electron shell: windows, power and keep-awake, folder access, quitting and agents after Gram quits.",
+      "code": ["apps/desktop/src/**", "apps/web/src/desktop/**"],
+      "tests": ["apps/desktop/src/main/*.test.ts"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#agents-after-gram-quits", "docs/DEVELOPMENT.md"]
+    },
+    {
+      "name": "Embedded web app",
+      "purpose": "Gram's web app and server mounted inside another app: mount options, decision hook, event sink and hosts on demand.",
+      "code": [
+        "apps/web/src/embed/**",
+        "packages/server/src/embedding/**",
+        "apps/web/vite.embed.config.ts",
+        "apps/web/vite.kit-lite.config.ts"
+      ],
+      "tests": ["packages/server/src/embedding/*.test.ts", "apps/web/e2e-embed/**"],
+      "docs": ["docs/EMBEDDING.md", "docs/EMBEDDED_WEB_APP.md"]
+    },
+    {
+      "name": "Welcome and resuming sessions",
+      "purpose": "The first screen with recent repositories, and picking up a Claude Code or Codex session started outside Gram.",
+      "code": ["apps/web/src/welcome/**", "apps/web/src/resume/**"],
+      "tests": ["apps/web/src/welcome/*.test.{ts,tsx}", "apps/web/src/resume/*.test.tsx"],
+      "docs": ["README.md"]
+    },
+    {
+      "name": "History and search",
+      "purpose": "Past threads by workspace and full-text search across transcripts.",
+      "code": ["apps/web/src/history/**", "packages/server/src/search/**"],
+      "tests": ["apps/web/src/history/*.test.{ts,tsx}", "packages/server/src/search/*.test.ts"],
+      "docs": ["docs/ARCHITECTURE.md"],
+      "ui": {
+        "where": "History at the bottom of the left sidebar",
+        "route": "/",
+        "steps": [
+          {
+            "click": {
+              "role": "button",
+              "name": "History",
+              "in": {
+                "testid": "overview-sidebar"
+              }
+            }
+          }
+        ],
+        "landmark": {
+          "testid": "history-filter"
+        }
+      }
+    },
+    {
+      "name": "Plans",
+      "purpose": "Plans an agent proposes for a person to approve before it works, kept with the thread.",
+      "code": ["packages/server/src/plans/**", "packages/server/src/runtime/history-plans.ts"],
+      "tests": [
+        "packages/server/src/plans/*.test.ts",
+        "packages/server/src/runtime/history-plans.test.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview"]
+    },
+    {
+      "name": "Docs and outputs",
+      "purpose": "Documents and files a workspace's agents write, shown as chips and panes beside the thread.",
+      "code": [
+        "apps/web/src/docs/**",
+        "packages/server/src/docs/**",
+        "packages/server/src/app-tools/doc-tools.ts",
+        "packages/server/src/outputs/**"
+      ],
+      "tests": [
+        "packages/server/src/docs/*.test.ts",
+        "packages/server/src/app-tools/doc-tools.test.ts",
+        "packages/server/src/outputs/*.test.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#workspace-shared-folder"]
+    },
+    {
+      "name": "Open in editor and local ports",
+      "purpose": "Opening a file in the person's own editor, and the local servers a thread starts.",
+      "code": [
+        "apps/web/src/editor/**",
+        "packages/server/src/editor/**",
+        "packages/server/src/ports/**",
+        "packages/server/src/platform/**"
+      ],
+      "tests": ["packages/server/src/editor/*.test.ts", "packages/server/src/ports/*.test.ts"],
+      "docs": ["docs/DEVELOPMENT.md"]
+    },
+    {
+      "name": "Report an issue and diagnostics",
+      "purpose": "A report of what went wrong, written without secrets, and the diagnostics page.",
+      "code": [
+        "apps/web/src/report-issue/**",
+        "packages/server/src/issues/**",
+        "packages/server/src/diagnostics/**",
+        "apps/web/src/routes/settings.diagnostics.tsx"
+      ],
+      "tests": [
+        "packages/server/src/issues/*.test.ts",
+        "packages/server/src/diagnostics/*.test.ts"
+      ],
+      "docs": ["SECURITY.md"]
+    },
+    {
+      "name": "The agent guide",
+      "purpose": "The guide to Gram's own tools that every orchestrator and worker reads.",
+      "code": ["packages/server/src/guide/**"],
+      "tests": ["packages/server/src/guide/*.test.ts"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#the-agent-guide"]
+    },
+    {
+      "name": "Server and protocol",
+      "purpose": "The local server the app talks to over RPC, its persistence, and the contracts both sides share.",
+      "code": [
+        "packages/server/src/{main,bounded,durable-work}.ts",
+        "packages/server/src/rpc/**",
+        "packages/server/src/persistence/**",
+        "packages/server/src/logging/**",
+        "packages/contracts/src/**",
+        "apps/web/src/api/**",
+        "packages/server/src/shared/**",
+        "apps/web/src/stores/**",
+        "apps/web/src/lib/**"
+      ],
+      "tests": ["packages/server/src/persistence/**/*.test.ts", "packages/contracts/src/*.test.ts"],
+      "docs": ["docs/ARCHITECTURE.md", "docs/PACKAGES.md"]
+    },
+    {
+      "name": "Build, checks and release",
+      "purpose": "The check runner, lint and boundary rules, packaging and the release-candidate and stable release paths.",
+      "code": [
+        "tools/check/**",
+        "tools/oxlint/**",
+        "tools/*.mjs",
+        "tools/packages/**",
+        "tools/packaging/**",
+        "tools/release-*/**",
+        "docker/**",
+        ".github/workflows/**"
+      ],
+      "tests": [
+        "tools/check/*.test.mjs",
+        "tools/oxlint/gram.test.mjs",
+        "tools/release-*/**/*.test.mjs"
+      ],
+      "docs": ["docs/VERIFICATION.md", "docs/RELEASING.md", "docs/DOCKER.md", "CONTRIBUTING.md"]
+    }
+  ]
+}

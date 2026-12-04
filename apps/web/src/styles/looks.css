@@ -1,0 +1,157 @@
+/*
+ * Look structure beyond tokens. Glass is the only look; these blocks give it its
+ * shape and surface treatment. Colour always comes from palette tokens, and the backdrop wash
+ * strength is a look token the contrast matrix in @gram/themes checks.
+ *
+ * Hooks: `data-surface` = chrome | titlebar | card | composer | overlay, `data-slot="message-content"`
+ * on message bodies, and the shell's test ids (app shell, transcript, pane, pane header, tool card,
+ * plan) where a component has no better handle.
+ */
+
+/* ------------------------------------------------------------------------------------------------
+ * Glass: translucent chrome over a tinted backdrop, blur and layered elevation, soft radii.
+ * Blur stays on chrome and overlays, never over streaming content.
+ * ---------------------------------------------------------------------------------------------- */
+
+[data-look="glass"] {
+  --backdrop-wash: color-mix(
+    in oklab,
+    var(--accent) calc(var(--wash-strength) * 100%),
+    var(--surface-2)
+  );
+  --backdrop-wash-2: color-mix(
+    in oklab,
+    var(--info) calc(var(--wash-strength) * 100%),
+    var(--surface-2)
+  );
+}
+
+/* Light keeps the wash fainter: on a near-white page the accent and info tints read as two
+   coloured corners rather than a glow, and drift the neutral surfaces toward blue and cyan. */
+[data-look="glass"][data-mode="light"] {
+  --wash-strength: 0.07;
+}
+
+[data-look="glass"] body {
+  background:
+    radial-gradient(70rem 48rem at 0% 0%, var(--backdrop-wash), transparent 72%),
+    radial-gradient(60rem 40rem at 100% 100%, var(--backdrop-wash-2), transparent 70%),
+    var(--surface-2);
+}
+
+/* With native vibrancy the window material shows through the backdrop instead. */
+[data-look="glass"][data-vibrancy="native"] body {
+  background:
+    radial-gradient(70rem 48rem at 0% 0%, var(--backdrop-wash), transparent 72%),
+    color-mix(in srgb, var(--surface-2) 60%, transparent);
+}
+
+/* Only the thread grid shows the backdrop; other routes (Settings, /new) keep a surface, so
+   scrolling content never paints straight over the body backdrop. */
+[data-look="glass"] main:has([data-testid="thread-grid"]) {
+  background-color: transparent;
+}
+
+/* Over native vibrancy the window is transparent and nothing clears it, so main paints the backdrop
+   on an opaque surface beneath the title bar and the panes; the sidebar and right panel stay
+   translucent. */
+[data-look="glass"][data-vibrancy="native"] main:has([data-testid="thread-grid"]) {
+  background:
+    radial-gradient(70rem 48rem at 0% 0%, var(--backdrop-wash), transparent 72%), var(--surface-2);
+}
+
+[data-look="glass"] [data-surface="chrome"],
+[data-look="glass"] [data-surface="titlebar"] {
+  background-color: var(--chrome-bg);
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.5);
+}
+
+[data-look="glass"] [data-surface="overlay"] {
+  background-color: color-mix(
+    in srgb,
+    var(--surface-3) calc(var(--surface-alpha) * 100%),
+    transparent
+  );
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.5);
+}
+
+@media (forced-colors: active) {
+  [data-look="glass"] body {
+    background: Canvas;
+  }
+}
+
+[data-look="glass"] [data-testid="tool-card"]:not([data-quiet="true"]),
+[data-look="glass"] [data-testid="plan"],
+[data-look="glass"] [data-surface="card"] {
+  border-color: color-mix(in oklab, var(--border-subtle) 60%, transparent);
+  box-shadow: var(--shadow-raised);
+}
+
+[data-look="glass"] .is-user [data-slot="message-content"] {
+  border-radius: var(--radius-xl);
+  border-end-end-radius: var(--radius-xs);
+  box-shadow: var(--shadow-raised);
+}
+
+[data-look="glass"] [data-surface="overlay"] {
+  border-radius: var(--radius-xl);
+}
+
+/* A background picture (`data-backdrop`, see theme/backdrop.ts): a fixed layer under the app with
+   the scene for the mode in use, under a wash of the page colour. The page (body and
+   `--thread-bg`) goes clear, while controls that fill with the page colour stay solid, and
+   surfaces take the opacity the palette's text allows (`--surface-alpha`, and cards'
+   `--surface-3`, written with the palette at run time). Frosted and see-through blur what is
+   behind cards as the glass look already does behind the sidebar and title bar. */
+#gram-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+#gram-backdrop svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+#gram-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--backdrop-scrim, transparent);
+}
+:root[data-backdrop]:not([data-backdrop="off"]) body {
+  background: transparent;
+}
+:root[data-backdrop]:not([data-backdrop="off"]):not([data-surfaces="solid"])
+  :is([data-surface="card"], .bg-card, .bg-surface-3) {
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+}
+/* In dark a card's fill is its edge: it sits a step off the page. Over a picture or gradient the
+   page under it changes from top to bottom, so the step can vanish; a faint outline holds it. */
+:root[data-backdrop]:not([data-backdrop="off"])[data-mode="dark"]:not([data-contrast="more"]) {
+  --edge-group: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+/* Over a gradient the sidebar, the title bar and panels follow it (`--chrome-follow`, written
+   with the gradient at run time): the surface's own lightness with each stop's hue, fixed to the
+   window as the gradient is, so the chrome continues the gradient and does not sit on it as one
+   flat colour. */
+:root[data-backdrop]:not([data-backdrop="off"])
+  :is([data-surface="chrome"], [data-surface="titlebar"], .bg-sidebar, .bg-panel) {
+  background-image: var(--chrome-follow, none);
+  background-attachment: fixed;
+}
+:root[data-backdrop]:not([data-backdrop="off"]):not([data-surfaces="solid"])
+  :is(.bg-sidebar, .bg-panel) {
+  -webkit-backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+  backdrop-filter: blur(var(--surface-blur)) saturate(1.4);
+}
+@media (forced-colors: active) {
+  #gram-backdrop {
+    display: none;
+  }
+}

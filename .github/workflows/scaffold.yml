@@ -1,0 +1,33 @@
+name: Scaffold boundaries
+
+on:
+  # Checked on the pull request, before it merges; main and integration branches aren't checked
+  # again after each merge.
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Superseded PR runs cancel.
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold:
+    timeout-minutes: 5
+    # Only same-repository PRs run CI.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: node tools/check-public-scaffold.mjs
+      - run: node tools/check-dependency-pins.mjs
