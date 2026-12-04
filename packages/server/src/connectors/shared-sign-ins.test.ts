@@ -238,6 +238,9 @@ describe("a client the person registered for Gram", () => {
         redirectUri: GIVEN_CLIENT_REDIRECT,
         changedFrom: new URL(server.origin).host,
       });
+      // The issuer the person registered at, however its case and port are written, is the same one.
+      const written = { ...given, issuer: moved.origin.replace("http://", "HTTP://") };
+      expect("url" in (yield* signIns.start(server.mcpUrl, written))).toBe(true);
       moved.noRegistration = false;
       const refused = yield* messageOf(signIns.start(server.mcpUrl, given));
       expect(refused).toContain(`now signs in at ${new URL(moved.origin).host}`);

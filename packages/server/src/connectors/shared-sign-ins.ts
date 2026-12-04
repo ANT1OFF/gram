@@ -73,7 +73,16 @@ const portOf = (redirectUri: string | undefined) =>
 const failure = (error: unknown) =>
   error instanceof SharedOAuthError ? error.message : "The sign-in couldn't be finished.";
 
-const sameIssuer = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
+const issuerKey = (issuer: string) => {
+  try {
+    const url = new URL(issuer);
+    return `${url.origin}${url.pathname.replace(/\/$/, "")}`;
+  } catch {
+    return issuer;
+  }
+};
+
+const sameIssuer = (a: string, b: string) => issuerKey(a) === issuerKey(b);
 
 const SIGNED_OUT_MEANWHILE =
   "The sign-in ended: Gram was signed out of this server, or it changed, while you were signing in. Start again.";

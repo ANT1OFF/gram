@@ -17,13 +17,39 @@ import { SpelledText } from "./spelled-text";
 type Page = Extract<SharedSignInStarted, { url: string }>;
 type NeedsClient = Extract<SharedSignInStarted, { needsClient: true }>;
 
-const hostOf = (url: string) => {
+const ownHost = (entry: SharedMcpServerEntry) => {
+  if (entry.server.server.type !== "http") return "";
   try {
-    return new URL(url).host;
+    return new URL(entry.server.server.url).host;
   } catch {
-    return url;
+    return entry.server.server.url;
   }
 };
+
+function HostWarnings({ at, own }: { at: string; own: string }) {
+  const marked = hasMarks(spell(at));
+  const foreign = at.split(".").some((label) => label.toLowerCase().startsWith("xn--"));
+  return (
+    <>
+      {at !== own && (
+        <p className="text-muted-foreground">
+          That isn&rsquo;t {own} itself. Go on only if you expect to sign in at{" "}
+          <span className="font-mono">
+            <SpelledText pieces={spell(at)} />
+          </span>
+          .
+        </p>
+      )}
+      {(marked || foreign) && (
+        <p className="text-status-needs" data-testid="shared-sign-in-lookalike">
+          {marked
+            ? "That host has characters outside plain ASCII, marked here by code point: some look like others."
+            : "That host is written in another script (its xn-- form is shown): it may look like a host you know. Check it before you go on."}
+        </p>
+      )}
+    </>
+  );
+}
 
 /**
  * Gram's sign-in to a confirmed server, under its row: it finds where the server signs in and
@@ -135,7 +161,7 @@ function PageStep({
   onOpen: () => void;
 }) {
   const server = entry.server;
-  const own = server.server.type === "http" ? hostOf(server.server.url) : "";
+  const own = ownHost(entry);
   const at = spell(page.at);
   return (
     <>
@@ -144,18 +170,8 @@ function PageStep({
         <span className="font-mono font-medium">
           <SpelledText pieces={at} />
         </span>
-        {page.at !== own && (
-          <span className="text-muted-foreground">
-            , not at {own} itself. Go on only if you expect to sign in there.
-          </span>
-        )}
       </p>
-      {hasMarks(at) && (
-        <p className="text-status-needs">
-          That host has characters outside plain ASCII, marked here by code point: some look like
-          others.
-        </p>
-      )}
+      <HostWarnings at={page.at} own={own} />
       {waiting && (
         <p className="text-muted-foreground">
           Finish signing in in your browser; Gram waits up to 10 minutes.
@@ -209,8 +225,11 @@ function ClientForm({
           <span className="font-mono">
             <SpelledText pieces={at} />
           </span>
-          , not at <span className="font-mono">{asked.changedFrom}</span> where you registered Gram
-          before. Gram sends that client nowhere else.
+          , not at{" "}
+          <span className="font-mono">
+            <SpelledText pieces={spell(asked.changedFrom)} />
+          </span>{" "}
+          where you registered Gram before. Gram sends that client nowhere else.
         </p>
       )}
       <p>
@@ -221,16 +240,11 @@ function ClientForm({
         redirect address <code className="font-mono">{asked.redirectUri}</code> (any port), then
         enter its client ID, and its secret if it gave you one. Gram sends them only to{" "}
         <span className="font-mono">
-          <SpelledText pieces={spell(asked.issuer)} />
+          <SpelledText pieces={at} />
         </span>{" "}
         and never shows the secret again.
       </p>
-      {hasMarks(at) && (
-        <p className="text-status-needs">
-          That host has characters outside plain ASCII, marked here by code point: some look like
-          others.
-        </p>
-      )}
+      <HostWarnings at={asked.at} own={ownHost(entry)} />
       <div className="flex flex-wrap gap-2">
         <Input
           aria-label="Client ID"

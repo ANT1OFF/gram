@@ -80,9 +80,8 @@ test("signs in once, naming where before the browser opens, and signs out", asyn
   const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
   await menu(page, tracker, "tracker", "Sign in with OAuth…");
   const signIn = tracker.getByRole("group", { name: "Sign in to tracker" });
-  await expect(signIn).toContainText(
-    "tracker signs in at auth.example.invalid, not at mcp.example.invalid itself",
-  );
+  await expect(signIn).toContainText("tracker signs in at auth.example.invalid");
+  await expect(signIn).toContainText("That isn’t mcp.example.invalid itself");
   await signIn.getByRole("button", { name: "Open sign-in page" }).click();
   await expect(signIn).toBeHidden();
   const credential = tracker.getByTestId("shared-server-credential");
@@ -105,7 +104,7 @@ test("asks for a client where the server lets Gram register none, for that issue
   const client = wiki.getByRole("form", { name: "Client for wiki" });
   await expect(client).toContainText("doesn’t let Gram register itself");
   await expect(client).toContainText("http://127.0.0.1/callback");
-  await expect(client).toContainText("Gram sends them only to https://auth.example.invalid");
+  await expect(client).toContainText("Gram sends them only to auth.example.invalid");
   await client.getByRole("textbox", { name: "Client ID" }).fill("synthetic-client");
   await client.getByLabel("Client secret (if any)").fill("synthetic-client-secret");
   await client.getByRole("button", { name: "Sign in with this client" }).click();
@@ -115,6 +114,17 @@ test("asks for a client where the server lets Gram register none, for that issue
     "Signed in at auth.example.invalid",
   );
   await expect(page.locator("body")).not.toContainText("synthetic-client-secret");
+});
+
+test("names a look-alike issuer by its xn-- host, never as it would render", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  const notes = await add(page, "https://byo-idn.example.invalid/notes/mcp", "notes");
+  await menu(page, notes, "notes", "Sign in with OAuth…");
+  const client = notes.getByRole("form", { name: "Client for notes" });
+  await expect(client).toContainText("xn--uth-5cd.example.invalid");
+  await expect(client).not.toContainText("\u0430uth");
+  await expect(client.getByTestId("shared-sign-in-lookalike")).toContainText("another script");
+  await expect(client).toContainText("That isn’t byo-idn.example.invalid itself");
 });
 
 test("says a program's values go only to trusted folders, and that it can't read its key store", async ({

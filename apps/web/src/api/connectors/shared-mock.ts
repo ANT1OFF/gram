@@ -33,6 +33,10 @@ const MOCK_ISSUER = "https://auth.example.invalid";
 
 const NO_REGISTRATION = "byo";
 
+const LOOK_ALIKE = "idn";
+
+const LOOK_ALIKE_ISSUER = "https://\u0430uth.example.invalid";
+
 const signsIn = (server: SharedMcpServer["server"]) =>
   server.type === "http" && server.oauth === true;
 
@@ -191,15 +195,16 @@ export function createSharedServersMock(
       if (entry.server.type !== "http" || !signsIn(entry.server))
         throw new InvalidState({ message: `${entry.name} doesn't sign in with OAuth.` });
       const url = entry.server.url;
-      const at = new URL(MOCK_ISSUER).host;
+      const issuer = new URL(url).hostname.includes(LOOK_ALIKE) ? LOOK_ALIKE_ISSUER : MOCK_ISSUER;
+      const at = new URL(issuer).host;
       if (
         new URL(url).hostname.startsWith(NO_REGISTRATION) &&
-        (client === undefined || client.issuer !== MOCK_ISSUER)
+        (client === undefined || client.issuer !== issuer)
       )
         return {
           needsClient: true,
           at,
-          issuer: MOCK_ISSUER,
+          issuer,
           redirectUri: "http://127.0.0.1/callback",
         } satisfies SharedSignInStarted;
       const attemptId = `attempt-${attempts.size + 1}`;
