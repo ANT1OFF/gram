@@ -29,6 +29,7 @@ import { useNow } from "@/lib/use-now";
 import { ConfirmStrip } from "./confirm-strip";
 import { RowMenuButton, type RowAction } from "./row-menu";
 import { agentNotGiven, keptCredentialFate } from "./shared-credentials-model";
+import { forgetNotRevoked, keepSharedState, useNotRevoked } from "./shared-outcomes";
 import { ConfirmedServerRow } from "./shared-server-row";
 import { SettingsGroup } from "./settings-group";
 import {
@@ -86,12 +87,12 @@ export function useSharedServers() {
   const revision = query.data?.revision ?? sharedListRevision([]);
   const save = useMutation({
     mutationFn: (next: ReadonlyArray<SharedMcpServer>) => api.setSharedConnectors(next, revision),
-    onSuccess: (state: SharedMcpServerState) => queryClient.setQueryData(SHARED_KEY, state),
+    onSuccess: (state: SharedMcpServerState) => keepSharedState(queryClient, state),
     onError: () => void queryClient.invalidateQueries({ queryKey: SHARED_KEY }),
   });
   const confirm = useMutation({
     mutationFn: (server: SharedMcpServer) => api.confirmSharedConnector(server),
-    onSuccess: (state: SharedMcpServerState) => queryClient.setQueryData(SHARED_KEY, state),
+    onSuccess: (state: SharedMcpServerState) => keepSharedState(queryClient, state),
     onError: () => void queryClient.invalidateQueries({ queryKey: SHARED_KEY }),
   });
   return {
@@ -124,7 +125,13 @@ export function SharedServersSection({
   const [name, setName] = useState<string | undefined>();
   const [removing, setRemoving] = useState<{ index: number; name: string } | undefined>();
   const [filter, setFilter] = useState("");
-  const [notRevoked, setNotRevoked] = useState<NonNullable<SharedMcpServerState["notRevoked"]>>([]);
+  const queryClient = useQueryClient();
+  const notRevoked = useNotRevoked().filter(
+    (each) =>
+      !entries.some(
+        (entry) => entry.status === "confirmed" && sameName(entry.server.name, each.name),
+      ),
+  );
   const errorId = useId();
   const nameErrorId = useId();
   const read = readPaste(text, servers);
@@ -247,12 +254,20 @@ export function SharedServersSection({
                 className="text-meta text-status-needs"
                 data-testid="shared-server-not-revoked"
               >
-                Removed {each.name} and signed Gram out here, but{" "}
-                <span className="font-mono">
+                Gram signed out of {each.name} here, but{" "}
+                <span className="font-mono [overflow-wrap:anywhere]">
                   <SpelledText pieces={spell(each.at)} />
                 </span>{" "}
                 didn&rsquo;t confirm it revoked Gram&rsquo;s access. Remove Gram from the apps your
-                account there has allowed.
+                account there has allowed.{" "}
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="h-auto p-0 align-baseline"
+                  onClick={() => forgetNotRevoked(queryClient, each.name)}
+                >
+                  Dismiss
+                </Button>
               </p>
             ))}
             {save.error && (
@@ -338,12 +353,7 @@ export function SharedServersSection({
                           onConfirm={() =>
                             save.mutate(
                               servers.filter((_, i) => i !== index),
-                              {
-                                onSuccess: (state) => {
-                                  setRemoving(undefined);
-                                  setNotRevoked(state.notRevoked ?? []);
-                                },
-                              },
+                              { onSuccess: () => setRemoving(undefined) },
                             )
                           }
                           onKeep={() => setRemoving(undefined)}

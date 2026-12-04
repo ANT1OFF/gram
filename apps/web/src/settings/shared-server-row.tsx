@@ -27,8 +27,9 @@ import {
   withSignIn,
   type CredentialView,
 } from "./shared-credentials-model";
-import { rowNotes, SHARED_KEY, spell, whereSpelled } from "./shared-servers-model";
+import { rowNotes, spell, whereSpelled } from "./shared-servers-model";
 import { SpelledText } from "./spelled-text";
+import { forgetNotRevoked, keepSharedState, useNotRevoked } from "./shared-outcomes";
 
 const SharedSignIn = lazy(async () => ({
   default: (await import("./shared-sign-in")).SharedSignIn,
@@ -77,10 +78,7 @@ export function ConfirmedServerRow({
   const queryClient = useQueryClient();
   const server = entry.server;
   const [opened, setOpened] = useState<Opened | undefined>();
-  const [unrevoked, setUnrevoked] = useState<string | undefined>();
-  const told = (state: SharedMcpServerState) =>
-    setUnrevoked(state.notRevoked?.find((each) => each.name === server.name)?.at);
-  const kept = (state: SharedMcpServerState) => queryClient.setQueryData(SHARED_KEY, state);
+  const unrevoked = useNotRevoked().find((each) => each.name === server.name)?.at;
   const view = credentialView(entry);
   const notGiven = notGivenText(entry);
   const { data: projects = [] } = useQuery({
@@ -96,17 +94,13 @@ export function ConfirmedServerRow({
   const signOut = useMutation({
     mutationFn: () => api.signOutSharedConnector(server),
     onSuccess: (state) => {
-      kept(state);
-      told(state);
+      keepSharedState(queryClient, state);
       setOpened(undefined);
     },
   });
   const stopSignIn = useMutation({
     mutationFn: () => onSave(withoutSignIn(server)),
-    onSuccess: (state) => {
-      told(state);
-      setOpened(undefined);
-    },
+    onSuccess: () => setOpened(undefined),
   });
   const trust = useMutation({
     mutationFn: (project: Project) => api.setFolderTrust(project.id, true),
@@ -125,7 +119,6 @@ export function ConfirmedServerRow({
     stopSignIn.reset();
     trust.reset();
     turnOnSignIn.reset();
-    setUnrevoked(undefined);
     setOpened(next);
   };
 
@@ -209,7 +202,7 @@ export function ConfirmedServerRow({
               {view.at !== undefined && (
                 <>
                   {" "}
-                  <span className="font-mono">
+                  <span className="font-mono [overflow-wrap:anywhere]">
                     <SpelledText pieces={spell(view.at)} />
                   </span>
                 </>
@@ -272,11 +265,19 @@ export function ConfirmedServerRow({
       {unrevoked !== undefined && (
         <p className="text-meta text-status-needs" data-testid="shared-server-not-revoked">
           Signed out here, but{" "}
-          <span className="font-mono">
+          <span className="font-mono [overflow-wrap:anywhere]">
             <SpelledText pieces={spell(unrevoked)} />
           </span>{" "}
           didn&rsquo;t confirm it revoked Gram&rsquo;s access. Remove Gram from the apps your
-          account there has allowed.
+          account there has allowed.{" "}
+          <Button
+            size="sm"
+            variant="link"
+            className="h-auto p-0 align-baseline"
+            onClick={() => forgetNotRevoked(queryClient, server.name)}
+          >
+            Dismiss
+          </Button>
         </p>
       )}
       {opened?.kind === "turn-on-sign-in" && (
@@ -286,7 +287,7 @@ export function ConfirmedServerRow({
           current={server}
           next={withSignIn(server)}
           confirm="Save and sign in"
-          busy={turnOnSignIn.isPending}
+          busy={busy || turnOnSignIn.isPending}
           error={turnOnSignIn.error}
           onConfirm={() => turnOnSignIn.mutate()}
           onKeep={() => setOpened(undefined)}
@@ -299,7 +300,7 @@ export function ConfirmedServerRow({
           current={server}
           next={withoutSignIn(server)}
           confirm="Stop signing in"
-          busy={stopSignIn.isPending}
+          busy={busy || stopSignIn.isPending}
           error={stopSignIn.error}
           onConfirm={() => stopSignIn.mutate()}
           onKeep={() => setOpened(undefined)}
@@ -312,7 +313,7 @@ export function ConfirmedServerRow({
           current={server}
           next={withoutValueName(server, opened.name)}
           confirm={`Remove ${opened.name}`}
-          busy={removeValue.isPending}
+          busy={busy || removeValue.isPending}
           error={removeValue.error}
           onConfirm={() => removeValue.mutate(opened.name)}
           onKeep={() => setOpened(undefined)}
@@ -339,7 +340,7 @@ export function ConfirmedServerRow({
               <>
                 Sign Gram out of {server.name}? No agent gets it until you sign in again. Gram
                 revokes its access at{" "}
-                <span className="font-mono">
+                <span className="font-mono [overflow-wrap:anywhere]">
                   <SpelledText pieces={spell(entry.signsInAt ?? "the server")} />
                 </span>{" "}
                 where that server allows it; where it doesn&rsquo;t, remove Gram&rsquo;s access

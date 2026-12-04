@@ -27,6 +27,8 @@ export interface SharedServersMockControls {
   answerSharedServer(url: string, outcome: "working" | "refused" | "failing"): void;
   /** Gram can no longer read its key store. */
   lockSharedKeyStore(locked?: boolean): void;
+  /** Saves of the list wait until called again with `false`. */
+  holdSharedSaves(held: boolean): void;
   /** Every sign-in service answers revocation with an error from now on. */
   refuseSharedRevoke(): void;
 }
@@ -38,6 +40,25 @@ const NO_REGISTRATION = "byo";
 const LOOK_ALIKE = "idn";
 
 const LOOK_ALIKE_ISSUER = "https://\u0430uth.example.invalid";
+
+const LONG_PATH = "realm";
+
+const LONG_PATH_ISSUER =
+  "https://auth.example.invalid/realms/averyveryverylongtenantnamewithoutanybreaksatall/protocol/openidconnect";
+
+const issuerFor = (url: string) => {
+  const host = new URL(url).hostname;
+  return host.includes(LOOK_ALIKE)
+    ? LOOK_ALIKE_ISSUER
+    : host.includes(LONG_PATH)
+      ? LONG_PATH_ISSUER
+      : MOCK_ISSUER;
+};
+
+const labelOf = (issuer: string) => {
+  const url = new URL(issuer);
+  return `${url.host}${url.pathname.replace(/\/$/, "")}`;
+};
 
 const signsIn = (server: SharedMcpServer["server"]) =>
   server.type === "http" && server.oauth === true;
@@ -61,10 +82,15 @@ export function createSharedServersMock(
   let confirmed: ReadonlyArray<SharedMcpServer> = [];
   let unreadable = false;
   let refuseRevoke = false;
+  let saves = Promise.withResolvers<void>();
+  saves.resolve();
   const unrevoked = (removed: ReadonlyArray<{ readonly name: string; readonly url: string }>) =>
     refuseRevoke
       ? removed
-          .filter((each) => signedIn.has(each.url))
+          .filter(
+            (each, i) =>
+              signedIn.has(each.url) && removed.findIndex((other) => other.url === each.url) === i,
+          )
           .map((each) => ({ name: each.name, at: signedIn.get(each.url)! }))
       : [];
   const kept = new Map<string, Set<string>>();
@@ -143,7 +169,7 @@ export function createSharedServersMock(
         each.server.type === "http" && signsIn(each.server) ? [each.server.url] : [],
       ),
     );
-    const removed = shared.flatMap((each) =>
+    const removed = [...shared, ...confirmed].flatMap((each) =>
       each.server.type === "http" && signsIn(each.server) && !urls.has(each.server.url)
         ? [{ name: each.name, url: each.server.url }]
         : [],
@@ -173,6 +199,7 @@ export function createSharedServersMock(
     },
     setSharedConnectors: async (servers, revision) => {
       await delay(10);
+      await saves.promise;
       if (revision !== sharedListRevision(shared))
         throw new InvalidState({
           message: "The list changed since this window read it, so nothing was saved.",
@@ -218,8 +245,8 @@ export function createSharedServersMock(
       if (entry.server.type !== "http" || !signsIn(entry.server))
         throw new InvalidState({ message: `${entry.name} doesn't sign in with OAuth.` });
       const url = entry.server.url;
-      const issuer = new URL(url).hostname.includes(LOOK_ALIKE) ? LOOK_ALIKE_ISSUER : MOCK_ISSUER;
-      const at = new URL(issuer).host;
+      const issuer = issuerFor(url);
+      const at = labelOf(issuer);
       if (
         new URL(url).hostname.startsWith(NO_REGISTRATION) &&
         (client === undefined || client.issuer !== issuer)
@@ -240,7 +267,7 @@ export function createSharedServersMock(
       attempts.delete(attemptId);
       if (url === undefined)
         throw new InvalidState({ message: "This sign-in has ended. Start again." });
-      signedIn.set(url, new URL(MOCK_ISSUER).host);
+      signedIn.set(url, labelOf(issuerFor(url)));
       outcomes.delete(url);
       return state();
     },
@@ -263,6 +290,10 @@ export function createSharedServersMock(
     },
     lockSharedKeyStore: (locked = true) => {
       unreadable = locked;
+    },
+    holdSharedSaves: (held) => {
+      if (held) saves = Promise.withResolvers<void>();
+      else saves.resolve();
     },
     refuseSharedRevoke: () => {
       refuseRevoke = true;
