@@ -168,10 +168,10 @@ export interface OpenSessionOptions {
    */
   readonly mcpServer?: { readonly name: string; readonly url: string };
   /**
-   * The user's shared MCP servers (`SharedMcpServer`), already narrowed to the session's agent and
-   * machine. The host gives the session those `sharedServersFor` keeps: none to a confined
-   * session or a memory update, only those the lists keep, and none whose name Gram's own server
-   * or `mcpServer` holds. A host that can't add a server ignores them.
+   * The user's shared MCP servers (`SharedMcpServer`) the session takes, decided before they are
+   * sent (`sharedServersForSession`: its machine, role, confinement and lists). The host leaves out
+   * one whose name a server it adds holds (`sharedServersFor`). A host that can't add a server
+   * ignores them.
    */
   readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer>;
   /**

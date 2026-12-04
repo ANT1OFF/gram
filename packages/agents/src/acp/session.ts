@@ -101,7 +101,7 @@ export const mcpServersOf = (options: OpenSessionOptions, appToolsServer: string
   ...(options.mcpServer === undefined
     ? []
     : [{ type: "http", name: options.mcpServer.name, url: options.mcpServer.url, headers: [] }]),
-  ...sharedServersFor(options, { taken: [appToolsServer], toolSearch: false }).map(acpServerOf),
+  ...sharedServersFor(options, [appToolsServer]).map(acpServerOf),
 ];
 
 /**
@@ -119,6 +119,37 @@ export const instructionsOf = (
   return Predicate.isObject(record(capabilities["sessionCapabilities"])["systemPrompt"])
     ? { systemPrompt: { mode: "append", content: [{ type: "text", text: wanted }] } }
     : spec.instructionsMeta(wanted);
+};
+
+/**
+ * `error` with each address, command, argument and header or env value of `servers` replaced by
+ * its server's name, so an agent that echoes the config it was given in an error never puts it in
+ * a log or a thread.
+ */
+export const withoutServerConfig = (
+  error: AgentUnavailable,
+  servers: ReadonlyArray<Record<string, unknown>>,
+): AgentUnavailable => {
+  const values = servers.flatMap((server) => {
+    const name = String(server["name"]);
+    const pairs = [server["headers"], server["env"]].flatMap((list) =>
+      Array.isArray(list) ? list.map((pair) => record(pair)["value"]) : [],
+    );
+    const args: ReadonlyArray<unknown> = Array.isArray(server["args"]) ? server["args"] : [];
+    return [server["url"], server["command"], ...args, ...pairs].flatMap((value) =>
+      typeof value === "string" && value.length > 1 ? [[value, name] as const] : [],
+    );
+  });
+  let message = error.message;
+  for (const [value, name] of values.toSorted((a, b) => b[0].length - a[0].length))
+    message = message.replaceAll(value, `<${name}>`);
+  return message === error.message
+    ? error
+    : new AgentUnavailable({
+        agent: error.agent,
+        message,
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
+      });
 };
 
 /**
@@ -219,10 +250,11 @@ export const openAcpSession = (
       }),
     );
 
+    const mcpServers = mcpServersOf(options, appToolsServer);
     const call = (what: string, method: string, params: Record<string, unknown>) =>
       Effect.tryPromise({
         try: () => connection.request(method, params),
-        catch: (error) => acpFailure(spec, what, error),
+        catch: (error) => withoutServerConfig(acpFailure(spec, what, error), mcpServers),
       });
 
     const initialized = record(
@@ -231,7 +263,7 @@ export const openAcpSession = (
     const capabilities = record(initialized["agentCapabilities"]);
     const base = {
       cwd: options.cwd,
-      mcpServers: mcpServersOf(options, appToolsServer),
+      mcpServers,
       ...spec.sessionParams(options),
       ...instructionsOf(spec, capabilities, options.instructions),
     };

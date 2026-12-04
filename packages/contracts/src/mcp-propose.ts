@@ -285,6 +285,11 @@ const checkArgs = (args: ReadonlyArray<string>, errors: Array<string>) => {
   });
 };
 
+const notAbsoluteNorBare = (command: string): boolean => {
+  if (/^[A-Za-z]:[\\/]/.test(command) || /^[\\/]/.test(command)) return false;
+  return /[\\/]/.test(command) || /^[A-Za-z]:/.test(command);
+};
+
 const checkCommand = (command: string, errors: Array<string>) => {
   if (command.trim() !== command || command === "")
     errors.push("The command has spaces around it.");
@@ -292,7 +297,7 @@ const checkCommand = (command: string, errors: Array<string>) => {
     errors.push("The command has hidden characters or is too long.");
   } else if (secretValue(command)) {
     errors.push(`The command looks like a credential. ${REFUSE_SECRET}`);
-  } else if (command.includes("/") && !command.startsWith("/")) {
+  } else if (notAbsoluteNorBare(command)) {
     errors.push("The command is a relative path: use an absolute path or a program on PATH.");
   }
 };

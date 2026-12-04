@@ -244,6 +244,11 @@ const fakeAgent = (options: { readonly promptFails?: AcpError } = {}) => {
                   { name: "gram", session: { enabled: true, status: "ready" } },
                   { name: "github", session: { enabled: true, status: "ready" } },
                   { name: "linear", session: { enabled: true, status: "ready" } },
+                  // What Gram gave the session itself, beside Gram's own.
+                  ...given(calls).map((name) => ({
+                    name,
+                    session: { enabled: true, status: "ready" },
+                  })),
                 ],
               },
             };
@@ -272,6 +277,13 @@ const fakeAgent = (options: { readonly promptFails?: AcpError } = {}) => {
     };
   };
   return { started, calls, notes, start };
+};
+
+const given = (calls: ReadonlyArray<{ method: string; params: Record<string, unknown> }>) => {
+  const opened = calls.find((call) => call.method === "session/new")?.params["mcpServers"];
+  return (Array.isArray(opened) ? opened : [])
+    .map((server: { name?: string }) => server.name ?? "")
+    .filter((name) => name !== "gram");
 };
 
 const hostWith = (agent: ReturnType<typeof fakeAgent>) =>
@@ -449,6 +461,28 @@ describe("Grok Build host", () => {
     expect(toggled.map((call) => call.params)).toEqual([
       { sessionId: "new-session", serverName: "linear", enabled: false },
     ]);
+  });
+
+  it("keeps a server Gram gave it that a list names by address, and leaves out the rest", async () => {
+    const agent = fakeAgent();
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          yield* host.open({
+            threadId: ThreadId.make("t"),
+            cwd: "/work",
+            mcpAllowlist: ["https://mcp.example.test/*"],
+            mcpServer: { name: "workspace", url: "https://mcp.example.test/w" },
+            sharedMcpServers: [
+              { type: "http", name: "docs", url: "https://mcp.example.test/docs" },
+            ],
+          });
+        }),
+      ),
+    );
+    const toggled = agent.calls.filter((call) => call.method === "_x.ai/mcp/toggle");
+    expect(toggled.map((call) => call.params["serverName"])).toEqual(["github", "linear"]);
   });
 
   it("starts each thread's agent with the thread's own temp folder, where it has one", async () => {

@@ -539,7 +539,11 @@ const sessionLifecycle = ({
         );
       const resume = yield* resumeOptions(thread, resumeAt);
       const policy = yield* policyFor(thread);
-      const sharedServers = sharedServersForThread((yield* store.getSettings).agents, thread);
+      const sharedServers = sharedServersForThread(
+        (yield* store.getSettings).agents,
+        thread,
+        policy,
+      );
       yield* opening(thread);
       const hooked =
         decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);

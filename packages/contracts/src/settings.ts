@@ -3,7 +3,7 @@ import * as Struct from "effect/Struct";
 import { fieldsOf } from "./untyped-fields.ts";
 import { HostingMirror, HostingSettings } from "./hosting-settings.ts";
 import { RuntimeSourceChoice } from "./agent-runtime.ts";
-import { SharedMcpServer } from "./shared-mcp.ts";
+import { SharedMcpServer } from "./shared-mcp-schema.ts";
 import { BackdropId } from "./backdrop.ts";
 import { ChimeSound } from "./chime.ts";
 import { AgentKind, PermissionMode, ReasoningVariant } from "./domain.ts";
