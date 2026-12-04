@@ -1,0 +1,56 @@
+{
+  "title": "Shared MCP servers",
+  "slug": "shared-mcp-servers",
+  "status": "approved",
+  "template": "options",
+  "current": 4,
+  "approved": 4,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-04"
+    },
+    {
+      "n": 2,
+      "file": "v2.html",
+      "created": "2026-12-04"
+    },
+    {
+      "n": 3,
+      "file": "v3.html",
+      "created": "2026-12-04"
+    },
+    {
+      "n": 4,
+      "file": "v4.html",
+      "created": "2026-12-04"
+    }
+  ],
+  "directions": [
+    {
+      "name": "B Summary",
+      "board": "b-summary",
+      "shots": {
+        "dark": "shots/b-summary-pasted-dark.png",
+        "light": "shots/b-summary-pasted-light.png"
+      }
+    },
+    {
+      "name": "Phone",
+      "board": "phone",
+      "shots": {
+        "dark": "shots/phone-pasted-dark.png",
+        "light": "shots/phone-pasted-light.png"
+      }
+    },
+    {
+      "name": "Proposal card",
+      "board": "proposal-card",
+      "shots": {
+        "dark": "shots/proposal-card-dark.png",
+        "light": "shots/proposal-card-light.png"
+      }
+    }
+  ]
+}

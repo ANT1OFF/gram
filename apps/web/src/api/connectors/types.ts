@@ -9,6 +9,8 @@ import type {
   ConnectorSignInPayload,
   ConnectorToggleResult,
   RemoveConnectorPayload,
+  SharedMcpServer,
+  SharedMcpServerState,
   ThreadId,
 } from "@gram/contracts";
 
@@ -42,4 +44,17 @@ export interface ConnectorsApi {
   signInConnector(input: ConnectorSignInPayload): Promise<ConnectorSignIn>;
   /** EXAMPLE's MCP platform's servers, read from GitHub when asked; no server is contacted. */
   listConnectorCatalogue(): Promise<ConnectorCatalogue>;
+  /** The MCP servers Gram gives every agent, each with whether the person confirmed it. */
+  getSharedConnectors(): Promise<SharedMcpServerState>;
+  /**
+   * Replaces the MCP servers Gram gives every agent with `servers`, made from the list at
+   * `revision`, checked whole: a refused entry, or a list that changed since, changes nothing. It
+   * confirms a server it adds or changes, never one the person hadn't confirmed.
+   */
+  setSharedConnectors(
+    servers: ReadonlyArray<SharedMcpServer>,
+    revision: string,
+  ): Promise<SharedMcpServerState>;
+  /** Confirms `server` exactly as the person was shown it, so agents get it while it is stored so. */
+  confirmSharedConnector(server: SharedMcpServer): Promise<SharedMcpServerState>;
 }

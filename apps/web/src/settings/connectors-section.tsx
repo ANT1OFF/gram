@@ -1,29 +1,20 @@
 import {
+  canonicalSharedList,
   MCP_TARGET_LABEL,
   MCP_TARGET_SCOPES,
   type AgentConfiguredServers,
-  type ClaudeAiSource,
   type ConfiguredServer,
   type ConnectorSignIn,
   type McpTarget,
 } from "@gram/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Check,
-  ChevronRight,
-  CircleCheck,
-  CircleOff,
-  KeyRound,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
 import { openExternalUrl } from "@/api/open-external";
 import { QueryError } from "@/components/not-available";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -33,19 +24,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { oneOf } from "@/lib/one-of";
-import { agoText, formatMessageTime } from "@/lib/time";
+import { agoText } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
-import { CommandText } from "@/launch-checks/command-text";
 import { cn } from "@/lib/utils";
-import { spin, Spinner } from "@/motion";
+import { spin } from "@/motion";
 import { AddConnectorForm } from "@/panels/connector-add-form";
-import { ClaudeAiMarks, ConnectorTools } from "@/panels/connector-details";
+import { ConnectorTools } from "@/panels/connector-details";
 import {
   connectorMatrix,
   copyTo,
   FILTER_FROM,
   freshServersOf,
-  isRemovable,
   MCP_TARGETS,
   SIGNED_OUT_OPEN_UP_TO,
   withSignIns,
@@ -55,7 +44,10 @@ import type { McpDraft } from "@/panels/mcp-config";
 
 import { ConfirmStrip } from "./confirm-strip";
 import { nextConfiguredRead } from "./connectors-refresh";
-import { RowContextMenu, RowMenuButton, type RowAction } from "./row-menu";
+import { Cell, type SignIn } from "./connector-cell";
+import { SettingsGroup, SETTINGS_STACK } from "./settings-group";
+import { SharedServersSection, ShareStrip, useSharedServers } from "./shared-servers-section";
+import { draftFromPaste, shareable } from "./shared-servers-model";
 import { useFeature } from "./use-diagnostics";
 
 const EVERY_PROJECT = "user-wide";
@@ -97,17 +89,18 @@ const claudeAiNote = (agent: AgentConfiguredServers, now: number): string | unde
 
 const signInKey = (target: McpTarget, name: string) => `${target}:${name}`;
 
-const CLAUDE_SIGN_IN_AGAIN = "Sign in to Claude again. Run `claude /login`.";
-
-interface SignIn {
-  readonly url?: string;
-}
-
 interface Adding {
   readonly target?: McpTarget;
   readonly draft?: Partial<McpDraft>;
   readonly note?: string;
 }
+
+const shareableOf = (row: ConnectorMatrixRow) =>
+  MCP_TARGETS.flatMap((target) => {
+    const cell = row.cells[target];
+    const server = cell === undefined ? undefined : shareable(cell);
+    return server === undefined ? [] : [{ server, target }];
+  })[0];
 
 /**
  * Settings → Connectors: every agent's MCP servers side by side. A view, not a registry: each read
@@ -356,385 +349,293 @@ export function ConnectorsSettings() {
       </div>
     );
 
+  const shared = useSharedServers();
+  const [sharing, setSharing] = useState<string | undefined>();
+  const shareFor = (row: ConnectorMatrixRow) => {
+    const share = shareableOf(row);
+    if (
+      share === undefined ||
+      !shared.available ||
+      shared.servers.some((each) => each.name.toLowerCase() === row.name.toLowerCase())
+    )
+      return undefined;
+    const cell = row.cells[share.target]!;
+    const shown = cell.url ?? [cell.command, ...(cell.args ?? [])].join(" ");
+    return { ...share, asShown: shown === row.address };
+  };
   const rows = (label: string, listed: ReadonlyArray<ConnectorMatrixRow>) => (
     <div role="rowgroup" aria-label={label}>
-      {listed.map((row) => (
-        <div
-          key={row.name}
-          role="row"
-          aria-label={row.name}
-          data-testid="configured-connector"
-          className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-start gap-x-3 border-t border-border px-3 py-2 text-meta"
-        >
-          <div role="rowheader" className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate font-mono">{row.name}</span>
-            {row.address !== undefined && (
-              <span className="truncate text-muted-foreground" title={row.address}>
-                {row.address}
-              </span>
-            )}
-            {row.cells.claude?.tools !== undefined && (
-              <ConnectorTools name={row.name} tools={row.cells.claude.tools} />
+      {listed.map((row) => {
+        const share = shareFor(row);
+        return (
+          <div
+            key={row.name}
+            role="row"
+            aria-label={row.name}
+            data-testid="configured-connector"
+            className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-start gap-x-3 border-t border-border px-3 py-2 text-meta"
+          >
+            <div role="rowheader" className="flex min-w-0 flex-col gap-0.5">
+              <span className="truncate font-mono">{row.name}</span>
+              {row.address !== undefined && (
+                <span className="truncate text-muted-foreground" title={row.address}>
+                  {row.address}
+                </span>
+              )}
+              {share !== undefined && (
+                <Button
+                  size="sm"
+                  variant="link"
+                  className="h-auto self-start p-0 text-left whitespace-normal text-muted-foreground hover:text-foreground"
+                  aria-expanded={sharing === row.name}
+                  onClick={() => setSharing(sharing === row.name ? undefined : row.name)}
+                >
+                  {share.asShown
+                    ? "Use for every agent…"
+                    : `Use ${MCP_TARGET_LABEL[share.target]}'s for every agent…`}
+                </Button>
+              )}
+              {row.cells.claude?.tools !== undefined && (
+                <ConnectorTools name={row.name} tools={row.cells.claude.tools} />
+              )}
+            </div>
+            {MCP_TARGETS.map((target) => cellFor(target, row))}
+            {confirmFor(row, "table")}
+            {sharing === row.name && share !== undefined && (
+              <div role="cell" className="col-span-full pt-2">
+                <ShareStrip
+                  key={`${share.target}:${canonicalSharedList([share.server])}`}
+                  server={share.server}
+                  from={MCP_TARGET_LABEL[share.target]}
+                  onDone={() => setSharing(undefined)}
+                />
+              </div>
             )}
           </div>
-          {MCP_TARGETS.map((target) => cellFor(target, row))}
-          {confirmFor(row, "table")}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 
   return (
-    <div data-testid="connectors-settings" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Select
-          value={folder}
-          items={[
-            { value: EVERY_PROJECT, label: "Every project" },
-            ...projects.map((project) => ({ value: project.root, label: project.name })),
-          ]}
-          onValueChange={(value) => {
-            setFolder(value ?? EVERY_PROJECT);
-            setRemoving(undefined);
-            setAdding(undefined);
-          }}
-        >
-          <SelectTrigger aria-label="Show servers for" size="sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={EVERY_PROJECT}>Every project</SelectItem>
-            {projects.map((project) => (
-              <SelectItem key={project.id} value={project.root}>
-                {project.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <span className="text-meta text-muted-foreground">
-          {cwd === undefined
-            ? "Servers you have in every project. Pick a project to see its own as well."
-            : "With this project's own servers."}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="ml-auto"
-          aria-expanded={adding !== undefined}
-          onClick={() => {
-            setAdding((open) => (open === undefined ? {} : undefined));
-            setNotice(undefined);
-          }}
-        >
-          Add server…
-        </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Refresh connectors"
-          disabled={query.isFetching}
-          onClick={() => void refresh()}
-        >
-          <RefreshCw aria-hidden ref={query.isFetching ? spin : undefined} />
-        </Button>
-      </div>
-
-      {adding !== undefined && (
-        <div className="overflow-hidden rounded-lg border border-border">
-          {adding.note !== undefined && (
-            <p className="border-b border-border px-3 py-2 text-meta text-muted-foreground">
-              {adding.note}
-            </p>
-          )}
-          <AddConnectorForm
-            key={`${adding.target ?? "new"}:${adding.draft?.name ?? ""}`}
-            cwd={cwd}
-            agent={adding.target}
-            initial={adding.draft}
-            onCancel={() => setAdding(undefined)}
-            onAdded={(message) => {
-              setAdding(undefined);
-              setNotice(message);
-              void refresh();
-            }}
-          />
-        </div>
-      )}
-      {notice && (
-        <p role="status" className="text-meta text-muted-foreground">
-          {notice}
-        </p>
-      )}
-      {action.error && (
-        <p role="alert" className="text-meta text-destructive">
-          {errorMessage(action.error)}
-        </p>
-      )}
-      {matrix.total > FILTER_FROM && (
-        <input
-          type="search"
-          aria-label="Filter connectors"
-          placeholder="Filter by name"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-meta outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-        />
-      )}
-
-      {query.isPending ? (
-        <p className="text-reading text-muted-foreground">Reading each agent&rsquo;s config…</p>
-      ) : query.isError ? (
-        <QueryError error={query.error} feature="Connectors" />
-      ) : (
-        <div
-          role="table"
-          aria-label="MCP servers by agent"
-          className="overflow-hidden rounded-lg border border-border"
-        >
-          <div role="rowgroup">
-            <div
-              role="row"
-              className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-center gap-x-3 bg-muted/30 px-3 py-1.5 text-meta text-muted-foreground"
+    <div className={SETTINGS_STACK}>
+      <SharedServersSection
+        agents={agents}
+        onAddToAgent={(text) => {
+          setNotice(undefined);
+          setAdding({ draft: draftFromPaste(text) });
+        }}
+      />
+      <SettingsGroup
+        label="In each agent's own config"
+        description="Read from Claude Code's and Codex's own configs. Gram stores neither."
+        card={false}
+      >
+        <div data-testid="connectors-settings" className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={folder}
+              items={[
+                { value: EVERY_PROJECT, label: "Every project" },
+                ...projects.map((project) => ({ value: project.root, label: project.name })),
+              ]}
+              onValueChange={(value) => {
+                setFolder(value ?? EVERY_PROJECT);
+                setRemoving(undefined);
+                setAdding(undefined);
+              }}
             >
-              <span role="columnheader">Server</span>
-              {MCP_TARGETS.map((target) => {
-                const agent = agentOf(target);
-                return (
-                  <span
-                    key={target}
-                    role="columnheader"
-                    className="flex min-w-0 flex-wrap items-center gap-x-1.5"
-                    title={agent === undefined ? undefined : signInNote(agent)}
-                  >
-                    {MCP_TARGET_LABEL[target]}
-                    {agent?.signIn === "onRequest" && agent.servers.length > 0 && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1 text-meta"
-                        pending={codexSignIns.isFetching}
-                        pendingLabel="Checking…"
-                        title={SIGN_IN_NOTE.onRequest}
-                        onClick={() => void checkCodex()}
-                      >
-                        Check sign-ins
-                      </Button>
-                    )}
-                  </span>
-                );
-              })}
-            </div>
+              <SelectTrigger aria-label="Show servers for" size="sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={EVERY_PROJECT}>Every project</SelectItem>
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.root}>
+                    {project.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <span className="text-meta text-muted-foreground">
+              {cwd === undefined
+                ? "Servers you have in every project. Pick a project to see its own as well."
+                : "With this project's own servers."}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              aria-expanded={adding !== undefined}
+              onClick={() => {
+                setAdding((open) => (open === undefined ? {} : undefined));
+                setNotice(undefined);
+              }}
+            >
+              Add server…
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Refresh connectors"
+              disabled={query.isFetching}
+              onClick={() => void refresh()}
+            >
+              <RefreshCw aria-hidden ref={query.isFetching ? spin : undefined} />
+            </Button>
           </div>
-          {agents.flatMap((agent) =>
-            agent.error === undefined
-              ? []
-              : [
-                  <p
-                    key={agent.target}
-                    className="border-t border-border px-3 py-2 text-meta text-muted-foreground"
-                  >
-                    Couldn&rsquo;t read {MCP_TARGET_LABEL[agent.target]}&rsquo;s config:{" "}
-                    {agent.error}
-                  </p>,
-                ],
+
+          {adding !== undefined && (
+            <div className="overflow-hidden rounded-lg border border-border">
+              {adding.note !== undefined && (
+                <p className="border-b border-border px-3 py-2 text-meta text-muted-foreground">
+                  {adding.note}
+                </p>
+              )}
+              <AddConnectorForm
+                key={`${adding.target ?? "new"}:${adding.draft?.name ?? ""}`}
+                cwd={cwd}
+                agent={adding.target}
+                initial={adding.draft}
+                onCancel={() => setAdding(undefined)}
+                onAdded={(message) => {
+                  setAdding(undefined);
+                  setNotice(message);
+                  void refresh();
+                }}
+              />
+            </div>
           )}
-          {matrix.total === 0 ? (
-            <p className="border-t border-border px-3 py-3 text-meta text-muted-foreground">
-              No agent has an MCP server yet. “Add server…” sets one up.
+          {notice && (
+            <p role="status" className="text-meta text-muted-foreground">
+              {notice}
             </p>
-          ) : matrix.inUse.length + matrix.signedOut.length === 0 ? (
-            <p className="border-t border-border px-3 py-3 text-meta text-muted-foreground">
-              No server matches “{filter.trim()}”.
+          )}
+          {action.error && (
+            <p role="alert" className="text-meta text-destructive">
+              {errorMessage(action.error)}
             </p>
+          )}
+          {matrix.total > FILTER_FROM && (
+            <input
+              type="search"
+              aria-label="Filter connectors"
+              placeholder="Filter by name"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-meta outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            />
+          )}
+
+          {query.isPending ? (
+            <p className="text-reading text-muted-foreground">Reading each agent&rsquo;s config…</p>
+          ) : query.isError ? (
+            <QueryError error={query.error} feature="Connectors" />
           ) : (
-            <>
-              {rows("Servers", matrix.inUse)}
-              {matrix.signedOut.length > 0 && (
+            <div
+              role="table"
+              aria-label="MCP servers by agent"
+              className="overflow-hidden rounded-lg border border-border"
+            >
+              <div role="rowgroup">
+                <div
+                  role="row"
+                  className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-center gap-x-3 bg-muted/30 px-3 py-1.5 text-meta text-muted-foreground"
+                >
+                  <span role="columnheader">Server</span>
+                  {MCP_TARGETS.map((target) => {
+                    const agent = agentOf(target);
+                    return (
+                      <span
+                        key={target}
+                        role="columnheader"
+                        className="flex min-w-0 flex-wrap items-center gap-x-1.5"
+                        title={agent === undefined ? undefined : signInNote(agent)}
+                      >
+                        {MCP_TARGET_LABEL[target]}
+                        {agent?.signIn === "onRequest" && agent.servers.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-5 px-1 text-meta"
+                            pending={codexSignIns.isFetching}
+                            pendingLabel="Checking…"
+                            title={SIGN_IN_NOTE.onRequest}
+                            onClick={() => void checkCodex()}
+                          >
+                            Check sign-ins
+                          </Button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              {agents.flatMap((agent) =>
+                agent.error === undefined
+                  ? []
+                  : [
+                      <p
+                        key={agent.target}
+                        className="border-t border-border px-3 py-2 text-meta text-muted-foreground"
+                      >
+                        Couldn&rsquo;t read {MCP_TARGET_LABEL[agent.target]}&rsquo;s config:{" "}
+                        {agent.error}
+                      </p>,
+                    ],
+              )}
+              {matrix.total === 0 ? (
+                <p className="border-t border-border px-3 py-3 text-meta text-muted-foreground">
+                  No agent has an MCP server yet. “Add server…” sets one up.
+                </p>
+              ) : matrix.inUse.length + matrix.signedOut.length === 0 ? (
+                <p className="border-t border-border px-3 py-3 text-meta text-muted-foreground">
+                  No server matches “{filter.trim()}”.
+                </p>
+              ) : (
                 <>
-                  <button
-                    type="button"
-                    aria-expanded={showSignedOut}
-                    aria-controls={signedOutId}
-                    onClick={() => setSignedOutOpen(!showSignedOut)}
-                    className="flex w-full items-center gap-1.5 border-t border-border px-3 py-1.5 text-left text-meta text-muted-foreground outline-none hover:bg-accent/40 focus-visible:bg-accent/40"
-                  >
-                    <ChevronRight
-                      aria-hidden
-                      className={cn(
-                        "size-icon-chip shrink-0 motion-safe:transition-transform",
-                        showSignedOut && "rotate-90",
-                      )}
-                    />
-                    <span>Not signed in</span>
-                    <span className="tabular-nums">· {matrix.signedOut.length}</span>
-                    <span className="ml-auto truncate opacity-70">
-                      Sign in to the ones you need
-                    </span>
-                  </button>
-                  <div id={signedOutId} hidden={!showSignedOut}>
-                    {rows("Servers not signed in", matrix.signedOut)}
-                  </div>
+                  {rows("Servers", matrix.inUse)}
+                  {matrix.signedOut.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        aria-expanded={showSignedOut}
+                        aria-controls={signedOutId}
+                        onClick={() => setSignedOutOpen(!showSignedOut)}
+                        className="flex w-full items-center gap-1.5 border-t border-border px-3 py-1.5 text-left text-meta text-muted-foreground outline-none hover:bg-accent/40 focus-visible:bg-accent/40"
+                      >
+                        <ChevronRight
+                          aria-hidden
+                          className={cn(
+                            "size-icon-chip shrink-0 motion-safe:transition-transform",
+                            showSignedOut && "rotate-90",
+                          )}
+                        />
+                        <span>Not signed in</span>
+                        <span className="tabular-nums">· {matrix.signedOut.length}</span>
+                        <span className="ml-auto truncate opacity-70">
+                          Sign in to the ones you need
+                        </span>
+                      </button>
+                      <div id={signedOutId} hidden={!showSignedOut}>
+                        {rows("Servers not signed in", matrix.signedOut)}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
-            </>
+            </div>
           )}
+          <ul className="flex flex-col gap-1 text-meta text-muted-foreground">
+            {agents.flatMap((agent) =>
+              [signInNote(agent), claudeAiNote(agent, now), agent.claudeAiUnavailable].flatMap(
+                (note, i) =>
+                  note === undefined ? [] : [<li key={`${agent.target}-${i}`}>{note}</li>],
+              ),
+            )}
+          </ul>
         </div>
-      )}
-      <ul className="flex flex-col gap-1 text-meta text-muted-foreground">
-        {agents.flatMap((agent) =>
-          [signInNote(agent), claudeAiNote(agent, now), agent.claudeAiUnavailable].flatMap(
-            (note, i) => (note === undefined ? [] : [<li key={`${agent.target}-${i}`}>{note}</li>]),
-          ),
-        )}
-      </ul>
+      </SettingsGroup>
     </div>
-  );
-}
-
-function Cell({
-  target,
-  row,
-  busy,
-  signInsUnknown,
-  signIn,
-  claudeAiFrom,
-  connectorSignIn,
-  now,
-  onSignIn,
-  onOpenSignIn,
-  onAdd,
-  onRemove,
-}: {
-  target: McpTarget;
-  row: ConnectorMatrixRow;
-  busy: boolean;
-  signInsUnknown: boolean;
-  signIn: SignIn | undefined;
-  claudeAiFrom: ClaudeAiSource | undefined;
-  connectorSignIn: boolean;
-  now: number;
-  onSignIn: (server: ConfiguredServer) => void;
-  onOpenSignIn: (url: string) => void;
-  onAdd: () => void;
-  onRemove: (server: ConfiguredServer) => void;
-}) {
-  const label = MCP_TARGET_LABEL[target];
-  const server = row.cells[target];
-  if (server === undefined) {
-    return (
-      <div role="cell" className="flex min-w-0 items-center">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-muted-foreground"
-          disabled={busy}
-          aria-label={`Add ${row.name} to ${label}`}
-          onClick={onAdd}
-        >
-          Add
-        </Button>
-      </div>
-    );
-  }
-
-  const hosted = server.scope === "claudeai";
-  const threadless = hosted && claudeAiFrom !== undefined && claudeAiFrom !== "thread";
-  const signInWontHelp =
-    server.claudeAi?.claudeSignInRejected === true || server.claudeAi?.blocked !== undefined;
-  const waiting = signIn !== undefined && server.signedIn !== true;
-  const mayNeedSignIn =
-    !signInWontHelp &&
-    (server.signedIn === false ||
-      (server.signedIn === undefined && threadless) ||
-      (server.signedIn === undefined &&
-        signInsUnknown &&
-        !hosted &&
-        server.url !== undefined &&
-        !server.carriesValues));
-  const signInHere = !threadless || connectorSignIn;
-  const signedIn = server.signedIn === true;
-  const state = server.disabled
-    ? { icon: CircleOff, text: "Disabled", tone: "text-muted-foreground" }
-    : server.signedIn === true
-      ? { icon: CircleCheck, text: "Signed in", tone: "text-success" }
-      : server.signedIn === false
-        ? {
-            icon: KeyRound,
-            text: hosted && server.everConnected === true ? "Signed out" : "Not signed in",
-            tone: "text-muted-foreground",
-          }
-        : threadless && server.everConnected === true
-          ? { icon: Check, text: "Used before", tone: "text-muted-foreground" }
-          : { icon: Check, text: "Configured", tone: "text-muted-foreground" };
-  const actions: RowAction[] =
-    !waiting && isRemovable(target, server)
-      ? [
-          {
-            label: `Remove from ${label}…`,
-            icon: Trash2,
-            danger: true,
-            disabled: busy,
-            onSelect: () => onRemove(server),
-          },
-        ]
-      : [];
-  return (
-    <RowContextMenu
-      actions={actions}
-      render={<div role="cell" className="flex min-w-0 flex-col items-start gap-1" />}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        {waiting ? (
-          <Spinner aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
-        ) : (
-          <state.icon aria-hidden className={cn("size-icon-row shrink-0", state.tone)} />
-        )}
-        <span className={cn(!signedIn && "text-muted-foreground")}>
-          {waiting ? "Waiting for sign-in…" : state.text}
-        </span>
-        {server.seenAt !== undefined && !waiting && (
-          <span
-            className="text-muted-foreground"
-            title={`As a Claude thread reported it at ${formatMessageTime(Date.parse(server.seenAt))}`}
-          >
-            as of {agoText(server.seenAt, now)}
-          </span>
-        )}
-        <Badge
-          variant="outline"
-          title={hosted ? "A claude.ai connector: it works in Claude threads only." : undefined}
-        >
-          {hosted ? "claude.ai" : server.scope}
-        </Badge>
-        <ClaudeAiMarks claudeAi={server.claudeAi} />
-      </div>
-      {server.claudeAi?.claudeSignInRejected === true && (
-        <span className="text-muted-foreground">
-          <CommandText text={CLAUDE_SIGN_IN_AGAIN} />
-        </span>
-      )}
-      <div className="flex flex-wrap items-center gap-1 empty:hidden">
-        {waiting && signIn.url !== undefined && (
-          <Button size="sm" variant="ghost" onClick={() => onOpenSignIn(signIn.url!)}>
-            Open page again
-          </Button>
-        )}
-        {!waiting && mayNeedSignIn && !server.disabled && !signInHere && (
-          <span className="text-muted-foreground">Open a Claude thread to sign in</span>
-        )}
-        {!waiting && mayNeedSignIn && !server.disabled && signInHere && (
-          <Button
-            size="sm"
-            variant={server.signedIn === false ? "outline" : "ghost"}
-            disabled={busy}
-            aria-label={`Sign in to ${row.name} in ${label}`}
-            onClick={() => onSignIn(server)}
-          >
-            Sign in
-          </Button>
-        )}
-        <RowMenuButton label={`${row.name} in ${label} actions`} actions={actions} />
-      </div>
-    </RowContextMenu>
   );
 }

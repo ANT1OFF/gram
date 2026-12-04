@@ -247,8 +247,7 @@ export const ALL_SETTINGS_PAGES: readonly SettingsPage[] = [
     label: "Connectors",
     path: "/settings/connectors",
     group: "agents",
-    description:
-      "Each agent's own MCP servers and sign-ins, read from its config. Gram stores neither.",
+    description: "MCP servers for every agent, and each agent's own.",
     keywords: [
       "mcp",
       "servers",
@@ -258,6 +257,8 @@ export const ALL_SETTINGS_PAGES: readonly SettingsPage[] = [
       "integrations",
       "plugins",
       "advanced",
+      "every agent",
+      "shared",
     ],
     search: null,
   },
