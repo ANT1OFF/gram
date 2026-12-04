@@ -17,6 +17,8 @@ import {
   type ConfirmSharedMcpServer,
   type RemoveSharedMcpValue,
   type SetSharedMcpValue,
+  type SignInSharedMcpServer,
+  type FinishSharedSignIn,
   type SharedValues,
   type Settings,
   type SetSharedMcpServers,
@@ -33,7 +35,8 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
-import { sharedSeal, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import { sharedSeal, sharedSignIns, sharedValueStore, type SharedSeal } from "./shared-seal.ts";
+import type { SharedOutcome, SharedSignIns } from "./shared-sign-ins.ts";
 import type { SharedValueStore } from "./shared-values.ts";
 
 const SHARED_PATH = [["agents", "sharedMcpServers"]] as const;
@@ -93,6 +96,45 @@ const pruneValues = (
   );
 };
 
+const oauthUrls = (list: ReadonlyArray<SharedMcpServer>) =>
+  new Set(
+    list.flatMap((each) =>
+      each.server.type === "http" && each.server.oauth === true ? [each.server.url] : [],
+    ),
+  );
+
+const signOutRemoved = (
+  signIns: SharedSignIns,
+  was: ReadonlyArray<SharedMcpServer>,
+  now: ReadonlyArray<SharedMcpServer>,
+) => {
+  const kept = oauthUrls(now);
+  return Effect.forEach(
+    [...oauthUrls(was)].filter((url) => !kept.has(url)),
+    (url) => signIns.signOut(url),
+    { discard: true },
+  );
+};
+
+const healthOf = (
+  server: SharedMcpServer["server"],
+  names: ReadonlyArray<string>,
+  kept: SharedValues | undefined,
+  credentials: { signedIn: boolean; outcome?: SharedOutcome | undefined } | undefined,
+): SharedMcpServerEntry["health"] => {
+  if (server.type === "http" && server.oauth === true && credentials?.signedIn !== true)
+    return "needs-sign-in";
+  if (names.some((name) => !sharedValueKept(server, kept, name))) return "needs-key";
+  if (server.type !== "http" || credentials === undefined) return undefined;
+  return credentials.outcome === "refused"
+    ? server.oauth === true
+      ? "needs-sign-in"
+      : "refused"
+    : credentials.outcome === "failing"
+      ? "failing"
+      : "working";
+};
+
 const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
   list
     .filter((entry) => sharedServerOnFor(entry, agent))
@@ -119,6 +161,7 @@ const givenTo = (list: ReadonlyArray<SharedMcpServer>, agent: AgentKind) =>
 export const makeSharedServers = (
   seal: SharedSeal = sharedSeal(),
   values: SharedValueStore = sharedValueStore(),
+  signIns: SharedSignIns = sharedSignIns(),
 ) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
@@ -138,6 +181,24 @@ export const makeSharedServers = (
         const confirmed = yield* seal.confirmed.pipe(Effect.orElseSucceed(() => []));
         const given = confirmedSharedServers(list, confirmed, platform);
         const workspaces = yield* store.listWorkspaces;
+        const credentials = new Map<
+          string,
+          { signedIn: boolean; at?: string | undefined; outcome?: SharedOutcome | undefined }
+        >();
+        for (const server of list)
+          if (
+            server.server.type === "http" &&
+            (server.server.oauth === true || (server.server.headers ?? []).length > 0)
+          )
+            credentials.set(server.name, {
+              signedIn:
+                server.server.oauth === true && (yield* signIns.signedIn(server.server.url)),
+              at:
+                server.server.oauth === true
+                  ? yield* signIns.signsInAt(server.server.url)
+                  : undefined,
+              outcome: signIns.outcomeOf(server.server.url),
+            });
         const keptFor = new Map<string, SharedValues | undefined>();
         const unreadable = new Set<string>();
         for (const server of list)
@@ -167,6 +228,8 @@ export const makeSharedServers = (
             const names = sharedValueNames(server.server);
             const unread = names.length > 0 && unreadable.has(sharedAddress(server.server));
             const kept = names.length === 0 ? undefined : keptFor.get(sharedAddress(server.server));
+            const health = healthOf(server.server, names, kept, credentials.get(server.name));
+            const signsInAt = credentials.get(server.name)?.at;
             return {
               server,
               status,
@@ -181,6 +244,8 @@ export const makeSharedServers = (
                         ? (["opencode", "folder-not-trusted", "older-claude"] as const)
                         : (["opencode", "older-claude"] as const),
                   }),
+              ...(health === undefined ? {} : { health }),
+              ...(signsInAt === undefined ? {} : { signsInAt }),
               ...(names.length === 0
                 ? {}
                 : {
@@ -237,6 +302,9 @@ export const makeSharedServers = (
           Effect.retry({ times: 1 }),
           Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
         );
+        yield* signOutRemoved(signIns, [...before, ...confirmed], decided.list).pipe(
+          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
+        );
         return yield* state();
       });
 
@@ -288,5 +356,96 @@ export const makeSharedServers = (
     const removeValue = ({ server, name }: RemoveSharedMcpValue) =>
       changeValue(server, name, undefined);
 
-    return { set, confirm, state, setValue, removeValue };
+    const oauthEntry = (shown: SharedMcpServer) =>
+      Effect.gen(function* () {
+        const list = yield* stored;
+        const confirmed = yield* confirmedNow;
+        const entry = confirmedSharedServers(list, confirmed, platform).find((each) =>
+          sameSharedServer(each, shown),
+        );
+        if (entry === undefined) {
+          const asStored = list.some((each) => sameSharedServer(each, shown));
+          return yield* new InvalidState({ message: asStored ? CONFIRM_FIRST : NOT_AS_SEEN });
+        }
+        if (entry.server.type !== "http" || entry.server.oauth !== true)
+          return yield* new InvalidState({ message: `${entry.name} doesn't sign in with OAuth.` });
+        return { entry, url: entry.server.url };
+      });
+
+    const restartFor = (url: string, always: boolean) =>
+      Effect.gen(function* () {
+        const list = yield* stored;
+        if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });
+        yield* Effect.forEach(
+          AgentKind.literals.filter((agent) =>
+            list.some(
+              (each) =>
+                each.server.type === "http" &&
+                each.server.url === url &&
+                sharedServerOnFor(each, agent),
+            ),
+          ),
+          (agent) => runtimes.mcpConfigChanged({ agent, sessionOnly: true, always }),
+          { discard: true },
+        );
+      });
+
+    const signIn = ({ server, client }: SignInSharedMcpServer) =>
+      Effect.gen(function* () {
+        const { url } = yield* oauthEntry(server);
+        const given =
+          client === undefined
+            ? undefined
+            : {
+                id: client.id.trim(),
+                secret: client.secret && Redacted.value(client.secret).trim(),
+              };
+        if (
+          given !== undefined &&
+          [given.id, given.secret ?? "x"].some(
+            (each) => each === "" || sharedValueError(each) !== undefined,
+          )
+        )
+          return yield* new InvalidState({
+            message: "Enter the client ID (and secret) as the server shows them.",
+          });
+        return yield* signIns
+          .start(url, given)
+          .pipe(Effect.mapError((error) => new InvalidState({ message: error.message })));
+      });
+
+    const finishSignIn = ({ attemptId }: FinishSharedSignIn) =>
+      Effect.gen(function* () {
+        const url = yield* signIns
+          .finish(attemptId)
+          .pipe(Effect.mapError((error) => new InvalidState({ message: error.message })));
+        yield* restartFor(url, false);
+        return yield* state();
+      });
+
+    const signOut = ({ server }: SignInSharedMcpServer) =>
+      Effect.gen(function* () {
+        const { url } = yield* oauthEntry(server);
+        yield* signIns
+          .signOut(url)
+          .pipe(Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })));
+        yield* restartFor(url, true);
+        return yield* state();
+      });
+
+    return { set, confirm, state, setValue, removeValue, signIn, finishSignIn, signOut };
   });
+
+/** The `connectors.shared.*` RPC handlers over `shared`. */
+export const sharedServerHandlers = (
+  shared: Effect.Success<ReturnType<typeof makeSharedServers>>,
+) => ({
+  "connectors.shared.state": shared.state,
+  "connectors.shared.set": shared.set,
+  "connectors.shared.confirm": shared.confirm,
+  "connectors.shared.setValue": shared.setValue,
+  "connectors.shared.removeValue": shared.removeValue,
+  "connectors.shared.signIn": shared.signIn,
+  "connectors.shared.finishSignIn": shared.finishSignIn,
+  "connectors.shared.signOut": shared.signOut,
+});

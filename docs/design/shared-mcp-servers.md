@@ -274,8 +274,11 @@ Gram is the OAuth client and follows the MCP authorization spec:
 - **Registration.** Dynamic client registration (RFC 7591), as a public client (`client_name:
   "Gram"`, `token_endpoint_auth_method: "none"`, the authorization-code and refresh-token
   grants, the loopback redirect URI). The registration is kept in the server's
-  `mcp-oauth:` record and reused. A server with no registration endpoint asks the person for a
-  client ID (and secret, if the app has one) that they made at the provider.
+  `mcp-oauth:` record and reused. A server with no registration endpoint answers Sign in with
+  where to register an OAuth app for Gram, and the redirect address to give it:
+  `http://127.0.0.1/callback`, any port (RFC 8252). The person signs in again with its client ID,
+  and its secret if it has one. Both are kept in the record, reused for later sign-ins, and never
+  sent back. A provider that pins the redirect to one port can't be signed in to this way.
 - **The flow.** Authorization code with PKCE (S256) and a random `state`. `resource` (RFC 8707)
   is the server's URL, in both the authorization and the token request, so the token is for that
   server only. The scope is the one the `401` names, or `scopes_supported`, or none.

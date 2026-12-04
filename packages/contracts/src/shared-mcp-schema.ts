@@ -27,6 +27,8 @@ export const SharedMcpTransport = Schema.Union([
     type: Schema.Literal("http"),
     url: Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/)),
     headers: Schema.optionalKey(Schema.Array(SharedHeaderName)),
+    /** Gram signs in to it with OAuth and its proxy adds the token. */
+    oauth: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("stdio"),
@@ -86,6 +88,16 @@ export const SharedMcpServerEntry = Schema.Struct({
   valuesNotFor: Schema.optionalKey(
     Schema.Array(Schema.Literals(["opencode", "folder-not-trusted", "older-claude"])),
   ),
+  /**
+   * For a server with a key or a sign-in: `working` as far as Gram knows, `needs-key` or
+   * `needs-sign-in` before any agent gets it, `refused` when the server turned the key or token
+   * down, `failing` when it couldn't be reached.
+   */
+  health: Schema.optionalKey(
+    Schema.Literals(["working", "needs-key", "needs-sign-in", "refused", "failing"]),
+  ),
+  /** For an OAuth server Gram has signed in to or tried: the host the sign-in happens at. */
+  signsInAt: Schema.optionalKey(Schema.String),
   /** Each value it names, and whether Gram has one for it as it stands; never the value. */
   values: Schema.optionalKey(
     Schema.Array(Schema.Struct({ name: Schema.String, set: Schema.Boolean })),
@@ -121,3 +133,37 @@ export type SetSharedMcpValue = typeof SetSharedMcpValue.Type;
 /** `connectors.shared.removeValue`: forget the value for `name` that `server` names. */
 export const RemoveSharedMcpValue = Schema.Struct({ server: SharedMcpServer, name: Schema.String });
 export type RemoveSharedMcpValue = typeof RemoveSharedMcpValue.Type;
+
+/**
+ * `connectors.shared.signIn` and `signOut`: `server` as the person was shown it. To sign in where
+ * the server doesn't let Gram register itself, `client` is the OAuth app the person registered
+ * for Gram there; its secret is kept in the key vault and never sent back.
+ */
+export const SignInSharedMcpServer = Schema.Struct({
+  server: SharedMcpServer,
+  client: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String,
+      secret: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
+    }),
+  ),
+});
+export type SignInSharedMcpServer = typeof SignInSharedMcpServer.Type;
+
+/**
+ * The page the person signs in on, and the attempt `connectors.shared.finishSignIn` waits for; or,
+ * where the server doesn't let Gram register itself, that the person registers an OAuth app for
+ * Gram at `at` with `redirectUri` and signs in again giving its client ID.
+ */
+export const SharedSignInStarted = Schema.Union([
+  Schema.Struct({ attemptId: Schema.String, url: Schema.String }),
+  Schema.Struct({
+    needsClient: Schema.Literal(true),
+    at: Schema.String,
+    redirectUri: Schema.String,
+  }),
+]);
+export type SharedSignInStarted = typeof SharedSignInStarted.Type;
+
+export const FinishSharedSignIn = Schema.Struct({ attemptId: Schema.String });
+export type FinishSharedSignIn = typeof FinishSharedSignIn.Type;
