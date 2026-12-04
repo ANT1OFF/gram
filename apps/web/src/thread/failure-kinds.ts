@@ -19,18 +19,12 @@ export const failureLabel = (
   kind: AgentFailureKind,
   retryable?: boolean,
   httpStatus?: number,
-  refused?: boolean,
 ): string =>
-  refused === true
-    ? REFUSED
-    : kind === "rateLimit" && retryable === false
-      ? USAGE_LIMIT
-      : isSpendCap({ kind, httpStatus })
-        ? SPEND_CAP
-        : ((KIND_LABEL as Partial<Record<string, string>>)[kind] ?? "Turn failed");
-
-/** A turn the provider's safety policy refused (`isProviderRefusal`): not a crash, not a retry. */
-export const REFUSED = "Refused by the provider";
+  kind === "rateLimit" && retryable === false
+    ? USAGE_LIMIT
+    : isSpendCap({ kind, httpStatus })
+      ? SPEND_CAP
+      : ((KIND_LABEL as Partial<Record<string, string>>)[kind] ?? "Turn failed");
 
 /** A spend cap's title (`isSpendCap`): the host's words follow it. */
 export const SPEND_CAP = "Spend cap reached";
