@@ -62,7 +62,7 @@ import {
 import type { AgentHost, AgentSession, ConnectorStatus, OpenSessionOptions } from "../host.ts";
 import { offSiteAddress } from "../browser-scope.ts";
 import { narrowsMcp, reportedLists, type McpLists } from "../mcp-lists.ts";
-import { givenServers } from "./given-servers.ts";
+import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { PAUSE_STOP_TEXT } from "../pause.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
@@ -78,6 +78,7 @@ import {
   environmentDiagnostic,
   expectedCliVersion,
   restoresSessionCost,
+  takesMcpServersOverStdin,
   supportsFastControl,
 } from "./binary.ts";
 import {
@@ -621,8 +622,12 @@ export const makeClaudeHost = (
               ),
             )
           : [];
+      const runningCli =
+        prepared.sdkExecutable === undefined
+          ? expectedCliVersion(sdk.version)
+          : prepared.cliVersion;
       const given = yield* Effect.promise(() =>
-        givenServers(o, childEnv["HOME"] ?? homedir(), env),
+        givenServers(o, childEnv["HOME"] ?? homedir(), env, takesMcpServersOverStdin(runningCli)),
       );
       const denied = yield* Effect.promise(() =>
         attachedDenySettings(o.cwd, o.additionalDirectories ?? []),
@@ -645,10 +650,6 @@ export const makeClaudeHost = (
       learnedRates.set(profileId ?? "", rates);
       const readTranscript = sdk.importSessionToStore;
       const resumeId = o.resumeId;
-      const runningCli =
-        prepared.sdkExecutable === undefined
-          ? expectedCliVersion(sdk.version)
-          : prepared.cliVersion;
       const carriedCost =
         resumeId === undefined || readTranscript === undefined || !restoresSessionCost(runningCli)
           ? 0
@@ -1009,6 +1010,7 @@ export const makeClaudeHost = (
                 ...given,
                 ...(appServer === undefined ? {} : { [APP_TOOL_SERVER]: appServer.config }),
               },
+              ...(givenCarryValues(given) ? { mcpServersDelivery: "initialize" as const } : {}),
             }),
         ...(o.additionalDirectories === undefined
           ? {}

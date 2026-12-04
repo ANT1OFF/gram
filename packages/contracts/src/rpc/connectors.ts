@@ -20,7 +20,9 @@ import {
 } from "../connectors-config.ts";
 import {
   ConfirmSharedMcpServer,
+  RemoveSharedMcpValue,
   SetSharedMcpServers,
+  SetSharedMcpValue,
   SharedMcpServerState,
 } from "../shared-mcp-schema.ts";
 
@@ -75,6 +77,16 @@ export const ConnectorRpcs = RpcGroup.make(
   }),
   Rpc.make("connectors.shared.confirm", {
     payload: ConfirmSharedMcpServer,
+    success: SharedMcpServerState,
+    error: errors(InvalidState),
+  }),
+  Rpc.make("connectors.shared.setValue", {
+    payload: SetSharedMcpValue,
+    success: SharedMcpServerState,
+    error: errors(InvalidState),
+  }),
+  Rpc.make("connectors.shared.removeValue", {
+    payload: RemoveSharedMcpValue,
     success: SharedMcpServerState,
     error: errors(InvalidState),
   }),

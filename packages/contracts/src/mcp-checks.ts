@@ -235,7 +235,8 @@ export const checkCommand = (
  * http on this machine only) with no credential in it, or a command and arguments that carry
  * none. `url` comes back as `URL` reads it.
  */
-const FILLED_IN_BY_AGENT = /\$\{|\{\s*(?:env|file)\s*:/i;
+/** What an agent fills in when it starts a server: Claude Code's `${…}`, OpenCode's `{env:…}`, `{file:…}`. */
+export const FILLED_IN_BY_AGENT = /\$\{|\{\s*(?:env|file)\s*:/i;
 
 /** Why a server naming something an agent fills in is refused. */
 export const EXPANSION_REFUSED =

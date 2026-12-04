@@ -285,11 +285,22 @@ export const agentsExact = (server: SharedMcpServer): string => {
   return `${agentsText(server)} (written as ${written})`;
 };
 
+const valuesText = (each: SharedMcpServer): string => {
+  const env = each.server.type === "stdio" ? (each.server.env ?? []) : [];
+  return env.length === 0
+    ? "Gets no values from Gram"
+    : `Gets ${[...new Set(env)].toSorted().join(", ")} from Gram's key store`;
+};
+
 const definitionParts = (each: SharedMcpServer) => ({
   name: [{ text: `Named ${each.name}` }],
   where: [{ text: `${each.server.type === "http" ? "Reaches" : "Runs"} ` }, ...whereSpelled(each)],
   agents: [{ text: `Agents: ${agentsExact(each)}` }],
+  values: [{ text: valuesText(each) }],
 });
+
+const namesValues = (each: SharedMcpServer): boolean =>
+  each.server.type === "stdio" && (each.server.env ?? []).length > 0;
 
 /** One part of a definition: as it is stored, and as it was confirmed when that differs. */
 export interface DefinitionLine {
@@ -299,8 +310,8 @@ export interface DefinitionLine {
 
 /**
  * Every part of `server` a confirmation covers (its name, what it runs or reaches, which agents get
- * it), each with what `confirmedAs` held when that part differs. Two definitions that differ read
- * differently on at least one line.
+ * it, the values Gram gives it), each with what `confirmedAs` held when that part differs. Two
+ * definitions that differ read differently on at least one line.
  */
 export const definitionLines = (
   server: SharedMcpServer,
@@ -316,6 +327,10 @@ export const definitionLines = (
     ...(was !== undefined && spelledKey(was.name) !== spelledKey(now.name) ? [line("name")] : []),
     line("where"),
     line("agents"),
+    ...(namesValues(server) ||
+    (was !== undefined && spelledKey(was.values) !== spelledKey(now.values))
+      ? [line("values")]
+      : []),
   ];
 };
 

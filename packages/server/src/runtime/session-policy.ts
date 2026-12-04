@@ -9,7 +9,9 @@ import {
   effectiveCheckout,
   hostOf,
   confirmedSharedServers,
+  sharedAddress,
   sharedMcpServersOf,
+  type SharedValues,
   sharedServersForThread,
   type SessionMcpServer,
   AgentUnavailable,
@@ -21,7 +23,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { sharedSeal, type SharedSeal } from "../connectors/shared-seal.ts";
+import { sharedSeal, sharedValueStore, type SharedSeal } from "../connectors/shared-seal.ts";
+import type { SharedValueStore } from "../connectors/shared-values.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
 import { browserStatus } from "./browser-status.ts";
@@ -148,13 +151,19 @@ export interface SessionPolicyDeps {
   readonly store: ThreadStoreShape;
   /** Whether the shared list is the one the person confirmed; this process's own by default. */
   readonly seal?: SharedSeal;
+  /** The values kept for shared servers; this process's own by default. */
+  readonly values?: SharedValueStore;
 }
 
 /**
  * The session policy `setSessionPolicy` installs, and what it makes of each thread. Until one is
  * installed every thread is plain.
  */
-export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyDeps) => {
+export const makeSessionPolicy = ({
+  store,
+  seal = sharedSeal(),
+  values = sharedValueStore(),
+}: SessionPolicyDeps) => {
   const { resumeOptions } = makeResumePlans({ store });
   let sessionPolicy: SessionPolicyPort | undefined;
   const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
@@ -171,10 +180,18 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
               yield* seal.confirmed.pipe(Effect.orElseSucceed(() => [])),
               process.platform === "win32" ? "windows" : "posix",
             );
+      const kept = new Map<string, SharedValues | undefined>();
+      for (const entry of confirmed) {
+        if (entry.server.type !== "stdio" || (entry.server.env ?? []).length === 0) continue;
+        const address = sharedAddress(entry.server);
+        kept.set(address, yield* values.read(address).pipe(Effect.orElseSucceed(() => undefined)));
+      }
       const given =
         confirmed.length === 0
           ? []
-          : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy);
+          : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy, (entry) =>
+              kept.get(sharedAddress(entry.server)),
+            );
       const { sharedMcpServers: _decidedHere, ...role } = policy;
       return given.length === 0 ? role : { ...role, sharedMcpServers: given };
     });

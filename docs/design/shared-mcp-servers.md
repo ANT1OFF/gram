@@ -316,10 +316,13 @@ line:
 - The values pass through this machine's own host process (`HostSessionOpen`), never a joined
   machine's: `sharedServersForSession` gives a remote session none. A test holds the host
   protocol to it.
-- **Persistence.** Before step 3.1 ships, each agent is checked with a synthetic value for
-  whether it writes its MCP config into its own session files: Codex's rollout, Antigravity's and
-  Grok's session stores, the local host's kept sessions. An agent that writes an env value to
-  disk gets no env-valued entry. A proxy token written to disk is dead once its session ends.
+- **Persistence.** Each agent was checked with a synthetic value for whether it writes a
+  server's env into its own files. Claude Code 2.1.332 (a run, its transcript and MCP logs),
+  Codex 0.172.0 (`thread/start`) and OpenCode 2.4.2 (`serve` and a new session) wrote none.
+  Antigravity 1.5.23 and Grok 1.0.97 refuse `session/new` without a sign-in, and Codex writes its
+  rollout only once a turn runs, so those three are for a signed-in check by hand. Gram's own
+  host process keeps sessions in memory only. A proxy token written to disk is dead once its
+  session ends.
 
 ### What an agent can and cannot read
 

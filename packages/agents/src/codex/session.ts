@@ -280,7 +280,12 @@ const APP_TOOLS_NAME = APP_TOOLS_SERVER_NAME;
 const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
   server.type === "http"
     ? { enabled, url: server.url }
-    : { enabled, command: server.command, args: [...server.args] };
+    : {
+        enabled,
+        command: server.command,
+        args: [...server.args],
+        ...(server.env === undefined ? {} : { env: { ...server.env } }),
+      };
 
 const CODEX_RECONNECT_REASON = "Codex reconnects its MCP servers when the thread restarts.";
 

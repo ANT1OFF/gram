@@ -2,7 +2,14 @@ import type { AgentKind } from "./agent-kind.ts";
 import type { Thread } from "./domain.ts";
 import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
-import { checkMcpTransport, type CommandPlatform } from "./mcp-checks.ts";
+import {
+  checkMcpTransport,
+  EXPANSION_REFUSED,
+  FILLED_IN_BY_AGENT,
+  HIDDEN,
+  MCP_PROPOSAL_LIMITS,
+  type CommandPlatform,
+} from "./mcp-checks.ts";
 import type { SessionMcpServer } from "./session-mcp.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -54,6 +61,7 @@ export const reservedSharedName = (name: string): boolean => name.toLowerCase().
 export const sharedServersForSession = (
   list: ReadonlyArray<SharedMcpServer>,
   session: SharedServerSession,
+  valuesOf: SharedValuesOf = () => undefined,
 ): ReadonlyArray<SessionMcpServer> => {
   if (!session.local || session.confined || session.audience === "dream") return [];
   if (session.audience === "orchestrator" && session.mcpAllowlist === undefined) return [];
@@ -70,9 +78,16 @@ export const sharedServersForSession = (
       connectorListed(session.mcpDenylist ?? [], identity)
     )
       return [];
-    return server.type === "http"
-      ? [{ type: "http", name, url: server.url }]
-      : [{ type: "stdio", name, command: server.command, args: [...(server.args ?? [])] }];
+    if (server.type === "http") return [{ type: "http", name, url: server.url }];
+    const stdio = {
+      type: "stdio" as const,
+      name,
+      command: server.command,
+      args: [...(server.args ?? [])],
+    };
+    if ((server.env ?? []).length === 0) return [stdio];
+    const env = sharedValuesFor(entry, valuesOf(entry));
+    return env === undefined ? [] : [{ ...stdio, env }];
   });
 };
 
@@ -85,16 +100,21 @@ export const sharedServersForThread = (
     /** The thread's policy couldn't place it under its workspace's filter: it gets none. */
     readonly noSharedServers?: boolean | undefined;
   },
+  valuesOf?: SharedValuesOf,
 ): ReadonlyArray<SessionMcpServer> =>
   policy.noSharedServers === true
     ? []
-    : sharedServersForSession(sharedMcpServersOf(agents), {
-        ...policy,
-        agent: thread.model.agent,
-        local: sessionHostOf(thread) === LOCAL_HOST_ID,
-        audience: thread.role === "dream" ? "dream" : policy.audience,
-        confined: policy.confineWrites === true,
-      });
+    : sharedServersForSession(
+        sharedMcpServersOf(agents),
+        {
+          ...policy,
+          agent: thread.model.agent,
+          local: sessionHostOf(thread) === LOCAL_HOST_ID,
+          audience: thread.role === "dream" ? "dream" : policy.audience,
+          confined: policy.confineWrites === true,
+        },
+        valuesOf,
+      );
 
 export type SharedCheck =
   | { readonly ok: true; readonly servers: ReadonlyArray<SharedMcpServer> }
@@ -109,6 +129,9 @@ const transportOf = (server: SharedMcpTransport, url: string | undefined): Share
         ...(server.args === undefined || server.args.length === 0
           ? {}
           : { args: [...server.args] }),
+        ...(server.env === undefined || server.env.length === 0
+          ? {}
+          : { env: [...new Set(server.env)] }),
       };
 
 /**
@@ -137,6 +160,12 @@ export const checkSharedServers = (
     seen.add(key);
     const checked = checkMcpTransport(entry.server, platform);
     if (!checked.ok) errors.push(...checked.errors.map((error) => `${name}: ${error}`));
+    if (entry.server.type === "stdio") {
+      const env = entry.server.env ?? [];
+      errors.push(...env.flatMap((each) => envNameError(name, each)));
+      if (env.length > MCP_PROPOSAL_LIMITS.env)
+        errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.env} variables.`);
+    }
     const offFor = [...new Set(entry.offFor ?? [])];
     return {
       name,
@@ -155,14 +184,18 @@ export const checkSharedServers = (
 export const canonicalSharedList = (servers: ReadonlyArray<SharedMcpServer>): string =>
   JSON.stringify(servers.map(canonicalEntry));
 
-const canonicalEntry = (entry: SharedMcpServer) => [
-  entry.name,
-  entry.server.type,
-  entry.server.type === "http" ? entry.server.url : entry.server.command,
-  entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
-  entry.off === true,
-  [...(entry.offFor ?? [])].toSorted(),
-];
+const canonicalEntry = (entry: SharedMcpServer) => {
+  const env = entry.server.type === "stdio" ? (entry.server.env ?? []) : [];
+  return [
+    entry.name,
+    entry.server.type,
+    entry.server.type === "http" ? entry.server.url : entry.server.command,
+    entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
+    entry.off === true,
+    [...(entry.offFor ?? [])].toSorted(),
+    ...(env.length === 0 ? [] : [{ env: [...new Set(env)].toSorted() }]),
+  ];
+};
 
 /** Whether `a` and `b` are the same server, written alike. */
 export const sameSharedServer = (a: SharedMcpServer, b: SharedMcpServer | undefined): boolean =>
@@ -270,3 +303,87 @@ export const sharedListRevision = (servers: ReadonlyArray<SharedMcpServer>): str
   }
   return hash.toString(16).padStart(16, "0");
 };
+
+const ENV_CHOOSING_CODE =
+  /^(?:PATH|LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|PYTHONPATH|PYTHONSTARTUP|PYTHONHOME|PERL5LIB|PERL5OPT|RUBYOPT|RUBYLIB|BASH_ENV|ENV|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS)$/i;
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+const envNameError = (server: string, name: string): ReadonlyArray<string> =>
+  !ENV_NAME.test(name)
+    ? [`${server}: ${name || "A variable"} isn't a variable name (letters, digits, underscores).`]
+    : ENV_CHOOSING_CODE.test(name)
+      ? [`${server}: ${name} chooses which code the program runs, so Gram won't fill it in.`]
+      : [];
+
+/**
+ * What a server is bound to: an http server's URL, or a stdio server's command and arguments. A
+ * value Gram keeps for a server is kept for this address and given to no other.
+ */
+export const sharedAddress = (server: SharedMcpTransport): string =>
+  JSON.stringify(
+    server.type === "http"
+      ? ["http", server.url]
+      : ["stdio", server.command, [...(server.args ?? [])]],
+  );
+
+/** The values Gram keeps for one address, as its key vault holds them. */
+export interface SharedValues {
+  /** The address they were entered for (`sharedAddress`). */
+  readonly for: string;
+  readonly values: Readonly<Record<string, string>>;
+}
+
+/** The values kept for `entry`'s address, or none. */
+export type SharedValuesOf = (entry: SharedMcpServer) => SharedValues | undefined;
+
+/**
+ * The env `entry` is started with: a value for each name it lists, from `kept` when those were
+ * entered for exactly its address. `undefined`, so the entry is withheld, when any is missing or
+ * `kept` is another address's. The only rule that gives a value to a server.
+ */
+export const sharedValuesFor = (
+  entry: SharedMcpServer,
+  kept: SharedValues | undefined,
+): Readonly<Record<string, string>> | undefined => {
+  if (entry.server.type !== "stdio") return undefined;
+  const env: Record<string, string> = {};
+  for (const name of entry.server.env ?? []) {
+    const value = keptValue(entry.server, kept, name);
+    if (value === undefined) return undefined;
+    env[name] = value;
+  }
+  return env;
+};
+
+const keptValue = (
+  server: SharedMcpTransport,
+  kept: SharedValues | undefined,
+  name: string,
+): string | undefined => {
+  if (kept === undefined || kept.for !== sharedAddress(server) || !Object.hasOwn(kept.values, name))
+    return undefined;
+  const value = kept.values[name];
+  return value === undefined || sharedValueError(value) !== undefined ? undefined : value;
+};
+
+/** Whether `kept` holds a value `server` can be given for `name`. */
+export const sharedValueKept = (
+  server: SharedMcpTransport,
+  kept: SharedValues | undefined,
+  name: string,
+): boolean => keptValue(server, kept, name) !== undefined;
+
+/**
+ * Why `value` can't be kept for a server, or `undefined`. A value is given as typed: one an agent
+ * would fill in (`${…}`, `{env:…}`, `{file:…}`), or with a line break or a hidden character, would
+ * run as something other than what the person entered.
+ */
+export const sharedValueError = (value: string): string | undefined =>
+  value === ""
+    ? "Enter a value."
+    : value.length > MCP_PROPOSAL_LIMITS.value || HIDDEN.test(value)
+      ? "The value is too long, or has a line break or a hidden character."
+      : FILLED_IN_BY_AGENT.test(value)
+        ? EXPANSION_REFUSED
+        : undefined;
