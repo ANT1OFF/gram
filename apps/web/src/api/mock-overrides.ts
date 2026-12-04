@@ -106,3 +106,12 @@ export const mockWorkerPacking = (): WorkerPackingAllowance | undefined => {
     );
   return { modes };
 };
+
+/**
+ * A message: reading the list of MCP servers for every agent fails with it, as for a paired browser,
+ * which that list's RPCs refuse.
+ */
+export const MOCK_SHARED_REFUSED_KEY = "gram.mock.sharedRefused";
+
+export const mockSharedRefused = (): string | undefined =>
+  flag(MOCK_SHARED_REFUSED_KEY) ?? undefined;
