@@ -57,6 +57,10 @@ export const NOT_READ =
 export const VALUE_NOT_KEPT =
   "Gram couldn't keep that value in its key store, so nothing changed. Try again, or restart Gram.";
 
+/** What a save that landed says when the key store wouldn't forget the values it dropped. */
+export const VALUES_NOT_FORGOTTEN =
+  "Saved, but Gram couldn't forget the values it no longer gives from its key store. Save again, or restart Gram.";
+
 /** Why a value was refused for a server the person hasn't confirmed as it stands. */
 export const CONFIRM_FIRST =
   "Confirm this server as it stands before giving it a value: no agent gets it until then.";
@@ -169,7 +173,7 @@ export const makeSharedServers = (
               ...(unread ? { valuesUnread: true as const } : {}),
               ...(names.length === 0
                 ? {}
-                : { valuesNotFor: ["opencode", "untrusted-folder", "older-claude"] as const }),
+                : { valuesNotFor: ["opencode", "folder-not-trusted", "older-claude"] as const }),
               ...(names.length === 0
                 ? {}
                 : {
@@ -195,9 +199,6 @@ export const makeSharedServers = (
         const confirmed = yield* confirmedNow;
         const decided = confirmShared(before, confirmed, request, platform);
         if (!decided.ok) return yield* new InvalidState({ message: decided.errors.join(" ") });
-        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
-          Effect.mapError(() => new InvalidState({ message: VALUE_NOT_KEPT })),
-        );
         yield* seal
           .keep(decided.confirmed)
           .pipe(Effect.mapError(() => new InvalidState({ message: NOT_KEPT })));
@@ -211,6 +212,10 @@ export const makeSharedServers = (
           yield* seal.keep(confirmed).pipe(Effect.ignore);
           return yield* new InvalidState({ message: CHANGED_ELSEWHERE });
         }
+        yield* pruneValues(values, [...before, ...confirmed], decided.list).pipe(
+          Effect.retry({ times: 1 }),
+          Effect.mapError(() => new InvalidState({ message: VALUES_NOT_FORGOTTEN })),
+        );
         const given = confirmedSharedServers(before, confirmed, platform);
         const after = confirmedSharedServers(decided.list, decided.confirmed, platform);
         if (hub !== undefined) yield* hub.publish({ type: "settings.changed" });

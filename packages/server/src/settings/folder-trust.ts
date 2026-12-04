@@ -213,3 +213,16 @@ export const untrustedTreeOf = (
       ))
   );
 };
+
+/**
+ * Whether the person said they trust `thread`'s folder, so a stdio server with values may run
+ * there: its project trusted in so many words, and the checkout neither someone else's tree nor a
+ * worktree Gram doesn't vouch for. Silence is not trust: a folder never asked about counts as not.
+ */
+export const folderTrustedForValues = (
+  thread: Pick<Thread, "checkout" | "projectId">,
+  projects: ReadonlyArray<Pick<Project, "id" | "folderTrust">>,
+): boolean =>
+  projects.find((each) => each.id === thread.projectId)?.folderTrust === "trusted" &&
+  thread.checkout.untrusted !== true &&
+  !isUntrustedWorktree(thread.checkout.path);

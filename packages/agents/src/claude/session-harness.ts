@@ -1,6 +1,7 @@
 import type {
   CanUseTool,
   ModelInfo,
+  McpServerStatus,
   Options,
   PermissionResult,
   Query,
@@ -30,6 +31,8 @@ export class FakeQuery {
   closed = false;
   initFails = false;
   initError = "the CLI exited";
+  /** What `mcpServerStatus` answers. */
+  mcpStatuses: Array<McpServerStatus> = [];
   interruptResult: Promise<undefined> = Promise.resolve(undefined);
   /** Modes `setPermissionMode` rejects, as the CLI does for a mode the session can't enter. */
   refusedModes: ReadonlyArray<string> = [];
@@ -75,6 +78,10 @@ export class FakeQuery {
   stopTask(taskId: string) {
     this.calls.push(`stopTask:${taskId}`);
     return taskId === "gone" ? Promise.reject(new Error("no such task")) : Promise.resolve();
+  }
+
+  mcpServerStatus() {
+    return Promise.resolve(this.mcpStatuses);
   }
 
   interrupt() {

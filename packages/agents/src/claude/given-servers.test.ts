@@ -76,4 +76,25 @@ describe("the servers a Claude session is given", () => {
         }
       }).pipe(Effect.scoped),
   );
+
+  it.effect("names a server rather than echo a value it was given in a connector error", () =>
+    Effect.gen(function* () {
+      const home = mkdtempSync(join(tmpdir(), "gram-claude-values-"));
+      const h = harness({ env: { HOME: home }, cliVersion: "2.1.330" });
+      const session = yield* openSession({ sharedMcpServers: [SEARCH] }).pipe(
+        Effect.provide(h.layer),
+      );
+      query(h).mcpStatuses = [
+        {
+          name: "search",
+          status: "failed",
+          error: "startup failed: SEARCH_TOKEN=synthetic-value-6f1c2a",
+        },
+      ];
+      const statuses = yield* session.connectors!.status;
+      expect(statuses.find((each) => each.name === "search")?.error).toBe(
+        "startup failed: SEARCH_TOKEN=<search>",
+      );
+    }).pipe(Effect.scoped),
+  );
 });

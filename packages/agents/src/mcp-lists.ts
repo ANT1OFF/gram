@@ -1,4 +1,9 @@
-import { connectorListed, type ConnectorIdentity, type SessionMcpServer } from "@gram/contracts";
+import {
+  connectorListed,
+  sharedValueScrubber,
+  type ConnectorIdentity,
+  type SessionMcpServer,
+} from "@gram/contracts";
 import type { ConnectorStatus, OpenSessionOptions } from "./host.ts";
 
 /** The lists a session was opened with. */
@@ -39,27 +44,11 @@ export const sharedServersFor = (
   return (o.sharedMcpServers ?? []).filter((server) => !names.has(server.name.toLowerCase()));
 };
 
-/**
- * A connector's status with every value `o`'s shared servers were given (a stdio server's env, a
- * proxied one's session token) replaced by its server's name, so an agent that echoes one in a
- * connector error never puts it in an event, a log or the UI.
- */
+/** A connector's status with `sharedValueScrubber(o.sharedMcpServers)` over its error. */
 export const withoutSharedValues = (
   o: Pick<OpenSessionOptions, "sharedMcpServers">,
 ): ((status: ConnectorStatus) => ConnectorStatus) => {
-  const forms = (o.sharedMcpServers ?? [])
-    .flatMap((server) =>
-      Object.values((server.type === "stdio" ? server.env : undefined) ?? {}).map(
-        (value) => [value, `<${server.name}>`] as const,
-      ),
-    )
-    .filter(([value]) => value.length > 1)
-    .toSorted((a, b) => b[0].length - a[0].length);
+  const scrub = sharedValueScrubber(o.sharedMcpServers);
   return (status) =>
-    status.error === undefined || forms.length === 0
-      ? status
-      : {
-          ...status,
-          error: forms.reduce((said, [value, name]) => said.replaceAll(value, name), status.error),
-        };
+    status.error === undefined ? status : { ...status, error: scrub(status.error) };
 };

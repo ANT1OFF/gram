@@ -245,6 +245,24 @@ describe("an env name that chooses which code runs", () => {
     "SSL_CERT_FILE",
     "HTTPS_PROXY",
     "JAVA_TOOL_OPTIONS",
+    "JAVA_HOME",
+    "MAVEN_OPTS",
+    "GOROOT",
+    "GOTOOLCHAIN",
+    "DOTNET_STARTUP_HOOKS",
+    "CORECLR_PROFILER_PATH",
+    "RUSTC_WRAPPER",
+    "RUSTFLAGS",
+    "OPENSSL_CONF",
+    "ZDOTDIR",
+    "PSModulePath",
+    "PYENV_VERSION",
+    "MISE_CONFIG_FILE",
+    "PHPRC",
+    "HOMEDRIVE",
+    "SystemRoot",
+    "SSLKEYLOGFILE",
+    "GLIBC_TUNABLES",
     "__proto__",
   ];
 
@@ -253,7 +271,14 @@ describe("an env name that chooses which code runs", () => {
       expect(ENV_CHOOSING_CODE.test(name), name).toBe(true);
       expect(errorsOf(stdio({ env: { [name]: "x" } })).length, name).toBeGreaterThan(0);
     }
-    for (const name of ["SEARCH_TOKEN", "GITHUB_TOKEN", "LOG_LEVEL", "NOTION_TOKEN"])
+    for (const name of [
+      "SEARCH_TOKEN",
+      "GITHUB_TOKEN",
+      "LOG_LEVEL",
+      "NOTION_TOKEN",
+      "NODE_ENV",
+      "PYTHONUNBUFFERED",
+    ])
       expect(ENV_CHOOSING_CODE.test(name), name).toBe(false);
   });
 });

@@ -71,11 +71,11 @@ export const SharedMcpServerEntry = Schema.Struct({
   valuesUnread: Schema.optionalKey(Schema.Literal(true)),
   /**
    * Where a stdio server with values isn't given even so: OpenCode (it would hand them to every
-   * program it starts), folders the person doesn't trust (a launcher could run the folder's own
-   * program), and Claude Code before 2.1.330 (it would take them on its command line).
+   * program it starts), a folder the person hasn't said they trust (a launcher could run the
+   * folder's own program), and Claude Code before 2.1.330 (it would take them on its command line).
    */
   valuesNotFor: Schema.optionalKey(
-    Schema.Array(Schema.Literals(["opencode", "untrusted-folder", "older-claude"])),
+    Schema.Array(Schema.Literals(["opencode", "folder-not-trusted", "older-claude"])),
   ),
   /** Each value it names, and whether Gram has one for it as it stands; never the value. */
   values: Schema.optionalKey(

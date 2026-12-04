@@ -43,10 +43,11 @@ export interface SharedServerSession {
   /** The session's one profile or machine server, whose name stays its own. */
   readonly mcpServer?: { readonly name: string } | undefined;
   /**
-   * The session's folder isn't one the person trusts: `npx`, `uvx` or `python -m` there may run
-   * the repository's own program in place of the confirmed one.
+   * The person said they trust the session's folder (never assumed from silence): only there may a
+   * stdio server with values run, as `npx`, `uvx` or `python -m` there may run the folder's own
+   * program in place of the confirmed one.
    */
-  readonly untrustedTree?: boolean | undefined;
+  readonly valuesFolderTrusted?: boolean | undefined;
 }
 
 /** Names a shared server can't take: Gram's app tools are served as `gram` or `gram<suffix>`. */
@@ -393,20 +394,21 @@ export const sharedValueError = (value: string): string | undefined =>
         : undefined;
 
 /** Why a session gets no stdio server that carries values; none when it may. */
-export type ValuesWithheld = "opencode" | "untrusted-folder";
+export type ValuesWithheld = "opencode" | "folder-not-trusted";
 
 /**
  * Why `session` gets no stdio server with values, decided here alone:
  *
  * - OpenCode starts every MCP server, LSP and formatter with its own whole environment, its
- *   config and so every server's values included, so a value would reach programs other than its
- *   server;
- * - in a folder the person doesn't trust, a launcher (`npx`, `uvx`, `python -m`) can run the
- *   repository's program in place of the confirmed one, and the value with it.
+ *   config and so every server's values included, so a value (or a proxy token) would reach
+ *   programs other than its server;
+ * - unless the person said they trust the session's folder, a launcher (`npx`, `bunx`, `uvx`,
+ *   `python -m`, `node <file>`) can run a program the folder ships in place of the confirmed one,
+ *   and the value with it. A folder never asked about counts as not trusted.
  */
 export const valuesWithheld = (
-  session: Pick<SharedServerSession, "agent" | "untrustedTree">,
+  session: Pick<SharedServerSession, "agent" | "valuesFolderTrusted">,
 ): ReadonlyArray<ValuesWithheld> => [
   ...(session.agent === "opencode" ? (["opencode"] as const) : []),
-  ...(session.untrustedTree === true ? (["untrusted-folder"] as const) : []),
+  ...(session.valuesFolderTrusted === true ? [] : (["folder-not-trusted"] as const)),
 ];

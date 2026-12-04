@@ -68,6 +68,7 @@ import type { FeedWriter } from "./feed-writer.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
+import { sharedValueScrubbing } from "./scrubbed-events.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
@@ -646,7 +647,9 @@ const sessionLifecycle = ({
             },
           });
         let lost: string | undefined;
+        const scrubbing = sharedValueScrubbing(policy.sharedMcpServers);
         const session = yield* open(resume).pipe(
+          Effect.mapError(scrubbing.failure),
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =
               resume.resumeId !== undefined &&
@@ -740,10 +743,9 @@ const sessionLifecycle = ({
           }),
         );
         const settle = session.reattached === true && rt.turn === undefined;
+        const scrubbed = Stream.map(session.events, scrubbing.event);
         const log = yield* sequenceEvents(
-          settle
-            ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), session.events)
-            : session.events,
+          settle ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), scrubbed) : scrubbed,
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>

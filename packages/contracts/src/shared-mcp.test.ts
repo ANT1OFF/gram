@@ -248,11 +248,14 @@ describe("a value Gram keeps for a stdio server", () => {
   const given = (session: SharedServerSession) =>
     sharedServersForSession([SEARCH, LINT], session, keptSearch).map((each) => each.name);
 
-  it("goes to no OpenCode session, and none in a folder the person doesn't trust", () => {
-    expect(given(PLAIN)).toEqual(["search", "lint"]);
-    expect(given({ ...PLAIN, agent: "opencode" })).toEqual(["lint"]);
-    expect(given({ ...PLAIN, untrustedTree: true })).toEqual(["lint"]);
-    expect(valuesWithheld({ agent: "claude", untrustedTree: true })).toEqual(["untrusted-folder"]);
+  it("goes to no OpenCode session, and none in a folder the person hasn't said they trust", () => {
+    const trusted = { ...PLAIN, valuesFolderTrusted: true };
+    expect(given(trusted)).toEqual(["search", "lint"]);
+    expect(given({ ...trusted, agent: "opencode" })).toEqual(["lint"]);
+    expect(given({ ...trusted, valuesFolderTrusted: false })).toEqual(["lint"]);
+    // A folder never asked about is not a trusted one.
+    expect(given(PLAIN)).toEqual(["lint"]);
+    expect(valuesWithheld({ agent: "claude" })).toEqual(["folder-not-trusted"]);
   });
 
   it("is named only as a variable that doesn't choose which code runs", () => {
@@ -279,9 +282,9 @@ describe("a value Gram keeps for a stdio server", () => {
     const two = { ...SEARCH, server: { ...SEARCH.server, env: ["SEARCH_TOKEN", "SEARCH_ORG"] } };
     expect(sharedValuesFor(two, keptFor(two, { SEARCH_TOKEN: "v" }))).toBeUndefined();
     expect(
-      sharedServersForSession([two, LINT], PLAIN, () => keptFor(two, { SEARCH_TOKEN: "v" })).map(
-        (each) => each.name,
-      ),
+      sharedServersForSession([two, LINT], { ...PLAIN, valuesFolderTrusted: true }, () =>
+        keptFor(two, { SEARCH_TOKEN: "v" }),
+      ).map((each) => each.name),
     ).toEqual(["lint"]);
   });
 
