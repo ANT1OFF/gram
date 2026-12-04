@@ -23,9 +23,9 @@ import {
   ApprovalInput,
   CompactRequestCards,
   PlanCard,
-  QuestionCard,
   RequestCards,
 } from "./request-cards";
+import { QuestionCard } from "./question-card";
 import { StatePill } from "./orchestration-cards";
 import { presentState, type StateTone } from "./orchestration-model";
 import {
@@ -293,7 +293,7 @@ describe("RequestCards", () => {
     },
   );
 
-  it("leaves questions and plans visible and ignores shortcuts in an unfocused pane", () => {
+  it("leaves questions and plans visible and ignores shortcuts in an unfocused pane", async () => {
     const { api, respond } = fakeApi();
     render(
       <ApiProvider api={api}>
@@ -310,7 +310,7 @@ describe("RequestCards", () => {
       </ApiProvider>,
     );
     expect(screen.getByTestId("plan-card")).toBeTruthy();
-    expect(screen.getByTestId("question-card")).toBeTruthy();
+    expect(await screen.findByTestId("question-card")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next approval" }));
     fireEvent.keyDown(window, { key: "1", code: "Digit1" });
     expect(respond).not.toHaveBeenCalled();
