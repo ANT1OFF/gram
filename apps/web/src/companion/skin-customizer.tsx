@@ -248,11 +248,13 @@ function DescribeIt({ onReport }: { onReport: (report: SkinImportReport) => void
           size="sm"
           type="button"
           variant="outline"
-          disabled={why !== undefined || busy || text.trim().length < 3}
+          disabled={why !== undefined || text.trim().length < 3}
+          pending={busy}
+          pendingLabel="Drawing…"
           data-testid="companion-describe-go"
           onClick={() => void ask()}
         >
-          {busy ? "Drawing…" : "Draw it"}
+          Draw it
         </Button>
       </div>
       {note !== undefined && <p className="text-meta text-muted-foreground">{note}</p>}
