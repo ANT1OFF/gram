@@ -1,4 +1,9 @@
-import { sharedValueNames, type SharedMcpServer, type SharedMcpServerEntry } from "@gram/contracts";
+import {
+  sharedAddress,
+  sharedValueNames,
+  type SharedMcpServer,
+  type SharedMcpServerEntry,
+} from "@gram/contracts";
 
 /** Whether Gram signs in to `server` with OAuth. */
 export const signsIn = (server: SharedMcpServer): boolean =>
@@ -16,6 +21,55 @@ export const withValueName = (server: SharedMcpServer, name: string): SharedMcpS
   return server.server.type === "http"
     ? { ...server, server: { ...server.server, headers: names } }
     : { ...server, server: { ...server.server, env: names } };
+};
+
+/** `server` no longer taking the value `name`, however its case is written. */
+export const withoutValueName = (server: SharedMcpServer, name: string): SharedMcpServer => {
+  const names = valueNamesOf(server).filter((each) => each.toLowerCase() !== name.toLowerCase());
+  if (server.server.type === "http") {
+    const { headers: _headers, ...rest } = server.server;
+    return { ...server, server: names.length === 0 ? rest : { ...rest, headers: names } };
+  }
+  const { env: _env, ...rest } = server.server;
+  return { ...server, server: names.length === 0 ? rest : { ...rest, env: names } };
+};
+
+/** `server` with Gram no longer signing in to it. */
+export const withoutSignIn = (server: SharedMcpServer): SharedMcpServer => {
+  if (server.server.type !== "http") return server;
+  const { oauth: _oauth, ...rest } = server.server;
+  return { ...server, server: rest };
+};
+
+/** Where a value for `server` goes: the host a remote server is on, or the program it runs. */
+export const valueGoesTo = (server: SharedMcpServer): string => {
+  if (server.server.type === "stdio") return server.server.command;
+  try {
+    return new URL(server.server.url).host;
+  } catch {
+    return server.server.url;
+  }
+};
+
+/**
+ * What becomes of the key or sign-in Gram keeps for `entry` when it is removed, or changed from
+ * `confirmedAs`; `undefined` when it takes neither.
+ */
+export const keptCredentialFate = (
+  entry: Pick<SharedMcpServerEntry, "server" | "confirmedAs">,
+  removed = false,
+): string | undefined => {
+  const { server } = entry;
+  const was = entry.confirmedAs ?? server;
+  const keys = valueNamesOf(was).length > 0;
+  const oauth = signsIn(was);
+  if (!keys && !oauth) return undefined;
+  const what = keys && oauth ? "its keys and sign-in" : keys ? "its keys" : "its sign-in";
+  if (removed)
+    return `Gram forgets ${what}${oauth ? ", signing out and revoking its access where the sign-in service allows it" : ""}.`;
+  return sharedAddress(was.server) === sharedAddress(server.server)
+    ? `Its address is unchanged, so ${what} carry over once you confirm it.`
+    : `Its address changed, so ${what} stay with the old address: confirm it and enter them again.`;
 };
 
 /** `server` with Gram signing in to it. */
@@ -128,11 +182,22 @@ export const notGivenText = (entry: SharedMcpServerEntry): string | undefined =>
 };
 
 /** Why `entry` isn't given where `notGivenText` says, one reason each. */
-export const notGivenReasons = (entry: SharedMcpServerEntry): ReadonlyArray<string> =>
-  (entry.valuesNotFor ?? []).map((each) =>
+export const notGivenReasons = (entry: SharedMcpServerEntry): ReadonlyArray<string> => {
+  const proxied = entry.server.server.type === "http";
+  const held = proxied ? "its session's token to Gram's proxy" : "this server's values";
+  return (entry.valuesNotFor ?? []).map((each) =>
     each === "opencode"
-      ? "OpenCode starts every program with its own whole environment, so it would hand this server's key or sign-in to all of them."
+      ? `OpenCode starts every program with its own whole environment, so it would hand ${held} to all of them.`
       : each === "older-claude"
-        ? "Claude Code before 2.1.330 takes its servers on its command line, where other users of this computer could read them. Update Claude Code and it gets this server."
+        ? `Claude Code before 2.1.330 takes its servers on its command line, where other users of this computer could read ${held}. Update Claude Code and it gets this server.`
         : "A program such as npx, uvx or python -m prefers a folder's own copy of what it runs, so a repository could run its own program with these values. Trust a folder below and threads there get it.",
   );
+};
+
+/** What the agents menu says beside an agent `entry` isn't given to, though it is on for it. */
+export const agentNotGiven = (entry: SharedMcpServerEntry, agent: string): string | undefined => {
+  const left = entry.valuesNotFor ?? [];
+  if (agent === "opencode" && left.includes("opencode")) return "not given";
+  if (agent === "claude" && left.includes("older-claude")) return "2.1.330 or later";
+  return undefined;
+};

@@ -46,7 +46,7 @@ export interface GivenClient {
 
 /**
  * A sign-in's page and the host it signs in at, or that the server needs a client the person
- * registers for Gram at `issuer` first; `changedFrom` is the host they registered one at before,
+ * registers for Gram at `issuer` first; `changedFrom` is the issuer they registered one at before,
  * when the server now signs in somewhere else.
  */
 export type SignInStart =
@@ -77,6 +77,20 @@ const issuerKey = (issuer: string) => {
   try {
     const url = new URL(issuer);
     return `${url.origin}${url.pathname.replace(/\/$/, "")}`;
+  } catch {
+    return issuer;
+  }
+};
+
+/**
+ * How an issuer is named to the person: its host as the URL parser writes it (`xn--` for another
+ * script), with its path when it has one, so two issuers on one host read apart.
+ */
+export const issuerLabel = (issuer: string): string => {
+  try {
+    const url = new URL(issuer);
+    const path = url.pathname.replace(/\/$/, "");
+    return `${url.host}${path}`;
   } catch {
     return issuer;
   }
@@ -178,7 +192,7 @@ export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwor
         let generation = generationOf(url);
         const fetcher = fetchFor(url);
         const info = await discoverOAuth(url, fetcher);
-        const at = new URL(info.issuer).host;
+        const at = issuerLabel(info.issuer);
         const before = await read(url);
         const moved = before !== undefined && !sameIssuer(before.issuer, info.issuer);
         if (moved) {
@@ -195,7 +209,7 @@ export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwor
           ...(changedFrom === undefined ? {} : { changedFrom }),
         });
         if (given !== undefined && !sameIssuer(given.issuer, info.issuer)) {
-          const registeredAt = new URL(given.issuer).host;
+          const registeredAt = issuerLabel(given.issuer);
           if (info.registrationEndpoint === undefined) return askForClient(registeredAt);
           throw new SharedOAuthError(
             `This server now signs in at ${at}, not at ${registeredAt} where you registered Gram. Sign in again to sign in at ${at}.`,
@@ -203,7 +217,7 @@ export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwor
         }
         if (given === undefined && reuse?.given !== true && info.registrationEndpoint === undefined)
           return askForClient(
-            moved && before.client.given === true ? new URL(before.issuer).host : undefined,
+            moved && before.client.given === true ? issuerLabel(before.issuer) : undefined,
           );
         const state = randomBytes(18).toString("base64url");
         const listener = await listenForCallback({
@@ -328,7 +342,7 @@ export const makeSharedSignIns = (store: SharedOAuthStore, network: SignInNetwor
 
   const signsInAt = (url: string): Effect.Effect<string | undefined> =>
     store.read(url).pipe(
-      Effect.map((record) => (record === undefined ? undefined : new URL(record.issuer).host)),
+      Effect.map((record) => (record === undefined ? undefined : issuerLabel(record.issuer))),
       Effect.orElseSucceed(() => undefined),
     );
 

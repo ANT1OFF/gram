@@ -27,11 +27,12 @@ const ownHost = (entry: SharedMcpServerEntry) => {
 };
 
 function HostWarnings({ at, own }: { at: string; own: string }) {
+  const host = at.split("/")[0] ?? at;
   const marked = hasMarks(spell(at));
-  const foreign = at.split(".").some((label) => label.toLowerCase().startsWith("xn--"));
+  const foreign = host.split(".").some((label) => label.toLowerCase().startsWith("xn--"));
   return (
     <>
-      {at !== own && (
+      {host !== own && (
         <p className="text-muted-foreground">
           That isn&rsquo;t {own} itself. Go on only if you expect to sign in at{" "}
           <span className="font-mono">
@@ -69,6 +70,7 @@ export function SharedSignIn({
   const server = entry.server;
   const [started, setStarted] = useState<SharedSignInStarted | undefined>();
   const start = useMutation({
+    gcTime: 0,
     mutationFn: (client?: SharedSignInClient) => api.signInSharedConnector(server, client),
     onSuccess: setStarted,
   });
@@ -88,7 +90,7 @@ export function SharedSignIn({
   const error = start.error ?? finish.error;
   const cancel = (
     <Button size="sm" variant="ghost" onClick={onDone}>
-      Cancel
+      {finish.isPending ? "Stop waiting" : "Cancel"}
     </Button>
   );
 
@@ -174,7 +176,8 @@ function PageStep({
       <HostWarnings at={page.at} own={own} />
       {waiting && (
         <p className="text-muted-foreground">
-          Finish signing in in your browser; Gram waits up to 10 minutes.
+          Finish signing in in your browser; Gram waits up to 10 minutes. Finishing there signs Gram
+          in even if you stop waiting here.
         </p>
       )}
       <div className="flex flex-wrap gap-2">
@@ -219,7 +222,7 @@ function ClientForm({
       className="flex flex-col gap-2"
       onSubmit={submit}
     >
-      {asked.changedFrom !== undefined && (
+      {asked.changedFrom !== undefined && asked.changedFrom !== asked.at && (
         <p className="text-status-needs">
           {entry.server.name} now signs in at{" "}
           <span className="font-mono">
@@ -238,7 +241,8 @@ function ClientForm({
         </span>{" "}
         doesn&rsquo;t let Gram register itself. Register an OAuth app for Gram there, with the
         redirect address <code className="font-mono">{asked.redirectUri}</code> (any port), then
-        enter its client ID, and its secret if it gave you one. Gram sends them only to{" "}
+        enter its client ID, and its secret if it gave you one. Gram sends them only to the sign-in
+        service at{" "}
         <span className="font-mono">
           <SpelledText pieces={at} />
         </span>{" "}

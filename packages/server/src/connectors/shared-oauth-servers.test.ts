@@ -250,4 +250,40 @@ describe("a shared MCP server Gram signs in to", () => {
       expect(oauth.revoked).toEqual(["rt-1", "at-1"]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
+
+  it.effect("says where Gram's access wasn't revoked, on sign-out and on removal", () =>
+    Effect.gen(function* () {
+      const rpc = localAppConnectorWrites(yield* connectorHandlers);
+      const tracker: SharedMcpServer = {
+        name: "tracker",
+        server: { type: "http", url: oauth.mcpUrl, oauth: true },
+      };
+      const save = (servers: ReadonlyArray<SharedMcpServer>) =>
+        Effect.gen(function* () {
+          const { revision } = yield* rpc["connectors.shared.state"](undefined, LOCAL);
+          return yield* rpc["connectors.shared.set"]({ servers, revision }, LOCAL);
+        });
+      const signIn = Effect.gen(function* () {
+        const started = pageOf(yield* rpc["connectors.shared.signIn"]({ server: tracker }, LOCAL));
+        yield* Effect.promise(() => fetch(started.url).then((page) => page.text()));
+        yield* rpc["connectors.shared.finishSignIn"]({ attemptId: started.attemptId }, LOCAL);
+      });
+      const at = new URL(oauth.origin).host;
+      yield* save([tracker]);
+      yield* signIn;
+      expect(
+        (yield* rpc["connectors.shared.signOut"]({ server: tracker }, LOCAL)).notRevoked,
+      ).toBeUndefined();
+      expect(
+        (yield* rpc["connectors.shared.signOut"]({ server: tracker }, LOCAL)).notRevoked,
+      ).toBeUndefined();
+      oauth.refuseRevoke = true;
+      yield* signIn;
+      const out = yield* rpc["connectors.shared.signOut"]({ server: tracker }, LOCAL);
+      expect(out.notRevoked).toEqual([{ name: "tracker", at }]);
+      expect(out.entries[0]?.health).toBe("needs-sign-in");
+      yield* signIn;
+      expect((yield* save([])).notRevoked).toEqual([{ name: "tracker", at }]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
 });

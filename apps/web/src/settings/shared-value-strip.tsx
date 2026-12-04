@@ -12,8 +12,10 @@ import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { valueNamesOf, withValueName } from "./shared-credentials-model";
-import { checkAddition, SHARED_KEY } from "./shared-servers-model";
+import { DefinitionChange } from "./definition-change";
+import { valueGoesTo, valueNamesOf, withValueName } from "./shared-credentials-model";
+import { checkAddition, SHARED_KEY, spell } from "./shared-servers-model";
+import { SpelledText } from "./spelled-text";
 
 const PLAIN_HEADER = /^[\x20-\x7e]*$/;
 
@@ -24,7 +26,7 @@ const PLAIN_HEADER = /^[\x20-\x7e]*$/;
  */
 export function SharedValueStrip({
   entry,
-  name,
+  name: asked,
   onSave,
   onDone,
 }: {
@@ -38,6 +40,8 @@ export function SharedValueStrip({
   const server = entry.server;
   const remote = server.server.type === "http";
   const [newName, setNewName] = useState("");
+  const [savedName, setSavedName] = useState<string | undefined>();
+  const name = asked ?? savedName;
   const [value, setValue] = useState("");
   const nameId = useId();
   const noteId = useId();
@@ -62,9 +66,11 @@ export function SharedValueStrip({
           ? "A key that goes in a header can only use plain ASCII letters, digits and punctuation."
           : undefined));
   const keep = useMutation({
+    gcTime: 0,
     mutationFn: async () => {
       if (name !== undefined) return api.setSharedValue(server, name, value);
       const saved = await onSave(withValueName(server, named));
+      setSavedName(named);
       const shown = saved.entries.find((each) => each.server.name === server.name)?.server;
       if (shown === undefined) throw new Error(`${server.name} is no longer in the list.`);
       return api.setSharedValue(shown, named, value);
@@ -93,6 +99,12 @@ export function SharedValueStrip({
       className="flex flex-col gap-2 rounded-md border border-border p-2 text-meta"
       onSubmit={submit}
     >
+      {savedName !== undefined && (
+        <p className="text-status-needs">
+          {server.name} now takes {savedName} and waits for its value: enter it to finish, or choose
+          Remove {savedName} from its menu to undo.
+        </p>
+      )}
       <p className="text-muted-foreground">
         {name === undefined
           ? remote
@@ -144,10 +156,22 @@ export function SharedValueStrip({
           }}
         />
       </div>
+      {name === undefined && named !== "" && nameError === undefined && (
+        <div className="flex flex-col gap-1 text-muted-foreground">
+          <p>
+            Keep saves {server.name} as below. To undo, choose Remove {named} from its menu.
+          </p>
+          <DefinitionChange current={server} next={withValueName(server, named)} />
+        </div>
+      )}
       <p id={noteId} className="text-muted-foreground">
-        Gram keeps it in its key store and never shows it again. A value under 8 characters, a
-        number, true or false is taken out of agents&rsquo; messages and errors only where it
-        follows its name (<span className="font-mono">{named === "" ? "NAME" : named}=</span> or{" "}
+        Gram keeps it in its key store, {remote ? "sends it only to" : "gives it only to"}{" "}
+        <span className="font-mono">
+          <SpelledText pieces={spell(valueGoesTo(server))} />
+        </span>
+        , and never shows it again. A value under 8 characters, a number, true or false is taken out
+        of agents&rsquo; messages and errors only where it follows its name (
+        <span className="font-mono">{named === "" ? "NAME" : named}=</span> or{" "}
         <span className="font-mono">{named === "" ? "NAME" : named}:</span>).
       </p>
       {(valueError ?? (keep.error === null ? undefined : errorMessage(keep.error))) !==

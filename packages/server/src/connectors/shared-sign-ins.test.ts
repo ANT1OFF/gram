@@ -12,6 +12,7 @@ import {
 import {
   GIVEN_CLIENT_REDIRECT,
   makeSharedSignIns,
+  issuerLabel,
   type GivenClient,
   type SignInNetwork,
   type SignInStart,
@@ -247,6 +248,20 @@ describe("a client the person registered for Gram", () => {
       expect(moved.authorizations).toEqual([]);
       expect(moved.registered).toEqual([]);
       expect([...moved.tokenClients, ...server.tokenClients]).toEqual([]);
+    }),
+  );
+
+  it.effect("names an issuer on the same host by its path, so the two read apart", () =>
+    Effect.gen(function* () {
+      server.noRegistration = true;
+      const signIns = makeSharedSignIns(store);
+      const host = new URL(server.origin).host;
+      const given = { id: "person-client", issuer: `${server.origin}/realms/a` };
+      server.authorizationServer = server.origin;
+      const asked = yield* signIns.start(server.mcpUrl, given);
+      expect(asked).toMatchObject({ needsClient: true, at: host, changedFrom: `${host}/realms/a` });
+      expect(issuerLabel("https://kc.example.test/realms/b/")).toBe("kc.example.test/realms/b");
+      expect(issuerLabel("https://\u0430uth.example.test")).toBe("xn--uth-5cd.example.test");
     }),
   );
 

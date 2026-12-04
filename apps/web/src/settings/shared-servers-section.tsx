@@ -28,6 +28,7 @@ import { useNow } from "@/lib/use-now";
 
 import { ConfirmStrip } from "./confirm-strip";
 import { RowMenuButton, type RowAction } from "./row-menu";
+import { agentNotGiven, keptCredentialFate } from "./shared-credentials-model";
 import { ConfirmedServerRow } from "./shared-server-row";
 import { SettingsGroup } from "./settings-group";
 import {
@@ -38,6 +39,7 @@ import {
   readPaste,
   SHARED_AGENTS,
   SHARED_KEY,
+  spell,
   spelledKey,
   whereSpelled,
   whyNotConfirmable,
@@ -122,6 +124,7 @@ export function SharedServersSection({
   const [name, setName] = useState<string | undefined>();
   const [removing, setRemoving] = useState<{ index: number; name: string } | undefined>();
   const [filter, setFilter] = useState("");
+  const [notRevoked, setNotRevoked] = useState<NonNullable<SharedMcpServerState["notRevoked"]>>([]);
   const errorId = useId();
   const nameErrorId = useId();
   const read = readPaste(text, servers);
@@ -238,6 +241,20 @@ export function SharedServersSection({
                 </p>
               )}
             </form>
+            {notRevoked.map((each) => (
+              <p
+                key={each.name}
+                className="text-meta text-status-needs"
+                data-testid="shared-server-not-revoked"
+              >
+                Removed {each.name} and signed Gram out here, but{" "}
+                <span className="font-mono">
+                  <SpelledText pieces={spell(each.at)} />
+                </span>{" "}
+                didn&rsquo;t confirm it revoked Gram&rsquo;s access. Remove Gram from the apps your
+                account there has allowed.
+              </p>
+            ))}
             {save.error && (
               <p role="alert" className="text-meta text-destructive">
                 {errorMessage(save.error)}
@@ -277,6 +294,7 @@ export function SharedServersSection({
                           busy={save.isPending}
                           agentsMenu={
                             <AgentsMenu
+                              entry={entry}
                               server={server}
                               busy={save.isPending}
                               onChange={(next) => replace(index, next)}
@@ -309,13 +327,23 @@ export function SharedServersSection({
                       {removing?.index === index && removing.name === server.name && (
                         <ConfirmStrip
                           label={`Remove ${server.name}`}
-                          message={`Remove ${server.name}? No agent gets it from its next session. Each agent's own servers stay.`}
+                          message={[
+                            `Remove ${server.name}? No agent gets it from its next session. Each agent's own servers stay.`,
+                            keptCredentialFate(entry, true),
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
                           confirm="Remove server"
                           busy={save.isPending}
                           onConfirm={() =>
                             save.mutate(
                               servers.filter((_, i) => i !== index),
-                              { onSuccess: () => setRemoving(undefined) },
+                              {
+                                onSuccess: (state) => {
+                                  setRemoving(undefined);
+                                  setNotRevoked(state.notRevoked ?? []);
+                                },
+                              },
                             )
                           }
                           onKeep={() => setRemoving(undefined)}
@@ -408,10 +436,12 @@ function Preview({
 }
 
 function AgentsMenu({
+  entry,
   server,
   busy,
   onChange,
 }: {
+  entry: SharedMcpServerEntry;
   server: SharedMcpServer;
   busy: boolean;
   onChange: (server: SharedMcpServer) => void;
@@ -443,6 +473,9 @@ function AgentsMenu({
             onCheckedChange={(checked) => onChange(withAgent(server, agent, checked))}
           >
             {agentLabel(agent)}
+            {agentNotGiven(entry, agent) !== undefined && (
+              <span className="text-muted-foreground"> · {agentNotGiven(entry, agent)}</span>
+            )}
           </MenuCheckboxItem>
         ))}
         <MenuSeparator />
@@ -513,7 +546,9 @@ function Unconfirmed({
               ? `${entry.status === "new" ? "Added" : "Changed"} outside Gram, and Gram can't give it to agents as it's written: ${unconfirmable} Remove it, and add it again here if you want it.`
               : entry.status === "new"
                 ? "Added outside Gram. No agent gets it until you confirm it, as it reads here."
-                : "Changed outside Gram. No agent gets it until you confirm it, as it reads here."}
+                : `Changed outside Gram. No agent gets it until you confirm it, as it reads here.${
+                    keptCredentialFate(entry) === undefined ? "" : ` ${keptCredentialFate(entry)}`
+                  }`}
           {marked && ` ${MARKED}`}
         </span>
         <DefinitionList lines={definitionLines(server, entry.confirmedAs)} />

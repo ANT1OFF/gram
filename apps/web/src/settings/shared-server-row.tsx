@@ -14,6 +14,7 @@ import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 
 import { ConfirmStrip } from "./confirm-strip";
+import { ChangeStrip } from "./definition-change";
 import { RowMenuButton, type RowAction } from "./row-menu";
 import {
   credentialView,
@@ -21,6 +22,8 @@ import {
   notGivenText,
   signsIn,
   valueNamesOf,
+  withoutSignIn,
+  withoutValueName,
   withSignIn,
   type CredentialView,
 } from "./shared-credentials-model";
@@ -38,6 +41,8 @@ type Opened =
   | { readonly kind: "value"; readonly name?: string }
   | { readonly kind: "remove-value"; readonly name: string }
   | { readonly kind: "sign-in" }
+  | { readonly kind: "turn-on-sign-in" }
+  | { readonly kind: "stop-sign-in" }
   | { readonly kind: "sign-out" }
   | { readonly kind: "trust"; readonly project: Project };
 
@@ -72,6 +77,9 @@ export function ConfirmedServerRow({
   const queryClient = useQueryClient();
   const server = entry.server;
   const [opened, setOpened] = useState<Opened | undefined>();
+  const [unrevoked, setUnrevoked] = useState<string | undefined>();
+  const told = (state: SharedMcpServerState) =>
+    setUnrevoked(state.notRevoked?.find((each) => each.name === server.name)?.at);
   const kept = (state: SharedMcpServerState) => queryClient.setQueryData(SHARED_KEY, state);
   const view = credentialView(entry);
   const notGiven = notGivenText(entry);
@@ -82,16 +90,21 @@ export function ConfirmedServerRow({
   });
   const untrusted = projects.filter((project) => project.folderTrust !== "trusted");
   const removeValue = useMutation({
-    mutationFn: (name: string) => api.removeSharedValue(server, name),
-    onSuccess: (state) => {
-      kept(state);
-      setOpened(undefined);
-    },
+    mutationFn: (name: string) => onSave(withoutValueName(server, name)),
+    onSuccess: () => setOpened(undefined),
   });
   const signOut = useMutation({
     mutationFn: () => api.signOutSharedConnector(server),
     onSuccess: (state) => {
       kept(state);
+      told(state);
+      setOpened(undefined);
+    },
+  });
+  const stopSignIn = useMutation({
+    mutationFn: () => onSave(withoutSignIn(server)),
+    onSuccess: (state) => {
+      told(state);
       setOpened(undefined);
     },
   });
@@ -109,8 +122,10 @@ export function ConfirmedServerRow({
   const open = (next: Opened) => {
     removeValue.reset();
     signOut.reset();
+    stopSignIn.reset();
     trust.reset();
     turnOnSignIn.reset();
+    setUnrevoked(undefined);
     setOpened(next);
   };
 
@@ -121,26 +136,19 @@ export function ConfirmedServerRow({
   const actions: ReadonlyArray<RowAction> = [
     ...values.flatMap((value): ReadonlyArray<RowAction> => {
       const name = written(value.name);
-      return value.set
-        ? [
-            {
-              label: `Replace ${name}…`,
-              icon: KeyRound,
-              onSelect: () => open({ kind: "value", name }),
-            },
-            {
-              label: `Remove ${name}…`,
-              icon: Trash2,
-              onSelect: () => open({ kind: "remove-value", name }),
-            },
-          ]
-        : [
-            {
-              label: `Set ${name}…`,
-              icon: KeyRound,
-              onSelect: () => open({ kind: "value", name }),
-            },
-          ];
+      return [
+        {
+          label: value.set ? `Replace ${name}…` : `Set ${name}…`,
+          icon: KeyRound,
+          onSelect: () => open({ kind: "value", name }),
+        },
+        {
+          label: `Remove ${name}…`,
+          icon: Trash2,
+          disabled: busy,
+          onSelect: () => open({ kind: "remove-value", name }),
+        },
+      ];
     }),
     {
       label: server.server.type === "http" ? "Add a key…" : "Add a value…",
@@ -155,13 +163,19 @@ export function ConfirmedServerRow({
             signedIn
               ? { label: "Sign out…", icon: LogOut, onSelect: () => open({ kind: "sign-out" }) }
               : { label: "Sign in…", icon: LogIn, onSelect: () => open({ kind: "sign-in" }) },
+            {
+              label: "Stop signing in with OAuth…",
+              icon: Trash2,
+              disabled: busy,
+              onSelect: () => open({ kind: "stop-sign-in" }),
+            },
           ]
         : [
             {
               label: "Sign in with OAuth…",
               icon: LogIn,
-              disabled: busy || turnOnSignIn.isPending,
-              onSelect: () => turnOnSignIn.mutate(),
+              disabled: busy,
+              onSelect: () => open({ kind: "turn-on-sign-in" }),
             },
           ]),
     ...removeActions,
@@ -186,7 +200,11 @@ export function ConfirmedServerRow({
             {rowNotes(server, agents, entry.leftOutIn).map((note) => ` · ${note}`)}
           </span>
           {view !== undefined && (
-            <span className={`text-meta ${TONE[view.tone]}`} data-testid="shared-server-credential">
+            <span
+              role="status"
+              className={`text-meta ${TONE[view.tone]}`}
+              data-testid="shared-server-credential"
+            >
               {view.text}
               {view.at !== undefined && (
                 <>
@@ -251,10 +269,54 @@ export function ConfirmedServerRow({
           )}
         </details>
       )}
-      {turnOnSignIn.error !== null && (
-        <p role="alert" className="text-meta text-destructive">
-          {errorMessage(turnOnSignIn.error)}
+      {unrevoked !== undefined && (
+        <p className="text-meta text-status-needs" data-testid="shared-server-not-revoked">
+          Signed out here, but{" "}
+          <span className="font-mono">
+            <SpelledText pieces={spell(unrevoked)} />
+          </span>{" "}
+          didn&rsquo;t confirm it revoked Gram&rsquo;s access. Remove Gram from the apps your
+          account there has allowed.
         </p>
+      )}
+      {opened?.kind === "turn-on-sign-in" && (
+        <ChangeStrip
+          label={`Sign in to ${server.name} with OAuth`}
+          message={`Sign in to ${server.name} with OAuth? Gram saves it as below, and no agent gets ${server.name} until you have signed in. To undo, choose Stop signing in with OAuth from its menu.`}
+          current={server}
+          next={withSignIn(server)}
+          confirm="Save and sign in"
+          busy={turnOnSignIn.isPending}
+          error={turnOnSignIn.error}
+          onConfirm={() => turnOnSignIn.mutate()}
+          onKeep={() => setOpened(undefined)}
+        />
+      )}
+      {opened?.kind === "stop-sign-in" && (
+        <ChangeStrip
+          label={`Stop signing in to ${server.name}`}
+          message={`Stop signing in to ${server.name} with OAuth? Gram signs out, revoking its access where the sign-in service allows it, and saves it as below.`}
+          current={server}
+          next={withoutSignIn(server)}
+          confirm="Stop signing in"
+          busy={stopSignIn.isPending}
+          error={stopSignIn.error}
+          onConfirm={() => stopSignIn.mutate()}
+          onKeep={() => setOpened(undefined)}
+        />
+      )}
+      {opened?.kind === "remove-value" && (
+        <ChangeStrip
+          label={`Remove ${opened.name} from ${server.name}`}
+          message={`Stop giving ${server.name} ${opened.name}? Gram forgets its value and saves ${server.name} as below.`}
+          current={server}
+          next={withoutValueName(server, opened.name)}
+          confirm={`Remove ${opened.name}`}
+          busy={removeValue.isPending}
+          error={removeValue.error}
+          onConfirm={() => removeValue.mutate(opened.name)}
+          onKeep={() => setOpened(undefined)}
+        />
       )}
       <Suspense>
         {opened?.kind === "value" && (
@@ -269,18 +331,6 @@ export function ConfirmedServerRow({
           <SharedSignIn entry={entry} onDone={() => setOpened(undefined)} />
         )}
       </Suspense>
-      {opened?.kind === "remove-value" && (
-        <RowStrip error={removeValue.error}>
-          <ConfirmStrip
-            label={`Remove ${opened.name} from ${server.name}`}
-            message={`Forget ${server.name}'s ${opened.name}? No agent gets ${server.name} until you set it again.`}
-            confirm={`Remove ${opened.name}`}
-            busy={removeValue.isPending}
-            onConfirm={() => removeValue.mutate(opened.name)}
-            onKeep={() => setOpened(undefined)}
-          />
-        </RowStrip>
-      )}
       {opened?.kind === "sign-out" && (
         <RowStrip error={signOut.error}>
           <ConfirmStrip

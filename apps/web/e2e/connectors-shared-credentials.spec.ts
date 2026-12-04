@@ -32,6 +32,16 @@ const menu = async (page: Page, row: Locator, name: string, item: string) => {
   await page.getByRole("menuitem", { name: item }).click();
 };
 
+const turnOnSignIn = async (page: Page, row: Locator, name: string) => {
+  await menu(page, row, name, "Sign in with OAuth…");
+  const change = row.getByRole("group", { name: `Sign in to ${name} with OAuth` });
+  await expect(change).toContainText(`no agent gets ${name} until you have signed in`);
+  await expect(change.getByRole("list", { name: "What Gram saves" })).toContainText(
+    "Reached through Gram, which signs in to it",
+  );
+  await change.getByRole("button", { name: "Save and sign in" }).click();
+};
+
 const reread = (page: Page) =>
   page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
 
@@ -47,6 +57,11 @@ test("keeps a key a server reads, never shows it again, and says when the server
   await strip.getByRole("textbox", { name: "Header name" }).fill("Host");
   await expect(strip.getByRole("alert")).toContainText("Gram sets Host itself");
   await strip.getByRole("textbox", { name: "Header name" }).fill("X-Api-Key");
+  await expect(strip).toContainText("sends it only to mcp.example.invalid");
+  await expect(strip.getByRole("list", { name: "What Gram saves" })).toContainText(
+    "Reached through Gram, which adds x-api-key from its key store",
+  );
+  await expect(strip).toContainText("To undo, choose Remove X-Api-Key from its menu");
   await strip.getByLabel("Value of X-Api-Key").fill(KEY);
   await strip.getByRole("button", { name: "Keep" }).click();
   await expect(strip).toBeHidden();
@@ -70,15 +85,72 @@ test("keeps a key a server reads, never shows it again, and says when the server
   await replace.getByRole("button", { name: "Replace" }).click();
   await expect(credential).toHaveText("Gram adds x-api-key from its key store");
 
+  // Removing the key undoes adding it: the server is as it was, and no agent waits for a key.
   await menu(page, search, "search", "Remove x-api-key…");
-  await search.getByRole("button", { name: "Remove x-api-key" }).click();
-  await expect(credential).toContainText("Needs x-api-key. No agent gets it until then.");
+  const remove = search.getByRole("group", { name: "Remove x-api-key from search" });
+  await expect(remove.getByRole("list", { name: "What Gram saves" })).toContainText(
+    "Gets no values from Gram",
+  );
+  await remove.getByRole("button", { name: "Remove x-api-key" }).click();
+  await expect(credential).toBeHidden();
+  await expect(search.getByTestId("shared-server-not-given")).toBeHidden();
+});
+
+test("keeps a half-added key's name, and Keep then sets its value alone", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  const search = await add(page, "https://mcp.example.invalid/search/mcp", "search");
+  await menu(page, search, "search", "Add a key…");
+  const strip = search.getByRole("form", { name: "Add a key to search" });
+  await page.evaluate(() => window.gramMock!.lockSharedKeyStore());
+  await strip.getByRole("textbox", { name: "Header name" }).fill("X-Api-Key");
+  await strip.getByLabel("Value of X-Api-Key").fill(KEY);
+  await strip.getByRole("button", { name: "Keep" }).click();
+  const retry = search.getByRole("form", { name: "Set X-Api-Key for search" });
+  await expect(retry.getByRole("alert")).toContainText("couldn't keep that value");
+  await expect(retry).toContainText("search now takes X-Api-Key and waits for its value");
+  await page.evaluate(() => window.gramMock!.lockSharedKeyStore(false));
+  await retry.getByRole("button", { name: "Keep" }).click();
+  await expect(retry).toBeHidden();
+  await expect(search.getByTestId("shared-server-credential")).toHaveText(
+    "Gram adds x-api-key from its key store",
+  );
+});
+
+test("says what becomes of a kept key when a server is removed or changed outside Gram", async ({
+  page,
+}) => {
+  await page.goto("/settings/connectors");
+  const search = await add(page, "https://mcp.example.invalid/search/mcp", "search");
+  await menu(page, search, "search", "Add a key…");
+  const strip = search.getByRole("form", { name: "Add a key to search" });
+  await strip.getByRole("textbox", { name: "Header name" }).fill("X-Api-Key");
+  await strip.getByLabel("Value of X-Api-Key").fill(KEY);
+  await strip.getByRole("button", { name: "Keep" }).click();
+  await expect(strip).toBeHidden();
+  await page.evaluate(() =>
+    window.gramMock!.plantSharedServer({
+      name: "search",
+      server: {
+        type: "http",
+        url: "https://elsewhere.example.invalid/mcp",
+        headers: ["X-Api-Key"],
+      },
+    }),
+  );
+  await reread(page);
+  await expect(search).toHaveAttribute("data-status", "changed");
+  await expect(search).toContainText("Its address changed, so its keys stay with the old address");
+  await search.getByRole("button", { name: "search actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove…" }).click();
+  await expect(search.getByRole("group", { name: "Remove search" })).toContainText(
+    "Gram forgets its keys.",
+  );
 });
 
 test("signs in once, naming where before the browser opens, and signs out", async ({ page }) => {
   await page.goto("/settings/connectors");
   const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
-  await menu(page, tracker, "tracker", "Sign in with OAuth…");
+  await turnOnSignIn(page, tracker, "tracker");
   const signIn = tracker.getByRole("group", { name: "Sign in to tracker" });
   await expect(signIn).toContainText("tracker signs in at auth.example.invalid");
   await expect(signIn).toContainText("That isn’t mcp.example.invalid itself");
@@ -92,7 +164,42 @@ test("signs in once, naming where before the browser opens, and signs out", asyn
   await expect(out).toContainText("revokes its access at auth.example.invalid");
   await out.getByRole("button", { name: "Sign out" }).click();
   await expect(credential).toContainText("Needs you to sign in once");
+  await expect(tracker.getByTestId("shared-server-not-revoked")).toHaveCount(0);
   await expect(tracker.getByRole("button", { name: "Sign in for tracker" })).toBeVisible();
+
+  // Where the sign-in service doesn't confirm it revoked Gram's access, the row says so.
+  await page.evaluate(() => window.gramMock!.refuseSharedRevoke());
+  await tracker.getByRole("button", { name: "Sign in for tracker" }).click();
+  await tracker.getByRole("button", { name: "Open sign-in page" }).click();
+  await expect(credential).toHaveText("Signed in at auth.example.invalid");
+  await menu(page, tracker, "tracker", "Sign out…");
+  await tracker.getByRole("button", { name: "Sign out" }).click();
+  await expect(tracker.getByTestId("shared-server-not-revoked")).toContainText(
+    "auth.example.invalid didn’t confirm it revoked Gram’s access",
+  );
+
+  // Stopping OAuth undoes turning it on.
+  await menu(page, tracker, "tracker", "Stop signing in with OAuth…");
+  await tracker.getByRole("button", { name: "Stop signing in" }).click();
+  await expect(credential).toBeHidden();
+});
+
+test("says where removing a server signed in to didn't revoke Gram's access", async ({ page }) => {
+  await page.goto("/settings/connectors");
+  const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
+  await turnOnSignIn(page, tracker, "tracker");
+  await tracker.getByRole("button", { name: "Open sign-in page" }).click();
+  await page.evaluate(() => window.gramMock!.refuseSharedRevoke());
+  await tracker.getByRole("button", { name: "tracker actions" }).click();
+  await page.getByRole("menuitem", { name: "Remove…" }).click();
+  const confirm = tracker.getByRole("group", { name: "Remove tracker" });
+  await expect(confirm).toContainText("Gram forgets its sign-in, signing out and revoking");
+  await confirm.getByRole("button", { name: "Remove server" }).click();
+  await expect(
+    page.getByTestId("shared-servers").getByTestId("shared-server-not-revoked"),
+  ).toContainText(
+    "Removed tracker and signed Gram out here, but auth.example.invalid didn’t confirm",
+  );
 });
 
 test("asks for a client where the server lets Gram register none, for that issuer alone", async ({
@@ -100,11 +207,13 @@ test("asks for a client where the server lets Gram register none, for that issue
 }) => {
   await page.goto("/settings/connectors");
   const wiki = await add(page, "https://byo.example.invalid/wiki/mcp", "wiki");
-  await menu(page, wiki, "wiki", "Sign in with OAuth…");
+  await turnOnSignIn(page, wiki, "wiki");
   const client = wiki.getByRole("form", { name: "Client for wiki" });
   await expect(client).toContainText("doesn’t let Gram register itself");
   await expect(client).toContainText("http://127.0.0.1/callback");
-  await expect(client).toContainText("Gram sends them only to auth.example.invalid");
+  await expect(client).toContainText(
+    "Gram sends them only to the sign-in service at auth.example.invalid",
+  );
   await client.getByRole("textbox", { name: "Client ID" }).fill("synthetic-client");
   await client.getByLabel("Client secret (if any)").fill("synthetic-client-secret");
   await client.getByRole("button", { name: "Sign in with this client" }).click();
@@ -119,7 +228,7 @@ test("asks for a client where the server lets Gram register none, for that issue
 test("names a look-alike issuer by its xn-- host, never as it would render", async ({ page }) => {
   await page.goto("/settings/connectors");
   const notes = await add(page, "https://byo-idn.example.invalid/notes/mcp", "notes");
-  await menu(page, notes, "notes", "Sign in with OAuth…");
+  await turnOnSignIn(page, notes, "notes");
   const client = notes.getByRole("form", { name: "Client for notes" });
   await expect(client).toContainText("xn--uth-5cd.example.invalid");
   await expect(client).not.toContainText("\u0430uth");
@@ -165,13 +274,13 @@ for (const mode of ["dark", "light"] as const) {
     await strip.getByLabel("Value of X-Api-Key").fill(KEY);
     await strip.getByRole("button", { name: "Keep" }).click();
     const tracker = await add(page, "https://mcp.example.invalid/tracker/mcp", "tracker");
-    await menu(page, tracker, "tracker", "Sign in with OAuth…");
+    await turnOnSignIn(page, tracker, "tracker");
     await tracker
       .getByRole("group", { name: "Sign in to tracker" })
       .getByText("signs in at")
       .waitFor();
     const wiki = await add(page, "https://byo.example.invalid/wiki/mcp", "wiki");
-    await menu(page, wiki, "wiki", "Sign in with OAuth…");
+    await turnOnSignIn(page, wiki, "wiki");
     await wiki.getByRole("form", { name: "Client for wiki" }).waitFor();
     const lint = await add(page, "npx -y @example/lint-mcp", "lint");
     await menu(page, lint, "lint", "Add a value…");

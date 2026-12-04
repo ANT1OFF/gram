@@ -26,7 +26,9 @@ export interface SharedServersMockControls {
   /** What the server at `url` answered the proxy last: its row's state. */
   answerSharedServer(url: string, outcome: "working" | "refused" | "failing"): void;
   /** Gram can no longer read its key store. */
-  lockSharedKeyStore(): void;
+  lockSharedKeyStore(locked?: boolean): void;
+  /** Every sign-in service answers revocation with an error from now on. */
+  refuseSharedRevoke(): void;
 }
 
 const MOCK_ISSUER = "https://auth.example.invalid";
@@ -58,6 +60,13 @@ export function createSharedServersMock(
   let shared: ReadonlyArray<SharedMcpServer> = [];
   let confirmed: ReadonlyArray<SharedMcpServer> = [];
   let unreadable = false;
+  let refuseRevoke = false;
+  const unrevoked = (removed: ReadonlyArray<{ readonly name: string; readonly url: string }>) =>
+    refuseRevoke
+      ? removed
+          .filter((each) => signedIn.has(each.url))
+          .map((each) => ({ name: each.name, at: signedIn.get(each.url)! }))
+      : [];
   const kept = new Map<string, Set<string>>();
   const signedIn = new Map<string, string>();
   const outcomes = new Map<string, "working" | "refused" | "failing">();
@@ -124,17 +133,26 @@ export function createSharedServersMock(
 
   const keep = (decided: SharedConfirmed) => {
     if (!decided.ok) throw new InvalidState({ message: decided.errors.join(" ") });
-    const addresses = new Set(decided.list.map((each) => sharedAddress(each.server)));
-    for (const address of kept.keys()) if (!addresses.has(address)) kept.delete(address);
+    const named = new Map<string, Set<string>>();
+    for (const each of decided.list)
+      named.set(sharedAddress(each.server), new Set(sharedValueNames(each.server)));
+    for (const [address, names] of kept)
+      for (const name of names) if (!(named.get(address)?.has(name) ?? false)) names.delete(name);
     const urls = new Set(
       decided.list.flatMap((each) =>
         each.server.type === "http" && signsIn(each.server) ? [each.server.url] : [],
       ),
     );
+    const removed = shared.flatMap((each) =>
+      each.server.type === "http" && signsIn(each.server) && !urls.has(each.server.url)
+        ? [{ name: each.name, url: each.server.url }]
+        : [],
+    );
+    const notRevoked = unrevoked(removed);
     for (const url of signedIn.keys()) if (!urls.has(url)) signedIn.delete(url);
     shared = decided.list;
     confirmed = decided.confirmed;
-    return state();
+    return notRevoked.length === 0 ? state() : { ...state(), notRevoked };
   };
 
   const confirmedAsShown = (shown: SharedMcpServer) => {
@@ -167,6 +185,11 @@ export function createSharedServersMock(
     },
     setSharedValue: async (server, name, value) => {
       await delay(10);
+      if (unreadable)
+        throw new InvalidState({
+          message:
+            "Gram couldn't keep that value in its key store, so nothing changed. Try again, or restart Gram.",
+        });
       const entry = confirmedAsShown(server);
       const refused = sharedValueError(value);
       if (refused !== undefined) throw new InvalidState({ message: refused });
@@ -224,8 +247,10 @@ export function createSharedServersMock(
     signOutSharedConnector: async (server) => {
       await delay(10);
       const entry = confirmedAsShown(server);
-      if (entry.server.type === "http") signedIn.delete(entry.server.url);
-      return state();
+      if (entry.server.type !== "http") return state();
+      const notRevoked = unrevoked([{ name: entry.name, url: entry.server.url }]);
+      signedIn.delete(entry.server.url);
+      return notRevoked.length === 0 ? state() : { ...state(), notRevoked };
     },
     plantSharedServer: (server, options) => {
       shared = [
@@ -236,8 +261,11 @@ export function createSharedServersMock(
     answerSharedServer: (url, outcome) => {
       outcomes.set(url, outcome);
     },
-    lockSharedKeyStore: () => {
-      unreadable = true;
+    lockSharedKeyStore: (locked = true) => {
+      unreadable = locked;
+    },
+    refuseSharedRevoke: () => {
+      refuseRevoke = true;
     },
   };
 }

@@ -2,8 +2,12 @@ import type { SharedMcpServer, SharedMcpServerEntry } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
+  agentNotGiven,
   credentialView,
+  keptCredentialFate,
   notGivenText,
+  withoutSignIn,
+  withoutValueName,
   withSignIn,
   withValueName,
 } from "./shared-credentials-model";
@@ -87,5 +91,40 @@ describe("changing what a shared server takes", () => {
     });
     expect(withSignIn(SEARCH).server).toEqual({ ...SEARCH.server, oauth: true });
     expect(withSignIn(LINT)).toBe(LINT);
+  });
+});
+
+describe("undoing a key or sign-in", () => {
+  it("gives back the definition it was added to", () => {
+    expect(withoutValueName(withValueName(LINT, "LINT_TOKEN"), "LINT_TOKEN")).toEqual(LINT);
+    expect(withoutValueName(SEARCH, "x-api-key").server).toEqual({
+      type: "http",
+      url: "https://mcp.example.invalid/search",
+    });
+    expect(withoutSignIn(withSignIn(SEARCH))).toEqual(SEARCH);
+  });
+
+  it("says what becomes of a kept credential on removal and on a change of address", () => {
+    expect(keptCredentialFate(entry(LINT), true)).toBeUndefined();
+    expect(keptCredentialFate(entry(TRACKER), true)).toContain("signing out and revoking");
+    const moved: SharedMcpServer = {
+      ...SEARCH,
+      server: {
+        type: "http",
+        url: "https://elsewhere.example.invalid/search",
+        headers: ["X-Api-Key"],
+      },
+    };
+    expect(keptCredentialFate({ server: moved, confirmedAs: SEARCH })).toContain("address changed");
+    expect(keptCredentialFate({ server: { ...SEARCH, off: true }, confirmedAs: SEARCH })).toContain(
+      "carry over",
+    );
+  });
+
+  it("marks in the agents menu who isn't given a server", () => {
+    const left = entry(SEARCH, { valuesNotFor: ["opencode", "older-claude"] });
+    expect(agentNotGiven(left, "opencode")).toBe("not given");
+    expect(agentNotGiven(left, "claude")).toBe("2.1.330 or later");
+    expect(agentNotGiven(left, "codex")).toBeUndefined();
   });
 });
