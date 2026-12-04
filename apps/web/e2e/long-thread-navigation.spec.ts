@@ -346,7 +346,7 @@ test("overflow keeps current, oldest, newest and real Tab labels reachable", asy
   await expect(
     rail.getByRole("button", { name: "Synthetic chapter 1", exact: true }),
   ).toBeFocused();
-  await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toHaveText(
+  await expect(page.locator('[data-slot="tooltip-content"][data-open]')).toContainText(
     "Synthetic chapter 1",
   );
   await page.keyboard.press("End");
@@ -368,7 +368,7 @@ test("overflow keeps current, oldest, newest and real Tab labels reachable", asy
     width: el.getBoundingClientRect().width,
     height: el.getBoundingClientRect().height,
   }));
-  expect(sizes).toEqual({ width: 80, height: 24 });
+  expect(sizes).toEqual({ width: 80, height: 8 });
 });
 
 for (const touch of [false, true]) {
@@ -552,7 +552,7 @@ test("the rail switches at actual 959 and 960 px pane widths", async ({ page }) 
     await transcript.evaluate((el) => el.firstElementChild!.getBoundingClientRect().width),
   ).toBe(readingWidth);
   const target = rail.getByRole("button", { name: "Synthetic decision 2", exact: true });
-  await target.click({ position: { x: 70, y: 12 } });
+  await target.click({ position: { x: 70, y: 4 } });
   await expect(transcript.locator('[data-message-id="nav-u1"]')).toBeInViewport();
 });
 

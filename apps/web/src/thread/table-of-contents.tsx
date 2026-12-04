@@ -15,7 +15,9 @@ const ITEM =
   "block w-full cursor-default rounded-(--radius-sm) px-2 py-1.5 text-left text-body wrap-anywhere outline-none select-none data-[highlighted]:row-cursor";
 
 const targetClass =
-  "group/turn flex h-6 w-full shrink-0 items-center rounded-(--radius-sm) px-3 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2";
+  "flex h-6 w-full shrink-0 items-center rounded-(--radius-sm) px-3 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2";
+const railMarkClass =
+  "flex h-2 w-full shrink-0 items-center rounded-2xs px-3 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-0";
 
 /** One explicit history page per activation; the outline never implies unloaded history is complete. */
 export interface OutlineHistory {
@@ -102,8 +104,9 @@ export const RAIL_MIN_MARKS = 3;
 
 /**
  * Fits in the existing left gutter, leaving the transcript's reading width and scroll owner intact:
- * one mark per prompt or chapter, its title on hover, to jump between them. Hidden for fewer than
- * `RAIL_MIN_MARKS`.
+ * one short tick per prompt or chapter, 8 px apart, to jump between them. The ticks near the pointer
+ * or focus grow and brighten (CSS alone, in globals.css), and the one under it says its title and
+ * place. Hidden for fewer than `RAIL_MIN_MARKS`.
  */
 export function ConversationRail({
   chapters,
@@ -217,10 +220,6 @@ export function ConversationRail({
     >
       <div className="flex min-h-full flex-col">
         <div className="relative my-auto shrink-0">
-          <span
-            aria-hidden
-            className="pointer-events-none absolute top-3 bottom-3 left-3 w-px bg-border"
-          />
           {history.earlier && history.onLoadEarlier && (
             <Hint
               label={earlierLabel(history)}
@@ -244,11 +243,22 @@ export function ConversationRail({
               <ChevronUp aria-hidden className="size-icon-chip" />
             </Hint>
           )}
-          <RailChapters chapters={chapters} currentId={currentId} onJump={jump} railRef={railRef} />
+          <RailChapters
+            chapters={chapters}
+            currentId={currentId}
+            onJump={jump}
+            railRef={railRef}
+            historyPartial={earlier === true}
+          />
         </div>
       </div>
     </nav>
   );
+}
+
+function promptOrdinals(chapters: readonly Chapter[]): number[] {
+  let count = 0;
+  return chapters.map((chapter) => (chapter.kind === "prompt" ? ++count : count));
 }
 
 const RailChapters = memo(function RailChapters({
@@ -256,18 +266,27 @@ const RailChapters = memo(function RailChapters({
   currentId,
   onJump,
   railRef,
+  historyPartial,
 }: {
   chapters: readonly Chapter[];
   currentId: string | undefined;
   onJump: (messageId: string) => void;
   railRef: RefObject<HTMLElement | null>;
+  historyPartial: boolean;
 }) {
+  const ordinals = promptOrdinals(chapters);
+  const prompts = ordinals.at(-1) ?? 0;
   return (
     <>
-      {chapters.map((chapter) => (
+      {chapters.map((chapter, i) => (
         <RailMark
           key={chapter.id}
           title={chapter.title}
+          hoverPlace={
+            chapter.kind === "chapter"
+              ? "Chapter"
+              : `Prompt ${ordinals[i]} of ${prompts}${historyPartial ? " loaded" : ""}`
+          }
           messageId={chapter.messageId}
           kind={chapter.kind}
           current={chapter.id === currentId}
@@ -281,6 +300,7 @@ const RailChapters = memo(function RailChapters({
 
 const RailMark = memo(function RailMark({
   title,
+  hoverPlace,
   messageId,
   kind,
   current,
@@ -288,6 +308,7 @@ const RailMark = memo(function RailMark({
   railRef,
 }: {
   title: string;
+  hoverPlace: string;
   messageId: string;
   kind: Chapter["kind"];
   current: boolean;
@@ -296,12 +317,19 @@ const RailMark = memo(function RailMark({
 }) {
   return (
     <Hint
-      label={title}
+      label={
+        <span className="flex max-w-64 flex-col">
+          <span className="line-clamp-2">{title}</span>
+          <span className="opacity-70">{hoverPlace}</span>
+        </span>
+      }
       side="right"
       render={
         <button
           type="button"
           aria-label={title}
+          data-rail-mark=""
+          data-kind={kind}
           data-outline-anchor={messageId}
           aria-current={current ? "location" : undefined}
           onClick={() => onJump(messageId)}
@@ -309,22 +337,11 @@ const RailMark = memo(function RailMark({
             const rail = railRef.current;
             if (rail) keepInRail(rail, event.currentTarget);
           }}
-          className={targetClass}
+          className={railMarkClass}
         />
       }
     >
-      <span
-        aria-hidden
-        className={cn(
-          "h-0.5 w-6 origin-left rounded-full transition-[transform,background-color] duration-(--dur-fast) group-hover/turn:scale-x-100 group-hover/turn:bg-foreground/80 group-focus-visible/turn:scale-x-100 group-focus-visible/turn:bg-foreground/80",
-          current
-            ? "scale-x-[0.667] bg-foreground/75"
-            : cn(
-                "bg-muted-foreground/70",
-                kind === "chapter" ? "scale-x-[0.5]" : "scale-x-[0.333]",
-              ),
-        )}
-      />
+      <span aria-hidden className="h-0.5 w-6 origin-left rounded-full" />
     </Hint>
   );
 });
