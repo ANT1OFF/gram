@@ -8,6 +8,7 @@ import {
 import {
   effectiveCheckout,
   hostOf,
+  confirmedSharedServers,
   sharedMcpServersOf,
   sharedServersForThread,
   type SessionMcpServer,
@@ -153,10 +154,12 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
   const withShared = (policy: SessionPolicy, thread: Thread) =>
     Effect.gen(function* () {
       const list = sharedMcpServersOf((yield* store.getSettings).agents);
+      const confirmed =
+        list.length === 0 ? [] : confirmedSharedServers(list, yield* seal.confirmed);
       const given =
-        list.length === 0 || !(yield* seal.confirmed(list))
+        confirmed.length === 0
           ? []
-          : sharedServersForThread({ sharedMcpServers: list }, thread, policy);
+          : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy);
       return given.length === 0 ? policy : { ...policy, sharedMcpServers: given };
     });
 

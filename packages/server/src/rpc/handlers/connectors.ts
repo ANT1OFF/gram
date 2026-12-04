@@ -791,6 +791,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
       withName(request.name, removeServer(request)),
     "connectors.shared.state": shared.state,
     "connectors.shared.set": shared.set,
+    "connectors.shared.confirm": shared.confirm,
   } satisfies Partial<Handlers>;
 
   const serverIn = (
@@ -856,6 +857,7 @@ export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   "connectors.remove": localOnly(handlers["connectors.remove"]),
   "connectors.shared.set": localOnly(handlers["connectors.shared.set"]),
   "connectors.shared.state": localOnly(handlers["connectors.shared.state"]),
+  "connectors.shared.confirm": localOnly(handlers["connectors.shared.confirm"]),
 });
 
 /**

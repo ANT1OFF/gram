@@ -46,12 +46,31 @@ export const SetSharedMcpServers = Schema.Struct({
 export type SetSharedMcpServers = typeof SetSharedMcpServers.Type;
 
 /**
- * The list as it is stored, its `revision`, and whether it is the list the person last confirmed
- * here. Agents get none of it until it is.
+ * Whether the person confirmed a stored server here: `confirmed` as it stands, `new` never, or
+ * `changed` since (`confirmedAs` is what they confirmed). Only a confirmed server reaches an agent.
  */
+export const SharedServerStatus = Schema.Literals(["confirmed", "new", "changed"]);
+export type SharedServerStatus = typeof SharedServerStatus.Type;
+
+export const SharedMcpServerEntry = Schema.Struct({
+  server: SharedMcpServer,
+  status: SharedServerStatus,
+  confirmedAs: Schema.optionalKey(SharedMcpServer),
+  /** The workspaces whose Connectors filter leaves it out. */
+  leftOutIn: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type SharedMcpServerEntry = typeof SharedMcpServerEntry.Type;
+
+/** The list as it is stored, each entry with its status, and the list's `revision`. */
 export const SharedMcpServerState = Schema.Struct({
-  servers: Schema.Array(SharedMcpServer),
+  entries: Schema.Array(SharedMcpServerEntry),
   revision: Schema.String,
-  confirmed: Schema.Boolean,
 });
 export type SharedMcpServerState = typeof SharedMcpServerState.Type;
+
+/** `connectors.shared.confirm`: the stored server named `name`, as the list at `revision` has it. */
+export const ConfirmSharedMcpServer = Schema.Struct({
+  name: Schema.String,
+  revision: Schema.String,
+});
+export type ConfirmSharedMcpServer = typeof ConfirmSharedMcpServer.Type;
