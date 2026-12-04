@@ -57,7 +57,7 @@ export const FORM_LIMITS = {
 
 const GRAM_WORDS = ["sendtheseanswersto", "declineitsform", "formordeclineit"];
 
-const GRAM_CHOICES = new Set(["send", "decline", "continue"]);
+const GRAM_CHOICES = ["send", "decline", "continue"];
 
 const LOOKALIKES: Readonly<Record<string, string>> = Object.fromEntries(
   [
@@ -87,17 +87,26 @@ const LOOKALIKES: Readonly<Record<string, string>> = Object.fromEntries(
   ].flatMap(([letters, latin]) => [...letters!].map((letter) => [letter, latin!])),
 );
 
+const PLAIN = /[a-z0-9]/;
+
 const folded = (said: string) =>
   [...said.normalize("NFKD").replace(/\p{M}/gu, "")]
     .map((each) => LOOKALIKES[each] ?? each)
     .join("")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, "");
+    .split(/[^\p{L}\p{N}]+/u)
+    .map((word) =>
+      PLAIN.test(word) ? [...word].map((each) => (PLAIN.test(each) ? each : "?")).join("") : word,
+    )
+    .join("");
 
-const soundsLikeGram = (said: string) => {
-  const words = folded(said);
-  return GRAM_WORDS.some((each) => words.includes(each));
-};
+const spelled = (word: string) => [...word].map((each) => `[${each}?]`).join("");
+
+const GRAM_WORDING = new RegExp(GRAM_WORDS.map(spelled).join("|"));
+
+const GRAM_CHOICE = new RegExp(`^(?:${GRAM_CHOICES.map(spelled).join("|")})$`);
+
+const soundsLikeGram = (said: string) => GRAM_WORDING.test(folded(said));
 
 const BOUNDS: Readonly<Record<Field["type"], readonly [string, string] | undefined>> = {
   string: ["minLength", "maxLength"],
@@ -206,9 +215,11 @@ const fieldOf = (key: string, schema: Json, required: boolean): Field | undefine
   if (asShown === undefined || label === "") return undefined;
   if (
     [label, ...asShown.map((choice) => choice.label)].some((each) =>
-      GRAM_CHOICES.has(folded(each)),
+      GRAM_CHOICE.test(folded(each)),
     ) ||
-    [label, description, ...asShown.map((choice) => choice.label)].some(soundsLikeGram)
+    [label, description, ...asShown.flatMap((choice) => [choice.label, choice.value])].some(
+      soundsLikeGram,
+    )
   )
     return undefined;
   const bounds = BOUNDS[type];

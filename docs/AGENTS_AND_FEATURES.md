@@ -555,8 +555,9 @@ plain text, with control, direction and invisible characters and quote marks tak
 notice, under a line saying Antigravity wrote it, not Gram. Gram's own step, which sends your
 answers to Antigravity or declines its form, sits under that block beside its Send and Decline
 buttons; Decline works before you fill anything in, and an answer the form doesn't take says why on
-the card. A form whose words pass for that step (look-alike letters included), or that names a
-field or choice Send, Decline or Continue, is refused. The card's code loads apart from the rest
+the card. A form whose words pass for that step (look-alike letters, or letters of another script
+mixed into a word, included), or that names a field or choice Send, Decline or Continue, is
+refused. Inboxes, notifications and the menu bar only open a form's card; it is answered there. The card's code loads apart from the rest
 of the app, as a thread opens; if it can't be fetched, the card says so in its place and offers
 to try again, and the form keeps waiting. What you type goes to the agent and is kept in the
 thread's record of answers, as any answer is, so don't type passwords or keys into one. Only a person's own action answers it: you on the card in Gram,
