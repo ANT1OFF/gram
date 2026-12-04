@@ -285,19 +285,27 @@ const checkArgs = (args: ReadonlyArray<string>, errors: Array<string>) => {
   });
 };
 
-const notAbsoluteNorBare = (command: string): boolean => {
-  if (/^[A-Za-z]:[\\/]/.test(command) || /^[\\/]/.test(command)) return false;
+/** The system a command will run on: Windows reads a path rooted on no drive as the current one's. */
+export type CommandPlatform = "windows" | "posix";
+
+const notAbsoluteNorBare = (command: string, platform: CommandPlatform): boolean => {
+  if (/^[A-Za-z]:[\\/]/.test(command) || /^\\\\[^\\]/.test(command)) return false;
+  if (command.startsWith("/") && platform === "posix") return false;
   return /[\\/]/.test(command) || /^[A-Za-z]:/.test(command);
 };
 
-const checkCommand = (command: string, errors: Array<string>) => {
+const checkCommand = (
+  command: string,
+  errors: Array<string>,
+  platform: CommandPlatform = "posix",
+) => {
   if (command.trim() !== command || command === "")
     errors.push("The command has spaces around it.");
   if (HIDDEN.test(command) || command.length > MCP_PROPOSAL_LIMITS.value) {
     errors.push("The command has hidden characters or is too long.");
   } else if (secretValue(command)) {
     errors.push(`The command looks like a credential. ${REFUSE_SECRET}`);
-  } else if (notAbsoluteNorBare(command)) {
+  } else if (notAbsoluteNorBare(command, platform)) {
     errors.push("The command is a relative path: use an absolute path or a program on PATH.");
   }
 };
@@ -311,12 +319,13 @@ export const checkMcpTransport = (
   server:
     | { readonly type: "http"; readonly url: string }
     | { readonly type: "stdio"; readonly command: string; readonly args?: ReadonlyArray<string> },
+  platform: CommandPlatform = "posix",
 ):
   | { readonly ok: true; readonly url?: string }
   | { readonly ok: false; readonly errors: ReadonlyArray<string> } => {
   const errors: Array<string> = [];
   if (server.type === "stdio") {
-    checkCommand(server.command, errors);
+    checkCommand(server.command, errors, platform);
     checkArgs(server.args ?? [], errors);
     return errors.length > 0 ? { ok: false, errors } : { ok: true };
   }
@@ -353,6 +362,7 @@ export type McpProposalCheck =
 export const checkMcpServerProposal = (
   input: McpServerProposeInput,
   reserved: ReadonlyArray<string> = [],
+  platform: CommandPlatform = "posix",
 ): McpProposalCheck => {
   const errors: Array<string> = [];
   const name = input.name;
@@ -369,7 +379,7 @@ export const checkMcpServerProposal = (
   const server = input.server;
   let config: McpServerConfig = server;
   if (server.type === "stdio") {
-    checkCommand(server.command, errors);
+    checkCommand(server.command, errors, platform);
     checkArgs(server.args ?? [], errors);
     checkPairs(server.env, "env", errors);
   } else {

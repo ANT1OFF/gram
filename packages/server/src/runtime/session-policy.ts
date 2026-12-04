@@ -8,6 +8,9 @@ import {
 import {
   effectiveCheckout,
   hostOf,
+  sharedMcpServersOf,
+  sharedServersForThread,
+  type SessionMcpServer,
   AgentUnavailable,
   type PermissionMode,
   type Thread,
@@ -17,6 +20,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { sharedSeal, type SharedSeal } from "../connectors/shared-seal.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
 import { browserStatus } from "./browser-status.ts";
@@ -66,6 +70,17 @@ export interface SessionPolicy {
   readonly browserScope?: BrowserScope | undefined;
   /** With `browser`, each action asks first (`OpenSessionOptions.browserAsk`). */
   readonly browserAsk?: boolean | undefined;
+  /**
+   * The thread couldn't be placed under its workspace's connector filter (its role's policy
+   * failed, or it is a plain thread that still names a workspace): it gets no shared server.
+   */
+  readonly noSharedServers?: boolean | undefined;
+  /**
+   * The shared MCP servers the session takes (`OpenSessionOptions.sharedMcpServers`), decided by
+   * `policyFor` and nowhere else: from the list the person last confirmed, after the role, lists,
+   * confinement and machine (`sharedServersForThread`).
+   */
+  readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer> | undefined;
 }
 
 /**
@@ -121,17 +136,29 @@ export const PLAIN_POLICY: SessionPolicy = { audience: "plain", outwardGate: und
 /** What a thread's session policy reads beside the policy port. */
 export interface SessionPolicyDeps {
   readonly store: ThreadStoreShape;
+  /** Whether the shared list is the one the person confirmed; this process's own by default. */
+  readonly seal?: SharedSeal;
 }
 
 /**
  * The session policy `setSessionPolicy` installs, and what it makes of each thread. Until one is
  * installed every thread is plain.
  */
-export const makeSessionPolicy = ({ store }: SessionPolicyDeps) => {
+export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyDeps) => {
   const { resumeOptions } = makeResumePlans({ store });
   let sessionPolicy: SessionPolicyPort | undefined;
   const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
-    Effect.map(rolePolicyFor(thread), (policy) => withProfile(policy, thread));
+    Effect.flatMap(rolePolicyFor(thread), (role) => withShared(withProfile(role, thread), thread));
+
+  const withShared = (policy: SessionPolicy, thread: Thread) =>
+    Effect.gen(function* () {
+      const list = sharedMcpServersOf((yield* store.getSettings).agents);
+      const given =
+        list.length === 0 || !(yield* seal.confirmed(list))
+          ? []
+          : sharedServersForThread({ sharedMcpServers: list }, thread, policy);
+      return given.length === 0 ? policy : { ...policy, sharedMcpServers: given };
+    });
 
   const rolePolicyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
     sessionPolicy === undefined
@@ -148,6 +175,7 @@ export const makeSessionPolicy = ({ store }: SessionPolicyDeps) => {
                     ? undefined
                     : "all",
                 ...(thread.role === "dream" ? { confineWrites: true } : {}),
+                noSharedServers: true,
               }),
             ),
           ),

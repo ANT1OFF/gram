@@ -110,7 +110,11 @@ export const mcpProposeAppToolsLayer = (options: McpProposeToolOptions = {}) =>
             if (role === "dream") {
               return yield* fail(TOOL, "Memory updates don't propose MCP servers.");
             }
-            const checked = checkMcpServerProposal(input, [APP_TOOLS_SERVER_NAME]);
+            const checked = checkMcpServerProposal(
+              input,
+              [APP_TOOLS_SERVER_NAME],
+              process.platform === "win32" ? "windows" : "posix",
+            );
             if (!checked.ok) {
               return yield* fail(TOOL, `Nothing was proposed. ${checked.errors.join(" ")}`);
             }

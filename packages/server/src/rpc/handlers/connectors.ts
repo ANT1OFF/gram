@@ -234,7 +234,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
   const mcp = yield* McpCli;
   const catalogue = yield* McpCatalogue;
   const seenConnectors = yield* ClaudeAiSeen;
-  const shared = yield* makeSharedServers;
+  const shared = yield* makeSharedServers();
   const configuredCache = new Map<
     string,
     { readonly agents: ReadonlyArray<AgentConfiguredServers>; readonly at: number }
@@ -789,6 +789,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     "connectors.add": (request: AddConnectorPayload) => withName(request.name, addServer(request)),
     "connectors.remove": (request: RemoveConnectorPayload) =>
       withName(request.name, removeServer(request)),
+    "connectors.shared.state": shared.state,
     "connectors.shared.set": shared.set,
   } satisfies Partial<Handlers>;
 
@@ -854,6 +855,7 @@ export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   "connectors.add": localOnly(handlers["connectors.add"]),
   "connectors.remove": localOnly(handlers["connectors.remove"]),
   "connectors.shared.set": localOnly(handlers["connectors.shared.set"]),
+  "connectors.shared.state": localOnly(handlers["connectors.shared.state"]),
 });
 
 /**

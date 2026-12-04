@@ -122,14 +122,12 @@ export const instructionsOf = (
 };
 
 /**
- * `error` with each address, command, argument and header or env value of `servers` replaced by
- * its server's name, so an agent that echoes the config it was given in an error never puts it in
- * a log or a thread.
+ * Text from the agent with each address, command, argument and header or env value of `servers`
+ * replaced by its server's name, as written and as JSON escapes it, so an agent that echoes the
+ * config it was given never puts it in a log, an event or a thread. A one-character value is
+ * replaced only where it stands quoted on its own (`"x"`), so ordinary words survive.
  */
-export const withoutServerConfig = (
-  error: AgentUnavailable,
-  servers: ReadonlyArray<Record<string, unknown>>,
-): AgentUnavailable => {
+export const scrubberFor = (servers: ReadonlyArray<Record<string, unknown>>) => {
   const values = servers.flatMap((server) => {
     const name = String(server["name"]);
     const pairs = [server["headers"], server["env"]].flatMap((list) =>
@@ -137,12 +135,30 @@ export const withoutServerConfig = (
     );
     const args: ReadonlyArray<unknown> = Array.isArray(server["args"]) ? server["args"] : [];
     return [server["url"], server["command"], ...args, ...pairs].flatMap((value) =>
-      typeof value === "string" && value.length > 1 ? [[value, name] as const] : [],
+      typeof value === "string" && value !== "" ? [[value, name] as const] : [],
     );
   });
-  let message = error.message;
-  for (const [value, name] of values.toSorted((a, b) => b[0].length - a[0].length))
-    message = message.replaceAll(value, `<${name}>`);
+  const forms = values
+    .flatMap(([value, name]) => {
+      const escaped = JSON.stringify(value).slice(1, -1);
+      return [
+        [`"${escaped}"`, `"<${name}>"`],
+        ...(value.length > 1
+          ? [[escaped, `<${name}>`] as const, [value, `<${name}>`] as const]
+          : []),
+      ] as const;
+    })
+    .toSorted((a, b) => b[0].length - a[0].length);
+  return (said: string): string =>
+    forms.reduce((scrubbed, [form, name]) => scrubbed.replaceAll(form, name), said);
+};
+
+/** `error` with its message through `scrubberFor(servers)`. */
+export const withoutServerConfig = (
+  error: AgentUnavailable,
+  servers: ReadonlyArray<Record<string, unknown>>,
+): AgentUnavailable => {
+  const message = scrubberFor(servers)(error.message);
   return message === error.message
     ? error
     : new AgentUnavailable({
@@ -251,6 +267,7 @@ export const openAcpSession = (
     );
 
     const mcpServers = mcpServersOf(options, appToolsServer);
+    const scrub = scrubberFor(mcpServers);
     const call = (what: string, method: string, params: Record<string, unknown>) =>
       Effect.tryPromise({
         try: () => connection.request(method, params),
@@ -318,7 +335,9 @@ export const openAcpSession = (
           emit(
             current.ended(
               undefined,
-              signInProblem(spec, baseMessageOf(error)) ? spec.signInMessage : messageOf(error),
+              signInProblem(spec, baseMessageOf(error))
+                ? spec.signInMessage
+                : scrub(messageOf(error)),
             ),
           );
         });
@@ -336,7 +355,11 @@ export const openAcpSession = (
       emit(current.exited());
       if (reason === OVERSIZED_FRAME)
         Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
-      Queue.offerUnsafe(events, { type: "ended", reason, ...(atRest ? { clean: true } : {}) });
+      Queue.offerUnsafe(events, {
+        type: "ended",
+        reason: reason === undefined ? reason : scrub(reason),
+        ...(atRest ? { clean: true } : {}),
+      });
       Queue.endUnsafe(events);
     });
 
@@ -357,7 +380,7 @@ export const openAcpSession = (
             Queue.offerUnsafe(events, {
               type: "notice",
               level: "error",
-              message: `${what}: ${messageOf(error)}`,
+              message: `${what}: ${scrub(messageOf(error))}`,
             });
           },
         ),

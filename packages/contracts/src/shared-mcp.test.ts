@@ -27,6 +27,8 @@ const stdio = (command: string, args: Array<string> = []): SharedMcpServer => ({
   server: { type: "stdio", command, args },
 });
 
+const windows = (command: string) => checkSharedServers([stdio(command)], "windows").ok;
+
 describe("checking the shared MCP servers", () => {
   it("keeps a valid list, without empty args or repeated agents", () => {
     expect(
@@ -59,10 +61,24 @@ describe("checking the shared MCP servers", () => {
     ])
       expect(errorsOf([http(url)]), url).not.toBe("");
     expect(errorsOf([stdio("tool", ["--token", "abc"])])).toContain("credential");
-    for (const command of ["./bin/tool", "bin\\tool", ".\\tool.exe", "C:tool.exe"])
+    for (const command of [
+      "./bin/tool",
+      "bin\\tool",
+      ".\\tool.exe",
+      "C:tool.exe",
+      "\\tools\\tool.exe",
+    ])
       expect(errorsOf([stdio(command)]), command).toContain("relative path");
     for (const command of ["tool", "/usr/bin/tool", "C:\\tools\\tool.exe", "C:/tools/tool.exe"])
       expect(checkSharedServers([stdio(command)]).ok, command).toBe(true);
+  });
+
+  it("refuses, on Windows, a path rooted on whichever drive the session starts on", () => {
+    // `\tools\x.exe` and `/tools/x.exe` are C:'s from C: and D:'s from D:.
+    expect(windows("/tools/tool.exe")).toBe(false);
+    expect(windows("\\tools\\tool.exe")).toBe(false);
+    for (const command of ["tool", "C:\\tools\\tool.exe", "\\\\host\\share\\tool.exe"])
+      expect(windows(command), command).toBe(true);
   });
 });
 
