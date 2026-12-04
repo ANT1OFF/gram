@@ -71,3 +71,15 @@ describe("ACP transport: a message past `frameChars` is never parsed", () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe("ACP transport: the end comes first", () => {
+  it("settles `ended` before failing what waits on it, so a waiter's failure always follows it", async () => {
+    const { child, connection } = open();
+    const order: Array<string> = [];
+    void connection.ended.then(() => order.push("ended"));
+    const waiting = connection.request("session/prompt", {}).catch(() => order.push("failed"));
+    child.emit("exit", 1, null);
+    await waiting;
+    expect(order).toEqual(["ended", "failed"]);
+  });
+});
