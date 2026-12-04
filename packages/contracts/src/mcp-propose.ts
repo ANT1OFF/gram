@@ -1,19 +1,10 @@
 import * as Schema from "effect/Schema";
 import {
-  MCP_SERVER_NAME_PATTERN,
   MCP_TARGET_LABEL,
   McpServerConfig,
   McpTarget,
   type ConfiguredServer,
 } from "./connectors-config.ts";
-import {
-  checkArgs,
-  checkCommand,
-  checkPairs,
-  checkUrl,
-  HIDDEN,
-  type CommandPlatform,
-} from "./mcp-checks.ts";
 
 export const MCP_SERVER_PROPOSE_TOOL = "mcp_server_propose";
 
@@ -112,61 +103,6 @@ export const shellWord = (word: string): string =>
 /** `command` and `args` as one line a shell would run the same. */
 export const commandLineOf = (command: string, args: ReadonlyArray<string> = []): string =>
   [command, ...args].map(shellWord).join(" ");
-
-export type McpProposalCheck =
-  | { readonly ok: true; readonly proposal: McpServerProposal }
-  | { readonly ok: false; readonly errors: ReadonlyArray<string> };
-
-/**
- * `input` checked whole before any card: a valid, unreserved name, targets that can run it at the
- * scope asked, and no credential anywhere in it. A remote URL is written as `URL` reads it, so the
- * card shows what is written.
- */
-export const checkMcpServerProposal = (
-  input: McpServerProposeInput,
-  reserved: ReadonlyArray<string> = [],
-  platform: CommandPlatform = "posix",
-): McpProposalCheck => {
-  const errors: Array<string> = [];
-  const name = input.name;
-  if (!MCP_SERVER_NAME_PATTERN.test(name)) {
-    errors.push("The name uses letters, digits, dashes or underscores, up to 64.");
-  } else if (reserved.some((taken) => taken.toLowerCase() === name.toLowerCase())) {
-    errors.push(`${name} is Gram's own server; pick another name.`);
-  }
-  const reason = input.reason.replace(/\s+/g, " ").trim();
-  if (reason === "") errors.push("Say why in reason; the card shows it.");
-  if (HIDDEN.test(input.reason)) errors.push("The reason has hidden characters.");
-  const targets = [...new Set(input.targets)];
-  const scope = input.scope ?? "user";
-  const server = input.server;
-  let config: McpServerConfig = server;
-  if (server.type === "stdio") {
-    checkCommand(server.command, errors, platform);
-    checkArgs(server.args ?? [], errors);
-    checkPairs(server.env, "env", errors);
-  } else {
-    const url = checkUrl(server.url, "The URL");
-    if (!url.ok) errors.push(url.error);
-    else config = { ...server, url: url.href };
-    checkPairs(server.headers, "header", errors);
-    if (server.type === "sse" && targets.includes("codex")) {
-      errors.push(
-        "Codex connects over streamable HTTP only, not SSE: use http, or target Claude Code alone.",
-      );
-    }
-  }
-  if (scope === "project" && targets.includes("codex")) {
-    errors.push(
-      "Codex keeps MCP servers for every project only: use scope user, or target Claude Code alone.",
-    );
-  }
-  if (errors.length > 0) return { ok: false, errors };
-  return {
-    ok: true,
-    proposal: { name, config, targets, scope, replace: input.replace === true, reason },
-  };
-};
 
 /** `server` as the card shows one a target already has. */
 export const existingOf = (server: ConfiguredServer): McpProposalExisting => ({

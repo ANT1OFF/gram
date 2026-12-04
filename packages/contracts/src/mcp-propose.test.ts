@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkMcpServerProposal,
   commandLineOf,
   mcpServerProposalCard,
   mcpServerProposalSummary,
   type McpServerProposeInput,
 } from "./mcp-propose.ts";
-import { secretName, secretValue } from "./mcp-checks.ts";
+import { checkMcpServerProposal, secretName, secretValue } from "./mcp-checks.ts";
 
 const stdio = (
   server: Partial<{ command: string; args: Array<string>; env: Record<string, string> }> = {},
