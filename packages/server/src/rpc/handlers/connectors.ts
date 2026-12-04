@@ -44,7 +44,7 @@ import { samePath } from "@gram/git";
 import { homedir } from "node:os";
 import { McpCatalogue } from "../../connectors/catalogue.ts";
 import { ClaudeAiSeen } from "../../connectors/claude-ai-seen.ts";
-import { makeSharedServers } from "../../connectors/shared-servers.ts";
+import { makeSharedServers, sharedServerHandlers } from "../../connectors/shared-servers.ts";
 import {
   addJsonArgs,
   connectorSignInPage,
@@ -789,11 +789,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     "connectors.add": (request: AddConnectorPayload) => withName(request.name, addServer(request)),
     "connectors.remove": (request: RemoveConnectorPayload) =>
       withName(request.name, removeServer(request)),
-    "connectors.shared.state": shared.state,
-    "connectors.shared.set": shared.set,
-    "connectors.shared.confirm": shared.confirm,
-    "connectors.shared.setValue": shared.setValue,
-    "connectors.shared.removeValue": shared.removeValue,
+    ...sharedServerHandlers(shared),
   } satisfies Partial<Handlers>;
 
   const serverIn = (
@@ -862,6 +858,9 @@ export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   "connectors.shared.confirm": localOnly(handlers["connectors.shared.confirm"]),
   "connectors.shared.setValue": localOnly(handlers["connectors.shared.setValue"]),
   "connectors.shared.removeValue": localOnly(handlers["connectors.shared.removeValue"]),
+  "connectors.shared.signIn": localOnly(handlers["connectors.shared.signIn"]),
+  "connectors.shared.finishSignIn": localOnly(handlers["connectors.shared.finishSignIn"]),
+  "connectors.shared.signOut": localOnly(handlers["connectors.shared.signOut"]),
 });
 
 /**

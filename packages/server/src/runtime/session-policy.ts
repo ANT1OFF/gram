@@ -25,7 +25,13 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { sharedSeal, sharedValueStore, type SharedSeal } from "../connectors/shared-seal.ts";
+import {
+  sharedSeal,
+  sharedSignIns,
+  sharedValueStore,
+  type SharedSeal,
+} from "../connectors/shared-seal.ts";
+import type { SharedSignIns } from "../connectors/shared-sign-ins.ts";
 import type { SharedValueStore } from "../connectors/shared-values.ts";
 import { folderTrustedForValues } from "../settings/folder-trust.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
@@ -167,6 +173,8 @@ export interface SessionPolicyDeps {
   readonly seal?: SharedSeal;
   /** The values kept for shared servers; this process's own by default. */
   readonly values?: SharedValueStore;
+  /** The OAuth sign-ins to shared servers; this process's own by default. */
+  readonly signIns?: SharedSignIns;
 }
 
 /**
@@ -177,6 +185,7 @@ export const makeSessionPolicy = ({
   store,
   seal = sharedSeal(),
   values = sharedValueStore(),
+  signIns = sharedSignIns(),
 }: SessionPolicyDeps) => {
   const { resumeOptions } = makeResumePlans({ store });
   let sessionPolicy: SessionPolicyPort | undefined;
@@ -202,6 +211,10 @@ export const makeSessionPolicy = ({
       }
       const valuesFolderTrusted =
         kept.size > 0 && folderTrustedForValues(thread, yield* store.listProjects);
+      const signedIn = new Set<string>();
+      for (const entry of confirmed)
+        if (entry.server.type === "http" && entry.server.oauth === true)
+          if (yield* signIns.signedIn(entry.server.url)) signedIn.add(entry.server.url);
       const given =
         confirmed.length === 0
           ? []
@@ -210,6 +223,7 @@ export const makeSessionPolicy = ({
               thread,
               { ...policy, valuesFolderTrusted },
               (entry) => kept.get(sharedAddress(entry.server)),
+              (entry) => entry.server.type === "http" && signedIn.has(entry.server.url),
             );
       const { sharedMcpServers: _decidedHere, sharedKeys: _keysHere, ...role } = policy;
       const keys = given.flatMap((server): ReadonlyArray<SharedKeys> => {

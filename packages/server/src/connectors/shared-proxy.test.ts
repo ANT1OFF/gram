@@ -48,6 +48,9 @@ const upstream = createServer((request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.write(`{"got":"${key.slice(0, 5)}`);
       setTimeout(() => response.end(`${key.slice(5)}"}`), 20);
+    } else if (request.url === "/fresh-only" && request.headers.authorization !== "Bearer fresh") {
+      response.writeHead(401, { "www-authenticate": "Bearer" });
+      response.end("stale");
     } else if (request.url === "/hold") {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write("data: first\n\n");
@@ -75,6 +78,7 @@ const FakeTargets = Layer.succeed(
   SharedProxyTargets,
   SharedProxyTargets.of({
     targetFor: (threadId, name) => Effect.sync(() => given.get(`${threadId}:${name}`)),
+    learned: () => Effect.void,
   }),
 );
 
@@ -382,6 +386,47 @@ layer(ProxyServer, { excludeTestServices: true })("Gram's shared MCP proxy", (se
       const answer = yield* call("/mcp/shared/docs", { authorization: `Bearer ${token}` });
       expect(answer.status).toBe(200);
       expect(answer.body).toBe('{"got":"<docs>"}');
+    }),
+  );
+
+  served.effect("retries a refused sign-in once with a refreshed token, the body sent again", () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.promise(() => upstreamUrl);
+      const url = `${base}/fresh-only`;
+      given.set(`${THREAD_A}:tracker`, {
+        url,
+        headers: { authorization: "Bearer stale" },
+        refreshed: Effect.succeed({ url, headers: { authorization: "Bearer fresh" } }),
+      });
+      const token = yield* (yield* SharedProxyTokens).issue(THREAD_A);
+      const before = seen.length;
+      const answer = yield* call("/mcp/shared/tracker", { authorization: `Bearer ${token}` });
+      expect(answer.status).toBe(200);
+      expect(seen.slice(before).map((each) => each.body)).toEqual([
+        '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+        '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+      ]);
+      given.set(`${THREAD_A}:tracker`, {
+        url,
+        headers: { authorization: "Bearer stale" },
+        refreshed: Effect.succeed(undefined),
+      });
+      const signedOut = yield* call("/mcp/shared/tracker", { authorization: `Bearer ${token}` });
+      expect(signedOut.status).toBe(502);
+      expect(signedOut.body).toContain("Sign in again");
+      // A refreshed token the server refuses too is passed on as a refusal, and tried no more.
+      given.set(`${THREAD_A}:tracker`, {
+        url,
+        headers: { authorization: "Bearer stale" },
+        refreshed: Effect.succeed({ url, headers: { authorization: "Bearer still-stale" } }),
+      });
+      const sent = seen.length;
+      const refusedAgain = yield* call("/mcp/shared/tracker", {
+        authorization: `Bearer ${token}`,
+      });
+      expect(refusedAgain.status).toBe(502);
+      expect(refusedAgain.body).toContain("refused the key or sign-in");
+      expect(seen.length - sent).toBe(2);
     }),
   );
 

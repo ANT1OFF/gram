@@ -183,6 +183,10 @@ describe("an unconfirmed server's definition, as it is shown", () => {
         },
         DOCS,
       ],
+      [
+        { ...DOCS, server: { type: "http", url: "https://mcp.example.test/docs", oauth: true } },
+        DOCS,
+      ],
     ];
     for (const [now, was] of pairs) expect(differs(now, was), JSON.stringify(now)).toBe(true);
   });
