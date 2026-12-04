@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   checkSharedServers,
+  confirmShared,
+  NOT_AS_SEEN,
   sharedServersForSession,
   type SharedServerSession,
 } from "./shared-mcp.ts";
@@ -135,5 +137,23 @@ describe("the shared servers a session is given", () => {
     expect(names({ mcpServer: { name: "DOCS" } })).toEqual(["lint"]);
     // A list stored before the check, or written past it, still can't name Gram's own.
     expect(names({}, [{ ...DOCS, name: "gram_" }, LINT])).toEqual(["lint"]);
+  });
+});
+
+describe("confirming a shared server", () => {
+  it("refuses a definition the checks would rewrite: what runs must be what the person saw", () => {
+    // The URL parser lowercases the host; an agent's parser may read the original otherwise.
+    const shown: SharedMcpServer = {
+      name: "docs",
+      server: { type: "http", url: "https://MCP.example.test/docs" },
+    };
+    expect(confirmShared([shown], [], { confirm: shown })).toEqual({
+      ok: false,
+      errors: [NOT_AS_SEEN],
+    });
+    expect(confirmShared([DOCS], [], { confirm: DOCS })).toMatchObject({
+      ok: true,
+      confirmed: [DOCS],
+    });
   });
 });

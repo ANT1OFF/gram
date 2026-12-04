@@ -17,6 +17,7 @@ import {
   type SharedMcpServerState,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Option from "effect/Option";
 import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -69,6 +70,7 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
     const runtimes = yield* ThreadRuntimes;
     const hub = Option.getOrUndefined(yield* Effect.serviceOption(EventHub));
     const platform = process.platform === "win32" ? "windows" : "posix";
+    const writing = yield* Semaphore.make(1);
 
     const stored = Effect.map(store.getSettings, (settings) => sharedMcpServersOf(settings.agents));
     const confirmedNow = seal.confirmed.pipe(
@@ -83,7 +85,9 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
         const workspaces = yield* store.listWorkspaces;
         return {
           entries: list.map((server): SharedMcpServerEntry => {
-            const agreed = confirmed.find((each) => each.name === server.name);
+            const agreed = confirmed.find(
+              (each) => each.name.toLowerCase() === server.name.toLowerCase(),
+            );
             const identity =
               server.server.type === "http"
                 ? { name: server.name, url: server.server.url }
@@ -108,6 +112,9 @@ export const makeSharedServers = (seal: SharedSeal = sharedSeal()) =>
       });
 
     const write = (revision: string | undefined, request: SharedConfirmation) =>
+      writing.withPermits(1)(writeNow(revision, request));
+
+    const writeNow = (revision: string | undefined, request: SharedConfirmation) =>
       Effect.gen(function* () {
         const before = yield* stored;
         if (revision !== undefined && sharedListRevision(before) !== revision)

@@ -165,7 +165,8 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
         confirmed.length === 0
           ? []
           : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy);
-      return given.length === 0 ? policy : { ...policy, sharedMcpServers: given };
+      const { sharedMcpServers: _decidedHere, ...role } = policy;
+      return given.length === 0 ? role : { ...role, sharedMcpServers: given };
     });
 
   const rolePolicyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
