@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useEmbedShell, useThreadsTitle, useThreadsWorkspaceNoun } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
-import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/settings/fields";
+import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
 import { useOpenBoard } from "@/orchestration/open-board";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
 import { useRouteThreadId } from "@/shell/route-params";
