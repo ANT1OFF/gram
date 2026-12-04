@@ -12,13 +12,15 @@ const START_TIMEOUT_MS = 30_000;
 
 /**
  * What the server holds that its tools must not see: its password, the config (which can name a
- * gateway), and the gateway key. `GATEWAY_KEY_ENV` in session.ts is the last.
+ * gateway), the gateway key (`GATEWAY_KEY_ENV` in session.ts) and the app tools' bearer
+ * (`APP_TOOLS_AUTH_ENV` in mcp.ts).
  */
 export const SERVER_SECRETS = [
   "OPENCODE_SERVER_PASSWORD",
   "OPENCODE_PASSWORD",
   "OPENCODE_CONFIG_CONTENT",
   "GRAM_OPENCODE_GATEWAY_KEY",
+  "GRAM_OPENCODE_MCP_AUTH",
 ] as const;
 
 /** A running `opencode serve`, on loopback, behind a password only this process knows. */
@@ -153,6 +155,9 @@ export const startOpenCodeServer = ({
         ...(env["GRAM_OPENCODE_GATEWAY_KEY"] === undefined
           ? {}
           : { GRAM_OPENCODE_GATEWAY_KEY: env["GRAM_OPENCODE_GATEWAY_KEY"] }),
+        ...(env["GRAM_OPENCODE_MCP_AUTH"] === undefined
+          ? {}
+          : { GRAM_OPENCODE_MCP_AUTH: env["GRAM_OPENCODE_MCP_AUTH"] }),
         OPENCODE_SERVER_PASSWORD: password,
       },
       cwd === undefined ? {} : { cwd },

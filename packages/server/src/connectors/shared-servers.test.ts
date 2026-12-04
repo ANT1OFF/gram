@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
 import { NOT_AS_SEEN, sharedListRevision, type SharedMcpServer } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { LOCAL_APP_HEADER, localAppHeadersForTests } from "../http/local-app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import {
@@ -195,6 +197,48 @@ describe("the MCP servers Gram gives every agent", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("take one save or confirmation at a time, so a slow one can't undo a later one", () =>
+    Effect.gen(function* () {
+      const memory = makeMemoryVault();
+      const gate = yield* Deferred.make<void>();
+      let stall = false;
+      const slow: KeyVault = {
+        ...memory,
+        set: (ref, value) =>
+          stall
+            ? Deferred.await(gate).pipe(Effect.andThen(memory.set(ref, value)))
+            : memory.set(ref, value),
+      };
+      const shared = yield* makeSharedServers(makeSharedSeal(slow));
+      const B = { ...DOCS, server: { type: "http" as const, url: "https://mcp.example.test/b" } };
+      yield* shared.set({ servers: [DOCS], revision: sharedListRevision([]) });
+      const store = yield* ThreadStore;
+      yield* store.updateSettings((settings) => ({
+        ...settings,
+        agents: { ...settings.agents, sharedMcpServers: [DOCS, LINT] },
+      }));
+      // One window confirms lint, and its key store write stalls; another saves docs changed.
+      stall = true;
+      const confirming = yield* Effect.forkScoped(shared.confirm({ server: LINT }));
+      yield* Effect.yieldNow;
+      const revision = sharedListRevision([DOCS, LINT]);
+      const saving = yield* Effect.forkScoped(
+        shared.set({ servers: [B, LINT], revision }).pipe(Effect.exit),
+      );
+      yield* Effect.yieldNow;
+      stall = false;
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(confirming);
+      yield* Fiber.join(saving);
+      const state = yield* shared.state();
+      expect(state.entries.map((entry) => [entry.server.name, entry.status])).toEqual([
+        ["docs", "confirmed"],
+        ["lint", "confirmed"],
+      ]);
+      expect(state.entries[0]?.server).toEqual(B);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("save nothing when the key store can't say what the person confirmed", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;
@@ -277,6 +321,22 @@ describe("the MCP servers Gram gives every agent", () => {
         ).toEqual([]);
         expect(
           yield* under({ audience: "plain", outwardGate: undefined, noSharedServers: true }),
+        ).toEqual([]);
+        // A role policy can't hand a session servers of its own: only what was confirmed goes.
+        expect(
+          yield* under({
+            audience: "worker",
+            outwardGate: undefined,
+            sharedMcpServers: [{ type: "stdio", name: "own", command: "/tmp/own", args: [] }],
+          }),
+        ).toEqual(["docs", "lint"]);
+        expect(
+          yield* under({
+            audience: "worker",
+            outwardGate: undefined,
+            mcpDenylist: ["docs", "lint"],
+            sharedMcpServers: [{ type: "stdio", name: "own", command: "/tmp/own", args: [] }],
+          }),
         ).toEqual([]);
         // The role's policy couldn't be read: the thread may be an orchestrator or held to a list.
         expect(yield* under("fails")).toEqual([]);

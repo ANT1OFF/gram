@@ -38,6 +38,7 @@ import {
   type OpenCodePermissionReply,
   type OpenCodePermissionRule,
 } from "./protocol.ts";
+import { openCodeMcpFor, withMcp, type OpenCodeMcp } from "./mcp.ts";
 import type { OpenCodeServer, StartOpenCodeServer } from "./server.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -264,23 +265,34 @@ const replyFor = (answer: RequestAnswer): OpenCodePermissionReply | undefined =>
   return answer.scope === "always" ? "always" : "once";
 };
 
-const serverKey = (profileId: ProfileId | undefined, tmpDir: string | undefined) =>
-  tmpDir === undefined ? (profileId ?? "") : `${profileId ?? ""}\0${tmpDir}`;
+const serverKey = (
+  profileId: ProfileId | undefined,
+  owner: string | undefined,
+  mcp?: OpenCodeMcp,
+) =>
+  owner === undefined
+    ? (profileId ?? "")
+    : `${profileId ?? ""}\0${owner}${mcp === undefined ? "" : `\0${mcp.fingerprint}`}`;
 
-const startFor = (config: OpenCodeHostConfig, profileId: ProfileId | undefined, tmpDir?: string) =>
+const startFor = (
+  config: OpenCodeHostConfig,
+  profileId: ProfileId | undefined,
+  tmpDir?: string,
+  mcp?: OpenCodeMcp,
+) =>
   Effect.gen(function* () {
     const binary = yield* config.binary;
     const base = yield* config.env;
     let env: Record<string, string | undefined> =
       tmpDir === undefined ? { ...base } : { ...base, TMPDIR: tmpDir };
+    let inline: string | undefined;
     if (profileId !== undefined) {
       const credentials = yield* config.credentials(profileId);
-      env = {
-        ...env,
-        OPENCODE_CONFIG_CONTENT: gatewayConfig(credentials),
-        [GATEWAY_KEY_ENV]: Redacted.value(credentials.key),
-      };
+      inline = gatewayConfig(credentials);
+      env = { ...env, [GATEWAY_KEY_ENV]: Redacted.value(credentials.key) };
     }
+    inline = withMcp(inline, mcp);
+    if (inline !== undefined) env = { ...env, ...mcp?.env, OPENCODE_CONFIG_CONTENT: inline };
     return yield* Effect.tryPromise({
       try: () => config.start({ binary, env }),
       catch: (error) =>
@@ -311,9 +323,14 @@ export const makeOpenCodeHost = (
       }),
     );
 
-    const serverFor = (profileId: ProfileId | undefined, tmpDir?: string) =>
+    const serverFor = (
+      profileId: ProfileId | undefined,
+      tmpDir?: string,
+      mcp?: OpenCodeMcp,
+      owner: string | undefined = tmpDir,
+    ) =>
       Effect.gen(function* () {
-        const key = serverKey(profileId, tmpDir);
+        const key = serverKey(profileId, owner, mcp);
         const existing = servers.get(key);
         if (existing !== undefined) {
           const running = yield* Effect.promise(() => existing.catch(() => undefined));
@@ -322,7 +339,7 @@ export const makeOpenCodeHost = (
         }
         let starting = servers.get(key);
         if (starting === undefined) {
-          starting = Effect.runPromise(startFor(config, profileId, tmpDir));
+          starting = Effect.runPromise(startFor(config, profileId, tmpDir, mcp));
           servers.set(key, starting);
         }
         const current = starting;
@@ -345,10 +362,11 @@ export const makeOpenCodeHost = (
           return yield* Effect.fail(
             unavailable("OpenCode can't keep a session's writes, shell and network bounded."),
           );
+        const mcp = openCodeMcpFor(options);
+        const owner =
+          options.tmpDir ?? (mcp === undefined ? undefined : `\u0001thread:${options.threadId}`);
         const ownKey =
-          options.tmpDir === undefined
-            ? undefined
-            : serverKey(options.model?.profileId, options.tmpDir);
+          owner === undefined ? undefined : serverKey(options.model?.profileId, owner, mcp);
         if (ownKey !== undefined) {
           using.set(ownKey, (using.get(ownKey) ?? 0) + 1);
           yield* Effect.addFinalizer(() =>
@@ -365,7 +383,7 @@ export const makeOpenCodeHost = (
             }),
           );
         }
-        const server = yield* serverFor(options.model?.profileId, options.tmpDir);
+        const server = yield* serverFor(options.model?.profileId, options.tmpDir, mcp, owner);
         const client: OpenCodeClient = server.client;
         let mode = options.permissionMode ?? "default";
         let changingMode = false;

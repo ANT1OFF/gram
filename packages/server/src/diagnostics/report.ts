@@ -1,6 +1,16 @@
-import type { Diagnostics, Settings } from "@gram/contracts";
+import { sharedMcpServersOf, type Diagnostics, type Settings } from "@gram/contracts";
 import { redactSecrets, redactText } from "../logging/redact.ts";
 import * as Predicate from "effect/Predicate";
+
+/** `settings` with the shared MCP servers cut to each one's name and type: no address or command. */
+export const withSharedNamesOnly = (settings: Settings): Settings => {
+  if (settings.agents.sharedMcpServers === undefined) return settings;
+  const shared = sharedMcpServersOf(settings.agents).map((entry) => ({
+    name: entry.name,
+    type: entry.server.type,
+  }));
+  return { ...settings, agents: { ...settings.agents, sharedMcpServers: shared } };
+};
 
 export interface LogTail {
   /** `server` or `desktop`. */
@@ -95,7 +105,7 @@ export function formatDiagnosticsReport(input: DiagnosticsReportInput): string {
     `Threads: ${diagnostics.threads.total} total, ${diagnostics.threads.live} live`,
     "",
     "Settings (secrets removed):",
-    JSON.stringify(redactSecrets(input.settings), null, 2),
+    JSON.stringify(redactSecrets(withSharedNamesOnly(input.settings)), null, 2),
   ];
   if (input.logs.length === 0) lines.push("", "No log files yet.");
   for (const log of input.logs) {

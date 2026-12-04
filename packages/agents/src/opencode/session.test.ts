@@ -17,7 +17,7 @@ import * as Stream from "effect/Stream";
 
 import type { OpenCodeClient } from "./client.ts";
 import type { OpenCodeEvent, OpenCodeModel } from "./protocol.ts";
-import type { OpenCodeServer, StartOpenCodeServer } from "./server.ts";
+import { SERVER_SECRETS, type OpenCodeServer, type StartOpenCodeServer } from "./server.ts";
 import {
   agentModels,
   gateAllows,
@@ -192,6 +192,60 @@ describe("the OpenCode host", () => {
       yield* Scope.close(first, Exit.void);
       expect(stand.stopped).toEqual([1]);
     }).pipe(Effect.scoped),
+  );
+
+  it.live(
+    "gives a thread's own server Gram's app tools and its MCP servers, the bearer by name",
+    () =>
+      Effect.gen(function* () {
+        const stand = standIn();
+        const host = yield* hostWith(stand);
+        const mcp = {
+          url: "http://127.0.0.1:4100/mcp",
+          headers: { authorization: "Bearer thread-only" },
+        };
+        const shared = [
+          { type: "http" as const, name: "docs", url: "https://mcp.example.test/docs" },
+          { type: "stdio" as const, name: "lint", command: "lint-mcp", args: ["--stdio"] },
+        ];
+        yield* host.open({
+          threadId: THREAD,
+          cwd: "/w/a",
+          tmpDir: "/tmp/a",
+          mcp,
+          sharedMcpServers: shared,
+        });
+        // A thread on this computer has no temp folder of its own: it still gets a server of its
+        // own for its MCP servers, and one with none shares the profile's.
+        yield* host.open({
+          threadId: "thr_2" as ThreadId,
+          cwd: "/w/b",
+          mcp,
+          sharedMcpServers: shared,
+        });
+        yield* host.open({ threadId: "thr_3" as ThreadId, cwd: "/w/c" });
+        yield* host.open({ threadId: "thr_4" as ThreadId, cwd: "/w/d" });
+        const [own, local, common] = stand.started;
+        expect(stand.started).toHaveLength(3);
+        expect(local!.env["OPENCODE_CONFIG_CONTENT"]).toContain("mcp.example.test/docs");
+        expect(local!.env["GRAM_OPENCODE_MCP_AUTH"]).toBe("Bearer thread-only");
+        const config = JSON.parse(own!.env["OPENCODE_CONFIG_CONTENT"]!) as { mcp: unknown };
+        expect(config.mcp).toEqual({
+          docs: { type: "remote", url: "https://mcp.example.test/docs", enabled: true },
+          lint: { type: "local", command: ["lint-mcp", "--stdio"], enabled: true },
+          gram: {
+            type: "remote",
+            url: mcp.url,
+            headers: { authorization: "{env:GRAM_OPENCODE_MCP_AUTH}" },
+            enabled: true,
+          },
+        });
+        expect(own!.env["OPENCODE_CONFIG_CONTENT"]).not.toContain("thread-only");
+        expect(own!.env["GRAM_OPENCODE_MCP_AUTH"]).toBe("Bearer thread-only");
+        expect(common!.env["OPENCODE_CONFIG_CONTENT"]).toBeUndefined();
+        expect(common!.env["GRAM_OPENCODE_MCP_AUTH"]).toBeUndefined();
+        expect(SERVER_SECRETS).toContain("GRAM_OPENCODE_MCP_AUTH");
+      }).pipe(Effect.scoped),
   );
 
   it.live("resumes a session, setting its rules again rather than making one", () =>

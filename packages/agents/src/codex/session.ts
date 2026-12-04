@@ -17,6 +17,7 @@ import {
   type PermissionMode,
   type ProfileId,
   type RequestId,
+  type SessionMcpServer,
   type SlashCommand,
   type UserInput,
 } from "@gram/contracts";
@@ -51,7 +52,7 @@ import {
 } from "../host.ts";
 import { declineReason } from "../interruption.ts";
 import { codexServerEntry, describeCodexEntry } from "../mcp-native.ts";
-import { listsLeaveOut, narrowsMcp, reportedLists } from "../mcp-lists.ts";
+import { listsLeaveOut, narrowsMcp, reportedLists, sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { acquireHeld } from "../servers-hold.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
@@ -275,6 +276,11 @@ const sandboxPolicy = (sandbox: SandboxMode, roots: ReadonlyArray<string>): Sand
         };
 
 const APP_TOOLS_NAME = APP_TOOLS_SERVER_NAME;
+
+const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
+  server.type === "http"
+    ? { enabled, url: server.url }
+    : { enabled, command: server.command, args: [...server.args] };
 
 const CODEX_RECONNECT_REASON = "Codex reconnects its MCP servers when the thread restarts.";
 
@@ -826,8 +832,10 @@ export const makeCodexHost = (
       const promptsOnce = lent && o.browserAsk === true;
       const narrowedSurfaces =
         lent && o.browserSurfaces !== undefined ? surfacesOff(o.browserSurfaces) : undefined;
+      const offered = sharedServersFor(o, [APP_TOOLS_NAME]);
       const narrowedRead =
-        confined === undefined && (narrowsMcp(o) || o.mcpServer !== undefined || browserOff)
+        confined === undefined &&
+        (narrowsMcp(o) || o.mcpServer !== undefined || browserOff || offered.length > 0)
           ? yield* server.rpc
               .request("config/read", { includeLayers: false, cwd: o.cwd })
               .pipe(
@@ -852,6 +860,7 @@ export const makeCodexHost = (
           message: `This session is given an MCP server named ${o.mcpServer.name}, and Codex's config here already has one by that name. Rename or remove it in the Codex config to run here.`,
         });
       }
+      const shared = offered.filter((entry) => !configured.has(entry.name));
       const overrides = serverOverrides.get(o.threadId) ?? new Map<string, boolean>();
       const mcpServers = {
         ...confined?.mcp_servers,
@@ -864,6 +873,12 @@ export const makeCodexHost = (
         ...(o.mcpServer === undefined || confined !== undefined
           ? {}
           : { [o.mcpServer.name]: { enabled: true, url: o.mcpServer.url } }),
+        ...Object.fromEntries(
+          shared.map((entry) => [
+            entry.name,
+            codexServerOf(entry, overrides.get(entry.name) !== false),
+          ]),
+        ),
         ...(o.mcp === undefined
           ? {}
           : {
@@ -969,6 +984,7 @@ export const makeCodexHost = (
         ).filter(
           (name) =>
             name !== o.mcpServer?.name &&
+            !shared.some((entry) => entry.name === name) &&
             (Object.hasOwn(leftOut, name) || (!configured.has(name) && listsLeaveOut(o, { name }))),
         );
         if (kept.length > 0) {

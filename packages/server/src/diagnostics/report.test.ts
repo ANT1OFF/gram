@@ -61,6 +61,30 @@ describe("formatDiagnosticsReport", () => {
     expect(text).not.toContain("abc123");
   });
 
+  it("names each shared MCP server and its kind, never its address or command", () => {
+    const text = formatDiagnosticsReport({
+      generatedAt: new Date(0),
+      diagnostics: DIAGNOSTICS,
+      os: { type: "Linux", release: "6.8" },
+      logDir: "/data/logs",
+      settings: {
+        ...DEFAULT_SETTINGS,
+        agents: {
+          ...DEFAULT_SETTINGS.agents,
+          sharedMcpServers: [
+            { name: "lint", server: { type: "stdio", command: "/opt/lint-mcp", args: ["--root"] } },
+            { name: "docs", server: { type: "http", url: "https://mcp.example.test/docs" } },
+          ],
+        },
+      },
+      logs: [],
+    });
+    expect(text).toContain('"name": "lint"');
+    expect(text).toContain('"type": "stdio"');
+    for (const hidden of ["/opt/lint-mcp", "--root", "mcp.example.test"])
+      expect(text).not.toContain(hidden);
+  });
+
   it("says when there are no log files", () => {
     const text = formatDiagnosticsReport({
       generatedAt: new Date(0),

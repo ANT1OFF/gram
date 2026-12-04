@@ -62,6 +62,7 @@ import {
 import type { AgentHost, AgentSession, ConnectorStatus, OpenSessionOptions } from "../host.ts";
 import { offSiteAddress } from "../browser-scope.ts";
 import { narrowsMcp, reportedLists, type McpLists } from "../mcp-lists.ts";
+import { givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { PAUSE_STOP_TEXT } from "../pause.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
@@ -620,10 +621,9 @@ export const makeClaudeHost = (
               ),
             )
           : [];
-      const extraServer =
-        o.mcpServer === undefined || o.confineWrites === true
-          ? undefined
-          : { [o.mcpServer.name]: { type: "http" as const, url: o.mcpServer.url } };
+      const given = yield* Effect.promise(() =>
+        givenServers(o, childEnv["HOME"] ?? homedir(), env),
+      );
       const denied = yield* Effect.promise(() =>
         attachedDenySettings(o.cwd, o.additionalDirectories ?? []),
       );
@@ -1002,11 +1002,11 @@ export const makeClaudeHost = (
         ...(o.resumeId !== undefined && o.resumeAt !== undefined
           ? { resumeSessionAt: o.resumeAt }
           : {}),
-        ...(appServer === undefined && extraServer === undefined
+        ...(appServer === undefined && Object.keys(given).length === 0
           ? {}
           : {
               mcpServers: {
-                ...extraServer,
+                ...given,
                 ...(appServer === undefined ? {} : { [APP_TOOL_SERVER]: appServer.config }),
               },
             }),

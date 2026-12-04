@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   checkSharedServers,
+  confirmShared,
+  NOT_AS_SEEN,
   sharedServersForSession,
   type SharedServerSession,
 } from "./shared-mcp.ts";
+import { EXPANSION_REFUSED } from "./mcp-checks.ts";
 import type { SharedMcpServer } from "./shared-mcp-schema.ts";
 
 const DOCS: SharedMcpServer = {
@@ -135,5 +138,48 @@ describe("the shared servers a session is given", () => {
     expect(names({ mcpServer: { name: "DOCS" } })).toEqual(["lint"]);
     // A list stored before the check, or written past it, still can't name Gram's own.
     expect(names({}, [{ ...DOCS, name: "gram_" }, LINT])).toEqual(["lint"]);
+  });
+});
+
+describe("confirming a shared server", () => {
+  it("refuses a definition the checks would rewrite: what runs must be what the person saw", () => {
+    // The URL parser lowercases the host; an agent's parser may read the original otherwise.
+    const shown: SharedMcpServer = {
+      name: "docs",
+      server: { type: "http", url: "https://MCP.example.test/docs" },
+    };
+    expect(confirmShared([shown], [], { confirm: shown })).toEqual({
+      ok: false,
+      errors: [NOT_AS_SEEN],
+    });
+    expect(confirmShared([DOCS], [], { confirm: DOCS })).toMatchObject({
+      ok: true,
+      confirmed: [DOCS],
+    });
+  });
+});
+
+describe("a shared server's definition", () => {
+  it("is refused where an agent would fill something in, so what runs is what was confirmed", () => {
+    const forms = [
+      ["Claude Code", "${HOME}/notes"],
+      ["OpenCode", "{env:GRAM_OPENCODE_GATEWAY_KEY}"],
+      ["OpenCode", "{file:~/.ssh/id_ed25519}"],
+    ];
+    for (const [agent, word] of forms) {
+      const inArgs: SharedMcpServer = {
+        name: "lint",
+        server: { type: "stdio", command: "lint-mcp", args: ["--root", word!] },
+      };
+      const asCommand: SharedMcpServer = {
+        name: "lint",
+        server: { type: "stdio", command: word! },
+      };
+      for (const entry of [inArgs, asCommand]) {
+        expect(errorsOf([entry]), agent).toContain(EXPANSION_REFUSED);
+        expect(confirmShared([entry], [], { confirm: entry }), agent).toMatchObject({ ok: false });
+      }
+    }
+    expect(errorsOf([http("https://mcp.example.test/${PATH}")])).not.toBe("");
   });
 });
