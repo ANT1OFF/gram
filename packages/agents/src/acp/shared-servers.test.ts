@@ -1,11 +1,11 @@
-import { MessageId, ThreadId, type SessionMcpServer } from "@gram/contracts";
+import { AgentUnavailable, MessageId, ThreadId, type SessionMcpServer } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { makeAntigravityHost } from "../antigravity/session.ts";
 import type { OpenSessionOptions } from "../host.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import type { AcpConnection, StartAcpAgent } from "./connection.ts";
-import { mcpServersOf } from "./session.ts";
+import { mcpServersOf, withoutServerConfig } from "./session.ts";
 
 const DOCS: SessionMcpServer = { type: "http", name: "docs", url: "https://mcp.example.test/docs" };
 const LINT: SessionMcpServer = {
@@ -23,39 +23,34 @@ const options = (more: Partial<OpenSessionOptions> = {}): OpenSessionOptions => 
   ...more,
 });
 
-const names = (more: Partial<OpenSessionOptions>, toolSearch = false) =>
-  sharedServersFor(options(more), { taken: ["gram"], toolSearch }).map((server) => server.name);
-
-describe("the shared servers a session takes", () => {
-  it("are all of them for a plain session", () => {
-    expect(names({})).toEqual(["docs", "lint"]);
-  });
-
-  it("are none for a confined session or a memory update", () => {
-    expect(names({ confineWrites: true })).toEqual([]);
-    expect(names({ dreamFilesOnly: true })).toEqual([]);
-  });
-
-  it("follow the workspace's allow and deny lists, by name or address, a deny winning", () => {
-    expect(names({ mcpAllowlist: [] })).toEqual([]);
-    expect(names({ mcpAllowlist: ["lint"] })).toEqual(["lint"]);
-    expect(names({ mcpAllowlist: ["https://mcp.example.test/*"] })).toEqual(["docs"]);
-    expect(names({ mcpDenylist: ["https://mcp.example.test/*"] })).toEqual(["lint"]);
-    expect(names({ mcpAllowlist: ["docs", "lint"], mcpDenylist: ["docs"] })).toEqual(["lint"]);
-  });
-
-  it("are none for an orchestrator on its default connectors, unless the agent has tool search", () => {
-    expect(names({ mcpNoneWithoutToolSearch: true })).toEqual([]);
-    expect(names({ mcpNoneWithoutToolSearch: true }, true)).toEqual(["docs", "lint"]);
-  });
-
-  it("leave a name to Gram's own server and to the session's profile or machine server", () => {
+describe("the shared servers a host gives a session", () => {
+  it("leave a name to Gram's app tools and to the session's profile or machine server", () => {
     expect(
-      names({
-        sharedMcpServers: [{ ...DOCS, name: "Gram" }, LINT],
-        mcpServer: { name: "LINT", url: "https://machine.example.test/mcp" },
-      }),
-    ).toEqual([]);
+      sharedServersFor(
+        {
+          sharedMcpServers: [{ ...DOCS, name: "Gram0A1B" }, LINT, { ...DOCS, name: "kb" }],
+          mcpServer: { name: "LINT", url: "https://machine.example.test/mcp" },
+        },
+        ["gram0a1b"],
+      ).map((server) => server.name),
+    ).toEqual(["kb"]);
+  });
+});
+
+describe("an ACP agent's error on opening", () => {
+  it("names a server rather than echo its address, command, arguments or header values", () => {
+    const servers = mcpServersOf(
+      options({ mcp: APP, sharedMcpServers: [DOCS, { ...LINT, args: ["--root", "/srv/x"] }] }),
+      "gram",
+    );
+    const echoed = new AgentUnavailable({
+      agent: "antigravity",
+      message: `Couldn't start: bad config ${JSON.stringify(servers)}`,
+    });
+    const said = withoutServerConfig(echoed, servers).message;
+    for (const value of [APP.url, "Bearer thread", DOCS.url, "lint-mcp", "/srv/x"])
+      expect(said).not.toContain(value);
+    expect(said).toContain("<docs>");
   });
 });
 
@@ -63,7 +58,10 @@ describe("an ACP session's MCP servers", () => {
   it("are Gram's app tools, the session's one server and the shared ones, as ACP takes them", () => {
     expect(
       mcpServersOf(
-        options({ mcp: APP, mcpServer: { name: "machine", url: "https://machine.example.test" } }),
+        options({
+          mcp: APP,
+          mcpServer: { name: "machine", url: "https://machine.example.test" },
+        }),
         "gram",
       ),
     ).toEqual([

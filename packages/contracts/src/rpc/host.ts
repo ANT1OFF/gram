@@ -16,7 +16,7 @@ import {
 } from "../errors.ts";
 import { BrowserScope, CodexSurfaces } from "../settings.ts";
 import { CodexHome } from "../codex-home.ts";
-import { SessionMcpServer } from "../shared-mcp.ts";
+import { SessionMcpServer } from "../session-mcp.ts";
 import { FsFilesResult, FsResolveResult } from "../fs-files.ts";
 import { FsSearchResult } from "../fs-search.ts";
 import {
