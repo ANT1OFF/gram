@@ -44,23 +44,38 @@ const plain = (value: object): boolean => {
   return prototype === Object.prototype || prototype === null;
 };
 
-const spared = (path: ReadonlyArray<string>, key: string): boolean =>
-  (path.length === 0 || (path.length === 1 && path[0] === "chunk")) &&
-  (key === "type" || key === "id" || key.endsWith("Id"));
+/**
+ * The fields whose text an agent writes freely and the person reads: message, reasoning and plan
+ * text, tool output, an error's or notice's text, an exit reason. Everything under one of them is
+ * scrubbed; no other field ever is, so nothing the server stores or acts on (a model, a folder, an
+ * id, a name, a status) can be changed by a stored value.
+ */
+export const FREE_TEXT_FIELDS: ReadonlySet<string> = new Set([
+  "message",
+  "delta",
+  "text",
+  "detail",
+  "objective",
+  "content",
+  "output",
+  "error",
+  "errorText",
+  "reason",
+  "stderr",
+]);
 
 const scrubbedLeaves = (
   value: unknown,
   scrub: (text: string) => string,
-  path: ReadonlyArray<string>,
+  freeText: boolean,
 ): unknown => {
-  if (typeof value === "string") return EVENT_WORDS.has(value) ? value : scrub(value);
-  if (Array.isArray(value))
-    return value.map((each) => scrubbedLeaves(each, scrub, [...path, "[]"]));
+  if (typeof value === "string") return freeText && !EVENT_WORDS.has(value) ? scrub(value) : value;
+  if (Array.isArray(value)) return value.map((each) => scrubbedLeaves(each, scrub, freeText));
   if (typeof value !== "object" || value === null || !plain(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, each]) => [
       key,
-      spared(path, key) ? each : scrubbedLeaves(each, scrub, [...path, key]),
+      scrubbedLeaves(each, scrub, freeText || FREE_TEXT_FIELDS.has(key)),
     ]),
   );
 };
@@ -68,10 +83,10 @@ const scrubbedLeaves = (
 /**
  * The session's events and failures with every value its shared servers were given replaced by
  * the server's name (`sharedValueScrubber`), whichever agent and whichever field carries it: a
- * notice, an exit reason, a tool's output, a server's stderr in a startup failure. Only free text
- * is scrubbed: never a key, the event's or its chunk's `type` or ids, or a word the event schema
- * fixes (`EVENT_WORDS`), so an event stays the event it was. Should one still not read as an event
- * after its scrub, a notice that something was left out takes its place, never the event as it was.
+ * notice, an exit reason, a tool's output, a server's stderr in a startup failure. Only the text
+ * under `FREE_TEXT_FIELDS` is scrubbed, never a key or a word the event schema fixes
+ * (`EVENT_WORDS`), so an event stays the event it was. Should one still not read as an event after
+ * its scrub, a notice that something was left out takes its place, never the event as it was.
  */
 export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | undefined) => {
   const scrub = sharedValueScrubber(servers);
@@ -88,7 +103,7 @@ export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | 
     event: (event: AgentEvent): AgentEvent => {
       if (!active) return event;
       changed = false;
-      const scrubbed = scrubbedLeaves(event, tracked, []);
+      const scrubbed = scrubbedLeaves(event, tracked, false);
       if (!changed) return event;
       return isEvent(scrubbed) ? scrubbed : LEFT_OUT;
     },

@@ -70,6 +70,13 @@ describe("a session's events with its shared servers' values taken out", () => {
       { type: "status", status: "awaitingApproval" },
       { type: "speed", state: { speed: "standard" } },
     ];
+    for (const [value, event] of [
+      ["claude-sonnet-5-5", { type: "model", model: "claude-sonnet-5-5" }],
+      ["/home/me/code", { type: "cwd", cwd: "/home/me/code/repo/.worktrees/x" }],
+    ] as const) {
+      const scrubbing = sharedValueScrubbing([serverWith({ SETTING: value })]);
+      expect(scrubbing.event(event), value).toBe(event);
+    }
     for (const word of ["completed", "complete", "standard", "awaitingApproval", "interrupt"]) {
       const scrubbing = sharedValueScrubbing([serverWith({ SEARCH_TOKEN: word })]);
       for (const event of events) expect(scrubbing.event(event), word).toBe(event);
@@ -87,7 +94,7 @@ describe("a session's events with its shared servers' values taken out", () => {
         type: "tool-output-available",
         toolCallId: "c1",
         output: {
-          content: [{ type: "synthetic-value-6f1c2a", text: "key synthetic-value-6f1c2a" }],
+          rows: [{ type: "synthetic-value-6f1c2a", value: "key synthetic-value-6f1c2a" }],
         },
       },
     } as const;
@@ -95,7 +102,7 @@ describe("a session's events with its shared servers' values taken out", () => {
       ...output,
       chunk: {
         ...output.chunk,
-        output: { content: [{ type: "<db>", text: "key <db>" }] },
+        output: { rows: [{ type: "<db>", value: "key <db>" }] },
       },
     });
   });

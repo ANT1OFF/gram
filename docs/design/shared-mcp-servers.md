@@ -328,11 +328,11 @@ line:
 - **Nothing an agent says carries a value.** Every event a session sends (a notice, an exit
   reason, a server's stderr in a startup failure), its startup failure, and each connector's
   error pass through one scrubber (`sharedValueScrubber`) that replaces each value the session
-  was given with the server's name. It works on the event's text, never its keys or kinds. A
+  was given with the server's name. It scrubs only free text: message, reasoning and plan text, tool output, and error, notice and exit text. It never touches a field the server stores or acts on (a model, a folder, an id, a name, a status), nor a word the event schema fixes. A tool's input is not scrubbed. A
   value of 8 characters or more that isn't a number or a JSON literal is replaced wherever it
   appears, as given and as JSON and a URL escape it; a shorter one (`READ_ONLY=true`) only after
   its variable's `NAME=` or `NAME:`, and the values row says so. A value re-encoded otherwise
-  (base64, hex, upper case) or cut short is not caught.
+  (base64, hex, upper case), cut short or split across messages is not caught.
 - The values pass through this machine's own host process (`HostSessionOpen`), never a joined
   machine's: `sharedServersForSession` gives a remote session none. A test holds the host
   protocol to it.
