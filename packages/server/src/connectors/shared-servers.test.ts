@@ -365,6 +365,14 @@ describe("the MCP servers Gram gives every agent", () => {
         );
         expect(reopened).toBe(true);
         expect(fake.configReloads).toEqual([]);
+        // Taking it away restarts the session too, so the server stops running there.
+        yield* save([]);
+        yield* waitFor(
+          "the session reopened without the server",
+          fake
+            .latest(thread.id)
+            .pipe(Effect.map((session) => (session.options.sharedMcpServers ?? []).length === 0)),
+        );
       }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });

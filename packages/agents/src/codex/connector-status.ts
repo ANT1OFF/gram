@@ -1,13 +1,9 @@
 import type { SessionMcpServer } from "@gram/contracts";
-import { neutralMcpFolder } from "./mcp-folder.ts";
 import { BUILT_IN_TOGGLE_REASON, type ConnectorStatus } from "../host.ts";
 import type { McpServerConnectionStatus } from "./protocol/v2/McpServerConnectionStatus.ts";
 import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 
-/**
- * A session's server as a thread's `config.mcp_servers` override takes it, on or off; one that
- * carries values runs in Gram's own empty folder (`neutralMcpFolder`), not the session's.
- */
+/** A session's server as a thread's `config.mcp_servers` override takes it, on or off. */
 export const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
   server.type === "http"
     ? { enabled, url: server.url }
@@ -15,7 +11,7 @@ export const codexServerOf = (server: SessionMcpServer, enabled: boolean) =>
         enabled,
         command: server.command,
         args: [...server.args],
-        ...(server.env === undefined ? {} : { env: { ...server.env }, cwd: neutralMcpFolder() }),
+        ...(server.env === undefined ? {} : { env: { ...server.env } }),
       };
 
 /** Why Codex can't reconnect one server on its own. */

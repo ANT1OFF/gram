@@ -4,10 +4,34 @@ import {
   sharedValueScrubber,
   type SessionMcpServer,
 } from "@gram/contracts";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-const decodeEvent = Schema.decodeUnknownOption(AgentEvent);
+const literalsOf = (root: unknown): ReadonlySet<string> => {
+  const seen = new Set<unknown>();
+  const found = new Set<string>();
+  const visit = (node: unknown) => {
+    if (typeof node !== "object" || node === null || seen.has(node)) return;
+    seen.add(node);
+    const fields = Object.entries(node);
+    const literal: unknown = fields.find(([key]) => key === "literal")?.[1];
+    if (
+      fields.some(([key, value]) => key === "_tag" && value === "Literal") &&
+      typeof literal === "string"
+    )
+      found.add(literal);
+    for (const [, value] of fields) visit(value);
+  };
+  visit(root);
+  return found;
+};
+
+/**
+ * Every fixed word an agent event's schema uses (a `type`, a status, a reason, a mode): public
+ * vocabulary, never a secret, and never scrubbed, so no stored value can change one.
+ */
+export const EVENT_WORDS: ReadonlySet<string> = literalsOf(AgentEvent.ast);
+
+const isEvent = Schema.is(AgentEvent);
 
 const LEFT_OUT: AgentEvent = {
   type: "notice",
@@ -20,14 +44,23 @@ const plain = (value: object): boolean => {
   return prototype === Object.prototype || prototype === null;
 };
 
-const scrubbedLeaves = (value: unknown, scrub: (text: string) => string): unknown => {
-  if (typeof value === "string") return scrub(value);
-  if (Array.isArray(value)) return value.map((each) => scrubbedLeaves(each, scrub));
+const spared = (path: ReadonlyArray<string>, key: string): boolean =>
+  (path.length === 0 || (path.length === 1 && path[0] === "chunk")) &&
+  (key === "type" || key === "id" || key.endsWith("Id"));
+
+const scrubbedLeaves = (
+  value: unknown,
+  scrub: (text: string) => string,
+  path: ReadonlyArray<string>,
+): unknown => {
+  if (typeof value === "string") return EVENT_WORDS.has(value) ? value : scrub(value);
+  if (Array.isArray(value))
+    return value.map((each) => scrubbedLeaves(each, scrub, [...path, "[]"]));
   if (typeof value !== "object" || value === null || !plain(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, each]) => [
       key,
-      key === "type" ? each : scrubbedLeaves(each, scrub),
+      spared(path, key) ? each : scrubbedLeaves(each, scrub, [...path, key]),
     ]),
   );
 };
@@ -35,12 +68,16 @@ const scrubbedLeaves = (value: unknown, scrub: (text: string) => string): unknow
 /**
  * The session's events and failures with every value its shared servers were given replaced by
  * the server's name (`sharedValueScrubber`), whichever agent and whichever field carries it: a
- * notice, an exit reason, a tool's output, a server's stderr in a startup failure. Only the
- * event's text is scrubbed, never its keys or kinds; an event the scrub left unreadable is
- * replaced by a notice that something was left out, never passed on as it was.
+ * notice, an exit reason, a tool's output, a server's stderr in a startup failure. Only free text
+ * is scrubbed: never a key, the event's or its chunk's `type` or ids, or a word the event schema
+ * fixes (`EVENT_WORDS`), so an event stays the event it was. Should one still not read as an event
+ * after its scrub, a notice that something was left out takes its place, never the event as it was.
  */
 export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | undefined) => {
   const scrub = sharedValueScrubber(servers);
+  const active = (servers ?? []).some(
+    (server) => Object.keys((server.type === "stdio" ? server.env : undefined) ?? {}).length > 0,
+  );
   let changed = false;
   const tracked = (text: string) => {
     const scrubbed = scrub(text);
@@ -49,10 +86,11 @@ export const sharedValueScrubbing = (servers: ReadonlyArray<SessionMcpServer> | 
   };
   return {
     event: (event: AgentEvent): AgentEvent => {
+      if (!active) return event;
       changed = false;
-      const scrubbed = scrubbedLeaves(event, tracked);
+      const scrubbed = scrubbedLeaves(event, tracked, []);
       if (!changed) return event;
-      return Option.getOrElse(decodeEvent(scrubbed), () => LEFT_OUT);
+      return isEvent(scrubbed) ? scrubbed : LEFT_OUT;
     },
     failure: (error: AgentUnavailable): AgentUnavailable => {
       const message = scrub(error.message);

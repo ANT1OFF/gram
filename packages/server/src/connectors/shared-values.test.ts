@@ -290,6 +290,24 @@ describe("a value an agent echoes back", () => {
   );
 });
 
+describe("a value that is a word agents' events use", () => {
+  it.effect("leaves the session's events whole, so its turn still ends", () =>
+    Effect.gen(function* () {
+      const { save, setValue } = yield* appRpcs;
+      yield* save([SEARCH]);
+      yield* setValue(SEARCH, "SEARCH_TOKEN", "completed");
+      const runtimes = yield* ThreadRuntimes;
+      const { threadId } = yield* opened();
+      const session = yield* (yield* FakeAgentControl).latest(threadId);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "idle after the turn",
+        runtimes.status(threadId).pipe(Effect.map((status) => status === "idle")),
+      );
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+});
+
 describe("a value in an agent's startup failure", () => {
   it.effect("reaches no event or thread, only its server's name", () =>
     Effect.gen(function* () {
@@ -431,7 +449,7 @@ describe("a key store Gram can't use for a shared server's values", () => {
         .pipe(Effect.flip);
       expect(refused.message).toBe(VALUES_NOT_FORGOTTEN);
       expect(sharedMcpServersOf((yield* store.getSettings).agents)).toEqual([]);
-      // The removal still tells every window and restarts the sessions that ran it.
+      // The removal still tells every window.
       expect(events.some((event) => event.type === "settings.changed")).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );

@@ -324,11 +324,7 @@ line:
   project's folder trusted in so many words, the checkout neither someone else's tree nor a
   worktree Gram doesn't vouch for. A folder never asked about counts as not trusted, so the
   values row offers trusting it. Projects added before folder trust existed were all marked
-  trusted when it arrived, so for those the answer was not asked folder by folder. Codex takes a
-  working folder for a server, so there such a server starts in an empty folder Gram owns.
-  Neither Claude Code's nor ACP's stdio config takes one, and wrapping the confirmed command in
-  a launcher would make what runs differ from what was confirmed, so for those agents explicit
-  trust is the whole rule. `valuesWithheld` decides both rules, in one place, and the row lists them.
+  trusted when it arrived, so for those the answer was not asked folder by folder. Explicit trust is the whole rule. A neutral working folder doesn't close this: `npx` walks up from it to the first `node_modules` it finds, so a folder under the shared temp directory hands the choice of program to anyone who can write there. Neither Claude Code's nor ACP's stdio config takes a working folder anyway, and wrapping the confirmed command in a launcher would make what runs differ from what was confirmed. `valuesWithheld` decides both rules, in one place, and the row lists them.
 - **Nothing an agent says carries a value.** Every event a session sends (a notice, an exit
   reason, a server's stderr in a startup failure), its startup failure, and each connector's
   error pass through one scrubber (`sharedValueScrubber`) that replaces each value the session

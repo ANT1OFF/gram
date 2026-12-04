@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { readdirSync } from "node:fs";
 import { harness } from "./session-harness.ts";
 import { CodexHost } from "./session.ts";
 
@@ -89,17 +88,12 @@ describe("CodexHost and the shared MCP servers", () => {
       const started = h.calls.findLast(([method]) => method === "thread/start")![1] as {
         config?: { mcp_servers?: Record<string, unknown> };
       };
-      const search = started.config?.mcp_servers?.["search"] as { cwd?: string } | undefined;
-      expect(search).toEqual({
+      expect(started.config?.mcp_servers?.["search"]).toEqual({
         enabled: true,
         command: "search-mcp",
         args: [],
         env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
-        cwd: expect.any(String),
       });
-      // Started in Gram's own empty folder, not the repository a launcher would resolve from.
-      expect(search?.cwd).not.toBe("/repo");
-      expect(readdirSync(search!.cwd!)).toEqual([]);
     }),
   );
 
