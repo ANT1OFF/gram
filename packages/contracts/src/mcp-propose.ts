@@ -2,8 +2,8 @@ import * as Schema from "effect/Schema";
 import {
   MCP_TARGET_LABEL,
   McpServerConfig,
-  McpTarget,
   type ConfiguredServer,
+  type McpTarget,
 } from "./connectors-config.ts";
 
 export const MCP_SERVER_PROPOSE_TOOL = "mcp_server_propose";
@@ -12,12 +12,19 @@ export const MCP_SERVER_PROPOSE_TOOL = "mcp_server_propose";
 export const McpProposalScope = Schema.Literals(["user", "project"]);
 export type McpProposalScope = typeof McpProposalScope.Type;
 
+/**
+ * The agents a proposal may write to: those whose threads load their own config. Antigravity's
+ * own config is changed from Settings only, as its Gram threads don't load it.
+ */
+export const McpProposeTarget = Schema.Literals(["claude", "codex"]);
+export type McpProposeTarget = typeof McpProposeTarget.Type;
+
 /** `mcp_server_propose`'s arguments. */
 export const McpServerProposeInput = Schema.Struct({
   name: Schema.String,
   /** As Claude Code's `mcpServers` entry: `stdio` with `command`, or `http`/`sse` with `url`. */
   server: McpServerConfig,
-  targets: Schema.NonEmptyArray(McpTarget),
+  targets: Schema.NonEmptyArray(McpProposeTarget),
   /** `user` when absent. */
   scope: Schema.optionalKey(McpProposalScope),
   /** Replace a server of the same name; the card then shows both. */
@@ -43,7 +50,7 @@ export const McpProposalExisting = Schema.Struct({
 export type McpProposalExisting = typeof McpProposalExisting.Type;
 
 export const McpProposalTarget = Schema.Struct({
-  target: McpTarget,
+  target: McpProposeTarget,
   /** "Claude Code", "Codex". */
   label: Schema.String,
   /** Where it is written, in words, with the file or command. */
@@ -81,13 +88,18 @@ export type McpServerProposalCard = typeof McpServerProposalCard.Type;
 export interface McpServerProposal {
   readonly name: string;
   readonly config: McpServerConfig;
-  readonly targets: ReadonlyArray<McpTarget>;
+  readonly targets: ReadonlyArray<McpProposeTarget>;
   readonly scope: McpProposalScope;
   readonly replace: boolean;
   readonly reason: string;
 }
 
-const whereFor = (target: McpTarget, scope: McpProposalScope, name: string, folder: string) =>
+const whereFor = (
+  target: McpProposeTarget,
+  scope: McpProposalScope,
+  name: string,
+  folder: string,
+) =>
   target === "codex"
     ? `Codex's config.toml, [mcp_servers.${name}]: every project, Gram's own Codex home included`
     : scope === "user"

@@ -3,7 +3,9 @@ import {
   InvalidState,
   mcpScopeFor,
   mcpTargetOf,
+  MCP_TARGETS_BY_DEFAULT,
   type AddConnectorPayload,
+  type AgentConfiguredServers,
   type ConfiguredConnectors,
   type ConfiguredConnectorsPayload,
   type CatalogueServer,
@@ -106,6 +108,18 @@ const CONFIGURED: Readonly<Record<McpTarget, ReadonlyArray<ConfiguredServer>>> =
     },
   ],
   codex: [remote("github", "user", true), remote("example", "user", false)],
+  antigravity: [
+    { ...remote("github", "user"), carriesValues: true },
+    {
+      name: "files",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem"],
+      scope: "user",
+      carriesValues: false,
+      disabled: true,
+    },
+  ],
 };
 
 const OPTIONAL_CATALOGUE: ReadonlyArray<CatalogueServer> = [
@@ -125,6 +139,7 @@ export class MockConnectors {
   readonly #configured: Record<McpTarget, ConfiguredServer[]> = {
     claude: [...CONFIGURED.claude],
     codex: [...CONFIGURED.codex],
+    antigravity: [...CONFIGURED.antigravity],
   };
 
   configured(input: ConfiguredConnectorsPayload): ConfiguredConnectors {
@@ -139,18 +154,19 @@ export class MockConnectors {
             ? server
             : { ...server, signedIn },
         );
-    return {
-      agents: [
-        {
-          target: "claude",
-          signIn: "liveOnly",
-          threadlessSignIn: true,
-          claudeAiFrom: "lastSeen",
-          servers: of("claude"),
-        },
-        { target: "codex", signIn: "onRequest", servers: of("codex") },
-      ],
-    };
+    const wanted = input.targets ?? MCP_TARGETS_BY_DEFAULT;
+    const all: ReadonlyArray<AgentConfiguredServers> = [
+      {
+        target: "claude",
+        signIn: "liveOnly",
+        threadlessSignIn: true,
+        claudeAiFrom: "lastSeen",
+        servers: of("claude"),
+      },
+      { target: "codex", signIn: "onRequest", servers: of("codex") },
+      { target: "antigravity", signIn: "never", servers: of("antigravity") },
+    ];
+    return { agents: all.filter((agent) => wanted.includes(agent.target)) };
   }
 
   /**
@@ -207,7 +223,9 @@ export class MockConnectors {
                 transport: config.type,
                 url: config.url,
                 carriesValues: config.headers !== undefined,
-                ...(config.headers === undefined ? { signedIn: false } : {}),
+                ...(config.headers === undefined && target !== "antigravity"
+                  ? { signedIn: false }
+                  : {}),
               }),
         });
       }

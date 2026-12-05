@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { AgentKind, ModelRef } from "./domain.ts";
 import { SettingsPatch } from "./settings.ts";
 import { RuntimeAgent } from "./agent-runtime.ts";
-import { McpTarget } from "./connectors-config.ts";
+import { MCP_CONFIG_LOADED_BY_THREADS, McpTarget, mcpTargetOf } from "./connectors-config.ts";
+import { McpProposeTarget } from "./mcp-propose.ts";
 
 describe("agent harness admission", () => {
   for (const agent of ["claude", "codex"] as const) {
@@ -32,14 +33,19 @@ describe("agent harness admission", () => {
     expect(() => Schema.decodeUnknownSync(RuntimeAgent)("grok")).toThrow();
     expect(() => Schema.decodeUnknownSync(McpTarget)("grok")).toThrow();
   });
-  it("runs Antigravity on its own sign-in, with no managed runtime and no MCP config of Gram's", () => {
+  it("runs Antigravity on its own sign-in, with no managed runtime, its threads loading no MCP config of the person's", () => {
     expect(Schema.decodeUnknownSync(AgentKind)("antigravity")).toBe("antigravity");
     expect(Schema.decodeUnknownSync(ModelRef)({ agent: "antigravity", model: "m" })).toEqual({
       agent: "antigravity",
       model: "m",
     });
     expect(() => Schema.decodeUnknownSync(RuntimeAgent)("antigravity")).toThrow();
-    expect(() => Schema.decodeUnknownSync(McpTarget)("antigravity")).toThrow();
+    // Settings can show and change the person's own agy config, but a thread's servers never come
+    // from it, and an agent can't propose writing to it.
+    expect(Schema.decodeUnknownSync(McpTarget)("antigravity")).toBe("antigravity");
+    expect(mcpTargetOf("antigravity")).toBeUndefined();
+    expect(MCP_CONFIG_LOADED_BY_THREADS.antigravity).toBe(false);
+    expect(() => Schema.decodeUnknownSync(McpProposeTarget)("antigravity")).toThrow();
   });
   it("malformed and unknown harness values fail closed", () => {
     for (const value of ["unknown-agent", "", null, {}, 42])

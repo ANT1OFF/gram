@@ -19,6 +19,9 @@ import { RowContextMenu, RowMenuButton, type RowAction } from "./row-menu";
 
 const CLAUDE_SIGN_IN_AGAIN = "Sign in to Claude again. Run `claude /login`.";
 
+const CELL =
+  "grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-start gap-x-2 @3xl/connectors:flex @3xl/connectors:flex-col @3xl/connectors:items-start @3xl/connectors:gap-1";
+
 /** A sign-in Settings started for a server, with the page to open again while it waits. */
 export interface SignIn {
   readonly url?: string;
@@ -54,13 +57,19 @@ export function Cell({
 }) {
   const label = MCP_TARGET_LABEL[target];
   const server = row.cells[target];
+  const stackedLabel = (
+    <span aria-hidden className="truncate leading-7 text-muted-foreground @3xl/connectors:hidden">
+      {label}
+    </span>
+  );
   if (server === undefined) {
     return (
-      <div role="cell" className="flex min-w-0 items-center">
+      <div role="cell" className={CELL}>
+        {stackedLabel}
         <Button
           size="sm"
           variant="ghost"
-          className="text-muted-foreground"
+          className="justify-self-start text-muted-foreground"
           disabled={busy}
           aria-label={`Add ${row.name} to ${label}`}
           onClick={onAdd}
@@ -113,61 +122,61 @@ export function Cell({
         ]
       : [];
   return (
-    <RowContextMenu
-      actions={actions}
-      render={<div role="cell" className="flex min-w-0 flex-col items-start gap-1" />}
-    >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        {waiting ? (
-          <Spinner aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
-        ) : (
-          <state.icon aria-hidden className={cn("size-icon-row shrink-0", state.tone)} />
-        )}
-        <span className={cn(!signedIn && "text-muted-foreground")}>
-          {waiting ? "Waiting for sign-in…" : state.text}
-        </span>
-        {server.seenAt !== undefined && !waiting && (
-          <span
-            className="text-muted-foreground"
-            title={`As a Claude thread reported it at ${formatMessageTime(Date.parse(server.seenAt))}`}
+    <RowContextMenu actions={actions} render={<div role="cell" className={CELL} />}>
+      {stackedLabel}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 @3xl/connectors:flex-col @3xl/connectors:items-start">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          {waiting ? (
+            <Spinner aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+          ) : (
+            <state.icon aria-hidden className={cn("size-icon-row shrink-0", state.tone)} />
+          )}
+          <span className={cn(!signedIn && "text-muted-foreground")}>
+            {waiting ? "Waiting for sign-in…" : state.text}
+          </span>
+          {server.seenAt !== undefined && !waiting && (
+            <span
+              className="text-muted-foreground"
+              title={`As a Claude thread reported it at ${formatMessageTime(Date.parse(server.seenAt))}`}
+            >
+              as of {agoText(server.seenAt, now)}
+            </span>
+          )}
+          <Badge
+            variant="outline"
+            title={hosted ? "A claude.ai connector: it works in Claude threads only." : undefined}
           >
-            as of {agoText(server.seenAt, now)}
+            {hosted ? "claude.ai" : server.scope}
+          </Badge>
+          <ClaudeAiMarks claudeAi={server.claudeAi} />
+        </div>
+        {server.claudeAi?.claudeSignInRejected === true && (
+          <span className="text-muted-foreground">
+            <CommandText text={CLAUDE_SIGN_IN_AGAIN} />
           </span>
         )}
-        <Badge
-          variant="outline"
-          title={hosted ? "A claude.ai connector: it works in Claude threads only." : undefined}
-        >
-          {hosted ? "claude.ai" : server.scope}
-        </Badge>
-        <ClaudeAiMarks claudeAi={server.claudeAi} />
-      </div>
-      {server.claudeAi?.claudeSignInRejected === true && (
-        <span className="text-muted-foreground">
-          <CommandText text={CLAUDE_SIGN_IN_AGAIN} />
-        </span>
-      )}
-      <div className="flex flex-wrap items-center gap-1 empty:hidden">
-        {waiting && signIn.url !== undefined && (
-          <Button size="sm" variant="ghost" onClick={() => onOpenSignIn(signIn.url!)}>
-            Open page again
-          </Button>
-        )}
-        {!waiting && mayNeedSignIn && !server.disabled && !signInHere && (
-          <span className="text-muted-foreground">Open a Claude thread to sign in</span>
-        )}
-        {!waiting && mayNeedSignIn && !server.disabled && signInHere && (
-          <Button
-            size="sm"
-            variant={server.signedIn === false ? "outline" : "ghost"}
-            disabled={busy}
-            aria-label={`Sign in to ${row.name} in ${label}`}
-            onClick={() => onSignIn(server)}
-          >
-            Sign in
-          </Button>
-        )}
-        <RowMenuButton label={`${row.name} in ${label} actions`} actions={actions} />
+        <div className="flex flex-wrap items-center gap-1 empty:hidden">
+          {waiting && signIn.url !== undefined && (
+            <Button size="sm" variant="ghost" onClick={() => onOpenSignIn(signIn.url!)}>
+              Open page again
+            </Button>
+          )}
+          {!waiting && mayNeedSignIn && !server.disabled && !signInHere && (
+            <span className="text-muted-foreground">Open a Claude thread to sign in</span>
+          )}
+          {!waiting && mayNeedSignIn && !server.disabled && signInHere && (
+            <Button
+              size="sm"
+              variant={server.signedIn === false ? "outline" : "ghost"}
+              disabled={busy}
+              aria-label={`Sign in to ${row.name} in ${label}`}
+              onClick={() => onSignIn(server)}
+            >
+              Sign in
+            </Button>
+          )}
+          <RowMenuButton label={`${row.name} in ${label} actions`} actions={actions} />
+        </div>
       </div>
     </RowContextMenu>
   );

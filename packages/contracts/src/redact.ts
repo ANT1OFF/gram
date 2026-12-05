@@ -53,9 +53,20 @@ const withoutUserinfo = (url: string) => {
     : url;
 };
 
+const safeDecode = (text: string) => {
+  try {
+    return decodeURIComponent(text.replaceAll("+", " "));
+  } catch {
+    return "";
+  }
+};
+
+const QUERY_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,31}$/;
+
 /**
  * A URL with nothing in it that could be a credential: no userinfo, no fragment, and every query
- * value masked whatever its name, since a repo's `.mcp.json` can call a key anything. Token-shaped
+ * value masked whatever its name, since a repo's `.mcp.json` can call a key anything. A query part
+ * with no `=` (a bare token) or a name that isn't a short word is masked whole, and token-shaped
  * text in the path goes too.
  */
 export const presentableUrl = (url: string): string => {
@@ -65,7 +76,20 @@ export const presentableUrl = (url: string): string => {
   } catch {
     return redactText(withoutUserinfo(beforeQuery(url)));
   }
-  const query = [...new Set(parsed.searchParams.keys())].map((key) => `${key}=${MASKED_VALUE}`);
+  const query = [
+    ...new Set(
+      parsed.search
+        .slice(1)
+        .split("&")
+        .filter((part) => part !== "")
+        .map((part) => {
+          const name = part.includes("=") ? safeDecode(part.slice(0, part.indexOf("="))) : "";
+          return QUERY_NAME.test(name) && redactText(name) === name
+            ? `${name}=${MASKED_VALUE}`
+            : MASKED_VALUE;
+        }),
+    ),
+  ];
   return `${parsed.protocol}//${parsed.host}${redactText(parsed.pathname)}${
     query.length === 0 ? "" : `?${query.join("&")}`
   }`;

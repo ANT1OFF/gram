@@ -1,6 +1,7 @@
 import {
   checkSharedServers,
   MASKED_VALUE,
+  MCP_CONFIG_LOADED_BY_THREADS,
   sameSharedServer,
   type AgentConfiguredServers,
   type AgentKind,
@@ -369,7 +370,11 @@ export const rowNotes = (
   leftOutIn: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => {
   const own = agents
-    .filter((agent) => agent.servers.some((each) => each.name === server.name))
+    .filter(
+      (agent) =>
+        MCP_CONFIG_LOADED_BY_THREADS[agent.target] &&
+        agent.servers.some((each) => each.name === server.name),
+    )
     .map((agent) => agentLabel(agent.target));
   return [
     ...(own.length === 0

@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import type { AgentHost } from "../host.ts";
 import { startAcpAgent } from "../acp/connection.ts";
 import { loginShellCli } from "../acp/live.ts";
+import { antigravityMcpConfig } from "./mcp-config.ts";
 import { makeAntigravityHost } from "./session.ts";
 
 export class AntigravityHost extends Context.Service<AntigravityHost, AgentHost>()(
@@ -27,6 +28,11 @@ export interface AntigravityHostLiveConfig {
   readonly shell?: string;
   /** An `agy` to use instead of the one on the login-shell PATH. */
   readonly binaryPath?: string;
+  /**
+   * The person's own Antigravity MCP config (`antigravityMcpConfigFile`), which Settings →
+   * Connectors shows and changes on their word. Gram's threads don't load it. Absent: not offered.
+   */
+  readonly mcpConfigFile?: string;
 }
 
 /**
@@ -46,12 +52,15 @@ export const AntigravityHostLive = (
         shell: config.shell,
         binaryPath: config.binaryPath,
       });
-      return yield* makeAntigravityHost({
+      const host = yield* makeAntigravityHost({
         binary: cli.binary,
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
         args: Effect.succeed(["--gemini-dir", config.geminiDir]),
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),
       });
+      return config.mcpConfigFile === undefined
+        ? host
+        : { ...host, mcpConfig: antigravityMcpConfig(config.mcpConfigFile) };
     }),
   );

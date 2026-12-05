@@ -54,6 +54,13 @@ describe("presentableUrl", () => {
     );
     expect(presentableUrl("not a url //u:pw@host/x?token=abc#f")).toBe("not a url //host/x");
     expect(presentableUrl("//host/path@x")).toBe("//host/path@x");
+    // A bare token, or one standing as a name, shows as nothing of itself.
+    expect(presentableUrl("https://host.example.test/mcp?synthetic-bare-query-value")).toBe(
+      "https://host.example.test/mcp?••••",
+    );
+    expect(
+      presentableUrl("https://host.example.test/mcp?v=1&c2ludGhldGljLXRva2VuLXZhbHVlLWxvbmc=x"),
+    ).toBe("https://host.example.test/mcp?v=••••&••••");
     // Linear in the length of what it can't parse, where a backtracking pattern was quadratic.
     const started = performance.now();
     expect(presentableUrl(`#${"#".repeat(100_000)}`)).toBe("");
