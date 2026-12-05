@@ -347,6 +347,7 @@ export const NOT_LISTED_BY_GATEWAY = GATEWAY_UNLISTED_WARNING;
  */
 export const NOT_LISTED_BY_ACCOUNT = "Not offered by your Claude account; it may not work";
 export const NOT_LISTED_BY_CODEX = "Not listed by your Codex account; it may not work";
+export const NOT_LISTED_BY_ANTIGRAVITY = "Not listed by Antigravity; it may not work";
 
 const baseId = (id: string) => id.replace(/\[1m\]$/i, "");
 
@@ -368,7 +369,7 @@ export const accountModelWarning = (
     ? undefined
     : NOT_LISTED_BY_ACCOUNT;
 
-/** What the picker warns of a model the list lacks: the gateway's word, or the Claude account's. */
+/** What the picker warns of a model the list lacks: the gateway's word, or the agent's. */
 export const unlistedWarning = (
   agent: AgentKind,
   profileId: ProfileId | undefined,
@@ -379,7 +380,9 @@ export const unlistedWarning = (
       ? NOT_LISTED_BY_ACCOUNT
       : agent === "codex"
         ? NOT_LISTED_BY_CODEX
-        : undefined;
+        : agent === "antigravity"
+          ? NOT_LISTED_BY_ANTIGRAVITY
+          : undefined;
 
 /** The section a model the user added in Settings lists under, past the agents' own. */
 export const CUSTOM_GROUP = "Custom";

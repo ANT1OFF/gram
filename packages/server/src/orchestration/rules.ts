@@ -750,7 +750,7 @@ export const rosterText = (
 
 /** An agent kind as prose names it. */
 export const kindName = (kind: AgentKind): string =>
-  kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : kind;
+  kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : (AGENT_NAMES[kind] ?? kind);
 
 export type WorkerModelVerdict =
   | { readonly ok: true }
@@ -811,7 +811,7 @@ export const workerModelVerdict = (
     return {
       ok: false,
       code: "not_admitted",
-      reason: `${model.agent} threads can't be workers yet.`,
+      reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
   const needs = gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });

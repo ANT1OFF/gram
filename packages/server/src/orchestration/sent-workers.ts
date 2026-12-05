@@ -18,6 +18,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 
 import { defineAppTool } from "../app-tools/definition.ts";
+import { AGENT_NAMES } from "../runtime/agent-names.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { SentWorkPort, type SentWorkPortShape } from "../embedding/sent-work-port.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -242,7 +243,11 @@ interface SendWorkerCall {
   readonly workerModel?: { readonly agent: string; readonly model: string };
 }
 
-const agents: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
+const agents: Readonly<Record<string, string>> = {
+  ...AGENT_NAMES,
+  claude: "Claude",
+  codex: "Codex",
+};
 
 const modelLabel = (model: { readonly agent: string; readonly model: string }): string =>
   `${agents[model.agent] ?? model.agent} · ${model.model}`;
