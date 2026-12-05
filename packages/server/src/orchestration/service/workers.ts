@@ -236,7 +236,7 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
           sharers,
         ),
         autonomy: autonomyOf(state.charter),
-        workerModels: yield* rosterFor(thread, state.charter).pipe(
+        workerModels: yield* rosterFor(thread, state.charter, own).pipe(
           Effect.map((here) => rosterOf(here.roster, here.unavailable, here.catalogue)),
         ),
         ...(yield* orchestratorSlot(thread, state)),

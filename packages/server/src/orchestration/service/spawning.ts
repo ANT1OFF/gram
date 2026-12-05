@@ -5,7 +5,6 @@ import {
   AppToolError,
   autonomyOf,
   briefFooterOf,
-  browserUseAllowed,
   type Checkout,
   effectiveCheckout,
   fieldsOf,
@@ -21,7 +20,6 @@ import {
   type Thread,
   type ThreadId,
   type UserInput,
-  workerBrowserOn,
   type WorkspaceId,
   pauseLiftedBy,
 } from "@gram/contracts";
@@ -31,6 +29,7 @@ import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { heldCheckoutPaths } from "../../runtime/create-in-checkout.ts";
+import { workerBrowserProblem } from "../../runtime/browser-status.ts";
 import { selectableModels } from "../../runtime/model-efforts.ts";
 import { limitQueuedNote } from "../../runtime/limit-wait.ts";
 import { finishedWorkers } from "../ledger.ts";
@@ -59,6 +58,7 @@ import {
   workerModel,
   toolError,
   gateHoldsIn,
+  placedModelsOf,
   type OrchestrationKit,
   underKeysOf,
 } from "./kit.ts";
@@ -71,12 +71,7 @@ import type {
   OrchestrationShape,
 } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
-import {
-  admitMachineAcp,
-  admitMachineCodex,
-  admitMachineOpenCode,
-  placedModelsOf,
-} from "./machine-admission.ts";
+import { admitMachineAcp, admitMachineCodex, admitMachineOpenCode } from "./machine-admission.ts";
 import type { Projects } from "./projects.ts";
 import type { HeldSpawns } from "./held-spawns.ts";
 import { spawnRecheckRefusal } from "./spawn-recheck.ts";
@@ -318,12 +313,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
     if (hostId === undefined) return undefined;
     const machine = joinedMachines().find((m) => m.id === hostId);
     if (machine?.via === undefined) return undefined;
-    const rows =
-      chosen.agent === "codex"
-        ? machine.codex?.models
-        : chosen.agent === "opencode"
-          ? machine.opencode?.models
-          : machine.models;
+    const rows = placedModelsOf(machine, chosen.agent);
     return rows === undefined ? undefined : pinRefusal(machine.name, rows, named, chosen);
   };
   const admitMachineModel = (tool: string, hostId: HostId | undefined, chosen: ModelRef) =>
@@ -829,15 +819,12 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           const pinned = relayedPinRefusal(hostId, input.model, chosen);
           if (pinned !== undefined) return yield* toolError(tool, refusal("not_admitted", pinned));
           yield* admitMachineModel(tool, hostId, chosen);
+          const gate = gateOfAutonomy(autonomyOf(state.charter));
           const mode = startModeFor(
             chosen.agent,
             settings,
             state.charter,
-            yield* autoHere(
-              chosen.agent,
-              gateOfAutonomy(autonomyOf(state.charter)),
-              chosen.profileId !== undefined,
-            ),
+            yield* autoHere(chosen.agent, gate, chosen.profileId !== undefined),
           );
           const verdict = workerModelVerdict({
             model: chosen,
@@ -892,16 +879,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                 ? bare
                 : chosen;
           const browserProblem =
-            input.browser !== true
-              ? undefined
-              : !workerBrowserOn(settings)
-                ? "The user hasn't let workers use their browser (Settings › Workspaces), so this worker runs without it."
-                : !browserUseAllowed(settings, model.agent)
-                  ? `${model.agent === "claude" ? "Claude in Chrome" : "Codex computer use"} is off in Settings › Agents, so this worker runs without the browser.`
-                  : model.agent === "codex" &&
-                      gateOfAutonomy(autonomyOf(state.charter)) !== undefined
-                    ? "Codex computer use isn't available under this workspace's outward gate, so this worker runs without the browser."
-                    : undefined;
+            input.browser === true ? workerBrowserProblem(settings, model.agent, gate) : undefined;
           if (browserProblem !== undefined) warnings.push(browserProblem);
           const browser = input.browser === true && browserProblem === undefined;
 
