@@ -26,7 +26,7 @@ export interface ResetPlan {
   readonly files: ReadonlyArray<{ readonly rel: string; readonly content: string }>;
   /** Tests only: how folders are entered, whatever the platform offers. */
   readonly enter?: "handle" | "chdir" | undefined;
-  /** Tests only: before step `at` inside `path`, swaps `path` for a link to `with`. */
+  /** Tests only: before step `at` inside `path`, moves `path` to `<with>.moved` and links it to `with`. */
   readonly swap?: { readonly at: string; readonly path: string; readonly with: string } | undefined;
   /** Tests only: fails step `at`. */
   readonly failAt?: string | undefined;
@@ -70,7 +70,7 @@ export const walkOwnedHome = (
     const depth = swap.path.split("/").length;
     if (target.split("/").slice(0, depth).join("/") !== swap.path) return;
     swapped = true;
-    fs.renameSync(swap.path, `${swap.path}.moved`);
+    fs.renameSync(swap.path, `${swap.with}.moved`);
     fs.symlinkSync(swap.with, swap.path);
   };
   const look = (name: string) => {

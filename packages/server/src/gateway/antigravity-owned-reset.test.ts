@@ -136,7 +136,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
               const exit = yield* Effect.exit(
                 prepareOwnedAntigravityHome(data, home, { HOME: home }),
               );
-              expect(existsSync(`${folder}.moved`)).toBe(true);
+              expect(existsSync(`${theirs}.moved`)).toBe(true);
               if (Exit.isSuccess(exit)) expect(lstatSync(folder).isDirectory()).toBe(true);
               expect(filesUnder(theirs)).toEqual(files.toSorted());
               for (const path of files)
