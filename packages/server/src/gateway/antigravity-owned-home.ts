@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
-import { envWithout, ownedConfigFolder, writePrivate } from "./owned-home.ts";
+import { envWithout, type Kept, resetOwnedHome } from "./owned-home.ts";
 
 /** The folder in Gram's data folder that Gram's Antigravity keeps its config and sessions in. */
 export const ANTIGRAVITY_OWNED_HOME = "antigravity-owned-home";
@@ -34,11 +34,39 @@ export const ownedAntigravitySettings = () => ({
 });
 
 /**
+ * What Gram's Antigravity config folder keeps from one start to the next, by path inside it: the
+ * sessions Gram resumes (each conversation, its artifacts, and the index `session/list` reads); the
+ * CLI's sign-in: the method it recorded (whether it signs in with Google or a `GEMINI_API_KEY` in
+ * its environment) and, on a machine without an OS keyring, its Google token, which Gram never
+ * reads (each kept as a regular file with no other name, never a link); the CLI's installation id;
+ * and its logs and crash reports, which it only writes. None of these is read as settings,
+ * permission rules, hooks, servers, plugins, skills or rules. A session can swap the token for
+ * another account's: the next session then runs as that account, with what it may do unchanged.
+ */
+export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
+  "antigravity-cli/conversations": "folder",
+  "antigravity-cli/brain": "folder",
+  "antigravity-cli/conversation_summaries.db": "file",
+  "antigravity-cli/conversation_summaries.db-wal": "file",
+  "antigravity-cli/conversation_summaries.db-shm": "file",
+  "antigravity-cli/conversation_summaries.db-journal": "file",
+  "antigravity-cli/cache/acp-auth-state.json": "file",
+  "antigravity-cli/antigravity-oauth-token": "file",
+  "antigravity-cli/installation_id": "file",
+  "antigravity-cli/log": "folder",
+  "antigravity-cli/crashes": "folder",
+};
+
+/**
  * Antigravity reads the person's settings, permission rules, hooks, MCP servers, plugins, skills
  * and global rules from `~/.gemini`. Gram runs it on a config folder of its own
- * (`antigravityGeminiDir`) holding only the settings Gram writes; its sign-in stays in the OS
- * keyring, which Gram never touches. `HOME` stays the person's, so the commands the agent runs see
- * it. Returns the environment to start Antigravity with.
+ * (`antigravityGeminiDir`), and at each start empties it of all but the sessions and the CLI's own
+ * bookkeeping (`KEPT_ANTIGRAVITY_STATE`) before writing the settings Gram runs it on, so what a
+ * session wrote there (a server, a hook, a plugin, a rule, a setting) never reaches the next one;
+ * the CLI rebuilds its own state, its built-in skills included, as on a first start. Its sign-in
+ * stays in the OS keyring, or without one in the token file it keeps there, neither of which Gram
+ * reads. `HOME` stays the person's, so the commands the
+ * agent runs see it. Returns the environment to start Antigravity with.
  */
 export const prepareOwnedAntigravityHome = (
   dataDir: string,
@@ -48,24 +76,30 @@ export const prepareOwnedAntigravityHome = (
   Effect.promise(async () => {
     try {
       const realHome = env["HOME"] ?? home;
-      const geminiDir = antigravityGeminiDir(dataDir);
-      await ownedConfigFolder(
-        resolve(dataDir, ANTIGRAVITY_OWNED_HOME),
-        geminiDir,
+      await resetOwnedHome(
+        {
+          data: dataDir,
+          home: ANTIGRAVITY_OWNED_HOME,
+          config: ".gemini",
+          sweep: { in: "config", kept: KEPT_ANTIGRAVITY_STATE },
+          files: [
+            {
+              rel: "antigravity-cli/settings.json",
+              content: `${JSON.stringify(ownedAntigravitySettings(), null, 2)}\n`,
+            },
+            {
+              rel: "config/mcp_config.json",
+              content: `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+            },
+          ],
+        },
         resolve(realHome, ".gemini"),
       );
-      await writePrivate(
-        join(geminiDir, "antigravity-cli", "settings.json"),
-        `${JSON.stringify(ownedAntigravitySettings(), null, 2)}\n`,
-      );
-      await writePrivate(
-        join(geminiDir, "config", "mcp_config.json"),
-        `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
-      );
       return envWithout(env, isInheritedAntigravityConfig);
-    } catch {
+    } catch (error) {
       throw new Error(
-        "Gram could not prepare its Antigravity home. Check the Gram data directory and ~/.gemini.",
+        `Gram could not prepare its Antigravity home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.gemini.`,
+        { cause: error },
       );
     }
   });

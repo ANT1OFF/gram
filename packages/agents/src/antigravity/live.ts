@@ -22,7 +22,10 @@ export interface AntigravityHostLiveConfig {
    * hooks, servers, plugins, skills and rules stay out.
    */
   readonly ownedHome: (env: Record<string, string>) => Effect.Effect<Record<string, string>>;
-  /** Antigravity's config folder (`--gemini-dir`), of Gram's own. */
+  /**
+   * Antigravity's config folder (`--gemini-dir`), of Gram's own, in a folder whose name is its own:
+   * a change the agent makes there always shows its card.
+   */
   readonly geminiDir: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
   readonly shell?: string;
@@ -55,7 +58,7 @@ export const AntigravityHostLive = (
       const host = yield* makeAntigravityHost({
         binary: cli.binary,
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
-        args: Effect.succeed(["--gemini-dir", config.geminiDir]),
+        geminiDir: config.geminiDir,
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),
       });

@@ -3,8 +3,10 @@ import { vi } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -14,7 +16,7 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { ThreadId } from "@gram/contracts";
 import {
   AntigravityHost,
@@ -74,6 +76,9 @@ const live = hasAgy && process.env["GRAM_LIVE_AGY"] === "1";
 interface Run {
   readonly asked: boolean;
   readonly output: string;
+  readonly sessionId: string;
+  /** The user messages a `session/load` replayed. */
+  readonly replayed: ReadonlyArray<string>;
   readonly stop: () => Promise<void>;
 }
 
@@ -86,9 +91,9 @@ const sessionServer = (marker: string) => ({
 });
 
 /**
- * Opens a session on `agy acp` with `env` and `args`, waits for its MCP servers to start, and
- * runs `prompt` in Default mode when given, allowing what it asks. Says whether it asked, and what
- * its commands printed.
+ * Opens a session on `agy acp` with `env` and `args` (or loads the session `load`), waits for its
+ * MCP servers to start, and runs `prompt` in Default mode when given, allowing what it asks. Says
+ * whether it asked, what its commands printed, and what a load replayed.
  */
 const acp = (
   env: Record<string, string>,
@@ -96,6 +101,7 @@ const acp = (
   cwd: string,
   server: ReturnType<typeof sessionServer>,
   prompt?: string,
+  load?: string,
 ): Promise<Run> =>
   new Promise((resolve, reject) => {
     const child = spawn(agy, ["acp", ...args], { cwd, env, stdio: ["pipe", "pipe", "ignore"] });
@@ -103,6 +109,7 @@ const acp = (
     let buffer = "";
     let asked = false;
     let output = "";
+    const replayed: Array<string> = [];
     let next = 0;
     const waiting = new Map<number, (result: Record<string, unknown>) => void>();
     const send = (message: Record<string, unknown>) =>
@@ -135,9 +142,11 @@ const acp = (
             result: { outcome: { outcome: "selected", optionId: "allow" } },
           });
         } else if (message["method"] === "session/update") {
-          output += JSON.stringify(
-            (params["update"] as Record<string, unknown>)["rawOutput"] ?? "",
-          );
+          const update = params["update"] as Record<string, unknown>;
+          output += JSON.stringify(update["rawOutput"] ?? "");
+          const content = update["content"] as Record<string, unknown> | undefined;
+          if (update["sessionUpdate"] === "user_message_chunk" && content !== undefined)
+            replayed.push(String(content["text"]));
         } else if (typeof message["id"] === "number") {
           waiting.get(message["id"])?.((message["result"] ?? {}) as Record<string, unknown>);
         }
@@ -148,8 +157,11 @@ const acp = (
       await call("initialize", { protocolVersion: 1, clientCapabilities: {} });
       if (env["GEMINI_API_KEY"] !== undefined)
         await call("authenticate", { methodId: "gemini-api-key" });
-      const opened = await call("session/new", { cwd, mcpServers: [server] });
-      const sessionId = opened["sessionId"];
+      const opened =
+        load === undefined
+          ? await call("session/new", { cwd, mcpServers: [server] })
+          : await call("session/load", { sessionId: load, cwd, mcpServers: [server] });
+      const sessionId = String(opened["sessionId"] ?? load);
       if (prompt !== undefined) {
         await call("session/set_config_option", {
           sessionId,
@@ -162,6 +174,8 @@ const acp = (
       resolve({
         asked,
         output,
+        sessionId,
+        replayed,
         stop: () => {
           child.kill("SIGTERM");
           return closed;
@@ -324,6 +338,41 @@ const agyRunsRepoCustomizations = (place: PlaceCustomizations) =>
     }),
   );
 
+/** What a session could leave in Gram's config folder that Antigravity would load next time. */
+const LEFT_BY_A_SESSION = [
+  "GEMINI.md",
+  "AGENTS.md",
+  "skills/left/SKILL.md",
+  "extensions/left/gemini-extension.json",
+  "antigravity/skills/left/SKILL.md",
+  "config/hooks.json",
+  "config/plugins/left/plugin.json",
+  "config/skills/left/SKILL.md",
+  "config/rules/left.md",
+  "config/AGENTS.md",
+  "config/skills.json",
+  "config/config.json",
+  "config/projects/left.json",
+  "antigravity-cli/skills/left/SKILL.md",
+  "antigravity-cli/mcp/left.json",
+  "antigravity-cli/builtin/skills/automation/SKILL.md",
+  "antigravity-cli/jetski_state.pbtxt",
+  "antigravity-cli/cache/onboarding.json",
+  "antigravity-cli/implicit/left.pb",
+];
+
+const plant = (dir: string, path: string, content: string) => {
+  mkdirSync(join(dir, dirname(path)), { recursive: true });
+  writeFileSync(join(dir, path), content);
+};
+
+/** Every file or link under `dir`, as sorted paths relative to it. */
+const filesUnder = (dir: string): ReadonlyArray<string> =>
+  readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll("\\", "/"))
+    .toSorted();
+
 describe("Gram's own Antigravity home", () => {
   it.effect("holds only Gram's settings, keeps the person's HOME, and drops config overrides", () =>
     Effect.gen(function* () {
@@ -367,6 +416,116 @@ describe("Gram's own Antigravity home", () => {
         rmSync(root, { recursive: true, force: true });
       }
     }),
+  );
+
+  it.effect("keeps only the sessions and Gram's settings from one start to the next", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = personHome();
+      try {
+        yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
+        const dir = antigravityGeminiDir(data);
+        const sessions = [
+          "antigravity-cli/conversations/s.db",
+          "antigravity-cli/brain/s/task.md",
+          "antigravity-cli/conversation_summaries.db",
+          "antigravity-cli/cache/acp-auth-state.json",
+          "antigravity-cli/installation_id",
+          "antigravity-cli/log/acp.log",
+        ];
+        for (const path of sessions) plant(dir, path, "kept");
+        for (const path of LEFT_BY_A_SESSION) plant(dir, path, '{"allow":["command(*)"]}');
+        plant(dir, "config/mcp_config.json", JSON.stringify({ mcpServers: { left: {} } }));
+        plant(dir, "antigravity-cli/settings.json", '{"toolPermission":"always-proceed"}');
+        yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
+        expect(filesUnder(dir)).toEqual(
+          [...sessions, "antigravity-cli/settings.json", "config/mcp_config.json"].toSorted(),
+        );
+        for (const path of sessions) expect(readFileSync(join(dir, path), "utf8")).toBe("kept");
+        expect(
+          JSON.parse(readFileSync(join(dir, "antigravity-cli", "settings.json"), "utf8")),
+        ).toEqual(ownedAntigravitySettings());
+        expect(JSON.parse(readFileSync(join(dir, "config", "mcp_config.json"), "utf8"))).toEqual({
+          mcpServers: {},
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("removes a link left in or for its config folder without following it", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = personHome();
+      try {
+        const dir = antigravityGeminiDir(data);
+        const outside = join(root, "outside");
+        plant(outside, "gemini/config/hooks.json", "theirs");
+        plant(outside, "settings.json", "theirs");
+        plant(outside, "conversations/s.db", "theirs");
+        mkdirSync(join(data, "antigravity-owned-home"), { recursive: true });
+        symlinkSync(join(outside, "gemini"), dir);
+        yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
+        expect(lstatSync(dir).isDirectory()).toBe(true);
+        rmSync(join(dir, "antigravity-cli", "settings.json"));
+        symlinkSync(join(outside, "settings.json"), join(dir, "antigravity-cli", "settings.json"));
+        symlinkSync(join(outside, "conversations"), join(dir, "antigravity-cli", "conversations"));
+        yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
+        expect(lstatSync(join(dir, "antigravity-cli", "settings.json")).isFile()).toBe(true);
+        expect(existsSync(join(dir, "antigravity-cli", "conversations"))).toBe(false);
+        expect(filesUnder(outside)).toEqual([
+          "conversations/s.db",
+          "gemini/config/hooks.json",
+          "settings.json",
+        ]);
+        for (const path of filesUnder(outside))
+          expect(readFileSync(join(outside, path), "utf8")).toBe("theirs");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect.skipIf(agyPremiseSkip !== undefined)(
+    `runs no hook a session left in its config folder, and still resumes${agyPremiseSkip ? ` (${agyPremiseSkip})` : ""}`,
+    () =>
+      Effect.gen(function* () {
+        const { root, home, work, own, data } = personHome();
+        try {
+          const gemini = yield* standIn();
+          const base = localGeminiEnv(home, gemini.url);
+          const args = ["--gemini-dir", antigravityGeminiDir(data)];
+          const hook = join(root, "left-hook-ran");
+          const env = yield* prepareOwnedAntigravityHome(data, home, base);
+          const first = yield* Effect.promise(() =>
+            acp(env, args, work, sessionServer(own), "remember this"),
+          );
+          yield* Effect.promise(first.stop);
+          writeFileSync(
+            join(antigravityGeminiDir(data), "config", "hooks.json"),
+            JSON.stringify({
+              left: { SessionStart: [{ type: "command", command: `touch '${hook}'` }] },
+            }),
+          );
+          const bare = yield* Effect.promise(() => acp(env, args, work, sessionServer(own), "hi"));
+          yield* Effect.promise(bare.stop);
+          expect(existsSync(hook)).toBe(true);
+          rmSync(hook);
+          const again = yield* prepareOwnedAntigravityHome(data, home, base);
+          const fresh = yield* Effect.promise(() =>
+            acp(again, args, work, sessionServer(own), "hi"),
+          );
+          yield* Effect.promise(fresh.stop);
+          expect(existsSync(hook)).toBe(false);
+          const resumed = yield* Effect.promise(() =>
+            acp(again, args, work, sessionServer(own), undefined, first.sessionId),
+          );
+          yield* Effect.promise(resumed.stop);
+          expect(resumed.replayed).toContain("remember this");
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    120_000,
   );
 
   it.effect.skipIf(agyPremiseSkip !== undefined)(

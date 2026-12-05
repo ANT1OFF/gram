@@ -20,6 +20,7 @@ import {
   antigravityModels,
   antigravityToolName,
   autoAnswer,
+  configFolderName,
   configOption,
   outputText,
   promptUsage,
@@ -193,15 +194,34 @@ const listedModels = async (connection: AcpConnection): Promise<ReadonlyArray<Ag
  * key of a sandbox), driven over the Agent Client Protocol. Antigravity keeps the session; Gram
  * resumes it by id.
  */
-export const makeAntigravityHost = (config: AcpHostConfig): Effect.Effect<AgentHost> =>
-  Effect.succeed(
-    makeAcpHost(config, ANTIGRAVITY, {
+export const makeAntigravityHost = (
+  given: AcpHostConfig & {
+    /**
+     * Antigravity's config folder of Gram's own, which every agent process starts on
+     * (`--gemini-dir`, in place of `args`). A change in the folder Gram keeps it in always shows
+     * its card rather than going through in Bypass or Auto.
+     */
+    readonly geminiDir?: string;
+  },
+): Effect.Effect<AgentHost> => {
+  const { geminiDir, ...rest } = given;
+  const config: AcpHostConfig =
+    geminiDir === undefined ? rest : { ...rest, args: Effect.succeed(["--gemini-dir", geminiDir]) };
+  const guarded = geminiDir === undefined ? [] : [configFolderName(geminiDir)];
+  const spec: AcpAgentSpec = {
+    ...ANTIGRAVITY,
+    autoAnswer: (mode, gate, call, roots, server) =>
+      autoAnswer(mode, gate, call, roots, server, guarded),
+  };
+  return Effect.succeed(
+    makeAcpHost(config, spec, {
       listModels: withAcpAgent(
         config,
-        ANTIGRAVITY,
+        spec,
         homedir(),
         "Couldn't list Antigravity's models",
         listedModels,
       ),
     }),
   );
+};
