@@ -102,6 +102,21 @@ describe("launchIssues", () => {
     ).toEqual(["claude-missing", "git-missing", "gh-signed-out"]);
   });
 
+  it("raises no missing agent when only Antigravity is installed and new threads start on it", () => {
+    const agyOnly = checks({
+      claudeSignIn: "unknown",
+      tools: [
+        { tool: "claude", found: false },
+        codex({ found: false }),
+        { tool: "antigravity", found: true, path: "/opt/bin/agy", version: "1.5.23" },
+        { tool: "git", found: true },
+        { tool: "gh", found: true },
+      ],
+      localAgentsInUse: ["antigravity"],
+    });
+    expect(ids(agyOnly)).toEqual([]);
+  });
+
   it("says once that no agent is installed, instead of naming one the user may not want", () => {
     const neither = checks({
       claudeSignIn: "unknown",
@@ -117,7 +132,7 @@ describe("launchIssues", () => {
     expect(launchIssues(neither)).toEqual([
       {
         id: "agents-missing",
-        text: "Neither Claude Code nor Codex is installed, so no thread can start. Install one, sign in, then re-check.",
+        text: "No agent is installed, so no thread can start. Install Claude Code or Codex (or Antigravity, Grok Build or OpenCode), sign in, then re-check.",
       },
     ]);
   });
@@ -187,6 +202,27 @@ describe("agentStatuses", () => {
       note: "ChatGPT login",
     });
     expect(statusOf(value, "claude").trouble).toBeUndefined();
+  });
+
+  it("shows Antigravity's version with its sign-in unknown, and says it's missing only when in use", () => {
+    const found = checks({
+      tools: [...checks().tools, { tool: "antigravity", found: true, version: "1.5.23" }],
+    });
+    expect(statusOf(found, "antigravity")).toEqual({
+      agent: "antigravity",
+      version: "1.5.23",
+      note: "sign-in unknown",
+    });
+    const missing = checks({ tools: [...checks().tools, { tool: "antigravity", found: false }] });
+    expect(statusOf(missing, "antigravity")).toEqual({
+      agent: "antigravity",
+      note: "not installed",
+    });
+    const inUse = { ...missing, localAgentsInUse: ["antigravity" as const] };
+    expect(statusOf(inUse, "antigravity").trouble).toMatchObject({
+      level: "error",
+      summary: "not installed",
+    });
   });
 
   it("marks a Claude that isn't signed in, with the command that signs it in", () => {

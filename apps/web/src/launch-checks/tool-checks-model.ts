@@ -1,12 +1,60 @@
-import type { ClaudeSignIn, CodexSignIn, LaunchChecks, ToolCheck } from "@gram/contracts";
+import type {
+  AgentKind,
+  ClaudeSignIn,
+  CodexSignIn,
+  LaunchChecks,
+  LaunchTool,
+  ToolCheck,
+} from "@gram/contracts";
 
 import { agentLabel } from "@/agents/agent-label";
 
 import { isOlderVersion } from "./issues";
 
 /** The agents Gram runs itself, whose CLIs the launch checks look for. */
-export type Harness = "claude" | "codex";
-export const HARNESSES: readonly Harness[] = ["claude", "codex"];
+export type Harness = AgentKind;
+export const HARNESSES: readonly Harness[] = ["claude", "codex", "antigravity", "grok", "opencode"];
+
+/**
+ * The agents whose sign-in Gram can't read (a keyring, a login file it leaves alone): installed is
+ * as far as the checks go, and each signs in in a terminal with its own command.
+ */
+export const UNREAD_SIGN_IN = {
+  antigravity: "agy",
+  grok: "grok login",
+  opencode: "opencode auth login",
+} as const satisfies Partial<Record<AgentKind, string>>;
+type UnreadSignIn = keyof typeof UNREAD_SIGN_IN;
+
+/** The command each tool runs as, as Diagnostics names it: its own name but for Antigravity's. */
+export const toolCommand = (tool: LaunchTool): string => (tool === "antigravity" ? "agy" : tool);
+
+const unreadSignIn = (agent: LaunchTool): agent is UnreadSignIn =>
+  Object.hasOwn(UNREAD_SIGN_IN, agent);
+
+function unreadAgentStatus(
+  agent: UnreadSignIn,
+  tool: ToolCheck | undefined,
+  inUse: boolean,
+): AgentStatus {
+  const name = agentLabel(agent);
+  const binary = toolCommand(agent);
+  if (tool?.found === true)
+    return {
+      agent,
+      ...(tool.version === undefined ? {} : { version: tool.version }),
+      note: "sign-in unknown",
+    };
+  if (!inUse) return { agent, note: "not installed" };
+  return {
+    agent,
+    trouble: {
+      level: "error",
+      summary: "not installed",
+      detail: `${name} (\`${binary}\`) isn't on the login-shell PATH, so ${name} threads can't start. Install it, sign in with \`${UNREAD_SIGN_IN[agent]}\`, then re-check.`,
+    },
+  };
+}
 
 interface AgentTrouble {
   readonly level: "error" | "warning";
@@ -133,6 +181,12 @@ export function agentStatuses(checks: LaunchChecks): AgentStatus[] {
         ? { ...status, note: "sign-in unknown" }
         : status;
     }
+    if (unreadSignIn(agent))
+      return unreadAgentStatus(
+        agent,
+        tool(agent),
+        checks.localAgentsInUse?.includes(agent) === true,
+      );
     const status = gatewayAgentStatus(agent, tool(agent), inUse.has(agent));
     if (agent !== "codex" || tool(agent)?.found !== true) return status;
     const signIn = checks.codexSignIn ?? "unknown";
@@ -192,6 +246,7 @@ export function toolSummary(tool: ToolCheck, checks: LaunchChecks): string {
     parts.push(CODEX_SIGN_IN[checks.codexSignIn ?? "unknown"]);
   if (tool.found && tool.tool === "gh")
     parts.push(checks.ghSignedIn ? "signed in" : "not signed in");
+  if (tool.found && unreadSignIn(tool.tool)) parts.push("sign-in unknown");
   if (tool.testedVersion !== undefined) parts.push(`tested with ${tool.testedVersion}`);
   return parts.join(", ");
 }

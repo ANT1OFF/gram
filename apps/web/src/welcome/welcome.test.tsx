@@ -470,6 +470,29 @@ describe("toolRows", () => {
     ]);
     expect(canStart(rows)).toBe(true);
   });
+
+  it("starts with Antigravity alone, whose sign-in it can't read, so it says how to sign in", () => {
+    const onlyAgy: LaunchChecks = {
+      ...checks,
+      claudeSignIn: "unknown",
+      tools: [
+        { tool: "git", found: true, version: "2.47.1" },
+        { tool: "antigravity", found: true, version: "1.5.23" },
+        { tool: "grok", found: false },
+      ],
+    };
+    const rows = toolRows(onlyAgy);
+    expect(rows.map((row) => [row.tool, row.state])).toEqual([
+      ["claude", "optional"],
+      ["codex", "optional"],
+      ["antigravity", "ready"],
+      ["git", "ready"],
+      ["gh", "optional"],
+    ]);
+    expect(rows[2]?.detail).toContain("`agy`");
+    expect(canStart(rows)).toBe(true);
+    expect(runsWith(rows)).toMatchObject({ ready: true, agents: ["antigravity"] });
+  });
 });
 
 const words = (checks: LaunchChecks) => runsWith(toolRows(checks));

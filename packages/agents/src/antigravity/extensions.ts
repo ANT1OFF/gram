@@ -14,14 +14,17 @@ export const configOption = (opened: Json, id: string): Json =>
 
 /**
  * The models a `session/new` lists, as the pickers show them: one per model of its `model` option,
- * with the thinking levels its `availableModels` pair that model with (`<model>-<level>`).
+ * with the thinking levels its `availableModels` pair that model with (`<model>-<level>`). The one
+ * the new session is on is Antigravity's own default.
  */
 export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
   const paired = records(record(opened["models"])["availableModels"]).flatMap((model) => {
     const id = text(model["modelId"]);
     return id === undefined ? [] : [id];
   });
-  return records(configOption(opened, "model")["options"]).flatMap((option): Array<AgentModel> => {
+  const model = configOption(opened, "model");
+  const current = text(model["currentValue"]);
+  return records(model["options"]).flatMap((option): Array<AgentModel> => {
     const id = text(option["value"]);
     if (id === undefined) return [];
     const efforts = paired
@@ -36,6 +39,7 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
         ...(description === undefined ? {} : { description }),
         supportsEffort: efforts.length > 0,
         ...(efforts.length > 0 ? { efforts } : {}),
+        ...(id === current ? { isDefault: true } : {}),
       },
     ];
   });

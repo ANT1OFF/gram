@@ -20,7 +20,10 @@ export { type Json, record, text };
 
 const EFFORTS: ReadonlySet<string> = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 
-/** The models an `initialize` or `session/new` lists, as the pickers show them. */
+/**
+ * The models an `initialize` or `session/new` lists, as the pickers show them, the one it is on
+ * (`currentModelId`) as Grok Build's own default.
+ */
 export const grokModels = (state: Json): ReadonlyArray<AgentModel> =>
   (Array.isArray(state["availableModels"]) ? state["availableModels"] : [])
     .map(record)
@@ -41,6 +44,7 @@ export const grokModels = (state: Json): ReadonlyArray<AgentModel> =>
           ...(description === undefined ? {} : { description }),
           supportsEffort: meta["supportsReasoningEffort"] === true && efforts.length > 0,
           ...(efforts.length > 0 ? { efforts } : {}),
+          ...(id === text(state["currentModelId"]) ? { isDefault: true } : {}),
         },
       ];
     });

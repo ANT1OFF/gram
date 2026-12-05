@@ -1,4 +1,9 @@
-import { localSubscriptionDefault, type AgentModel, type ModelRef } from "@gram/contracts";
+import {
+  localSubscriptionDefault,
+  type AgentModel,
+  type LaterDefaultAgent,
+  type ModelRef,
+} from "@gram/contracts";
 
 import type { AgentChoice } from "./agent-fields";
 
@@ -7,8 +12,9 @@ export const choiceFromModel = (
   selected: ModelRef | undefined,
   claude?: readonly AgentModel[],
   codex?: readonly AgentModel[],
+  later?: Partial<Record<LaterDefaultAgent, readonly AgentModel[] | undefined>>,
 ): AgentChoice => {
-  const model = selected ?? localSubscriptionDefault(claude, codex);
+  const model = selected ?? localSubscriptionDefault(claude, codex, later);
   return model === undefined
     ? { agent: "claude", model: "", speed: "standard" }
     : {

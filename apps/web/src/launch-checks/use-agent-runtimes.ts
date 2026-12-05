@@ -1,4 +1,5 @@
 import type {
+  AgentKind,
   AgentRuntime,
   AgentRuntimes,
   CliUpdateState,
@@ -14,6 +15,10 @@ import { LAUNCH_CHECKS_KEY, useLaunchChecks } from "./use-launch-checks";
 
 export const AGENT_RUNTIMES_KEY = ["agentRuntime.list"] as const;
 
+/** Whether Gram keeps a runtime for `agent`: finds its releases, and can update its CLI. */
+export const isRuntimeAgent = (agent: AgentKind): agent is RuntimeAgent =>
+  agent === "claude" || agent === "codex";
+
 /**
  * Each agent CLI's runtime, fetched in the background once Settings → Agents or a launch-check
  * Update shows, and `recheck` to probe the machine again. The server reads vendor releases rarely
@@ -21,7 +26,7 @@ export const AGENT_RUNTIMES_KEY = ["agentRuntime.list"] as const;
  */
 export function useAgentRuntimes(): {
   runtimes: AgentRuntimes | undefined;
-  byAgent: (agent: RuntimeAgent) => AgentRuntime | undefined;
+  byAgent: (agent: AgentKind) => AgentRuntime | undefined;
   recheck: () => Promise<void>;
 } {
   const api = useApi();
@@ -40,7 +45,7 @@ export function useAgentRuntimes(): {
     await recheckLaunch();
   }, [api, client, recheckLaunch]);
   const byAgent = useCallback(
-    (agent: RuntimeAgent) => data?.agents.find((runtime) => runtime.agent === agent),
+    (agent: AgentKind) => data?.agents.find((runtime) => runtime.agent === agent),
     [data],
   );
   return { runtimes: data, byAgent, recheck };
@@ -80,13 +85,14 @@ export function useRuntimeInstall(agent: RuntimeAgent, enabled: boolean) {
 /**
  * The update of the user's own CLI for `agent`, live from its feed. When a run settles, the server
  * has probed the CLI again, so the runtime listing and the launch checks are read again and the
- * row shows the version now installed.
+ * row shows the version now installed. An agent Gram updates no CLI of has no feed.
  */
-export function useCliUpdate(agent: RuntimeAgent) {
+export function useCliUpdate(agent: AgentKind) {
   const api = useApi();
   const client = useQueryClient();
   const [state, setState] = useState<CliUpdateState>();
   useEffect(() => {
+    if (!isRuntimeAgent(agent)) return;
     const abort = new AbortController();
     let last: CliUpdateState["state"] | undefined;
     void (async () => {

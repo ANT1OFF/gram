@@ -13,6 +13,7 @@ import type { ManagedRuntimesShape } from "../agent-runtime/service.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { AgentHosts } from "../runtime/agent-hosts.ts";
 import { admittedForRole } from "../orchestration/rules.ts";
+import { AGENT_NAMES } from "../runtime/agent-names.ts";
 import { installedDreamSupport } from "./dream.ts";
 
 const unknown = (reason: string): FeatureSupport => ({ state: "unknown", reason });
@@ -20,7 +21,10 @@ const unknown = (reason: string): FeatureSupport => ({ state: "unknown", reason 
 const localAvailability = (model: ModelRef, checks: LaunchChecks): HarnessAvailability => {
   const tool = checks.tools.find((row) => row.tool === model.agent);
   if (tool?.found === false)
-    return { state: "missing", reason: `Install ${model.agent} in Settings → Agents, then retry.` };
+    return {
+      state: "missing",
+      reason: `Install ${AGENT_NAMES[model.agent]} in Settings → Agents, then retry.`,
+    };
   if (tool === undefined)
     return { state: "unknown", reason: "The selected CLI has not been checked yet." };
   if (tool.unusable !== undefined)

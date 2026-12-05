@@ -384,12 +384,16 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads (see
 [Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
-explain login/retry. New defaults come from CLI discovery; an explicit saved model,
-effort, speed or gateway profile remains authoritative. **Retry models** and
-**Re-check** refresh discovery after login changes without interrupting held Codex
-sessions. Codex checks account status and follows all model pages; known sign-out
-errors withdraw stale listings. Diagnostics distinguishes ChatGPT login, API-key
-billing, signed-out and unknown status. A listing or support check is not account
+explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
+neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
+explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
+**Re-check** refresh discovery after login changes, every agent's model list included, without
+interrupting held Codex sessions. Codex checks account status and follows all model pages; known
+sign-out errors withdraw stale listings. Diagnostics distinguishes ChatGPT login, API-key
+billing, signed-out and unknown status. Settings → Agents, Diagnostics → Tools and the welcome
+also look for `agy`, `grok` and `opencode` and show the version found; their sign-ins live where
+Gram doesn't read (a keyring, a login file), so they show as unknown, and any one of them installed
+is enough to start a thread. A listing or support check is not account
 entitlement, remaining quota or proof that a turn will succeed.
 
 Subscription limits come from CLI-owned account queries at startup and about every
