@@ -1,0 +1,207 @@
+// An Antigravity worker or orchestrator never runs under an outward gate, at whichever point its
+// session opens: revival, a lowered charter, the decision hook, a model switch.
+import { describe, expect, it } from "@effect/vitest";
+import type { ThreadId } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import { afterAll, vi } from "vitest";
+import { DecisionHook } from "../embedding/decision-hook.ts";
+import { hasGit } from "../git/test-repo.ts";
+import { threadHandlers } from "../rpc/handlers/threads.ts";
+import { FakeAgentControl } from "../runtime/fake-agent.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { inServer } from "./service-kit.ts";
+import {
+  atAutonomy,
+  completeTurn,
+  makeWorld,
+  openOrchestrator,
+  serverLayer,
+  settle,
+  spawn,
+  stopSilently,
+  waitReal,
+  waitStatus,
+} from "./test-harness.ts";
+
+vi.hoisted(() => vi.stubEnv("GRAM_ROLE_AGENTS", "antigravity"));
+afterAll(() => vi.unstubAllEnvs());
+
+const ANTIGRAVITY = { agent: "antigravity", model: "fake-opus" } as const;
+const FULL_ONLY = /Antigravity runs as a worker only at Full autonomy/;
+
+/** The sessions opened for `threadId` under any outward gate. */
+const gatedOpens = (threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const fake = yield* FakeAgentControl;
+    return fake.sessions.filter(
+      (session) =>
+        session.options.threadId === threadId && session.options.outwardGate !== undefined,
+    );
+  });
+
+/** Waits for the thread to be in error, with `why` in its summary. */
+const refusedWith = (threadId: ThreadId, why: RegExp) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const summary = yield* waitReal(
+      "the refused open",
+      Effect.map(runtimes.summaryOf(threadId), (each) =>
+        each?.status === "error" ? each : undefined,
+      ),
+    );
+    expect(JSON.stringify(summary)).toMatch(why);
+    return summary;
+  });
+
+/** A Full workspace whose orchestrator spawned an Antigravity worker, idle after its brief. */
+const fullWorker = (world: Parameters<typeof openOrchestrator>[0]) =>
+  Effect.gen(function* () {
+    const { thread } = yield* openOrchestrator(world);
+    const session = yield* atAutonomy(thread, "full", { workerModels: [ANTIGRAVITY] });
+    const worker = yield* spawn(session, { feature: "gated-open" });
+    expect(worker.session.options).toMatchObject({ audience: "worker", model: ANTIGRAVITY });
+    expect(worker.session.options.outwardGate).toBeUndefined();
+    yield* worker.session.callTool("report", { state: "progress", summary: "Started." });
+    yield* completeTurn(worker.session);
+    yield* waitStatus(worker.thread.id, "idle");
+    return { thread, worker };
+  });
+
+describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
+  it.effect("won't lower autonomy while a Full Antigravity worker rests", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const { thread, worker } = yield* fullWorker(world);
+        expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
+        const refused = yield* Effect.flip(atAutonomy(thread, "supervised"));
+        expect(refused.message).toMatch(/can't enforce its approval policy/);
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps an archived Full worker from opening under the gate after autonomy is lowered",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { thread, worker } = yield* fullWorker(world);
+          expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
+          yield* runtimes.updateThread(worker.thread.id, (t) => ({ ...t, parked: true }));
+          yield* atAutonomy(thread, "supervised");
+          yield* runtimes.updateThread(worker.thread.id, (t) => ({ ...t, parked: false }));
+          const refused = yield* Effect.flip(
+            runtimes.send(worker.thread.id, { text: "Carry on." }),
+          );
+          expect(refused.message).toMatch(FULL_ONLY);
+          expect(yield* gatedOpens(worker.thread.id)).toEqual([]);
+          expect(yield* runtimes.status(worker.thread.id)).toBe("cold");
+        }),
+      ),
+  );
+
+  it.effect("cuts off a completed worker's Full turn when autonomy is lowered", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const { thread, worker } = yield* fullWorker(world);
+        yield* runtimes.markCompleted(worker.thread.id, "user");
+        yield* runtimes.send(worker.thread.id, { text: "One more thing." });
+        yield* waitStatus(worker.thread.id, "running");
+
+        yield* atAutonomy(thread, "supervised");
+        yield* waitReal(
+          "the interrupt",
+          Effect.sync(() => worker.session.interrupts > 0),
+        );
+        yield* refusedWith(worker.thread.id, FULL_ONLY);
+        expect(yield* gatedOpens(worker.thread.id)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "refuses a model switch into Antigravity under the gate, at the check and at open",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const handlers = yield* threadHandlers;
+          const { session } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "switch-in" });
+          expect(worker.session.options.outwardGate).toBe("irreversible");
+          yield* stopSilently(worker.session);
+          yield* waitStatus(worker.thread.id, "idle");
+
+          const checked = yield* Effect.flip(
+            handlers["thread.startFreshOn"]({ threadId: worker.thread.id, model: ANTIGRAVITY }),
+          );
+          expect(checked.message).toMatch(/cannot enforce Gram's outward approval gate/);
+          // Past the check (a caller that skips it), the open itself refuses.
+          const fresh = yield* Effect.exit(runtimes.startFreshOn(worker.thread.id, ANTIGRAVITY));
+          yield* settle;
+          const opened = (yield* gatedOpens(worker.thread.id)).filter(
+            (each) => each.options.model?.agent === "antigravity",
+          );
+          expect(opened).toEqual([]);
+          expect(JSON.stringify(fresh)).toMatch(FULL_ONLY);
+        }),
+      ),
+  );
+});
+
+describe.skipIf(!hasGit)("Antigravity sessions under the decision hook", () => {
+  it.effect(
+    "refuses a Full worker's open while the hook is on, and one that turns on as it opens",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        let on = false;
+        const hook = Layer.succeed(DecisionHook)({
+          enabled: Effect.sync(() => on),
+          decide: () => Effect.succeed({ id: "", decision: "allow" }),
+        });
+        yield* Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const runtimes = yield* ThreadRuntimes;
+          const { thread, worker } = yield* fullWorker(world);
+
+          // On before the open: refused there, in the hook's words.
+          on = true;
+          expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
+          const refused = yield* Effect.flip(
+            runtimes.send(worker.thread.id, { text: "Under the hook." }),
+          );
+          expect(refused.message).toMatch(/its host's policy asks before actions leave/);
+          expect(yield* gatedOpens(worker.thread.id)).toEqual([]);
+
+          // On while it opens: the opened session is never admitted. The fake's open waits on the
+          // test clock, so the hook turns on after the open was decided and before it returns.
+          on = false;
+          yield* fake.setOpenDelay("1 second");
+          const opens = fake.sessions.length;
+          yield* Effect.forkScoped(runtimes.startSession(worker.thread.id).pipe(Effect.ignore));
+          yield* waitStatus(worker.thread.id, "starting");
+          on = true;
+          yield* TestClock.adjust("1 second");
+          const late = yield* waitReal(
+            "the late session",
+            Effect.sync(() =>
+              fake.sessions.slice(opens).find((s) => s.options.threadId === worker.thread.id),
+            ),
+          );
+          yield* waitReal(
+            "the late session closed",
+            Effect.sync(() => late.closed),
+          );
+          expect(late.options.outwardGate).toBeUndefined();
+          expect(late.sent).toEqual([]);
+          yield* refusedWith(worker.thread.id, /its host's policy asks before actions leave/);
+          expect(thread.role).toBe("orchestrator");
+        }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
+      }),
+  );
+});

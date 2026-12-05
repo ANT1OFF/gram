@@ -24,6 +24,8 @@ import {
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import type { DecisionHookShape } from "../embedding/decision-hook.ts";
+import { gatedRoleRefusal, holdsNoGate } from "../orchestration/gate-needs.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import {
   sharedSeal,
@@ -175,6 +177,8 @@ export interface SessionPolicyDeps {
   readonly values?: SharedValueStore;
   /** The OAuth sign-ins to shared servers; this process's own by default. */
   readonly signIns?: SharedSignIns;
+  /** The deployment's decision hook, which gates every session but a dream's while it is on. */
+  readonly decisions?: DecisionHookShape | undefined;
 }
 
 /**
@@ -186,6 +190,7 @@ export const makeSessionPolicy = ({
   seal = sharedSeal(),
   values = sharedValueStore(),
   signIns = sharedSignIns(),
+  decisions,
 }: SessionPolicyDeps) => {
   const { resumeOptions } = makeResumePlans({ store });
   let sessionPolicy: SessionPolicyPort | undefined;
@@ -278,6 +283,26 @@ export const makeSessionPolicy = ({
                 ),
           ),
         );
+
+  const openingPolicy = (thread: Thread) =>
+    Effect.gen(function* () {
+      const policy = yield* policyFor(thread);
+      const hooked =
+        decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
+      const refused = gatedRoleRefusal(thread, hooked ? "all" : policy.outwardGate, hooked);
+      if (refused === undefined) return { policy, hooked };
+      return yield* new AgentUnavailable({
+        agent: thread.model.agent,
+        reason: "startup-failed",
+        message: refused,
+      });
+    });
+
+  const stillAdmitted = (threadId: ThreadId): Effect.Effect<void, AgentUnavailable> =>
+    Effect.gen(function* () {
+      const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
+      if (holdsNoGate(thread.model.agent)) yield* openingPolicy(thread);
+    });
 
   const opening = (thread: Thread): Effect.Effect<void, AgentUnavailable> =>
     Effect.andThen(admitted(thread), told(thread));
@@ -379,7 +404,15 @@ export const makeSessionPolicy = ({
       }),
   };
 
-  return { policyFor, opening, modeAfterSwitch, switchHandoff, methods };
+  return {
+    policyFor,
+    openingPolicy,
+    stillAdmitted,
+    opening,
+    modeAfterSwitch,
+    switchHandoff,
+    methods,
+  };
 };
 
 /** What `makeSessionPolicy` gives the rest of `ThreadRuntimes`. */

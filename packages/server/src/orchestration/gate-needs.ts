@@ -1,5 +1,6 @@
 import type { OutwardGate } from "@gram/agents";
-import type { ModelRef, PermissionMode } from "@gram/contracts";
+import type { AgentKind, ModelRef, PermissionMode, Thread } from "@gram/contracts";
+import { AGENT_NAMES } from "../runtime/agent-names.ts";
 
 /** What a gated thread would need to open a session that can enforce the gate. */
 export type GateNeed = "home" | "harness" | "mode";
@@ -19,10 +20,19 @@ export interface GateNeedsInput {
   readonly codexHome?: "user" | "owned" | "gateway" | undefined;
 }
 
+const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok"];
+
+/**
+ * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
+ * harness-wide gaps. In Antigravity's and Grok Build's Auto and Bypass some external connector
+ * calls run without reaching Gram, and Grok Build can pass a lasting approval back to its CLI.
+ */
+export const holdsNoGate = (agent: AgentKind): boolean => HOLDS_NO_GATE.includes(agent);
+
 /**
  * What a gated thread lacks, shared by worker spawn, model changes and lowering autonomy.
  * The native Codex gate needs a prepared home. Antigravity and Grok Build have harness-wide gaps
- * in outward approval coverage, so changing the thread's mode cannot qualify either one.
+ * in outward approval coverage (`holdsNoGate`), so changing the thread's mode cannot qualify either.
  */
 export const gateNeeds = (input: GateNeedsInput): GateNeed | undefined => {
   if (input.gate === undefined) return undefined;
@@ -34,5 +44,29 @@ export const gateNeeds = (input: GateNeedsInput): GateNeed | undefined => {
     return "home";
   }
   if (input.gateHoldsInMode) return undefined;
-  return agent === "antigravity" || agent === "grok" ? "harness" : "mode";
+  return holdsNoGate(agent) ? "harness" : "mode";
+};
+
+/**
+ * Why a session for `thread` may not open under `gate`, the gate it would actually open with: its
+ * policy's (`outwardGateFor`, a profile's), or the decision hook's (`hooked`), which gates every
+ * session whatever the workspace's autonomy. An orchestrator or a worker on a harness that holds no
+ * gate (`holdsNoGate`) runs only where no gate applies. Asked at every open, so a revival, a
+ * reopen, a boot, an adoption, a model switch or a lowered charter can't bring one back under a
+ * gate it can't hold. A plain thread, a dream and every other harness are left to their policy.
+ */
+export const gatedRoleRefusal = (
+  thread: Pick<Thread, "role" | "spawnedBy" | "model">,
+  gate: OutwardGate | undefined,
+  hooked: boolean,
+): string | undefined => {
+  if (gate === undefined || !holdsNoGate(thread.model.agent)) return undefined;
+  const orchestrator = thread.role === "orchestrator";
+  if (!orchestrator && thread.spawnedBy === undefined) return undefined;
+  const name = AGENT_NAMES[thread.model.agent];
+  const who = orchestrator ? "a workspace's orchestrator" : "a worker";
+  const why = `${name} cannot enforce Gram's outward approval gate for actions through external connectors.`;
+  return hooked
+    ? `${name} can't run as ${who} on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${why} Switch this thread to Claude Code or Codex.`
+    : `${name} runs as ${who} only at Full autonomy, and this thread would open under the outward approval gate. ${why} Set the workspace's autonomy to Full, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code or Codex.`;
 };
