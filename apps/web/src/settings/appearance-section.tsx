@@ -96,8 +96,7 @@ function AppearancePage({ preview }: { preview: boolean }) {
         <ReadingSection />
       </SettingsGroup>
       {preview ? (
-        <div className="grid gap-6 @3xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-          {palette}
+        <>
           <SearchScope
             label="Preview"
             className="grid content-start gap-4 @xl:grid-cols-[14rem_minmax(0,1fr)]"
@@ -105,7 +104,8 @@ function AppearancePage({ preview }: { preview: boolean }) {
             <SidebarSample />
             <ToolCardSample />
           </SearchScope>
-        </div>
+          {palette}
+        </>
       ) : (
         palette
       )}
@@ -252,32 +252,34 @@ function PaletteControls({
   const shownMode = attrs["data-mode"];
   return (
     <SearchScope label="Palette" className="flex flex-col gap-5">
-      <Control
-        label="Palette"
-        keywords={["theme", "colour", "color", "custom palette", "edit palette"]}
-        hint={PALETTE_HINT}
-        hintFirst
-      >
-        <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
-          {choices.map((choice) => (
-            <PaletteCard
-              key={choice.id}
-              choice={choice}
-              palette={palettes.find((p) => p.id === shownHalf(choice, shownMode))}
-              selected={
-                choice.ids.includes(prefs.palette) || choice.ids.includes(attrs["data-palette"])
-              }
-              onSelect={(event) =>
-                switchTheme({ palette: shownHalf(choice, attrs["data-mode"]) }, originOf(event))
-              }
-            />
-          ))}
-        </div>
-        <Button size="xs" variant="ghost" className="self-start" onClick={onEditColours}>
-          Edit colours…
-        </Button>
-      </Control>
-      <GradientPaletteControl editing={gradientEditing} onEdit={onEditGradient} />
+      <div className="grid gap-6 @3xl:grid-cols-2">
+        <Control
+          label="Palette"
+          keywords={["theme", "colour", "color", "custom palette", "edit palette"]}
+          hint={PALETTE_HINT}
+          hintFirst
+        >
+          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
+            {choices.map((choice) => (
+              <PaletteCard
+                key={choice.id}
+                choice={choice}
+                palette={palettes.find((p) => p.id === shownHalf(choice, shownMode))}
+                selected={
+                  choice.ids.includes(prefs.palette) || choice.ids.includes(attrs["data-palette"])
+                }
+                onSelect={(event) =>
+                  switchTheme({ palette: shownHalf(choice, attrs["data-mode"]) }, originOf(event))
+                }
+              />
+            ))}
+          </div>
+          <Button size="xs" variant="ghost" className="self-start" onClick={onEditColours}>
+            Edit colours…
+          </Button>
+        </Control>
+        <GradientPaletteControl editing={gradientEditing} onEdit={onEditGradient} />
+      </div>
 
       <AppIconControl />
     </SearchScope>
