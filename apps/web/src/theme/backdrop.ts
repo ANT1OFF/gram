@@ -85,31 +85,10 @@ export function syncLookStyle(
   const styles = choices.surfaceStyles;
   latestSurfaceStyles.set(doc, styles);
   if (styles)
-    void Promise.all([import("./surface-style"), import("./backdrop-gradient")]).then(
-      ([loaded, gradients]) => {
-        if (latestSurfaceStyles.get(doc) !== styles) return;
-        const backdrop = attrs["data-backdrop"];
-        const gradient = gradients.gradientFor(
-          backdrop,
-          parseGradientColors(choices.gradientColors),
-        );
-        const shown =
-          gradient && palette
-            ? gradients.showGradient(
-                palette,
-                gradient,
-                {
-                  depth: choices.gradientDepth ?? "auto",
-                  match: choices.gradientMatch ?? true,
-                  texture: choices.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
-                  cards: choices.gradientCards ?? GRADIENT_CARDS.default,
-                },
-                attrs["data-palette"].includes(ACCENT_SEPARATOR),
-              )
-            : undefined;
-        writeStyle(doc, SURFACE_STYLE_ID, loaded.surfaceCss(palette, styles, shown));
-      },
-    );
+    void import("./surface-style").then((loaded) => {
+      if (latestSurfaceStyles.get(doc) === styles)
+        writeStyle(doc, SURFACE_STYLE_ID, loaded.surfaceCssOver(palette, styles, choices, attrs));
+    });
   else writeStyle(doc, SURFACE_STYLE_ID, "");
 
   const scene = attrs["data-backdrop"];

@@ -1,6 +1,6 @@
 import { hexToOklch, oklchToHex, type Mode } from "@gram/themes";
 
-import type { SurfacePart, SurfaceStyle } from "./theme";
+import type { SurfacePart, SurfaceStyle } from "./surface-prefs";
 
 /** What a look is drawn from: the palette's surfaces and the colours behind each part. */
 export interface LookGround {

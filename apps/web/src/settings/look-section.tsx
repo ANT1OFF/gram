@@ -35,13 +35,12 @@ import { themeStore, useThemeStore } from "@/theme/store";
 import { lookById } from "@/theme/surface-looks";
 import { lookGround } from "@/theme/surface-style";
 import { renderedPalette } from "@/theme/backdrop";
+import { formatSurfaceStyles, surfaceLook } from "@/theme/surface-prefs";
 import {
   formatGradientColors,
-  formatSurfaceStyles,
   parseGradientColors,
   SIDEBAR_ICON_PREFS,
   SIDEBAR_PREFS,
-  surfaceLook,
   type BackdropPref,
   type SidebarIconsPref,
   type SidebarPref,

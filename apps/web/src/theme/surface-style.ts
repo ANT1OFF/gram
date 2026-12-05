@@ -1,7 +1,18 @@
-import { composite, derivePalette, ensureContrast, luminance, type Palette } from "@gram/themes";
+import {
+  ACCENT_SEPARATOR,
+  composite,
+  DEFAULT_GRADIENT_TEXTURE,
+  derivePalette,
+  ensureContrast,
+  GRADIENT_CARDS,
+  luminance,
+  type Palette,
+} from "@gram/themes";
 
-import type { ShownGradient } from "./backdrop-gradient";
+import type { LookChoices } from "./backdrop";
+import { gradientFor, showGradient, type ShownGradient } from "./backdrop-gradient";
 import { lookById, type LookGround } from "./surface-looks";
+import { parseGradientColors, type ThemeAttributes } from "./theme";
 import {
   parseSurfaceStyles,
   SURFACE_PARTS,
@@ -9,7 +20,7 @@ import {
   type SurfacePart,
   type SurfaceStyle,
   type SurfaceStyles,
-} from "./theme";
+} from "./surface-prefs";
 
 const SELECTOR: Record<SurfacePart, string> = {
   card: ':is(.bg-card, [data-surface="card"])',
@@ -171,4 +182,29 @@ export function surfaceCss(
     const css = style ? partCss(part, style, drawn, ground[BEHIND[part]]) : "";
     return css ? [css] : [];
   }).join("\n");
+}
+
+/** The surface styles' CSS over the gradient `choices` and `attrs` show behind them. */
+export function surfaceCssOver(
+  palette: Palette | undefined,
+  stored: string,
+  choices: LookChoices,
+  attrs: Pick<ThemeAttributes, "data-backdrop" | "data-palette">,
+) {
+  const gradient = gradientFor(attrs["data-backdrop"], parseGradientColors(choices.gradientColors));
+  const shown =
+    gradient && palette
+      ? showGradient(
+          palette,
+          gradient,
+          {
+            depth: choices.gradientDepth ?? "auto",
+            match: choices.gradientMatch ?? true,
+            texture: choices.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
+            cards: choices.gradientCards ?? GRADIENT_CARDS.default,
+          },
+          attrs["data-palette"].includes(ACCENT_SEPARATOR),
+        )
+      : undefined;
+  return surfaceCss(palette, stored, shown);
 }

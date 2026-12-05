@@ -104,98 +104,29 @@ export function parseChartColors(value: string | undefined): (string | null)[] {
 export const formatChartColors = (colors: readonly (string | null)[]) =>
   colors.some(Boolean) ? colors.map((color) => color ?? "").join(",") : "";
 
-/** The parts of the window a person can colour, see through and blur on their own. */
-export const SURFACE_PARTS = ["card", "sidebar", "topbar"] as const;
-export type SurfacePart = (typeof SURFACE_PARTS)[number];
-/** One part's own look: a colour, an opacity in percent and a blur in px, each optional. */
-export type SurfaceStyle = { color?: string; opacity?: number; blur?: number };
-export type SurfaceStyles = Partial<Record<SurfacePart, SurfaceStyle>>;
-/** The blur a part may ask for, in px. */
-export const SURFACE_BLUR = { least: 0, most: 40 } as const;
-
-const numberIn = (text: string | undefined, least: number, most: number) => {
-  if (!text?.trim()) return undefined;
-  const value = Number(text);
-  return Number.isFinite(value) ? Math.round(Math.min(most, Math.max(least, value))) : undefined;
-};
-
-const isPart = (value: string | undefined): value is SurfacePart =>
-  SURFACE_PARTS.some((part) => part === value);
-
-const LOOK_ID = /^[a-z][a-z-]{0,23}$/;
-
-/**
- * The built-in look the parts start from, under the person's own choices: `look:<id>`, or the
- * older `tuned`; undefined with none.
- */
-export function surfaceLook(value: string | undefined): string | undefined {
-  for (const entry of (value ?? "").split(";")) {
-    const trimmed = entry.trim();
-    if (trimmed === "tuned") return "tuned";
-    const [key, id = ""] = trimmed.split(":");
-    if (key === "look" && LOOK_ID.test(id)) return id;
-  }
-  return undefined;
-}
-
-/** Each part's own look from its stored form; a part or value that does not parse is left out. */
-export function parseSurfaceStyles(value: string | undefined): SurfaceStyles {
-  const out: SurfaceStyles = {};
-  for (const entry of (value ?? "").split(";")) {
-    const [name, rest = ""] = entry.split(":");
-    const part = name?.trim();
-    if (!isPart(part)) continue;
-    const [color, opacity, blur] = rest.split(",");
-    const style: SurfaceStyle = {};
-    const hex = color?.trim().toLowerCase() ?? "";
-    if (HEX.test(hex)) style.color = hex;
-    const shown = numberIn(opacity, 0, 100);
-    if (shown !== undefined) style.opacity = shown;
-    const blurred = numberIn(blur, SURFACE_BLUR.least, SURFACE_BLUR.most);
-    if (blurred !== undefined) style.blur = blurred;
-    if (Object.keys(style).length) out[part] = style;
-  }
-  return out;
-}
-
-export const formatSurfaceStyles = (styles: SurfaceStyles, look?: string) =>
-  [
-    ...(look && LOOK_ID.test(look) ? [`look:${look}`] : []),
-    ...SURFACE_PARTS.flatMap((part) => {
-      const style = styles[part];
-      if (!style || Object.keys(style).length === 0) return [];
-      return [`${part}:${style.color ?? ""},${style.opacity ?? ""},${style.blur ?? ""}`];
-    }),
-  ].join(";");
-
-/** A named set of surface styles the person saved, to put back with one click. */
+/** A part's surface styles or a saved set as stored; parsed where they are drawn or edited. */
 export interface SurfacePreset {
   name: string;
-  /** `SurfaceStyles` as `formatSurfaceStyles` writes them. */
   styles: string;
-  /** The gradient it was saved over, making it a gradient palette of the person's own. */
   backdrop?: GradientId;
 }
 
+const SURFACE_TEXT = /^[a-z0-9#:;,. -]{0,240}$/i;
 export const SURFACE_PRESETS_MOST = 24;
-const PRESET_NAME_MOST = 40;
 
-/** Saved surface presets as stored: named, the styles re-formatted, no repeated name, at most 24. */
+/** Saved surface sets as stored: named once each, styles in their stored form, at most 24. */
 export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: SurfacePreset[] = [];
   for (const entry of raw) {
     const { name, styles, backdrop } = recordOf(entry);
-    if (typeof name !== "string" || typeof styles !== "string") continue;
-    const trimmed = name.trim().slice(0, PRESET_NAME_MOST);
+    if (typeof name !== "string" || typeof styles !== "string" || !SURFACE_TEXT.test(styles))
+      continue;
+    const trimmed = name.trim().slice(0, 40);
     if (!trimmed || seen.has(trimmed)) continue;
     seen.add(trimmed);
-    out.push({
-      name: trimmed,
-      styles: formatSurfaceStyles(parseSurfaceStyles(styles), surfaceLook(styles)),
-      ...(isGradientId(backdrop) ? { backdrop } : {}),
-    });
+    out.push({ name: trimmed, styles, ...(isGradientId(backdrop) ? { backdrop } : {}) });
     if (out.length === SURFACE_PRESETS_MOST) break;
   }
   return out;
@@ -345,8 +276,7 @@ export function sanitizePrefs(input: unknown): Partial<ThemePrefs> {
   const charts = raw["chartColors"];
   if (typeof charts === "string") out.chartColors = formatChartColors(parseChartColors(charts));
   const styles = raw["surfaceStyles"];
-  if (typeof styles === "string")
-    out.surfaceStyles = formatSurfaceStyles(parseSurfaceStyles(styles), surfaceLook(styles));
+  if (typeof styles === "string" && SURFACE_TEXT.test(styles)) out.surfaceStyles = styles;
   if (oneOf(SURFACES_IDS, raw["surfaces"])) out.surfaces = raw["surfaces"];
   if (oneOf(SIDEBAR_PREFS, raw["sidebar"])) out.sidebar = raw["sidebar"];
   if (oneOf(SIDEBAR_ICON_PREFS, raw["sidebarIcons"])) out.sidebarIcons = raw["sidebarIcons"];

@@ -14,13 +14,12 @@ import {
   parseSurfaceStyles,
   SURFACE_BLUR,
   SURFACE_PARTS,
-  SURFACE_PRESETS_MOST,
   surfaceLook,
-  type SurfacePreset,
   type SurfacePart,
   type SurfaceStyle,
   type SurfaceStyles,
-} from "@/theme/theme";
+} from "@/theme/surface-prefs";
+import { SURFACE_PRESETS_MOST, type SurfacePreset } from "@/theme/theme";
 import { switchTheme } from "@/theme/transition";
 
 import { SettingRow } from "./fields";
