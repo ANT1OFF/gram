@@ -128,7 +128,15 @@ export const ConnectorConfigResult = Schema.Struct({
 export type ConnectorConfigResult = typeof ConnectorConfigResult.Type;
 
 /** `connectors.configured`: what each agent's own config holds, read fresh and never kept. */
+/** The agents `connectors.configured` answers for when a request names none. */
+export const MCP_TARGETS_BY_DEFAULT: ReadonlyArray<McpTarget> = ["claude", "codex"];
+
 export const ConfiguredConnectorsPayload = Schema.Struct({
+  /**
+   * The agents to list. Absent: `MCP_TARGETS_BY_DEFAULT`, the ones a client from before
+   * Antigravity's own config was listed knows how to read.
+   */
+  targets: Schema.optionalKey(Schema.Array(McpTarget)),
   /** A project folder, to include the servers an agent keeps per project. Absent: user-wide only. */
   cwd: Schema.optionalKey(Schema.String),
   /**

@@ -3,7 +3,9 @@ import {
   InvalidState,
   mcpScopeFor,
   mcpTargetOf,
+  MCP_TARGETS_BY_DEFAULT,
   type AddConnectorPayload,
+  type AgentConfiguredServers,
   type ConfiguredConnectors,
   type ConfiguredConnectorsPayload,
   type CatalogueServer,
@@ -152,19 +154,19 @@ export class MockConnectors {
             ? server
             : { ...server, signedIn },
         );
-    return {
-      agents: [
-        {
-          target: "claude",
-          signIn: "liveOnly",
-          threadlessSignIn: true,
-          claudeAiFrom: "lastSeen",
-          servers: of("claude"),
-        },
-        { target: "codex", signIn: "onRequest", servers: of("codex") },
-        { target: "antigravity", signIn: "never", servers: of("antigravity") },
-      ],
-    };
+    const wanted = input.targets ?? MCP_TARGETS_BY_DEFAULT;
+    const all: ReadonlyArray<AgentConfiguredServers> = [
+      {
+        target: "claude",
+        signIn: "liveOnly",
+        threadlessSignIn: true,
+        claudeAiFrom: "lastSeen",
+        servers: of("claude"),
+      },
+      { target: "codex", signIn: "onRequest", servers: of("codex") },
+      { target: "antigravity", signIn: "never", servers: of("antigravity") },
+    ];
+    return { agents: all.filter((agent) => wanted.includes(agent.target)) };
   }
 
   /**

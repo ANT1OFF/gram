@@ -144,10 +144,11 @@ export const describeCodexEntry = (entry: unknown): ServerDescription | undefine
 
 /**
  * An entry of Antigravity's `mcpServers`: a `command` (with `args`, `env`) is stdio, a `url` (or
- * the `serverUrl` its CLI writes) is streamable HTTP, and `disabled: true` switches it off.
+ * the `serverUrl` its CLI writes) is streamable HTTP, and `disabled: true` switches it off. Any
+ * other entry is `other`, so it is still listed and nothing is added over it unseen.
  */
-export const describeAntigravityEntry = (entry: unknown): ServerDescription | undefined => {
-  if (!isRecord(entry)) return undefined;
+export const describeAntigravityEntry = (entry: unknown): ServerDescription => {
+  if (!isRecord(entry)) return { transport: "other", carriesValues: false };
   const off = entry["disabled"] === true ? { disabled: true } : {};
   const command = text(entry["command"]);
   if (command !== undefined) {
@@ -157,11 +158,10 @@ export const describeAntigravityEntry = (entry: unknown): ServerDescription | un
     };
   }
   const url = text(entry["url"]) ?? text(entry["serverUrl"]);
-  if (url === undefined) return undefined;
   return {
-    transport: "http",
-    url,
-    carriesValues: holdsValues(entry["headers"]),
+    transport: url === undefined ? "other" : "http",
+    ...(url === undefined ? {} : { url }),
+    carriesValues: holdsValues(entry["headers"]) || holdsValues(entry["env"]),
     ...off,
   };
 };

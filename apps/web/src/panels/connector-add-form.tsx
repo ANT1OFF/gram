@@ -169,9 +169,11 @@ export function AddConnectorForm({
           : ` to ${targets.map((t) => MCP_TARGET_LABEL[t]).join(", ")}`;
       const here =
         threadId === undefined
-          ? restartsLive
-            ? "Running threads that use it load it too."
-            : "Threads pick it up when they next start."
+          ? targets.every((target) => !MCP_CONFIG_LOADED_BY_THREADS[target])
+            ? "Gram's own threads don't load it; they get the servers shared with every agent."
+            : restartsLive
+              ? "Running threads that use it load it too."
+              : "Threads pick it up when they next start."
           : agent !== undefined && !targets.includes(agent)
             ? "This thread's agent wasn't one of them, so it won't appear here."
             : result.session === "applied"

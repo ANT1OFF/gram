@@ -102,7 +102,11 @@ export const freshServersOf = async (
   target: McpTarget,
   cwd?: string,
 ): Promise<ReadonlyArray<ConfiguredServer>> => {
-  const { agents } = await read({ ...(cwd === undefined ? {} : { cwd }), fresh: true });
+  const { agents } = await read({
+    ...(cwd === undefined ? {} : { cwd }),
+    fresh: true,
+    targets: [target],
+  });
   const agent = agents.find((listed) => listed.target === target);
   const label = MCP_TARGET_LABEL[target];
   if (agent === undefined || agent.error !== undefined) {

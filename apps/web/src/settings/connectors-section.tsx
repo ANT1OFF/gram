@@ -190,6 +190,7 @@ export function ConnectorsSettings() {
       (freshNext.current || Object.keys(signInsRef.current).length > 0);
     freshNext.current = false;
     const listed = await api.listConfiguredConnectors({
+      targets: MCP_TARGETS,
       ...(cwd === undefined ? {} : { cwd }),
       ...(checkSignIn === undefined ? {} : { checkSignIn }),
       ...(fresh ? { fresh } : {}),

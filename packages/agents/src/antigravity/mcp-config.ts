@@ -1,6 +1,18 @@
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import type { Stats } from "node:fs";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import { AgentUnavailable, type ConfiguredServer } from "@gram/contracts";
 import * as Effect from "effect/Effect";
@@ -8,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { AgentMcpConfig } from "../host.ts";
 import { antigravityServerEntry, describeAntigravityEntry } from "../mcp-native.ts";
+import { editServers, type ServersEdit } from "./json-servers-edit.ts";
 
 /**
  * Where the person's own Antigravity keeps its MCP servers: one file for every project
@@ -20,121 +33,215 @@ export const antigravityMcpConfigFile = (home: string): string =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-type ConfigFile =
-  | { readonly kind: "absent" }
-  | {
-      readonly kind: "read";
-      readonly root: Record<string, unknown>;
-      readonly mode: number;
-    };
+interface Folder {
+  readonly real: string;
+  readonly dev: number;
+  readonly ino: number;
+}
+
+interface Snapshot {
+  readonly folder: Folder | undefined;
+  readonly file:
+    | { readonly kind: "absent" }
+    | { readonly kind: "link" }
+    | {
+        readonly kind: "file";
+        readonly text: string;
+        readonly mode: number;
+        readonly dev: number;
+        readonly ino: number;
+        readonly size: number;
+        readonly mtimeMs: number;
+      };
+}
 
 const unavailable = (message: string) => new AgentUnavailable({ agent: "antigravity", message });
 
-const MALFORMED =
-  "Antigravity's ~/.gemini/config/mcp_config.json isn't a JSON object with an mcpServers object. Fix it in agy or a text editor; Gram left it as it is.";
+const WHERE = "Antigravity's ~/.gemini/config/mcp_config.json";
+const MALFORMED = `${WHERE} isn't a JSON object with an mcpServers object. Fix it in agy or a text editor; Gram left it as it is.`;
+const UNREADABLE = `Couldn't read ${WHERE}.`;
+const UNWRITABLE = `Couldn't write ${WHERE}.`;
+const LINKED = `${WHERE} is a link, so Gram doesn't write it: a write would replace the link, not the file it points to. Change it with agy.`;
+const CONFLICT = `${WHERE} changed while Gram was writing it, so Gram left it as it is. Refresh and try again.`;
 
-const readConfig = (file: string): Effect.Effect<ConfigFile, AgentUnavailable> =>
-  Effect.tryPromise({
-    try: async (): Promise<ConfigFile> => {
-      let raw: string;
-      let mode: number;
-      try {
-        [raw, mode] = await Promise.all([
-          readFile(file, "utf8"),
-          stat(file).then((info) => info.mode & 0o777),
-        ]);
-      } catch (error) {
-        if (isRecord(error) && error["code"] === "ENOENT") return { kind: "absent" };
-        throw new Error("Couldn't read Antigravity's ~/.gemini/config/mcp_config.json.", {
-          cause: error,
-        });
-      }
-      if (raw.trim() === "") return { kind: "read", root: {}, mode };
-      let root: unknown;
-      try {
-        root = JSON.parse(raw);
-      } catch {
-        throw new Error(MALFORMED);
-      }
-      if (!isRecord(root) || (root["mcpServers"] !== undefined && !isRecord(root["mcpServers"])))
-        throw new Error(MALFORMED);
-      return { kind: "read", root, mode };
-    },
-    catch: (error) => unavailable(error instanceof Error ? error.message : MALFORMED),
-  });
+const isMissing = (error: unknown) => isRecord(error) && error["code"] === "ENOENT";
 
-const serversOf = (config: ConfigFile): Record<string, unknown> =>
-  config.kind === "read" && isRecord(config.root["mcpServers"]) ? config.root["mcpServers"] : {};
-
-const replaceFile = async (file: string, content: string, mode: number | undefined) => {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const temp = join(dirname(file), `.mcp_config.json.gram-${randomBytes(6).toString("hex")}`);
+const folderOf = async (file: string): Promise<Folder | undefined> => {
   try {
-    await writeFile(temp, content, { mode: mode ?? 0o600, flag: "wx" });
-    if (mode !== undefined) await chmod(temp, mode);
-    await rename(temp, file);
+    const real = await realpath(dirname(file));
+    const info = await stat(real);
+    return { real, dev: info.dev, ino: info.ino };
   } catch (error) {
-    await rm(temp, { force: true });
+    if (isMissing(error)) return undefined;
     throw error;
   }
 };
 
+const snapshotOf = async (file: string): Promise<Snapshot> => {
+  const folder = await folderOf(file);
+  let info: Stats;
+  try {
+    info = await lstat(file);
+  } catch (error) {
+    if (isMissing(error)) return { folder, file: { kind: "absent" } };
+    throw error;
+  }
+  if (info.isSymbolicLink()) return { folder, file: { kind: "link" } };
+  const text = await readFile(file, "utf8");
+  return {
+    folder,
+    file: {
+      kind: "file",
+      text,
+      mode: info.mode & 0o777,
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+    },
+  };
+};
+
+const sameFolder = (a: Folder | undefined, b: Folder | undefined) =>
+  a === undefined || (b !== undefined && a.real === b.real && a.dev === b.dev && a.ino === b.ino);
+
+const unchangedSince = async (file: string, read: Snapshot): Promise<boolean> => {
+  if (!sameFolder(read.folder, await folderOf(file))) return false;
+  const now = await snapshotOf(file);
+  if (read.file.kind !== "file" || now.file.kind !== "file")
+    return now.file.kind === read.file.kind;
+  const [was, is] = [read.file, now.file];
+  return (
+    was.dev === is.dev &&
+    was.ino === is.ino &&
+    was.size === is.size &&
+    was.mtimeMs === is.mtimeMs &&
+    was.text === is.text
+  );
+};
+
+/** For tests: runs between Gram's last read of the file and its commit. */
+export interface AntigravityMcpConfigHooks {
+  readonly beforeCommit?: () => Promise<void>;
+}
+
+const commit = async (
+  file: string,
+  read: Snapshot,
+  text: string,
+  hooks: AntigravityMcpConfigHooks,
+) => {
+  const mode = read.file.kind === "file" ? read.file.mode : 0o600;
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+  const folder = read.folder?.real ?? (await realpath(dirname(file)));
+  const target = join(folder, basename(file));
+  const temp = join(folder, `.mcp_config.json.gram-${randomBytes(6).toString("hex")}`);
+  try {
+    await writeFile(temp, text, { mode, flag: "wx" });
+    await chmod(temp, mode);
+    await hooks.beforeCommit?.();
+    if (!(await unchangedSince(file, read))) throw unavailable(CONFLICT);
+    if (read.file.kind === "absent") {
+      try {
+        await link(temp, target);
+      } catch (error) {
+        throw isRecord(error) && error["code"] === "EEXIST" ? unavailable(CONFLICT) : error;
+      }
+    } else {
+      await rename(temp, target);
+    }
+  } finally {
+    await rm(temp, { force: true });
+  }
+};
+
+const failure = (fallback: string) => (error: unknown) =>
+  error instanceof AgentUnavailable ? error : unavailable(fallback);
+
+const serversIn = (text: string): Record<string, unknown> | undefined => {
+  if (text.trim() === "") return {};
+  let root: unknown;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(root)) return undefined;
+  const servers = root["mcpServers"] ?? {};
+  return isRecord(servers) ? servers : undefined;
+};
+
+const REFUSALS = {
+  malformed: () => MALFORMED,
+  exists: (name: string) =>
+    `Antigravity already has a server called ${name}. Remove it first, or add this one under another name.`,
+  missing: (name: string) => `Antigravity has no server called ${name}.`,
+} as const;
+
 /**
- * The person's own Antigravity MCP config, read and written in place. A write changes one server's
- * entry and keeps the rest of the file as it was: other servers, keys Gram doesn't know, and the
- * file's permissions (a new file is the owner's only, as entries can hold keys). The new file is
- * written beside the old one and renamed over it, so agy never reads half a file and a failed
- * write leaves the old one whole. A file Gram can't parse is never written over, and no error
- * quotes it. Writes go one at a time, so two of them can't each drop the other's server.
+ * The person's own Antigravity MCP config, read and written in place. A write adds or removes one
+ * server's entry and leaves every other character of the file as it was (`editServers`), and its
+ * permissions; a new file is the owner's only, as entries can hold keys. It never adds over a
+ * server of the same name, never writes a file it can't parse (a blank one included) or a link,
+ * and refuses rather than commit over a change made since it read the file: the folder (its real
+ * path and identity), the file's identity (agy writes by renaming a new file over the old) and its
+ * bytes are checked just before the new file, written beside it, is renamed into place, or linked
+ * there when there was none, which fails rather than replace one agy created meanwhile. Left
+ * open: a writer that replaces the file between that check and the rename loses its change, as
+ * one of two concurrent agy writes does. No error quotes the file. Writes go one at a time, and once started a write finishes its file work before the next
+ * begins, interrupted or not.
  */
-export const antigravityMcpConfig = (file: string): AgentMcpConfig => {
+export const antigravityMcpConfig = (
+  file: string,
+  hooks: AntigravityMcpConfigHooks = {},
+): AgentMcpConfig => {
   const writes = Semaphore.makeUnsafe(1);
-  const change = (
-    name: string,
-    entry: Record<string, unknown> | undefined,
-  ): Effect.Effect<void, AgentUnavailable> =>
+  const change = (edit: ServersEdit): Effect.Effect<void, AgentUnavailable> =>
     writes.withPermits(1)(
-      Effect.gen(function* () {
-        const config = yield* readConfig(file);
-        const servers = serversOf(config);
-        if (entry === undefined && !Object.hasOwn(servers, name)) {
-          return yield* unavailable(`Antigravity has no server called ${name}.`);
-        }
-        const { [name]: _replaced, ...others } = servers;
-        const root = config.kind === "read" ? config.root : {};
-        const next = {
-          ...root,
-          mcpServers: entry === undefined ? others : { ...servers, [name]: entry },
-        };
-        yield* Effect.tryPromise({
-          try: () =>
-            replaceFile(
-              file,
-              `${JSON.stringify(next, null, 2)}\n`,
-              config.kind === "read" ? config.mode : undefined,
-            ),
-          catch: () =>
-            unavailable("Couldn't write Antigravity's ~/.gemini/config/mcp_config.json."),
-        });
-      }),
+      Effect.uninterruptible(
+        Effect.tryPromise({
+          try: async () => {
+            const read = await snapshotOf(file);
+            if (read.file.kind === "link") throw unavailable(LINKED);
+            const edited = editServers(
+              read.file.kind === "file" ? read.file.text : undefined,
+              edit,
+            );
+            if ("refused" in edited) throw unavailable(REFUSALS[edited.refused](edit.name));
+            await commit(file, read, edited.text, hooks);
+          },
+          catch: failure(UNWRITABLE),
+        }),
+      ),
     );
   return {
     add: ({ name }, server) => {
       const native = antigravityServerEntry(server);
       return "unsupported" in native
         ? Effect.fail(unavailable(native.unsupported))
-        : change(name, native.entry);
+        : change({ kind: "add", name, entry: native.entry });
     },
-    remove: ({ name }) => change(name, undefined),
+    remove: ({ name }) => change({ kind: "remove", name }),
     list: () =>
-      readConfig(file).pipe(
-        Effect.map((config) =>
-          Object.entries(serversOf(config)).flatMap(([name, entry]): ConfiguredServer[] => {
-            const described = describeAntigravityEntry(entry);
-            return described === undefined ? [] : [{ ...described, name, scope: "user" }];
-          }),
-        ),
-      ),
+      Effect.tryPromise({
+        try: async () => {
+          let text: string;
+          try {
+            text = await readFile(file, "utf8");
+          } catch (error) {
+            if (isMissing(error)) return [];
+            throw unavailable(UNREADABLE);
+          }
+          const servers = serversIn(text);
+          if (servers === undefined) throw unavailable(MALFORMED);
+          return Object.entries(servers).map(([name, entry]): ConfiguredServer => ({
+            ...describeAntigravityEntry(entry),
+            name,
+            scope: "user",
+          }));
+        },
+        catch: failure(UNREADABLE),
+      }),
     signIn: () =>
       Effect.fail(
         unavailable(

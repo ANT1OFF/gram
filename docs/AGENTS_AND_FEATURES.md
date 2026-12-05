@@ -952,8 +952,9 @@ Below it, "In each agent's own config" reads each agent's own MCP config afresh,
 agent: Claude Code's scopes, Codex's `config.toml`, and Antigravity's
 `~/.gemini/config/mcp_config.json` (it has no per-project file). Gram stores none of them and
 writes one only when you add, remove or copy a server there. A write to Antigravity's file
-changes that one entry, keeps everything else in the file as it was, and leaves a file it can't
-read untouched. Gram's Antigravity threads don't load that file (see [Antigravity](#antigravity)),
+adds or removes that one entry and leaves every other character of the file as it was. It never
+adds over a server of the same name, and leaves the file untouched when it can't parse it (a blank
+one included), when it is a link, or when it changed since Gram read it. Gram's Antigravity threads don't load that file (see [Antigravity](#antigravity)),
 so its column is for `agy` outside Gram: "Use for every agent" is how one of its servers reaches
 Gram's threads. Antigravity signs in to its servers itself and doesn't say whether it has, so its
 column shows no sign-in state. Below the table's own width for one column per agent, each row

@@ -96,6 +96,8 @@ const SeenTestLayer = Layer.unwrap(
   }),
 );
 
+const EVERY = ["claude", "codex", "antigravity"] as const;
+
 const liveThreadOn = (agent: "claude" | "codex" | "antigravity") =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
@@ -441,6 +443,29 @@ describe("connectors.add / connectors.remove", () => {
           name: "kb",
           target: "antigravity",
         });
+        // Asked for with a thread, which doesn't load that config, it is refused untouched: no
+        // write, and the thread's session isn't reopened (with its pending shared servers).
+        for (const write of [
+          handlers["connectors.add"]({
+            threadId: thread.id,
+            scope: "user",
+            name: "kb",
+            config,
+            targets: ["antigravity"],
+          }),
+          handlers["connectors.remove"]({
+            threadId: thread.id,
+            scope: "user",
+            name: "kb",
+            target: "antigravity",
+          }),
+        ]) {
+          expect((yield* Effect.flip(write)).message).toContain("isn't loaded by a thread");
+        }
+        expect(fake.mcpConfigCalls).toEqual([
+          "antigravity:add:user:kb",
+          "antigravity:remove:user:kb",
+        ]);
         // One scope, so `project` lands in its user config; Claude Code's CLI is never run.
         expect(fake.mcpConfigCalls).toEqual([
           "antigravity:add:user:kb",
@@ -485,7 +510,11 @@ describe("connectors.add / connectors.remove", () => {
         targets: ["codex"],
       });
 
-      const cold = yield* handlers["connectors.configured"]({ fresh: true });
+      const cold = yield* handlers["connectors.configured"]({ fresh: true, targets: EVERY });
+      // A client that names no agents gets the two every client knows how to read.
+      expect(
+        (yield* handlers["connectors.configured"]({ fresh: true })).agents.map((a) => a.target),
+      ).toEqual(["claude", "codex"]);
       expect(cold.agents.map((a) => [a.target, a.signIn, a.servers.map((s) => s.name)])).toEqual([
         ["claude", "liveOnly", ["github", "files"]],
         ["codex", "onRequest", ["example"]],
@@ -675,7 +704,9 @@ describe("connectors.add / connectors.remove", () => {
       // Every thread and every agent stalls; the list comes back within the agents' own bound,
       // Claude Code's from its config with its sign-ins unknown, the others' as not answering.
       yield* fake.setMcpReadDelay("1 hour");
-      const reading = yield* Effect.forkScoped(handlers["connectors.configured"]({ fresh: true }));
+      const reading = yield* Effect.forkScoped(
+        handlers["connectors.configured"]({ fresh: true, targets: EVERY }),
+      );
       yield* TestClock.adjust(LIVE_STATUS_TIMEOUT_MS);
       yield* TestClock.adjust(AGENT_LIST_TIMEOUT_MS);
       const listed = yield* Fiber.join(reading);
@@ -690,13 +721,15 @@ describe("connectors.add / connectors.remove", () => {
       // A list the page stopped waiting for goes on, so Codex's app-server isn't left half-started,
       // and the next read joins it rather than starting another.
       expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
-      const again = yield* Effect.forkScoped(handlers["connectors.configured"]({ fresh: true }));
+      const again = yield* Effect.forkScoped(
+        handlers["connectors.configured"]({ fresh: true, targets: EVERY }),
+      );
       yield* TestClock.adjust(AGENT_LIST_TIMEOUT_MS);
       expect((yield* Fiber.join(again)).agents[1]!.error).toContain("didn't answer in time");
       expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
       yield* TestClock.adjust("1 hour");
       yield* fake.setMcpReadDelay(undefined);
-      const done = yield* handlers["connectors.configured"]({ fresh: true });
+      const done = yield* handlers["connectors.configured"]({ fresh: true, targets: EVERY });
       expect(done.agents.map((a) => a.error)).toEqual([undefined, undefined, undefined]);
       expect(fake.mcpLists).toEqual(["codex", "antigravity", "codex", "antigravity"]);
 
@@ -1023,9 +1056,37 @@ describe("connectors.add / connectors.remove", () => {
         carriesValues: false,
       }),
     ).toMatchObject({
-      args: ["-y", "server", "--api-key", "••••", "--token=[redacted]", "--port", "80"],
+      args: ["-y", "server", "--api-key", "••••", "--token=••••", "--port", "80"],
       carriesValues: true,
     });
+    // A bridge's arguments: a URL's userinfo and query, and a header's value.
+    const bridged = presentable({
+      name: "x",
+      transport: "stdio",
+      command: "npx",
+      args: [
+        "mcp-remote",
+        "https://demo:synthetic-password@example.test/mcp?sig=synthetic-signature",
+        "url=https://example.test/a?synthetic-bare-query-value",
+        "--header",
+        "X-Key: synthetic-header-value",
+        "--header=X-Other: synthetic-inline-value",
+      ],
+      scope: "user",
+      carriesValues: false,
+    });
+    expect(bridged).toMatchObject({
+      args: [
+        "mcp-remote",
+        "https://example.test/mcp?sig=••••",
+        "url=https://example.test/a?••••",
+        "--header",
+        "••••",
+        "--header=••••",
+      ],
+      carriesValues: true,
+    });
+    expect(JSON.stringify(bridged)).not.toMatch(/synthetic|demo/);
     // A repo's config can name a credential anything, so every query value and the userinfo go,
     // and the server counts as carrying values: the UI's copy of it isn't the whole address.
     expect(
