@@ -490,7 +490,8 @@ Each thread runs its own `agy acp` and drives it over the
 one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
 folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
 not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. `HOME` stays yours, so the commands it runs see your home as usual. The session is always
+rules. `HOME` stays yours, so the commands it runs see your home as usual. Settings →
+Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
 
 | Mode         | Antigravity                                                                             |
@@ -946,6 +947,17 @@ The workspace's Connectors filter and an orchestrator's connectors apply to them
 server, an agent's own server of the same name wins, and agents on other machines get none.
 Only the list as you last saved it here reaches an agent: one changed outside Gram waits for
 you to confirm it.
+
+Below it, "In each agent's own config" reads each agent's own MCP config afresh, one column per
+agent: Claude Code's scopes, Codex's `config.toml`, and Antigravity's
+`~/.gemini/config/mcp_config.json` (it has no per-project file). Gram stores none of them and
+writes one only when you add, remove or copy a server there. A write to Antigravity's file
+changes that one entry, keeps everything else in the file as it was, and leaves a file it can't
+read untouched. Gram's Antigravity threads don't load that file (see [Antigravity](#antigravity)),
+so its column is for `agy` outside Gram: "Use for every agent" is how one of its servers reaches
+Gram's threads. Antigravity signs in to its servers itself and doesn't say whether it has, so its
+column shows no sign-in state. Below the table's own width for one column per agent, each row
+stacks its agents' cells under the server's name.
 
 They can also set up workspaces by chat. `workspace_list` shows the workspaces with
 their projects and settings. `workspace_create` proposes a new workspace: its name,

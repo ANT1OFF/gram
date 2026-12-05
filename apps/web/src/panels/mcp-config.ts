@@ -1,5 +1,6 @@
 import {
   MCP_SERVER_NAME_PATTERN,
+  MCP_TARGET_HTTP_ONLY,
   MCP_TARGET_LABEL,
   mcpScopeFor,
   type McpScope,
@@ -56,7 +57,9 @@ export function parsePairs(
     const key = at === -1 ? "" : line.slice(0, at).trim();
     if (key === "") {
       const example = separator === "=" ? "KEY=value" : "Name: value";
-      return { error: `Expected ${example}, one per line: ${line.slice(0, 20)}` };
+      return {
+        error: `Expected ${example}, one per line: ${line.slice(0, 20)}`,
+      };
     }
     pairs[key] = line.slice(at + 1).trim();
   }
@@ -179,7 +182,12 @@ const PLACE: Readonly<Record<McpTarget, Partial<Record<McpScope, string>>>> = {
     project: "everyone in the repo, via .mcp.json you can commit",
     user: "only you, in every project",
   },
-  codex: { user: "its config.toml, for you in every project (Codex has no narrower scope)" },
+  codex: {
+    user: "its config.toml, for you in every project (Codex has no narrower scope)",
+  },
+  antigravity: {
+    user: "~/.gemini/config/mcp_config.json, for agy in every project (Gram's own Antigravity threads don't load it)",
+  },
 };
 
 /**
@@ -195,6 +203,9 @@ export const placementHints = (
     (target) => `${MCP_TARGET_LABEL[target]}: ${PLACE[target][mcpScopeFor(target, scope)]}.`,
   );
 
+const httpOnly = (targets: ReadonlyArray<McpTarget>) =>
+  targets.filter((target) => MCP_TARGET_HTTP_ONLY.has(target)).map((t) => MCP_TARGET_LABEL[t]);
+
 /** What an agent can't run, so the form can say so before the server does. */
 export const targetProblem = (
   targets: ReadonlyArray<McpTarget>,
@@ -202,6 +213,6 @@ export const targetProblem = (
 ): string | undefined =>
   targets.length === 0
     ? "Pick at least one agent to add the server to."
-    : transport === "sse" && targets.includes("codex")
-      ? "Codex connects over streamable HTTP only. Pick HTTP, or leave Codex out."
+    : transport === "sse" && httpOnly(targets).length > 0
+      ? `${httpOnly(targets).join(" and ")} connect${httpOnly(targets).length > 1 ? "" : "s"} over streamable HTTP only. Pick HTTP, or leave ${httpOnly(targets).length > 1 ? "them" : "it"} out.`
       : undefined;

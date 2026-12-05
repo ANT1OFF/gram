@@ -96,7 +96,7 @@ const SeenTestLayer = Layer.unwrap(
   }),
 );
 
-const liveThreadOn = (agent: "claude" | "codex") =>
+const liveThreadOn = (agent: "claude" | "codex" | "antigravity") =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const thread = yield* runtimes.create({
@@ -417,6 +417,41 @@ describe("connectors.add / connectors.remove", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect(
+    "writes Antigravity's own config only when asked, and leaves its threads, which don't load it, running",
+    () =>
+      Effect.gen(function* () {
+        const cli = recordingCli();
+        const handlers = yield* connectorHandlers.pipe(Effect.provideService(McpCli, cli.cli));
+        const fake = yield* FakeAgentControl;
+        const thread = yield* liveThreadOn("antigravity");
+        const opened = () => fake.sessions.filter((s) => s.options.threadId === thread.id).length;
+        const config = { type: "http" as const, url: "https://organization.example.invalid/kb" };
+
+        yield* handlers["connectors.add"]({
+          cwd: "/work/repo",
+          scope: "project",
+          name: "kb",
+          config,
+          targets: ["antigravity"],
+        });
+        yield* handlers["connectors.remove"]({
+          cwd: "/work/repo",
+          scope: "user",
+          name: "kb",
+          target: "antigravity",
+        });
+        // One scope, so `project` lands in its user config; Claude Code's CLI is never run.
+        expect(fake.mcpConfigCalls).toEqual([
+          "antigravity:add:user:kb",
+          "antigravity:remove:user:kb",
+        ]);
+        expect(cli.calls).toEqual([]);
+        expect(fake.configReloads).toEqual([]);
+        expect(opened()).toBe(1);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("lists every agent's configured servers with no thread, and no connection", () =>
     Effect.gen(function* () {
       const cli = recordingCli([
@@ -454,6 +489,7 @@ describe("connectors.add / connectors.remove", () => {
       expect(cold.agents.map((a) => [a.target, a.signIn, a.servers.map((s) => s.name)])).toEqual([
         ["claude", "liveOnly", ["github", "files"]],
         ["codex", "onRequest", ["example"]],
+        ["antigravity", "never", []],
       ]);
       // With no Claude thread running, nothing says whether Claude Code is signed in.
       expect(cold.agents[0]!.servers.every((s) => s.signedIn === undefined)).toBe(true);
@@ -648,20 +684,21 @@ describe("connectors.add / connectors.remove", () => {
       ]);
       expect(listed.agents.slice(1).map((a) => a.error)).toEqual([
         "Codex didn't answer in time; refresh to ask again.",
+        "Antigravity didn't answer in time; refresh to ask again.",
       ]);
 
       // A list the page stopped waiting for goes on, so Codex's app-server isn't left half-started,
       // and the next read joins it rather than starting another.
-      expect(fake.mcpLists).toEqual(["codex"]);
+      expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
       const again = yield* Effect.forkScoped(handlers["connectors.configured"]({ fresh: true }));
       yield* TestClock.adjust(AGENT_LIST_TIMEOUT_MS);
       expect((yield* Fiber.join(again)).agents[1]!.error).toContain("didn't answer in time");
-      expect(fake.mcpLists).toEqual(["codex"]);
+      expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
       yield* TestClock.adjust("1 hour");
       yield* fake.setMcpReadDelay(undefined);
       const done = yield* handlers["connectors.configured"]({ fresh: true });
-      expect(done.agents.map((a) => a.error)).toEqual([undefined, undefined]);
-      expect(fake.mcpLists).toEqual(["codex", "codex"]);
+      expect(done.agents.map((a) => a.error)).toEqual([undefined, undefined, undefined]);
+      expect(fake.mcpLists).toEqual(["codex", "antigravity", "codex", "antigravity"]);
 
       // The threads are asked together, so two slow ones cost one wait, not two. The hour just
       // passed left the first two idle long enough to go cold, so two more start.

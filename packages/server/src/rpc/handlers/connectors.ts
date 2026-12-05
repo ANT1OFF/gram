@@ -11,7 +11,9 @@ import {
   InvalidState,
   restartOnMcpChangeOn,
   MCP_SERVER_NAME_PATTERN,
+  MCP_CONFIG_LOADED_BY_THREADS,
   MCP_TARGET_LABEL,
+  MCP_TARGET_SIGN_IN,
   mcpScopeFor,
   mcpTargetOf,
   MASKED_VALUE,
@@ -29,7 +31,6 @@ import {
   type SeenConnector,
   type McpTarget,
   type RemoveConnectorPayload,
-  type SignInKnowledge,
   type ThreadId,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
@@ -72,7 +73,7 @@ const placement = (target: McpTarget, folder: string, scope: McpScope, name: str
   name,
 });
 
-const TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex"];
+const TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex", "antigravity"];
 
 const changeOf = (
   target: McpTarget,
@@ -382,14 +383,16 @@ export const makeConnectorConfigs = Effect.gen(function* () {
       generation += 1;
       configuredCache.clear();
       const live: Array<ThreadId> = [];
-      const marked = yield* Effect.forEach(done, (target) =>
-        Effect.gen(function* () {
-          const change = changeOf(target, folder, request.scope);
-          const except =
-            target === "claude" && verb === "add" ? yield* reloadClaude(name, change) : [];
-          live.push(...except);
-          return yield* runtimes.mcpConfigChanged({ ...change, except });
-        }),
+      const marked = yield* Effect.forEach(
+        done.filter((target) => MCP_CONFIG_LOADED_BY_THREADS[target]),
+        (target) =>
+          Effect.gen(function* () {
+            const change = changeOf(target, folder, request.scope);
+            const except =
+              target === "claude" && verb === "add" ? yield* reloadClaude(name, change) : [];
+            live.push(...except);
+            return yield* runtimes.mcpConfigChanged({ ...change, except });
+          }),
       );
       const session =
         threadId === undefined
@@ -635,8 +638,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     folder: string | undefined,
     checkSignIn: boolean,
   ): Effect.Effect<AgentConfiguredServers> => {
-    const signIn: SignInKnowledge =
-      target === "claude" ? "liveOnly" : target === "codex" ? "onRequest" : "reported";
+    const signIn = MCP_TARGET_SIGN_IN[target];
     const read: Effect.Effect<AgentList, string> =
       target === "claude"
         ? claudeConfigured(folder).pipe(Effect.mapError((error) => error.message))

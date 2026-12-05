@@ -716,11 +716,13 @@
         "apps/web/src/panels/mcp-config.ts",
         "apps/web/src/settings/connector*",
         "apps/web/src/settings/shared-servers*",
-        "apps/web/src/routes/settings.connectors.tsx"
+        "apps/web/src/routes/settings.connectors.tsx",
+        "packages/agents/src/antigravity/mcp-config.ts"
       ],
       "tests": [
         "packages/server/src/connectors/*.test.ts",
         "packages/agents/src/acp/shared-servers.test.ts",
+        "packages/agents/src/antigravity/mcp-config.test.ts",
         "apps/web/src/panels/connector*.test.tsx",
         "apps/web/src/settings/shared-servers*.test.ts",
         "apps/web/e2e/connectors*.spec.ts"

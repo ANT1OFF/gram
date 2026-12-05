@@ -1,4 +1,5 @@
 import {
+  MCP_CONFIG_LOADED_BY_THREADS,
   MCP_TARGET_LABEL,
   restartOnMcpChangeOn,
   type McpScope,
@@ -15,6 +16,7 @@ import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { MCP_TARGETS } from "./connectors-model";
 import {
   configFromDraft,
   configFromJson,
@@ -37,7 +39,8 @@ const SCOPES: { value: McpScope; label: string }[] = [
   { value: "user", label: "User" },
 ];
 
-const TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex"];
+const targetsFor = (threadId: unknown): ReadonlyArray<McpTarget> =>
+  MCP_TARGETS.filter((target) => threadId === undefined || MCP_CONFIG_LOADED_BY_THREADS[target]);
 
 type ParsedServer = Exclude<ReturnType<typeof configFromDraft>, { error: string }>;
 
@@ -142,7 +145,9 @@ export function AddConnectorForm({
   const [targets, setTargets] = useState<ReadonlyArray<McpTarget>>([agent ?? "claude"]);
   const toggleTarget = (target: McpTarget) =>
     setTargets((current) =>
-      TARGETS.filter((t) => (t === target ? !current.includes(t) : current.includes(t))),
+      targetsFor(threadId).filter((t) =>
+        t === target ? !current.includes(t) : current.includes(t),
+      ),
     );
   const [problem, setProblem] = useState<string | undefined>();
   const set = (patch: Partial<McpDraft>) => setDraft((current) => ({ ...current, ...patch }));
@@ -315,7 +320,7 @@ export function AddConnectorForm({
 
       <Group label="Add to">
         <div role="group" aria-label="Add to" className="flex flex-wrap gap-1">
-          {TARGETS.map((target) => (
+          {targetsFor(threadId).map((target) => (
             <button
               key={target}
               type="button"

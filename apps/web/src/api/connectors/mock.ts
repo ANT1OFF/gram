@@ -106,6 +106,18 @@ const CONFIGURED: Readonly<Record<McpTarget, ReadonlyArray<ConfiguredServer>>> =
     },
   ],
   codex: [remote("github", "user", true), remote("example", "user", false)],
+  antigravity: [
+    { ...remote("github", "user"), carriesValues: true },
+    {
+      name: "files",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-filesystem"],
+      scope: "user",
+      carriesValues: false,
+      disabled: true,
+    },
+  ],
 };
 
 const OPTIONAL_CATALOGUE: ReadonlyArray<CatalogueServer> = [
@@ -125,6 +137,7 @@ export class MockConnectors {
   readonly #configured: Record<McpTarget, ConfiguredServer[]> = {
     claude: [...CONFIGURED.claude],
     codex: [...CONFIGURED.codex],
+    antigravity: [...CONFIGURED.antigravity],
   };
 
   configured(input: ConfiguredConnectorsPayload): ConfiguredConnectors {
@@ -149,6 +162,7 @@ export class MockConnectors {
           servers: of("claude"),
         },
         { target: "codex", signIn: "onRequest", servers: of("codex") },
+        { target: "antigravity", signIn: "never", servers: of("antigravity") },
       ],
     };
   }

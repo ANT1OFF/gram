@@ -1,5 +1,6 @@
 import {
   connectorHealth,
+  MCP_TARGET_HTTP_ONLY,
   MCP_TARGET_LABEL,
   MCP_TARGET_SCOPES,
   type AgentConfiguredServers,
@@ -54,7 +55,12 @@ export const anyChecking = (connectors: ReadonlyArray<Connector>): boolean =>
 /** claude.ai's hosted connectors reach Claude threads only; no other agent can load them. */
 export const isClaudeHosted = (connector: Connector): boolean => connector.scope === "claudeai";
 
-export const MCP_TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex"];
+/** Every agent whose own config Settings shows, in its column order. */
+export const MCP_TARGETS = [
+  "claude",
+  "codex",
+  "antigravity",
+] as const satisfies ReadonlyArray<McpTarget>;
 
 /**
  * Why another agent may be refused a claude.ai connector's server: some Anthropic-hosted ones take
@@ -259,7 +265,7 @@ export const copyTo = (
   if (
     source.url !== undefined &&
     !source.carriesValues &&
-    !(source.transport === "sse" && target === "codex")
+    !(source.transport === "sse" && MCP_TARGET_HTTP_ONLY.has(target))
   ) {
     const type = source.transport === "sse" ? "sse" : "http";
     return { kind: "direct", scope, config: { type, url: source.url } };

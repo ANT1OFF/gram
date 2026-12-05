@@ -1,5 +1,6 @@
 import {
   canonicalSharedList,
+  MCP_CONFIG_LOADED_BY_THREADS,
   MCP_TARGET_LABEL,
   MCP_TARGET_SCOPES,
   type AgentConfiguredServers,
@@ -62,7 +63,23 @@ const SIGN_IN_NOTE: Readonly<Record<AgentConfiguredServers["signIn"], string | u
   onRequest: "Codex learns its sign-ins only by starting every server, so it checks when you ask.",
   liveOnly:
     "Claude Code's sign-ins show while a Claude thread is running, and it signs in through that thread.",
+  never:
+    "Antigravity signs in to a server itself, in agy, and doesn't say whether it has, so its sign-ins aren't shown.",
 };
+
+const NOT_LOADED_NOTE = (target: McpTarget) =>
+  `${MCP_TARGET_LABEL[target]}'s own config is for ${target === "antigravity" ? "agy" : MCP_TARGET_LABEL[target]} outside Gram: Gram's ${MCP_TARGET_LABEL[target]} threads don't load it, and get the servers shared with every agent above.`;
+
+const namesOf = (targets: ReadonlyArray<McpTarget>) => {
+  const names = targets.map((target) => `${MCP_TARGET_LABEL[target]}'s`);
+  return names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
+const AGENT_COLUMNS: (typeof MCP_TARGETS)["length"] = 3;
+const COLUMNS = "@3xl/connectors:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]";
+const ROW_GRID = `flex flex-col gap-1.5 @3xl/connectors:grid ${COLUMNS} @3xl/connectors:items-start @3xl/connectors:gap-x-3 @3xl/connectors:gap-y-0`;
 
 const LIVE_ONLY_THREADLESS_NOTE =
   "Claude Code's sign-ins show while a Claude thread is running. Sign in works without one.";
@@ -373,7 +390,7 @@ export function ConnectorsSettings() {
             role="row"
             aria-label={row.name}
             data-testid="configured-connector"
-            className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-start gap-x-3 border-t border-border px-3 py-2 text-meta"
+            className={cn(ROW_GRID, "border-t border-border px-3 py-2 text-meta")}
           >
             <div role="rowheader" className="flex min-w-0 flex-col gap-0.5">
               <span className="truncate font-mono">{row.name}</span>
@@ -428,7 +445,7 @@ export function ConnectorsSettings() {
       />
       <SettingsGroup
         label="In each agent's own config"
-        description="Read from Claude Code's and Codex's own configs. Gram stores neither."
+        description={`Read fresh from ${namesOf(MCP_TARGETS)} own configs. Gram stores none of them.`}
         card={false}
       >
         <div data-testid="connectors-settings" className="flex flex-col gap-3">
@@ -535,14 +552,20 @@ export function ConnectorsSettings() {
             <div
               role="table"
               aria-label="MCP servers by agent"
-              className="overflow-hidden rounded-lg border border-border"
+              className="@container/connectors overflow-hidden rounded-lg border border-border"
+              aria-colcount={AGENT_COLUMNS + 1}
             >
               <div role="rowgroup">
                 <div
                   role="row"
-                  className="grid grid-cols-[minmax(0,1.4fr)_repeat(2,minmax(0,1fr))] items-center gap-x-3 bg-muted/30 px-3 py-1.5 text-meta text-muted-foreground"
+                  className={cn(
+                    "flex flex-wrap items-center gap-x-4 gap-y-1 bg-muted/30 px-3 py-1.5 text-meta text-muted-foreground @3xl/connectors:grid @3xl/connectors:gap-x-3",
+                    COLUMNS,
+                  )}
                 >
-                  <span role="columnheader">Server</span>
+                  <span role="columnheader" className="hidden @3xl/connectors:block">
+                    Server
+                  </span>
                   {MCP_TARGETS.map((target) => {
                     const agent = agentOf(target);
                     return (
@@ -550,9 +573,23 @@ export function ConnectorsSettings() {
                         key={target}
                         role="columnheader"
                         className="flex min-w-0 flex-wrap items-center gap-x-1.5"
-                        title={agent === undefined ? undefined : signInNote(agent)}
+                        title={
+                          agent === undefined
+                            ? undefined
+                            : [
+                                MCP_CONFIG_LOADED_BY_THREADS[target]
+                                  ? undefined
+                                  : NOT_LOADED_NOTE(target),
+                                signInNote(agent),
+                              ]
+                                .filter((note) => note !== undefined)
+                                .join(" ")
+                        }
                       >
                         {MCP_TARGET_LABEL[target]}
+                        {!MCP_CONFIG_LOADED_BY_THREADS[target] && (
+                          <span className="opacity-70">· outside Gram</span>
+                        )}
                         {agent?.signIn === "onRequest" && agent.servers.length > 0 && (
                           <Button
                             size="sm"
@@ -628,9 +665,15 @@ export function ConnectorsSettings() {
           )}
           <ul className="flex flex-col gap-1 text-meta text-muted-foreground">
             {agents.flatMap((agent) =>
-              [signInNote(agent), claudeAiNote(agent, now), agent.claudeAiUnavailable].flatMap(
-                (note, i) =>
-                  note === undefined ? [] : [<li key={`${agent.target}-${i}`}>{note}</li>],
+              [
+                MCP_CONFIG_LOADED_BY_THREADS[agent.target]
+                  ? undefined
+                  : NOT_LOADED_NOTE(agent.target),
+                signInNote(agent),
+                claudeAiNote(agent, now),
+                agent.claudeAiUnavailable,
+              ].flatMap((note, i) =>
+                note === undefined ? [] : [<li key={`${agent.target}-${i}`}>{note}</li>],
               ),
             )}
           </ul>
