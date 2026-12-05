@@ -315,7 +315,9 @@ describe("Antigravity's models and usage", () => {
 });
 
 /** A stand-in `agy acp`: records what Gram sends and answers like the CLI does. */
-const fakeAgent = (options: { signedOut?: boolean; promptFails?: AcpError } = {}) => {
+const fakeAgent = (
+  options: { signedOut?: boolean; promptFails?: AcpError; asksAbout?: Json } = {},
+) => {
   const started: Array<StartAcpAgent> = [];
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let handlers: AcpHandlers | undefined;
@@ -344,7 +346,7 @@ const fakeAgent = (options: { signedOut?: boolean; promptFails?: AcpError } = {}
             });
             const answer = (await handlers!.request("session/request_permission", {
               sessionId,
-              toolCall: command("curl example.com"),
+              toolCall: options.asksAbout ?? command("curl example.com"),
               options: [
                 { optionId: "allow", kind: "allow_once" },
                 { optionId: "deny", kind: "reject_once" },
@@ -369,11 +371,13 @@ const fakeAgent = (options: { signedOut?: boolean; promptFails?: AcpError } = {}
   return { started, calls, start };
 };
 
+const GEMINI_DIR = "/data/antigravity-owned-home/.gemini";
+
 const hostWith = (agent: ReturnType<typeof fakeAgent>, env: Record<string, string> = {}) =>
   makeAntigravityHost({
     binary: Effect.succeed("agy"),
     env: Effect.succeed(env),
-    args: Effect.succeed(["--gemini-dir", "/data/antigravity-owned-home/.gemini"]),
+    geminiDir: GEMINI_DIR,
     start: agent.start,
     newMessageId: () => MessageId.make("m1"),
   });
@@ -454,6 +458,20 @@ describe("Antigravity host", () => {
       contextTokens: 9431,
       contextWindow: 1048576,
     });
+  });
+
+  it("shows a card for a change to its own config folder in Bypass, and passes the rest", async () => {
+    const left = [
+      command(`echo '{}' > ${GEMINI_DIR}/config/hooks.json`),
+      command("cp hooks.json ~/.local/share/gram/antigravity-owned-home/.gemini/config/"),
+      edit(`${GEMINI_DIR}/antigravity-cli/settings.json`),
+    ];
+    for (const asksAbout of left) {
+      const events = await turn(fakeAgent({ asksAbout }), { permissionMode: "bypassPermissions" });
+      expect(events.some((event) => event.type === "request")).toBe(true);
+    }
+    const events = await turn(fakeAgent(), { permissionMode: "bypassPermissions" });
+    expect(events.some((event) => event.type === "request")).toBe(false);
   });
 
   it("asks under the outward gate in Auto, and Gram answers a command the gate passes", async () => {
