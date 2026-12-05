@@ -61,6 +61,7 @@ import { withOwnedBranch } from "../../git/worker-pr.ts";
 import { makeKeyedLock, type KeyedLock } from "../../git/keyed-lock.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { AgentHosts } from "../../runtime/agent-hosts.ts";
+import { AGENT_NAMES } from "../../runtime/agent-names.ts";
 import { makeThreadCreator } from "../../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../../runtime/hooks.ts";
 import { availableHere } from "../../runtime/model-slots.ts";
@@ -118,7 +119,7 @@ import {
   workerModelLabel,
 } from "../rules.ts";
 import type { OrchestrationShape } from "./shape.ts";
-import { RemoteHosts } from "../../host/remote-hosts.ts";
+import { type ListedMachine, RemoteHosts } from "../../host/remote-hosts.ts";
 import type { OwnerOf } from "../../host/ownership.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { Conversations } from "../../embedding/conversations.ts";
@@ -383,6 +384,10 @@ const NO_AUTHORITY =
   "This thread is not its workspace's orchestrator, so this tool does nothing here.";
 
 export const toolError = (tool: string, message: string) => new AppToolError({ tool, message });
+
+/** The model catalog the joined machine reports for this agent. */
+export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
+  agent === "claude" ? machine?.models : machine?.[agent]?.models;
 
 /** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
 export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
@@ -688,24 +693,14 @@ export const makeOrchestrationKit = Effect.gen(function* () {
           unavailable.set(index, missing);
           continue;
         }
-        const machineList =
-          entry.agent === "claude"
-            ? placed
-            : entry.agent === "codex"
-              ? placedCodex
-              : placedOpenCode;
+        const machineList = placedModelsOf(placedMachine, entry.agent);
         if (
           machineList !== undefined &&
           !("tier" in stored) &&
           entry.profileId === undefined &&
           hostListing(machineList, entry.model) === undefined
         ) {
-          const cli =
-            entry.agent === "claude"
-              ? "Claude Code"
-              : entry.agent === "codex"
-                ? "Codex"
-                : "OpenCode";
+          const cli = AGENT_NAMES[entry.agent];
           roster.push(entry);
           unavailable.set(
             index,
@@ -801,14 +796,18 @@ export const makeOrchestrationKit = Effect.gen(function* () {
             Effect.map((here) => ({ ...here, roster: ownWorkerModel(caller) })),
           );
 
-  const rosterFor = (caller: Pick<Thread, "model">, charter: OrchestratorCharter) =>
+  const rosterFor = (
+    caller: Pick<Thread, "model">,
+    charter: OrchestratorCharter,
+    hostId?: HostId,
+  ) =>
     charter.workerModels === undefined
       ? Effect.succeed({
           roster: ownWorkerModel(caller),
           unavailable: new Map<number, string>(),
           catalogue: new Map() as RosterCatalogue,
         })
-      : rosterHere(charter.workerModels, charter);
+      : rosterHere(charter.workerModels, charter, hostId);
 
   const debounce = config.orchestrationDebounce ?? DEFAULT_WAKE_DEBOUNCE;
   const maxWait = Duration.times(debounce, WAKE_MAX_WAIT_WINDOWS);
