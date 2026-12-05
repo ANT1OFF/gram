@@ -25,6 +25,7 @@ import { CommandText } from "./command-text";
 import {
   agentStatuses,
   codexInheritsSummary,
+  toolCommand,
   toolSummary,
   type AgentStatus,
 } from "./tool-checks-model";
@@ -89,7 +90,7 @@ export function ToolChecks() {
             key={tool.tool}
             className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-8"
           >
-            <span className="font-mono text-muted-foreground">{tool.tool}</span>
+            <span className="font-mono text-muted-foreground">{toolCommand(tool.tool)}</span>
             <span className="text-right font-mono text-meta break-all">
               {toolSummary(tool, checks)}
               {tool.found && tool.unusable !== undefined && (

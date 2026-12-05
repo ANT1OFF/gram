@@ -54,11 +54,10 @@ import {
   useSlotModel,
 } from "./model-slots";
 import { FollowButton, SlotGlyph, useRecommendedOn } from "./slot-glyph";
+import { harnessGeneralNote, harnessNotes } from "./harness-notes-model";
 import {
   addWorkerModel,
   defaultWorkerIndex,
-  HARNESS_GENERAL_NOTE,
-  harnessNotes,
   withDefaultWorker,
   withOrchestratorModel,
   pinnedWithUseFor,
@@ -466,6 +465,7 @@ export function RosterEditor({
   const notes = harnessNotes(
     [...views, ...(orchestratorHere === undefined ? [] : [orchestratorHere])],
     defaultAgent,
+    admitted,
   );
   const profileName = (model: ModelRef): string | undefined =>
     model.profileId === undefined
@@ -505,7 +505,7 @@ export function RosterEditor({
               no model for, or one on a model that can&apos;t run here, gets the default. With none
               listed, workers run on the orchestrator&apos;s own model.
             </p>
-            <p>{HARNESS_GENERAL_NOTE}</p>
+            <p>{harnessGeneralNote(admitted)}</p>
           </>
         }
         action={<HarnessNotes notes={notes} />}

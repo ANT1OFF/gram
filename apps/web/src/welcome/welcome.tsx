@@ -19,6 +19,7 @@ import {
 import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 
 import { AgentIcon } from "@/agents/agent-display";
+import { isAgentKind } from "@/agents/agent-label";
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
 import { ChoiceCheck } from "@/components/choice-check";
@@ -548,7 +549,7 @@ function ToolLine({ row, primary = false }: { row: ToolRow; primary?: boolean })
           />
         }
       >
-        {row.tool === "claude" || row.tool === "codex" ? (
+        {isAgentKind(row.tool) ? (
           <AgentIcon agent={row.tool} className="size-icon-row" />
         ) : row.tool === "gh" ? (
           <GitPullRequest aria-hidden className="size-icon-row" />

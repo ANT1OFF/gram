@@ -25,7 +25,7 @@ const checks: LaunchChecks = {
 
 describe("launch-check model refresh", () => {
   it.effect(
-    "refreshes only local Claude/Codex hosts on explicit re-check, before returning diagnostics",
+    "refreshes every local agent's models on explicit re-check, ACP agents' too, before returning diagnostics",
     () =>
       Effect.gen(function* () {
         const hosts = yield* AgentHosts;
@@ -42,7 +42,10 @@ describe("launch-check model refresh", () => {
         });
         const handlers = yield* launchChecksHandlers.pipe(
           Effect.provide(
-            Layer.succeed(AgentHosts, AgentHosts.fromHosts([host("claude"), host("codex")])),
+            Layer.succeed(
+              AgentHosts,
+              AgentHosts.fromHosts([host("claude"), host("codex"), host("antigravity")]),
+            ),
           ),
           Effect.provide(
             Layer.succeed(LaunchChecksCache, {
@@ -54,6 +57,7 @@ describe("launch-check model refresh", () => {
                     expect(calls).toEqual([
                       ["claude", undefined],
                       ["codex", undefined],
+                      ["antigravity", undefined],
                     ]);
                   return checks;
                 }),

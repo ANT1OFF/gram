@@ -18,7 +18,10 @@ import {
   type LaunchProbe,
 } from "./checks.ts";
 
-/** Codex when it is not installed: the tested version and an npm install. */
+/**
+ * Codex when it is not installed (the tested version and an npm install), then Antigravity, Grok
+ * Build and OpenCode, which say only that they aren't.
+ */
 const AGENTS_MISSING = [
   {
     tool: "codex",
@@ -26,6 +29,9 @@ const AGENTS_MISSING = [
     testedVersion: TESTED_VERSIONS.codex,
     upgradeCommand: `npm i -g @openai/codex@${TESTED_VERSIONS.codex}`,
   },
+  { tool: "antigravity", found: false },
+  { tool: "grok", found: false },
+  { tool: "opencode", found: false },
 ];
 
 const SIGNED_IN = JSON.stringify({
@@ -87,6 +93,29 @@ describe("runLaunchChecks", () => {
         codexSignIn: "unknown",
         ghSignedIn: true,
       });
+    }),
+  );
+
+  it.effect("finds Antigravity as `agy`, and asks it nothing but its version", () =>
+    Effect.gen(function* () {
+      const { probe, runs } = fakeProbe(
+        { agy: "/opt/bin/agy", git: "/usr/bin/git" },
+        {
+          "/opt/bin/agy --version": { status: 0, stdout: "agy 1.5.23\n" },
+          "/usr/bin/git --version": { status: 0, stdout: "git version 2.47.1\n" },
+        },
+      );
+      const checks = yield* runLaunchChecks(probe);
+      expect(checks.tools.find((t) => t.tool === "antigravity")).toEqual({
+        tool: "antigravity",
+        found: true,
+        path: "/opt/bin/agy",
+        version: "1.5.23",
+      });
+      expect(runs.filter((run) => run.startsWith("/opt/bin/agy"))).toEqual([
+        "/opt/bin/agy --version",
+      ]);
+      expect(inferredAgentOf(checks)).toBe("antigravity");
     }),
   );
 
@@ -210,7 +239,8 @@ describe("runLaunchChecks", () => {
           claudeSignIn: "apiKey",
           codexSignIn: "unknown",
           ghSignedIn: false,
-          tools: "claude=C:\\npm\\claude.cmd@2.1.273 git=missing@? gh=missing@? codex=missing@?",
+          tools:
+            "claude=C:\\npm\\claude.cmd@2.1.273 git=missing@? gh=missing@? codex=missing@? antigravity=missing@? grok=missing@? opencode=missing@?",
         },
       ]);
       expect(JSON.stringify(lines)).not.toMatch(/tester@|org-planted|ANTHROPIC_AUTH_TOKEN/);
@@ -274,9 +304,9 @@ describe("parsers", () => {
 });
 
 /** Launch checks with only the agents named installed, each signed in. */
-const installed = (...agents: Array<"claude" | "codex">): LaunchChecks => ({
+const installed = (...agents: Array<"claude" | "codex" | "antigravity">): LaunchChecks => ({
   checkedAt: 0,
-  tools: (["claude", "codex", "git"] as const).map((tool) => ({
+  tools: (["claude", "codex", "antigravity", "git"] as const).map((tool) => ({
     tool,
     found: tool === "git" || agents.includes(tool),
   })),
@@ -429,6 +459,16 @@ describe("Codex subscription status", () => {
     expect(inferredAgentOf({ ...codexOnly, codexSignIn: "notSignedIn" })).toBe("codex");
     expect(inferredAgentOf(neither)).toBeUndefined();
     expect(localAgentsInUseOf(settings(), [], neither)).toEqual([]);
+    // With only Antigravity installed, new threads start on it, and Claude Code isn't in use.
+    const agyOnly = installed("antigravity");
+    expect(inferredAgentOf(agyOnly)).toBe("antigravity");
+    expect(localAgentsInUseOf(settings(), [], agyOnly)).toEqual(["antigravity"]);
+    // Codex installed, even signed out, still comes first.
+    const agyAndCodex = {
+      ...installed("antigravity", "codex"),
+      codexSignIn: "notSignedIn" as const,
+    };
+    expect(inferredAgentOf(agyAndCodex)).toBe("codex");
     // A saved default or a thread still counts, whatever is installed.
     expect(localAgentsInUseOf(settings("claude"), [], codexOnly)).toEqual(["claude"]);
     expect(localAgentsInUseOf(settings(), threads("claude"), codexOnly)).toEqual([

@@ -32,10 +32,22 @@ export type AgentModel = typeof AgentModel.Type;
 export const ModelList = Schema.Struct({ models: Schema.Array(AgentModel) });
 export type ModelList = typeof ModelList.Type;
 
-/** An unset choice prefers current, discovered subscription models; never invents account access. */
+/**
+ * The agents after Claude Code and Codex that an unset choice is discovered on, in order, asked
+ * only when neither of those lists a model. Their sign-ins are their own subscriptions too.
+ */
+export const LATER_DEFAULT_AGENTS = ["antigravity", "grok"] as const;
+export type LaterDefaultAgent = (typeof LATER_DEFAULT_AGENTS)[number];
+
+/**
+ * An unset choice prefers current, discovered subscription models; never invents account access.
+ * Claude Code first, then Codex, then `later`'s agents in `LATER_DEFAULT_AGENTS` order, each on the
+ * model its CLI starts on (`isDefault`), else its first.
+ */
 export const localSubscriptionDefault = (
   claude: ReadonlyArray<AgentModel> | undefined,
   codex: ReadonlyArray<AgentModel> | undefined,
+  later: Partial<Record<LaterDefaultAgent, ReadonlyArray<AgentModel> | undefined>> = {},
 ): ModelRef | undefined => {
   for (const [agent, models] of [
     ["claude", claude],
@@ -49,6 +61,11 @@ export const localSubscriptionDefault = (
         : undefined;
     const model = current ?? models?.find((row) => row.isDefault) ?? models?.[0];
     if (model !== undefined) return { agent, model: model.id, speed: "standard" };
+  }
+  for (const agent of LATER_DEFAULT_AGENTS) {
+    const models = later[agent];
+    const model = models?.find((row) => row.isDefault) ?? models?.[0];
+    if (model !== undefined) return { agent, model: model.id };
   }
   return undefined;
 };

@@ -1,4 +1,10 @@
-import { isPinned, isTierRef, slotHere, type ModelSlot } from "@gram/contracts";
+import {
+  isPinned,
+  isTierRef,
+  localSubscriptionDefault,
+  slotHere,
+  type ModelSlot,
+} from "@gram/contracts";
 import { useState } from "react";
 import type { AgentChoice } from "./agent-fields";
 import { choiceFromModel } from "./default-choice";
@@ -44,16 +50,27 @@ export function useDraftAgentChoice(saved: ModelSlot | undefined) {
   };
 }
 
-/** Settings can display this inferred choice without persisting a default or granting consent. */
+/**
+ * Settings can display this inferred choice without persisting a default or granting consent.
+ * Antigravity and Grok Build are asked only once neither Claude Code nor Codex lists a model, as
+ * the server's discovery asks them.
+ */
 export function useLocalDefaultChoice(enabled: boolean) {
   const claude = useModelsSettled("claude", enabled);
   const codex = useModelsSettled("codex", enabled);
-  const discovering = enabled && (!claude.settled || !codex.settled);
+  const firstSettled = claude.settled && codex.settled;
+  const askLater =
+    enabled && firstSettled && localSubscriptionDefault(claude.models, codex.models) === undefined;
+  const antigravity = useModelsSettled("antigravity", askLater);
+  const grok = useModelsSettled("grok", askLater);
+  const discovering =
+    enabled && (!firstSettled || (askLater && (!antigravity.settled || !grok.settled)));
   return {
     choice: choiceFromModel(
       undefined,
       discovering ? undefined : claude.models,
       discovering ? undefined : codex.models,
+      discovering || !askLater ? {} : { antigravity: antigravity.models, grok: grok.models },
     ),
     discovering,
   };

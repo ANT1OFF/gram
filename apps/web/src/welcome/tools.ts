@@ -20,14 +20,31 @@ export interface ToolRow {
   readonly installCommand?: string;
 }
 
-const AGENTS: ReadonlySet<LaunchTool> = new Set(["claude", "codex"]);
+const AGENTS: ReadonlySet<LaunchTool> = new Set([
+  "claude",
+  "codex",
+  "antigravity",
+  "grok",
+  "opencode",
+]);
+
+const LISTED_WHEN_FOUND: ReadonlySet<LaunchTool> = new Set(["antigravity", "grok", "opencode"]);
 
 const TOOLS: ReadonlyArray<Pick<ToolRow, "tool" | "name"> & { optional?: true }> = [
   { tool: "claude", name: agentLabel("claude") },
   { tool: "codex", name: agentLabel("codex") },
+  { tool: "antigravity", name: agentLabel("antigravity") },
+  { tool: "grok", name: agentLabel("grok") },
+  { tool: "opencode", name: agentLabel("opencode") },
   { tool: "git", name: "git" },
   { tool: "gh", name: "GitHub CLI", optional: true },
 ];
+
+const UNREAD_SIGN_IN: Partial<Record<LaunchTool, string>> = {
+  antigravity: "Sign-in not checked: run `agy` to sign in.",
+  grok: "Sign-in not checked: run `grok login` to sign in.",
+  opencode: "Sign-in not checked: run `opencode auth login` to add a provider.",
+};
 
 const CLAUDE_ATTENTION: Partial<Record<LaunchChecks["claudeSignIn"], string>> = {
   notSignedIn: "Not signed in. Run `claude` in a terminal to sign in.",
@@ -41,7 +58,7 @@ const AGENT_INSTALL: Partial<Record<LaunchTool, { install: string; signIn: strin
   codex: { install: "npm i -g @openai/codex", signIn: "codex login" },
 };
 
-const INSTALL_DOCS: Readonly<Record<LaunchTool, string>> = {
+const INSTALL_DOCS: Partial<Record<LaunchTool, string>> = {
   claude: "https://docs.claude.com/en/docs/claude-code/setup",
   codex: "https://github.com/openai/codex",
   git: "https://git-scm.com/downloads",
@@ -56,21 +73,26 @@ const CODEX_ATTENTION = {
 };
 
 /**
- * The first-run tools check: Claude Code, Codex, git and the GitHub CLI, read from the launch
- * checks and never changed by them. Either agent alone is enough, so the other one missing is
- * `optional`; with neither ready, both say what to do.
+ * The first-run tools check: Claude Code, Codex, git and the GitHub CLI, and Antigravity, Grok
+ * Build and OpenCode where they're installed, read from the launch checks and never changed by
+ * them. One agent alone is enough, so another one missing is `optional`; with none ready, Claude
+ * Code and Codex say what to do. An agent whose sign-in Gram doesn't read is ready once installed:
+ * it says how to sign in, and asks itself when a thread starts.
  */
 export function toolRows(checks: LaunchChecks): ToolRow[] {
-  const rows = TOOLS.map(({ optional, ...row }): ToolRow & { optional?: true } => {
+  const found = (tool: LaunchTool) => checks.tools.find((t) => t.tool === tool)?.found === true;
+  const listed = TOOLS.filter((row) => !LISTED_WHEN_FOUND.has(row.tool) || found(row.tool));
+  const rows = listed.map(({ optional, ...row }): ToolRow & { optional?: true } => {
     const check = checks.tools.find((t) => t.tool === row.tool);
     if (check?.found !== true) {
       const agent = AGENT_INSTALL[row.tool];
       const install = check?.upgradeCommand ?? agent?.install;
+      const docs = INSTALL_DOCS[row.tool];
       return {
         ...row,
         ...(optional ? { optional } : {}),
         state: "missing",
-        installUrl: INSTALL_DOCS[row.tool],
+        ...(docs === undefined ? {} : { installUrl: docs }),
         ...(install === undefined ? {} : { installCommand: install }),
         detail:
           install === undefined
@@ -95,7 +117,9 @@ export function toolRows(checks: LaunchChecks): ToolRow[] {
           detail:
             row.tool === "codex"
               ? `${check.version ?? "Found"}. Signed in using ChatGPT.`
-              : (check.version ?? "Found"),
+              : UNREAD_SIGN_IN[row.tool] !== undefined
+                ? `${check.version ?? "Found"}. ${UNREAD_SIGN_IN[row.tool]}`
+                : (check.version ?? "Found"),
         }
       : { ...row, state: "attention", detail: attention };
   });

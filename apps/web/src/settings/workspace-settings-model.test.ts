@@ -23,7 +23,6 @@ import {
   defaultWorkerIndex,
   FOLLOW_DEFAULT_MODE,
   gateNote,
-  harnessNotes,
   projectNameOf,
   removableRepos,
   sameModelRef,
@@ -327,21 +326,6 @@ describe("worker models", () => {
       workerModelIssues(roster, { profiles: unfetched, ownModels: { codex: ["gpt-5.5"] } })[0]
         ?.unavailable?.fix,
     ).toBe("workspaces");
-  });
-
-  it("explains a harness only while it is relevant: in the list, or the default model's", () => {
-    expect(harnessNotes([claude])).toEqual([]);
-    expect(harnessNotes([claude], "claude")).toEqual([]);
-    expect(harnessNotes([codex, profiled]).map((note) => note.agent)).toEqual(["codex"]);
-    const both = harnessNotes(
-      [{ agent: "unknown-agent", model: "m" } as unknown as ModelRef, claude],
-      "codex",
-    );
-    expect(both.map((note) => note.agent)).toEqual(["codex"]);
-    expect(both[0]?.notes).toContain(
-      "Known gap: a command typed into an interactive shell Codex opened is not asked about.",
-    );
-    expect(harnessNotes([codex], "codex")).toHaveLength(1);
   });
 });
 
