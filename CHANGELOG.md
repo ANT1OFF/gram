@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.53.0](https://github.com/ANT1OFF/gram/compare/v1.52.0...v1.53.0) (2026-12-05)
+
+
+### Features
+
+* admit Antigravity as a worker at Full autonomy ([#1269](https://github.com/ANT1OFF/gram/issues/1269)) ([3dde13f](https://github.com/ANT1OFF/gram/commit/3dde13f91c09930b657042d0366fdc8ff760ff46))
+* Antigravity, Grok Build and OpenCode in the launch checks, default discovery and Re-check ([#1266](https://github.com/ANT1OFF/gram/issues/1266)) ([9127dda](https://github.com/ANT1OFF/gram/commit/9127ddaa56273abf7c1dbec4ab0c63c7c73e2b74))
+* Usage counts Antigravity's, Grok Build's and OpenCode's tokens under their own names ([#1267](https://github.com/ANT1OFF/gram/issues/1267)) ([0fa51ae](https://github.com/ANT1OFF/gram/commit/0fa51ae7b10af7d7a325fedab02ee1b533d50a34))
+* **web:** Antigravity's own MCP servers in Settings → Connectors ([#1262](https://github.com/ANT1OFF/gram/issues/1262)) ([51d4133](https://github.com/ANT1OFF/gram/commit/51d4133fe9bd439c8ff653d6526de4640d1e6ccf))
+
+
+### Bug Fixes
+
+* a started thread can move to Antigravity, Grok Build or OpenCode ([#1260](https://github.com/ANT1OFF/gram/issues/1260)) ([971fbb5](https://github.com/ANT1OFF/gram/commit/971fbb5ea8441f31d401766ef602791c4670bba9))
+* explain ACP orchestration refusals under the outward gate ([#1265](https://github.com/ANT1OFF/gram/issues/1265)) ([b0ce7d9](https://github.com/ANT1OFF/gram/commit/b0ce7d9dd7f34d27cb389fad472f58c27e8fcc64))
+* keep Antigravity and Grok Build workers out of gated sessions at every open ([#1268](https://github.com/ANT1OFF/gram/issues/1268)) ([38b4b7f](https://github.com/ANT1OFF/gram/commit/38b4b7ffd767cbd58aec42554d43859f1a4e200c))
+* name Antigravity where Gram already treats it like Claude Code and Codex ([#1263](https://github.com/ANT1OFF/gram/issues/1263)) ([50b8596](https://github.com/ANT1OFF/gram/commit/50b8596fd6bc7c5f47dc681da931e813ffee3720))
+* use the placed worker agent’s own models and browser consent ([#1264](https://github.com/ANT1OFF/gram/issues/1264)) ([58ac898](https://github.com/ANT1OFF/gram/commit/58ac898048fb7add3d27940e881f8a27bd36bc00))
+* **web:** draw Antigravity's mark as Google's arch, in its colours ([#1259](https://github.com/ANT1OFF/gram/issues/1259)) ([eea0adb](https://github.com/ANT1OFF/gram/commit/eea0adb411556ba4a57bcfd2f5332ff086234eee))
+
 ## [1.52.0](https://github.com/ANT1OFF/gram/compare/v1.51.0...v1.52.0) (2026-12-04)
 
 
