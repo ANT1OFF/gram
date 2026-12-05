@@ -68,7 +68,7 @@ export function Say({
   to?: SayTo | undefined;
   /** The box's name for a screen reader; the box itself shows no words until typed in. */
   label?: string | undefined;
-  /** Buttons for the composer's row, shown on hover beside its own. */
+  /** Buttons for the composer's row, kept behind its + with its own. */
   tools?: ReactNode;
 }) {
   const api = useApi();
@@ -93,6 +93,7 @@ export function Say({
   const [preview, setPreview] = useState<ScreenContext | undefined>();
   const [skipScreen, setSkipScreen] = useState(false);
   const [screenShown, setScreenShown] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const lookedFor = useRef<string | undefined>(undefined);
   const heldUrl = useRef<string | undefined>(undefined);
   const sees = awareness.ambient && canSee();
@@ -385,17 +386,33 @@ export function Say({
           type="button"
           size="icon-sm"
           variant="ghost"
-          className="order-first rounded-full"
-          aria-label="Attach files"
-          data-testid="companion-attach"
-          onClick={() => picker.current?.click()}
+          className="companion-more order-first rounded-full"
+          aria-label={toolsOpen ? "Hide more" : "More"}
+          aria-expanded={toolsOpen}
+          aria-controls="companion-tools"
+          data-testid="companion-more"
+          onClick={() => setToolsOpen(!toolsOpen)}
         >
           <Plus />
         </Button>
         <span
+          id="companion-tools"
           data-testid="companion-tools"
-          className="companion-tools flex shrink-0 items-center gap-0.5 self-center empty:hidden"
+          data-open={toolsOpen || undefined}
+          className="companion-tools order-first shrink-0 items-center gap-0.5 self-center"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            setToolsOpen(false);
+          }}
         >
+          <CompanionIcon
+            kind="attach"
+            label="Attach files"
+            testId="companion-attach"
+            onClick={() => picker.current?.click()}
+            className="companion-tool"
+          />
           {tools}
           <LookTool />
           {(sees || allowedShown) && (

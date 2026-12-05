@@ -148,7 +148,7 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
   await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toBeVisible();
   await expect(bubble.getByTestId("companion-task")).toHaveCount(0);
@@ -273,6 +273,11 @@ test("the main window says a private screen is live and can stop it, with the co
   expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
 });
 
+const openTools = async (bubble: Locator) => {
+  const more = bubble.getByTestId("companion-more");
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+};
+
 const bashStep = (id: string, state: string) => ({
   type: "dynamic-tool",
   toolName: "Bash",
@@ -301,11 +306,11 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await page.evaluate(() => window.gramMock!.simulateStatus("t-flaky" as never, "running"));
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
+  await openTools(page.getByTestId("companion-bubble"));
   const activity = page.getByTestId("companion-activity-tool");
   await expect(activity).toHaveAccessibleName("Show activity");
   await expect(activity).not.toHaveAttribute("data-live");
   await expect(page.getByTestId("companion-side")).toBeHidden();
-  await page.getByTestId("companion-bubble").hover();
   await activity.click();
 
   const side = page.getByTestId("companion-side");
@@ -435,7 +440,7 @@ test("asks stack at the top of the chat, newest first, folded to one card until 
   const cards = stack.getByTestId("companion-ask");
   await expect(cards).toHaveCount(1);
 
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   const top = (await stack.boundingBox())!;
   const history = (await bubble.getByTestId("companion-history").boundingBox())!;
@@ -522,7 +527,7 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const before = (await bubble.boundingBox())!;
@@ -542,7 +547,7 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.reload();
   await page.getByTestId("companion-avatar").click();
   await expect(bubble).toBeVisible();
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const kept = (await bubble.boundingBox())!;
@@ -867,7 +872,7 @@ test("an idle chat shows no status icon: no idle glyph on the top line, no task 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await bubble.hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   const history = bubble.getByTestId("companion-history");
   await expect(history).toBeVisible();

@@ -413,41 +413,41 @@
   display: none;
 }
 
-/* The composer's own buttons (the talk, a look, what goes with a message) take no room at rest and
-   open out while the pointer is over the bubble, while one has keyboard focus, or while one is on. */
+/* The composer's own buttons (attach, the talk, activity, a look, what goes with a message) sit
+   behind its +: they take no room until the + opens them. One that is on stays in view, so it can
+   be turned off. */
 .companion-tools {
-  max-width: 0;
-  overflow: hidden;
+  display: none;
 }
-.companion-panel:hover .companion-tools,
-.companion-tools:focus-within,
-.companion-tools:has([aria-pressed="true"], .companion-tool-on) {
-  max-width: none;
-  overflow: visible;
+.companion-tools[data-open] {
+  display: flex;
+  animation: companion-tools-open var(--dur-fast, 120ms) ease-out;
 }
-.companion-tool {
-  opacity: 0;
-  transition: opacity var(--dur-fast, 120ms) ease-out;
+.companion-tools:not([data-open]):has([aria-pressed="true"], .companion-tool-on) {
+  display: flex;
 }
-.companion-panel:hover .companion-tool,
-.companion-tool:focus-visible,
-.companion-tool[aria-pressed="true"],
-.companion-tool.companion-tool-on {
-  opacity: 1;
+.companion-tools:not([data-open]) > :not([aria-pressed="true"], .companion-tool-on) {
+  display: none;
 }
-@media (hover: none) {
-  .companion-tool {
-    opacity: 1;
+@keyframes companion-tools-open {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
   }
-  .companion-tools {
-    max-width: none;
-    overflow: visible;
-  }
+}
+.companion-more svg {
+  transition: transform var(--dur-fast, 120ms) ease-out;
+}
+.companion-more[aria-expanded="true"] svg {
+  transform: rotate(45deg);
 }
 @media (prefers-reduced-motion: reduce) {
   .companion-topline > *,
-  .companion-tool {
+  .companion-more svg {
     transition: none;
+  }
+  .companion-tools[data-open] {
+    animation: none;
   }
 }
 
