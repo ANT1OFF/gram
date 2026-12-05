@@ -704,15 +704,6 @@ export function historyOf(
     .slice(-limit);
 }
 
-/** The key the newest reply in `history` is seen by, if it has one. */
-export const replyKey = (
-  threadId: string,
-  history: readonly GramUIMessage[],
-): string | undefined => {
-  const reply = history.findLast((message) => message.role === "assistant");
-  return reply === undefined ? undefined : `reply:${threadId}:${reply.id}`;
-};
-
 /**
  * The keys of what Activity shows that can be new: each task as it stands and the plan's progress.
  * A run's current step is left out, so a run going on is not news by itself.
