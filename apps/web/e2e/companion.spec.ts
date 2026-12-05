@@ -303,7 +303,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await page.getByTestId("companion-avatar").click();
   const activity = page.getByTestId("companion-activity-tool");
   await expect(activity).toHaveAccessibleName("Show activity");
-  await expect(activity).toHaveAttribute("data-live", "true");
+  await expect(activity).not.toHaveAttribute("data-live");
   await expect(page.getByTestId("companion-side")).toBeHidden();
   await page.getByTestId("companion-bubble").hover();
   await activity.click();
@@ -335,7 +335,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
 
 const openWithRun = async (page: Page) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/t/t-docs");
+  await page.goto("/t/t-deps");
   await expect(page.getByTestId("app-shell")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
@@ -821,4 +821,87 @@ test("do not disturb holds a new ask back with a count, and it drops when turned
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("companion-dnd-mark")).toHaveCount(0);
   await expect(page.getByTestId("companion-drop-heading")).toContainText("Needs you");
+});
+
+const figureStill = (page: Page) =>
+  page
+    .getByTestId("companion-figure")
+    .locator("[data-intensity]")
+    .first()
+    .getAttribute("data-intensity");
+
+test("Animations off in Customize keeps the icon and the working glyph still, and stays off after a reload", async ({
+  page,
+}) => {
+  const working = await openWithRun(page);
+  await expect
+    .poll(async () => (await glyphMotion(working)).animation)
+    .toBe("companion-glyph-breathe");
+  expect(await figureStill(page)).not.toBe("still");
+
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  const toggle = page.getByTestId("companion-animations");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("companion-avatar").click();
+  const still = page.getByTestId("companion-bubble").getByTestId("companion-working");
+  await expect.poll(async () => (await glyphMotion(still)).animation).toBe("none");
+  await expect.poll(() => figureStill(page)).toBe("still");
+
+  await page.reload();
+  await expect.poll(() => figureStill(page)).toBe("still");
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  await expect(page.getByTestId("companion-animations")).not.toBeChecked();
+});
+
+test("an idle chat shows no status icon: no idle glyph on the top line, no task endings or live marks in the chat", async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  await expect(bubble).toBeVisible();
+  await bubble.hover();
+  await bubble.getByTestId("companion-talk").click();
+  const history = bubble.getByTestId("companion-history");
+  await expect(history).toBeVisible();
+  await expect(history.getByTestId("companion-ending")).toHaveCount(0);
+  await expect(bubble.locator(".companion-tools [data-live]")).toHaveCount(0);
+  const working = bubble.getByTestId("companion-working");
+  if ((await working.count()) > 0) await expect(working).toHaveAttribute("data-running", "true");
+});
+
+test("the chat's corner grip is there at rest; dragging it opens the talk at the new size, which stays after the drag", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-docs");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  await expect(bubble).toBeVisible();
+  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
+  const handle = bubble.getByTestId("companion-resize");
+  await handle.hover();
+  const grip = (await handle.boundingBox())!;
+  const pressed = (await bubble.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 - 80, grip.y + grip.height / 2 + 120, {
+    steps: 8,
+  });
+  await page.mouse.up();
+  await expect(bubble.getByTestId("companion-history")).toBeVisible();
+  const after = (await bubble.boundingBox())!;
+  expect(after.width).toBeGreaterThan(pressed.width + 60);
+  expect(after.height).toBeGreaterThan(pressed.height + 60);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("gram.companion") ?? ""))
+    .toMatch(/"chat":\{"width":\d+,"height":\d+\}/u);
 });

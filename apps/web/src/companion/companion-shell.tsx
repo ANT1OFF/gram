@@ -9,7 +9,6 @@ import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { newestFirst, type NeedsYouItem } from "@/orchestration/needs-you-items";
-import { StatusDot } from "@/orchestration/status-dot";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
 import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orchestration";
 import { useThreadFeed } from "@/stores/feeds";
@@ -44,7 +43,6 @@ import {
   openTasks,
   threadPlanOf,
   workersLine,
-  withEndings,
   excerpt,
   answerIn,
   replyKey,
@@ -52,7 +50,7 @@ import {
   type CompanionPlan,
   type CompanionTask,
 } from "./companion-model";
-import { followStoredCompanion, openTask, useCompanion } from "./companion-store";
+import { followStoredCompanion, useCompanion } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
 import { Say, useCompanionCommands } from "./companion-say";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
@@ -318,7 +316,14 @@ function Bubble({
       }
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
-      {(talk || target === undefined) && <ResizeGrip surface="chat" />}
+      <ResizeGrip
+        surface="chat"
+        onStart={() => {
+          setTalk(true);
+          setLeft(false);
+        }}
+        onEnd={() => setLeft(false)}
+      />
       <div ref={setSlot} className="contents" />
       <AskStack needs={asked} namesWorkspace={all} />
       <Peek
@@ -357,7 +362,6 @@ function Bubble({
               sized={sized !== undefined}
               summary={target}
               onOpen={openFull}
-              tasks={tasks}
               focused={focus !== undefined}
             />
           )
@@ -379,12 +383,15 @@ function Bubble({
           <Say
             key={target.thread.id}
             summary={target}
-            placeholder={
-              focus === undefined ? undefined : `Ask about your ${focus.source.name} work…`
-            }
+            label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
             tools={
               <>
-                <TalkTool threadId={target.thread.id} talk={talk} onToggle={toggleTalk} />
+                <TalkTool
+                  threadId={target.thread.id}
+                  focused={focus !== undefined}
+                  talk={talk}
+                  onToggle={toggleTalk}
+                />
                 <ActivityTool
                   threadId={target.thread.id}
                   working={working}
@@ -452,14 +459,16 @@ function ReplyIcon({
 
 function TalkTool({
   threadId,
+  focused,
   talk,
   onToggle,
 }: {
   threadId: ThreadId;
+  focused: boolean;
   talk: boolean;
   onToggle: () => void;
 }) {
-  const any = useThreadFeed(threadId, (s) => s.messages.length > 0);
+  const any = useHistory(threadId, focused).length > 0;
   if (!any) return null;
   return (
     <CompanionIcon
@@ -477,11 +486,9 @@ function Exchange({
   sized,
   summary,
   onOpen,
-  tasks,
   focused = false,
 }: {
   focused?: boolean;
-  tasks: readonly CompanionTask[];
   sized: boolean;
   summary: ThreadSummary;
   onOpen: (threadId?: ThreadId) => void;
@@ -530,11 +537,8 @@ function Exchange({
           sized ? "min-h-0 flex-1" : "max-h-104",
         )}
       >
-        {withEndings(history, tasks).map((row) => {
-          if (row.kind === "ending")
-            return <EndingLine key={`end:${row.task.id}`} task={row.task} />;
-          const message = row.message;
-          return message.role === "user" ? (
+        {history.map((message) =>
+          message.role === "user" ? (
             <OwnMessage key={message.id} message={message} />
           ) : (
             <div
@@ -565,8 +569,8 @@ function Exchange({
                 <SharedCard key={index} threadId={threadId} shared={shared} onOpen={onOpen} />
               ))}
             </div>
-          );
-        })}
+          ),
+        )}
       </div>
     </>
   );
@@ -630,31 +634,5 @@ function OwnMessage({ message }: { message: GramUIMessage }) {
       </div>
       {screen !== undefined && <ScreenNote screen={screen} />}
     </div>
-  );
-}
-
-const ENDING_WORD = {
-  done: "done",
-  failed: "failed",
-  doing: "",
-  needs: "",
-} as const;
-
-function EndingLine({ task }: { task: CompanionTask }) {
-  const word = task.blocked === true ? "blocked" : ENDING_WORD[task.phase];
-  return (
-    <button
-      type="button"
-      data-testid="companion-ending"
-      data-phase={task.phase}
-      onClick={() => openTask(task)}
-      className="flex min-w-0 shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-md text-left text-meta text-subtle hover:text-muted-foreground"
-    >
-      <StatusDot state={task.phase === "failed" ? "error" : "done"} still />
-      <span className="truncate">
-        {task.title} · {word}
-        {task.line === undefined ? "" : ` · ${excerpt(task.line, 70)}`}
-      </span>
-    </button>
   );
 }
