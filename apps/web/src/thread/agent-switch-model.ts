@@ -1,5 +1,6 @@
 import {
   aboveHigh,
+  AgentKind,
   clampEffort,
   effectiveCheckout,
   findListed,
@@ -7,10 +8,10 @@ import {
   RECOMMENDED,
   resolveTier,
   TIERS,
-  type AgentKind,
   type AgentModel,
   type Handoff,
   type LaunchChecks,
+  type Thread,
   type ModelRef,
   type PermissionMode,
   type ReasoningVariant,
@@ -34,11 +35,53 @@ export const AGENT_SHORT: Readonly<Record<AgentKind, string>> = {
   antigravity: "Antigravity",
 };
 
+/** The agent a thread's menu offers to move it to: Claude Code's and Codex's other, else Claude Code. */
 export const otherAgent = (agent: AgentKind): AgentKind =>
   agent === "claude" ? "codex" : "claude";
 
+const LAUNCH_CHECKED_AGENTS: ReadonlySet<AgentKind> = new Set<AgentKind>(["claude", "codex"]);
+
+const AGENTS_TAKING_OVER_A_SESSION: ReadonlySet<AgentKind> = new Set<AgentKind>([
+  "claude",
+  "codex",
+]);
+
+/**
+ * The agents `thread` may move to, its menu's first: an orchestrator's switch under way goes only
+ * to its target, and an orchestrator or worker only to the agents admitted to its role (`admitted`),
+ * as the server refuses any other. Each is then offered or not by `switchOffer`.
+ */
+export const switchTargets = (
+  thread: Pick<Thread, "model" | "role" | "spawnedBy" | "sessionSwitch">,
+  admitted: readonly AgentKind[],
+): readonly AgentKind[] => {
+  if (thread.role === "orchestrator" && thread.sessionSwitch !== undefined)
+    return [thread.sessionSwitch.target.agent];
+  const first = otherAgent(thread.model.agent);
+  const role = thread.role === "orchestrator" || thread.spawnedBy !== undefined;
+  return [first, ...AgentKind.literals.filter((agent) => agent !== first)].filter(
+    (agent) => agent !== thread.model.agent && (!role || admitted.includes(agent)),
+  );
+};
+
 /** The value of another agent's model in the chip's list, so a pick there is told apart. */
 export const SWITCH_PREFIX = "continue-in:";
+
+/** A chip value for `model` (or the heading alone, `""`) on `to`. */
+export const switchValue = (to: AgentKind, model: string): string =>
+  `${SWITCH_PREFIX}${to}:${model}`;
+
+/** The agent and model a chip value names, or `undefined` for a value that isn't a move. */
+export const parseSwitchValue = (value: string): { to: AgentKind; model: string } | undefined => {
+  if (!value.startsWith(SWITCH_PREFIX)) return undefined;
+  const rest = value.slice(SWITCH_PREFIX.length);
+  const at = rest.indexOf(":");
+  const to = AgentKind.literals.find((agent) => agent === rest.slice(0, at));
+  return at < 0 || to === undefined ? undefined : { to, model: rest.slice(at + 1) };
+};
+
+const launchCheckedSignIn = (checks: LaunchChecks | undefined, agent: AgentKind) =>
+  agent === "codex" ? checks?.codexSignIn : agent === "claude" ? checks?.claudeSignIn : undefined;
 
 /** "Continue in Codex: new session with a handoff", the other agent's group heading on hover. */
 export const continueHint = (to: AgentKind): string =>
@@ -88,6 +131,8 @@ const noCarryOver = (
   if (thread.model.agent === "antigravity")
     return "Antigravity can't hand a session to another agent.";
   if (platform === "win32") return "A session can't be handed over on Windows.";
+  if (!AGENTS_TAKING_OVER_A_SESSION.has(to))
+    return `${name} can't take over another agent's session.`;
   if (thread.model.profileId !== undefined)
     return "This session runs on a gateway account, which a switch doesn't move.";
   if (!isLocalHost(effectiveCheckout(thread)))
@@ -98,6 +143,8 @@ const noCarryOver = (
 export const switchOffer = (input: {
   readonly summary: Pick<ThreadSummary, "thread" | "status" | "pendingRequests" | "background">;
   readonly checks: LaunchChecks | undefined;
+  /** The agent asked about, one of `switchTargets`. */
+  readonly to: AgentKind;
   readonly platform?: string | undefined;
   /**
    * Whether the other agent lists models to continue on. Its CLI found but listing none, and not
@@ -112,14 +159,11 @@ export const switchOffer = (input: {
   /** Whether the server serves `thread.startFreshOn`, which a worker's fresh session needs. */
   readonly servesFresh?: boolean;
 }): SwitchOffer => {
-  const { summary, checks } = input;
+  const { summary, checks, to } = input;
   const { thread } = summary;
-  const to =
-    thread.role === "orchestrator" && thread.sessionSwitch !== undefined
-      ? thread.sessionSwitch.target.agent
-      : otherAgent(thread.model.agent);
-  if (!installed(checks, to)) return { offered: false };
-  const signedOut = (to === "codex" ? checks?.codexSignIn : checks?.claudeSignIn) === "notSignedIn";
+  if (LAUNCH_CHECKED_AGENTS.has(to) ? !installed(checks, to) : !input.listed)
+    return { offered: false };
+  const signedOut = launchCheckedSignIn(checks, to) === "notSignedIn";
   const unlisted = input.listed || signedOut ? undefined : input.unlisted;
   if (!input.listed && !signedOut && unlisted === undefined) return { offered: false };
   const fresh =
@@ -181,8 +225,8 @@ const refusalOf = (
   }
   if (!fresh && thread.model.profileId !== undefined)
     return "Switching uses the CLI's own sign-in; it doesn't move gateway accounts.";
-  const signIn = to === "codex" ? checks.codexSignIn : checks.claudeSignIn;
-  if (signIn === "notSignedIn") return `Sign in to ${name} in Settings → Agents.`;
+  if (launchCheckedSignIn(checks, to) === "notSignedIn")
+    return `Sign in to ${name} in Settings → Agents.`;
   if (thread.parked)
     return fresh
       ? "Unarchive this thread before starting it fresh."
@@ -387,10 +431,10 @@ export const defaultTarget = (input: {
 
 /** The divider's words: "Continued in Codex · GPT-6.1-Sol · 14:02". */
 export const switchDividerLabel = (
-  handoff: Pick<Handoff, "previousAgent" | "at">,
+  handoff: Pick<Handoff, "previousAgent" | "agent" | "at">,
   modelName: string | undefined,
 ): string => {
-  const to = otherAgent(handoff.previousAgent ?? "claude");
+  const to = handoff.agent ?? otherAgent(handoff.previousAgent ?? "claude");
   return [`Continued in ${AGENT_NAMES[to]}`, modelName, clockTime(handoff.at)]
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");

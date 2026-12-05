@@ -2,7 +2,15 @@ import type { AgentKind } from "./agent-kind.ts";
 import type { Thread } from "./domain.ts";
 import { LOCAL_HOST_ID } from "./hosts.ts";
 import { connectorListed } from "./workspaces.ts";
-import { checkMcpTransport, type CommandPlatform } from "./mcp-checks.ts";
+import {
+  checkMcpTransport,
+  ENV_CHOOSING_CODE,
+  EXPANSION_REFUSED,
+  FILLED_IN_BY_AGENT,
+  HIDDEN,
+  MCP_PROPOSAL_LIMITS,
+  type CommandPlatform,
+} from "./mcp-checks.ts";
 import type { SessionMcpServer } from "./session-mcp.ts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -34,6 +42,12 @@ export interface SharedServerSession {
   readonly mcpDenylist?: ReadonlyArray<string> | undefined;
   /** The session's one profile or machine server, whose name stays its own. */
   readonly mcpServer?: { readonly name: string } | undefined;
+  /**
+   * The person said they trust the session's folder (never assumed from silence): only there may a
+   * stdio server with values run, as `npx`, `uvx` or `python -m` there may run the folder's own
+   * program in place of the confirmed one.
+   */
+  readonly valuesFolderTrusted?: boolean | undefined;
 }
 
 /** Names a shared server can't take: Gram's app tools are served as `gram` or `gram<suffix>`. */
@@ -54,6 +68,8 @@ export const reservedSharedName = (name: string): boolean => name.toLowerCase().
 export const sharedServersForSession = (
   list: ReadonlyArray<SharedMcpServer>,
   session: SharedServerSession,
+  valuesOf: SharedValuesOf = () => undefined,
+  signedIn: (entry: SharedMcpServer) => boolean = () => false,
 ): ReadonlyArray<SessionMcpServer> => {
   if (!session.local || session.confined || session.audience === "dream") return [];
   if (session.audience === "orchestrator" && session.mcpAllowlist === undefined) return [];
@@ -70,9 +86,25 @@ export const sharedServersForSession = (
       connectorListed(session.mcpDenylist ?? [], identity)
     )
       return [];
-    return server.type === "http"
-      ? [{ type: "http", name, url: server.url }]
-      : [{ type: "stdio", name, command: server.command, args: [...(server.args ?? [])] }];
+    if (server.type === "http") {
+      const http = { type: "http" as const, name, url: server.url };
+      if ((server.headers ?? []).length === 0 && server.oauth !== true) return [http];
+      if (valuesWithheld(session).includes("opencode")) return [];
+      return sharedValuesFor(entry, valuesOf(entry)) === undefined ||
+        (server.oauth === true && !signedIn(entry))
+        ? []
+        : [{ ...http, viaProxy: true }];
+    }
+    const stdio = {
+      type: "stdio" as const,
+      name,
+      command: server.command,
+      args: [...(server.args ?? [])],
+    };
+    if ((server.env ?? []).length === 0) return [stdio];
+    if (valuesWithheld(session).length > 0) return [];
+    const env = sharedValuesFor(entry, valuesOf(entry));
+    return env === undefined ? [] : [{ ...stdio, env }];
   });
 };
 
@@ -85,16 +117,23 @@ export const sharedServersForThread = (
     /** The thread's policy couldn't place it under its workspace's filter: it gets none. */
     readonly noSharedServers?: boolean | undefined;
   },
+  valuesOf?: SharedValuesOf,
+  signedIn?: (entry: SharedMcpServer) => boolean,
 ): ReadonlyArray<SessionMcpServer> =>
   policy.noSharedServers === true
     ? []
-    : sharedServersForSession(sharedMcpServersOf(agents), {
-        ...policy,
-        agent: thread.model.agent,
-        local: sessionHostOf(thread) === LOCAL_HOST_ID,
-        audience: thread.role === "dream" ? "dream" : policy.audience,
-        confined: policy.confineWrites === true,
-      });
+    : sharedServersForSession(
+        sharedMcpServersOf(agents),
+        {
+          ...policy,
+          agent: thread.model.agent,
+          local: sessionHostOf(thread) === LOCAL_HOST_ID,
+          audience: thread.role === "dream" ? "dream" : policy.audience,
+          confined: policy.confineWrites === true,
+        },
+        valuesOf,
+        signedIn,
+      );
 
 export type SharedCheck =
   | { readonly ok: true; readonly servers: ReadonlyArray<SharedMcpServer> }
@@ -102,13 +141,23 @@ export type SharedCheck =
 
 const transportOf = (server: SharedMcpTransport, url: string | undefined): SharedMcpTransport =>
   server.type === "http"
-    ? { type: "http", url: url ?? server.url }
+    ? {
+        type: "http",
+        url: url ?? server.url,
+        ...(server.headers === undefined || server.headers.length === 0
+          ? {}
+          : { headers: [...new Set(server.headers.map((each) => each.toLowerCase()))] }),
+        ...(server.oauth === true ? { oauth: true } : {}),
+      }
     : {
         type: "stdio",
         command: server.command,
         ...(server.args === undefined || server.args.length === 0
           ? {}
           : { args: [...server.args] }),
+        ...(server.env === undefined || server.env.length === 0
+          ? {}
+          : { env: [...new Set(server.env)] }),
       };
 
 /**
@@ -137,6 +186,24 @@ export const checkSharedServers = (
     seen.add(key);
     const checked = checkMcpTransport(entry.server, platform);
     if (!checked.ok) errors.push(...checked.errors.map((error) => `${name}: ${error}`));
+    if (entry.server.type === "stdio") {
+      const env = entry.server.env ?? [];
+      errors.push(...env.flatMap((each) => envNameError(name, each)));
+      if (env.length > MCP_PROPOSAL_LIMITS.env)
+        errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.env} variables.`);
+    } else {
+      const headers = entry.server.headers ?? [];
+      errors.push(...headers.flatMap((each) => headerNameError(name, each)));
+      if (
+        entry.server.oauth === true &&
+        headers.some((each) => each.toLowerCase() === "authorization")
+      )
+        errors.push(
+          `${name}: Gram puts the sign-in's token in Authorization, so a key can't go there.`,
+        );
+      if (headers.length > MCP_PROPOSAL_LIMITS.headers)
+        errors.push(`${name}: at most ${MCP_PROPOSAL_LIMITS.headers} headers.`);
+    }
     const offFor = [...new Set(entry.offFor ?? [])];
     return {
       name,
@@ -155,14 +222,24 @@ export const checkSharedServers = (
 export const canonicalSharedList = (servers: ReadonlyArray<SharedMcpServer>): string =>
   JSON.stringify(servers.map(canonicalEntry));
 
-const canonicalEntry = (entry: SharedMcpServer) => [
-  entry.name,
-  entry.server.type,
-  entry.server.type === "http" ? entry.server.url : entry.server.command,
-  entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
-  entry.off === true,
-  [...(entry.offFor ?? [])].toSorted(),
-];
+const canonicalEntry = (entry: SharedMcpServer) => {
+  const env = entry.server.type === "stdio" ? (entry.server.env ?? []) : [];
+  const headers =
+    entry.server.type === "http"
+      ? [...new Set((entry.server.headers ?? []).map((each) => each.toLowerCase()))]
+      : [];
+  return [
+    entry.name,
+    entry.server.type,
+    entry.server.type === "http" ? entry.server.url : entry.server.command,
+    entry.server.type === "stdio" ? (entry.server.args ?? []) : [],
+    entry.off === true,
+    [...(entry.offFor ?? [])].toSorted(),
+    ...(env.length === 0 ? [] : [{ env: [...new Set(env)].toSorted() }]),
+    ...(headers.length === 0 ? [] : [{ headers: headers.toSorted() }]),
+    ...(entry.server.type === "http" && entry.server.oauth === true ? [{ oauth: true }] : []),
+  ];
+};
 
 /** Whether `a` and `b` are the same server, written alike. */
 export const sameSharedServer = (a: SharedMcpServer, b: SharedMcpServer | undefined): boolean =>
@@ -270,3 +347,136 @@ export const sharedListRevision = (servers: ReadonlyArray<SharedMcpServer>): str
   }
   return hash.toString(16).padStart(16, "0");
 };
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+const envNameError = (server: string, name: string): ReadonlyArray<string> =>
+  !ENV_NAME.test(name)
+    ? [`${server}: ${name || "A variable"} isn't a variable name (letters, digits, underscores).`]
+    : ENV_CHOOSING_CODE.test(name)
+      ? [`${server}: ${name} chooses which code the program runs, so Gram won't fill it in.`]
+      : [];
+
+const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
+
+const HEADERS_THE_PROXY_SETS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "upgrade",
+  "te",
+  "trailer",
+  "proxy-authorization",
+  "content-type",
+  "accept",
+  "mcp-session-id",
+  "mcp-protocol-version",
+  "last-event-id",
+]);
+
+const headerNameError = (server: string, name: string): ReadonlyArray<string> =>
+  !HEADER_NAME.test(name)
+    ? [`${server}: ${name || "A header"} isn't a header name.`]
+    : HEADERS_THE_PROXY_SETS.has(name.toLowerCase())
+      ? [`${server}: Gram sets ${name} itself, so a key can't go in it.`]
+      : [];
+
+/** The names of the values `server` takes: an http server's headers, a stdio server's env. */
+export const sharedValueNames = (server: SharedMcpTransport): ReadonlyArray<string> =>
+  server.type === "http"
+    ? [...new Set((server.headers ?? []).map((each) => each.toLowerCase()))]
+    : [...new Set(server.env ?? [])];
+
+/**
+ * What a server is bound to: an http server's URL, or a stdio server's command and arguments. A
+ * value Gram keeps for a server is kept for this address and given to no other.
+ */
+export const sharedAddress = (server: SharedMcpTransport): string =>
+  JSON.stringify(
+    server.type === "http"
+      ? ["http", server.url]
+      : ["stdio", server.command, [...(server.args ?? [])]],
+  );
+
+/** The values Gram keeps for one address, as its key vault holds them. */
+export interface SharedValues {
+  /** The address they were entered for (`sharedAddress`). */
+  readonly for: string;
+  readonly values: Readonly<Record<string, string>>;
+}
+
+/** The values kept for `entry`'s address, or none. */
+export type SharedValuesOf = (entry: SharedMcpServer) => SharedValues | undefined;
+
+/**
+ * The values `entry` is given (a stdio server's env, the headers Gram's proxy adds for an http
+ * one): a value for each name it lists, from `kept` when those were entered for exactly its
+ * address. `undefined`, so the entry is withheld, when any is missing or `kept` is another
+ * address's. The only rule that gives a value to a server.
+ */
+export const sharedValuesFor = (
+  entry: SharedMcpServer,
+  kept: SharedValues | undefined,
+): Readonly<Record<string, string>> | undefined => {
+  const values: Record<string, string> = {};
+  for (const name of sharedValueNames(entry.server)) {
+    const value = keptValue(entry.server, kept, name);
+    if (value === undefined) return undefined;
+    values[name] = value;
+  }
+  return values;
+};
+
+const keptValue = (
+  server: SharedMcpTransport,
+  kept: SharedValues | undefined,
+  name: string,
+): string | undefined => {
+  if (kept === undefined || kept.for !== sharedAddress(server) || !Object.hasOwn(kept.values, name))
+    return undefined;
+  const value = kept.values[name];
+  return value === undefined || sharedValueError(value) !== undefined ? undefined : value;
+};
+
+/** Whether `kept` holds a value `server` can be given for `name`. */
+export const sharedValueKept = (
+  server: SharedMcpTransport,
+  kept: SharedValues | undefined,
+  name: string,
+): boolean => keptValue(server, kept, name) !== undefined;
+
+/**
+ * Why `value` can't be kept for a server, or `undefined`. A value is given as typed: one an agent
+ * would fill in (`${…}`, `{env:…}`, `{file:…}`), or with a line break or a hidden character, would
+ * run as something other than what the person entered.
+ */
+export const sharedValueError = (value: string): string | undefined =>
+  value === ""
+    ? "Enter a value."
+    : value.length > MCP_PROPOSAL_LIMITS.value || HIDDEN.test(value)
+      ? "The value is too long, or has a line break or a hidden character."
+      : FILLED_IN_BY_AGENT.test(value)
+        ? EXPANSION_REFUSED
+        : undefined;
+
+/** Why a session gets no stdio server that carries values; none when it may. */
+export type ValuesWithheld = "opencode" | "folder-not-trusted";
+
+/**
+ * Why `session` gets no stdio server with values, decided here alone:
+ *
+ * - OpenCode starts every MCP server, LSP and formatter with its own whole environment, its
+ *   config and so every server's values included, so a value (or a proxy token) would reach
+ *   programs other than its server;
+ * - unless the person said they trust the session's folder, a launcher (`npx`, `bunx`, `uvx`,
+ *   `python -m`, `node <file>`) can run a program the folder ships in place of the confirmed one,
+ *   and the value with it. A folder never asked about counts as not trusted.
+ */
+export const valuesWithheld = (
+  session: Pick<SharedServerSession, "agent" | "valuesFolderTrusted">,
+): ReadonlyArray<ValuesWithheld> => [
+  ...(session.agent === "opencode" ? (["opencode"] as const) : []),
+  ...(session.valuesFolderTrusted === true ? [] : (["folder-not-trusted"] as const)),
+];

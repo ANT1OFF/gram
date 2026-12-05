@@ -56,6 +56,7 @@ import {
   type HandoffLimit,
 } from "./switch-handoff.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
+import { admittedForRole } from "../orchestration/rules.ts";
 
 /**
  * Refuses a model the thread's profile doesn't let its sessions run (`ProfileModel.choices`): by
@@ -157,17 +158,20 @@ export const checkSwitchTarget = (
 /**
  * Whether a fresh session can open on `target`: a model its CLI lists (on its account, a gateway
  * profile's included), an effort and a speed it offers. What a fresh session asks of a model is a
- * new thread's: it carries no session over, so none of the switch's handover checks apply. Returns
- * nothing; each refusal is an `InvalidState` the user reads.
+ * new thread's: it carries no session over, so none of the switch's handover checks apply. A
+ * worker's only onto an agent admitted as a worker. Returns nothing; each refusal is an
+ * `InvalidState` the user reads.
  */
 export const checkFreshTarget = (
   store: Pick<ThreadStoreShape, "listProfiles" | "getSettings">,
   hosts: AgentHosts["Service"],
   target: ModelRef,
-  thread?: Pick<Thread, "profile">,
+  thread?: Pick<Thread, "profile" | "spawnedBy">,
 ) =>
   Effect.gen(function* () {
     const name = AGENT_NAMES[target.agent];
+    if (thread?.spawnedBy !== undefined && !admittedForRole(target.agent, "worker"))
+      return yield* new InvalidState({ message: `${name} isn't admitted as a worker here.` });
     yield* checkProfileModel(thread, target.model);
     const models = yield* selectableModels(store, hosts, target.agent, target.profileId).pipe(
       Effect.mapError((e) => new InvalidState({ message: e.message })),

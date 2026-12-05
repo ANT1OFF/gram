@@ -22,3 +22,4 @@ export {
   refuseCustomizations,
   workspaceCustomizations,
 } from "./workspace.ts";
+export { antigravityMcpConfig, antigravityMcpConfigFile } from "./mcp-config.ts";

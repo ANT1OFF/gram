@@ -9,7 +9,11 @@ import {
   effectiveCheckout,
   hostOf,
   confirmedSharedServers,
+  sharedAddress,
+  sharedValueNames,
+  sharedValuesFor,
   sharedMcpServersOf,
+  type SharedValues,
   sharedServersForThread,
   type SessionMcpServer,
   AgentUnavailable,
@@ -20,8 +24,18 @@ import {
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import type { DecisionHookShape } from "../embedding/decision-hook.ts";
+import { gatedRoleRefusal, holdsNoGate } from "../orchestration/gate-needs.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { sharedSeal, type SharedSeal } from "../connectors/shared-seal.ts";
+import {
+  sharedSeal,
+  sharedSignIns,
+  sharedValueStore,
+  type SharedSeal,
+} from "../connectors/shared-seal.ts";
+import type { SharedSignIns } from "../connectors/shared-sign-ins.ts";
+import type { SharedValueStore } from "../connectors/shared-values.ts";
+import { folderTrustedForValues } from "../settings/folder-trust.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
 import type { SystemDelivery } from "./system-delivery.ts";
 import { browserStatus } from "./browser-status.ts";
@@ -82,6 +96,17 @@ export interface SessionPolicy {
    * confinement and machine (`sharedServersForThread`).
    */
   readonly sharedMcpServers?: ReadonlyArray<SessionMcpServer> | undefined;
+  /**
+   * The keys Gram's proxy adds for those servers, by server name: never sent to the agent, only
+   * taken out of what the agent says, should a server echo its key back.
+   */
+  readonly sharedKeys?: ReadonlyArray<SharedKeys> | undefined;
+}
+
+/** The keys Gram's proxy adds for one shared server. */
+export interface SharedKeys {
+  readonly name: string;
+  readonly values: Readonly<Record<string, string>>;
 }
 
 /**
@@ -148,13 +173,25 @@ export interface SessionPolicyDeps {
   readonly store: ThreadStoreShape;
   /** Whether the shared list is the one the person confirmed; this process's own by default. */
   readonly seal?: SharedSeal;
+  /** The values kept for shared servers; this process's own by default. */
+  readonly values?: SharedValueStore;
+  /** The OAuth sign-ins to shared servers; this process's own by default. */
+  readonly signIns?: SharedSignIns;
+  /** The deployment's decision hook, which gates every session but a dream's while it is on. */
+  readonly decisions?: DecisionHookShape | undefined;
 }
 
 /**
  * The session policy `setSessionPolicy` installs, and what it makes of each thread. Until one is
  * installed every thread is plain.
  */
-export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyDeps) => {
+export const makeSessionPolicy = ({
+  store,
+  seal = sharedSeal(),
+  values = sharedValueStore(),
+  signIns = sharedSignIns(),
+  decisions,
+}: SessionPolicyDeps) => {
   const { resumeOptions } = makeResumePlans({ store });
   let sessionPolicy: SessionPolicyPort | undefined;
   const policyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
@@ -171,12 +208,41 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
               yield* seal.confirmed.pipe(Effect.orElseSucceed(() => [])),
               process.platform === "win32" ? "windows" : "posix",
             );
+      const kept = new Map<string, SharedValues | undefined>();
+      for (const entry of confirmed) {
+        if (sharedValueNames(entry.server).length === 0) continue;
+        const address = sharedAddress(entry.server);
+        kept.set(address, yield* values.read(address).pipe(Effect.orElseSucceed(() => undefined)));
+      }
+      const valuesFolderTrusted =
+        kept.size > 0 && folderTrustedForValues(thread, yield* store.listProjects);
+      const signedIn = new Set<string>();
+      for (const entry of confirmed)
+        if (entry.server.type === "http" && entry.server.oauth === true)
+          if (yield* signIns.signedIn(entry.server.url)) signedIn.add(entry.server.url);
       const given =
         confirmed.length === 0
           ? []
-          : sharedServersForThread({ sharedMcpServers: confirmed }, thread, policy);
-      const { sharedMcpServers: _decidedHere, ...role } = policy;
-      return given.length === 0 ? role : { ...role, sharedMcpServers: given };
+          : sharedServersForThread(
+              { sharedMcpServers: confirmed },
+              thread,
+              { ...policy, valuesFolderTrusted },
+              (entry) => kept.get(sharedAddress(entry.server)),
+              (entry) => entry.server.type === "http" && signedIn.has(entry.server.url),
+            );
+      const { sharedMcpServers: _decidedHere, sharedKeys: _keysHere, ...role } = policy;
+      const keys = given.flatMap((server): ReadonlyArray<SharedKeys> => {
+        if (server.type !== "http" || server.viaProxy !== true) return [];
+        const entry = confirmed.find((each) => each.name === server.name);
+        const added =
+          entry === undefined
+            ? undefined
+            : sharedValuesFor(entry, kept.get(sharedAddress(entry.server)));
+        return added === undefined ? [] : [{ name: server.name, values: added }];
+      });
+      return given.length === 0
+        ? role
+        : { ...role, sharedMcpServers: given, ...(keys.length === 0 ? {} : { sharedKeys: keys }) };
     });
 
   const rolePolicyFor = (thread: Thread): Effect.Effect<SessionPolicy> =>
@@ -218,6 +284,30 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
           ),
         );
 
+  const openingPolicy = (thread: Thread) =>
+    Effect.gen(function* () {
+      const policy = yield* policyFor(thread);
+      const hooked =
+        decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
+      const refused = gatedRoleRefusal(thread, hooked ? "all" : policy.outwardGate, hooked);
+      if (refused === undefined) return { policy, hooked };
+      return yield* new AgentUnavailable({
+        agent: thread.model.agent,
+        reason: "startup-failed",
+        message: refused,
+      });
+    });
+
+  const stillAdmitted = (
+    threadId: ThreadId,
+    opened: Thread["model"],
+  ): Effect.Effect<void, AgentUnavailable> =>
+    Effect.gen(function* () {
+      const stored = yield* store.getThread(threadId).pipe(Effect.orDie);
+      if (holdsNoGate(opened.agent)) yield* openingPolicy({ ...stored, model: opened });
+      if (holdsNoGate(stored.model.agent)) yield* openingPolicy(stored);
+    });
+
   const opening = (thread: Thread): Effect.Effect<void, AgentUnavailable> =>
     Effect.andThen(admitted(thread), told(thread));
 
@@ -255,7 +345,7 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
 
   const methods: Pick<
     ThreadRuntimesShape,
-    "setSessionPolicy" | "audienceOf" | "browserStatusOf"
+    "setSessionPolicy" | "audienceOf" | "browserStatusOf" | "sharedMcpServersOf"
   > & {
     /**
      * The thread as it stands, and the edit to store for it: `edit` itself, or, where it would
@@ -303,6 +393,12 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
         ),
         Effect.orElseSucceed((): ToolAudience => "plain"),
       ),
+    sharedMcpServersOf: (threadId) =>
+      store.getThread(threadId).pipe(
+        Effect.flatMap(policyFor),
+        Effect.map((policy) => policy.sharedMcpServers ?? []),
+        Effect.orElseSucceed((): ReadonlyArray<SessionMcpServer> => []),
+      ),
     browserStatusOf: (threadId) =>
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId);
@@ -312,7 +408,15 @@ export const makeSessionPolicy = ({ store, seal = sharedSeal() }: SessionPolicyD
       }),
   };
 
-  return { policyFor, opening, modeAfterSwitch, switchHandoff, methods };
+  return {
+    policyFor,
+    openingPolicy,
+    stillAdmitted,
+    opening,
+    modeAfterSwitch,
+    switchHandoff,
+    methods,
+  };
 };
 
 /** What `makeSessionPolicy` gives the rest of `ThreadRuntimes`. */

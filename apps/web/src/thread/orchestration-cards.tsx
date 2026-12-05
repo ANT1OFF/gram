@@ -726,7 +726,7 @@ const nameOf = (models: Parameters<typeof modelDisplayName>[0], agent: AgentKind
 
 function SwitchDivider({ handoff }: { handoff: Handoff }) {
   const from = handoff.previousAgent ?? "claude";
-  const to = otherAgent(from);
+  const to = handoff.agent ?? otherAgent(from);
   const toModels = useModels(to);
   const fromModels = useModels(from);
   const label = switchDividerLabel(handoff, nameOf(toModels, to, handoff.model));

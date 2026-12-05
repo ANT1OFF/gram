@@ -665,10 +665,10 @@ describe("sign-in through a fronting proxy", () => {
         const mcp = yield* get(port, "/mcp", { ...host, authorization: "Bearer nope" });
         expect(mcp).toMatchObject({ status: 401, body: "unauthorized: invalid bearer token" });
         // And a person is never let through to them, or to a joined machine's routes.
-        for (const path of ["/mcp", HOST_MCP_PATH, ...HOST_PATHS])
+        for (const path of ["/mcp", "/mcp/shared/docs", HOST_MCP_PATH, ...HOST_PATHS])
           expect(
-            (yield* get(port, path, { ...signedIn, authorization: "Bearer nope" })).status,
-          ).toBe(403);
+            yield* get(port, path, { ...signedIn, authorization: "Bearer nope" }),
+          ).toMatchObject({ status: 403, body: "forbidden: not available behind a proxy" });
         expect((yield* get(port, "/mcp", { [IDENTITY_HEADER]: "forged" })).status).toBe(401);
       }),
     );

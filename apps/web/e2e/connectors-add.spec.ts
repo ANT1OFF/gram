@@ -81,15 +81,15 @@ test("Settings → Connectors shows every agent's servers and copies one across"
   const rows = settings.getByTestId("configured-connector").filter({ visible: true });
   const row = (name: string) => settings.getByRole("row", { name, exact: true });
 
-  // The short two-harness list starts expanded; folding retains the hidden historical row.
-  await expect(rows).toHaveCount(5);
+  // The short list starts expanded; folding retains the hidden historical row.
+  await expect(rows).toHaveCount(6);
   await expect(row("github")).toContainText("Signed in");
   const fold = settings.getByRole("button", { name: /Not signed in/ });
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(fold).toContainText("1");
   await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "false");
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
   await fold.click();
   await expect(row("linear")).toContainText("claude.ai");
   // Opening the page asked nobody to connect anything.
@@ -109,6 +109,17 @@ test("Settings → Connectors shows every agent's servers and copies one across"
     config: { type: "http", url: "https://personal.example.invalid/registry" },
     targets: ["codex"],
   });
+
+  // Antigravity's own config takes it too, and shows no sign-in, which agy doesn't report.
+  await row("registry").getByRole("button", { name: "Add registry to Antigravity" }).click();
+  await expect(settings.getByRole("status")).toContainText("Added registry to Antigravity.");
+  expect(await page.evaluate(() => window.gramMock!.connectorAdds.at(-1))).toMatchObject({
+    name: "registry",
+    targets: ["antigravity"],
+  });
+  await expect(
+    row("registry").getByRole("button", { name: "Sign in to registry in Antigravity" }),
+  ).toHaveCount(0);
 
   // Codex signs in on request; the page waits for the result.
   await row("registry").getByRole("button", { name: "Sign in to registry in Codex" }).click();

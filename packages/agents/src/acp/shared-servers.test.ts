@@ -269,4 +269,43 @@ describe("an ACP session's MCP servers", () => {
       { name: "lint", command: "lint-mcp", args: ["--stdio"], env: [] },
     ]);
   });
+
+  it("give a stdio server's values as its env, and never echo one", () => {
+    const search: SessionMcpServer = {
+      type: "stdio",
+      name: "search",
+      command: "search-mcp",
+      args: [],
+      env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+    };
+    const servers = mcpServersOf(options({ sharedMcpServers: [search] }), "gram");
+    expect(servers).toEqual([
+      {
+        name: "search",
+        command: "search-mcp",
+        args: [],
+        env: [{ name: "SEARCH_TOKEN", value: "synthetic-value-6f1c2a" }],
+      },
+    ]);
+    expect(scrubberFor(servers)("failed with SEARCH_TOKEN=synthetic-value-6f1c2a")).toBe(
+      "failed with SEARCH_TOKEN=<search>",
+    );
+  });
+
+  it("give a proxied server's session token as its header", () => {
+    const proxied = {
+      type: "http" as const,
+      name: "docs",
+      url: "http://127.0.0.1:4100/mcp/shared/docs",
+      headers: { authorization: "Bearer session-token" },
+    };
+    expect(mcpServersOf(options({ sharedMcpServers: [proxied] }), "gram")).toEqual([
+      {
+        type: "http",
+        name: "docs",
+        url: proxied.url,
+        headers: [{ name: "authorization", value: "Bearer session-token" }],
+      },
+    ]);
+  });
 });

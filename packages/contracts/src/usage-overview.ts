@@ -1,7 +1,20 @@
 import * as Schema from "effect/Schema";
 
-export const UsageProvider = Schema.Literals(["claude", "codex"]);
+/**
+ * The agents whose tokens Usage attributes: every agent Gram runs. Only Claude Code and Codex
+ * have CLI history, limit history and cost on the page; the rest count the tokens their turns report.
+ */
+export const UsageProvider = Schema.Literals([
+  "claude",
+  "codex",
+  "antigravity",
+  "grok",
+  "opencode",
+]);
 export type UsageProvider = typeof UsageProvider.Type;
+/** The agents whose own CLI history and limit readings Usage reads: Claude Code's and Codex's. */
+export const UsageHistoryProvider = Schema.Literals(["claude", "codex"]);
+export type UsageHistoryProvider = typeof UsageHistoryProvider.Type;
 export const UsagePeriod = Schema.Literals([1, 7, 30, 90]);
 export type UsagePeriod = typeof UsagePeriod.Type;
 export const UsageOverviewQuery = Schema.Struct({
@@ -33,7 +46,7 @@ export type UsageOverviewRow = typeof UsageOverviewRow.Type;
 
 /** A historical CLI quota observation, never a fresh account reading or a token amount. */
 export const UsageLimitObservation = Schema.Struct({
-  provider: UsageProvider,
+  provider: UsageHistoryProvider,
   window: Schema.Literals(["five_hour", "seven_day"]),
   /** Epoch milliseconds of the rollout event, not the import. */
   at: Schema.Number,
@@ -54,7 +67,7 @@ export type UsageLocalLimitHistory = typeof UsageLocalLimitHistory.Type;
 export const UsageHistoryCoverage = Schema.Struct({
   sources: Schema.Array(
     Schema.Struct({
-      provider: UsageProvider,
+      provider: UsageHistoryProvider,
       status: Schema.Literals(["available", "missing", "partial"]),
       files: Schema.Int,
       skippedFiles: Schema.Int,
@@ -123,7 +136,7 @@ export const UsageBreakdown = Schema.Struct({
   ),
   /** CLI sessions from local history with no matching Gram turn, by provider. */
   outside: Schema.Array(
-    Schema.Struct({ provider: UsageProvider, sessions: Schema.Int, ...breakdownFields }),
+    Schema.Struct({ provider: UsageHistoryProvider, sessions: Schema.Int, ...breakdownFields }),
   ),
 });
 export type UsageBreakdown = typeof UsageBreakdown.Type;

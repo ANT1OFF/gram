@@ -6,6 +6,7 @@ import {
   definitionLines,
   draftFromPaste,
   readPaste,
+  rowNotes,
   shellWords,
   spell,
   spelledKey,
@@ -167,8 +168,37 @@ describe("an unconfirmed server's definition, as it is shown", () => {
         { name: "fs", server: { type: "http", url: "https://npx.example.test/" } },
         { name: "fs", server: { type: "stdio", command: "https://npx.example.test/" } },
       ],
+      // Which values Gram gives it.
+      [
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] } },
+        { ...NOTES, server: { type: "stdio", command: "npx" } },
+      ],
+      [
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN", "A"] } },
+        { ...NOTES, server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] } },
+      ],
+      [
+        {
+          ...DOCS,
+          server: { type: "http", url: "https://mcp.example.test/docs", headers: ["x-api-key"] },
+        },
+        DOCS,
+      ],
+      [
+        { ...DOCS, server: { type: "http", url: "https://mcp.example.test/docs", oauth: true } },
+        DOCS,
+      ],
     ];
     for (const [now, was] of pairs) expect(differs(now, was), JSON.stringify(now)).toBe(true);
+  });
+
+  it("names the values Gram gives a server, which a confirmation covers too", () => {
+    const withToken: SharedMcpServer = {
+      ...NOTES,
+      server: { type: "stdio", command: "npx", env: ["NPM_TOKEN"] },
+    };
+    const said = definitionLines(withToken).map((line) => spelledKey(line.now));
+    expect(said.some((line) => line.includes("NPM_TOKEN"))).toBe(true);
   });
 
   it("says which agents get it and where its arguments split", () => {
@@ -209,5 +239,21 @@ describe("an unconfirmed server's definition, as it is shown", () => {
     expect(
       whyNotConfirmable({ ...DOCS, server: { type: "stdio", command: "./bin/tool" } }),
     ).toMatch(/./);
+  });
+});
+
+const own = (target: "claude" | "antigravity") => ({
+  target,
+  signIn: "reported" as const,
+  servers: [{ name: "docs", transport: "http" as const, scope: "user", carriesValues: false }],
+});
+
+describe("what a shared server's row says of the agents' own servers", () => {
+  it("names only an agent whose threads load its own server of that name", () => {
+    // Gram's Antigravity threads take the shared server whatever agy's own config holds.
+    expect(rowNotes(DOCS, [own("antigravity")])).toEqual([]);
+    expect(rowNotes(DOCS, [own("claude"), own("antigravity")])).toEqual([
+      "Claude Code uses its own",
+    ]);
   });
 });

@@ -228,6 +228,8 @@ export interface ConnectorsOptions {
   readonly noToolSearch?: boolean;
   /** Sees every status read's servers, so they count towards lapsed connectors too. */
   readonly observe?: ((servers: ReadonlyArray<McpServerStatus>) => void) | undefined;
+  /** Takes the values the session's shared servers were given out of each status. */
+  readonly scrub?: ((status: ConnectorStatus) => ConnectorStatus) | undefined;
 }
 
 /** The SDK's `mcpServerStatus` / `reconnectMcpServer` / `toggleMcpServer` / `mcpAuthenticate`. */
@@ -346,7 +348,11 @@ export const makeConnectors = (
       ),
       Effect.tap((servers) => Effect.sync(() => options.observe?.(servers))),
       Effect.map((servers) =>
-        servers.map((server) => toConnectorStatus(server, authenticator !== undefined)),
+        servers.map((server) =>
+          (options.scrub ?? ((status) => status))(
+            toConnectorStatus(server, authenticator !== undefined),
+          ),
+        ),
       ),
     ),
     reconnect: (name) =>

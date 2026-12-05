@@ -1,7 +1,19 @@
 import * as Schema from "effect/Schema";
 import { AgentKind } from "./domain.ts";
 
-export const LaunchTool = Schema.Literals(["claude", "git", "gh", "codex"]);
+/**
+ * What the launch checks look for: the agents Gram runs, by their kind (Antigravity's binary is
+ * `agy`), and git and gh.
+ */
+export const LaunchTool = Schema.Literals([
+  "claude",
+  "git",
+  "gh",
+  "codex",
+  "antigravity",
+  "grok",
+  "opencode",
+]);
 export type LaunchTool = typeof LaunchTool.Type;
 
 /** The agents that run through a gateway profile, whose CLIs Gram pins a tested version of. */

@@ -1,5 +1,3 @@
-import { isUntrustedWorktree } from "@gram/git";
-import type { DecisionHookShape } from "../embedding/decision-hook.ts";
 import { hookedSessionOptions } from "../embedding/hooked-requests.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
@@ -61,7 +59,7 @@ import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
-import { folderBringsNothing, projectFolderTrusted } from "../settings/folder-trust.ts";
+import { untrustedTreeOf } from "../settings/folder-trust.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { CheckoutServiceShape } from "./hooks.ts";
 import type { McpConnection } from "../app-tools/mcp-tokens.ts";
@@ -69,6 +67,8 @@ import type { FeedWriter } from "./feed-writer.ts";
 import type { MessageQueue } from "./message-queue.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import { mcpOptionsOf, type SessionPolicies } from "./session-policy.ts";
+import { sharedValueScrubbing } from "./scrubbed-events.ts";
+import type { sharedThroughProxyWith } from "../connectors/shared-proxy-tokens.ts";
 import type { SessionRestarts } from "./session-restarts.ts";
 import type { AgentEvents } from "./agent-events.ts";
 import type { ServerApprovals } from "./server-approvals.ts";
@@ -98,14 +98,13 @@ export interface SessionLifecycleDeps {
   readonly hosts: AgentHosts["Service"];
   readonly sessions: FiberMap.FiberMap<ThreadId>;
   readonly worktreeActivations: ReturnType<typeof makeWorktreeActivations> | undefined;
-  /** The decision hook, where one is configured: a session under it asks about every outward call. */
-  readonly decisions: DecisionHookShape | undefined;
   readonly folderStops: FiberMap.FiberMap<ThreadId>;
   readonly recoveries: FiberMap.FiberMap<ThreadId, void, never>;
   readonly activityTimers: FiberMap.FiberMap<ThreadId>;
   readonly seenConnectors: ClaudeAiSeenShape;
   readonly recordSeen: <A, E>(effect: Effect.Effect<A, E>) => Fiber.Fiber<A, E>;
   readonly mcpEndpoint: (threadId: ThreadId) => Effect.Effect<Option.Option<McpConnection>>;
+  readonly sharedThroughProxyFor: ReturnType<typeof sharedThroughProxyWith>;
   readonly withdrawMessage: FeedWriter["withdrawMessage"];
   readonly appendChunkLocked: FeedWriter["appendChunkLocked"];
   readonly closeOpenMessages: FeedWriter["closeOpenMessages"];
@@ -123,6 +122,19 @@ export interface SessionLifecycleDeps {
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
   readonly clearPendingRequests: ServerApprovals["clearPendingRequests"];
   readonly policyFor: SessionPolicies["policyFor"];
+  /**
+   * The policy a session for a thread opens with, and whether the decision hook gates it
+   * (`hooked`): the `all` gate then, whatever the policy says. Refused where that gate would fall
+   * on an orchestrator or worker whose harness holds none (`gatedRoleRefusal`).
+   */
+  readonly openingPolicy: SessionPolicies["openingPolicy"];
+  /**
+   * `openingPolicy`'s refusal asked again of the thread as stored now, with the runtime's lock held
+   * as its new session is admitted: a charter lowered, a hook turned on or a model changed while it
+   * opened is caught before the session takes input. Asked of the agent that opened and of the
+   * stored one, where either holds no gate.
+   */
+  readonly stillAdmitted: SessionPolicies["stillAdmitted"];
   readonly opening: SessionPolicies["opening"];
   readonly setPendingRestart: SessionRestarts["setPendingRestart"];
   readonly resumeOptions: ResumePlans["resumeOptions"];
@@ -157,7 +169,6 @@ const sessionLifecycle = ({
   continuationBudget,
   accountScopeFor,
   limitReadings,
-  decisions,
   store,
   hub,
   checkouts,
@@ -171,6 +182,7 @@ const sessionLifecycle = ({
   seenConnectors,
   recordSeen,
   mcpEndpoint,
+  sharedThroughProxyFor,
   withdrawMessage,
   appendChunkLocked,
   closeOpenMessages,
@@ -188,6 +200,8 @@ const sessionLifecycle = ({
   setRetrying,
   clearPendingRequests,
   policyFor,
+  openingPolicy,
+  stillAdmitted,
   opening,
   setPendingRestart,
   resumeOptions,
@@ -531,19 +545,10 @@ const sessionLifecycle = ({
         });
       const host = yield* hosts.get(thread.model.agent);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
-      const folderTrusted =
-        project === undefined ||
-        projectFolderTrusted(
-          project,
-          sessionHostOf(thread) === LOCAL_HOST_ID
-            ? folderBringsNothing(thread.checkout.path)
-            : () => false,
-        );
+      const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);
-      const policy = yield* policyFor(thread);
+      const { policy, hooked } = yield* openingPolicy(thread);
       yield* opening(thread);
-      const hooked =
-        decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
       rt.capabilities = host.capabilities;
       rt.cwd = thread.checkout.path;
       rt.commandHost = sessionHostOf(thread);
@@ -581,6 +586,9 @@ const sessionLifecycle = ({
         const dreamMode = dreamSupport?.mode;
         const sessionAppTools = currentAppTools();
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
+        const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
+        const givenShared = proxied.servers;
+        yield* Effect.addFinalizer(() => proxied.ended);
         const shared = thread.role === "dream" ? undefined : yield* sharedFolder(thread);
         const directories =
           shared === undefined
@@ -638,13 +646,9 @@ const sessionLifecycle = ({
               : { outwardGate: policy.outwardGate }),
             ...(hooked ? hookedSessionOptions : {}),
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
-            ...(thread.checkout.untrusted === true ||
-            isUntrustedWorktree(thread.checkout.path) ||
-            !folderTrusted
-              ? { untrustedTree: true }
-              : {}),
+            ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),
-            ...mcpOptionsOf(policy),
+            ...mcpOptionsOf({ ...policy, sharedMcpServers: givenShared }),
             ...(policy.noBlockingAsk === true ? { noBlockingAsk: true } : {}),
             ...(policy.peerMessaging === true ? { peerMessaging: true } : {}),
             browser: policy.browser === true && thread.role !== "dream",
@@ -659,6 +663,7 @@ const sessionLifecycle = ({
             },
           });
         let lost: string | undefined;
+        const scrubbing = sharedValueScrubbing(givenShared, policy.sharedKeys);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
             const ownResume =
@@ -690,6 +695,7 @@ const sessionLifecycle = ({
               return fresh;
             });
           }),
+          Effect.mapError(scrubbing.failure),
         );
         yield* hooks.beforeAdmission(session.reattached === true);
         const arrival = yield* arrived(rt, thread, lost);
@@ -697,6 +703,7 @@ const sessionLifecycle = ({
         yield* locked(
           rt,
           Effect.gen(function* () {
+            yield* stillAdmitted(rt.threadId, thread.model);
             hooks.admitted(session.reattached === true);
             rt.session =
               namedShared === undefined
@@ -753,10 +760,9 @@ const sessionLifecycle = ({
           }),
         );
         const settle = session.reattached === true && rt.turn === undefined;
+        const scrubbed = Stream.map(session.events, scrubbing.event);
         const log = yield* sequenceEvents(
-          settle
-            ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), session.events)
-            : session.events,
+          settle ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), scrubbed) : scrubbed,
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>

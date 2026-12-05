@@ -384,12 +384,16 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads (see
 [Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
-explain login/retry. New defaults come from CLI discovery; an explicit saved model,
-effort, speed or gateway profile remains authoritative. **Retry models** and
-**Re-check** refresh discovery after login changes without interrupting held Codex
-sessions. Codex checks account status and follows all model pages; known sign-out
-errors withdraw stale listings. Diagnostics distinguishes ChatGPT login, API-key
-billing, signed-out and unknown status. A listing or support check is not account
+explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
+neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
+explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
+**Re-check** refresh discovery after login changes, every agent's model list included, without
+interrupting held Codex sessions. Codex checks account status and follows all model pages; known
+sign-out errors withdraw stale listings. Diagnostics distinguishes ChatGPT login, API-key
+billing, signed-out and unknown status. Settings → Agents, Diagnostics → Tools and the welcome
+also look for `agy`, `grok` and `opencode` and show the version found; their sign-ins live where
+Gram doesn't read (a keyring, a login file), so they show as unknown, and any one of them installed
+is enough to start a thread. A listing or support check is not account
 entitlement, remaining quota or proof that a turn will succeed.
 
 Subscription limits come from CLI-owned account queries at startup and about every
@@ -465,7 +469,9 @@ the ones the CLI lists. Each turn reports its tokens, reasoning tokens and conte
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). A role's standing instructions reach it through its
+[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is: an
+always grant from one of its cards stays in the config every Gram Grok session shares. Admitted,
+it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
 and its past sessions all work as for the other agents. What the shared ACP harness shows besides
@@ -490,7 +496,8 @@ Each thread runs its own `agy acp` and drives it over the
 one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
 folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
 not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. `HOME` stays yours, so the commands it runs see your home as usual. The session is always
+rules. `HOME` stays yours, so the commands it runs see your home as usual. Settings →
+Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
 
 | Mode         | Antigravity                                                                             |
@@ -522,9 +529,22 @@ environment (below), the thread says so: it runs on that key and is billed to it
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
-Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
-hand its session to another agent, and runs on no gateway profile; a deployment can admit it as
-orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
+Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
+limits or cost for it. Like Grok Build, it can't hand its session to another agent (a
+thread moves to it or from it as a fresh session, under
+[switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
+
+Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto and Bypass let
+some external connector calls through without a card, so it can't enforce the outward gate that
+Supervised and Publish need. Under those levels, or where a host's decision policy asks before
+actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
+gets the default model. Gram also refuses to open a worker session on it at every point a session
+can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
+completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
+alike it runs on Gram's own config folder (above), drops environment variables that would point it
+at another config or hand down permission grants, and refuses a folder's `.agents` customizations. It takes no message mid-turn: one the orchestrator sends while it
+works waits for its next turn, and the orchestrator is told so. A deployment can also make it an
+orchestrator with `GRAM_ROLE_AGENTS=antigravity`, under the same Full-only rule. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
 else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key
@@ -710,14 +730,28 @@ knows what happened without the old agent's memory of it.
 Switching is offered only when the other agent's CLI is installed. With one CLI, nothing new
 shows.
 
+A thread can also move to OpenCode, Grok Build or Antigravity, or from one of them to any other
+agent, once that agent lists models here (the launch checks don't look for their CLIs, so their
+model list is how Gram knows they are installed). Those agents can't take over or hand over a
+session, so the move is a fresh session instead: **Start fresh in Antigravity…** opens a new
+session on it in the same thread, which reads the thread's recent turns (about 12k tokens, tool
+calls one line each, as a switch's) before your next message. There is no note from the old agent
+and no facts block. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
+divider such as **Continued in Antigravity · Gemini 4 Hydrogen · 14:02** marks the move; its hover
+names the agent and model before. A worker or orchestrator is offered only the agents admitted to
+its role, and the server refuses any other.
+
 ### Where to switch
 
-- **The choices chip.** Under Model, each agent's models sit under its mark and name; the other
-  agent's follow the current agent's, headed "Continue in Codex: new session with a handoff". Each
+- **The choices chip.** Under Model, each agent's models sit under its mark and name; every other
+  agent's follow the current agent's, headed "Continue in Codex: new session with a handoff" (or
+  "Start fresh in Antigravity: new session with the recent turns"). Each
   ends in "…": picking one opens the confirm sheet and changes nothing by itself. When the thread
   can't move now, the heading reads "Continue in Codex" with why on a line under it, and the rows
   are greyed; when Codex lists no models, the heading and its reason stand alone.
-- **The thread menu.** "…" → Thread → **Continue in Codex…** (or **Continue in Claude Code…**).
+- **The thread menu.** "…" → Thread → **Continue in Codex…** (or **Continue in Claude Code…**):
+  one entry, for Claude Code's or Codex's other, else the first agent offered. The other agents
+  are in the chip.
 - **The orchestrator.** Its "…" menu has the same item, and so does Settings → Workspaces →
   Models, beside "Current orchestrator". The chip's group isn't offered on the orchestrator.
 
@@ -946,6 +980,18 @@ The workspace's Connectors filter and an orchestrator's connectors apply to them
 server, an agent's own server of the same name wins, and agents on other machines get none.
 Only the list as you last saved it here reaches an agent: one changed outside Gram waits for
 you to confirm it.
+
+Below it, "In each agent's own config" reads each agent's own MCP config afresh, one column per
+agent: Claude Code's scopes, Codex's `config.toml`, and Antigravity's
+`~/.gemini/config/mcp_config.json` (it has no per-project file). Gram stores none of them and
+writes one only when you add, remove or copy a server there. A write to Antigravity's file
+adds or removes that one entry and leaves every other character of the file as it was. It never
+adds over a server of the same name, and leaves the file untouched when it can't parse it (a blank
+one included), when it is a link, or when it changed since Gram read it. Gram's Antigravity threads don't load that file (see [Antigravity](#antigravity)),
+so its column is for `agy` outside Gram: "Use for every agent" is how one of its servers reaches
+Gram's threads. Antigravity signs in to its servers itself and doesn't say whether it has, so its
+column shows no sign-in state. Below the table's own width for one column per agent, each row
+stacks its agents' cells under the server's name.
 
 They can also set up workspaces by chat. `workspace_list` shows the workspaces with
 their projects and settings. `workspace_create` proposes a new workspace: its name,
@@ -1551,8 +1597,8 @@ threads, which have no workspace, and memory updates get no shared folder.
   the control plane, the report carries one line from Gram, not the worker, naming them, and the
   worker is told the same.
 - **Limits.** A host older than this release (one that doesn't name `shared-folders`) runs its
-  threads without a shared folder. Claude Code and Codex are given the folder as a directory they
-  may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
+  threads without a shared folder. Claude Code, Codex and Antigravity are given the folder as a
+  directory they may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
   outside its checkout. The folder isn't a place for credentials: whatever an agent writes there
   reaches every thread in the workspace.
 

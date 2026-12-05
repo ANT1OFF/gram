@@ -45,7 +45,8 @@ import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Option from "effect/Option";
 import { PathProbe, Proc, samePath } from "@gram/git";
-import { McpTokens, mcpConnectionFor } from "../app-tools/mcp-tokens.ts";
+import { McpTokens, mcpEndpointWith } from "../app-tools/mcp-tokens.ts";
+import { SharedProxyTokens, sharedThroughProxyWith } from "../connectors/shared-proxy-tokens.ts";
 import { ServerConfig } from "../config.ts";
 import { TurnActivity } from "./turn-activity.ts";
 import { makeCostLedger } from "./cost-ledger.ts";
@@ -318,21 +319,16 @@ const make = Effect.gen(function* () {
 
   const {
     policyFor,
-    opening,
     modeAfterSwitch,
     switchHandoff,
     methods: policyMethods,
-  } = makeSessionPolicy({ store });
+    ...admission
+  } = makeSessionPolicy({ store, decisions });
   const mcpTokens = yield* Effect.serviceOption(McpTokens);
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
-  const mcpEndpoint = (threadId: ThreadId) =>
-    Option.isSome(mcpTokens) && Option.isSome(httpServer)
-      ? mcpConnectionFor(threadId).pipe(
-          Effect.provideService(McpTokens, mcpTokens.value),
-          Effect.provideService(HttpServer.HttpServer, httpServer.value),
-          Effect.map(Option.some),
-        )
-      : Effect.succeed(Option.none());
+  const mcpEndpoint = mcpEndpointWith(mcpTokens, httpServer);
+  const proxyTokens = yield* Effect.serviceOption(SharedProxyTokens);
+  const sharedThroughProxyFor = sharedThroughProxyWith(proxyTokens, httpServer);
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
   const { continuationBudget, cutRecord } = yield* bootRecordsHere;
@@ -922,7 +918,6 @@ const make = Effect.gen(function* () {
     accountScopeFor,
     limitReadings,
     store,
-    decisions,
     hub,
     checkouts,
     hosts,
@@ -934,6 +929,7 @@ const make = Effect.gen(function* () {
     seenConnectors,
     recordSeen,
     mcpEndpoint,
+    sharedThroughProxyFor,
     withdrawMessage,
     appendChunkLocked,
     closeOpenMessages,
@@ -951,7 +947,7 @@ const make = Effect.gen(function* () {
     setRetrying,
     clearPendingRequests,
     policyFor,
-    opening,
+    ...admission,
     setPendingRestart,
     resumeOptions,
     handleEvent,
@@ -980,6 +976,7 @@ const make = Effect.gen(function* () {
     hosts,
     plans,
     mcpTokens,
+    proxyTokens,
     runtimes,
     getRuntime,
     sessions,

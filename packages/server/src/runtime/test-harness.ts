@@ -10,6 +10,9 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { createServer } from "node:http";
+import { SharedProxyTokens } from "../connectors/shared-proxy-tokens.ts";
 import { ServerWork } from "../host/ownership.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
@@ -69,6 +72,25 @@ export const makeRuntimeTestLayer = (
   );
 
 export const RuntimeTestLayer = makeRuntimeTestLayer();
+
+/**
+ * `RuntimeTestLayer` with an HTTP server on loopback and Gram's shared MCP proxy tokens, so a
+ * session given a server through the proxy is issued a token as in the app.
+ */
+export const ProxiedRuntimeTestLayer = AppToolRegistry.layer.pipe(
+  Layer.provideMerge(ThreadRuntimes.layer.pipe(Layer.provideMerge(WorkerHosts.layerLocalForTests))),
+  Layer.provideMerge(SharedProxyTokens.layer),
+  Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 })),
+  Layer.provideMerge(UsageLimitReadings.layer),
+  Layer.provideMerge(EventHub.layer),
+  Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+  Layer.provideMerge(FakeAgentAdapter),
+  Layer.provideMerge(TurnHooks.layerNoop),
+  Layer.provideMerge(CheckoutService.layerNoGit),
+  Layer.provideMerge(ServerConfig.layer(TEST_CONFIG)),
+  Layer.provideMerge(Layer.succeed(ServerWork)(true)),
+  Layer.orDie,
+);
 
 /** `CheckoutService.layerNoGit`, but a folder deleted from disk reads as gone. */
 export const CheckoutsOnDisk: Layer.Layer<CheckoutService> = Layer.effect(

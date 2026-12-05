@@ -50,6 +50,23 @@ export const PROFILE_START_RECORD = {
   moved: "x-gram-moved",
 } as const;
 
+/** What `PROFILE_START_RECORD`'s headers on `response` say, for the service-call record. */
+export const profileStartRecordOf = (
+  response: HttpServerResponse.HttpServerResponse,
+): Record<string, unknown> => {
+  const thread = response.headers[PROFILE_START_RECORD.thread];
+  if (thread === undefined) return {};
+  const host = response.headers[PROFILE_START_RECORD.host];
+  const moved = response.headers[PROFILE_START_RECORD.moved];
+  return {
+    threadId: thread,
+    ...(moved === undefined
+      ? { created: response.headers[PROFILE_START_RECORD.created] === "true" }
+      : { moved: moved === "true" }),
+    ...(host === undefined ? {} : { hostId: host }),
+  };
+};
+
 const jsonBodyAt = (
   path: string,
   on: Effect.Effect<boolean>,

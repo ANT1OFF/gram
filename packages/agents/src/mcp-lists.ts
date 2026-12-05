@@ -1,5 +1,10 @@
-import { connectorListed, type ConnectorIdentity, type SessionMcpServer } from "@gram/contracts";
-import type { OpenSessionOptions } from "./host.ts";
+import {
+  connectorListed,
+  sharedValueScrubber,
+  type ConnectorIdentity,
+  type SessionMcpServer,
+} from "@gram/contracts";
+import type { ConnectorStatus, OpenSessionOptions } from "./host.ts";
 
 /** The lists a session was opened with. */
 export type McpLists = Pick<OpenSessionOptions, "mcpAllowlist" | "mcpDenylist">;
@@ -37,4 +42,13 @@ export const sharedServersFor = (
     ),
   );
   return (o.sharedMcpServers ?? []).filter((server) => !names.has(server.name.toLowerCase()));
+};
+
+/** A connector's status with `sharedValueScrubber(o.sharedMcpServers)` over its error. */
+export const withoutSharedValues = (
+  o: Pick<OpenSessionOptions, "sharedMcpServers">,
+): ((status: ConnectorStatus) => ConnectorStatus) => {
+  const scrub = sharedValueScrubber(o.sharedMcpServers);
+  return (status) =>
+    status.error === undefined ? status : { ...status, error: scrub(status.error) };
 };

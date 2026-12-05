@@ -15,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { useApi } from "@/api/context";
+import { HostThreadNotice } from "@/embed/host-thread-notice";
 import { lazyPart } from "@/lib/lazy-part";
 import { PinnedDocChip } from "@/docs/doc-chip";
 import { needsYou } from "@/sidebar/grouping";
@@ -640,6 +641,7 @@ export function ThreadView({
         data-testid="thread-view"
         data-focused={focused}
       >
+        <HostThreadNotice threadId={threadId} />
         {inTitlebar ? createPortal(header, titlebarSlot) : header}
         <ReplyNote threadId={threadId} />
         {status === "starting" && detail && (

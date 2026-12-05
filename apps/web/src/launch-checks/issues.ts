@@ -1,6 +1,6 @@
 import type { GatewayAgentTool, LaunchChecks, LaunchTool } from "@gram/contracts";
 
-import { agentLabel } from "@/agents/agent-label";
+import { agentLabel, isAgentKind } from "@/agents/agent-label";
 
 /** Whether `version` is below `than`, comparing `MAJOR.MINOR.PATCH` numerically. */
 export function isOlderVersion(version: string, than: string): boolean {
@@ -50,7 +50,7 @@ export function launchIssues(checks: LaunchChecks): LaunchIssue[] {
   const found = (tool: LaunchTool) => checks.tools.find((t) => t.tool === tool)?.found === true;
   const issues: LaunchIssue[] = [];
   const claudeUnusable = checks.tools.find((t) => t.tool === "claude")?.unusable;
-  const noAgent = !found("claude") && !found("codex");
+  const noAgent = !checks.tools.some((tool) => tool.found && isAgentKind(tool.tool));
   const usesClaude =
     !noAgent &&
     (checks.localAgentsInUse === undefined || checks.localAgentsInUse.includes("claude"));
@@ -58,7 +58,7 @@ export function launchIssues(checks: LaunchChecks): LaunchIssue[] {
   if (noAgent) {
     issues.push({
       id: "agents-missing",
-      text: "Neither Claude Code nor Codex is installed, so no thread can start. Install one, sign in, then re-check.",
+      text: "No agent is installed, so no thread can start. Install Claude Code or Codex (or Antigravity, Grok Build or OpenCode), sign in, then re-check.",
     });
   } else if (usesClaude && !found("claude")) {
     issues.push({

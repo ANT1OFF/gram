@@ -133,6 +133,19 @@ export const supportsFastControl = (cliVersion: string | undefined): boolean => 
 };
 
 /**
+ * Claude Code 2.1.330 (the one Agent SDK 0.3.330 bundles) and later take `mcpServers` over stdin
+ * (`mcpServersDelivery: "initialize"`), which keeps a server's env off the command line other
+ * users of the machine can read. An unknown version is taken not to.
+ */
+export const takesMcpServersOverStdin = (cliVersion: string | undefined): boolean => {
+  const cli = cliVersion === undefined ? undefined : semver(cliVersion);
+  return (
+    cli !== undefined &&
+    (cli.major !== 2 ? cli.major > 2 : cli.minor !== 1 ? cli.minor > 1 : cli.patch >= 330)
+  );
+};
+
+/**
  * Claude Code 2.1.277 and later carry a resumed or forked session's `total_cost_usd` on from the
  * total its transcript saved; earlier ones count from zero. An unreadable version is taken to be a
  * current CLI.

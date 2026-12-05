@@ -87,6 +87,8 @@ describe("the slash menu's commands", () => {
       "add-dir",
     );
     expect(names(menuCommands("codex", [], true))).toContain("add-dir");
+    expect(names(menuCommands("antigravity", [], true))).toContain("add-dir");
+    expect(names(menuCommands("grok", [], true))).not.toContain("add-dir");
   });
 
   it("lists the agent's own before Gram's among equal matches", () => {

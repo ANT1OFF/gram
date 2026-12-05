@@ -138,6 +138,20 @@ per-agent servers stay below it as they are today. The page is mocked first
 Embedders that mount Settings see a new section above the existing table and no removed or
 renamed `data-testid`.
 
+A confirmed row with a key or a sign-in says how it stands under its address: what Gram adds
+from its key store, "Signed in at" the issuer's host, what it still needs (with Add key or Sign
+in beside the agents menu), that the server refused its key or couldn't be reached on the last
+call, or that Gram can't read its key store. A key is entered once in the row's strip, into a
+password field, and never shown again; the strip says that a value under 8 characters, a
+number, `true` or `false` is taken out of agents' messages only after its `NAME=` or `NAME:`.
+The row's menu adds a key (naming a header or variable the definition gains), replaces or
+removes one, turns on Sign in with OAuth, and signs out. Sign in names the host the sign-in
+happens at before the browser opens, and says when it isn't the server's own host; where the
+server registers no client, it names the issuer and the redirect address and takes the client
+ID and secret for that issuer alone. A folded line under the row names the agents and folders
+that don't get it (`valuesNotFor`) and why, and for a program with values lists the project
+folders not yet trusted, each with Trust.
+
 ### Threat model of the confirmed list
 
 The guard is against an agent, or another program running as the person, editing Gram's
@@ -226,10 +240,14 @@ proxy runs on Gram's own HTTP server:
   route also refuses any peer whose address isn't loopback, so a deployment that listens
   elsewhere doesn't expose it.
 - **A token per session.** Each session open that is given a proxied server gets a fresh
-  256-bit token (`SharedProxyTokens`), bound to its thread. The thread's previous token is
-  revoked at that open, and every token is revoked when its session ends and when Gram restarts.
-  It is a different token from the app-tools bearer, so it can't call Gram's tools, and the
-  app-tools bearer can't reach a shared server.
+  256-bit token (`SharedProxyTokens`), bound to its thread. Every open revokes the thread's
+  previous token, whether or not it is given a proxied server, which ends what that token still
+  streams. A token is also revoked when its session ends, when its thread closes, and when Gram
+  restarts. It is a different token from the app-tools bearer, so it can't call Gram's tools, and
+  the app-tools bearer can't reach a shared server. Behind a fronted deployment, and from the
+  paired-phone listener, the proxy refuses every request. A session has at most 16 requests in
+  flight; the proxy waits 30 s for a request's body and 60 s for a server to start answering. A
+  key the server echoes in an answer is replaced by its name before the agent reads it.
 - **Checked on every request.** The proxy finds the token's thread and runs that thread's
   delivery decision again (`policyFor`'s `sharedMcpServers`, the same call `audienceOf` makes
   for app tools). It forwards only when the named server is in that decision now and its
@@ -263,22 +281,39 @@ Gram is the OAuth client and follows the MCP authorization spec:
 - **Discovery.** Gram probes the URL with an unauthenticated `initialize` when the person adds
   the server or presses Sign in, never on its own. A `401` names the protected-resource metadata
   (RFC 9728) in `WWW-Authenticate`. Without that, Gram tries the `.well-known` path for the URL
-  and then the root. The metadata names the authorization server, whose metadata comes from RFC
-  8414 or OpenID discovery and must match its issuer. Gram refuses an authorization server that
-  doesn't list `S256` PKCE, and any endpoint that isn't `https`. Plain `http` is allowed only
-  when the MCP server is on loopback itself.
+  and then the root. The metadata's `resource` must be the server: its URL, or a path above it on
+  the same origin, as the MCP SDK reads it. The metadata names the authorization server, whose
+  metadata comes from RFC 8414 or OpenID discovery and must match its issuer. Gram refuses an
+  authorization server that doesn't list `S256` PKCE, and any endpoint that isn't `https`. Plain
+  `http` is allowed only when the MCP server is on loopback itself.
+- **Where a sign-in may reach.** Every request of a sign-in (metadata, registration, token,
+  revocation) goes only to a public address, unless it is to the confirmed server's own host. A
+  loopback, private (RFC 1918, ULA), link-local (the cloud metadata address included), CGNAT,
+  multicast or reserved address is refused, as written and after DNS. The check is made on the
+  addresses Gram connects to, so a name can't resolve to one address when checked and another
+  when connected. No request follows a redirect, each gives up after 10 s, and an answer over
+  1 MB is refused, so a hung refresh holds no proxied request for long.
 - **Registration.** Dynamic client registration (RFC 7591), as a public client (`client_name:
   "Gram"`, `token_endpoint_auth_method: "none"`, the authorization-code and refresh-token
   grants, the loopback redirect URI). The registration is kept in the server's
-  `mcp-oauth:` record and reused. A server with no registration endpoint asks the person for a
-  client ID (and secret, if the app has one) that they made at the provider.
+  `mcp-oauth:` record and reused. A server with no registration endpoint answers Sign in with
+  where to register an OAuth app for Gram, and the redirect address to give it:
+  `http://127.0.0.1/callback`, any port (RFC 8252). The person signs in again with its client ID,
+  and its secret if it has one. Both are kept in the record, reused for later sign-ins, and never
+  sent back. A provider that pins the redirect to one port can't be signed in to this way.
+  - A client the person gives is bound to the issuer Gram named when it asked for one. If the
+    server names another issuer by then, the client isn't sent anywhere: Gram asks again, naming
+    the new issuer and the one the client was for.
+  - When a later sign-in finds the server signing in at another issuer, Gram signs out at the old
+    one (revoking there, with its own client) and forgets its client and tokens before going on.
 - **The flow.** Authorization code with PKCE (S256) and a random `state`. `resource` (RFC 8707)
   is the server's URL, in both the authorization and the token request, so the token is for that
   server only. The scope is the one the `401` names, or `scopes_supported`, or none.
   - The desktop opens the authorization URL in the person's browser, as OpenRouter's sign-in
     does.
   - The redirect lands on a one-shot listener on `127.0.0.1`. It closes after one callback or
-    10 minutes, and checks `state`, and `iss` where the server sends it (RFC 9207).
+    10 minutes, and checks `state`, and `iss` where the server sends it (RFC 9207). Where its
+    metadata says it sends `iss`, a code without one is refused.
   - The listener tries the port it registered first. When that port is taken, Gram registers
     again with a new one.
   - The verifier and state stay in the server's memory only.
@@ -290,6 +325,11 @@ Gram is the OAuth client and follows the MCP authorization spec:
 - **Sign out.** Gram revokes the refresh token and then the access token at the server's
   `revocation_endpoint` (RFC 7009), where it lists one, and deletes the record. Without that
   endpoint, the row says to revoke Gram's access at the provider, naming its host.
+  - Sign-out wins. Each URL has a generation that sign-out (and removal in a save) moves on
+    before anything else, and again as it forgets the record; a refresh or sign-in writes its tokens only under the generation it
+    began in, under one lock per URL, and otherwise revokes what it got and keeps nothing. Sign-out
+    also closes a sign-in's listener, and a sign-in that finishes keeps its tokens only while the
+    server is still in the confirmed list.
 - **Scope of one sign-in.** The token belongs to the person, not to a thread. A session reaches
   it only through the proxy, under the same delivery decision as any shared server, checked per
   request. One sign-in works in every agent and thread that is given the server, and only there.
@@ -305,21 +345,43 @@ line:
 | Antigravity, Grok | ACP `session/new` and `session/load` `headers`, over the agent's stdin                   | ACP `env`, over stdin                                        |
 | Claude Code       | `mcpServers` with `mcpServersDelivery: "initialize"`, over stdin                         | the same                                                     |
 | Codex             | the thread's `config.mcp_servers` overrides, `http_headers`, over the app-server's stdin | `env`, the same (never `env_vars` or `bearer_token_env_var`) |
-| OpenCode          | `OPENCODE_CONFIG_CONTENT`, already a server secret the shell starts without              | the same                                                     |
+| OpenCode          | none (below)                                                                             | none (below)                                                 |
 
 - **Claude Code.** The SDK's default `mcpServersDelivery: "argv"` puts `headers` and `env` on
   the CLI's command line, where other users of the machine can read them. A session with a
   credentialed entry uses `"initialize"`, which the installed Claude Code must support. With an
   older one, those entries are left out for Claude Code and the row says to update it.
-- **OpenCode on Windows** has no shell wrapper, so its shell would inherit the config. It gets no
-  credentialed entry there until it has one.
+- **OpenCode gets no stdio server with values.** It starts every MCP server, LSP and formatter
+  with its own whole environment, `OPENCODE_CONFIG_CONTENT` included, so one server's values
+  would reach every program it starts. Its password-protected `GET /api/config` returns them
+  too. The same holds for a proxy token, so it gets no proxied server either. It gets such
+  servers once each one can be started with its own values alone (a per-server launcher).
+- **A stdio server with values runs only in a folder the person said they trust.** `npx`,
+  `bunx` and `pnpm dlx` prefer the folder's `node_modules`, `python -m` its modules, `uv run`
+  its project, `node <file>` its files, so a repository could run its own program in place of
+  the confirmed one, with the values. Trust is explicit (`folderTrustedForValues`): the
+  project's folder trusted in so many words, the checkout neither someone else's tree nor a
+  worktree Gram doesn't vouch for. A folder never asked about counts as not trusted, so the
+  values row offers trusting it. Projects added before folder trust existed were all marked
+  trusted when it arrived, so for those the answer was not asked folder by folder. Explicit trust is the whole rule. A neutral working folder doesn't close this: `npx` walks up from it to the first `node_modules` it finds, so a folder under the shared temp directory hands the choice of program to anyone who can write there. Neither Claude Code's nor ACP's stdio config takes a working folder anyway, and wrapping the confirmed command in a launcher would make what runs differ from what was confirmed. `valuesWithheld` decides both rules, in one place, and the row lists them.
+- **Nothing an agent says carries a value.** Every event a session sends (a notice, an exit
+  reason, a server's stderr in a startup failure), its startup failure, and each connector's
+  error pass through one scrubber (`sharedValueScrubber`) that replaces each value the session
+  was given with the server's name. It scrubs only free text: message, reasoning and plan text, tool output, and error, notice and exit text. It never touches a field the server stores or acts on (a model, a folder, an id, a name, a status), nor a word the event schema fixes. A tool's input is not scrubbed. A
+  value of 8 characters or more that isn't a number or a JSON literal is replaced wherever it
+  appears, as given and as JSON and a URL escape it; a shorter one (`READ_ONLY=true`) only after
+  its variable's `NAME=` or `NAME:`, and the values row says so. A value re-encoded otherwise
+  (base64, hex, upper case), cut short or split across messages is not caught.
 - The values pass through this machine's own host process (`HostSessionOpen`), never a joined
   machine's: `sharedServersForSession` gives a remote session none. A test holds the host
   protocol to it.
-- **Persistence.** Before step 3.1 ships, each agent is checked with a synthetic value for
-  whether it writes its MCP config into its own session files: Codex's rollout, Antigravity's and
-  Grok's session stores, the local host's kept sessions. An agent that writes an env value to
-  disk gets no env-valued entry. A proxy token written to disk is dead once its session ends.
+- **Persistence.** Each agent was checked with a synthetic value for whether it writes a
+  server's env into its own files. Claude Code 2.1.332 (a run, its transcript and MCP logs),
+  Codex 0.172.0 (`thread/start`) and OpenCode 2.4.2 (`serve` and a new session) wrote none.
+  Antigravity 1.5.23 and Grok 1.0.97 refuse `session/new` without a sign-in, and Codex writes its
+  rollout only once a turn runs, so those three are for a signed-in check by hand. Gram's own
+  host process keeps sessions in memory only. A proxy token written to disk is dead once its
+  session ends.
 
 ### What an agent can and cannot read
 
@@ -334,17 +396,18 @@ line:
 
 ### Threat model
 
-| Who                                                  | What stops them                                                                                                                                                    | What remains                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Another OS user on the machine                       | The proxy needs a session token. Values and tokens travel over stdin or an owner-only environment, never a command line. The vault and data folder are owner-only. | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| The network, a tailnet included                      | The proxy refuses peers that aren't loopback, and the server checks `Host`.                                                                                        | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| A web page in the person's browser                   | It has no token. `Authorization` forces a CORS preflight, which the proxy doesn't grant, and the `Host` check stops DNS rebinding.                                 | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| A program that edits the settings store              | Values are bound to the address and given only to confirmed entries. Setting a value needs a confirmed row as shown.                                               | As for [the confirmed list](#threat-model-of-the-confirmed-list).                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| A joined or provisioned machine                      | It is given no shared server, so no value or token.                                                                                                                | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| A malicious MCP server                               | It gets only the token issued for its own URL (`resource`). Redirects aren't followed, and its error bodies aren't passed on.                                      | Its 2xx answers reach the agent as any server's do. If it echoes the token there, the token reaches the transcript.                                                                                                                                                                                                                                                                                                                                                                |
-| A malicious authorization server                     | Endpoints must be `https`, the issuer must match, a sign-in has its own `state` and listener, and `iss` is checked where it is sent.                               | The person signs in at the host the row and the browser show. Gram can't judge that host for them.                                                                                                                                                                                                                                                                                                                                                                                 |
-| An agent in a thread, a prompt-injected one included | It reaches only its session's servers, checked per request. Other names get a 404, and its token can't call app tools.                                             | Same-user programs are trusted at the OS level ([security model](../SECURITY_MODEL.md)). An unconfined agent can read stdio env values, read other agent processes' environments (an OpenCode thread's token, for example), and, on Windows and on Linux with an unlocked keyring, decrypt the vault as it can gateway keys. Per-session tokens keep threads apart against mistakes and against an agent held to its tools, not against one that sets out to read other processes. |
-| An old copy of the vault put back                    | It restores a value or token that was valid once.                                                                                                                  | The provider's own revocation is what ends a grant.                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Who                                                  | What stops them                                                                                                                                                                                                                                                                               | What remains                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Another OS user on the machine                       | The proxy needs a session token. Values and tokens travel over stdin or an owner-only environment, never a command line. The vault and data folder are owner-only.                                                                                                                            | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| The network, a tailnet included                      | The proxy refuses peers that aren't loopback, and the server checks `Host`.                                                                                                                                                                                                                   | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| A web page in the person's browser                   | It has no token. `Authorization` forces a CORS preflight, which the proxy doesn't grant, and the `Host` check stops DNS rebinding.                                                                                                                                                            | None known.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| A repository the person opens                        | A stdio server with values runs only in a folder the person said they trust. Env names that choose the program, its packages or what it trusts (`ENV_CHOOSING_CODE`) are refused.                                                                                                             | In a trusted folder, a launcher still resolves from it: trusting a folder trusts what it ships, and what an agent working there writes into it (`node_modules/.bin`, say) for a later session.                                                                                                                                                                                                                                                                                     |
+| A program that edits the settings store              | Values are bound to the address and given only to confirmed entries. Setting a value needs a confirmed row as shown.                                                                                                                                                                          | As for [the confirmed list](#threat-model-of-the-confirmed-list).                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| A joined or provisioned machine                      | It is given no shared server, so no value or token.                                                                                                                                                                                                                                           | None.                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| A malicious MCP server                               | It gets only the token issued for its own URL (`resource`), and its metadata must describe that URL. Redirects aren't followed, its error bodies aren't passed on, and the sign-in endpoints it names can't reach this computer's network.                                                    | Its 2xx answers reach the agent as any server's do. If it echoes the token there, the token reaches the transcript.                                                                                                                                                                                                                                                                                                                                                                |
+| A malicious authorization server                     | Endpoints must be `https` and reach no address inside this computer's network, the issuer must match, a client the person gave goes only to the issuer it was given for, a sign-in has its own `state` and listener, and `iss` is checked where it is sent and required where it is promised. | The person signs in at the host the row and the browser show. Gram can't judge that host for them.                                                                                                                                                                                                                                                                                                                                                                                 |
+| An agent in a thread, a prompt-injected one included | It reaches only its session's servers, checked per request. Other names get a 404, and its token can't call app tools.                                                                                                                                                                        | Same-user programs are trusted at the OS level ([security model](../SECURITY_MODEL.md)). An unconfined agent can read stdio env values, read other agent processes' environments (an OpenCode thread's token, for example), and, on Windows and on Linux with an unlocked keyring, decrypt the vault as it can gateway keys. Per-session tokens keep threads apart against mistakes and against an agent held to its tools, not against one that sets out to read other processes. |
+| An old copy of the vault put back                    | It restores a value or token that was valid once.                                                                                                                                                                                                                                             | The provider's own revocation is what ends a grant.                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 The alternative was to let each agent sign in itself, with a Sign in per agent on the row and
 each agent keeping its own token. It was not chosen because ACP gives Antigravity and Grok an

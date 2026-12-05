@@ -13,6 +13,7 @@ import {
   freshServersOf,
   isRemovable,
   startCommand,
+  MCP_TARGETS,
   withSignIns,
 } from "@/panels/connectors-model";
 import { renderWithApi } from "@/panels/test-utils";
@@ -291,7 +292,7 @@ describe("connectorMatrix and friends", () => {
       agents: [{ target: "codex" as const, signIn: "onRequest" as const, servers: [remote("kb")] }],
     }));
     expect((await freshServersOf(read, "codex", "/repo")).map((s) => s.name)).toEqual(["kb"]);
-    expect(read).toHaveBeenCalledWith({ cwd: "/repo", fresh: true });
+    expect(read).toHaveBeenCalledWith({ cwd: "/repo", fresh: true, targets: ["codex"] });
     // A failed read is no proof that a name is free.
     read.mockResolvedValueOnce({
       agents: [{ target: "codex", signIn: "onRequest", servers: [], error: "bad" }],
@@ -340,7 +341,7 @@ describe("ConnectorsSettings", () => {
     renderWithApi(<ConnectorsSettings />, mock);
     await screen.findAllByTestId("configured-connector");
 
-    expect(mock.listConfiguredConnectors.mock.calls).toEqual([[{}]]);
+    expect(mock.listConfiguredConnectors.mock.calls).toEqual([[{ targets: MCP_TARGETS }]]);
     expect(within(row("github")).getByText("Signed in")).toBeTruthy();
     expect(within(row("github")).getAllByText("Configured")).toHaveLength(1);
     expect(within(row("linear")).getByText("claude.ai")).toBeTruthy();
@@ -360,7 +361,10 @@ describe("ConnectorsSettings", () => {
     }));
     fireEvent.click(screen.getByRole("button", { name: "Check sign-ins" }));
     await waitFor(() =>
-      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({ checkSignIn: ["codex"] }),
+      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({
+        targets: MCP_TARGETS,
+        checkSignIn: ["codex"],
+      }),
     );
     await waitFor(() => expect(within(row("example")).getByText("Signed in")).toBeTruthy());
   });
@@ -377,10 +381,13 @@ describe("ConnectorsSettings", () => {
     expect(within(row("example")).getByText("Not signed in")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign in to example in Codex" })).toBeTruthy();
     // The page's own refresh reads afresh; opening it took the last read.
-    expect(mock.listConfiguredConnectors.mock.calls).toEqual([[{}]]);
+    expect(mock.listConfiguredConnectors.mock.calls).toEqual([[{ targets: MCP_TARGETS }]]);
     fireEvent.click(screen.getByRole("button", { name: "Refresh connectors" }));
     await waitFor(() =>
-      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({ fresh: true }),
+      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({
+        targets: MCP_TARGETS,
+        fresh: true,
+      }),
     );
   });
 
@@ -463,7 +470,10 @@ describe("ConnectorsSettings", () => {
     // Asked once, Codex isn't asked again by the refreshes that follow every change.
     fireEvent.click(screen.getByRole("button", { name: "Check sign-ins" }));
     await waitFor(() =>
-      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({ checkSignIn: ["codex"] }),
+      expect(mock.listConfiguredConnectors).toHaveBeenLastCalledWith({
+        targets: MCP_TARGETS,
+        checkSignIn: ["codex"],
+      }),
     );
     const reads = mock.listConfiguredConnectors.mock.calls.length;
     fireEvent.click(within(row("keyed")).getByRole("button", { name: "keyed in Codex actions" }));

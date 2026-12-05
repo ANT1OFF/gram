@@ -67,4 +67,91 @@ describe("CodexHost and the shared MCP servers", () => {
       });
     }),
   );
+
+  it.effect("gives a stdio server's values as its env, never as a variable Codex reads", () =>
+    Effect.gen(function* () {
+      const h = harness({ statuses: [status("search")] });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      yield* host.open({
+        threadId: ThreadId.make("t1"),
+        cwd: "/repo",
+        sharedMcpServers: [
+          {
+            type: "stdio",
+            name: "search",
+            command: "search-mcp",
+            args: [],
+            env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+          },
+        ],
+      });
+      const started = h.calls.findLast(([method]) => method === "thread/start")![1] as {
+        config?: { mcp_servers?: Record<string, unknown> };
+      };
+      expect(started.config?.mcp_servers?.["search"]).toEqual({
+        enabled: true,
+        command: "search-mcp",
+        args: [],
+        env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+      });
+    }),
+  );
+
+  it.effect("names a server rather than echo a value it was given in a connector error", () =>
+    Effect.gen(function* () {
+      const h = harness({
+        statuses: [
+          {
+            ...status("search"),
+            toolsError: "startup failed: SEARCH_TOKEN=synthetic-value-6f1c2a",
+          },
+        ],
+      });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      const session = yield* host.open({
+        threadId: ThreadId.make("t1"),
+        cwd: "/repo",
+        sharedMcpServers: [
+          {
+            type: "stdio",
+            name: "search",
+            command: "search-mcp",
+            args: [],
+            env: { SEARCH_TOKEN: "synthetic-value-6f1c2a" },
+          },
+        ],
+      });
+      const statuses = yield* session.connectors!.status;
+      expect(statuses.find((each) => each.name === "search")?.error).toBe(
+        "startup failed: SEARCH_TOKEN=<search>",
+      );
+    }),
+  );
+
+  it.effect("gives a proxied server's session token as its http header", () =>
+    Effect.gen(function* () {
+      const h = harness({ statuses: [status("kbase")] });
+      const host = yield* CodexHost.pipe(Effect.provide(h.layer));
+      yield* host.open({
+        threadId: ThreadId.make("t1"),
+        cwd: "/repo",
+        sharedMcpServers: [
+          {
+            type: "http" as const,
+            name: "kbase",
+            url: "http://127.0.0.1:4100/mcp/shared/kbase",
+            headers: { authorization: "Bearer session-token" },
+          },
+        ],
+      });
+      const started = h.calls.findLast(([method]) => method === "thread/start")![1] as {
+        config?: { mcp_servers?: Record<string, unknown> };
+      };
+      expect(started.config?.mcp_servers?.["kbase"]).toEqual({
+        enabled: true,
+        url: "http://127.0.0.1:4100/mcp/shared/kbase",
+        http_headers: { authorization: "Bearer session-token" },
+      });
+    }),
+  );
 });

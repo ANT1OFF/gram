@@ -7,7 +7,11 @@ import {
 } from "@gram/agents";
 import { ClaudeHost, ClaudeHostLive } from "@gram/agents/claude";
 import { CodexHost, CodexHostLive } from "@gram/agents/codex";
-import { AntigravityHost, AntigravityHostLive } from "@gram/agents/antigravity";
+import {
+  AntigravityHost,
+  AntigravityHostLive,
+  antigravityMcpConfigFile,
+} from "@gram/agents/antigravity";
 import { GrokHost, GrokHostLive } from "@gram/agents/grok";
 import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
@@ -138,6 +142,7 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
     AntigravityHostLive({
       ownedHome: (userEnv) => prepareOwnedAntigravityHome(config.dataDir, homedir(), userEnv),
       geminiDir: antigravityGeminiDir(config.dataDir),
+      mcpConfigFile: antigravityMcpConfigFile(homedir()),
     }),
   ),
   Layer.provide(GatewayCredentials.layerProvider),

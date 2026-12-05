@@ -1,6 +1,7 @@
 import {
   checkSharedServers,
   MASKED_VALUE,
+  MCP_CONFIG_LOADED_BY_THREADS,
   sameSharedServer,
   type AgentConfiguredServers,
   type AgentKind,
@@ -11,6 +12,9 @@ import {
 
 import { agentLabel } from "@/agents/agent-display";
 import type { McpDraft } from "@/panels/mcp-config";
+
+/** The query the shared list is kept under. */
+export const SHARED_KEY = ["connectors-shared"] as const;
 
 /** Every agent Gram runs, in the order Settings names them. */
 export const SHARED_AGENTS: ReadonlyArray<AgentKind> = [
@@ -285,11 +289,34 @@ export const agentsExact = (server: SharedMcpServer): string => {
   return `${agentsText(server)} (written as ${written})`;
 };
 
+const valuesText = (each: SharedMcpServer): string => {
+  const names =
+    each.server.type === "stdio"
+      ? [...new Set(each.server.env ?? [])]
+      : [...new Set((each.server.headers ?? []).map((name) => name.toLowerCase()))];
+  const listed = names.toSorted().join(", ");
+  const signsIn = each.server.type === "http" && each.server.oauth === true;
+  if (signsIn)
+    return names.length === 0
+      ? "Reached through Gram, which signs in to it"
+      : `Reached through Gram, which signs in to it and adds ${listed} from its key store`;
+  return names.length === 0
+    ? "Gets no values from Gram"
+    : each.server.type === "stdio"
+      ? `Gets ${listed} from Gram's key store`
+      : `Reached through Gram, which adds ${listed} from its key store`;
+};
+
 const definitionParts = (each: SharedMcpServer) => ({
   name: [{ text: `Named ${each.name}` }],
   where: [{ text: `${each.server.type === "http" ? "Reaches" : "Runs"} ` }, ...whereSpelled(each)],
   agents: [{ text: `Agents: ${agentsExact(each)}` }],
+  values: [{ text: valuesText(each) }],
 });
+
+const namesValues = (each: SharedMcpServer): boolean =>
+  (each.server.type === "http" && each.server.oauth === true) ||
+  (each.server.type === "stdio" ? (each.server.env ?? []) : (each.server.headers ?? [])).length > 0;
 
 /** One part of a definition: as it is stored, and as it was confirmed when that differs. */
 export interface DefinitionLine {
@@ -299,8 +326,8 @@ export interface DefinitionLine {
 
 /**
  * Every part of `server` a confirmation covers (its name, what it runs or reaches, which agents get
- * it), each with what `confirmedAs` held when that part differs. Two definitions that differ read
- * differently on at least one line.
+ * it, the values Gram gives it), each with what `confirmedAs` held when that part differs. Two
+ * definitions that differ read differently on at least one line.
  */
 export const definitionLines = (
   server: SharedMcpServer,
@@ -316,6 +343,10 @@ export const definitionLines = (
     ...(was !== undefined && spelledKey(was.name) !== spelledKey(now.name) ? [line("name")] : []),
     line("where"),
     line("agents"),
+    ...(namesValues(server) ||
+    (was !== undefined && spelledKey(was.values) !== spelledKey(now.values))
+      ? [line("values")]
+      : []),
   ];
 };
 
@@ -339,7 +370,11 @@ export const rowNotes = (
   leftOutIn: ReadonlyArray<string> = [],
 ): ReadonlyArray<string> => {
   const own = agents
-    .filter((agent) => agent.servers.some((each) => each.name === server.name))
+    .filter(
+      (agent) =>
+        MCP_CONFIG_LOADED_BY_THREADS[agent.target] &&
+        agent.servers.some((each) => each.name === server.name),
+    )
     .map((agent) => agentLabel(agent.target));
   return [
     ...(own.length === 0

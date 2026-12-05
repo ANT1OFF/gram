@@ -1,9 +1,13 @@
+import { SqliteMigrator } from "@effect/sql-sqlite-node";
+import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { migrations, migratorOptions } from "../persistence/migrations.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { usageHandlers } from "./handler.ts";
@@ -129,6 +133,68 @@ it.effect("rewrites a saved message's attribution only when its agent or model c
       expect(yield* writes()).toBe(2);
       expect(yield* sql`SELECT usage_metadata FROM messages WHERE id = 'reply'`).toEqual([
         { usage_metadata: '{"metadata":{"agent":"claude","model":"model-b"}}' },
+      ]);
+    }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+  }),
+);
+
+const usage = (input: number) =>
+  JSON.stringify({ tokens: { inputTokens: input, outputTokens: 1, cacheReadTokens: 100 } });
+
+it.effect("attributes every agent's past turns once a database from before 0024 upgrades", () =>
+  Effect.gen(function* () {
+    const file = join(yield* dir, "before-every-agent.sqlite");
+    yield* TestClock.setTime(NOW);
+    const entries = Object.entries(migrations);
+    const index = entries.findIndex(([key]) => /^\d+_usage_every_agent$/.test(key));
+    expect(index).toBeGreaterThan(0);
+    const open = (record: Parameters<typeof migratorOptions>[0]) =>
+      SqliteMigrator.layer(migratorOptions(record)).pipe(
+        Layer.provideMerge(SqliteClient.layer({ filename: file })),
+      );
+    // Rows written by the 1.0 projection: Antigravity's and Grok Build's agent dropped.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO projects (id, root, name) VALUES ('p', '/synthetic', 'Synthetic')`;
+      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, data)
+        VALUES ('t', 'p', 1, 1, '{}')`;
+      yield* sql`INSERT INTO turns (id, thread_id, started_at, ended_at, reason, usage) VALUES
+        ('agy', 't', ${NOW - 3000}, ${NOW - 2500}, 'completed', ${usage(10)}),
+        ('claude', 't', ${NOW - 2000}, ${NOW - 1500}, 'completed', ${usage(20)})`;
+      yield* sql`INSERT INTO messages (thread_id, id, seq, role, turn_id, message) VALUES
+        ('t', 'agy-reply', 1, 'assistant', 'agy', '{"metadata":{"agent":"antigravity","model":"gemini-4-neon"}}'),
+        ('t', 'claude-reply', 2, 'assistant', 'claude', '{"metadata":{"agent":"claude","model":"opus"}}')`;
+      yield* sql`INSERT INTO closed_threads (thread_id, closed_at, data) VALUES ('closed-t', ${NOW}, '{}')`;
+      yield* sql`INSERT INTO closed_turns (id, thread_id, started_at, ended_at, reason, usage)
+        VALUES ('grok', 'closed-t', ${NOW - 1000}, ${NOW - 500}, 'completed', ${usage(30)})`;
+      yield* sql`INSERT INTO closed_messages (thread_id, id, seq, role, turn_id, message)
+        VALUES ('closed-t', 'grok-reply', 1, 'assistant', 'grok', '{"metadata":{"agent":"grok","model":"grok-4.7"}}')`;
+      const before = yield* sql<{
+        usage_metadata: string;
+      }>`SELECT usage_metadata FROM messages WHERE id = 'agy-reply'`;
+      expect(JSON.parse(before[0]!.usage_metadata)).toEqual({
+        metadata: { agent: null, model: "gemini-4-neon" },
+      });
+    }).pipe(Effect.provide(open(Object.fromEntries(entries.slice(0, index)))));
+    yield* Effect.void.pipe(Effect.provide(open(migrations)));
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const read = (yield* usageHandlers)["app.usageOverview"];
+      const overview = yield* read({ days: 1 });
+      expect(overview).toMatchObject({ recordedTurns: 3, unattributedTurns: 0 });
+      expect(overview.rows.map((row) => [row.provider, row.model, row.totals.totalTokens])).toEqual(
+        [
+          ["antigravity", "gemini-4-neon", 111],
+          ["claude", "opus", 121],
+          ["grok", "grok-4.7", 131],
+        ],
+      );
+      expect((yield* read({ days: 1, provider: "antigravity" })).totals.totalTokens).toBe(111);
+      // A reply written after the upgrade is attributed as it is saved.
+      yield* sql`INSERT INTO messages (thread_id, id, seq, role, turn_id, message) VALUES
+        ('t', 'agy-later', 3, 'assistant', 'agy', '{"metadata":{"agent":"antigravity","model":"gemini-4-neon"}}')`;
+      expect(yield* sql`SELECT usage_metadata FROM messages WHERE id = 'agy-later'`).toEqual([
+        { usage_metadata: '{"metadata":{"agent":"antigravity","model":"gemini-4-neon"}}' },
       ]);
     }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
   }),

@@ -94,8 +94,9 @@ came for, saying that sentence. It is ignored with a real server.
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
 (`update({ navigation })` changes counts and keeps the switcher; a key given as `undefined` takes
-that part away), `navigate` moves the window to a path under the app, and `unmount` takes the app
-off the page.
+that part away), `setThreadNotice` and `clearThreadNotice` put [a notice on a
+thread](#a-notice-on-a-thread), `navigate` moves the window to a path under the app, and `unmount`
+takes the app off the page.
 
 ## Recovering a fronted session
 
@@ -296,12 +297,14 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** `roleAgents: ["grok", "antigravity"]` offers Grok Build and
-Antigravity beside Claude Code and Codex where a workspace's orchestrator and workers are picked;
-list either or both. The server decides: it admits each to those roles only when it runs with it
-in `GRAM_ROLE_AGENTS` (`grok`, `antigravity`, or `grok,antigravity`), and refuses a pick otherwise.
-Both run in a config home of Gram's own wherever they run, so no allow rule of the person's clears
-their calls. Read once, at mount.
+**More agents for the roles.** Antigravity is offered for workers without any option.
+`roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside Claude Code and Codex
+where a workspace's orchestrator and workers are picked; list either or both. The server decides:
+it admits each to those roles only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
+`antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
+autonomy and never under your decision hook, which gates every session: neither can enforce the
+outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
+person's clears their calls. Read once, at mount.
 
 **The compact sidebar.** Mounted on a server with hosted features on, the compact sidebar is a
 quiet strip of what the open one holds, in its order: your switcher, Needs you (a dot while
@@ -390,6 +393,43 @@ the element you put it in. They are the right panel's own, so a comment on a lin
 a command typed there is the thread's. Pass `tab` and `onTabChange` to pick the tab yourself, for a
 button of yours that opens it on the pull request; without `tab` it starts on the diff and keeps
 its own. Use it for a sheet or a pane that shows what a thread changed, beside the conversation.
+
+### A notice on a thread
+
+Your app may know something about one thread that Gram doesn't: that it runs on a fallback
+credential, say, and how to fix that. `setThreadNotice(threadId, notice)` on the handle shows it as
+a bar across the top of that thread's conversation, above its own header where the thread has one
+in its column, wherever the thread is open (its page, a pane, `ShellThread`), on a desktop and a
+phone. Setting it again replaces it; `clearThreadNotice(threadId)` takes it away.
+
+```ts
+gram.setThreadNotice(threadId, {
+  text: "This thread is running on a fallback credential.",
+  detail: "Add a key of your own to stop using the workspace's.",
+  tone: "needs-attention",
+  action: { label: "Add your key", run: () => openKeys() },
+  dismissible: true,
+  onDismiss: () => rememberDismissed(threadId),
+});
+```
+
+- `text` (up to 200 characters) and the quieter `detail` (up to 300) are plain text: markup is
+  shown as typed, control and direction-override characters are dropped, and longer text is cut
+  with an ellipsis. A notice whose `text` is empty is not shown.
+- `tone` is `info` (the default, a quiet glyph) or `needs-attention` (a warning glyph and edge).
+- `action` is at most one button: its `label` (up to 40 characters) and `run`, called on a click.
+  The notice stays until you clear it. A link goes through `run`, since the text has none.
+- `dismissible` adds Dismiss. The person's dismissal takes the notice away and calls `onDismiss`;
+  your own `clearThreadNotice` doesn't. Each thread has one notice, kept in this page only: set it
+  again after a reload if it still holds.
+
+It is drawn in Gram's own banner style, a full-width bar with an edge under it, so it doesn't pass
+for an approval, a question or an error card. Its words are announced to a screen reader once (a
+`role="status"` region), it takes no focus when it comes, and when it comes, changes height or goes
+the cards above the composer stay where they were and the transcript scrolls by as much, so the
+messages in view don't move (in a conversation too short to scroll, they move by what it can't). Only your app can set it: nothing an agent, a tool or a thread's
+content says reaches it. Like the rest of `shell`, it is ignored while the handle's `shell` is
+`off`.
 
 ### A person's own machine
 
@@ -1008,9 +1048,10 @@ tag), which the web turns into the same `NotImplemented` and remembers. A contro
 missing RPC is hidden, or greyed with a hover text (`useServes`). A new RPC behind a control
 gets the same check.
 
-Embedding work lands on the `integration/embedding` branch, which takes `main` by merge. A UI
-change merged to `main` reaches embedders only after that merge, so merge `main` in soon after
-one lands, and carry its "Embedders" line into the merge's description.
+Embedding work lands on `main` like any other change; there is no separate branch to merge it
+into. An embedding app gets a change when it moves its pinned commit past it, and one that follows
+Gram's releases gets it with the first release that contains it. Whoever moves the pin reads each
+change's "Embedders" line, so write it before the change merges.
 
 ## Limits today
 

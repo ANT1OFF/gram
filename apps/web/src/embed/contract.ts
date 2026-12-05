@@ -831,7 +831,8 @@ export interface ShellContributions {
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
    * where the server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken.
-   * Read once, when the app mounts.
+   * Antigravity is offered for workers without it; naming it adds the orchestrator role. Read
+   * once, when the app mounts.
    */
   readonly roleAgents?: readonly ShellAgent[];
   /**
@@ -1113,6 +1114,40 @@ export interface MountOptions {
   readonly chrome?: "window" | "pane";
 }
 
+/**
+ * How a thread's notice is drawn: `info` with a quiet glyph, `needs-attention` with a warning glyph
+ * and edge, for something the person should act on.
+ */
+export type ShellThreadNoticeTone = "info" | "needs-attention";
+
+/** The one button a thread's notice may have. */
+export interface ShellThreadNoticeAction {
+  /** The button's words, cut to 40 characters. */
+  readonly label: string;
+  /** Called on a click or Enter. The notice stays until you clear it. */
+  readonly run: () => void;
+}
+
+/**
+ * What the embedding app tells a person about one thread that Gram doesn't know, such as that it
+ * runs on a fallback credential and how to fix it. Drawn as a bar across the top of the thread's
+ * conversation, above its title bar. Every string is shown as plain text: markup and links are not,
+ * so a link is the `action`.
+ */
+export interface ShellThreadNotice {
+  /** The notice, one sentence or two, cut to 200 characters. */
+  readonly text: string;
+  /** A quieter second line, cut to 300 characters. */
+  readonly detail?: string;
+  /** `info` when left out. */
+  readonly tone?: ShellThreadNoticeTone;
+  readonly action?: ShellThreadNoticeAction;
+  /** Whether the person can dismiss it: a Dismiss button, which takes it away. */
+  readonly dismissible?: boolean;
+  /** Called once the person dismisses it, not when you clear it. */
+  readonly onDismiss?: () => void;
+}
+
 export interface GramHandle {
   /**
    * Whether the server has its hosted features on. While it is off the app mounts as it is on its
@@ -1142,6 +1177,13 @@ export interface GramHandle {
       | "palette"
     >,
   ): void;
+  /**
+   * Shows `notice` on the thread `threadId` wherever it is open, in place of the one it had. It
+   * stays until you clear it or the person dismisses it. Ignored while `shell` is `off`.
+   */
+  setThreadNotice(threadId: string, notice: ShellThreadNotice): void;
+  /** Takes the thread's notice away, if it has one. */
+  clearThreadNotice(threadId: string): void;
   /** Moves the window to a path under the app. */
   navigate(to: string): Promise<void>;
   /** Takes the app off the page. A page mounts it once: after this, load the page again. */

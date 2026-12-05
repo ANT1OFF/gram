@@ -11,11 +11,12 @@ import {
   InvalidState,
   restartOnMcpChangeOn,
   MCP_SERVER_NAME_PATTERN,
+  MCP_CONFIG_LOADED_BY_THREADS,
   MCP_TARGET_LABEL,
+  MCP_TARGET_SIGN_IN,
+  MCP_TARGETS_BY_DEFAULT,
   mcpScopeFor,
   mcpTargetOf,
-  MASKED_VALUE,
-  presentableUrl,
   type AddConnectorPayload,
   type AgentUnavailable,
   type AgentConfiguredServers,
@@ -26,10 +27,8 @@ import {
   type ConnectorSignIn,
   type ConnectorSignInPayload,
   type McpScope,
-  type SeenConnector,
   type McpTarget,
   type RemoveConnectorPayload,
-  type SignInKnowledge,
   type ThreadId,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
@@ -43,8 +42,12 @@ import * as Stream from "effect/Stream";
 import { samePath } from "@gram/git";
 import { homedir } from "node:os";
 import { McpCatalogue } from "../../connectors/catalogue.ts";
+import { hostedRow, liveRow, seenRow } from "../../connectors/claude-ai-rows.ts";
+import { presentable } from "../../connectors/presentable.ts";
+
+export { presentable };
 import { ClaudeAiSeen } from "../../connectors/claude-ai-seen.ts";
-import { makeSharedServers } from "../../connectors/shared-servers.ts";
+import { makeSharedServers, sharedServerHandlers } from "../../connectors/shared-servers.ts";
 import {
   addJsonArgs,
   connectorSignInPage,
@@ -72,7 +75,7 @@ const placement = (target: McpTarget, folder: string, scope: McpScope, name: str
   name,
 });
 
-const TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex"];
+const TARGETS: ReadonlyArray<McpTarget> = ["claude", "codex", "antigravity"];
 
 const changeOf = (
   target: McpTarget,
@@ -88,33 +91,6 @@ const CLAUDE_SIGN_IN =
 
 const CONNECTOR_SIGN_IN_WAIT_MS = 5 * 60_000;
 export const CONNECTOR_RECONNECT_EVERY_MS = 5_000;
-
-const hostedRow = (name: string): ConfiguredServer => ({
-  name,
-  transport: "other",
-  scope: "claudeai",
-  carriesValues: false,
-});
-
-const liveRow = ({ name, url, tools, claudeAi }: ConnectorStatus): ConfiguredServer => ({
-  ...hostedRow(name),
-  ...(url === undefined ? {} : { url }),
-  ...(tools === undefined ? {} : { tools }),
-  ...(claudeAi === undefined ? {} : { claudeAi }),
-});
-
-const seenRow = ({ name, status, seenAt, url, id, tools }: SeenConnector): ConfiguredServer => ({
-  ...hostedRow(name),
-  ...(url === undefined ? {} : { url }),
-  ...(tools === undefined ? {} : { tools }),
-  ...(id === undefined ? {} : { claudeAi: { id } }),
-  seenAt: new Date(seenAt).toISOString(),
-  ...(status === "connected"
-    ? { signedIn: true }
-    : status === "needs-auth"
-      ? { signedIn: false }
-      : {}),
-});
 
 type LoginOutcome =
   | { readonly state: "waiting" | "signedIn" }
@@ -159,33 +135,6 @@ const toSignIn = (started: ConnectorSignInStart): ConnectorSignIn =>
   started === "started"
     ? { kind: "started" }
     : { kind: "open", authorizationUrl: started.authorizationUrl };
-
-const SECRET_FLAG = /^--?[\w-]*(?:token|secret|password|passphrase|api[-_]?key|credential)[\w-]*$/i;
-
-/**
- * A server's address as the UI may see it. The readers already dropped header and env values; what
- * is left can still carry a credential in the URL or in a command's arguments, so those are masked
- * here, before the RPC boundary. Anything masked counts as a value the server carries: a copy made
- * from what the UI holds would be missing it.
- */
-export const presentable = (server: ConfiguredServer): ConfiguredServer => {
-  const url = server.url === undefined ? undefined : presentableUrl(server.url);
-  const command = server.command === undefined ? undefined : redactText(server.command);
-  const args = server.args?.map((arg, i, all) =>
-    i > 0 && SECRET_FLAG.test(all[i - 1]!) ? MASKED_VALUE : redactText(arg),
-  );
-  const masked =
-    url !== server.url ||
-    command !== server.command ||
-    (args ?? []).some((arg, i) => arg !== server.args![i]);
-  return {
-    ...server,
-    ...(url === undefined ? {} : { url }),
-    ...(command === undefined ? {} : { command }),
-    ...(args === undefined ? {} : { args }),
-    carriesValues: server.carriesValues || masked,
-  };
-};
 
 /**
  * `connectors.*`: the MCP connectors of a thread's live agent session, and adding or removing servers
@@ -358,6 +307,13 @@ export const makeConnectorConfigs = Effect.gen(function* () {
           message: "Server names use letters, digits, dashes or underscores (up to 64).",
         });
       }
+      const unloaded = (targets ?? []).find((target) => !MCP_CONFIG_LOADED_BY_THREADS[target]);
+      if (threadId !== undefined && unloaded !== undefined) {
+        return yield* new InvalidState({
+          message: `${MCP_TARGET_LABEL[unloaded]}'s own config isn't loaded by a thread. Change it in Settings → Connectors.`,
+          threadId,
+        });
+      }
       const { folder, agent } = yield* placeFor(threadId, cwd, request.scope);
       const done: Array<McpTarget> = [];
       for (const target of new Set(targets ?? [agent])) {
@@ -382,14 +338,16 @@ export const makeConnectorConfigs = Effect.gen(function* () {
       generation += 1;
       configuredCache.clear();
       const live: Array<ThreadId> = [];
-      const marked = yield* Effect.forEach(done, (target) =>
-        Effect.gen(function* () {
-          const change = changeOf(target, folder, request.scope);
-          const except =
-            target === "claude" && verb === "add" ? yield* reloadClaude(name, change) : [];
-          live.push(...except);
-          return yield* runtimes.mcpConfigChanged({ ...change, except });
-        }),
+      const marked = yield* Effect.forEach(
+        done.filter((target) => MCP_CONFIG_LOADED_BY_THREADS[target]),
+        (target) =>
+          Effect.gen(function* () {
+            const change = changeOf(target, folder, request.scope);
+            const except =
+              target === "claude" && verb === "add" ? yield* reloadClaude(name, change) : [];
+            live.push(...except);
+            return yield* runtimes.mcpConfigChanged({ ...change, except });
+          }),
       );
       const session =
         threadId === undefined
@@ -635,8 +593,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     folder: string | undefined,
     checkSignIn: boolean,
   ): Effect.Effect<AgentConfiguredServers> => {
-    const signIn: SignInKnowledge =
-      target === "claude" ? "liveOnly" : target === "codex" ? "onRequest" : "reported";
+    const signIn = MCP_TARGET_SIGN_IN[target];
     const read: Effect.Effect<AgentList, string> =
       target === "claude"
         ? claudeConfigured(folder).pipe(Effect.mapError((error) => error.message))
@@ -675,26 +632,41 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     );
   };
 
-  const readConfigured = (folder: string | undefined, checkSignIn: ReadonlyArray<McpTarget>) =>
+  const readConfigured = (
+    folder: string | undefined,
+    checkSignIn: ReadonlyArray<McpTarget>,
+    targets: ReadonlyArray<McpTarget> = TARGETS,
+  ) =>
     Effect.gen(function* () {
       const since = generation;
       const agents = yield* Effect.forEach(
-        TARGETS,
+        targets,
         (target) => configuredFor(target, folder, checkSignIn.includes(target)),
         { concurrency: "unbounded" },
       );
-      if (checkSignIn.length === 0 && since === generation) {
+      if (
+        checkSignIn.length === 0 &&
+        since === generation &&
+        TARGETS.every((target) => targets.includes(target))
+      ) {
         configuredCache.set(folder ?? "", { agents, at: yield* Clock.currentTimeMillis });
       }
       return agents;
     });
 
-  const configuredAgents = (folder: string | undefined, fresh: boolean) =>
+  const configuredAgents = (
+    folder: string | undefined,
+    fresh: boolean,
+    targets: ReadonlyArray<McpTarget>,
+  ) =>
     Effect.gen(function* () {
       const key = folder ?? "";
       const cached = configuredCache.get(key);
       if (fresh || cached === undefined) {
-        return { agents: yield* readConfigured(folder, []), refreshing: false };
+        return {
+          agents: yield* readConfigured(folder, [], fresh ? targets : TARGETS),
+          refreshing: false,
+        };
       }
       const running = `${generation}|${key}`;
       if ((yield* Clock.currentTimeMillis) - cached.at > CONFIGURED_REFRESH_MS) {
@@ -735,15 +707,16 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     );
 
   const handlers = {
-    "connectors.configured": ({ cwd, checkSignIn, fresh }) =>
+    "connectors.configured": ({ cwd, checkSignIn, fresh, targets }) =>
       Effect.gen(function* () {
         const folder = cwd === undefined || cwd.trim() === "" ? undefined : cwd;
+        const wanted = targets ?? MCP_TARGETS_BY_DEFAULT;
         const { agents, refreshing } =
           checkSignIn !== undefined && checkSignIn.length > 0
-            ? { agents: yield* readConfigured(folder, checkSignIn), refreshing: false }
-            : yield* configuredAgents(folder, fresh === true);
+            ? { agents: yield* readConfigured(folder, checkSignIn, wanted), refreshing: false }
+            : yield* configuredAgents(folder, fresh === true, wanted);
         return {
-          agents,
+          agents: agents.filter((agent) => wanted.includes(agent.target)),
           ...(refreshing ? { refreshing } : {}),
         };
       }),
@@ -789,9 +762,7 @@ export const makeConnectorConfigs = Effect.gen(function* () {
     "connectors.add": (request: AddConnectorPayload) => withName(request.name, addServer(request)),
     "connectors.remove": (request: RemoveConnectorPayload) =>
       withName(request.name, removeServer(request)),
-    "connectors.shared.state": shared.state,
-    "connectors.shared.set": shared.set,
-    "connectors.shared.confirm": shared.confirm,
+    ...sharedServerHandlers(shared),
   } satisfies Partial<Handlers>;
 
   const serverIn = (
@@ -858,6 +829,11 @@ export const localAppConnectorWrites = (handlers: ConnectorHandlers) => ({
   "connectors.shared.set": localOnly(handlers["connectors.shared.set"]),
   "connectors.shared.state": localOnly(handlers["connectors.shared.state"]),
   "connectors.shared.confirm": localOnly(handlers["connectors.shared.confirm"]),
+  "connectors.shared.setValue": localOnly(handlers["connectors.shared.setValue"]),
+  "connectors.shared.removeValue": localOnly(handlers["connectors.shared.removeValue"]),
+  "connectors.shared.signIn": localOnly(handlers["connectors.shared.signIn"]),
+  "connectors.shared.finishSignIn": localOnly(handlers["connectors.shared.finishSignIn"]),
+  "connectors.shared.signOut": localOnly(handlers["connectors.shared.signOut"]),
 });
 
 /**

@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { McpRoute } from "../app-tools/http-mcp.ts";
+import { SharedProxyLive, SharedProxyTokens } from "../connectors/shared-proxy.ts";
 import { ClaudeAiSeenLive } from "../connectors/claude-ai-seen.ts";
 import { McpTokens } from "../app-tools/mcp-tokens.ts";
 import { OrchestrationAppToolsLive } from "../app-tools/orchestration-tools.ts";
@@ -178,7 +179,7 @@ import {
   PROFILE_MOVE_PATH,
   PROFILE_START_PATH,
   PROFILE_WAIT_PATH,
-  PROFILE_START_RECORD,
+  profileStartRecordOf,
   THREAD_READERS_PATH,
   ProfileStartRoutes,
 } from "../thread-profiles/routes.ts";
@@ -207,6 +208,7 @@ import {
   type LaunchSecrets,
   makeLaunchSecrets,
   MCP_PATH,
+  SHARED_MCP_PREFIX,
 } from "./auth.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import {
@@ -234,20 +236,6 @@ export const SERVICE_PATHS: ReadonlySet<string> = new Set([
   PROFILE_WAIT_PATH,
   THREAD_READERS_PATH,
 ]);
-
-const recordOf = (response: HttpServerResponse.HttpServerResponse): Record<string, unknown> => {
-  const thread = response.headers[PROFILE_START_RECORD.thread];
-  if (thread === undefined) return {};
-  const host = response.headers[PROFILE_START_RECORD.host];
-  const moved = response.headers[PROFILE_START_RECORD.moved];
-  return {
-    threadId: thread,
-    ...(moved === undefined
-      ? { created: response.headers[PROFILE_START_RECORD.created] === "true" }
-      : { moved: moved === "true" }),
-    ...(host === undefined ? {} : { hostId: host }),
-  };
-};
 
 /** This launch's boot token, cookie and origin key (`LaunchSecrets`). */
 export class LaunchToken extends Context.Service<LaunchToken, LaunchSecrets>()(
@@ -485,7 +473,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                           actor: { id: serviceId, name: serviceName, role: SERVICE_ROLE },
                           action: servicePath,
                           data: Exit.isSuccess(exit)
-                            ? { status: exit.value.status, ...recordOf(exit.value) }
+                            ? { status: exit.value.status, ...profileStartRecordOf(exit.value) }
                             : Cause.hasInterruptsOnly(exit.cause)
                               ? { interrupted: true }
                               : { failed: true },
@@ -605,7 +593,8 @@ export const AuthMiddleware = HttpRouter.middleware(
             target.path === THREAD_READERS_PATH ||
             HOST_PATHS.has(target.path) ||
             target.path === MCP_PATH ||
-            target.path === HOST_MCP_PATH
+            target.path === HOST_MCP_PATH ||
+            target.path.startsWith(SHARED_MCP_PREFIX)
           )
             return secureResponse(
               HttpServerResponse.text("forbidden: not available behind a proxy", { status: 403 }),
@@ -793,6 +782,11 @@ export const AuthMiddleware = HttpRouter.middleware(
               decision.key,
               asCaller(httpEffect, unmarkLocalApp(request)),
             );
+            break;
+          case "sharedProxy":
+            response = isRemote
+              ? HttpServerResponse.text("forbidden: this machine only", { status: 403 })
+              : yield* httpEffect;
             break;
           case "bearer":
             response =
@@ -1040,6 +1034,7 @@ export const ServerLayer: Layer.Layer<
         CompanionRpcRoutes,
         StaticRoutes,
         McpRoute,
+        SharedProxyLive,
         WorkspaceTransferRoutes.pipe(
           Layer.provide(Layer.mergeAll(WorkspaceTransfer.layer, ThreadTransfer.layer)),
         ),
@@ -1059,6 +1054,7 @@ export const ServerLayer: Layer.Layer<
       Layer.provide(RemoteControl.layer),
       Layer.provideMerge(RemoteHosts.layer),
       Layer.provideMerge(McpTokens.layer),
+      Layer.provideMerge(SharedProxyTokens.layer),
       Layer.provideMerge(LaunchToken.layer),
       Layer.provideMerge(CompanionSignIn.layer),
       Layer.provideMerge(NodeHttpServer.layerHttpServices),

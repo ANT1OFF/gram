@@ -51,13 +51,25 @@ describe("usage model", () => {
     expect(familyOf("claude", null)).toBe("other");
     expect(familyOf("codex", null)).toBe("codex");
     expect(familyOf("codex", "gpt-opus-named")).toBe("codex");
+    // Antigravity's tokens are its own, never Claude's "Other".
+    expect(familyOf("antigravity", "gemini-4-neon")).toBe("antigravity");
     expect(
       familiesOf([
         { provider: "claude", model: "claude-opus-5-5", totalTokens: 10 },
         { provider: "claude", model: "claude-opus-4", totalTokens: 5 },
         { provider: "codex", model: null, totalTokens: 7 },
+        { provider: "antigravity", model: "gemini-4-neon", totalTokens: 3 },
       ]),
-    ).toEqual({ opus: 15, sonnet: 0, haiku: 0, codex: 7, other: 0 });
+    ).toEqual({
+      opus: 15,
+      sonnet: 0,
+      haiku: 0,
+      codex: 7,
+      antigravity: 3,
+      grok: 0,
+      opencode: 0,
+      other: 0,
+    });
   });
 
   it("lays out every UTC day of the period, summing rows by family and cache", () => {

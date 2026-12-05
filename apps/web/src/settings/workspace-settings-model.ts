@@ -1,4 +1,5 @@
 import {
+  autonomyOf,
   CENSOR,
   connectorEntryProblem,
   connectorSetOf,
@@ -23,7 +24,7 @@ import { sameSlot } from "./model-slots";
 import { agentLabel } from "@/agents/agent-label";
 import type { SaveWorkspaceInput } from "@/api/types";
 import { useEmbedShell } from "@/embed/store";
-import { admittedAgents } from "@/orchestration/admitted";
+import { admittedAgents, FULL_ONLY_AGENTS } from "@/orchestration/admitted";
 
 import type { ConnectorSuggestion } from "./connector-entries";
 
@@ -471,10 +472,19 @@ export const workerModelIssues = (
     (profile.models ?? []).some((each) => each.id === model.model) ||
     (context.customModels?.[model.agent] ?? []).includes(model.model);
   return (charter.workerModels ?? []).flatMap((model, index): WorkerModelIssue[] => {
-    if (!admittedAgents(useEmbedShell.getState().roleAgents).includes(model.agent)) {
+    if (!admittedAgents(useEmbedShell.getState().roleAgents, "worker").includes(model.agent)) {
       return [{ index, message: "This agent can't run as a worker, so a spawn on it is refused." }];
     }
     const name = agentLabel(model.agent);
+    if (FULL_ONLY_AGENTS.includes(model.agent) && autonomyOf(charter) !== "full") {
+      return [
+        {
+          index,
+          message: `Unavailable: ${name} workers need Full autonomy, since ${name} can't enforce Gram's outward approval gate for actions through external connectors. A spawn on it gets the default until this workspace is at Full.`,
+          unavailable: { fix: "workspaces" },
+        },
+      ];
+    }
     if (model.profileId !== undefined && profiles !== undefined) {
       const profile = profiles.find((each) => each.id === model.profileId);
       if (profile === undefined) {
@@ -548,42 +558,6 @@ export const sameRoster = (
     })
   );
 };
-
-const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
-  codex: [
-    "Uses your local Codex login without a gateway. Supervised and Publish use Gram's own approval home, linked to your CLI login. Preparation must succeed before a gated session starts; existing sessions in your own CLI home need a fresh gated session.",
-    "At Full autonomy, and in plain threads, Auto is Codex's auto-review (Codex 0.166.0 or newer, your own login, not a gateway): Codex runs sandboxed with the network off, and a reviewer agent approves or denies each command the sandbox blocks, such as a commit, a gh call or an install; a denial goes back to the agent. For workers that must never wait on a review, set the worker mode to Bypass. In Supervised and Publish, on a gateway, or on an older Codex, Codex starts in Bypass instead, because auto-review would answer the outward gate in your place; the gate still asks.",
-    "Known gap: a command typed into an interactive shell Codex opened is not asked about.",
-    "After you change autonomy, a running Codex thread's prompt keeps describing the old level until its next fresh session; what it is actually asked about changes at once.",
-    "Codex reports tokens, not cost.",
-  ],
-};
-
-/** How a dream is held on each harness; shown with the harness notes and where a dream's model is picked. */
-export const DREAM_HARNESS_NOTE =
-  "Memory updates use bounded file tools on Claude: snapshot inputs are read-only, and only candidate output and notes are writable. This requires macOS or Linux with /usr/bin/python3 for directory-handle confinement. Claude native commands, network and subagents are disabled. On Codex, a memory update starts with normal Codex permissions: workspace-write sandbox and on-request approvals. Instructions guide snapshot reads and candidate writes, but native tools can access other permitted files. Review and Adopt apply candidates through Gram.";
-
-/** Said under the list whatever is in it. */
-export const HARNESS_GENERAL_NOTE =
-  "Orchestrators, workers and memory updates can run on Claude Code or Codex where the harness supports the role.";
-
-/**
- * The harnesses worth explaining, each once: those in the worker models, then the kind of the
- * user's default model, which is what an orchestrator or a worker runs on when nothing says otherwise.
- */
-export const harnessNotes = (
-  models: readonly ModelRef[],
-  defaultAgent?: AgentKind | undefined,
-): readonly { readonly agent: AgentKind; readonly notes: readonly string[] }[] =>
-  [
-    ...new Set([
-      ...models.map((model) => model.agent),
-      ...(defaultAgent === undefined ? [] : [defaultAgent]),
-    ]),
-  ].flatMap((agent) => {
-    const notes = HARNESS_NOTES[agent];
-    return notes === undefined ? [] : [{ agent, notes }];
-  });
 
 /** The workspace form as it is typed. */
 export interface WorkspaceDraft {

@@ -2,6 +2,7 @@ import type { ThreadId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { makeLaunchToken, MCP_PATH, tokensEqual } from "../http/auth.ts";
 import { HttpServer } from "../platform/unstable.ts";
 
@@ -72,3 +73,18 @@ export const mcpConnectionFor = (
     const token = yield* (yield* McpTokens).issue(threadId);
     return mcpConnection("port" in server.address ? server.address.port : 0, token);
   });
+
+/** `mcpConnectionFor` where the server has tokens and a listener, else none. */
+export const mcpEndpointWith =
+  (
+    mcpTokens: Option.Option<McpTokens["Service"]>,
+    httpServer: Option.Option<HttpServer.HttpServer["Service"]>,
+  ) =>
+  (threadId: ThreadId): Effect.Effect<Option.Option<McpConnection>> =>
+    Option.isSome(mcpTokens) && Option.isSome(httpServer)
+      ? mcpConnectionFor(threadId).pipe(
+          Effect.provideService(McpTokens, mcpTokens.value),
+          Effect.provideService(HttpServer.HttpServer, httpServer.value),
+          Effect.map(Option.some),
+        )
+      : Effect.succeed(Option.none());

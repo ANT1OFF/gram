@@ -1,9 +1,9 @@
 import {
+  UsageProvider,
   UsageSummary,
   type UsageOverview,
   type UsageOverviewQuery,
   type UsageOverviewRow,
-  type UsageProvider,
   type UsageTotals,
   type TokenUsage,
 } from "@gram/contracts";
@@ -44,6 +44,13 @@ export const addTotals = (a: UsageTotals, b: UsageTotals): UsageTotals => ({
   outputTokens: a.outputTokens + b.outputTokens,
 });
 
+/**
+ * The agent a turn is attributed to, when it is one Usage counts. Codex's input includes its cache;
+ * every other agent's adapter reports cached input apart from the rest, as Claude Code does.
+ */
+export const usageProviderOf = (agent: string | null): UsageProvider | undefined =>
+  UsageProvider.literals.find((provider) => provider === agent);
+
 export const validUsageTokens = (provider: string | null, u: TokenUsage): boolean =>
   Object.values(u).every((n) => Number.isSafeInteger(n) && n >= 0) &&
   (provider !== "codex" || (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0) <= u.inputTokens);
@@ -74,8 +81,7 @@ export function aggregateUsage(
   const from = to - query.days * DAY_MS;
   for (const record of records) {
     if (record.started_at < from || record.started_at >= to) continue;
-    const provider =
-      record.agent === "claude" || record.agent === "codex" ? record.agent : undefined;
+    const provider = usageProviderOf(record.agent);
     if (provider === undefined) {
       unattributedTurns++;
       continue;
@@ -108,8 +114,8 @@ export function aggregateUsage(
       write = u.cacheWriteTokens ?? 0;
     const rest = provider === "codex" ? u.inputTokens - read - write : u.inputTokens;
     const t: UsageTotals = {
-      totalTokens: u.inputTokens + u.outputTokens + (provider === "claude" ? read + write : 0),
-      uncachedInputTokens: provider === "claude" || completeCache ? rest : 0,
+      totalTokens: u.inputTokens + u.outputTokens + (provider === "codex" ? 0 : read + write),
+      uncachedInputTokens: provider !== "codex" || completeCache ? rest : 0,
       unclassifiedInputTokens: provider === "codex" && !completeCache ? rest : 0,
       cacheReadTokens: read,
       cacheWriteTokens: write,

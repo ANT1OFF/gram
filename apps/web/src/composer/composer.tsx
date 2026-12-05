@@ -75,9 +75,8 @@ import { useDraftStore } from "@/stores/drafts";
 import { useSuggestionsStore } from "@/stores/suggestions";
 import { useThreadsStore } from "@/stores/threads";
 import { WAIT_WORDS } from "@/thread/awaiting-machine-model";
-import { SWITCH_PREFIX, switchGroupHead } from "@/thread/agent-switch-model";
+import { parseSwitchValue } from "@/thread/agent-switch-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
-import { useSwitchOffer } from "@/thread/use-switch-offer";
 
 import { AttachmentChips } from "./attachment-chips";
 import { ContextRing } from "./context-ring";
@@ -104,7 +103,6 @@ import {
   pickerModelId,
   unlistedWarning,
   useModels,
-  useModelsSettled,
   useProviderLabel,
   useRefreshModels,
 } from "./models";
@@ -112,7 +110,7 @@ import { effortSection, modelSection, modeSection, speedSection } from "./choice
 import { ComposerChoices, type ChoiceSection } from "./choices";
 import { DEFAULT_EFFORT, DEFAULT_EFFORT_OPTION, MODE_OPTIONS, pickedVariant } from "./options";
 import type { PickerOption } from "./picker";
-import { chipSwitchAgent, switchChoices } from "./switch-choices";
+import { useSwitchGroups } from "./switch-groups";
 import { inOpenFence } from "./mention";
 import { sendAction, type SendAction } from "./send-action";
 import { enterSends, imeComposing } from "./send-key";
@@ -881,17 +879,9 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         ? accountModelWarning(models, model.model)
         : undefined;
   const isFavourite = useIsFavourite(model?.agent ?? "claude");
-  const offer = useSwitchOffer(threadId);
-  const otherAgent = chipSwitchAgent(offer);
-  const otherModels = useModelsSettled(otherAgent ?? "codex", otherAgent !== undefined).models;
-  const otherChoices = switchChoices({
-    offer,
-    models: otherModels,
-    group: agentLabel(otherAgent ?? "codex"),
-    icon: <AgentIcon agent={otherAgent ?? "codex"} className="size-icon-row" />,
-  });
+  const { options: otherChoices, heads: otherHeads } = useSwitchGroups(threadId);
   const heads =
-    model === undefined || otherAgent === undefined || otherChoices.length === 0
+    model === undefined || otherChoices.length === 0
       ? undefined
       : {
           [provider]: {
@@ -899,10 +889,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
             hint: provider,
             words: provider,
           },
-          [agentLabel(otherAgent)]: {
-            mark: <AgentIcon agent={otherAgent} className="size-icon-chip" />,
-            ...switchGroupHead(offer),
-          },
+          ...otherHeads,
         };
 
   const hasDraft = canSend || attachments.uploading;
@@ -1025,11 +1012,12 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
 
   const onModel = (value: string) => {
     if (!model) return;
-    if (value.startsWith(SWITCH_PREFIX)) {
-      const chosen = value.slice(SWITCH_PREFIX.length);
+    const move = parseSwitchValue(value);
+    if (move !== undefined) {
+      const { to, model: chosen } = move;
       useThreadDialogs
         .getState()
-        .open({ kind: "continueIn", threadId, ...(chosen === "" ? {} : { model: chosen }) });
+        .open({ kind: "continueIn", threadId, to, ...(chosen === "" ? {} : { model: chosen }) });
       return;
     }
     const { variant: current, ...rest } = model;

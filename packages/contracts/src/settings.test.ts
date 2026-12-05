@@ -8,6 +8,7 @@ import {
   withoutPersonalSettings,
   customModelsOf,
   DEFAULT_SETTINGS,
+  browserUseAllowed,
   GridLayout,
   Palette,
   Settings,
@@ -76,6 +77,13 @@ describe("local usage history preferences", () => {
 });
 
 describe("Settings", () => {
+  it("only lets each browser consent grant that agent's browser", () => {
+    const settings = { agents: { ...DEFAULT_SETTINGS.agents, codexComputerUse: true } };
+    expect(browserUseAllowed(settings, "codex")).toBe(true);
+    for (const agent of ["claude", "antigravity", "grok", "opencode"] as const)
+      expect(browserUseAllowed(settings, agent)).toBe(false);
+  });
+
   it("defaults round-trip", () => {
     expectRoundTrip(Settings, DEFAULT_SETTINGS);
     expect(DEFAULT_SETTINGS.appearance).toEqual({

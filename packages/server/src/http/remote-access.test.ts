@@ -134,6 +134,7 @@ describe("private browser access", () => {
     // Work sent with the desktop app's sign-in, and the machine a send starts there, too.
     for (const url of [
       "/mcp",
+      "/mcp/shared/docs",
       "/remote/pair",
       "/?boot=synthetic-local",
       "/threads/send",

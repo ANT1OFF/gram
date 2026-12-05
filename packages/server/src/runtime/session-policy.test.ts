@@ -86,3 +86,34 @@ describe("an edit that unarchives a thread", () => {
     }),
   );
 });
+
+describe("a session's admission as it opens", () => {
+  const ANTIGRAVITY = { agent: "antigravity", model: "fake" } as const;
+  const CLAUDE = { agent: "claude", model: "fake" } as const;
+
+  it.effect(
+    "is refused under a gate where the agent that opened, or the stored one, holds none",
+    () =>
+      Effect.gen(function* () {
+        let stored = thread({ parked: false });
+        const policy = makeSessionPolicy({
+          store: {
+            getThread: () => Effect.sync(() => stored),
+            getSettings: Effect.succeed({ agents: {} }),
+          } as never,
+        });
+        yield* policy.methods.setSessionPolicy({
+          forThread: () => Effect.succeed({ audience: "worker", outwardGate: "all" }),
+        });
+        const admitted = (opened: Thread["model"]) =>
+          Effect.map(Effect.exit(policy.stillAdmitted(ID, opened)), Exit.isSuccess);
+        // A Claude worker under the gate is left to it.
+        expect(yield* admitted(CLAUDE)).toBe(true);
+        // Its row says Claude, but the session that opened is Antigravity's.
+        expect(yield* admitted(ANTIGRAVITY)).toBe(false);
+        // Its row moved to Antigravity while a Claude session opened.
+        stored = thread({ parked: false, model: ANTIGRAVITY });
+        expect(yield* admitted(CLAUDE)).toBe(false);
+      }),
+  );
+});

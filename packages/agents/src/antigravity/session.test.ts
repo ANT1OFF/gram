@@ -259,13 +259,14 @@ const SESSION_NEW = {
 };
 
 describe("Antigravity's models and usage", () => {
-  it("lists each model once, with the thinking levels it is paired with", () => {
+  it("lists each model once, with the thinking levels it is paired with, the current as default", () => {
     expect(antigravityModels(SESSION_NEW)).toEqual([
       {
         id: "gemini-4-neon",
         displayName: "Gemini 4 Neon",
         supportsEffort: true,
         efforts: ["high", "low"],
+        isDefault: true,
       },
       {
         id: "gemini-3.8-flash",

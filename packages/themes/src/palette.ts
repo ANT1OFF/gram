@@ -74,6 +74,10 @@ export const SEMANTIC_COLOR_KEYS = [
   "merged",
   "provider-anthropic",
   "provider-openai",
+  "provider-google",
+  "provider-google-green",
+  "provider-google-yellow",
+  "provider-google-red",
   "focus-ring",
   "selection",
   "diff-add-bg",
@@ -131,6 +135,13 @@ const GITHUB_MERGED = { dark: "#a371f7", light: "#8250df" } as const;
 const PROVIDER_BRAND = {
   anthropic: { dark: "#d97757", light: "#c4522a" },
   openai: { dark: "#ffffff", light: "#0a0a0a" },
+  google: { dark: "#3186ff", light: "#3186ff" },
+} as const;
+
+const GOOGLE_GLOW_IN_EVERY_PALETTE = {
+  green: "#00b95c",
+  yellow: "#ffe432",
+  red: "#fc413d",
 } as const;
 
 /**
@@ -266,6 +277,10 @@ export function derivePalette(palette: Palette, contrast: Contrast = "standard")
     merged: text(dark ? GITHUB_MERGED.dark : GITHUB_MERGED.light),
     "provider-anthropic": ui(dark ? PROVIDER_BRAND.anthropic.dark : PROVIDER_BRAND.anthropic.light),
     "provider-openai": ui(dark ? PROVIDER_BRAND.openai.dark : PROVIDER_BRAND.openai.light),
+    "provider-google": ui(dark ? PROVIDER_BRAND.google.dark : PROVIDER_BRAND.google.light),
+    "provider-google-green": GOOGLE_GLOW_IN_EVERY_PALETTE.green,
+    "provider-google-yellow": GOOGLE_GLOW_IN_EVERY_PALETTE.yellow,
+    "provider-google-red": GOOGLE_GLOW_IN_EVERY_PALETTE.red,
     "focus-ring": accent,
     selection,
     "diff-add-bg": diffAddBg,
