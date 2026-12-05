@@ -16,6 +16,7 @@ import { parseGradientColors, type ThemeAttributes, type ThemePrefs } from "./th
 
 const STYLE_ID = "gram-look";
 const CHART_STYLE_ID = "gram-chart-colors";
+const SURFACE_STYLE_ID = "gram-surface-styles";
 
 /** The person's choices for a gradient and for chart colours, beside the theme's attributes. */
 export type LookChoices = Pick<
@@ -26,6 +27,7 @@ export type LookChoices = Pick<
   | "gradientTexture"
   | "gradientColors"
   | "chartColors"
+  | "surfaceStyles"
 >;
 
 /** The palette `attrs` render, the accent laid over it where the id names one. */
@@ -49,6 +51,7 @@ export function accentCss(
 }
 
 const latestChartColors = new WeakMap<Document, string | undefined>();
+const latestSurfaceStyles = new WeakMap<Document, string | undefined>();
 
 function writeStyle(doc: Document, id: string, css: string) {
   let style = doc.getElementById(id);
@@ -79,6 +82,14 @@ export function syncLookStyle(
         writeStyle(doc, CHART_STYLE_ID, loaded.chartCss(palette, charts));
     });
   else writeStyle(doc, CHART_STYLE_ID, "");
+  const styles = choices.surfaceStyles;
+  latestSurfaceStyles.set(doc, styles);
+  if (styles)
+    void import("./surface-style").then((loaded) => {
+      if (latestSurfaceStyles.get(doc) === styles)
+        writeStyle(doc, SURFACE_STYLE_ID, loaded.surfaceCssOver(palette, styles, choices, attrs));
+    });
+  else writeStyle(doc, SURFACE_STYLE_ID, "");
 
   const scene = attrs["data-backdrop"];
   const asked = () => doc.documentElement.getAttribute("data-backdrop") ?? scene;

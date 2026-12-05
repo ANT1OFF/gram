@@ -40,6 +40,7 @@ export function appearanceFromPrefs(prefs: ThemePrefs): Appearance {
     ...(prefs.gradientCards !== undefined ? { gradientCards: prefs.gradientCards } : {}),
     ...(prefs.gradientColors ? { gradientColors: prefs.gradientColors } : {}),
     ...(prefs.chartColors !== undefined ? { chartColors: prefs.chartColors } : {}),
+    ...(prefs.surfaceStyles !== undefined ? { surfaceStyles: prefs.surfaceStyles } : {}),
   };
 }
 
