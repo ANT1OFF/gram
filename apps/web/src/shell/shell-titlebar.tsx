@@ -202,6 +202,8 @@ export function ShellTitlebar({
       data-fold={fold || undefined}
       className={cn(
         "@container/titlebar relative flex h-(--titlebar-height) shrink-0 items-center justify-end gap-1 border-b border-border px-2 [-webkit-app-region:drag]",
+        "mt-(--sidebar-inset) mr-(--sidebar-inset) rounded-(--sidebar-radius) border-x-(length:--sidebar-edge) border-t-(length:--sidebar-edge) border-x-sidebar-divider border-t-sidebar-divider",
+        !sidebarShown && "ml-(--sidebar-inset)",
         titlebarAtEdge && "pr-[calc(var(--window-controls-inset)+--spacing(2))]",
         !sidebarShown && "pl-[max(--spacing(2),var(--window-lights-inset))]",
         compactRail && "pl-[max(--spacing(2),calc(var(--window-lights-inset)-60px+--spacing(1)))]",
