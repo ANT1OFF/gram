@@ -1,4 +1,4 @@
-import type { UsageProvider } from "@gram/contracts";
+import type { UsageHistoryProvider } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 export interface UsageHistoryRoot {
-  readonly provider: UsageProvider;
+  readonly provider: UsageHistoryProvider;
   readonly dir: string;
   readonly unresolved?: boolean;
 }

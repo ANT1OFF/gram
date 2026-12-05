@@ -41,6 +41,12 @@ const PROVIDERS = [
   { value: "codex", label: "Codex" },
 ] as const;
 
+const PROVIDERS_ONCE_USED = [
+  { value: "antigravity", label: "Antigravity" },
+  { value: "grok", label: "Grok" },
+  { value: "opencode", label: "OpenCode" },
+] as const;
+
 const UTC = { timeZone: "UTC" } as const;
 const rangeText = (data: UsageOverview, now = Date.now()) =>
   `${formatDay(data.from, now, UTC)} – ${formatDay(data.to, now, UTC)}`;
@@ -62,6 +68,14 @@ export function UsagePage() {
     placeholderData: (previous) => previous,
   });
   const data = query.data;
+  const [seen, setSeen] = useState<ReadonlySet<UsageProvider>>(() => new Set());
+  const unseen = data?.rows.find((row) => !seen.has(row.provider));
+  if (unseen !== undefined)
+    setSeen(new Set([...seen, ...(data?.rows ?? []).map((r) => r.provider)]));
+  const providers = [
+    ...PROVIDERS,
+    ...PROVIDERS_ONCE_USED.filter((option) => seen.has(option.value) || provider === option.value),
+  ];
   return (
     <section className="@container min-h-0 flex-1 overflow-y-auto" aria-labelledby="usage-title">
       <div
@@ -86,7 +100,7 @@ export function UsagePage() {
             />
             <OptionGroup
               label="Provider"
-              options={PROVIDERS}
+              options={providers}
               value={provider ?? "all"}
               onChange={(value) => setProvider(value === "all" ? undefined : value)}
             />

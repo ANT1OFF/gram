@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
 import { moveGraduatedSettings } from "./graduated-settings.ts";
 import { searchSchema } from "../search/schema.ts";
-import { usageSchema } from "../usage/schema.ts";
+import { usageEveryAgent, usageSchema } from "../usage/schema.ts";
 
 /** The table that records which migrations a database has run. */
 export const MIGRATIONS_TABLE = "schema_migrations";
@@ -584,6 +584,7 @@ export const migrations = {
   "0021_shared_log": sharedLog,
   "0022_shared_reads": sharedReads,
   "0023_shared_log_cause": sharedLogCause,
+  "0024_usage_every_agent": usageEveryAgent,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

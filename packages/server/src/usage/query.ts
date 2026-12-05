@@ -153,7 +153,8 @@ export const readUsageOverview = (query: UsageOverviewQuery, historyInput?: Usag
       ...aggregated,
       breakdown: collector.build(names.threads, names.workspaces),
       ...(merged === undefined ? {} : { history: merged.coverage }),
-      ...(history?.localLimitHistory === undefined || query.provider === "claude"
+      ...(history?.localLimitHistory === undefined ||
+      (query.provider !== undefined && query.provider !== "codex")
         ? {}
         : { localLimitHistory: history.localLimitHistory }),
     };

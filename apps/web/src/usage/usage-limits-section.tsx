@@ -85,7 +85,9 @@ export function UsageLimitsSection({
         <p className="text-reading text-muted-foreground" data-testid="usage-limits-none">
           {provider === undefined
             ? "Limits appear here once Claude Code, Codex or Grok Build reports one."
-            : `Limits appear here once ${agentLabel(provider)} reports one.`}
+            : LIMIT_PROVIDERS.some((known) => known === provider)
+              ? `Limits appear here once ${agentLabel(provider)} reports one.`
+              : `${agentLabel(provider)} reports no plan limits to Gram.`}
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @5xl:grid-cols-4">

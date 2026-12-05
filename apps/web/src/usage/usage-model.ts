@@ -12,7 +12,16 @@ import { formatDay } from "@/lib/time";
  * A model's family, the one thing the Usage page colours by. Families stay put when a filter or a
  * new period changes which models are biggest, so a colour always means the same thing.
  */
-export const FAMILIES = ["opus", "sonnet", "haiku", "codex", "other"] as const;
+export const FAMILIES = [
+  "opus",
+  "sonnet",
+  "haiku",
+  "codex",
+  "antigravity",
+  "grok",
+  "opencode",
+  "other",
+] as const;
 export type Family = (typeof FAMILIES)[number];
 
 export const FAMILY_LABEL: Readonly<Record<Family, string>> = {
@@ -20,17 +29,23 @@ export const FAMILY_LABEL: Readonly<Record<Family, string>> = {
   sonnet: "Sonnet",
   haiku: "Haiku",
   codex: "Codex",
+  antigravity: "Antigravity",
+  grok: "Grok Build",
+  opencode: "OpenCode",
   other: "Other",
 };
 
 /**
  * Each provider's brand colour (palette.ts `provider-*`): Anthropic's orange, OpenAI's black or
- * white. Grok, whose mark is drawn in the text colour, has no palette colour of its own.
+ * white, Google's blue for Antigravity. Grok, whose mark is drawn in the text colour, and OpenCode
+ * have no palette colour of their own: the text colour, and the muted one.
  */
-export const PROVIDER_COLOR: Readonly<Record<UsageProvider | "grok", string>> = {
+export const PROVIDER_COLOR: Readonly<Record<UsageProvider, string>> = {
   claude: "var(--provider-anthropic)",
   codex: "var(--provider-openai)",
+  antigravity: "var(--provider-google)",
   grok: "var(--fg)",
+  opencode: "var(--fg-muted)",
 };
 
 /**
@@ -43,12 +58,15 @@ export const FAMILY_COLOR: Readonly<Record<Family, string>> = {
   sonnet: "color-mix(in oklch, var(--provider-anthropic) 75%, var(--fg))",
   haiku: "color-mix(in oklch, var(--provider-anthropic) 50%, var(--fg))",
   codex: PROVIDER_COLOR.codex,
+  antigravity: PROVIDER_COLOR.antigravity,
+  grok: PROVIDER_COLOR.grok,
+  opencode: PROVIDER_COLOR.opencode,
   other: "color-mix(in oklch, var(--provider-anthropic) 40%, var(--fg-muted))",
 };
 
-/** Codex's models are one family; Claude's go by the name in their model id. */
+/** Every agent but Claude Code is one family; Claude's models go by the name in their model id. */
 export function familyOf(provider: UsageProvider, model: string | null): Family {
-  if (provider === "codex") return "codex";
+  if (provider !== "claude") return provider;
   const name = model?.toLowerCase() ?? "";
   if (name.includes("opus")) return "opus";
   if (name.includes("sonnet")) return "sonnet";
@@ -62,6 +80,9 @@ const noFamilies = (): Record<Family, number> => ({
   sonnet: 0,
   haiku: 0,
   codex: 0,
+  antigravity: 0,
+  grok: 0,
+  opencode: 0,
   other: 0,
 });
 
