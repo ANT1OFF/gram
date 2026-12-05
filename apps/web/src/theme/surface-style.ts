@@ -20,7 +20,7 @@ import {
 
 const SELECTOR: Record<SurfacePart, string> = {
   card: ':is(.bg-card, [data-surface="card"])',
-  sidebar: ".bg-sidebar",
+  sidebar: ':is(.bg-sidebar, [data-surface="settings-nav"])',
   topbar: '[data-surface="titlebar"]',
 };
 

@@ -156,6 +156,36 @@ export const formatSurfaceStyles = (styles: SurfaceStyles, tuned = false) =>
     }),
   ].join(";");
 
+/** A named set of surface styles the person saved, to put back with one click. */
+export interface SurfacePreset {
+  name: string;
+  /** `SurfaceStyles` as `formatSurfaceStyles` writes them. */
+  styles: string;
+}
+
+export const SURFACE_PRESETS_MOST = 24;
+const PRESET_NAME_MOST = 40;
+
+/** Saved surface presets as stored: named, the styles re-formatted, no repeated name, at most 24. */
+export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SurfacePreset[] = [];
+  for (const entry of raw) {
+    const { name, styles } = recordOf(entry);
+    if (typeof name !== "string" || typeof styles !== "string") continue;
+    const trimmed = name.trim().slice(0, PRESET_NAME_MOST);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push({
+      name: trimmed,
+      styles: formatSurfaceStyles(parseSurfaceStyles(styles), surfacesTuned(styles)),
+    });
+    if (out.length === SURFACE_PRESETS_MOST) break;
+  }
+  return out;
+}
+
 export const SIDEBAR_PREFS = ["flush", "inset"] as const satisfies readonly SidebarPref[];
 export const SIDEBAR_ICON_PREFS = [
   "plain",

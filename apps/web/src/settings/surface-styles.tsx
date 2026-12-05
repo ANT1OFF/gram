@@ -1,24 +1,29 @@
 import { contrastRatio, derivePalette, type Palette } from "@gram/themes";
+import { XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import type { ShownGradient } from "@/theme/backdrop-gradient";
-import { themeStore } from "@/theme/store";
+import { themeStore, useThemeStore } from "@/theme/store";
 import { effectiveSurfaces, textOn } from "@/theme/surface-style";
 import {
   formatSurfaceStyles,
   parseSurfaceStyles,
   SURFACE_BLUR,
   SURFACE_PARTS,
+  SURFACE_PRESETS_MOST,
   surfacesTuned,
+  type SurfacePreset,
   type SurfacePart,
   type SurfaceStyle,
   type SurfaceStyles,
 } from "@/theme/theme";
 import { switchTheme } from "@/theme/transition";
 
-import { SettingRow, Toggle } from "./fields";
+import { SettingRow } from "./fields";
 
 const PART_LABELS: Record<SurfacePart, string> = {
   card: "Cards",
@@ -60,13 +65,8 @@ export function SurfaceStylesRow({
 }) {
   const [open, setOpen] = useState(false);
   if (!palette) return null;
-  const own = parseSurfaceStyles(stored);
-  const tuned = surfacesTuned(stored);
   const effective = effectiveSurfaces(stored, shown);
-  const drawn = shown?.palette ?? palette;
-  const { colors } = derivePalette(drawn);
-  const set = (part: SurfacePart, patch: Patch) =>
-    save({ ...own, [part]: patched(own[part], patch) }, tuned);
+  const { colors } = derivePalette(shown?.palette ?? palette);
   const fills = SURFACE_PARTS.map((part) => effective[part]?.color ?? colors[PART_FILL[part]]);
   return (
     <SettingRow
@@ -82,36 +82,12 @@ export function SurfaceStylesRow({
         "colour",
         "color",
         "transparency",
+        "preset",
+        "tuner",
       ]}
       testId="surface-styles"
       {...(stored ? { onReset: () => switchTheme({ surfaceStyles: "" }) } : {})}
-      detail={
-        open ? (
-          <div className="flex flex-col gap-4">
-            {shown && (
-              <Toggle
-                nested
-                label="Tuned to the gradient"
-                description="A set made for each gradient, light and dark. Yours goes on top."
-                checked={tuned}
-                onChange={(next) => save(own, next)}
-                testId="surfaces-tuned"
-              />
-            )}
-            {SURFACE_PARTS.map((part, index) => (
-              <Part
-                key={part}
-                part={part}
-                style={effective[part] ?? {}}
-                own={own[part] ?? {}}
-                fill={fills[index] ?? colors[PART_FILL[part]]}
-                palette={drawn}
-                onChange={(patch) => set(part, patch)}
-              />
-            ))}
-          </div>
-        ) : undefined
-      }
+      detail={open ? <SurfaceEditor stored={stored} palette={palette} shown={shown} /> : undefined}
     >
       <div className="flex items-center gap-2">
         <div className="flex overflow-hidden rounded-md border border-border-subtle" aria-hidden>
@@ -119,11 +95,143 @@ export function SurfaceStylesRow({
             <span key={index} className="block h-6 w-5" style={{ background: fill }} />
           ))}
         </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => themeStore.getState().setSurfaceTuner(true)}
+          data-testid="surface-tuner-open"
+        >
+          Tune over the app
+        </Button>
         <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Done" : "Customise"}
         </Button>
       </div>
     </SettingRow>
+  );
+}
+
+/**
+ * The surface controls: saved sets to put back or add to, the gradient's tuned set, then each
+ * part's colour, opacity and blur. Every change applies at once, here and in the floating tuner.
+ */
+export function SurfaceEditor({
+  stored,
+  palette,
+  shown,
+}: {
+  stored: string | undefined;
+  palette: Palette;
+  shown: ShownGradient | undefined;
+}) {
+  const tunedId = useId();
+  const own = parseSurfaceStyles(stored);
+  const tuned = surfacesTuned(stored);
+  const effective = effectiveSurfaces(stored, shown);
+  const drawn = shown?.palette ?? palette;
+  const { colors } = derivePalette(drawn);
+  const set = (part: SurfacePart, patch: Patch) =>
+    save({ ...own, [part]: patched(own[part], patch) }, tuned);
+  return (
+    <div className="flex flex-col gap-4">
+      <SurfacePresets stored={stored ?? ""} />
+      {shown && (
+        <div className="flex items-center gap-3 text-meta text-muted-foreground">
+          <Switch
+            id={tunedId}
+            checked={tuned}
+            onCheckedChange={(next) => save(own, next)}
+            data-testid="surfaces-tuned"
+          />
+          <label htmlFor={tunedId}>
+            <span className="font-medium text-foreground">Tuned to the gradient</span> — a set made
+            for each gradient, light and dark. Yours goes on top.
+          </label>
+        </div>
+      )}
+      {SURFACE_PARTS.map((part) => (
+        <Part
+          key={part}
+          part={part}
+          style={effective[part] ?? {}}
+          own={own[part] ?? {}}
+          fill={effective[part]?.color ?? colors[PART_FILL[part]]}
+          palette={drawn}
+          onChange={(patch) => set(part, patch)}
+        />
+      ))}
+    </div>
+  );
+}
+
+const keep = (next: SurfacePreset[]) => themeStore.getState().setSurfacePresets(next);
+
+/** The person's saved surface sets: one click puts one back; the current one saves under a name. */
+function SurfacePresets({ stored }: { stored: string }) {
+  const presets = useThemeStore((state) => state.surfacePresets);
+  const [name, setName] = useState("");
+  const trimmed = name.trim();
+  const add = () => {
+    if (!trimmed) return;
+    const rest = presets.filter((preset) => preset.name !== trimmed);
+    keep([...rest, { name: trimmed, styles: stored }].slice(-SURFACE_PRESETS_MOST));
+    setName("");
+  };
+  return (
+    <div
+      className="flex flex-col gap-2 text-meta text-muted-foreground"
+      data-testid="surface-presets"
+    >
+      <span className="font-medium text-foreground">Saved sets</span>
+      {presets.length > 0 ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {presets.map((preset) => (
+            <li
+              key={preset.name}
+              className="flex items-center overflow-hidden rounded-md border border-border"
+            >
+              <button
+                type="button"
+                aria-pressed={preset.styles === stored}
+                onClick={() => switchTheme({ surfaceStyles: preset.styles })}
+                className="px-2 py-1 text-foreground outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:font-medium"
+              >
+                {preset.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Remove ${preset.name}`}
+                onClick={() => keep(presets.filter((other) => other.name !== preset.name))}
+                className="border-s border-border px-1.5 py-1 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                <XIcon aria-hidden className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <span>None yet. Tune the parts below, then save them under a name.</span>
+      )}
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          add();
+        }}
+      >
+        <Input
+          value={name}
+          maxLength={40}
+          placeholder="Name this set"
+          aria-label="Name for the current surface set"
+          onChange={(event) => setName(event.target.value)}
+          className="w-44"
+        />
+        <Button size="sm" variant="outline" type="submit" disabled={!trimmed}>
+          {presets.some((preset) => preset.name === trimmed) ? "Replace" : "Save current"}
+        </Button>
+      </form>
+    </div>
   );
 }
 

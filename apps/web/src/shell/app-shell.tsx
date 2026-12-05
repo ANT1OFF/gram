@@ -19,6 +19,7 @@ import { ShellTitlebar } from "@/shell/shell-titlebar";
 import { SideResizeHandle } from "@/shell/side-resize";
 import { useToastDock } from "@/shell/toast-dock";
 import { useShellLayout } from "@/shell/use-shell-layout";
+import { useThemeStore } from "@/theme/store";
 import { useWorkspaceKeys } from "@/shell/workspace-switcher";
 import {
   clampWidth,
@@ -35,6 +36,9 @@ const loadNavAway = () => import("@/shell/nav-away");
 const DockRow = lazy(() => loadNavAway().then((m) => ({ default: m.DockRow })));
 const AutoHideDock = lazy(() => loadNavAway().then((m) => ({ default: m.AutoHideDock })));
 const DockSheet = lazy(() => loadNavAway().then((m) => ({ default: m.DockSheet })));
+const SurfaceTunerPanel = lazy(() =>
+  import("@/settings/surface-tuner").then((m) => ({ default: m.SurfaceTuner })),
+);
 const AutoHideSidebar = lazy(() => loadNavAway().then((m) => ({ default: m.AutoHideSidebar })));
 const reviewStrip = lazyPart(() => import("@/shell/review-strip"));
 
@@ -43,6 +47,7 @@ const reviewStrip = lazyPart(() => import("@/shell/review-strip"));
  * panel takes the chat's column too.
  */
 export function AppShell() {
+  const tunerOpen = useThemeStore((state) => state.surfaceTuner);
   useShowPanelRequests();
   const setSidebarWidth = useLayoutStore((s) => s.setSidebarWidth);
   const setPanelWidth = useLayoutStore((s) => s.setPanelWidth);
@@ -261,6 +266,11 @@ export function AppShell() {
       {phone && <PhoneDrawer />}
       <QuietLayer />
       <MenuBar />
+      {tunerOpen && (
+        <Suspense fallback={null}>
+          <SurfaceTunerPanel />
+        </Suspense>
+      )}
     </>
   );
 }

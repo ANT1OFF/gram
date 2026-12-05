@@ -33,8 +33,9 @@ import { ColorField } from "@/components/ui/color-field";
 import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
-import { gradientFor, showGradient } from "@/theme/backdrop-gradient";
+import { gradientFor } from "@/theme/backdrop-gradient";
 import { hostTheme } from "@/theme/host-theme";
+import { shownGradientFor } from "@/theme/shown-gradient";
 import { themeStore } from "@/theme/store";
 import {
   formatChartColors,
@@ -94,20 +95,7 @@ export function LookRows({
   const backdrop = prefs.backdrop ?? "off";
   const custom = parseGradientColors(prefs.gradientColors);
   const gradient = gradientFor(backdrop, custom);
-  const shown =
-    gradient && palette
-      ? showGradient(
-          palette,
-          gradient,
-          {
-            depth: prefs.gradientDepth ?? "auto",
-            match: prefs.gradientMatch ?? true,
-            texture: prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE,
-            cards: prefs.gradientCards ?? GRADIENT_CARDS.default,
-          },
-          prefs.accent !== undefined && prefs.accent !== "palette",
-        )
-      : undefined;
+  const shown = shownGradientFor(prefs, palette);
   return (
     <SettingsGroup
       label="Accent and background"

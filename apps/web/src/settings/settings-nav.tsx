@@ -60,6 +60,7 @@ export function SettingsNav({
   return (
     <nav
       aria-label="Settings sections"
+      data-surface="settings-nav"
       className="w-60 shrink-0 overflow-y-auto border-r border-border p-3 @max-2xl/settings:flex! @max-2xl/settings:w-auto! @max-2xl/settings:items-center @max-2xl/settings:gap-2 @max-2xl/settings:overflow-visible! @max-2xl/settings:border-r-0! @max-2xl/settings:border-b! @max-2xl/settings:py-2! @max-2xl/settings:*:data-search:mb-0 @max-2xl/settings:*:data-search:min-w-0 @max-2xl/settings:*:data-search:flex-1 phone:*:data-search:order-last phone:*:data-search:max-w-32"
     >
       <h1 ref={headingRef} tabIndex={-1} className="sr-only">
