@@ -99,6 +99,7 @@ import {
   admittedForRole,
   checkWorkerSend,
   gateNeeds,
+  gateNeedsReason,
   gateOfAutonomy,
   hasAuthority,
   isDelegated,
@@ -652,21 +653,19 @@ export const makeOrchestrationKit = Effect.gen(function* () {
               model.profileId !== undefined,
             ),
           );
-          const cantAsk =
-            admittedForRole(model.agent, "worker") &&
-            gateNeeds({
-              model,
-              gate: gateOfAutonomy(autonomyOf(charter)),
-              mode,
-              hasGatewayProfile: true,
-              gateHoldsInMode: gateHoldsIn(model.agent, mode),
-            }) === "mode";
-          return (
-            workerModelUnavailable({ model, ...context }) ??
-            (cantAsk
-              ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
-              : undefined)
-          );
+          const unavailable = workerModelUnavailable({ model, ...context });
+          if (unavailable !== undefined) return unavailable;
+          const needs = gateNeeds({
+            model,
+            gate: gateOfAutonomy(autonomyOf(charter)),
+            mode,
+            hasGatewayProfile: true,
+            gateHoldsInMode: gateHoldsIn(model.agent, mode),
+          });
+          if (needs === "harness") return gateNeedsReason(needs, model.agent, mode);
+          return needs === "mode"
+            ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
+            : undefined;
         });
       const roster: Array<RosterModel> = [];
       const unavailable = new Map<number, string>();

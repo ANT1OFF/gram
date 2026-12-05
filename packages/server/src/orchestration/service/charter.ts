@@ -265,21 +265,29 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             (worker) => !worker.parked && worker.completedReason === undefined,
           ),
         ];
-        const inTheWay: Array<{ readonly thread: Thread; readonly why: string }> = [];
+        const inTheWay: Array<{
+          readonly thread: Thread;
+          readonly why: string;
+          readonly mode: boolean;
+        }> = [];
         for (const thread of held) {
           const needs = yield* needsUnderGate(thread.model, gate, thread.mode, thread);
           if (needs !== undefined) {
             inTheWay.push({
               thread,
               why: gateNeedsReason(needs, thread.model.agent, thread.mode),
+              mode: needs === "mode",
             });
           }
         }
         if (inTheWay.length > 0) {
           const names = inTheWay.map(({ thread }) => `“${thread.title}”`).join(", ");
           const whys = [...new Set(inTheWay.map(({ why }) => why))].join(" ");
+          const changeMode = inTheWay.some(({ mode }) => mode)
+            ? " Choose a mode that can ask."
+            : "";
           return yield* new InvalidState({
-            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} couldn't ask before a push. ${whys} Prepare their native approval home and start fresh sessions, choose a prepared gateway home or a mode that can ask, detach them, or let them finish, and then change it.`,
+            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} can't enforce its approval policy. ${whys}${changeMode} You can also detach them or let them finish, then lower autonomy.`,
           });
         }
       }
