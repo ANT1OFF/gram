@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -109,9 +110,10 @@ describe("the reset of Gram's own Antigravity config folder", () => {
             plant(dir, "antigravity-cli/skills/left/SKILL.md", "left");
             plant(dir, "antigravity-cli/notes/0.md", "left");
             const folder = join(dir, "antigravity-cli");
+            const held = join(realpathSync(dir), "antigravity-cli");
             let swapped = false;
             ownedTreeSteps.before = (step, path) => {
-              if (swapped || step !== swapAt || !path.startsWith(folder)) return;
+              if (swapped || step !== swapAt || !path.startsWith(held)) return;
               swapped = true;
               renameSync(folder, `${folder}.moved`);
               symlinkSync(theirs, folder);
