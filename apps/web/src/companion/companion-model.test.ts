@@ -23,7 +23,6 @@ import {
   tasksLine,
   tasksOf,
   topLineOf,
-  withEndings,
   answerIn,
   openTasks,
   workersLine,
@@ -65,6 +64,16 @@ describe("lastExchange", () => {
       ]),
     );
     expect(lastExchange(messages).asked).toBe("second");
+    expect(lastExchange(messages).reply).toBe("new reply");
+    messages.push(message("assistant", [{ type: "text", text: "Nothing needs you. Done: two" }]));
+    expect(lastExchange(messages)).toMatchObject({ asked: "second", reply: "new reply" });
+  });
+
+  it("has no reply when the agent only posted on its own", () => {
+    expect(lastExchange([message("assistant", [{ type: "text", text: "status" }])])).toEqual({
+      asked: undefined,
+      reply: undefined,
+    });
   });
 });
 
@@ -361,19 +370,27 @@ describe("workersLine", () => {
 });
 
 describe("historyOf", () => {
-  it("keeps the person's and the agent's words and mocks, not Gram's notices, the latest last", () => {
+  it("keeps the person's words and the agent's replies and mocks, the latest last", () => {
     const messages = [
       message("user", [{ type: "text", text: "do it" }]),
-      message("user", [
-        { type: "text", text: "digest" },
-        { type: "data-orchestration-digest", data: {} },
-      ]),
       message("assistant", [{ type: "tool-Bash", state: "input-available", input: {} }]),
       message("assistant", [{ type: "data-mock", data: {} }]),
       message("assistant", [{ type: "text", text: "done" }]),
     ];
     expect(historyOf(messages).map((m) => m.parts[0]?.type)).toEqual(["text", "data-mock", "text"]);
     expect(historyOf(messages, 1)).toHaveLength(1);
+  });
+
+  it("leaves out Gram's notices and what the agent posts after them or on its own", () => {
+    const own = message("assistant", [{ type: "text", text: "Nothing needs you. Done: two" }]);
+    const asked = message("user", [{ type: "text", text: "how is it going?" }]);
+    const answer = message("assistant", [{ type: "text", text: "Two are done." }]);
+    const digest = message("user", [
+      { type: "text", text: "3 threads changed" },
+      { type: "data-orchestration-digest", data: {} },
+    ]);
+    const status = message("assistant", [{ type: "text", text: "Done: … Still working: …" }]);
+    expect(historyOf([own, asked, answer, digest, status])).toEqual([asked, answer]);
   });
 
   it("keeps a message the person sent with what they were in", () => {
@@ -410,28 +427,6 @@ describe("topLineOf", () => {
       text: "1 failed",
     });
     expect(topLineOf({ needs: [], step: undefined, plan: undefined, tasks: [] })).toBeUndefined();
-  });
-});
-
-const sentAt = (id: string, createdAt: number) =>
-  ({ id, role: "assistant", parts: [], metadata: { createdAt } }) as never;
-const endedAt = (id: string, phase: string, when: number) =>
-  ({ id, title: id, phase, at: when }) as never;
-
-describe("withEndings", () => {
-  it("puts each ended task where it ended among the messages, and none from before them", () => {
-    const rows = withEndings(
-      [sentAt("m1", 10), sentAt("m2", 30)],
-      [
-        endedAt("w2", "failed", 40),
-        endedAt("w1", "done", 20),
-        endedAt("old", "done", 5),
-        endedAt("run", "doing", 25),
-      ],
-    );
-    expect(
-      rows.map((row) => (row.kind === "message" ? row.message.id : `end:${row.task.id}`)),
-    ).toEqual(["m1", "end:w1", "m2", "end:w2"]);
   });
 });
 

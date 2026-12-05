@@ -32,6 +32,10 @@
 :root[data-companion-window] .companion-beside {
   max-width: var(--companion-room, none);
 }
+/* Customize fits under the window's height cap beside the icon, and scrolls inside past that. */
+:root[data-companion-window] .companion-customize {
+  max-height: calc(var(--companion-room-height, 100dvh) - var(--companion-size, 40px) - 0.5rem);
+}
 :root[data-companion-window] .companion-beside:has(> .companion-side) > .companion-panel {
   min-width: 17.5rem;
 }
@@ -345,6 +349,17 @@
 [data-motion="full"] .companion-panel {
   animation: companion-open var(--dur-fast) ease-out both;
 }
+/* While the window grows to what opens beside the icon, that stays hidden with its opening held at
+   the start, and plays once the window has room for it (companion-window-fit.ts). When the window
+   must also move to grow, the icon hides too: the compositor shows the window's last picture at its
+   new place until the page draws at the new size, which would show the icon jumping. */
+:root[data-companion-fitting] .companion-beside,
+:root[data-companion-fitting="move"] .companion-anchor {
+  visibility: hidden;
+}
+:root[data-companion-fitting] .companion-beside > * {
+  animation-play-state: paused;
+}
 [data-motion="full"] .companion-hint {
   animation: companion-fade var(--dur-fast) ease-out both;
 }
@@ -396,13 +411,6 @@
 /* The top row is there only while one of its icons has something to show. */
 .companion-toprow:not(:has(.companion-icon, .companion-top-mark)) {
   display: none;
-}
-
-/* An empty composer stays one line high: its own placeholder is drawn over it, ending in an ellipsis
-   where the buttons crowd it (companion-say.tsx), and what the person types wraps as ever. */
-.companion-input:placeholder-shown {
-  white-space: nowrap;
-  overflow: hidden;
 }
 
 /* The composer's own buttons (the talk, a look, what goes with a message) take no room at rest and
@@ -748,4 +756,15 @@
 }
 .dot-face [data-dot-anim="blush"] {
   opacity: 0.5;
+}
+
+/* Animations off in Customize: the companion holds still, as Settings → Motion → Off does app-wide. */
+html[data-companion-still] .companion-anchor *,
+html[data-companion-still] .companion-anchor *::before,
+html[data-companion-still] .companion-anchor *::after,
+html[data-companion-still][data-companion-window] *,
+html[data-companion-still][data-companion-window] *::before,
+html[data-companion-still][data-companion-window] *::after {
+  animation: none !important;
+  transition: none !important;
 }

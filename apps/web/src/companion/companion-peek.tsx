@@ -159,21 +159,23 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
         >
           {line !== undefined && (
             <>
-              <span
-                data-testid="companion-working"
-                data-running={running || undefined}
-                className={cn(
-                  "grid size-4 shrink-0 place-items-center",
-                  TOP_TONE[line.tone],
-                  (running || line.tone === "needs") && "companion-top-mark",
-                )}
-              >
-                <CompanionGlyph
-                  kind={line.tone === "needs" ? "ask" : "working"}
-                  mark={line.tone === "needs" ? "needs" : undefined}
-                  live={running}
-                />
-              </span>
+              {(running || line.tone === "needs" || line.tone === "stuck") && (
+                <span
+                  data-testid="companion-working"
+                  data-running={running || undefined}
+                  className={cn(
+                    "grid size-4 shrink-0 place-items-center",
+                    TOP_TONE[line.tone],
+                    line.tone !== "stuck" && "companion-top-mark",
+                  )}
+                >
+                  <CompanionGlyph
+                    kind={line.tone === "needs" ? "ask" : "working"}
+                    mark={line.tone === "needs" ? "needs" : undefined}
+                    live={running}
+                  />
+                </span>
+              )}
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate",
@@ -220,7 +222,8 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
 
 /**
  * The composer's way to Activity while anything runs or is planned, shown on hover, for when
- * nothing in it is new and the top row has no Activity icon.
+ * nothing in it is new and the top row has no Activity icon. It is a plain button: whether work
+ * runs shows in the top row, never inside the chat.
  */
 export function ActivityTool({
   threadId,
@@ -234,19 +237,17 @@ export function ActivityTool({
   tasks: readonly CompanionTask[];
 }) {
   const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
-  const live = working || (step !== undefined && step.waiting !== true);
-  if (!live && step === undefined && plan === undefined && tasks.length === 0) return null;
+  if (!working && step === undefined && plan === undefined && tasks.length === 0) return null;
   return (
     <CompanionIcon
       kind="activity"
       label="Show activity"
       testId="companion-activity-tool"
-      live={live}
       onClick={() => {
         useCompanion.getState().see(activityKeys(tasks, plan));
         useCompanion.getState().showSide("activity", { activity: true });
       }}
-      className="companion-tool data-[live]:text-status-working"
+      className="companion-tool"
     />
   );
 }
