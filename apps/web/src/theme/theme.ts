@@ -122,9 +122,21 @@ const numberIn = (text: string | undefined, least: number, most: number) => {
 const isPart = (value: string | undefined): value is SurfacePart =>
   SURFACE_PARTS.some((part) => part === value);
 
-/** Whether the parts follow the set tuned to the gradient on, under the person's own choices. */
-export const surfacesTuned = (value: string | undefined) =>
-  (value ?? "").split(";").some((entry) => entry.trim() === "tuned");
+const LOOK_ID = /^[a-z][a-z-]{0,23}$/;
+
+/**
+ * The built-in look the parts start from, under the person's own choices: `look:<id>`, or the
+ * older `tuned`; undefined with none.
+ */
+export function surfaceLook(value: string | undefined): string | undefined {
+  for (const entry of (value ?? "").split(";")) {
+    const trimmed = entry.trim();
+    if (trimmed === "tuned") return "tuned";
+    const [key, id = ""] = trimmed.split(":");
+    if (key === "look" && LOOK_ID.test(id)) return id;
+  }
+  return undefined;
+}
 
 /** Each part's own look from its stored form; a part or value that does not parse is left out. */
 export function parseSurfaceStyles(value: string | undefined): SurfaceStyles {
@@ -146,9 +158,9 @@ export function parseSurfaceStyles(value: string | undefined): SurfaceStyles {
   return out;
 }
 
-export const formatSurfaceStyles = (styles: SurfaceStyles, tuned = false) =>
+export const formatSurfaceStyles = (styles: SurfaceStyles, look?: string) =>
   [
-    ...(tuned ? ["tuned"] : []),
+    ...(look && LOOK_ID.test(look) ? [`look:${look}`] : []),
     ...SURFACE_PARTS.flatMap((part) => {
       const style = styles[part];
       if (!style || Object.keys(style).length === 0) return [];
@@ -179,7 +191,7 @@ export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
     seen.add(trimmed);
     out.push({
       name: trimmed,
-      styles: formatSurfaceStyles(parseSurfaceStyles(styles), surfacesTuned(styles)),
+      styles: formatSurfaceStyles(parseSurfaceStyles(styles), surfaceLook(styles)),
     });
     if (out.length === SURFACE_PRESETS_MOST) break;
   }
@@ -331,7 +343,7 @@ export function sanitizePrefs(input: unknown): Partial<ThemePrefs> {
   if (typeof charts === "string") out.chartColors = formatChartColors(parseChartColors(charts));
   const styles = raw["surfaceStyles"];
   if (typeof styles === "string")
-    out.surfaceStyles = formatSurfaceStyles(parseSurfaceStyles(styles), surfacesTuned(styles));
+    out.surfaceStyles = formatSurfaceStyles(parseSurfaceStyles(styles), surfaceLook(styles));
   if (oneOf(SURFACES_IDS, raw["surfaces"])) out.surfaces = raw["surfaces"];
   if (oneOf(SIDEBAR_PREFS, raw["sidebar"])) out.sidebar = raw["sidebar"];
   if (oneOf(SIDEBAR_ICON_PREFS, raw["sidebarIcons"])) out.sidebarIcons = raw["sidebarIcons"];

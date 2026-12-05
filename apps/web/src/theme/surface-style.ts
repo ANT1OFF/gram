@@ -1,18 +1,11 @@
-import {
-  derivePalette,
-  ensureContrast,
-  hexToOklch,
-  luminance,
-  oklchToHex,
-  type Mode,
-  type Palette,
-} from "@gram/themes";
+import { composite, derivePalette, ensureContrast, luminance, type Palette } from "@gram/themes";
 
 import type { ShownGradient } from "./backdrop-gradient";
+import { lookById, type LookGround } from "./surface-looks";
 import {
   parseSurfaceStyles,
   SURFACE_PARTS,
-  surfacesTuned,
+  surfaceLook,
   type SurfacePart,
   type SurfaceStyle,
   type SurfaceStyles,
@@ -50,7 +43,35 @@ export function textOn(fill: string, palette: Palette) {
   };
 }
 
-function partCss(part: SurfacePart, style: SurfaceStyle, palette: Palette): string {
+/** Coloured text a part shows (status, links, errors), read at 4.5:1 on what it shows. */
+const STATUS_TEXT = [
+  "status-needs",
+  "status-working",
+  "status-idle",
+  "danger-text",
+  "success-text",
+  "warning-text",
+  "info-text",
+  "accent-text",
+  "merged",
+] as const;
+/** Coloured marks (dots, bars), read at 3:1. */
+const STATUS_MARKS = ["status-needs-mark", "danger", "success", "warning", "info"] as const;
+
+/**
+ * The palette's status colours moved until they read on `fill`: a dark sidebar in light mode
+ * would otherwise keep light mode's dark amber and red.
+ */
+function statusOn(fill: string, palette: Palette): string[] {
+  const { colors } = derivePalette(palette);
+  const way = luminance(fill) > LIGHT_ENOUGH_FOR_DARK_TEXT ? "darker" : "lighter";
+  return [
+    ...STATUS_TEXT.map((key) => `--${key}: ${ensureContrast(colors[key], [fill], 4.5, way)};`),
+    ...STATUS_MARKS.map((key) => `--${key}: ${ensureContrast(colors[key], [fill], 3, way)};`),
+  ];
+}
+
+function partCss(part: SurfacePart, style: SurfaceStyle, palette: Palette, behind: string): string {
   const { colors } = derivePalette(palette);
   const rules: string[] = [];
   if (style.color !== undefined || style.opacity !== undefined) {
@@ -61,13 +82,23 @@ function partCss(part: SurfacePart, style: SurfaceStyle, palette: Palette): stri
     );
   }
   if (style.color !== undefined) {
-    const text = textOn(style.color, palette);
+    const seen = composite(style.color, (style.opacity ?? 100) / 100, behind);
+    const text = textOn(seen, palette);
+    rules.push(...statusOn(seen, palette));
     rules.push(
       `--fg: ${text.fg};`,
       `--fg-muted: ${text.muted};`,
       `--fg-subtle: ${text.subtle};`,
       `--sidebar-fg: ${text.fg};`,
       `--border-subtle: ${text.border};`,
+      `--surface-hover: ${rgba(text.fg, 0.1)};`,
+      `--surface-fill: ${rgba(text.fg, 0.06)};`,
+      `--sidebar-row-hover: ${rgba(text.fg, 0.08)};`,
+      `--sidebar-row-active: ${rgba(text.fg, 0.14)};`,
+      `--sidebar-block-bg: ${rgba(text.fg, 0.06)};`,
+      `--sidebar-block-border: ${text.border};`,
+      `--sidebar-divider: ${text.border};`,
+      `--sidebar-icon: ${text.muted};`,
       `color: ${text.fg};`,
     );
   }
@@ -83,53 +114,44 @@ function partCss(part: SurfacePart, style: SurfaceStyle, palette: Palette): stri
     : "";
 }
 
-const tint = (stop: string, surface: string, most: number) => {
-  const hue = hexToOklch(stop);
-  const base = hexToOklch(surface);
-  return oklchToHex({ l: base.l, c: Math.min(hue.c * 0.6, most), h: hue.h });
-};
-
-/**
- * The parts' look tuned to a gradient as drawn in its mode: the sidebar and the top bar take the
- * hue of the gradient's top, cards the hue of its middle, each at the palette's own lightness for
- * that surface, so they belong to the gradient without fighting its text; then an opacity and a
- * blur per mode, and cards never less solid than their text needs over this gradient.
- */
-export function tunedSurfaces(shown: ShownGradient): Required<SurfaceStyles> {
-  const { colors } = derivePalette(shown.palette);
-  const stops = shown.gradient.layers.at(-1)?.stops ?? [];
-  const top = stops[0]?.[1] ?? colors["surface-1"];
+/** What the looks are drawn from: the drawn palette's surfaces and what is behind each part. */
+export function lookGround(palette: Palette, shown: ShownGradient | undefined): LookGround {
+  const { colors } = derivePalette(shown?.palette ?? palette);
+  const stops = shown?.gradient.layers.at(-1)?.stops ?? [];
+  const top = stops[0]?.[1] ?? colors["surface-2"];
   const middle = stops[Math.floor(stops.length / 2)]?.[1] ?? top;
-  const levels = TUNED_LEVELS[shown.palette.mode];
   return {
-    sidebar: {
-      color: tint(top, colors["surface-1"], 0.06),
-      opacity: levels.sidebar,
-      blur: 24,
-    },
-    topbar: { color: tint(top, colors["surface-1"], 0.06), opacity: levels.topbar, blur: 20 },
-    card: {
-      color: tint(middle, colors["surface-3"], 0.035),
-      opacity: Math.max(shown.cardsFloor, levels.card),
-      blur: 16,
-    },
+    mode: (shown?.palette ?? palette).mode,
+    surface1: colors["surface-1"],
+    surface2: colors["surface-2"],
+    surface3: colors["surface-3"],
+    top,
+    middle,
   };
 }
 
-const TUNED_LEVELS: Record<Mode, Record<SurfacePart, number>> = {
-  light: { sidebar: 70, topbar: 58, card: 86 },
-  dark: { sidebar: 76, topbar: 64, card: 90 },
+const BEHIND: Record<SurfacePart, "top" | "middle"> = {
+  card: "middle",
+  sidebar: "top",
+  topbar: "top",
 };
 
-/** What each part shows: the tuned set when asked and a gradient is on, under the person's own. */
+/**
+ * What each part shows: the chosen look worked out for this palette and gradient, cards never
+ * less solid than their text needs over it, under the person's own values.
+ */
 export function effectiveSurfaces(
   stored: string | undefined,
+  palette: Palette | undefined,
   shown: ShownGradient | undefined,
 ): SurfaceStyles {
   const own = parseSurfaceStyles(stored);
-  if (!shown || !surfacesTuned(stored)) return own;
-  const tuned = tunedSurfaces(shown);
-  return Object.fromEntries(SURFACE_PARTS.map((part) => [part, { ...tuned[part], ...own[part] }]));
+  const look = lookById(surfaceLook(stored));
+  if (!look || !palette) return own;
+  const made = look.make(lookGround(palette, shown));
+  const floor = shown?.cardsFloor ?? 0;
+  made.card = { ...made.card, opacity: Math.max(floor, made.card.opacity ?? 100) };
+  return Object.fromEntries(SURFACE_PARTS.map((part) => [part, { ...made[part], ...own[part] }]));
 }
 
 /** The colour, opacity and blur the person gave cards, the sidebar and the top bar. */
@@ -140,10 +162,11 @@ export function surfaceCss(
 ): string {
   const drawn = shown?.palette ?? palette;
   if (!drawn) return "";
-  const styles = effectiveSurfaces(stored, shown);
+  const styles = effectiveSurfaces(stored, drawn, shown);
+  const ground = lookGround(drawn, shown);
   return SURFACE_PARTS.flatMap((part) => {
     const style = styles[part];
-    const css = style ? partCss(part, style, drawn) : "";
+    const css = style ? partCss(part, style, drawn, ground[BEHIND[part]]) : "";
     return css ? [css] : [];
   }).join("\n");
 }

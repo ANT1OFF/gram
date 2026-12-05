@@ -36,7 +36,7 @@ function TunerPanel() {
     <section
       aria-label="Surface tuner"
       data-testid="surface-tuner"
-      className="fixed right-4 bottom-4 z-50 flex max-h-[calc(100dvh-2rem)] w-[30rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-overlay"
+      className="fixed right-4 bottom-4 z-50 flex max-h-[calc(100dvh-2rem)] w-[30rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-overlay backdrop-blur-2xl"
     >
       <header className="flex items-center justify-between border-b border-border px-3 py-2">
         <h2 className="text-body font-medium">Surface tuner</h2>

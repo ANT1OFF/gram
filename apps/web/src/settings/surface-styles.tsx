@@ -1,21 +1,21 @@
-import { contrastRatio, derivePalette, type Palette } from "@gram/themes";
+import { composite, contrastRatio, derivePalette, type Palette } from "@gram/themes";
 import { XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
 import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
 import type { ShownGradient } from "@/theme/backdrop-gradient";
 import { themeStore, useThemeStore } from "@/theme/store";
-import { effectiveSurfaces, textOn } from "@/theme/surface-style";
+import { lookById, SURFACE_LOOKS } from "@/theme/surface-looks";
+import { effectiveSurfaces, lookGround, textOn } from "@/theme/surface-style";
 import {
   formatSurfaceStyles,
   parseSurfaceStyles,
   SURFACE_BLUR,
   SURFACE_PARTS,
   SURFACE_PRESETS_MOST,
-  surfacesTuned,
+  surfaceLook,
   type SurfacePreset,
   type SurfacePart,
   type SurfaceStyle,
@@ -50,8 +50,8 @@ const patched = (style: SurfaceStyle | undefined, patch: Patch): SurfaceStyle =>
   return next;
 };
 
-const save = (styles: SurfaceStyles, tuned: boolean) =>
-  themeStore.getState().setTheme({ surfaceStyles: formatSurfaceStyles(styles, tuned) });
+const save = (styles: SurfaceStyles, look: string | undefined) =>
+  themeStore.getState().setTheme({ surfaceStyles: formatSurfaceStyles(styles, look) });
 
 /** Settings → Appearance: a colour, an opacity and a blur for cards, the sidebar and the top bar. */
 export function SurfaceStylesRow({
@@ -65,7 +65,7 @@ export function SurfaceStylesRow({
 }) {
   const [open, setOpen] = useState(false);
   if (!palette) return null;
-  const effective = effectiveSurfaces(stored, shown);
+  const effective = effectiveSurfaces(stored, palette, shown);
   const { colors } = derivePalette(shown?.palette ?? palette);
   const fills = SURFACE_PARTS.map((part) => effective[part]?.color ?? colors[PART_FILL[part]]);
   return (
@@ -112,7 +112,7 @@ export function SurfaceStylesRow({
 }
 
 /**
- * The surface controls: saved sets to put back or add to, the gradient's tuned set, then each
+ * The surface controls: a built-in look to start from, saved sets to put back or add to, then each
  * part's colour, opacity and blur. Every change applies at once, here and in the floating tuner.
  */
 export function SurfaceEditor({
@@ -124,31 +124,17 @@ export function SurfaceEditor({
   palette: Palette;
   shown: ShownGradient | undefined;
 }) {
-  const tunedId = useId();
   const own = parseSurfaceStyles(stored);
-  const tuned = surfacesTuned(stored);
-  const effective = effectiveSurfaces(stored, shown);
+  const look = surfaceLook(stored);
+  const effective = effectiveSurfaces(stored, palette, shown);
   const drawn = shown?.palette ?? palette;
   const { colors } = derivePalette(drawn);
   const set = (part: SurfacePart, patch: Patch) =>
-    save({ ...own, [part]: patched(own[part], patch) }, tuned);
+    save({ ...own, [part]: patched(own[part], patch) }, look);
   return (
     <div className="flex flex-col gap-4">
+      <SurfaceLooks current={look} palette={palette} shown={shown} />
       <SurfacePresets stored={stored ?? ""} />
-      {shown && (
-        <div className="flex items-center gap-3 text-meta text-muted-foreground">
-          <Switch
-            id={tunedId}
-            checked={tuned}
-            onCheckedChange={(next) => save(own, next)}
-            data-testid="surfaces-tuned"
-          />
-          <label htmlFor={tunedId}>
-            <span className="font-medium text-foreground">Tuned to the gradient</span> — a set made
-            for each gradient, light and dark. Yours goes on top.
-          </label>
-        </div>
-      )}
       {SURFACE_PARTS.map((part) => (
         <Part
           key={part}
@@ -161,6 +147,94 @@ export function SurfaceEditor({
         />
       ))}
     </div>
+  );
+}
+
+/**
+ * The built-in looks, each drawn for this palette and gradient: picking one starts the parts from
+ * it and clears the person's own values; None leaves only theirs.
+ */
+function SurfaceLooks({
+  current,
+  palette,
+  shown,
+}: {
+  current: string | undefined;
+  palette: Palette;
+  shown: ShownGradient | undefined;
+}) {
+  const ground = lookGround(palette, shown);
+  const chosen = lookById(current)?.id;
+  return (
+    <div
+      className="flex flex-col gap-2 text-meta text-muted-foreground"
+      data-testid="surface-looks"
+    >
+      <span className="font-medium text-foreground">Looks</span>
+      <div role="group" aria-label="Surface looks" className="grid grid-cols-3 gap-1.5">
+        <LookButton
+          name="None"
+          hint="Gram's own surfaces, with only your changes."
+          pressed={chosen === undefined}
+          stripes={[ground.surface1, ground.surface1, ground.surface3]}
+          onPick={() => save({}, undefined)}
+        />
+        {SURFACE_LOOKS.map((look) => {
+          const made = look.make(ground);
+          return (
+            <LookButton
+              key={look.id}
+              name={look.name}
+              hint={look.hint}
+              pressed={chosen === look.id}
+              stripes={[made.sidebar, made.topbar, made.card].map((style, index) =>
+                composite(
+                  style.color ?? ground.surface1,
+                  (style.opacity ?? 100) / 100,
+                  index === 2 ? ground.middle : ground.top,
+                ),
+              )}
+              onPick={() => save({}, look.id)}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function LookButton({
+  name,
+  hint,
+  pressed,
+  stripes,
+  onPick,
+}: {
+  name: string;
+  hint: string;
+  pressed: boolean;
+  stripes: readonly string[];
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={hint}
+      aria-pressed={pressed}
+      aria-description={hint}
+      onClick={onPick}
+      className="flex items-center gap-2 rounded-md border border-border px-1.5 py-1 text-start text-foreground outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:border-foreground aria-pressed:bg-accent"
+    >
+      <span
+        aria-hidden
+        className="flex h-5 shrink-0 overflow-hidden rounded-sm border border-border-subtle"
+      >
+        {stripes.map((stripe, index) => (
+          <span key={index} className="block h-full w-2" style={{ background: stripe }} />
+        ))}
+      </span>
+      <span className="truncate">{name}</span>
+    </button>
   );
 }
 
