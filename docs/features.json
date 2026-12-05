@@ -82,7 +82,7 @@
     },
     {
       "name": "Threads",
-      "purpose": "A conversation with one Claude Code, Codex or OpenCode session: its transcript, turns, tool rows and lifecycle.",
+      "purpose": "A conversation with one Claude Code, Codex, Antigravity, Grok Build or OpenCode session: its transcript, turns, tool rows and lifecycle.",
       "code": [
         "apps/web/src/thread/**",
         "apps/web/src/threads/**",
@@ -156,7 +156,7 @@
     },
     {
       "name": "Harnesses",
-      "purpose": "Adapters that drive the person's own installed Claude Code, Codex and OpenCode CLIs on their own logins.",
+      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins.",
       "code": [
         "packages/agents/src/**",
         "packages/server/src/agent-runtime/**",

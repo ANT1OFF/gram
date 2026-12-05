@@ -1566,8 +1566,8 @@ threads, which have no workspace, and memory updates get no shared folder.
   the control plane, the report carries one line from Gram, not the worker, naming them, and the
   worker is told the same.
 - **Limits.** A host older than this release (one that doesn't name `shared-folders`) runs its
-  threads without a shared folder. Claude Code and Codex are given the folder as a directory they
-  may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
+  threads without a shared folder. Claude Code, Codex and Antigravity are given the folder as a
+  directory they may write. OpenCode is told where it is but not given it, so it asks as it would for any folder
   outside its checkout. The folder isn't a place for credentials: whatever an agent writes there
   reaches every thread in the workspace.
 
