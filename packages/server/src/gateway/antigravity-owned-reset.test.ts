@@ -1,9 +1,11 @@
 // The reset of Gram's own Antigravity config folder against an agent working on it with its
 // shell: a folder made unreadable, and a folder swapped for a link while the reset runs. No CLI.
 import { describe, expect, it } from "@effect/vitest";
+import * as fs from "node:fs";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -17,14 +19,27 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { antigravityGeminiDir, prepareOwnedAntigravityHome } from "./antigravity-owned-home.ts";
 import { resetTesting } from "./owned-home.ts";
+import { walkOwnedHome } from "./owned-walk.ts";
 
 const plant = (dir: string, path: string, content: string) => {
   mkdirSync(join(dir, dirname(path)), { recursive: true });
   writeFileSync(join(dir, path), content);
 };
+
+/** Every entry under `dir`, and `dir` itself, with its permission bits. */
+const modesUnder = (dir: string): ReadonlyArray<readonly [string, number]> =>
+  [
+    ".",
+    ...readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) =>
+      relative(dir, join(entry.parentPath, entry.name)),
+    ),
+  ]
+    .map((rel) => [rel, statSync(join(dir, rel)).mode & 0o7777] as const)
+    .toSorted(([a], [b]) => a.localeCompare(b));
 
 /** Every file or link under `dir`, as sorted paths relative to it. */
 const filesUnder = (dir: string): ReadonlyArray<string> =>
@@ -63,6 +78,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
           try {
             for (const path of PLANTED) plant(dir, path, '{"mcpServers":{"left":{}}}');
             chmodSync(join(dir, "config", "plugins", "left"), 0o500);
+            chmodSync(join(dir, "antigravity-cli", "skills"), 0o600);
             chmodSync(join(dir, "antigravity-cli", "cache"), 0o300);
             chmodSync(join(dir, "antigravity-cli"), 0o300);
             yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
@@ -92,11 +108,107 @@ describe("the reset of Gram's own Antigravity config folder", () => {
         symlinkSync(join(root, "theirs", "token"), token);
         yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
         expect(existsSync(token)).toBe(false);
+        linkSync(join(root, "theirs", "token"), token);
+        yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
+        expect(existsSync(token)).toBe(false);
         expect(readFileSync(join(root, "theirs", "token"), "utf8")).toBe("theirs");
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     }),
+  );
+
+  for (const enter of ["handle", "chdir"] as const)
+    it.effect.skipIf(
+      process.platform === "win32" || (process.platform !== "linux" && enter === "handle"),
+    )(
+      `sweeps a folder it can neither search nor read through a handle, or refuses naming it (${enter})`,
+      () =>
+        Effect.gen(function* () {
+          resetTesting.plan = { enter };
+          const { root, home, data, dir } = yield* prepared;
+          try {
+            plant(dir, "config/plugins/left/plugin.json", "{}");
+            chmodSync(join(dir, "config", "plugins", "left"), 0o000);
+            const exit = yield* Effect.exit(
+              prepareOwnedAntigravityHome(data, home, { HOME: home }),
+            );
+            if (enter === "handle") expect(Exit.isSuccess(exit)).toBe(true);
+            else
+              expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toMatch(
+                /config\/plugins\/left can't be entered/,
+              );
+            if (Exit.isSuccess(exit))
+              expect(filesUnder(join(dir, "config"))).toEqual(["mcp_config.json"]);
+          } finally {
+            resetTesting.plan = {};
+            if (existsSync(join(dir, "config", "plugins", "left")))
+              chmodSync(join(dir, "config", "plugins", "left"), 0o700);
+            rmSync(root, { recursive: true, force: true });
+          }
+        }),
+    );
+
+  it.effect("refuses the start when a folder it holds is replaced by another before it ends", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = yield* prepared;
+      try {
+        const other = join(root, "other-home");
+        plant(other, ".gemini/antigravity-cli/settings.json", "{}");
+        plant(other, ".gemini/config/mcp_config.json", "{}");
+        const held = join(data, "antigravity-owned-home");
+        resetTesting.plan = { swap: { at: "final", path: held, with: other, as: "folder" } };
+        const exit = yield* Effect.exit(prepareOwnedAntigravityHome(data, home, { HOME: home }));
+        expect(existsSync(`${other}.moved`)).toBe(true);
+        expect(Exit.isFailure(exit)).toBe(true);
+      } finally {
+        resetTesting.plan = {};
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect(
+    "runs where folders report no search permission and there is no lchmod, as on Windows",
+    () =>
+      Effect.gen(function* () {
+        const { root, data } = yield* prepared;
+        const cwd = process.cwd();
+        try {
+          const winFs = new Proxy(fs, {
+            get: (target, key) => {
+              if (key === "lchmodSync") return undefined;
+              if (key === "lstatSync" || key === "fstatSync")
+                return (...args: Array<never>) => {
+                  const found = (target[key] as (...a: Array<never>) => fs.Stats | undefined)(
+                    ...args,
+                  );
+                  if (found !== undefined)
+                    Object.defineProperty(found, "mode", { value: found.mode & ~0o111 });
+                  return found;
+                };
+              return target[key as keyof typeof fs];
+            },
+          });
+          plant(antigravityGeminiDir(data), "config/hooks.json", "{}");
+          walkOwnedHome(
+            winFs,
+            { platform: "win32", pid: process.pid, chdir: (to: string) => process.chdir(to) },
+            {
+              data,
+              home: "antigravity-owned-home",
+              config: ".gemini",
+              enter: "chdir",
+              sweep: { in: "config", kept: {} },
+              files: [{ rel: "config/mcp_config.json", content: "{}" }],
+            },
+          );
+          expect(filesUnder(antigravityGeminiDir(data))).toEqual(["config/mcp_config.json"]);
+        } finally {
+          process.chdir(cwd);
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
   );
 
   it.effect("refuses the start when a step of the reset fails, rather than going on", () =>
@@ -129,6 +241,9 @@ describe("the reset of Gram's own Antigravity config folder", () => {
                 ...Array.from({ length: 10 }, (_, at) => `notes/${at}.md`),
               ];
               for (const path of files) plant(theirs, path, "theirs");
+              chmodSync(join(theirs, "notes"), 0o755);
+              chmodSync(theirs, 0o755);
+              const modes = modesUnder(theirs);
               plant(dir, "antigravity-cli/skills/left/SKILL.md", "left");
               plant(dir, "antigravity-cli/notes/0.md", "left");
               const folder = join(dir, "antigravity-cli");
@@ -141,6 +256,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
               expect(filesUnder(theirs)).toEqual(files.toSorted());
               for (const path of files)
                 expect(readFileSync(join(theirs, path), "utf8")).toBe("theirs");
+              expect(modesUnder(theirs)).toEqual(modes);
             } finally {
               resetTesting.plan = {};
               rmSync(root, { recursive: true, force: true });

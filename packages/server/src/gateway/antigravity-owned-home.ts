@@ -96,9 +96,10 @@ export const prepareOwnedAntigravityHome = (
         resolve(realHome, ".gemini"),
       );
       return envWithout(env, isInheritedAntigravityConfig);
-    } catch {
+    } catch (error) {
       throw new Error(
-        "Gram could not prepare its Antigravity home. Check the Gram data directory and ~/.gemini.",
+        `Gram could not prepare its Antigravity home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.gemini.`,
+        { cause: error },
       );
     }
   });

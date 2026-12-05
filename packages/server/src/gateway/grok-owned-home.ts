@@ -67,9 +67,10 @@ export const prepareOwnedGrokHome = (
         source,
       );
       return { ...envWithout(env, isInheritedGrokConfig), HOME: target, GROK_HOME: grokHome };
-    } catch {
+    } catch (error) {
       throw new Error(
-        "Gram could not prepare its Grok Build home. Check the Gram data directory and ~/.grok.",
+        `Gram could not prepare its Grok Build home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.grok.`,
+        { cause: error },
       );
     }
   });

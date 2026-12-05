@@ -26,8 +26,18 @@ export interface ResetPlan {
   readonly files: ReadonlyArray<{ readonly rel: string; readonly content: string }>;
   /** Tests only: how folders are entered, whatever the platform offers. */
   readonly enter?: "handle" | "chdir" | undefined;
-  /** Tests only: before step `at` inside `path`, moves `path` to `<with>.moved` and links it to `with`. */
-  readonly swap?: { readonly at: string; readonly path: string; readonly with: string } | undefined;
+  /**
+   * Tests only: before step `at` inside `path`, moves `path` to `<with>.moved` and puts a link to
+   * `with` in its place, or `with` itself (`as: "folder"`).
+   */
+  readonly swap?:
+    | {
+        readonly at: string;
+        readonly path: string;
+        readonly with: string;
+        readonly as?: "link" | "folder" | undefined;
+      }
+    | undefined;
   /** Tests only: fails step `at`. */
   readonly failAt?: string | undefined;
 }
@@ -38,8 +48,10 @@ export interface ResetPlan {
  * after finding it a real folder, then checks that the folder it is in is that folder, and it
  * reaches anything only by a single name in the folder it is in, so a folder swapped for a link
  * meanwhile is never followed. On Linux it enters through a handle opened without following a
- * link; elsewhere through the folder's name, a folder without search permission made private first
- * with `lchmod`, which never follows a link. Every folder it enters is made private (0700).
+ * link, made private (0700) through that handle; elsewhere through the folder's name, made private
+ * once the folder it is in has been checked. Off Linux a folder without search permission is made
+ * private through a handle opened without following a link and checked first; one that can't be
+ * opened either fails the reset, naming it.
  * Anything that fails but a name gone meanwhile fails the reset. Self-contained: it runs from its
  * own source text.
  */
@@ -52,6 +64,7 @@ export const walkOwnedHome = (
   const O_PATH = 0o10000000;
   const NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
   const DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
+  const NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
   const handles = (plan.enter ?? (proc.platform === "linux" ? "handle" : "chdir")) === "handle";
   type Id = { readonly dev: number; readonly ino: number };
   const code = (error: unknown) =>
@@ -71,7 +84,8 @@ export const walkOwnedHome = (
     if (target.split("/").slice(0, depth).join("/") !== swap.path) return;
     swapped = true;
     fs.renameSync(swap.path, `${swap.with}.moved`);
-    fs.symlinkSync(swap.with, swap.path);
+    if (swap.as === "folder") fs.renameSync(swap.with, swap.path);
+    else fs.symlinkSync(swap.with, swap.path);
   };
   const look = (name: string) => {
     try {
@@ -99,15 +113,28 @@ export const walkOwnedHome = (
         fs.closeSync(fd);
       }
     } else {
-      if ((found.mode & 0o100) === 0) {
-        if (typeof fs.lchmodSync !== "function") fail(`${here}/${name} can't be searched`);
-        fs.lchmodSync(name, 0o700);
+      try {
+        proc.chdir(name);
+      } catch (error) {
+        if (code(error) !== "EACCES") throw error;
+        let fd: number | undefined;
+        try {
+          fd = fs.openSync(name, fs.constants.O_RDONLY | DIRECTORY | NOFOLLOW | NONBLOCK);
+        } catch {
+          fail(`${here}/${name} can't be entered: make it searchable or remove it`);
+        }
+        try {
+          if (!same(fs.fstatSync(fd!), found)) fail(`${here}/${name} changed while Gram reset it`);
+          fs.fchmodSync(fd!, 0o700);
+        } finally {
+          fs.closeSync(fd!);
+        }
+        proc.chdir(name);
       }
-      proc.chdir(name);
-      fs.chmodSync(".", 0o700);
     }
     here = `${here}/${name}`;
     verifyHere(found);
+    if (!handles) fs.chmodSync(".", 0o700);
     held.push(found);
     return true;
   };
@@ -304,6 +331,7 @@ export const walkOwnedHome = (
       fail(`${here}/${name} changed while Gram reset it`);
     if (!enter(name)) fail(`${here}/${name} changed while Gram reset it`);
   };
+  before("final", plan.home);
   stillHeld(plan.home, home);
   stillHeld(plan.config, config);
   for (const { rel, ids } of written) {
