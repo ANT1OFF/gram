@@ -323,7 +323,7 @@ export const openAcpSession = (
         if (method === "elicitation/create") return elicit(asked);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
-        const params = withinScopes(asked, spec.capabilities.approvalScopes);
+        const params = asked;
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
         const own = spec.autoAnswer(mode, gate, call, roots, appToolsServer);
