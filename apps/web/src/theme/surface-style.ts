@@ -147,12 +147,18 @@ export function effectiveSurfaces(
 ): SurfaceStyles {
   const own = parseSurfaceStyles(stored);
   const look = lookById(surfaceLook(stored));
-  if (!look || !palette) return own;
+  if (!look || !palette) return barsAlike(own);
   const made = look.make(lookGround(palette, shown));
   const floor = shown?.cardsFloor ?? 0;
   made.card = { ...made.card, opacity: Math.max(floor, made.card.opacity ?? 100) };
-  return Object.fromEntries(SURFACE_PARTS.map((part) => [part, { ...made[part], ...own[part] }]));
+  return barsAlike(
+    Object.fromEntries(SURFACE_PARTS.map((part) => [part, { ...made[part], ...own[part] }])),
+  );
 }
+
+/** The top bar looks as the sidebar does: one setting for both bars. */
+const barsAlike = (styles: SurfaceStyles): SurfaceStyles =>
+  styles.sidebar ? { ...styles, topbar: styles.sidebar } : styles;
 
 /** The colour, opacity and blur the person gave cards, the sidebar and the top bar. */
 export function surfaceCss(

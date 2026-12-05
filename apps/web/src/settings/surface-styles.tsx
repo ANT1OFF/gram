@@ -25,9 +25,12 @@ import { switchTheme } from "@/theme/transition";
 
 import { SettingRow } from "./fields";
 
+/** The top bar follows the sidebar, so the two bars are edited as one. */
+const EDITED_PARTS = ["card", "sidebar"] as const satisfies readonly SurfacePart[];
+
 const PART_LABELS: Record<SurfacePart, string> = {
   card: "Cards",
-  sidebar: "Sidebar",
+  sidebar: "Sidebar and top bar",
   topbar: "Top bar",
 };
 
@@ -135,7 +138,7 @@ export function SurfaceEditor({
     <div className="flex flex-col gap-4">
       <SurfaceLooks current={look} palette={palette} shown={shown} />
       <SurfacePresets stored={stored ?? ""} />
-      {SURFACE_PARTS.map((part) => (
+      {EDITED_PARTS.map((part) => (
         <Part
           key={part}
           part={part}
@@ -187,7 +190,7 @@ function SurfaceLooks({
               name={look.name}
               hint={look.hint}
               pressed={chosen === look.id}
-              stripes={[made.sidebar, made.topbar, made.card].map((style, index) =>
+              stripes={[made.sidebar, made.sidebar, made.card].map((style, index) =>
                 composite(
                   style.color ?? ground.surface1,
                   (style.opacity ?? 100) / 100,
