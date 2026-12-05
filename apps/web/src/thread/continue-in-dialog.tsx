@@ -90,6 +90,7 @@ function Line({
 type ContinueInProps = {
   threadId: ThreadId;
   model?: string | undefined;
+  to?: AgentKind | undefined;
   onClose: () => void;
 };
 
@@ -103,10 +104,10 @@ export function ContinueInDialog(props: ContinueInProps) {
   );
 }
 
-function ContinueInSheet({ threadId, model: picked, onClose }: ContinueInProps) {
+function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: ContinueInProps) {
   const api = useApi();
   const summary = useThreadsStore((s) => s.byId[threadId]);
-  const offer = useSwitchOffer(threadId);
+  const primary = useSwitchOffer(threadId);
   const { checks } = useLaunchChecks();
   const workspaces = useWorkspaces();
   const thread = summary?.thread;
@@ -114,7 +115,13 @@ function ContinueInSheet({ threadId, model: picked, onClose }: ContinueInProps) 
   const [from] = useState<AgentKind>(
     () => thread?.sessionSwitch?.previous.agent ?? thread?.model.agent ?? "claude",
   );
-  const [to] = useState<AgentKind>(() => thread?.sessionSwitch?.target.agent ?? otherAgent(from));
+  const [to] = useState<AgentKind>(
+    () =>
+      thread?.sessionSwitch?.target.agent ??
+      asked ??
+      (primary.offered ? primary.to : otherAgent(from)),
+  );
+  const offer = useSwitchOffer(threadId, to);
   const models = useModels(to);
   const current = useModels(from);
   const [choice, setChoice] = useState<ModelRef>();

@@ -1,4 +1,5 @@
 import type {
+  AgentKind,
   AgentModel,
   LaunchChecks,
   ModelRef,
@@ -17,13 +18,17 @@ import {
   defaultTarget,
   modeLine,
   orchestratorCarriesLine,
+  parseSwitchValue,
   sheetEfforts,
   switchDividerLabel,
   switchLimitMeta,
   switchLimitOf,
   switchOffer,
+  switchTargets,
   unlistedReason,
 } from "./agent-switch-model";
+
+const ADMITTED: readonly AgentKind[] = ["claude", "codex"];
 
 const CLAUDE: ModelRef = { agent: "claude", model: "claude-opus-5-5", variant: "high" };
 
@@ -64,11 +69,18 @@ const checks = (overrides: Partial<LaunchChecks> = {}): LaunchChecks => ({
 const offer = (
   s: ReturnType<typeof summary>,
   c: LaunchChecks | undefined = checks(),
-  more: { platform?: string; listed?: boolean; unlisted?: string; servesFresh?: boolean } = {},
+  more: {
+    platform?: string;
+    listed?: boolean;
+    unlisted?: string;
+    servesFresh?: boolean;
+    to?: AgentKind;
+  } = {},
 ) =>
   switchOffer({
     summary: s,
     checks: c,
+    to: more.to ?? switchTargets(s.thread, ADMITTED)[0]!,
     listed: more.listed ?? true,
     unlisted: more.unlisted,
     platform: more.platform,
@@ -105,8 +117,12 @@ const found = (s: ReturnType<typeof summary>, query: string, c?: LaunchChecks) =
 describe("the chip's other-agent rows", () => {
   it("finds the other agent's model by search, on an orchestrator as on any thread", () => {
     for (const s of [summary(), orchestrator()]) {
-      expect(found(s, "GPT-6.1").map((row) => row.value)).toEqual(["continue-in:gpt-6.1-sol"]);
-      expect(found(s, "codex luna").map((row) => row.value)).toEqual(["continue-in:gpt-6-luna"]);
+      expect(found(s, "GPT-6.1").map((row) => row.value)).toEqual([
+        "continue-in:codex:gpt-6.1-sol",
+      ]);
+      expect(found(s, "codex luna").map((row) => row.value)).toEqual([
+        "continue-in:codex:gpt-6-luna",
+      ]);
     }
   });
 
@@ -136,9 +152,9 @@ describe("switchOffer", () => {
     expect(offer(summary(), checks({ tools: [{ tool: "claude", found: true }] })).offered).toBe(
       false,
     );
-    expect(switchOffer({ summary: summary(), checks: undefined, listed: true }).offered).toBe(
-      false,
-    );
+    expect(
+      switchOffer({ summary: summary(), checks: undefined, to: "codex", listed: true }).offered,
+    ).toBe(false);
     expect(offer(summary(), checks(), { listed: false }).offered).toBe(false);
     expect(
       offer(
@@ -283,6 +299,66 @@ const line = (over: Partial<Parameters<typeof modeLine>[0]>) =>
     codexVersion: "0.166.0",
     ...over,
   });
+
+describe("moving a started thread to an agent the launch checks don't look for", () => {
+  const ANTIGRAVITY = { to: "antigravity" as const };
+
+  it("lists every other agent as a target, the menu's own first", () => {
+    expect(switchTargets(thread(), ADMITTED)).toEqual(["codex", "opencode", "grok", "antigravity"]);
+    expect(
+      switchTargets(thread({ model: { agent: "antigravity", model: "g" } }), ADMITTED),
+    ).toEqual(["claude", "codex", "opencode", "grok"]);
+  });
+
+  it("keeps an orchestrator and a worker to the agents admitted to their role", () => {
+    expect(switchTargets(thread({ role: "orchestrator" }), ADMITTED)).toEqual(["codex"]);
+    const worker = thread({ spawnedBy: { threadId: "t-o" as ThreadId, feature: "f" } });
+    expect(switchTargets(worker, ADMITTED)).toEqual(["codex"]);
+    expect(switchTargets(worker, [...ADMITTED, "antigravity"])).toEqual(["codex", "antigravity"]);
+  });
+
+  it("offers Antigravity on a started Claude thread as a fresh session, once it lists models", () => {
+    expect(offer(summary(), checks(), ANTIGRAVITY)).toEqual({
+      offered: true,
+      to: "antigravity",
+      fresh: "Antigravity can't take over another agent's session.",
+    });
+    // Its listing is how it shows it is installed: nothing listed, nothing offered.
+    expect(offer(summary(), checks(), { ...ANTIGRAVITY, listed: false }).offered).toBe(false);
+    expect(
+      offer(summary(), checks(), { ...ANTIGRAVITY, listed: false, unlisted: "agy not found" })
+        .offered,
+    ).toBe(false);
+  });
+
+  it("isn't greyed by Claude Code's or Codex's sign-in, and waits for the turn as any move", () => {
+    const signedOut = checks({ claudeSignIn: "notSignedIn", codexSignIn: "notSignedIn" });
+    expect(offer(summary(), signedOut, ANTIGRAVITY)).not.toHaveProperty("refusal");
+    expect(offer(summary({ status: "running" }), checks(), ANTIGRAVITY)).toMatchObject({
+      refusal: "Wait for this turn to finish, or stop it, then start fresh.",
+    });
+  });
+
+  it("puts each agent's rows in the chip under its own value, so a pick names where it goes", () => {
+    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen" }] as AgentModel[];
+    const values = switchChoices({
+      offer: offer(summary(), checks(), ANTIGRAVITY),
+      models,
+      group: "Antigravity",
+      icon: null,
+    }).map((row) => row.value);
+    expect(values).toEqual(["continue-in:antigravity:gemini-4-hydrogen"]);
+    expect(parseSwitchValue(values[0]!)).toEqual({ to: "antigravity", model: "gemini-4-hydrogen" });
+    expect(parseSwitchValue("continue-in:codex:")).toEqual({ to: "codex", model: "" });
+    expect(parseSwitchValue("gemini-4-hydrogen")).toBeUndefined();
+  });
+
+  it("names the agent a fresh session opened on in the divider", () => {
+    expect(
+      switchDividerLabel({ previousAgent: "claude", agent: "antigravity", at: 0 }, "Gemini"),
+    ).toMatch(/^Continued in Antigravity · Gemini · /);
+  });
+});
 
 describe("the sheet's words", () => {
   it("says what carries over by the note and limit mode", () => {

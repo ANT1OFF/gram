@@ -141,12 +141,17 @@
     },
     {
       "name": "Switching a thread's agent",
-      "purpose": "Move a thread between Claude Code, Codex and OpenCode, carrying its context over.",
+      "purpose": "Move a thread between Claude Code, Codex, OpenCode, Grok Build and Antigravity, carrying its context over.",
       "code": [
         "packages/server/src/runtime/{agent-switch,switch-handoff,session-switch}.ts",
+        "apps/web/src/thread/{agent-switch-model,use-switch-offer,continue-in-dialog}.ts*",
+        "apps/web/src/composer/switch-{choices,groups}.ts*",
         "packages/server/src/orchestration/switch*"
       ],
-      "tests": ["packages/server/src/runtime/{agent-switch,switch-handoff}.test.ts"],
+      "tests": [
+        "packages/server/src/runtime/{agent-switch,agent-switch-acp,switch-handoff}.test.ts",
+        "apps/web/src/thread/agent-switch-model.test.ts"
+      ],
       "docs": ["docs/AGENTS_AND_FEATURES.md#switching-a-threads-agent"]
     },
     {

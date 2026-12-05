@@ -325,6 +325,19 @@ export function createMockGateways(
             "Codex isn't signed in. Run `codex login` with your ChatGPT account, then retry model discovery.",
         });
       }
+      if (profileId === undefined && agent === "antigravity")
+        return {
+          models: [
+            {
+              id: "gemini-4-hydrogen",
+              displayName: "Gemini 4 Hydrogen",
+              supportsEffort: true,
+              efforts: ["low", "high"],
+              isDefault: true,
+            },
+            { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", supportsEffort: false },
+          ],
+        };
       if (profileId === undefined && agent === "opencode")
         return {
           models: [

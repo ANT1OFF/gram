@@ -69,7 +69,9 @@ export function useThreadMenu(threadId: ThreadId): {
             <Menu.Item
               data-testid="menu-continue-in"
               className={itemClassName}
-              onClick={() => useThreadDialogs.getState().open({ kind: "continueIn", threadId })}
+              onClick={() =>
+                useThreadDialogs.getState().open({ kind: "continueIn", threadId, to: offer.to })
+              }
             >
               <ArrowLeftRight aria-hidden className="size-icon-row" />
               {offer.fresh === undefined ? continueLabel(offer.to) : freshLabel(offer.to)}…
