@@ -568,7 +568,7 @@ test("Customize fits under the window's height cap beside the icon and scrolls i
   expect(asked).toBeLessThanOrEqual(cap);
 });
 
-test("what opens beside the icon stays hidden, its opening held, until the window has grown to fit it", async ({
+test("what opens beside the icon stays hidden, its opening held, until the window has grown to fit it, and the window moves only once the hidden icon is drawn", async ({
   page,
 }) => {
   const bubble = await start(page);
@@ -576,25 +576,54 @@ test("what opens beside the icon stays hidden, its opening held, until the windo
   await expect(bubble).toHaveCount(0);
   await page.setViewportSize({ width: 64, height: 64 });
   await page.evaluate(() => {
-    const seen: { hidden: boolean; width: number }[] = [];
-    (window as unknown as { held: typeof seen }).held = seen;
+    const seen: { hidden: boolean; width: number; frame: number }[] = [];
+    const sent: { width: number; frame: number }[] = [];
+    let frames = 0;
+    const tick = () => {
+      frames += 1;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    const bridge = (
+      window as unknown as { gram: { companion: { fit: (size: { width: number }) => void } } }
+    ).gram.companion;
+    const fit = bridge.fit.bind(bridge);
+    bridge.fit = (size) => {
+      sent.push({ width: size.width, frame: frames });
+      fit(size);
+    };
+    Object.assign(window, { held: seen, sent });
     new MutationObserver(() => {
       const root = document.documentElement;
       if (root.dataset["companionFitting"] === undefined) return;
-      const beside = document.querySelector(".companion-beside");
+      const avatar = document.querySelector("[data-testid=companion-avatar]");
       seen.push({
-        hidden: beside !== null && getComputedStyle(beside).visibility === "hidden",
+        hidden: avatar !== null && getComputedStyle(avatar).visibility === "hidden",
         width: window.innerWidth,
+        frame: frames,
       });
     }).observe(document.documentElement, { attributeFilter: ["data-companion-fitting"] });
   });
   await page.getByTestId("companion-avatar").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as unknown as { sent: { width: number }[] }).sent.some((each) => each.width > 64),
+      ),
+    )
+    .toBe(true);
   await page.setViewportSize({ width: 1280, height: 800 });
-  const held = await page.evaluate(
-    () => (window as unknown as { held: { hidden: boolean; width: number }[] }).held,
-  );
+  const { held, sent } = await page.evaluate(() => {
+    const seen = window as unknown as {
+      held: { hidden: boolean; width: number; frame: number }[];
+      sent: { width: number; frame: number }[];
+    };
+    return { held: seen.held, sent: seen.sent };
+  });
   expect(held.length).toBeGreaterThan(0);
-  expect(held[0]).toEqual({ hidden: true, width: 64 });
+  expect(held[0]).toMatchObject({ hidden: true, width: 64 });
+  const grow = sent.find((each) => each.width > 64)!;
+  expect(grow.frame).toBeGreaterThan(held[0]!.frame);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.dataset["companionFitting"]))
     .toBeUndefined();
