@@ -26,7 +26,7 @@ const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok"];
 /**
  * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
  * harness-wide gaps. In Antigravity's and Grok Build's Auto and Bypass some external connector
- * calls run without reaching Gram, and Grok Build can pass a lasting approval back to its CLI.
+ * calls run without reaching Gram.
  */
 export const holdsNoGate = (agent: AgentKind): boolean => HOLDS_NO_GATE.includes(agent);
 

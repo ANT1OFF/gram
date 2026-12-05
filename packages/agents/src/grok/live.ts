@@ -18,6 +18,8 @@ export interface GrokHostLiveConfig {
    * person's Claude Code, Cursor and Grok settings, servers, plugins and allow rules stay out.
    */
   readonly ownedHome: (env: Record<string, string>) => Effect.Effect<Record<string, string>>;
+  /** The home of Gram's own that `ownedHome` prepares: a change there always shows its card. */
+  readonly homeFolder: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
   readonly shell?: string;
   /** A `grok` to use instead of the one on the login-shell PATH. */
@@ -44,6 +46,7 @@ export const GrokHostLive = (config: GrokHostLiveConfig): Layer.Layer<GrokHost> 
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),
+        homeFolder: config.homeFolder,
       });
     }),
   );

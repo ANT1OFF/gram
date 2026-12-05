@@ -35,6 +35,7 @@ import {
   grokCommands,
   grokModels,
   grokPermission,
+  guardedHome,
   permissionParams,
 } from "./extensions.ts";
 import { grokToolName, makeGrokMapper, toolFor } from "./mapper.ts";
@@ -45,7 +46,7 @@ export const GROK_CAPABILITIES: AgentCapabilities = {
   steer: true,
   steerInterrupt: true,
   planMode: true,
-  approvalScopes: ["once", "session", "always"],
+  approvalScopes: ["once", "session"],
   userQuestions: false,
   costReporting: true,
   perTurnModel: true,
@@ -80,6 +81,11 @@ export interface GrokHostConfig {
   /** Starts an agent process; tests stand one in. */
   readonly start: (input: StartAcpAgent) => AcpConnection;
   readonly newMessageId: () => MessageId;
+  /**
+   * Gram's home of its own for Grok (`HOME`, holding its `.grok`): a change there, or one through
+   * `GROK_HOME`, always shows its card.
+   */
+  readonly homeFolder?: string;
 }
 
 /**
@@ -268,12 +274,17 @@ const readBilling = (config: GrokHostConfig) =>
  * The Grok Build host: one `grok agent stdio` per session, on the user's own sign-in, driven over
  * the Agent Client Protocol. Grok keeps the session; Gram resumes it by id.
  */
-export const makeGrokHost = (config: GrokHostConfig): Effect.Effect<AgentHost> =>
-  Effect.succeed(
-    makeAcpHost(config, GROK, {
+export const makeGrokHost = (config: GrokHostConfig): Effect.Effect<AgentHost> => {
+  const guarded = config.homeFolder === undefined ? [] : guardedHome(config.homeFolder);
+  const spec: AcpAgentSpec = {
+    ...GROK,
+    autoAnswer: (mode, gate, call, roots) => autoAnswer(mode, gate, call, roots, guarded),
+  };
+  return Effect.succeed(
+    makeAcpHost(config, spec, {
       listModels: withAcpAgent(
         config,
-        GROK,
+        spec,
         homedir(),
         "Couldn't list Grok Build's models",
         async (_connection, initialized) =>
@@ -282,3 +293,4 @@ export const makeGrokHost = (config: GrokHostConfig): Effect.Effect<AgentHost> =
       readSubscriptionLimits: readBilling(config),
     }),
   );
+};
