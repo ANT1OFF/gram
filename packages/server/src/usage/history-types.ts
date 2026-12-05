@@ -1,8 +1,8 @@
-import type { TokenUsage, UsageProvider } from "@gram/contracts";
+import type { TokenUsage, UsageHistoryProvider } from "@gram/contracts";
 import type { CodexUsageBasis } from "@gram/agents/codex";
 import * as Predicate from "effect/Predicate";
 export interface HistoryRecord {
-  provider: UsageProvider;
+  provider: UsageHistoryProvider;
   session: string;
   id: string;
   nativeIds: string[];

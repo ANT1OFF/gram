@@ -1,4 +1,4 @@
-import type { UsageProvider } from "@gram/contracts";
+import type { UsageHistoryProvider } from "@gram/contracts";
 import type { Fields } from "./json-projection.ts";
 import { makeClaudeHistory } from "./claude-history.ts";
 import { makeCodexHistory } from "./codex-history.ts";
@@ -43,5 +43,8 @@ export const historyFields: Fields = {
   },
 };
 
-export const makeHistoryReducer = (provider: UsageProvider, from = -Infinity, to = Infinity) =>
-  provider === "codex" ? makeCodexHistory(from, to) : makeClaudeHistory(from, to);
+export const makeHistoryReducer = (
+  provider: UsageHistoryProvider,
+  from = -Infinity,
+  to = Infinity,
+) => (provider === "codex" ? makeCodexHistory(from, to) : makeClaudeHistory(from, to));

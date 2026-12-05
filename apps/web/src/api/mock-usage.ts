@@ -5,6 +5,7 @@ import type {
   UsageOverview,
   UsageOverviewQuery,
   UsageOverviewRow,
+  UsageHistoryProvider,
   UsageProvider,
   UsageThreadRole,
   UsageTotals,
@@ -27,7 +28,7 @@ type Bucket =
       readonly role: UsageThreadRole;
     }
   | { readonly kind: "outside"; readonly sessions: number };
-type Plan = Readonly<Record<UsageProvider, ReadonlyArray<readonly [Bucket, number]>>>;
+type Plan = Readonly<Partial<Record<UsageProvider, ReadonlyArray<readonly [Bucket, number]>>>>;
 
 const thread = (
   threadId: string,
@@ -74,6 +75,7 @@ const SHOWCASE_PLAN: Plan = {
     [{ kind: "outside", sessions: 14 }, 0.22],
     [thread("t-bun-port", "Port the CLI to Bun", null, "solo"), 1],
   ],
+  antigravity: [[thread("t-gemini-review", "Second opinion on the sync design", null, "solo"), 1]],
 };
 
 const largest = <T extends { totals: UsageTotals }>(list: T[]) =>
@@ -90,9 +92,9 @@ function mockBreakdown(
     models: Map<string, UsageModelShare>;
   }
   const tallies = new Map<Bucket, Tally>();
-  const outsideProvider = new Map<Bucket, UsageProvider>();
+  const outsideProvider = new Map<Bucket, UsageHistoryProvider>();
   for (const row of rows) {
-    const buckets = plan[row.provider];
+    const buckets = plan[row.provider] ?? [];
     const left: Counts = { ...row.totals };
     buckets.forEach(([bucket, share], i) => {
       const last = i === buckets.length - 1;
@@ -116,7 +118,8 @@ function mockBreakdown(
         totalTokens: previous + part.totalTokens,
       });
       tallies.set(bucket, tally);
-      if (bucket.kind === "outside") outsideProvider.set(bucket, row.provider);
+      if (bucket.kind === "outside" && (row.provider === "claude" || row.provider === "codex"))
+        outsideProvider.set(bucket, row.provider);
     });
   }
   const shown = (tally: Tally) => ({
@@ -192,6 +195,7 @@ function showcaseRows(to: number, from: number, provider: UsageProvider | undefi
     ["claude", "claude-sonnet-5-5", 0.45],
     ["claude", "claude-haiku-5-5", 0.06],
     ["codex", "gpt-5.5-codex", 0.42],
+    ["antigravity", "gemini-4-neon", 0.2],
   ] as const;
   for (let age = 89; age >= 0; age--) {
     const at = to - age * 86_400_000 - 3_600_000;

@@ -526,7 +526,8 @@ environment (below), the thread says so: it runs on that key and is billed to it
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
-Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
+Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
+limits or cost for it. Like Grok Build, it runs plain threads on the desktop, can't
 hand its session to another agent (a thread moves to it or from it as a fresh session, under
 [switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile; a deployment can admit it as
 orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
