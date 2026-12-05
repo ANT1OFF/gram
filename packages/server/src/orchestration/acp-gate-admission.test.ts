@@ -1,5 +1,6 @@
-import { PermissionMode } from "@gram/contracts";
+import { AgentKind, PermissionMode, ThreadId } from "@gram/contracts";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { gatedRoleRefusal } from "./gate-needs.ts";
 import { admittedForRole, gateNeeds, gateNeedsReason, workerModelVerdict } from "./rules.ts";
 import { gateHoldsIn } from "./service/kit.ts";
 
@@ -31,4 +32,31 @@ describe.each(["antigravity", "grok"] as const)("%s admission under the outward 
     expect(gateNeedsReason("harness", agent, mode)).toMatch(why);
     expect(workerModelVerdict({ ...input, autonomy: "full" })).toEqual({ ok: true });
   });
+});
+
+describe("gatedRoleRefusal", () => {
+  const spawnedBy = { threadId: ThreadId.make("orchestrator"), feature: "f" };
+  const roles = [
+    { name: "worker", thread: { spawnedBy } },
+    { name: "orchestrator", thread: { role: "orchestrator" as const } },
+    { name: "plain", thread: {} },
+    { name: "dream", thread: { role: "dream" as const } },
+  ];
+  const cases = AgentKind.literals.flatMap((agent) =>
+    roles.flatMap(({ name, thread }) =>
+      ([undefined, "irreversible", "all"] as const).flatMap((gate) =>
+        [false, true].map((hooked) => ({ agent, name, thread, gate, hooked })),
+      ),
+    ),
+  );
+
+  it.each(cases)(
+    "$agent $name under $gate (hooked $hooked)",
+    ({ agent, name, thread, gate, hooked }) => {
+      const refused = gatedRoleRefusal({ ...thread, model: { agent, model: "m" } }, gate, hooked);
+      const ungateable = agent === "antigravity" || agent === "grok";
+      const role = name === "worker" || name === "orchestrator";
+      expect(refused !== undefined).toBe(ungateable && role && gate !== undefined);
+    },
+  );
 });

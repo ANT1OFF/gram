@@ -23,6 +23,7 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
+import { holdsNoGate } from "../gate-needs.ts";
 import { withNotes } from "../outbox.ts";
 import {
   admittedForRole,
@@ -355,6 +356,14 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             (thread) => thread.model.agent === "codex",
           );
         for (const thread of held) if (!codex.includes(thread.id)) yield* reload(thread.id);
+        if (gateOfAutonomy(autonomyOf(charter)) !== undefined) {
+          const parked = workersOf(threads, state).filter((worker) => worker.parked === true);
+          for (const thread of [...held, ...parked]) {
+            if (!holdsNoGate(thread.model.agent)) continue;
+            if (thread.parked === true) yield* reload(thread.id);
+            yield* runtimes.interrupt(thread.id).pipe(Effect.ignore);
+          }
+        }
         if (anyCodex) {
           yield* runtimes.mcpConfigChanged({ agent: "codex", threads: codex, always: true });
         }
