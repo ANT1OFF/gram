@@ -100,8 +100,11 @@ export const writePrivate = async (
   }
 };
 
-/** What `keepOnly` keeps at a path: a real folder and all in it, or a regular file. */
-export type Kept = "folder" | "file";
+/**
+ * What `keepOnly` keeps at a path: a real folder and all in it, a regular file, or a login file the
+ * CLI may hold as a link (`login`), kept as it stands and never followed.
+ */
+export type Kept = "folder" | "file" | "login";
 
 const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 
@@ -121,7 +124,11 @@ const matcher = (paths: ReadonlyArray<string>) => {
 };
 
 const keeps = (want: Kept, found: Stats) =>
-  want === "folder" ? found.isDirectory() : found.isFile();
+  want === "folder"
+    ? found.isDirectory()
+    : want === "file"
+      ? found.isFile()
+      : found.isFile() || found.isSymbolicLink();
 
 /**
  * Empties `root` of everything but the `kept` paths in it (relative, `/`-separated, where `*` in a

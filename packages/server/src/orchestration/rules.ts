@@ -771,9 +771,7 @@ export type WorkerModelVerdict =
 /** Why a thread of `kind` can't run under a gate. */
 export const gateNeedsReason = (needs: GateNeed, kind: AgentKind, mode: PermissionMode): string => {
   if (needs === "harness") {
-    const durableGrant =
-      kind === "grok" ? " It can also pass a lasting merge approval back to the CLI." : "";
-    return `${AGENT_NAMES[kind]} cannot enforce Gram's outward approval gate for actions through external connectors.${durableGrant} Choose a harness that supports the outward gate.`;
+    return `${AGENT_NAMES[kind]} cannot enforce Gram's outward approval gate for actions through external connectors. Choose a harness that supports the outward gate.`;
   }
   return needs === "home"
     ? `${kindName(kind)} cannot prepare Gram's native approval home. Check codex login and the Gram data directory, or select a prepared gateway home.`

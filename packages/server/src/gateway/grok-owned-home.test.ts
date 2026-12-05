@@ -92,6 +92,7 @@ describe("Gram's own Grok Build home", () => {
           cursor: { skills: false, rules: false, agents: false, mcps: false, hooks: false },
         });
         expect(config["shell_environment_policy"]).toEqual({
+          exclude: ["GROK_HOME"],
           set: { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") },
         });
         expect(statSync(owned).mode & 0o777).toBe(0o700);
@@ -155,7 +156,9 @@ describe("Gram's own Grok Build home", () => {
           expect(unowned.permissions.loaded).toBeGreaterThan(0);
           expect(unowned.mcpServers.length).toBeGreaterThan(0);
           const owned = inspect(yield* prepareOwnedGrokHome(data, home, base), work);
-          expect(owned.permissions).toMatchObject({ loaded: 0, sources: [] });
+          expect(owned.permissions.sources).toEqual([
+            `${join(data, "grok-owned-home", ".grok", "config.toml")} (config)`,
+          ]);
           expect(owned.mcpServers).toEqual([]);
         } finally {
           rmSync(root, { recursive: true, force: true });

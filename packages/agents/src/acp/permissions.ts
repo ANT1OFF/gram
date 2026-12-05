@@ -28,6 +28,19 @@ export const scopeOf = (option: PermissionOption): ApprovalScope | undefined => 
   return undefined;
 };
 
+/**
+ * `params` offering only the grants the agent's `scopes` hold: an option for a longer grant, which
+ * the agent would keep past what Gram lets it, is left out.
+ */
+export const withinScopes = (params: Json, scopes: ReadonlyArray<ApprovalScope>): Json => ({
+  ...params,
+  options: records(params["options"]).filter((option) => {
+    const [offered] = offeredOptions({ options: [option] });
+    const scope = offered === undefined ? undefined : scopeOf(offered);
+    return scope === undefined || scopes.includes(scope);
+  }),
+});
+
 /** The option that carries `decision` at `scope`, falling back to the narrowest allow. */
 export const optionFor = (
   options: ReadonlyArray<PermissionOption>,

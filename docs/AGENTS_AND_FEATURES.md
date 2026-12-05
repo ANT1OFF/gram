@@ -447,7 +447,11 @@ setup reaches a Gram thread: not your `~/.grok` config, MCP servers, plugins, ho
 not the Claude Code and Cursor settings, allow rules, MCP servers, skills and rules Grok would
 otherwise read. A repository's own `.grok` hooks and MCP servers, and its `.mcp.json`, wait for
 folder trust, which that home holds none of, and Gram drops `GROK_FOLDER_TRUST` from the
-environment so trust can't be switched off. Commands it runs still see your `HOME`. The session takes the thread's permission
+environment so trust can't be switched off. Nor does anything a session leaves in that home:
+each time `grok` starts, Gram empties it of all but its sessions (and their index), the link to
+your login, the worktrees its subagents may hold work in, its agent id, logs and lock files, then
+writes its config again. Grok itself refuses any change the agent makes there, in every mode, and
+the commands it runs aren't told where it is (`GROK_HOME`). Commands it runs still see your `HOME`. The session takes the thread's permission
 mode, as Claude Code and Codex do, never a default of Grok's own. How the composer's modes map:
 
 | Mode         | Grok Build                                                                      |
@@ -461,16 +465,16 @@ mode, as Claude Code and Codex do, never a default of Grok's own. How the compos
 Under the outward gate (a supervised orchestrator's push, PR and merge checks) the session always
 asks, whatever the mode, and Gram lets through what the gate doesn't stop. Grok's own policy
 clears some calls without asking even in `ask`, such as writes inside the folder, as Codex's
-sandbox does. An approval card offers once, and the session or always grants Grok offers for that
-call.
+sandbox does. An approval card offers once, or for the session where Grok offers that. Grok
+remembers no approval past its process and keeps no memory between sessions, so no grant or note
+from one session reaches the next.
 
 Grok keeps the conversation; Gram resumes it by id after a restart. Models and their efforts are
 the ones the CLI lists. Each turn reports its tokens, reasoning tokens and context, and a price
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is: an
-always grant from one of its cards stays in the config every Gram Grok session shares. Admitted,
+[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is. Admitted,
 it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)

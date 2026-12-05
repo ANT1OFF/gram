@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 import type {
   AgentModel,
   PermissionMode,
@@ -109,20 +111,29 @@ export const permissionParams = (permission: "ask" | "auto" | "always-approve"):
 
 /**
  * The answer Gram gives a permission request itself, without a card (`answerItself`): Gram's own
- * app tools are the calls Grok names `gram__…`.
+ * app tools are the calls Grok names `gram__…`. A change under one of `guarded` (Gram's home for
+ * Grok, by name, and `GROK_HOME`) always shows its card.
  */
 export const autoAnswer = (
   mode: PermissionMode,
   gate: OutwardGate | undefined,
   call: Json,
   roots: ReadonlyArray<string>,
+  guarded: ReadonlyArray<string> = [],
 ): "allow" | "deny" | undefined =>
   answerItself(mode, gate, call, roots, {
     appTool:
       text(record(call["rawInput"])["tool_name"])?.startsWith(`${APP_TOOLS_SERVER_NAME}__`) ===
       true,
     command: text(record(call["rawInput"])["command"]),
+    guarded,
   });
+
+/** What Grok's `autoAnswer` guards for Gram's home of its own at `homeFolder`. */
+export const guardedHome = (homeFolder: string): ReadonlyArray<string> => [
+  basename(homeFolder),
+  "GROK_HOME",
+];
 
 /** Grok Build's `available_commands_update` as Gram's slash commands. */
 export const grokCommands = (update: Json): ReadonlyArray<SlashCommand> => commandsOf(update);

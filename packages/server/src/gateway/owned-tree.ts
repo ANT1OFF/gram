@@ -11,6 +11,7 @@ import {
   readdir,
   rename,
   rmdir,
+  symlink,
   unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -260,4 +261,11 @@ export const writeIn = async (folder: OwnedFolder, name: string, content: string
   } finally {
     if (!placed) await unlink(folder.at(temp)).catch(() => {});
   }
+};
+
+/** Makes `name` in `folder` a link to `target`, in place of whatever stood there. */
+export const linkIn = async (folder: OwnedFolder, name: string, target: string) => {
+  await removeIn(folder, name);
+  await step("link", folder, name);
+  await symlink(target, folder.at(name), "file");
 };
