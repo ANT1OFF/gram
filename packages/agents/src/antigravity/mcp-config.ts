@@ -52,6 +52,7 @@ interface Snapshot {
         readonly ino: number;
         readonly size: number;
         readonly mtimeMs: number;
+        readonly ctimeMs: number;
       };
 }
 
@@ -98,6 +99,7 @@ const snapshotOf = async (file: string): Promise<Snapshot> => {
       ino: info.ino,
       size: info.size,
       mtimeMs: info.mtimeMs,
+      ctimeMs: info.ctimeMs,
     },
   };
 };
@@ -116,13 +118,15 @@ const unchangedSince = async (file: string, read: Snapshot): Promise<boolean> =>
     was.ino === is.ino &&
     was.size === is.size &&
     was.mtimeMs === is.mtimeMs &&
+    was.ctimeMs === is.ctimeMs &&
     was.text === is.text
   );
 };
 
-/** For tests: runs between Gram's last read of the file and its commit. */
+/** For tests: what runs before Gram's last check of the file, and between it and the commit. */
 export interface AntigravityMcpConfigHooks {
   readonly beforeCommit?: () => Promise<void>;
+  readonly afterCheck?: () => Promise<void>;
 }
 
 const commit = async (
@@ -133,14 +137,17 @@ const commit = async (
 ) => {
   const mode = read.file.kind === "file" ? read.file.mode : 0o600;
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const folder = read.folder?.real ?? (await realpath(dirname(file)));
+  const resolved = read.folder ?? (await folderOf(file));
+  if (resolved === undefined) throw unavailable(CONFLICT);
+  const folder = resolved.real;
   const target = join(folder, basename(file));
   const temp = join(folder, `.mcp_config.json.gram-${randomBytes(6).toString("hex")}`);
   try {
     await writeFile(temp, text, { mode, flag: "wx" });
     await chmod(temp, mode);
     await hooks.beforeCommit?.();
-    if (!(await unchangedSince(file, read))) throw unavailable(CONFLICT);
+    if (!(await unchangedSince(file, { ...read, folder: resolved }))) throw unavailable(CONFLICT);
+    await hooks.afterCheck?.();
     if (read.file.kind === "absent") {
       try {
         await link(temp, target);

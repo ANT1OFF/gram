@@ -1087,6 +1087,43 @@ describe("connectors.add / connectors.remove", () => {
       carriesValues: true,
     });
     expect(JSON.stringify(bridged)).not.toMatch(/synthetic|demo/);
+    // A password or query value may hold a quote or `>`: the userinfo goes whole, and a query
+    // value to the end of the argument.
+    for (const quote of ["'", '"', ">"]) {
+      const quoted = presentable({
+        name: "db",
+        transport: "stdio",
+        command: "npx",
+        args: [
+          "-y",
+          "@modelcontextprotocol/server-postgres",
+          `postgresql://app:synthetic${quote}pw@db.example.test/app`,
+          `https://u:pa${quote}ss-synthetic@example.test/mcp?sig=abc${quote}synthetic-tail`,
+          `//app:synthetic${quote}pw@db.example.test/app`,
+        ],
+        scope: "user",
+        carriesValues: false,
+      });
+      expect(quoted.args).toEqual([
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://db.example.test/app",
+        "https://example.test/mcp?sig=••••",
+        "//db.example.test/app",
+      ]);
+      expect(quoted.carriesValues).toBe(true);
+    }
+    // A flag after a secret-sounding flag is a flag, not its value.
+    expect(
+      presentable({
+        name: "x",
+        transport: "stdio",
+        command: "srv",
+        args: ["--no-auth", "--stdio"],
+        scope: "user",
+        carriesValues: false,
+      }),
+    ).toMatchObject({ args: ["--no-auth", "--stdio"], carriesValues: false });
     // A repo's config can name a credential anything, so every query value and the userinfo go,
     // and the server counts as carrying values: the UI's copy of it isn't the whole address.
     expect(

@@ -9,6 +9,7 @@ import {
   symlink,
   writeFile,
   lstat,
+  chmod,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -239,6 +240,56 @@ describe("Antigravity's own MCP config", () => {
     });
     await fail(config.add(place("b"), stdio("b")));
     expect(await readFile(file, "utf8")).toBe(theirs);
+  });
+
+  it("creates the file only where none appeared after its last check", async () => {
+    const theirs = '{"mcpServers":{"theirs":{"command":"t"}}}';
+    const config = antigravityMcpConfig(file, {
+      afterCheck: () => writeFile(file, theirs),
+    });
+    expect((await fail(config.add(place("b"), stdio("b")))).message).toContain("changed");
+    expect(await readFile(file, "utf8")).toBe(theirs);
+    expect(await configDir()).toEqual(["mcp_config.json"]);
+  });
+
+  it("refuses when someone else tightens the file's permissions while it writes", async () => {
+    await seed('{"mcpServers":{}}', 0o644);
+    const config = antigravityMcpConfig(file, { beforeCommit: () => chmod(file, 0o600) });
+    await fail(config.add(place("b"), stdio("b")));
+    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    expect(await readFile(file, "utf8")).toBe('{"mcpServers":{}}');
+  });
+
+  it("writes nowhere when the config folder is repointed while it writes, file or no file", async () => {
+    const [first, second] = [join(home, "first"), join(home, "second")];
+    await mkdir(first);
+    await mkdir(second);
+    await mkdir(join(home, ".gemini"));
+    await symlink(first, dirname(file));
+    const repointed = antigravityMcpConfig(file, {
+      beforeCommit: async () => {
+        await rm(dirname(file));
+        await symlink(second, dirname(file));
+      },
+    });
+    await fail(repointed.add(place("kb"), stdio("kb")));
+    expect([await readdir(first), await readdir(second)]).toEqual([[], []]);
+
+    // No config folder at all when read, and `~/.gemini` repointed before the write lands.
+    await rm(join(home, ".gemini"), { recursive: true });
+    const [realA, realB] = [join(home, "realA"), join(home, "realB")];
+    await mkdir(realA);
+    await mkdir(realB);
+    await symlink(realA, join(home, ".gemini"));
+    const moved = antigravityMcpConfig(file, {
+      beforeCommit: async () => {
+        await rm(join(home, ".gemini"));
+        await symlink(realB, join(home, ".gemini"));
+      },
+    });
+    await fail(moved.add(place("kb"), stdio("kb")));
+    expect(await readdir(realB)).toEqual([]);
+    expect(await readdir(join(realA, "config"))).toEqual([]);
   });
 
   it("never writes through or over a link, to the file or its folder", async () => {
