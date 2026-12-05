@@ -29,17 +29,22 @@ export const AGENT_DISPLAY: Readonly<Record<AgentKind, AgentDisplay>> = {
   codex: { label: AGENT_LABEL.codex, icon: OpenAiMark, tone: "text-provider-openai" },
   opencode: { label: AGENT_LABEL.opencode, icon: OpenCodeMark, tone: "text-foreground" },
   grok: { label: AGENT_LABEL.grok, icon: GrokMark, tone: "text-foreground" },
-  antigravity: { label: AGENT_LABEL.antigravity, icon: AntigravityMark, tone: "text-foreground" },
+  antigravity: {
+    label: AGENT_LABEL.antigravity,
+    icon: AntigravityMark,
+    tone: "text-provider-google",
+  },
 };
 
 const displayOf = (agent: string): AgentDisplay | undefined =>
   isAgentKind(agent) ? AGENT_DISPLAY[agent] : undefined;
 
 /**
- * An agent's mark, in its provider's brand colour: Claude's orange, OpenAI's black or white. The
- * colour says whose it is, never a status, and a `text-*` class in `className` replaces it where a
- * mark has to step back. Decorative next to its name; `labelled` where it stands alone, so it is
- * the name to a screen reader. A kind this build doesn't know gets a plug in the text colour.
+ * An agent's mark, in its provider's brand colour: Claude's orange, OpenAI's black or white,
+ * Google's blue. The colour says whose it is, never a status, and a `text-*` class in `className`
+ * replaces it where a mark has to step back. Decorative next to its name; `labelled` where it
+ * stands alone, so it is the name to a screen reader. A kind this build doesn't know gets a plug in
+ * the text colour.
  */
 export function AgentIcon({
   agent,

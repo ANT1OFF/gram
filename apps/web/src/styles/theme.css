@@ -149,6 +149,7 @@
      orchestrator's glyph. */
   --color-provider-anthropic: var(--provider-anthropic);
   --color-provider-openai: var(--provider-openai);
+  --color-provider-google: var(--provider-google);
   --color-orchestrator: var(--highlight);
   --color-diff-add: var(--diff-add-bg);
   --color-diff-del: var(--diff-del-bg);
