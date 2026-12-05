@@ -3,6 +3,7 @@ import type { CSSProperties, RefObject } from "react";
 
 import { useSubscription } from "@/lib/effects";
 import { sleep } from "@/lib/sleep";
+import { painted } from "@/lib/timers";
 
 import type { Placement } from "./companion-position";
 import { desktopCompanion } from "./desktop-companion";
@@ -70,6 +71,8 @@ export function useWindowFit(
     }
     let held = { width: 0, height: 0 };
     let release: (() => void) | undefined;
+    let asked = 0;
+    let stopped = false;
     const fit = () => {
       window.scrollTo(0, 0);
       let left = Number.POSITIVE_INFINITY;
@@ -104,9 +107,20 @@ export function useWindowFit(
       release?.();
       const wider = size.width > window.innerWidth + 1;
       const taller = size.height > window.innerHeight + 1;
-      release =
-        wider || taller ? holdUntilFitted(size, (wider && end) || (taller && !below)) : undefined;
-      bridge.fit({ ...size, corner: cornerOf(placement) });
+      const moves = (wider && end) || (taller && !below);
+      release = wider || taller ? holdUntilFitted(size, moves) : undefined;
+      const request = { ...size, corner: cornerOf(placement) };
+      asked += 1;
+      const mine = asked;
+      if (!moves) {
+        bridge.fit(request);
+        return;
+      }
+      void painted()
+        .then(painted)
+        .then(() => {
+          if (mine === asked && !stopped) bridge.fit(request);
+        });
     };
     const observer = new ResizeObserver(fit);
     const watch = () => {
@@ -121,6 +135,7 @@ export function useWindowFit(
       swapped.observe(beside, { childList: true });
     watch();
     return () => {
+      stopped = true;
       observer.disconnect();
       swapped.disconnect();
       release?.();
