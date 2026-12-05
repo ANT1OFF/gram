@@ -621,7 +621,7 @@ test("a headless server reports no setup problems of its own machine", async ({ 
   await expect(chip).toHaveCount(0);
   // A server that looked and found nothing: that is what's missing there.
   await answer("looked");
-  await expect(banner).toContainText("Neither Claude Code nor Codex is installed");
+  await expect(banner).toContainText("No agent is installed");
   expect(errors).toEqual([]);
 });
 
