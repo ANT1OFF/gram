@@ -1,8 +1,7 @@
-import { lstat, readlink, rename, rm, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import { stringify } from "smol-toml";
-import { envWithout, withOwnedHome, writePrivate } from "./owned-home.ts";
+import { envWithout, resetOwnedHome } from "./owned-home.ts";
 
 const COMPAT_CELLS = ["skills", "rules", "agents", "mcps", "hooks"] as const;
 
@@ -35,22 +34,6 @@ export const ownedGrokConfig = (realHome: string, claudeConfigDir?: string) => (
   },
 });
 
-const modifiedAt = (path: string): Promise<number | undefined> =>
-  lstat(path).then(
-    (found) => found.mtimeMs,
-    () => undefined,
-  );
-
-const keepRotatedLogin = async (link: string, auth: string): Promise<void> => {
-  const found = await lstat(link).catch(() => undefined);
-  if (found === undefined) return;
-  if (found.isFile() && found.mtimeMs > ((await modifiedAt(auth)) ?? -1)) {
-    await rename(link, auth);
-    return;
-  }
-  await rm(link, { force: true });
-};
-
 /**
  * Grok Build reads the person's Claude Code and Cursor settings, MCP servers, plugins, hooks and
  * allow rules from their home, and its own from `~/.grok`. Gram runs it in a home of its own whose
@@ -68,25 +51,20 @@ export const prepareOwnedGrokHome = (
       const source = resolve(env["GROK_HOME"] ?? join(realHome, ".grok"));
       const target = resolve(dataDir, "grok-owned-home");
       const grokHome = join(target, ".grok");
-      await withOwnedHome(
-        dataDir,
-        "grok-owned-home",
-        ".grok",
-        source,
-        async ({ config, verify }) => {
-          const auth = join(source, "auth.json");
-          const link = join(grokHome, "auth.json");
-          if ((await readlink(link).catch(() => undefined)) !== auth) {
-            await keepRotatedLogin(link, auth);
-            await symlink(auth, link, "file");
-          }
-          await writePrivate(
-            config,
-            "config.toml",
-            stringify(ownedGrokConfig(realHome, env["CLAUDE_CONFIG_DIR"])),
-          );
-          await verify();
+      await resetOwnedHome(
+        {
+          data: dataDir,
+          home: "grok-owned-home",
+          config: ".grok",
+          login: { name: "auth.json", target: join(source, "auth.json") },
+          files: [
+            {
+              rel: "config.toml",
+              content: stringify(ownedGrokConfig(realHome, env["CLAUDE_CONFIG_DIR"])),
+            },
+          ],
         },
+        source,
       );
       return { ...envWithout(env, isInheritedGrokConfig), HOME: target, GROK_HOME: grokHome };
     } catch {

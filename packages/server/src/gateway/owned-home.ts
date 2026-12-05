@@ -1,171 +1,96 @@
-import type { Stats } from "node:fs";
-import { stat } from "node:fs/promises";
-import {
-  entryIn,
-  holdIn,
-  holdTrusted,
-  namesIn,
-  type OwnedFolder,
-  removeIn,
-  stillIn,
-  writeIn,
-} from "./owned-tree.ts";
+import { spawn } from "node:child_process";
+import { mkdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { realPathOrOwned } from "@gram/git";
+import { type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
 
-/** A home of Gram's own for a CLI, and the config folder in it, held while Gram prepares them. */
-export interface OwnedHome {
-  readonly home: OwnedFolder;
-  readonly config: OwnedFolder;
-  /** Fails unless both are still the folders held, reached from the data folder without a link. */
-  readonly verify: () => Promise<void>;
-}
+export type { Kept, ResetPlan } from "./owned-walk.ts";
+
+/** Tests only: what each reset's plan also carries (`ResetPlan.enter`, `swap`, `failAt`). */
+export const resetTesting: { plan: Partial<Pick<ResetPlan, "enter" | "swap" | "failAt">> } = {
+  plan: {},
+};
+
+const WALKER = `const walk = ${walkOwnedHome.toString()};
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => (input += chunk));
+process.stdin.on("end", () => {
+  try {
+    walk(require("node:fs"), process, JSON.parse(input));
+    process.stdout.write(JSON.stringify({ ok: true }));
+  } catch (error) {
+    process.stdout.write(JSON.stringify({ error: String(error && error.message ? error.message : error) }));
+  }
+});`;
+
+const WALK_TIMEOUT_MS = 60_000;
+
+const walkApart = (plan: ResetPlan): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", WALKER], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      timeout: WALK_TIMEOUT_MS,
+    });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => (output += chunk));
+    child.once("error", reject);
+    child.once("close", () => {
+      let result: unknown;
+      try {
+        result = JSON.parse(output);
+      } catch {
+        result = undefined;
+      }
+      if (typeof result === "object" && result !== null && "ok" in result) resolve();
+      else
+        reject(
+          new Error(
+            typeof result === "object" && result !== null && "error" in result
+              ? String(result.error)
+              : "the reset gave no answer",
+          ),
+        );
+    });
+    child.stdin.end(JSON.stringify(plan));
+  });
 
 const resetting = new Map<string, Promise<unknown>>();
 
 /**
- * Runs `prepare` on Gram's home `homeName` in `dataDir` and its config folder `configName`, held as
- * private folders of Gram's own (a link standing in for either is removed, never followed), one
- * preparation of that home at a time. Refuses when the config folder is the person's own `native`
- * one.
+ * Resets Gram's home `plan.home` in `plan.data` and its config folder as `plan` says
+ * (`walkOwnedHome`), in a process of its own, since the walk moves its working folder. A link
+ * standing in for either folder is removed, never followed; the config folder must not be the
+ * person's own `native` one. One reset of a home at a time.
  */
-export const withOwnedHome = async <T>(
-  dataDir: string,
-  homeName: string,
-  configName: string,
+export const resetOwnedHome = async (
+  plan: Omit<ResetPlan, "native">,
   native: string,
-  prepare: (owned: OwnedHome) => Promise<T>,
-): Promise<T> => {
-  const key = `${dataDir}\0${homeName}`;
+): Promise<void> => {
+  const key = `${plan.data}\0${plan.home}`;
   const before = resetting.get(key) ?? Promise.resolve();
   const run = before
     .catch(() => {})
     .then(async () => {
-      const data = await holdTrusted(dataDir);
-      const held: Array<OwnedFolder> = [data];
-      try {
-        const home = await holdIn(data, homeName, true);
-        if (home === undefined) throw new Error(`${homeName} could not be made`);
-        held.push(home);
-        const config = await holdIn(home, configName, true);
-        if (config === undefined) throw new Error(`${configName} could not be made`);
-        held.push(config);
-        const theirs = await stat(native).catch(() => undefined);
-        if (theirs !== undefined && theirs.dev === config.id.dev && theirs.ino === config.id.ino)
-          throw new Error("Native and owned homes coincide");
-        return await prepare({
-          home,
-          config,
-          verify: async () => {
-            await stillIn(data, homeName, home);
-            await stillIn(home, configName, config);
-          },
-        });
-      } finally {
-        for (const folder of held.toReversed()) await folder.close();
-      }
+      await mkdir(plan.data, { recursive: true });
+      const owned = join(plan.data, plan.home, plan.config);
+      if ((await realPathOrOwned(native)) === (await realPathOrOwned(owned)))
+        throw new Error("Native and owned homes coincide");
+      const theirs = await stat(native).catch(() => undefined);
+      await walkApart({
+        ...plan,
+        ...(theirs === undefined ? {} : { native: { dev: theirs.dev, ino: theirs.ino } }),
+        ...resetTesting.plan,
+      });
     });
   resetting.set(key, run);
   try {
-    return await run;
+    await run;
   } finally {
     if (resetting.get(key) === run) resetting.delete(key);
   }
-};
-
-/**
- * Writes `content` to `rel` (`/`-separated) in `root`, readable by its owner alone, making the
- * folders on the way private ones of Gram's own. Nothing on the way is followed through a link,
- * and the file is replaced, never written through, so nothing standing in for either can carry
- * the write elsewhere. Fails unless the folders are still those held once it is written.
- */
-export const writePrivate = async (
-  root: OwnedFolder,
-  rel: string,
-  content: string,
-): Promise<void> => {
-  const steps = rel.split("/");
-  const name = steps.pop()!;
-  const chain: Array<{ parent: OwnedFolder; name: string; folder: OwnedFolder }> = [];
-  try {
-    let at = root;
-    for (const each of steps) {
-      const folder = await holdIn(at, each, true);
-      if (folder === undefined) throw new Error(`${each} could not be made`);
-      chain.push({ parent: at, name: each, folder });
-      at = folder;
-    }
-    await writeIn(at, name, content);
-    for (const link of chain) await stillIn(link.parent, link.name, link.folder);
-  } finally {
-    for (const link of chain.toReversed()) await link.folder.close();
-  }
-};
-
-/** What `keepOnly` keeps at a path: a real folder and all in it, or a regular file. */
-export type Kept = "folder" | "file";
-
-const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-
-const stepPattern = (step: string) =>
-  new RegExp(`^${step.split("*").map(literal).join(".*")}$`, "s");
-
-const matcher = (paths: ReadonlyArray<string>) => {
-  const patterns = paths.map((path) => path.split("/").map(stepPattern));
-  return (rel: string): ReadonlyArray<number> => {
-    const steps = rel.split("/");
-    return patterns.flatMap((pattern, index) =>
-      pattern.length === steps.length && pattern.every((step, at) => step.test(steps[at]!))
-        ? [index]
-        : [],
-    );
-  };
-};
-
-const keeps = (want: Kept, found: Stats) =>
-  want === "folder" ? found.isDirectory() : found.isFile();
-
-/**
- * Empties `root` of everything but the `kept` paths in it (relative, `/`-separated, where `*` in a
- * step matches any part of a name), each only while it is what `kept` says. A folder on the way to
- * a kept path is kept only while it is a real folder, and only for what is kept in it; it is made
- * private again (0700) on the way, so one an agent made unreadable is still swept. Links are
- * removed, never followed. Any failure but a name gone meanwhile fails the whole reset.
- */
-export const keepOnly = async (
-  root: OwnedFolder,
-  kept: Readonly<Record<string, Kept>>,
-): Promise<void> => {
-  const entries = Object.entries(kept);
-  const keptAt = matcher(entries.map(([path]) => path));
-  const wayAt = matcher([
-    ...new Set(
-      entries.flatMap(([path]) =>
-        path
-          .split("/")
-          .slice(0, -1)
-          .map((_, at, steps) => steps.slice(0, at + 1).join("/")),
-      ),
-    ),
-  ]);
-  const sweep = async (folder: OwnedFolder, prefix: string): Promise<void> => {
-    for (const name of await namesIn(folder)) {
-      const rel = prefix === "" ? name : `${prefix}/${name}`;
-      const found = await entryIn(folder, name);
-      if (found === undefined) continue;
-      if (keptAt(rel).some((index) => keeps(entries[index]![1], found))) continue;
-      if (wayAt(rel).length > 0 && found.isDirectory()) {
-        const child = await holdIn(folder, name);
-        if (child === undefined) continue;
-        try {
-          await sweep(child, rel);
-        } finally {
-          await child.close();
-        }
-        continue;
-      }
-      await removeIn(folder, name);
-    }
-  };
-  await sweep(root, "");
 };
 
 /** `env` without the names `inherited` says would bring the person's own config back. */

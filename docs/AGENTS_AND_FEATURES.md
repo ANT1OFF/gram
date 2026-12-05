@@ -497,7 +497,7 @@ one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir
 folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
 not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
 rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
-of all but its conversations (and their index), the sign-in method the CLI recorded, its
+of all but its conversations (and their index), its sign-in (the method it recorded and, without an OS keyring, its token), its
 installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
 built-in skills included, as on a first start. A write or edit there always comes to you as a card.
 `HOME` stays yours, so the commands it runs see your home as usual. Settings →
