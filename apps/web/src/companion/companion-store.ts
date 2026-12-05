@@ -148,6 +148,9 @@ export interface CompanionState {
   readonly sizes: Partial<Record<SizedSurface, SurfaceSize>>;
   /** The glass's opacity the person picked; absent keeps the skin's. */
   readonly backdrop: number | undefined;
+  /** The icon, its glyphs and the chat's status marks move; off keeps them all still. */
+  readonly animations: boolean;
+  setAnimations(animations: boolean): void;
   /** The small Customize popover is open beside the icon, in place of the dropdown. */
   readonly customizing: boolean;
   /** The keys that summon it and talk to it from any app, where the desktop allows apps such keys. */
@@ -218,6 +221,8 @@ export const useCompanion = create<CompanionState>()(
       sheet: undefined,
       sizes: {},
       backdrop: undefined,
+      animations: true,
+      setAnimations: (animations) => set({ animations }),
       customizing: false,
       globalKeys: DEFAULT_GLOBAL_KEYS,
       setGlobalKey: (name, accelerator) =>
@@ -316,6 +321,7 @@ export const useCompanion = create<CompanionState>()(
         dismissed,
         seen,
         backdrop,
+        animations,
         focuses,
         focus,
         globalKeys,
@@ -330,6 +336,7 @@ export const useCompanion = create<CompanionState>()(
         all,
         sendTo,
         backdrop,
+        animations,
         dismissed,
         on,
         dock,
@@ -351,6 +358,7 @@ export const useCompanion = create<CompanionState>()(
           dismissed,
           seen,
           backdrop,
+          animations,
           focuses,
           focus,
           globalKeys,
@@ -362,6 +370,7 @@ export const useCompanion = create<CompanionState>()(
           all?: unknown;
           sendTo?: unknown;
           backdrop?: unknown;
+          animations?: unknown;
           dismissed?: unknown;
           on?: unknown;
           dock?: unknown;
@@ -385,6 +394,7 @@ export const useCompanion = create<CompanionState>()(
           skin: typeof skin === "string" ? skin : current.skin,
           pings: pings !== false,
           backdrop: readBackdrop(backdrop),
+          animations: animations !== false,
           globalKeys: {
             summon: readGlobalKey(globalKeys?.summon, DEFAULT_GLOBAL_KEYS.summon),
             talk: readGlobalKey(globalKeys?.talk, DEFAULT_GLOBAL_KEYS.talk),

@@ -37,9 +37,17 @@ export const sizedStyle = (size: SurfaceSize | undefined) =>
  * The grip at a surface's free corner, the one away from the icon. Dragging it sizes the surface
  * by writing its style once a frame; letting go keeps the size for the next open and restart, and
  * a double-click goes back to fitting the content. The window fits whatever the surface becomes,
- * from the icon's corner, so the icon stays where it is.
+ * from the icon's corner, so the icon stays where it is. `onStart` and `onEnd` bracket a drag.
  */
-export function ResizeGrip({ surface }: { surface: SizedSurface }) {
+export function ResizeGrip({
+  surface,
+  onStart,
+  onEnd,
+}: {
+  surface: SizedSurface;
+  onStart?: () => void;
+  onEnd?: () => void;
+}) {
   const drag = useRef<
     | {
         readonly target: HTMLElement;
@@ -77,6 +85,7 @@ export function ResizeGrip({ surface }: { surface: SizedSurface }) {
     held.frame?.();
     if (held.pointer.x !== held.from.x || held.pointer.y !== held.from.y) apply(held);
     useCompanion.getState().setSize(surface, held.size);
+    onEnd?.();
   };
   const ending = useLatest(end);
   useSubscription(() => {
@@ -92,6 +101,7 @@ export function ResizeGrip({ surface }: { surface: SizedSurface }) {
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    onStart?.();
     const box = target.getBoundingClientRect();
     const start = { width: Math.round(box.width), height: Math.round(box.height) };
     const placement = placementOf(target);

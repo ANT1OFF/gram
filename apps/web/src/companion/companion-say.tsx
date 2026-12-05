@@ -61,12 +61,13 @@ export interface SayTo {
 export function Say({
   summary,
   to,
-  placeholder = "Message the orchestrator…",
+  label = "Message the orchestrator",
   tools,
 }: {
   summary: ThreadSummary;
   to?: SayTo | undefined;
-  placeholder?: string | undefined;
+  /** The box's name for a screen reader; the box itself shows no words until typed in. */
+  label?: string | undefined;
   /** Buttons for the composer's row, shown on hover beside its own. */
   tools?: ReactNode;
 }) {
@@ -347,17 +348,13 @@ export function Say({
           }}
         />
 
-        <label className="sr-only" htmlFor="companion-input">
-          {placeholder.replace(/…$/u, "")}
-        </label>
-        <span className="relative flex min-w-0 flex-1 self-center">
+        <span className="flex min-w-0 flex-1 self-center">
           <textarea
             id="companion-input"
             ref={input}
             rows={1}
             autoComplete="off"
-            aria-label={placeholder.replace(/…$/u, "")}
-            placeholder={placeholder}
+            aria-label={label}
             value={text}
             onChange={(event) => {
               dictation.typed();
@@ -381,17 +378,8 @@ export function Say({
             onPaste={(event) => {
               if (attachments.add(event.clipboardData.files)) event.preventDefault();
             }}
-            className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content] placeholder:text-transparent"
+            className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content]"
           />
-          {text === "" && (
-            <span
-              aria-hidden
-              data-testid="companion-placeholder"
-              className="pointer-events-none absolute inset-x-0 top-0 truncate py-1 text-body leading-snug text-subtle"
-            >
-              {placeholder}
-            </span>
-          )}
         </span>
         <Button
           type="button"

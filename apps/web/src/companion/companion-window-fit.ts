@@ -2,11 +2,33 @@ import type { CompanionCorner } from "@gram/contracts";
 import type { CSSProperties, RefObject } from "react";
 
 import { useSubscription } from "@/lib/effects";
+import { sleep } from "@/lib/sleep";
 
 import type { Placement } from "./companion-position";
 import { desktopCompanion } from "./desktop-companion";
 
 export const WINDOW_INSET = 12;
+
+const FIT_WAIT_MS = 400;
+
+const holdUntilFitted = (size: { width: number; height: number }, moves: boolean): (() => void) => {
+  const root = document.documentElement;
+  const fitted = () => window.innerWidth + 1 >= size.width && window.innerHeight + 1 >= size.height;
+  let holding = true;
+  const release = () => {
+    if (!holding) return;
+    holding = false;
+    window.removeEventListener("resize", check);
+    delete root.dataset["companionFitting"];
+  };
+  const check = () => {
+    if (fitted()) release();
+  };
+  void sleep(FIT_WAIT_MS).then(release);
+  root.dataset["companionFitting"] = moves ? "move" : "";
+  window.addEventListener("resize", check);
+  return release;
+};
 
 export const cornerStyle = ({ vertical, horizontal }: Placement): CSSProperties => ({
   ...(vertical === "below" ? { top: WINDOW_INSET } : { bottom: WINDOW_INSET }),
@@ -47,6 +69,7 @@ export function useWindowFit(
       return undefined;
     }
     let held = { width: 0, height: 0 };
+    let release: (() => void) | undefined;
     const fit = () => {
       window.scrollTo(0, 0);
       let left = Number.POSITIVE_INFINITY;
@@ -78,6 +101,11 @@ export function useWindowFit(
       }
       if (size.width === held.width && size.height === held.height) return;
       held = size;
+      release?.();
+      const wider = size.width > window.innerWidth + 1;
+      const taller = size.height > window.innerHeight + 1;
+      release =
+        wider || taller ? holdUntilFitted(size, (wider && end) || (taller && !below)) : undefined;
       bridge.fit({ ...size, corner: cornerOf(placement) });
     };
     const observer = new ResizeObserver(fit);
@@ -95,6 +123,7 @@ export function useWindowFit(
     return () => {
       observer.disconnect();
       swapped.disconnect();
+      release?.();
     };
   }, [windowed, anchor, placement, resting, steady, placed]);
 }

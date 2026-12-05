@@ -1,4 +1,9 @@
-import { COMPANION_ALL_WORKSPACES, COMPANION_MAX_WIDTH, type ThreadId } from "@gram/contracts";
+import {
+  COMPANION_ALL_WORKSPACES,
+  COMPANION_MAX_HEIGHT,
+  COMPANION_MAX_WIDTH,
+  type ThreadId,
+} from "@gram/contracts";
 import { Check, Plus, X } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
@@ -42,6 +47,15 @@ export const backdropStyle = (backdrop: number | undefined): string | undefined 
 /** The page's root follows the person's glass opacity, and is marked when it is the companion's own window. */
 export function useCompanionDocument(windowed: boolean): void {
   const backdrop = backdropStyle(useCompanion((s) => s.backdrop));
+  const still = useCompanion((s) => !s.animations);
+  useLayoutSync(() => {
+    if (!still) return undefined;
+    const root = document.documentElement;
+    root.dataset["companionStill"] = "";
+    return () => {
+      delete root.dataset["companionStill"];
+    };
+  }, [still]);
   useLayoutSync(() => {
     if (backdrop === undefined) return undefined;
     const root = document.documentElement;
@@ -54,9 +68,14 @@ export function useCompanionDocument(windowed: boolean): void {
     const root = document.documentElement;
     root.dataset["companionWindow"] = "";
     root.style.setProperty("--companion-room", `${COMPANION_MAX_WIDTH - 2 * WINDOW_INSET}px`);
+    root.style.setProperty(
+      "--companion-room-height",
+      `${COMPANION_MAX_HEIGHT - 2 * WINDOW_INSET}px`,
+    );
     return () => {
       delete root.dataset["companionWindow"];
       root.style.removeProperty("--companion-room");
+      root.style.removeProperty("--companion-room-height");
     };
   }, [windowed]);
 }
@@ -266,6 +285,8 @@ export function Customize({
   const close = useCompanion((s) => s.setCustomizing);
   const skin = useCompanion((s) => s.skin);
   const setSkin = useCompanion((s) => s.setSkin);
+  const animations = useCompanion((s) => s.animations);
+  const setAnimations = useCompanion((s) => s.setAnimations);
   const shown = backdrop ?? defaultBackdrop(windowed);
   const percent = Math.round(shown * 100);
 
@@ -281,107 +302,124 @@ export function Customize({
     <section
       data-testid="companion-customize"
       aria-label="Customize the companion"
-      className="companion-glass companion-customize flex w-60 flex-col gap-3 p-3"
+      className="companion-glass companion-customize flex w-72 flex-col"
     >
-      <QuietControls waiting={waiting} />
-      <h2 className="border-t border-edge pt-2 text-meta font-semibold text-muted-foreground">
-        Customize
-      </h2>
-      <label className="flex flex-col gap-1.5 text-meta">
-        <span className="flex items-baseline justify-between gap-2">
-          <span>Background</span>
-          <span className="font-mono text-subtle tabular-nums">{percent}%</span>
-        </span>
-        <input
-          type="range"
-          data-testid="companion-backdrop"
-          min={BACKDROP_RANGE.min}
-          max={BACKDROP_RANGE.max}
-          step={0.01}
-          value={shown}
-          aria-valuetext={`${percent} %`}
-          onChange={(event) => setBackdrop(Number(event.target.value))}
-          className="w-full accent-primary"
-        />
-      </label>
-      <WorkspacePicker />
-      {windowed && <GlobalKeysField />}
-      <div className="flex flex-col gap-1.5 text-meta">
-        <span>Look</span>
-        <SkinPicker value={skin} onChange={setSkin} compact />
-      </div>
-      <AwarenessSettings />
-      {threadId !== undefined && (
-        <div className="flex items-center justify-between gap-2 text-meta">
-          <span className="min-w-0 text-muted-foreground">{RECONNECT_WORDS[reconnect]}</span>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="companion-reconnect"
-            disabled={reconnect === "busy"}
-            onClick={() => {
-              setReconnect("busy");
-              void api.restartSession(threadId, "afterTurn").then(
-                (result) =>
-                  setReconnect(
-                    result === "afterTurn" ? "afterTurn" : result === "noSession" ? "none" : "now",
-                  ),
-                (error: unknown) => {
-                  console.error("companion: reconnect", error);
-                  setReconnect("failed");
-                },
-              );
-            }}
-          >
-            Reconnect tools
-          </Button>
+      <div
+        data-testid="companion-customize-body"
+        className="flex min-h-0 flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+      >
+        <QuietControls waiting={waiting} />
+        <h2 className="border-t border-edge pt-2 text-meta font-semibold text-muted-foreground">
+          Customize
+        </h2>
+        <label className="flex flex-col gap-1.5 text-meta">
+          <span className="flex items-baseline justify-between gap-2">
+            <span>Background</span>
+            <span className="font-mono text-subtle tabular-nums">{percent}%</span>
+          </span>
+          <input
+            type="range"
+            data-testid="companion-backdrop"
+            min={BACKDROP_RANGE.min}
+            max={BACKDROP_RANGE.max}
+            step={0.01}
+            value={shown}
+            aria-valuetext={`${percent} %`}
+            onChange={(event) => setBackdrop(Number(event.target.value))}
+            className="w-full accent-primary"
+          />
+        </label>
+        <WorkspacePicker />
+        {windowed && <GlobalKeysField />}
+        <div className="flex flex-col gap-1.5 text-meta">
+          <span>Look</span>
+          <SkinPicker value={skin} onChange={setSkin} compact />
         </div>
-      )}
-      <div className="flex flex-wrap justify-end gap-1">
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          data-testid="companion-reset-backdrop"
-          disabled={backdrop === undefined}
-          onClick={() => setBackdrop(undefined)}
-        >
-          Default background
-        </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          data-testid="companion-reset-size"
-          disabled={!sized}
-          onClick={resetSizes}
-        >
-          Reset size
-        </Button>
-      </div>
-      {windowed && (
-        <div className="flex justify-between gap-1 border-t border-edge pt-2">
+        <label className="flex items-center justify-between gap-2 text-meta">
+          <span>Animations</span>
+          <Switch
+            data-testid="companion-animations"
+            checked={animations}
+            onCheckedChange={setAnimations}
+          />
+        </label>
+        <AwarenessSettings />
+        {threadId !== undefined && (
+          <div className="flex items-center justify-between gap-2 text-meta">
+            <span className="min-w-0 text-muted-foreground">{RECONNECT_WORDS[reconnect]}</span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-testid="companion-reconnect"
+              disabled={reconnect === "busy"}
+              onClick={() => {
+                setReconnect("busy");
+                void api.restartSession(threadId, "afterTurn").then(
+                  (result) =>
+                    setReconnect(
+                      result === "afterTurn"
+                        ? "afterTurn"
+                        : result === "noSession"
+                          ? "none"
+                          : "now",
+                    ),
+                  (error: unknown) => {
+                    console.error("companion: reconnect", error);
+                    setReconnect("failed");
+                  },
+                );
+              }}
+            >
+              Reconnect tools
+            </Button>
+          </div>
+        )}
+        <div className="flex flex-wrap justify-end gap-1">
           <Button
             type="button"
             size="xs"
             variant="ghost"
-            data-testid="companion-open-gram"
-            onClick={() => leaveCompanion()}
+            data-testid="companion-reset-backdrop"
+            disabled={backdrop === undefined}
+            onClick={() => setBackdrop(undefined)}
           >
-            Open Gram
+            Default background
           </Button>
           <Button
             type="button"
             size="xs"
             variant="ghost"
-            data-testid="companion-close"
-            onClick={() => void desktopCompanion()?.close()}
+            data-testid="companion-reset-size"
+            disabled={!sized}
+            onClick={resetSizes}
           >
-            Close companion
+            Reset size
           </Button>
         </div>
-      )}
+        {windowed && (
+          <div className="flex justify-between gap-1 border-t border-edge pt-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="companion-open-gram"
+              onClick={() => leaveCompanion()}
+            >
+              Open Gram
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="companion-close"
+              onClick={() => void desktopCompanion()?.close()}
+            >
+              Close companion
+            </Button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

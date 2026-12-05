@@ -199,7 +199,7 @@ test("a long reply folds once the pointer leaves, and the box's hover buttons ta
   await expect(history).toHaveCount(0);
 });
 
-test("hovering the bubble opens its buttons without wrapping the placeholder; typed text still wraps", async ({
+test("the box shows no words until typed in; hovering opens its buttons on one line, and typed text still wraps", async ({
   page,
 }) => {
   const bubble = await start(page);
@@ -210,11 +210,8 @@ test("hovering the bubble opens its buttons without wrapping the placeholder; ty
   await bubble.hover();
   await expect.poll(async () => (await tools.boundingBox())?.width ?? 0).toBeGreaterThan(60);
   expect((await input.boundingBox())!.height).toBeLessThanOrEqual(rest + 1);
-  const shown = bubble.getByTestId("companion-placeholder");
-  await expect(shown).toHaveText("Message the orchestrator…");
-  expect(await shown.evaluate((element) => getComputedStyle(element).textOverflow)).toBe(
-    "ellipsis",
-  );
+  await expect(bubble.getByText(/Message the orchestrator/u)).toHaveCount(0);
+  expect(await input.getAttribute("placeholder")).toBeNull();
 
   await input.fill(
     "A longer message that runs past one line of the box, so it has to wrap onto more.",
@@ -509,4 +506,97 @@ test("with the chat at its widest, the side panel fits the window's width cap an
   await expect(side).toHaveCount(0);
   await bubble.getByTestId("companion-side-chip").click();
   await expect(side).toHaveAttribute("data-tab", "activity");
+});
+
+test("the chat keeps the person's words and the replies to them, never what the orchestrator posts on its own", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  const threadId = (await bubble.getAttribute("data-thread-id"))!;
+  await page.evaluate((id) => {
+    const send = (message: unknown) =>
+      window.gramMock!.simulateMessage(id as never, message as never);
+    send({
+      id: "m-own-ask",
+      role: "user",
+      parts: [{ type: "text", text: "How are the workers doing?" }],
+    });
+    send({
+      id: "m-own-reply",
+      role: "assistant",
+      parts: [{ type: "text", text: "Two are done and one is in review." }],
+    });
+    send({
+      id: "m-gram-notice",
+      role: "user",
+      metadata: { author: "server" },
+      parts: [{ type: "text", text: "A worker reported: done." }],
+    });
+    send({
+      id: "m-own-status",
+      role: "assistant",
+      parts: [{ type: "text", text: "Nothing needs you. Done: two. Still working: one." }],
+    });
+  }, threadId);
+  await openTalk(bubble);
+  const history = bubble.getByTestId("companion-history");
+  await expect(history).toContainText("How are the workers doing?");
+  await expect(history).toContainText("Two are done and one is in review.");
+  await expect(history).not.toContainText("Nothing needs you");
+  await expect(history).not.toContainText("A worker reported");
+  await expect(history.getByTestId("companion-ending")).toHaveCount(0);
+});
+
+test("Customize fits under the window's height cap beside the icon and scrolls inside it, down to Close companion", async ({
+  page,
+}) => {
+  await start(page);
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  const customize = page.getByTestId("companion-customize");
+  await expect(customize).toBeVisible();
+  const cap = 800;
+  const box = (await customize.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(cap - 12);
+  const close = customize.getByTestId("companion-close");
+  await close.scrollIntoViewIfNeeded();
+  const end = (await close.boundingBox())!;
+  expect(end.y).toBeGreaterThanOrEqual(box.y);
+  expect(end.y + end.height).toBeLessThanOrEqual(box.y + box.height + 1);
+  const asked = await page.evaluate(
+    () => (window as unknown as { fake: Fake }).fake.calls.fit.at(-1)!.height,
+  );
+  expect(asked).toBeLessThanOrEqual(cap);
+});
+
+test("what opens beside the icon stays hidden, its opening held, until the window has grown to fit it", async ({
+  page,
+}) => {
+  const bubble = await start(page);
+  await page.getByTestId("companion-avatar").click();
+  await expect(bubble).toHaveCount(0);
+  await page.setViewportSize({ width: 64, height: 64 });
+  await page.evaluate(() => {
+    const seen: { hidden: boolean; width: number }[] = [];
+    (window as unknown as { held: typeof seen }).held = seen;
+    new MutationObserver(() => {
+      const root = document.documentElement;
+      if (root.dataset["companionFitting"] === undefined) return;
+      const beside = document.querySelector(".companion-beside");
+      seen.push({
+        hidden: beside !== null && getComputedStyle(beside).visibility === "hidden",
+        width: window.innerWidth,
+      });
+    }).observe(document.documentElement, { attributeFilter: ["data-companion-fitting"] });
+  });
+  await page.getByTestId("companion-avatar").click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const held = await page.evaluate(
+    () => (window as unknown as { held: { hidden: boolean; width: number }[] }).held,
+  );
+  expect(held.length).toBeGreaterThan(0);
+  expect(held[0]).toEqual({ hidden: true, width: 64 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.dataset["companionFitting"]))
+    .toBeUndefined();
+  await expect(bubble).toBeVisible();
 });

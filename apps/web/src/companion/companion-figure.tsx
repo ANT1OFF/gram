@@ -6,6 +6,7 @@ import type { ResolvedMotion } from "@/theme/theme";
 
 import { ParamsFace } from "./avatar-face";
 import type { AvatarSignals } from "./companion-model";
+import { useCompanion } from "./companion-store";
 import {
   fallbackParams,
   kitRolesOf,
@@ -132,7 +133,8 @@ export function CompanionFigure({
   motion?: ResolvedMotion;
 }) {
   const level = useMotionLevel();
-  const intensity = motionOf(motion ?? level, skin.motion.intensity);
+  const still = useCompanion((s) => !s.animations);
+  const intensity = motionOf(motion ?? (still ? "off" : level), skin.motion.intensity);
   const [failed, setFailed] = useState<{ id: string; reason: RiveFailure } | undefined>(undefined);
   const onFail = useCallback(
     (reason: RiveFailure) => {
