@@ -114,8 +114,6 @@ const openTools = async (bubble: Locator) => {
 };
 
 const openTalk = async (bubble: Locator) => {
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toBeVisible();
 };
 
@@ -128,57 +126,13 @@ const calls = (page: Page) =>
     return { focused: fake.calls.focused.length, look: fake.calls.look.length };
   });
 
-test("at rest the bubble is only its message box: a reply waits behind a new-reply icon, and what goes with a message behind its own", async ({
+test("the bubble shows the talk and its box: a reply is there at once and stays after the pointer leaves, with no fold or talk button, and what goes with a message waits behind its own", async ({
   page,
 }) => {
+  await page.clock.install();
   const bubble = await start(page);
   const input = bubble.getByLabel("Message the orchestrator");
   await expect(input).toBeVisible();
-  const reply = "The rest reply: three workers are done and one waits on review.";
-  await page.evaluate(
-    (text) =>
-      window.gramMock!.simulateMessage(
-        "t-deps" as never,
-        { id: "m-rest-reply", role: "assistant", parts: [{ type: "text", text }] } as never,
-      ),
-    reply,
-  );
-
-  const icon = bubble.getByTestId("companion-reply-icon");
-  await expect(icon).toHaveAttribute("data-mark", "new");
-  await expect(bubble.getByText(reply)).toHaveCount(0);
-  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
-  await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
-  await expect(bubble.getByTestId("companion-look-allowed")).toHaveCount(0);
-
-  await icon.click();
-  await expect(bubble.getByTestId("companion-history")).toContainText(reply);
-  await expect(icon).toHaveAttribute("aria-pressed", "true");
-  await page.mouse.move(5, 790);
-  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
-  await expect(icon).toHaveCount(0);
-  await expect(bubble.getByText(reply)).toHaveCount(0);
-
-  await bubble.hover();
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
-  await expect(bubble.getByTestId("companion-history")).toContainText(reply);
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
-  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
-
-  await openTools(bubble);
-  await bubble.getByTestId("companion-screen").click();
-  await expect(bubble.getByTestId("companion-sends")).toContainText("Sends Firefox — PR #1188");
-  await openTools(bubble);
-  await bubble.getByTestId("companion-screen").click();
-  await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
-});
-
-test("a long reply folds once the pointer leaves, and the box's hover buttons take no width at rest", async ({
-  page,
-}) => {
-  const bubble = await start(page);
   const paragraph = "A long paragraph about what the workers did and what is left for review. ";
   const reply = Array.from({ length: 14 }, (_, i) => `${i + 1}. ${paragraph.repeat(3)}`).join(
     "\n\n",
@@ -187,21 +141,28 @@ test("a long reply folds once the pointer leaves, and the box's hover buttons ta
     (text) =>
       window.gramMock!.simulateMessage(
         "t-deps" as never,
-        { id: "m-long-reply", role: "assistant", parts: [{ type: "text", text }] } as never,
+        { id: "m-rest-reply", role: "assistant", parts: [{ type: "text", text }] } as never,
       ),
     reply,
   );
-  await page.mouse.move(5, 790);
-  const tools = bubble.getByTestId("companion-tools");
-  await expect.poll(async () => (await tools.boundingBox())?.width ?? 0).toBe(0);
-  const field = (await bubble.getByLabel("Message the orchestrator").boundingBox())!;
-  expect(field.height).toBeLessThan(40);
-
-  await bubble.getByTestId("companion-reply-icon").click();
   const history = bubble.getByTestId("companion-history");
   await expect(history).toContainText("A long paragraph about what the workers did");
+  await expect(bubble.getByTestId("companion-reply-icon")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-look-allowed")).toHaveCount(0);
   await page.mouse.move(5, 790);
-  await expect(history).toHaveCount(0);
+  await page.clock.runFor(1500);
+  await expect(history).toContainText("A long paragraph about what the workers did");
+  const field = (await input.boundingBox())!;
+  expect(field.height).toBeLessThan(40);
+
+  await openTools(bubble);
+  await expect(bubble.getByTestId("companion-talk")).toHaveCount(0);
+  await bubble.getByTestId("companion-screen").click();
+  await expect(bubble.getByTestId("companion-sends")).toContainText("Sends Firefox — PR #1188");
+  await openTools(bubble);
+  await bubble.getByTestId("companion-screen").click();
+  await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
 });
 
 test("the box shows no words until typed in; its buttons sit behind the +, hovering shows none, the + opens them on one line, and typed text still wraps", async ({
@@ -240,11 +201,6 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
   const icons = row.locator(".companion-icon, .companion-top-mark");
   const seeAll = async () => {
     for (let round = 0; round < 4 && (await icons.count()) > 0; round += 1) {
-      const reply = row.getByTestId("companion-reply-icon");
-      if ((await reply.count()) > 0) {
-        await reply.click();
-        await reply.click();
-      }
       const activity = row.getByTestId("companion-activity");
       if ((await activity.count()) > 0) {
         await page.getByTestId("companion-bubble").hover();
@@ -260,8 +216,9 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
   await expect(bubble.getByTestId("companion-peek")).toBeHidden();
   const form = (await bubble.locator("form").boundingBox())!;
   const asks = (await bubble.getByTestId("companion-ask-stack").boundingBox())?.height ?? 0;
+  const talk = (await bubble.getByTestId("companion-history").boundingBox())?.height ?? 0;
   const box = (await bubble.boundingBox())!;
-  expect(box.height - form.height - asks).toBeLessThan(40);
+  expect(box.height - form.height - asks - talk).toBeLessThan(48);
 
   await expect(row.getByTestId("companion-look")).toHaveCount(0);
   const look = bubble.getByTestId("companion-look");
