@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId, WorkspaceId } from "@gram/contracts";
+import type { AgentKind, ProjectId, ThreadId, WorkspaceId } from "@gram/contracts";
 import { create } from "zustand";
 
 /** What the close dialog starts with ticked, e.g. cleaning up after a merged PR. */
@@ -18,7 +18,7 @@ export type ThreadDialog =
   | { kind: "checkoutPr"; projectRoot?: string; prRef?: string }
   | { kind: "fork"; threadId: ThreadId; notice?: string }
   | { kind: "restartSession"; threadId: ThreadId }
-  | { kind: "continueIn"; threadId: ThreadId; model?: string }
+  | { kind: "continueIn"; threadId: ThreadId; model?: string; to?: AgentKind }
   | { kind: "addRepo"; workspaceId?: WorkspaceId }
   | { kind: "removeWorkspace"; workspaceId: WorkspaceId }
   | { kind: "moveWorkspace"; workspaceId: WorkspaceId }

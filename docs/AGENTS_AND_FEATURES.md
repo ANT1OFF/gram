@@ -523,7 +523,8 @@ Antigravity keeps the conversation; Gram resumes it by id after a restart. Model
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
 Usage page shows no limits for it. Like Grok Build, it runs plain threads on the desktop, can't
-hand its session to another agent, and runs on no gateway profile; a deployment can admit it as
+hand its session to another agent (a thread moves to it or from it as a fresh session, under
+[switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile; a deployment can admit it as
 orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
 else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
@@ -710,14 +711,28 @@ knows what happened without the old agent's memory of it.
 Switching is offered only when the other agent's CLI is installed. With one CLI, nothing new
 shows.
 
+A thread can also move to OpenCode, Grok Build or Antigravity, or from one of them to any other
+agent, once that agent lists models here (the launch checks don't look for their CLIs, so their
+model list is how Gram knows they are installed). Those agents can't take over or hand over a
+session, so the move is a fresh session instead: **Start fresh in Antigravity…** opens a new
+session on it in the same thread, which reads the thread's recent turns (about 12k tokens, tool
+calls one line each, as a switch's) before your next message. There is no note from the old agent
+and no facts block. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
+divider such as **Continued in Antigravity · Gemini 4 Hydrogen · 14:02** marks the move; its hover
+names the agent and model before. A worker or orchestrator is offered only the agents admitted to
+its role, and the server refuses any other.
+
 ### Where to switch
 
-- **The choices chip.** Under Model, each agent's models sit under its mark and name; the other
-  agent's follow the current agent's, headed "Continue in Codex: new session with a handoff". Each
+- **The choices chip.** Under Model, each agent's models sit under its mark and name; every other
+  agent's follow the current agent's, headed "Continue in Codex: new session with a handoff" (or
+  "Start fresh in Antigravity: new session with the recent turns"). Each
   ends in "…": picking one opens the confirm sheet and changes nothing by itself. When the thread
   can't move now, the heading reads "Continue in Codex" with why on a line under it, and the rows
   are greyed; when Codex lists no models, the heading and its reason stand alone.
-- **The thread menu.** "…" → Thread → **Continue in Codex…** (or **Continue in Claude Code…**).
+- **The thread menu.** "…" → Thread → **Continue in Codex…** (or **Continue in Claude Code…**):
+  one entry, for Claude Code's or Codex's other, else the first agent offered. The other agents
+  are in the chip.
 - **The orchestrator.** Its "…" menu has the same item, and so does Settings → Workspaces →
   Models, beside "Current orchestrator". The chip's group isn't offered on the orchestrator.
 

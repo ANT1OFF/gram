@@ -2661,10 +2661,13 @@ const openRecommendedDefault = async (page: Page) => {
   await page.waitForTimeout(600);
 };
 
-/** Both CLIs found and signed in, explicitly, for "Continue in Codex…" on a mock thread. */
+/**
+ * Both CLIs found and signed in, explicitly, for "Continue in Codex…" on a mock thread, and
+ * Antigravity listing its models, for "Start fresh in Antigravity…".
+ */
 const seedBothAgents = (page: Page, checks: Record<string, unknown> = {}) =>
   page.addInitScript((extra) => {
-    sessionStorage.setItem("gram.mock.agents", "claude,codex");
+    sessionStorage.setItem("gram.mock.agents", "claude,codex,antigravity");
     sessionStorage.setItem(
       "gram.mock.launchChecks",
       JSON.stringify({
