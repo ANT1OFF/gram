@@ -69,7 +69,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
       const needs = yield* needsUnderGate(model, gate, mode);
       if (needs !== undefined)
         return yield* new InvalidState({
-          message: `The selected task orchestrator is ${kindName(model.agent)}'s ${model.model}. ${gateNeedsReason(needs, model.agent, mode)} Prepare the native approval home or choose another harness that holds this approval policy.`,
+          message: `The selected task orchestrator is ${kindName(model.agent)}'s ${model.model}. ${gateNeedsReason(needs, model.agent, mode)}${needs === "harness" ? "" : " Prepare the native approval home or choose another harness that holds this approval policy."}`,
         });
       return { model, mode, ...(note === undefined ? {} : { note }) };
     });
