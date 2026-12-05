@@ -221,7 +221,9 @@ export class MockConnectors {
                 transport: config.type,
                 url: config.url,
                 carriesValues: config.headers !== undefined,
-                ...(config.headers === undefined ? { signedIn: false } : {}),
+                ...(config.headers === undefined && target !== "antigravity"
+                  ? { signedIn: false }
+                  : {}),
               }),
         });
       }
