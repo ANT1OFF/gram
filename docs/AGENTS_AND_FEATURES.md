@@ -469,7 +469,9 @@ the ones the CLI lists. Each turn reports its tokens, reasoning tokens and conte
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). A role's standing instructions reach it through its
+[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is: an
+always grant from one of its cards stays in the config every Gram Grok session shares. Admitted,
+it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
 and its past sessions all work as for the other agents. What the shared ACP harness shows besides
@@ -528,10 +530,21 @@ Antigravity keeps the conversation; Gram resumes it by id after a restart. Model
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
 Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
-limits or cost for it. Like Grok Build, it runs plain threads on the desktop, can't
-hand its session to another agent (a thread moves to it or from it as a fresh session, under
-[switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile; a deployment can admit it as
-orchestrator and worker with `GRAM_ROLE_AGENTS=antigravity`. A role's standing instructions reach
+limits or cost for it. Like Grok Build, it can't hand its session to another agent (a
+thread moves to it or from it as a fresh session, under
+[switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
+
+Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto and Bypass let
+some external connector calls through without a card, so it can't enforce the outward gate that
+Supervised and Publish need. Under those levels, or where a host's decision policy asks before
+actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
+gets the default model. Gram also refuses to open a worker session on it at every point a session
+can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
+completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
+alike it runs on Gram's own config folder (above), drops environment variables that would point it
+at another config or hand down permission grants, and refuses a folder's `.agents` customizations. It takes no message mid-turn: one the orchestrator sends while it
+works waits for its next turn, and the orchestrator is told so. A deployment can also make it an
+orchestrator with `GRAM_ROLE_AGENTS=antigravity`, under the same Full-only rule. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
 else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key

@@ -1,3 +1,4 @@
+import { AGENT_NAMES } from "../runtime/agent-names.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { threadCutOff } from "@gram/agents";
 import {
@@ -382,7 +383,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
               )
             : yield* runtimes.send(target.thread.id, input);
           delivered = result.queued ? "queued" : "sent";
-          if (result.queued && (mode === "steer" || mode === "interrupt")) {
+          if (result.queued && steer && target.capabilities?.steer === false) {
+            notes.push(
+              `${AGENT_NAMES[target.thread.model.agent]} takes no messages mid-turn, so this one wasn't steered: it was queued for its next turn.`,
+            );
+          } else if (result.queued && (mode === "steer" || mode === "interrupt")) {
             notes.push("That thread can't be steered right now, so the message was queued.");
           }
           if (result.joined !== undefined) {

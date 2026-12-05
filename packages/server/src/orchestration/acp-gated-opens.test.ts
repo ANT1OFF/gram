@@ -1,16 +1,16 @@
 // An Antigravity worker or orchestrator never runs under an outward gate, at whichever point its
 // session opens: revival, a lowered charter, the decision hook, a model switch.
 import { describe, expect, it } from "@effect/vitest";
-import type { ThreadId } from "@gram/contracts";
+import { DEFAULT_CHARTER, type ThreadId, type WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { afterAll, vi } from "vitest";
 import { DecisionHook } from "../embedding/decision-hook.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { threadHandlers } from "../rpc/handlers/threads.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { Orchestration } from "./service.ts";
 import { inServer } from "./service-kit.ts";
 import {
   atAutonomy,
@@ -24,9 +24,6 @@ import {
   waitReal,
   waitStatus,
 } from "./test-harness.ts";
-
-vi.hoisted(() => vi.stubEnv("GRAM_ROLE_AGENTS", "antigravity"));
-afterAll(() => vi.unstubAllEnvs());
 
 const ANTIGRAVITY = { agent: "antigravity", model: "fake-opus" } as const;
 const FULL_ONLY = /Antigravity runs as a worker only at Full autonomy/;
@@ -118,6 +115,42 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
           Effect.sync(() => worker.session.interrupts > 0),
         );
         yield* refusedWith(worker.thread.id, FULL_ONLY);
+        expect(yield* gatedOpens(worker.thread.id)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("never admits a completed worker's session opening as autonomy is lowered", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const fake = yield* FakeAgentControl;
+        const runtimes = yield* ThreadRuntimes;
+        const orchestration = yield* Orchestration;
+        const { thread, worker } = yield* fullWorker(world);
+        yield* runtimes.markCompleted(worker.thread.id, "user");
+        expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
+        // The fake's open waits on the test clock: the charter is lowered past the open's check.
+        yield* fake.setOpenDelay("1 second");
+        const opens = fake.sessions.length;
+        yield* Effect.forkScoped(runtimes.startSession(worker.thread.id).pipe(Effect.ignore));
+        yield* waitStatus(worker.thread.id, "starting");
+        yield* orchestration.setCharter(thread.workspaceId as WorkspaceId, {
+          ...DEFAULT_CHARTER,
+          workerModels: [ANTIGRAVITY],
+          autonomy: "supervised",
+        });
+        yield* TestClock.adjust("1 second");
+        const late = yield* waitReal(
+          "the late session",
+          Effect.sync(() =>
+            fake.sessions.slice(opens).find((s) => s.options.threadId === worker.thread.id),
+          ),
+        );
+        yield* waitReal(
+          "the late session closed",
+          Effect.sync(() => late.closed),
+        );
+        expect(late.sent).toEqual([]);
         expect(yield* gatedOpens(worker.thread.id)).toEqual([]);
       }),
     ),

@@ -29,9 +29,11 @@ export interface SwitchTarget {
 export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
   const summary = useThreadsStore((s) => s.byId[threadId]);
   const { checks } = useLaunchChecks();
-  const admitted = useAdmittedAgents();
+  const orchestrators = useAdmittedAgents("orchestrator");
+  const workers = useAdmittedAgents("worker");
   const servesFresh = useServes("thread.startFreshOn");
   const thread = summary?.thread;
+  const admitted = thread?.role === "orchestrator" ? orchestrators : workers;
   const targets = thread?.model === undefined ? [] : switchTargets(thread, admitted);
   const wanted = (agent: AgentKind) =>
     targets.includes(agent) &&

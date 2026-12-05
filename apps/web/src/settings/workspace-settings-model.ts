@@ -1,4 +1,5 @@
 import {
+  autonomyOf,
   CENSOR,
   connectorEntryProblem,
   connectorSetOf,
@@ -23,7 +24,7 @@ import { sameSlot } from "./model-slots";
 import { agentLabel } from "@/agents/agent-label";
 import type { SaveWorkspaceInput } from "@/api/types";
 import { useEmbedShell } from "@/embed/store";
-import { admittedAgents } from "@/orchestration/admitted";
+import { admittedAgents, FULL_ONLY_AGENTS } from "@/orchestration/admitted";
 
 import type { ConnectorSuggestion } from "./connector-entries";
 
@@ -471,10 +472,19 @@ export const workerModelIssues = (
     (profile.models ?? []).some((each) => each.id === model.model) ||
     (context.customModels?.[model.agent] ?? []).includes(model.model);
   return (charter.workerModels ?? []).flatMap((model, index): WorkerModelIssue[] => {
-    if (!admittedAgents(useEmbedShell.getState().roleAgents).includes(model.agent)) {
+    if (!admittedAgents(useEmbedShell.getState().roleAgents, "worker").includes(model.agent)) {
       return [{ index, message: "This agent can't run as a worker, so a spawn on it is refused." }];
     }
     const name = agentLabel(model.agent);
+    if (FULL_ONLY_AGENTS.includes(model.agent) && autonomyOf(charter) !== "full") {
+      return [
+        {
+          index,
+          message: `Unavailable: ${name} workers need Full autonomy, since ${name} can't enforce Gram's outward approval gate for actions through external connectors. A spawn on it gets the default until this workspace is at Full.`,
+          unavailable: { fix: "workspaces" },
+        },
+      ];
+    }
     if (model.profileId !== undefined && profiles !== undefined) {
       const profile = profiles.find((each) => each.id === model.profileId);
       if (profile === undefined) {

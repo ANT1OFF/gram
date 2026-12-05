@@ -131,7 +131,8 @@ export interface SessionLifecycleDeps {
   /**
    * `openingPolicy`'s refusal asked again of the thread as stored now, with the runtime's lock held
    * as its new session is admitted: a charter lowered, a hook turned on or a model changed while it
-   * opened is caught before the session takes input. Only a harness that holds no gate is asked.
+   * opened is caught before the session takes input. Asked of the agent that opened and of the
+   * stored one, where either holds no gate.
    */
   readonly stillAdmitted: SessionPolicies["stillAdmitted"];
   readonly opening: SessionPolicies["opening"];
@@ -702,7 +703,7 @@ const sessionLifecycle = ({
         yield* locked(
           rt,
           Effect.gen(function* () {
-            yield* stillAdmitted(rt.threadId);
+            yield* stillAdmitted(rt.threadId, thread.model);
             hooks.admitted(session.reattached === true);
             rt.session =
               namedShared === undefined
