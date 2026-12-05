@@ -9,14 +9,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { createServer } from "node:http";
+import * as nodePath from "node:path";
 import { McpRoute } from "../app-tools/http-mcp.ts";
 import { McpTokens } from "../app-tools/mcp-tokens.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
-import { hasGit } from "../git/test-repo.ts";
+import { hasGit, run } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { HttpRouter } from "../platform/unstable.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "../runtime/fake-agent.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { Orchestration } from "./service.ts";
 import { inServer } from "./service-kit.ts";
 import {
@@ -26,7 +28,9 @@ import {
   openOrchestrator,
   outboxOf,
   serverLayer,
+  spawn,
   waitReal,
+  waitSent,
   waitStatus,
 } from "./test-harness.ts";
 
@@ -105,6 +109,50 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
           model: "antigravity:fake-opus",
         })) as Spawned;
         expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
+      }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
+    }),
+  );
+
+  it.effect("refuses adoption and a move onto Antigravity under the hook at Full, up front", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      let on = false;
+      const hook = Layer.succeed(DecisionHook)({
+        enabled: Effect.sync(() => on),
+        decide: () => Effect.succeed({ id: "", decision: "allow" }),
+      });
+      yield* Effect.gen(function* () {
+        const orchestration = yield* Orchestration;
+        const runtimes = yield* ThreadRuntimes;
+        const store = yield* ThreadStore;
+        const { thread, workspaceId } = yield* openOrchestrator(world);
+        const orchestrator = yield* atAutonomy(thread, "full", { workerModels: [CLAUDE] });
+        const path = nodePath.join(world.dir, "wt-plain");
+        run(world.repo, "worktree", "add", "-b", "fix/plain", path);
+        const plain = yield* runtimes.create({
+          projectRoot: world.repo,
+          checkout: { kind: "worktree", path, branch: "fix/plain", repoRoot: world.repo },
+          title: "Plain",
+          model: ANTIGRAVITY,
+          input: { text: "hello" },
+        });
+        yield* completeTurn(yield* waitSent(plain.id, 1));
+        const worker = yield* spawn(orchestrator, { feature: "claude-hooked" });
+        on = true;
+        const refused = yield* Effect.flip(orchestration.joinWorkspace(plain.id, workspaceId, {}));
+        expect(refused.message).toMatch(
+          /^Antigravity can't run as a worker on this server: its host's policy asks/,
+        );
+        expect((yield* store.getThread(plain.id)).spawnedBy).toBeUndefined();
+        expect(yield* runtimes.status(plain.id)).toBe("idle");
+        const moved = yield* Effect.flip(
+          orchestration.checkModelChange(worker.thread.id, ANTIGRAVITY),
+        );
+        expect(moved.message).toMatch(/^Antigravity can't run as a worker on this server/);
+        yield* orchestration.checkModelChange(worker.thread.id, {
+          agent: "codex",
+          model: "fake-opus",
+        });
       }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
     }),
   );

@@ -496,7 +496,11 @@ Each thread runs its own `agy acp` and drives it over the
 one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
 folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
 not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. `HOME` stays yours, so the commands it runs see your home as usual. Settings →
+rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
+of all but its conversations (and their index), the sign-in method the CLI recorded, its
+installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
+built-in skills included, as on a first start. A write or edit there always comes to you as a card.
+`HOME` stays yours, so the commands it runs see your home as usual. Settings →
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
 
@@ -538,7 +542,8 @@ Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto
 some external connector calls through without a card, so it can't enforce the outward gate that
 Supervised and Publish need. Under those levels, or where a host's decision policy asks before
 actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
-gets the default model. Gram also refuses to open a worker session on it at every point a session
+gets the default model; adopting a thread on it as a worker, or moving a worker onto it, is
+refused with the same reason. Gram also refuses to open a worker session on it at every point a session
 can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
 completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
 alike it runs on Gram's own config folder (above), drops environment variables that would point it
