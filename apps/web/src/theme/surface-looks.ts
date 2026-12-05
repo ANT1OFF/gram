@@ -42,7 +42,6 @@ export function tint(from: string, surface: string, most: number, shift = 0) {
   });
 }
 
-/** A colour at an exact lightness and chroma, in the hue of `from`. */
 const at = (from: string, l: number, c: number) =>
   oklchToHex({ l, c: Math.min(c, Math.max(hexToOklch(from).c, 0.02)), h: hexToOklch(from).h });
 
@@ -51,7 +50,6 @@ const neutral = (surface: string, shift = 0) => {
   return oklchToHex({ l: clamp(base.l + shift, 0, 1), c: Math.min(base.c, 0.004), h: base.h });
 };
 
-/** Glass's own film: near white in light; in dark, a pale film that lightens what is behind it. */
 const film = (from: string, mode: Mode) => at(from, mode === "light" ? 0.985 : 0.82, 0.025);
 
 const by = <T>(mode: Mode, light: T, dark: T) => (mode === "light" ? light : dark);

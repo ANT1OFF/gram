@@ -25,7 +25,6 @@ import { switchTheme } from "@/theme/transition";
 
 import { SettingRow } from "./fields";
 
-/** The top bar follows the sidebar, so the two bars are edited as one. */
 const EDITED_PARTS = ["card", "sidebar"] as const satisfies readonly SurfacePart[];
 
 const PART_LABELS: Record<SurfacePart, string> = {
@@ -149,10 +148,6 @@ export function SurfaceEditor({
   );
 }
 
-/**
- * The built-in looks, each drawn for this palette and gradient: picking one starts the parts from
- * it and clears the person's own values; None leaves only theirs.
- */
 function SurfaceLooks({
   current,
   palette,
@@ -239,7 +234,6 @@ function LookButton({
 
 const keep = (next: SurfacePreset[]) => themeStore.getState().setSurfacePresets(next);
 
-/** The person's saved surface sets: one click puts one back; the current one saves under a name. */
 function SurfacePresets({ stored }: { stored: string }) {
   const presets = useThemeStore((state) => state.surfacePresets);
   const backdrop = useThemeStore((state) => state.backdrop);

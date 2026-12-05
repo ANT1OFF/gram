@@ -9,10 +9,6 @@ import { themeStore, useThemeStore } from "@/theme/store";
 import { SurfaceEditor } from "./surface-styles";
 import { useThemeAttributes } from "./use-theme-prefs";
 
-/**
- * The surface controls floating over the app, so cards, the sidebar and the top bar change where
- * the person is looking. Opened from Settings → Appearance; Escape or the cross closes it.
- */
 const close = () => themeStore.getState().setSurfaceTuner(false);
 
 export function SurfaceTuner() {

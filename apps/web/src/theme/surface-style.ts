@@ -43,7 +43,6 @@ export function textOn(fill: string, palette: Palette) {
   };
 }
 
-/** Coloured text a part shows (status, links, errors), read at 4.5:1 on what it shows. */
 const STATUS_TEXT = [
   "status-needs",
   "status-working",
@@ -55,13 +54,8 @@ const STATUS_TEXT = [
   "accent-text",
   "merged",
 ] as const;
-/** Coloured marks (dots, bars), read at 3:1. */
 const STATUS_MARKS = ["status-needs-mark", "danger", "success", "warning", "info"] as const;
 
-/**
- * The palette's status colours moved until they read on `fill`: a dark sidebar in light mode
- * would otherwise keep light mode's dark amber and red.
- */
 function statusOn(fill: string, palette: Palette): string[] {
   const { colors } = derivePalette(palette);
   const way = luminance(fill) > LIGHT_ENOUGH_FOR_DARK_TEXT ? "darker" : "lighter";
@@ -159,7 +153,6 @@ export function effectiveSurfaces(
   );
 }
 
-/** The top bar looks as the sidebar does: one setting for both bars. */
 const barsAlike = (styles: SurfaceStyles): SurfaceStyles =>
   styles.sidebar ? { ...styles, topbar: styles.sidebar } : styles;
 

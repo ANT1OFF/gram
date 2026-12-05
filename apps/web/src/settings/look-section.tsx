@@ -1,14 +1,11 @@
 import {
   ACCENTS,
   accentColor,
-  CHART_SLOTS,
-  chartColors,
   CUSTOM_GRADIENT_KEYS,
   customFrom,
   customGradient,
   DEFAULT_GRADIENT_TEXTURE,
   GRADIENT_CARDS,
-  derivePalette,
   GRADIENT_TEXTURES,
   GRADIENTS,
   gradientAt,
@@ -23,7 +20,7 @@ import {
   type SurfacesId,
   type GradientTexture,
 } from "@gram/themes";
-import { useId, useState, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { ChoiceCheck } from "@/components/choice-check";
 import { Button } from "@/components/ui/button";
@@ -32,7 +29,6 @@ import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
 import { gradientFor } from "@/theme/backdrop-gradient";
-import { hostTheme } from "@/theme/host-theme";
 import { shownGradientFor } from "@/theme/shown-gradient";
 import { GRADIENT_PALETTES } from "@/theme/gradient-palettes";
 import { themeStore, useThemeStore } from "@/theme/store";
@@ -40,10 +36,8 @@ import { lookById } from "@/theme/surface-looks";
 import { lookGround } from "@/theme/surface-style";
 import { renderedPalette } from "@/theme/backdrop";
 import {
-  formatChartColors,
   formatGradientColors,
   formatSurfaceStyles,
-  parseChartColors,
   parseGradientColors,
   SIDEBAR_ICON_PREFS,
   SIDEBAR_PREFS,
@@ -59,6 +53,7 @@ import { OPTION_GROUP, SEGMENT_ROOMY, SettingRow, Toggle } from "./fields";
 import { GROUP_TITLE, SettingsGroup } from "./settings-group";
 import { SettingDescription } from "./help-tip";
 import { useSettingSearch } from "./search-scope";
+import { ChartColors } from "./chart-colors";
 import { SurfaceStylesRow } from "./surface-styles";
 import { useThemeAttributes } from "./use-theme-prefs";
 
@@ -501,70 +496,6 @@ function OwnGradient({ colors }: { colors: CustomGradient }) {
         </div>
       }
     />
-  );
-}
-
-function ChartColors({
-  stored,
-  palette,
-}: {
-  stored: string | undefined;
-  palette: Palette | undefined;
-}) {
-  const chosen = parseChartColors(stored);
-  const [open, setOpen] = useState(false);
-  if (!palette) return null;
-  const colors = chartColors(
-    palette.mode,
-    derivePalette(palette).colors.accent,
-    chosen,
-    hostTheme()?.chart?.[palette.mode],
-  );
-  const set = (slot: number, color: string | null) => {
-    const next = [...chosen];
-    next[slot] = color;
-    setWithoutCrossfade({ chartColors: formatChartColors(next) });
-  };
-  return (
-    <SettingRow
-      label="Chart colours"
-      description="Series colours for charts in apps that embed Gram. The first follows the accent."
-      keywords={["graph", "chart", "series", "data", "colour", "color", "dashboard"]}
-      testId="chart-colors"
-      {...(chosen.some(Boolean) ? { onReset: () => switchTheme({ chartColors: "" }) } : {})}
-      detail={
-        open ? (
-          <div className="grid gap-3 @min-[36rem]/row:grid-cols-2">
-            {colors.map((color, slot) => (
-              <div key={slot} className="flex items-center gap-3 text-meta text-muted-foreground">
-                <span className="w-14 tabular-nums">Series {slot + 1}</span>
-                <ColorField
-                  label={`Chart colour ${slot + 1}`}
-                  value={color}
-                  onChange={(next) => set(slot, next)}
-                />
-                {chosen[slot] && (
-                  <Button size="sm" variant="ghost" onClick={() => set(slot, null)}>
-                    Default
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : undefined
-      }
-    >
-      <div className="flex items-center gap-2">
-        <div className="flex overflow-hidden rounded-md border border-border-subtle" aria-hidden>
-          {colors.slice(0, CHART_SLOTS).map((color, slot) => (
-            <span key={slot} className="block h-6 w-4" style={{ background: color }} />
-          ))}
-        </div>
-        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Done" : "Customise"}
-        </Button>
-      </div>
-    </SettingRow>
   );
 }
 

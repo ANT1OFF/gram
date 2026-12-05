@@ -36,3 +36,92 @@ export function chartColors(
     }
   });
 }
+
+/** Ready-made sets of the eight series colours, picked in Settings → Appearance → Chart colours. */
+export const CHART_TEMPLATES: readonly { name: string; hint: string; colors: readonly string[] }[] =
+  [
+    {
+      name: "Colour-blind safe",
+      hint: "Okabe and Ito's eight, told apart with any colour vision.",
+      colors: [
+        "#0072b2",
+        "#e69f00",
+        "#009e73",
+        "#cc79a7",
+        "#56b4e9",
+        "#d55e00",
+        "#f0e442",
+        "#999999",
+      ],
+    },
+    {
+      name: "Classic",
+      hint: "Tableau's ten, the first eight: balanced and familiar.",
+      colors: [
+        "#4e79a7",
+        "#f28e2b",
+        "#e15759",
+        "#76b7b2",
+        "#59a14f",
+        "#edc948",
+        "#b07aa1",
+        "#ff9da7",
+      ],
+    },
+    {
+      name: "Vivid",
+      hint: "Saturated and bright, for dashboards read at a glance.",
+      colors: [
+        "#2563eb",
+        "#f97316",
+        "#10b981",
+        "#e11d48",
+        "#8b5cf6",
+        "#f59e0b",
+        "#06b6d4",
+        "#84cc16",
+      ],
+    },
+    {
+      name: "Soft",
+      hint: "ColorBrewer's Set2: gentle, best on dark or over a gradient.",
+      colors: [
+        "#66c2a5",
+        "#fc8d62",
+        "#8da0cb",
+        "#e78ac3",
+        "#a6d854",
+        "#ffd92f",
+        "#e5c494",
+        "#b3b3b3",
+      ],
+    },
+    {
+      name: "Nordic",
+      hint: "Cool and muted, after Nord: calm beside a quiet palette.",
+      colors: [
+        "#5e81ac",
+        "#d08770",
+        "#a3be8c",
+        "#b48ead",
+        "#ebcb8b",
+        "#88c0d0",
+        "#bf616a",
+        "#8fbcbb",
+      ],
+    },
+    {
+      name: "Ink",
+      hint: "Deep and print-like, for light mode and paper looks.",
+      colors: [
+        "#1f3a5f",
+        "#b3541e",
+        "#2e6f40",
+        "#8e3b74",
+        "#a8820a",
+        "#2a7f8f",
+        "#9b2d30",
+        "#5b5f97",
+      ],
+    },
+  ];
