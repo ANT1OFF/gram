@@ -108,8 +108,13 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
   return bubble;
 };
 
+const openTools = async (bubble: Locator) => {
+  const more = bubble.getByTestId("companion-more");
+  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+};
+
 const openTalk = async (bubble: Locator) => {
-  await bubble.hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toBeVisible();
 };
@@ -155,17 +160,17 @@ test("at rest the bubble is only its message box: a reply waits behind a new-rep
   await expect(bubble.getByText(reply)).toHaveCount(0);
 
   await bubble.hover();
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toContainText(reply);
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
 
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-screen").click();
   await expect(bubble.getByTestId("companion-sends")).toContainText("Sends Firefox — PR #1188");
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-screen").click();
   await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
 });
@@ -199,17 +204,25 @@ test("a long reply folds once the pointer leaves, and the box's hover buttons ta
   await expect(history).toHaveCount(0);
 });
 
-test("the box shows no words until typed in; hovering opens its buttons on one line, and typed text still wraps", async ({
+test("the box shows no words until typed in; its buttons sit behind the +, hovering shows none, the + opens them on one line, and typed text still wraps", async ({
   page,
 }) => {
   const bubble = await start(page);
   const input = bubble.getByLabel("Message the orchestrator");
   const tools = bubble.getByTestId("companion-tools");
+  const more = bubble.getByTestId("companion-more");
   await page.mouse.move(5, 790);
   const rest = (await input.boundingBox())!.height;
   await bubble.hover();
+  await expect(tools).toBeHidden();
+  await expect(bubble.getByTestId("companion-attach")).toBeHidden();
+  await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(bubble.getByTestId("companion-attach")).toBeVisible();
   await expect.poll(async () => (await tools.boundingBox())?.width ?? 0).toBeGreaterThan(60);
   expect((await input.boundingBox())!.height).toBeLessThanOrEqual(rest + 1);
+  await more.click();
+  await expect(tools).toBeHidden();
   await expect(bubble.getByText(/Message the orchestrator/u)).toHaveCount(0);
   expect(await input.getAttribute("placeholder")).toBeNull();
 
@@ -252,9 +265,9 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
 
   await expect(row.getByTestId("companion-look")).toHaveCount(0);
   const look = bubble.getByTestId("companion-look");
+  await openTools(bubble);
   await expect(look).toHaveAccessibleName("Look at Firefox — PR #1188");
   await page.evaluate(() => (window as unknown as { fake: { holdNext(): void } }).fake.holdNext());
-  await page.getByTestId("companion-bubble").hover();
   await look.click();
   await bubble
     .getByTestId("companion-look-ask")
@@ -273,7 +286,7 @@ test("a sent message carries what the person is in, shown under it, titles hidde
   await openTalk(bubble);
   const sends = bubble.getByTestId("companion-sends");
   const screen = bubble.getByTestId("companion-screen");
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await screen.click();
   await expect(sends).toContainText("Sends Firefox — PR #1188");
   const input = bubble.getByLabel("Message the orchestrator");
@@ -290,7 +303,7 @@ test("a sent message carries what the person is in, shown under it, titles hidde
   );
   expect(told.hidden).toContain("1Password");
 
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await screen.click();
   await sends.getByRole("button", { name: "Not this time" }).click();
   await expect(sends).toContainText("Not sending what you're in this time");
@@ -304,7 +317,7 @@ test("a sent message carries what the person is in, shown under it, titles hidde
   });
   await input.blur();
   await input.focus();
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await screen.click();
   await expect(sends).toContainText("Sends 1Password, title hidden");
   await input.fill("And now?");
@@ -318,7 +331,7 @@ test("the first look in a thread asks with a card; Don't takes nothing, Allow lo
   page,
 }) => {
   const bubble = await start(page);
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-look").click();
   const ask = bubble.getByTestId("companion-look-ask");
   await expect(ask).toContainText("Look at Firefox — PR #1188?");
@@ -326,7 +339,7 @@ test("the first look in a thread asks with a card; Don't takes nothing, Allow lo
   await expect(ask).toHaveCount(0);
   expect((await calls(page)).look).toBe(0);
 
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-look").click();
   await page.evaluate(() =>
     (window as unknown as { fake: { holdNext: () => void } }).fake.holdNext(),
@@ -348,12 +361,12 @@ test("the first look in a thread asks with a card; Don't takes nothing, Allow lo
 
   const allowed = bubble.getByTestId("companion-look-allowed");
   await expect(allowed).toHaveCount(0);
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-screen").click();
   await expect(allowed).toBeVisible();
   await allowed.getByRole("button", { name: "Stop" }).click();
   await expect(allowed).toHaveCount(0);
-  await page.getByTestId("companion-bubble").hover();
+  await openTools(bubble);
   await bubble.getByTestId("companion-look").click();
   await expect(bubble.getByTestId("companion-look-ask")).toBeVisible();
   expect((await calls(page)).look).toBe(1);
@@ -431,7 +444,7 @@ test("Look is an icon in the message box that shows only while the window it wou
 }) => {
   const bubble = await start(page);
   const look = bubble.locator("form").getByTestId("companion-look");
-  await bubble.hover();
+  await openTools(bubble);
   await expect(look).toBeVisible();
   await expect(look).toHaveAccessibleName("Look at Firefox — PR #1188");
   await expect(look).toHaveText("");
@@ -479,6 +492,7 @@ test("with the chat at its widest, the side panel fits the window's width cap an
     );
   });
   const bubble = await start(page);
+  await openTools(bubble);
   await bubble.getByTestId("companion-activity").click();
   const side = page.getByTestId("companion-side");
   await expect(side).toHaveAttribute("data-tab", "activity");
