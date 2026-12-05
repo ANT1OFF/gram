@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { spawnSync } from "node:child_process";
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -69,6 +70,8 @@ describe("Gram's own Grok Build home", () => {
           GROK_CONFIG_PATH: join(home, "overlay.toml"),
           GROK_CLAUDE_MCPS_ENABLED: "1",
           GROK_FOLDER_TRUST: "0",
+          GROK_MEMORY: "1",
+          GROK_REMEMBER_TOOL_APPROVALS: "1",
           CLAUDE_CONFIG_DIR: join(home, ".claude"),
         });
         const owned = join(data, "grok-owned-home");
@@ -80,6 +83,8 @@ describe("Gram's own Grok Build home", () => {
           "GROK_CONFIG_PATH",
           "GROK_CLAUDE_MCPS_ENABLED",
           "GROK_FOLDER_TRUST",
+          "GROK_MEMORY",
+          "GROK_REMEMBER_TOOL_APPROVALS",
           "CLAUDE_CONFIG_DIR",
         ])
           expect(env, name).not.toHaveProperty(name);
@@ -87,11 +92,18 @@ describe("Gram's own Grok Build home", () => {
           join(home, ".grok", "auth.json"),
         );
         const config = parse(readFileSync(join(owned, ".grok", "config.toml"), "utf8"));
+        expect(config).toMatchObject({
+          ui: { remember_tool_approvals: false },
+          memory: { enabled: false },
+          memory_v2: { enabled: false },
+          shell_environment_policy: { exclude: ["GROK_HOME"] },
+        });
         expect(config["compat"]).toMatchObject({
           claude: { skills: false, rules: false, agents: false, mcps: false, hooks: false },
           cursor: { skills: false, rules: false, agents: false, mcps: false, hooks: false },
         });
         expect(config["shell_environment_policy"]).toEqual({
+          exclude: ["GROK_HOME"],
           set: { HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") },
         });
         expect(statSync(owned).mode & 0o777).toBe(0o700);
@@ -127,6 +139,29 @@ describe("Gram's own Grok Build home", () => {
     }),
   );
 
+  it.effect("never adopts a login file with another name in its place", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = personHome();
+      try {
+        const auth = join(home, ".grok", "auth.json");
+        writeFileSync(auth, "person-session");
+        utimesSync(auth, new Date(1_000_000), new Date(1_000_000));
+        const other = join(home, "other-file");
+        writeFileSync(other, "not a login");
+        yield* prepareOwnedGrokHome(data, home, { HOME: home });
+        const link = join(data, "grok-owned-home", ".grok", "auth.json");
+        rmSync(link);
+        linkSync(other, link);
+        yield* prepareOwnedGrokHome(data, home, { HOME: home });
+        expect(readFileSync(auth, "utf8")).toBe("person-session");
+        expect(readFileSync(other, "utf8")).toBe("not a login");
+        expect(readlinkSync(link)).toBe(auth);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
   it.effect("refuses to run in the person's own Grok home", () =>
     Effect.gen(function* () {
       const { root, home } = personHome();
@@ -155,7 +190,9 @@ describe("Gram's own Grok Build home", () => {
           expect(unowned.permissions.loaded).toBeGreaterThan(0);
           expect(unowned.mcpServers.length).toBeGreaterThan(0);
           const owned = inspect(yield* prepareOwnedGrokHome(data, home, base), work);
-          expect(owned.permissions).toMatchObject({ loaded: 0, sources: [] });
+          expect(owned.permissions.sources).toEqual([
+            `${join(data, "grok-owned-home", ".grok", "config.toml")} (config)`,
+          ]);
           expect(owned.mcpServers).toEqual([]);
         } finally {
           rmSync(root, { recursive: true, force: true });

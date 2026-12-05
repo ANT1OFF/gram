@@ -57,7 +57,7 @@ import {
   antigravityGeminiDir,
   prepareOwnedAntigravityHome,
 } from "../gateway/antigravity-owned-home.ts";
-import { prepareOwnedGrokHome } from "../gateway/grok-owned-home.ts";
+import { grokOwnedHome, prepareOwnedGrokHome } from "../gateway/grok-owned-home.ts";
 import { OpenCodeHost } from "@gram/agents/opencode";
 import { antigravityStatusOf, grokStatusOf } from "./grok-on-host.ts";
 import { hostOpenCodeLive, openCodeStatusOf } from "./opencode-on-host.ts";
@@ -156,6 +156,7 @@ const hostAgents = (
             ? Layer.empty
             : GrokHostLive({
                 ownedHome: (userEnv) => prepareOwnedGrokHome(codexData, homedir(), userEnv),
+                homeFolder: grokOwnedHome(codexData),
               }),
         ),
         Layer.provide(

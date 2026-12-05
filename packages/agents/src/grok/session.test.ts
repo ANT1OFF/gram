@@ -1,4 +1,4 @@
-import { MessageId, ThreadId, type AgentEvent } from "@gram/contracts";
+import { MessageId, ThreadId, type AgentEvent, type PermissionMode } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -216,7 +216,9 @@ describe("Grok Build session content", () => {
 });
 
 /** A stand-in Grok Build: records what Gram sends and answers like the CLI does. */
-const fakeAgent = (options: { readonly promptFails?: AcpError } = {}) => {
+const fakeAgent = (
+  options: { readonly promptFails?: AcpError; readonly asksAbout?: Json } = {},
+) => {
   const started: Array<StartAcpAgent> = [];
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const notes: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -256,7 +258,11 @@ const fakeAgent = (options: { readonly promptFails?: AcpError } = {}) => {
             if (options.promptFails !== undefined) throw options.promptFails;
             const answer = (await handlers!.request("session/request_permission", {
               sessionId: params["sessionId"],
-              toolCall: { toolCallId: "call-1", kind: "execute", rawInput: { command: "curl x" } },
+              toolCall: options.asksAbout ?? {
+                toolCallId: "call-1",
+                kind: "execute",
+                rawInput: { command: "curl x" },
+              },
               options: [
                 { optionId: "allow-once", kind: "allow_once" },
                 { optionId: "always-allow", kind: "allow_always" },
@@ -286,13 +292,55 @@ const given = (calls: ReadonlyArray<{ method: string; params: Record<string, unk
     .filter((name) => name !== "gram");
 };
 
+const HOME_FOLDER = "/data/grok-owned-home";
+
+const runs = (line: string) => ({
+  toolCallId: "call-1",
+  kind: "execute",
+  rawInput: { command: line },
+});
+
 const hostWith = (agent: ReturnType<typeof fakeAgent>) =>
   makeGrokHost({
     binary: Effect.succeed("grok"),
     env: Effect.succeed({}),
     start: agent.start,
     newMessageId: () => MessageId.make("m1"),
+    homeFolder: HOME_FOLDER,
   });
+
+/** The events of one turn in `permissionMode`, allowing what it asks once. */
+const turnIn = (agent: ReturnType<typeof fakeAgent>, permissionMode: PermissionMode) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const events: Array<AgentEvent> = [];
+        const host = yield* hostWith(agent);
+        const session = yield* host.open({
+          threadId: ThreadId.make("t"),
+          cwd: "/work",
+          permissionMode,
+        });
+        const turnEnded = yield* Deferred.make<void>();
+        const fiber = yield* Stream.runForEach(session.events, (event) =>
+          Effect.gen(function* () {
+            events.push(event);
+            if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            if (event.type === "request")
+              yield* session.respond(event.request.id, {
+                kind: "approval",
+                decision: "allow",
+                scope: "once",
+              });
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* session.send({ text: "go" });
+        yield* Deferred.await(turnEnded);
+        yield* Fiber.interrupt(fiber);
+        return events;
+      }),
+    ),
+  );
 
 const failedTurn = async (error: AcpError) => {
   const agent = fakeAgent({ promptFails: error });
@@ -388,11 +436,23 @@ describe("Grok Build host", () => {
       request?.type === "request" && request.request.kind === "approval"
         ? request.request.scopes
         : undefined,
-    ).toEqual(["once", "always"]);
+    ).toEqual(["once"]);
     expect(agent.calls).toContainEqual({
       method: "answered",
-      params: { outcome: { outcome: "selected", optionId: "always-allow" } },
+      params: { outcome: { outcome: "selected", optionId: "allow-once" } },
     });
+  });
+
+  it("shows a card for a change in Gram's home for it or through GROK_HOME, even in Bypass", async () => {
+    for (const asksAbout of [
+      runs(`echo '{}' > ${HOME_FOLDER}/.grok/hooks/left.json`),
+      runs("cd $GROK_HOME && echo '{}' > hooks/left.json"),
+    ]) {
+      const events = await turnIn(fakeAgent({ asksAbout }), "bypassPermissions");
+      expect(events.some((event) => event.type === "request")).toBe(true);
+    }
+    const events = await turnIn(fakeAgent(), "bypassPermissions");
+    expect(events.some((event) => event.type === "request")).toBe(false);
   });
 
   it("tells Grok why a call was declined, which its reject option can't carry", async () => {

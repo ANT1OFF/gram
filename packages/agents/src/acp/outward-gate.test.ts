@@ -90,11 +90,11 @@ const observe = (agent: AcpKind, outwardGate: OutwardGate, permissionMode: Permi
           Stream.runForEach((event) => {
             if (event.type !== "request" || event.request.kind !== "approval") return Effect.void;
             cards.push(event.request.toolUseId ?? "");
-            const durable = agent === "grok" && event.request.toolUseId === "merge";
-            if (durable) expect(event.request.scopes).toContain("always");
+            const lasting = agent === "grok" && event.request.toolUseId === "merge";
+            expect(event.request.scopes).not.toContain("always");
             return session.respond(event.request.id, {
               kind: "approval",
-              ...(durable
+              ...(lasting
                 ? { decision: "allow", scope: "always" }
                 : { decision: "deny", scope: "once" }),
             });
@@ -130,7 +130,7 @@ describe.each(["antigravity", "grok"] as const)("%s under the outward gate", (ag
           selected(
             expectedCards.includes(id)
               ? agent === "grok" && id === "merge"
-                ? "always"
+                ? "once"
                 : "deny"
               : denied
                 ? "deny"
