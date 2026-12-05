@@ -12,6 +12,12 @@ export const WINDOW_INSET = 12;
 
 const FIT_WAIT_MS = 400;
 
+const HIDDEN_DRAWN_FRAMES = 4;
+
+const afterFrames = async (count: number): Promise<void> => {
+  for (let frame = 0; frame < count; frame += 1) await painted();
+};
+
 const holdUntilFitted = (size: { width: number; height: number }, moves: boolean): (() => void) => {
   const root = document.documentElement;
   const fitted = () => window.innerWidth + 1 >= size.width && window.innerHeight + 1 >= size.height;
@@ -116,11 +122,9 @@ export function useWindowFit(
         bridge.fit(request);
         return;
       }
-      void painted()
-        .then(painted)
-        .then(() => {
-          if (mine === asked && !stopped) bridge.fit(request);
-        });
+      void afterFrames(HIDDEN_DRAWN_FRAMES).then(() => {
+        if (mine === asked && !stopped) bridge.fit(request);
+      });
     };
     const observer = new ResizeObserver(fit);
     const watch = () => {
