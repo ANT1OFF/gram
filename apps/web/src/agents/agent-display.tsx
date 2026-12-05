@@ -36,10 +36,11 @@ const displayOf = (agent: string): AgentDisplay | undefined =>
   isAgentKind(agent) ? AGENT_DISPLAY[agent] : undefined;
 
 /**
- * An agent's mark, in its provider's brand colour: Claude's orange, OpenAI's black or white. The
- * colour says whose it is, never a status, and a `text-*` class in `className` replaces it where a
- * mark has to step back. Decorative next to its name; `labelled` where it stands alone, so it is
- * the name to a screen reader. A kind this build doesn't know gets a plug in the text colour.
+ * An agent's mark, in its provider's brand colour: Claude's orange, OpenAI's black or white,
+ * Antigravity's own gradient. The colour says whose it is, never a status, and a `text-*` class in
+ * `className` replaces it where a mark has to step back (not Antigravity's, whose colours are
+ * fixed). Decorative next to its name; `labelled` where it stands alone, so it is the name to a
+ * screen reader. A kind this build doesn't know gets a plug in the text colour.
  */
 export function AgentIcon({
   agent,
