@@ -10,7 +10,7 @@ import {
 } from "@gram/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, RefreshCw } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
@@ -29,7 +29,6 @@ import { agoText } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { spin } from "@/motion";
-import { AddConnectorForm } from "@/panels/connector-add-form";
 import { ConnectorTools } from "@/panels/connector-details";
 import {
   connectorMatrix,
@@ -50,6 +49,10 @@ import { SettingsGroup, SETTINGS_STACK } from "./settings-group";
 import { SharedServersSection, ShareStrip, useSharedServers } from "./shared-servers-section";
 import { draftFromPaste, shareable } from "./shared-servers-model";
 import { useFeature } from "./use-diagnostics";
+
+const AddConnectorForm = lazy(() =>
+  import("@/panels/connector-add-form").then((form) => ({ default: form.AddConnectorForm })),
+);
 
 const EVERY_PROJECT = "user-wide";
 
@@ -509,18 +512,20 @@ export function ConnectorsSettings() {
                   {adding.note}
                 </p>
               )}
-              <AddConnectorForm
-                key={`${adding.target ?? "new"}:${adding.draft?.name ?? ""}`}
-                cwd={cwd}
-                agent={adding.target}
-                initial={adding.draft}
-                onCancel={() => setAdding(undefined)}
-                onAdded={(message) => {
-                  setAdding(undefined);
-                  setNotice(message);
-                  void refresh();
-                }}
-              />
+              <Suspense fallback={null}>
+                <AddConnectorForm
+                  key={`${adding.target ?? "new"}:${adding.draft?.name ?? ""}`}
+                  cwd={cwd}
+                  agent={adding.target}
+                  initial={adding.draft}
+                  onCancel={() => setAdding(undefined)}
+                  onAdded={(message) => {
+                    setAdding(undefined);
+                    setNotice(message);
+                    void refresh();
+                  }}
+                />
+              </Suspense>
             </div>
           )}
           {notice && (
