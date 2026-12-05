@@ -60,3 +60,26 @@ describe("gatedRoleRefusal", () => {
     },
   );
 });
+
+describe("workerModelVerdict under the decision hook", () => {
+  it.each(["antigravity", "grok", "claude", "codex"] as const)(
+    "%s at Full with the hook on",
+    (agent) => {
+      const verdict = workerModelVerdict({
+        model: { agent, model: "synthetic" },
+        autonomy: "full",
+        mode: "bypassPermissions",
+        hasGatewayProfile: true,
+        gateReady: true,
+        gateHoldsInMode: gateHoldsIn(agent, "bypassPermissions"),
+        hooked: true,
+      });
+      if (agent === "antigravity" || agent === "grok")
+        expect(verdict).toMatchObject({
+          ok: false,
+          reason: expect.stringMatching(/host's policy asks before actions leave the machine/),
+        });
+      else expect(verdict).toEqual({ ok: true });
+    },
+  );
+});

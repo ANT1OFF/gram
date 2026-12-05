@@ -171,7 +171,9 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
           return {};
       }
     },
-    notify: () => {},
+    notify: (method: string) => {
+      methods.push(method);
+    },
     ended: new Promise<string>(() => {}),
     pid: 1,
     stop: async () => {},
@@ -281,12 +283,22 @@ describe.skipIf(!hasGit || process.platform === "win32")(
             })) as { readonly delivered: string; readonly note?: string };
             expect(sent.delivered).toBe("queued");
             expect(sent.note).toMatch(/Antigravity takes no messages mid-turn.*next turn/);
+            // Asked to interrupt, it is queued too: the turn runs on, and the sender is told so.
+            const interrupting = (yield* orchestrator.callTool("send_message", {
+              threadId: spawned.threadId,
+              message: "Stop and look at the queue first.",
+              mode: "interrupt",
+            })) as { readonly delivered: string; readonly note?: string };
+            expect(interrupting.delivered).toBe("queued");
+            expect(interrupting.note).toMatch(/wasn't interrupted and keeps running; stop_thread/);
+            expect(agy.methods).not.toContain("session/cancel");
             held.resolve();
             yield* waitReal(
               "the queued message's turn",
               Effect.sync(() => seen["done"] !== undefined),
             );
             expect(agy.prompts[1]).toContain("Also cover the retry path.");
+            expect(agy.prompts[1]).toContain("Stop and look at the queue first.");
 
             // The report reaches the orchestrator in its digest.
             // Its progress report already woke the orchestrator; that turn ends first.

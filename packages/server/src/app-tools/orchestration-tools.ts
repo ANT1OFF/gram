@@ -385,7 +385,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
           delivered = result.queued ? "queued" : "sent";
           if (result.queued && steer && target.capabilities?.steer === false) {
             notes.push(
-              `${AGENT_NAMES[target.thread.model.agent]} takes no messages mid-turn, so this one wasn't steered: it was queued for its next turn.`,
+              `${AGENT_NAMES[target.thread.model.agent]} takes no messages mid-turn, so this one wasn't steered: it was queued for its next turn.${
+                asked === "interrupt"
+                  ? " Its current turn wasn't interrupted and keeps running; stop_thread stops it."
+                  : ""
+              }`,
             );
           } else if (result.queued && (mode === "steer" || mode === "interrupt")) {
             notes.push("That thread can't be steered right now, so the message was queued.");
