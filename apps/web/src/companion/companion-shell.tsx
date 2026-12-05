@@ -3,8 +3,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
-import { useExternalSync, useSubscription } from "@/lib/effects";
-import { useDebounced } from "@/lib/timers";
+import { useSubscription } from "@/lib/effects";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -17,7 +16,6 @@ import { useThreadsStore } from "@/stores/threads";
 import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
 import { AskSlot, AskStack } from "./companion-asks";
-import { CompanionIcon } from "./companion-glyphs";
 import { LookingMark, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
@@ -45,7 +43,6 @@ import {
   workersLine,
   excerpt,
   answerIn,
-  replyKey,
   type ActiveTool,
   type CompanionPlan,
   type CompanionTask,
@@ -243,15 +240,7 @@ function Bubble({
   const api = useApi();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
-  const [talk, setTalk] = useState(false);
   const [inside, setInside] = useState(false);
-  const [left, setLeft] = useState(false);
-  const fold = useDebounced(talk && left, FOLD_MS);
-  if (fold && talk && left) setTalk(false);
-  const toggleTalk = () => {
-    setTalk(!talk);
-    setLeft(false);
-  };
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -296,34 +285,16 @@ function Bubble({
       data-thread-id={target?.thread.id}
       data-pointer-inside={inside || undefined}
       aria-label="Gram companion"
-      data-talk={talk || undefined}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
-        setInside(true);
-        setLeft(false);
+        if (event.pointerType === "mouse") setInside(true);
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse") return;
-        setInside(false);
-        setLeft(true);
+        if (event.pointerType === "mouse") setInside(false);
       }}
-      style={
-        talk || target === undefined
-          ? sizedStyle(sized)
-          : sized === undefined
-            ? undefined
-            : { width: sized.width, maxWidth: "none" }
-      }
+      style={sizedStyle(sized)}
       className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
     >
-      <ResizeGrip
-        surface="chat"
-        onStart={() => {
-          setTalk(true);
-          setLeft(false);
-        }}
-        onEnd={() => setLeft(false)}
-      />
+      <ResizeGrip surface="chat" />
       <div ref={setSlot} className="contents" />
       <AskStack needs={asked} namesWorkspace={all} />
       <Peek
@@ -336,14 +307,6 @@ function Bubble({
         working={working}
         icons={
           <>
-            {target !== undefined && (
-              <ReplyIcon
-                threadId={target.thread.id}
-                focused={focus !== undefined}
-                talk={talk}
-                onToggle={toggleTalk}
-              />
-            )}
             <LookingMark />
             <Side.SideChip {...side} />
           </>
@@ -353,18 +316,16 @@ function Bubble({
       <div
         className={cn(
           "flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden",
-          sized !== undefined && (talk || target === undefined) && "flex-1",
+          sized !== undefined && "flex-1",
         )}
       >
         {focus !== undefined && target === undefined ? null : target !== undefined ? (
-          talk && (
-            <Exchange
-              sized={sized !== undefined}
-              summary={target}
-              onOpen={openFull}
-              focused={focus !== undefined}
-            />
-          )
+          <Exchange
+            sized={sized !== undefined}
+            summary={target}
+            onOpen={openFull}
+            focused={focus !== undefined}
+          />
         ) : workspace !== undefined ? (
           <div className="flex flex-col items-start gap-2 text-body text-muted-foreground">
             <span>No orchestrator runs in {workspace.workspace.name} yet.</span>
@@ -385,20 +346,12 @@ function Bubble({
             summary={target}
             label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
             tools={
-              <>
-                <TalkTool
-                  threadId={target.thread.id}
-                  focused={focus !== undefined}
-                  talk={talk}
-                  onToggle={toggleTalk}
-                />
-                <ActivityTool
-                  threadId={target.thread.id}
-                  working={working}
-                  plan={plan}
-                  tasks={open}
-                />
-              </>
+              <ActivityTool
+                threadId={target.thread.id}
+                working={working}
+                plan={plan}
+                tasks={open}
+              />
             }
             to={
               focus === undefined && all && workspace !== undefined
@@ -421,66 +374,10 @@ function Bubble({
   );
 }
 
-const FOLD_MS = 900;
-
 const useHistory = (threadId: ThreadId, focused: boolean) => {
   const messages = useThreadFeed(threadId, (s) => s.messages);
   return focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
 };
-
-function ReplyIcon({
-  threadId,
-  focused,
-  talk,
-  onToggle,
-}: {
-  threadId: ThreadId;
-  focused: boolean;
-  talk: boolean;
-  onToggle: () => void;
-}) {
-  const key = replyKey(threadId, useHistory(threadId, focused));
-  const fresh = useCompanion((s) => key !== undefined && !s.seen.includes(key));
-  useExternalSync(() => {
-    if (talk && fresh && key !== undefined) useCompanion.getState().see([key]);
-  }, [talk, fresh, key]);
-  if (!fresh && !talk) return null;
-  return (
-    <CompanionIcon
-      kind="reply"
-      label={talk ? "Fold the talk" : "New reply"}
-      mark={fresh && !talk ? "new" : undefined}
-      pressed={talk}
-      testId="companion-reply-icon"
-      onClick={onToggle}
-    />
-  );
-}
-
-function TalkTool({
-  threadId,
-  focused,
-  talk,
-  onToggle,
-}: {
-  threadId: ThreadId;
-  focused: boolean;
-  talk: boolean;
-  onToggle: () => void;
-}) {
-  const any = useHistory(threadId, focused).length > 0;
-  if (!any) return null;
-  return (
-    <CompanionIcon
-      kind="reply"
-      label={talk ? "Fold the talk" : "Show the talk"}
-      pressed={talk}
-      testId="companion-talk"
-      onClick={onToggle}
-      className="companion-tool"
-    />
-  );
-}
 
 function Exchange({
   sized,

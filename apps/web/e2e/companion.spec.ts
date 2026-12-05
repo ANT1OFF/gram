@@ -147,9 +147,6 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   await expect(bubble.getByTestId("companion-history")).toBeVisible();
   await expect(bubble.getByTestId("companion-task")).toHaveCount(0);
   await expect(bubble.getByTestId("companion-peek")).toHaveCount(0);
@@ -207,8 +204,6 @@ test("a shared mock is a compact card that opens beside the chat, and Pick sends
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
   const card = page.getByTestId("companion-card").filter({ hasText: "Empty state" });
-  await expect(card).toHaveCount(0);
-  await page.getByTestId("companion-reply-icon").click();
   await expect(card).toHaveAttribute("data-kind", "mock");
   await card.click();
   const side = page.getByTestId("companion-side");
@@ -440,8 +435,6 @@ test("asks stack at the top of the chat, newest first, folded to one card until 
   const cards = stack.getByTestId("companion-ask");
   await expect(cards).toHaveCount(1);
 
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   const top = (await stack.boundingBox())!;
   const history = (await bubble.getByTestId("companion-history").boundingBox())!;
   expect(top.y + top.height).toBeLessThanOrEqual(history.y);
@@ -527,8 +520,6 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const before = (await bubble.boundingBox())!;
   const handle = bubble.getByTestId("companion-resize");
@@ -547,8 +538,6 @@ test("the chat resizes from its free corner, keeps the size after a reload, and 
   await page.reload();
   await page.getByTestId("companion-avatar").click();
   await expect(bubble).toBeVisible();
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   await settled(bubble);
   const kept = (await bubble.boundingBox())!;
   expect(Math.abs(kept.width - after.width)).toBeLessThan(2);
@@ -872,8 +861,6 @@ test("an idle chat shows no status icon: no idle glyph on the top line, no task 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await openTools(bubble);
-  await bubble.getByTestId("companion-talk").click();
   const history = bubble.getByTestId("companion-history");
   await expect(history).toBeVisible();
   await expect(history.getByTestId("companion-ending")).toHaveCount(0);
@@ -882,9 +869,10 @@ test("an idle chat shows no status icon: no idle glyph on the top line, no task 
   if ((await working.count()) > 0) await expect(working).toHaveAttribute("data-running", "true");
 });
 
-test("the chat's corner grip is there at rest; dragging it opens the talk at the new size, which stays after the drag", async ({
+test("the talk is open whenever the chat is, with no button to fold it; a dragged size holds after the pointer leaves and a click elsewhere", async ({
   page,
 }) => {
+  await page.clock.install();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/t/t-docs");
   await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -892,7 +880,11 @@ test("the chat's corner grip is there at rest; dragging it opens the talk at the
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await expect(bubble).toBeVisible();
-  await expect(bubble.getByTestId("companion-history")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-history")).toBeVisible();
+  await bubble.getByTestId("companion-more").click();
+  await expect(bubble.getByTestId("companion-talk")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-reply-icon")).toHaveCount(0);
+  await expect(bubble.getByRole("button", { name: /fold the talk/iu })).toHaveCount(0);
   const handle = bubble.getByTestId("companion-resize");
   await handle.hover();
   const grip = (await handle.boundingBox())!;
@@ -902,11 +894,17 @@ test("the chat's corner grip is there at rest; dragging it opens the talk at the
     steps: 8,
   });
   await page.mouse.up();
-  await expect(bubble.getByTestId("companion-history")).toBeVisible();
   const after = (await bubble.boundingBox())!;
   expect(after.width).toBeGreaterThan(pressed.width + 60);
   expect(after.height).toBeGreaterThan(pressed.height + 60);
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem("gram.companion") ?? ""))
     .toMatch(/"chat":\{"width":\d+,"height":\d+\}/u);
+  await page.mouse.click(8, 8);
+  await page.mouse.move(640, 8);
+  await page.clock.runFor(1500);
+  await expect(bubble.getByTestId("companion-history")).toBeVisible();
+  const kept = (await bubble.boundingBox())!;
+  expect(Math.abs(kept.width - after.width)).toBeLessThan(2);
+  expect(Math.abs(kept.height - after.height)).toBeLessThan(2);
 });
