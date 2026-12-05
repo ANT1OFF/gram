@@ -1,86 +1,168 @@
-import { randomBytes } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { realPathOrOwned } from "@gram/git";
+import type { Stats } from "node:fs";
+import { stat } from "node:fs/promises";
+import {
+  entryIn,
+  holdIn,
+  holdTrusted,
+  namesIn,
+  type OwnedFolder,
+  removeIn,
+  stillIn,
+  writeIn,
+} from "./owned-tree.ts";
 
-const found = (path: string) => lstat(path).catch(() => undefined);
+/** A home of Gram's own for a CLI, and the config folder in it, held while Gram prepares them. */
+export interface OwnedHome {
+  readonly home: OwnedFolder;
+  readonly config: OwnedFolder;
+  /** Fails unless both are still the folders held, reached from the data folder without a link. */
+  readonly verify: () => Promise<void>;
+}
 
-const removeUnlessRealFolder = async (path: string): Promise<void> => {
-  const at = await found(path);
-  if (at !== undefined && !at.isDirectory()) await rm(path, { force: true });
-};
+const resetting = new Map<string, Promise<unknown>>();
 
 /**
- * Makes `config`, inside `home`, a private folder of Gram's own, refusing when it is the person's
- * own `native` one. A link standing in for either folder is removed, so nothing Gram does there
- * reaches the folder it pointed at.
+ * Runs `prepare` on Gram's home `homeName` in `dataDir` and its config folder `configName`, held as
+ * private folders of Gram's own (a link standing in for either is removed, never followed), one
+ * preparation of that home at a time. Refuses when the config folder is the person's own `native`
+ * one.
  */
-export const ownedConfigFolder = async (
-  home: string,
-  config: string,
+export const withOwnedHome = async <T>(
+  dataDir: string,
+  homeName: string,
+  configName: string,
   native: string,
-): Promise<void> => {
-  await removeUnlessRealFolder(home);
-  await removeUnlessRealFolder(config);
-  if ((await realPathOrOwned(native)) === (await realPathOrOwned(config)))
-    throw new Error("Native and owned homes coincide");
-  await mkdir(config, { recursive: true, mode: 0o700 });
-  await chmod(home, 0o700);
-  await chmod(config, 0o700);
+  prepare: (owned: OwnedHome) => Promise<T>,
+): Promise<T> => {
+  const key = `${dataDir}\0${homeName}`;
+  const before = resetting.get(key) ?? Promise.resolve();
+  const run = before
+    .catch(() => {})
+    .then(async () => {
+      const data = await holdTrusted(dataDir);
+      const held: Array<OwnedFolder> = [data];
+      try {
+        const home = await holdIn(data, homeName, true);
+        if (home === undefined) throw new Error(`${homeName} could not be made`);
+        held.push(home);
+        const config = await holdIn(home, configName, true);
+        if (config === undefined) throw new Error(`${configName} could not be made`);
+        held.push(config);
+        const theirs = await stat(native).catch(() => undefined);
+        if (theirs !== undefined && theirs.dev === config.id.dev && theirs.ino === config.id.ino)
+          throw new Error("Native and owned homes coincide");
+        return await prepare({
+          home,
+          config,
+          verify: async () => {
+            await stillIn(data, homeName, home);
+            await stillIn(home, configName, config);
+          },
+        });
+      } finally {
+        for (const folder of held.toReversed()) await folder.close();
+      }
+    });
+  resetting.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (resetting.get(key) === run) resetting.delete(key);
+  }
 };
 
 /**
- * Writes `content` to `file`, readable by its owner alone, in a folder made private if new. The
- * file is replaced, never written through, so a link left in its place can't carry the write
- * elsewhere.
+ * Writes `content` to `rel` (`/`-separated) in `root`, readable by its owner alone, making the
+ * folders on the way private ones of Gram's own. Nothing on the way is followed through a link,
+ * and the file is replaced, never written through, so nothing standing in for either can carry
+ * the write elsewhere. Fails unless the folders are still those held once it is written.
  */
-export const writePrivate = async (file: string, content: string): Promise<void> => {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+export const writePrivate = async (
+  root: OwnedFolder,
+  rel: string,
+  content: string,
+): Promise<void> => {
+  const steps = rel.split("/");
+  const name = steps.pop()!;
+  const chain: Array<{ parent: OwnedFolder; name: string; folder: OwnedFolder }> = [];
   try {
-    await writeFile(temp, content, { mode: 0o600, flag: "wx" });
-    await chmod(temp, 0o600);
-    await rename(temp, file);
+    let at = root;
+    for (const each of steps) {
+      const folder = await holdIn(at, each, true);
+      if (folder === undefined) throw new Error(`${each} could not be made`);
+      chain.push({ parent: at, name: each, folder });
+      at = folder;
+    }
+    await writeIn(at, name, content);
+    for (const link of chain) await stillIn(link.parent, link.name, link.folder);
   } finally {
-    await rm(temp, { force: true });
+    for (const link of chain.toReversed()) await link.folder.close();
   }
 };
 
 /** What `keepOnly` keeps at a path: a real folder and all in it, or a regular file. */
 export type Kept = "folder" | "file";
 
+const literal = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
+const stepPattern = (step: string) =>
+  new RegExp(`^${step.split("*").map(literal).join(".*")}$`, "s");
+
+const matcher = (paths: ReadonlyArray<string>) => {
+  const patterns = paths.map((path) => path.split("/").map(stepPattern));
+  return (rel: string): ReadonlyArray<number> => {
+    const steps = rel.split("/");
+    return patterns.flatMap((pattern, index) =>
+      pattern.length === steps.length && pattern.every((step, at) => step.test(steps[at]!))
+        ? [index]
+        : [],
+    );
+  };
+};
+
+const keeps = (want: Kept, found: Stats) =>
+  want === "folder" ? found.isDirectory() : found.isFile();
+
 /**
- * Empties `root` of everything but the `kept` paths in it (relative, `/`-separated), each only
- * while it is what `kept` says. A folder on the way to a kept path is kept only while it is a real
- * folder, and only for what is kept in it. Links are removed, never followed.
+ * Empties `root` of everything but the `kept` paths in it (relative, `/`-separated, where `*` in a
+ * step matches any part of a name), each only while it is what `kept` says. A folder on the way to
+ * a kept path is kept only while it is a real folder, and only for what is kept in it; it is made
+ * private again (0700) on the way, so one an agent made unreadable is still swept. Links are
+ * removed, never followed. Any failure but a name gone meanwhile fails the whole reset.
  */
 export const keepOnly = async (
-  root: string,
+  root: OwnedFolder,
   kept: Readonly<Record<string, Kept>>,
 ): Promise<void> => {
-  const ways = new Set(
-    Object.keys(kept).flatMap((path) =>
-      path
-        .split("/")
-        .slice(0, -1)
-        .map((_, at, steps) => steps.slice(0, at + 1).join("/")),
+  const entries = Object.entries(kept);
+  const keptAt = matcher(entries.map(([path]) => path));
+  const wayAt = matcher([
+    ...new Set(
+      entries.flatMap(([path]) =>
+        path
+          .split("/")
+          .slice(0, -1)
+          .map((_, at, steps) => steps.slice(0, at + 1).join("/")),
+      ),
     ),
-  );
-  const sweep = async (dir: string, prefix: string): Promise<void> => {
-    const names = await readdir(dir).catch(() => []);
-    for (const name of names) {
-      const path = join(dir, name);
+  ]);
+  const sweep = async (folder: OwnedFolder, prefix: string): Promise<void> => {
+    for (const name of await namesIn(folder)) {
       const rel = prefix === "" ? name : `${prefix}/${name}`;
-      const at = await found(path);
-      if (at === undefined) continue;
-      const want = kept[rel];
-      if (want === "folder" && at.isDirectory()) continue;
-      if (want === "file" && at.isFile()) continue;
-      if (want === undefined && ways.has(rel) && at.isDirectory()) {
-        await sweep(path, rel);
+      const found = await entryIn(folder, name);
+      if (found === undefined) continue;
+      if (keptAt(rel).some((index) => keeps(entries[index]![1], found))) continue;
+      if (wayAt(rel).length > 0 && found.isDirectory()) {
+        const child = await holdIn(folder, name);
+        if (child === undefined) continue;
+        try {
+          await sweep(child, rel);
+        } finally {
+          await child.close();
+        }
         continue;
       }
-      await rm(path, { recursive: true, force: true });
+      await removeIn(folder, name);
     }
   };
   await sweep(root, "");

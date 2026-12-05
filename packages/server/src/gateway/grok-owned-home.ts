@@ -2,7 +2,7 @@ import { lstat, readlink, rename, rm, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import { stringify } from "smol-toml";
-import { envWithout, ownedConfigFolder, writePrivate } from "./owned-home.ts";
+import { envWithout, withOwnedHome, writePrivate } from "./owned-home.ts";
 
 const COMPAT_CELLS = ["skills", "rules", "agents", "mcps", "hooks"] as const;
 
@@ -68,16 +68,25 @@ export const prepareOwnedGrokHome = (
       const source = resolve(env["GROK_HOME"] ?? join(realHome, ".grok"));
       const target = resolve(dataDir, "grok-owned-home");
       const grokHome = join(target, ".grok");
-      await ownedConfigFolder(target, grokHome, source);
-      const auth = join(source, "auth.json");
-      const link = join(grokHome, "auth.json");
-      if ((await readlink(link).catch(() => undefined)) !== auth) {
-        await keepRotatedLogin(link, auth);
-        await symlink(auth, link, "file");
-      }
-      await writePrivate(
-        join(grokHome, "config.toml"),
-        stringify(ownedGrokConfig(realHome, env["CLAUDE_CONFIG_DIR"])),
+      await withOwnedHome(
+        dataDir,
+        "grok-owned-home",
+        ".grok",
+        source,
+        async ({ config, verify }) => {
+          const auth = join(source, "auth.json");
+          const link = join(grokHome, "auth.json");
+          if ((await readlink(link).catch(() => undefined)) !== auth) {
+            await keepRotatedLogin(link, auth);
+            await symlink(auth, link, "file");
+          }
+          await writePrivate(
+            config,
+            "config.toml",
+            stringify(ownedGrokConfig(realHome, env["CLAUDE_CONFIG_DIR"])),
+          );
+          await verify();
+        },
       );
       return { ...envWithout(env, isInheritedGrokConfig), HOME: target, GROK_HOME: grokHome };
     } catch {

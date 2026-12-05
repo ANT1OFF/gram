@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
-import { envWithout, keepOnly, type Kept, ownedConfigFolder, writePrivate } from "./owned-home.ts";
+import { envWithout, keepOnly, type Kept, withOwnedHome, writePrivate } from "./owned-home.ts";
 
 /** The folder in Gram's data folder that Gram's Antigravity keeps its config and sessions in. */
 export const ANTIGRAVITY_OWNED_HOME = "antigravity-owned-home";
@@ -36,9 +36,11 @@ export const ownedAntigravitySettings = () => ({
 /**
  * What Gram's Antigravity config folder keeps from one start to the next, by path inside it: the
  * sessions Gram resumes (each conversation, its artifacts, and the index `session/list` reads), the
- * sign-in method the CLI recorded (which sign-in it uses, never a token: that stays in the OS
- * keyring), the CLI's installation id, and its logs and crash reports, which it only writes. None
- * of these is read as settings, permission rules, hooks, servers, plugins, skills or rules.
+ * sign-in method the CLI recorded (whether it signs in with Google or a `GEMINI_API_KEY` in its
+ * environment, never a token: that stays in the OS keyring, or without one under the person's own
+ * `~/.config/antigravity`), the CLI's installation id, and its logs and crash reports, which it
+ * only writes. None of these is read as settings, permission rules, hooks, servers, plugins,
+ * skills or rules.
  */
 export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
   "antigravity-cli/conversations": "folder",
@@ -71,20 +73,25 @@ export const prepareOwnedAntigravityHome = (
   Effect.promise(async () => {
     try {
       const realHome = env["HOME"] ?? home;
-      const geminiDir = antigravityGeminiDir(dataDir);
-      await ownedConfigFolder(
-        resolve(dataDir, ANTIGRAVITY_OWNED_HOME),
-        geminiDir,
+      await withOwnedHome(
+        dataDir,
+        ANTIGRAVITY_OWNED_HOME,
+        ".gemini",
         resolve(realHome, ".gemini"),
-      );
-      await keepOnly(geminiDir, KEPT_ANTIGRAVITY_STATE);
-      await writePrivate(
-        join(geminiDir, "antigravity-cli", "settings.json"),
-        `${JSON.stringify(ownedAntigravitySettings(), null, 2)}\n`,
-      );
-      await writePrivate(
-        join(geminiDir, "config", "mcp_config.json"),
-        `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+        async ({ config, verify }) => {
+          await keepOnly(config, KEPT_ANTIGRAVITY_STATE);
+          await writePrivate(
+            config,
+            "antigravity-cli/settings.json",
+            `${JSON.stringify(ownedAntigravitySettings(), null, 2)}\n`,
+          );
+          await writePrivate(
+            config,
+            "config/mcp_config.json",
+            `${JSON.stringify({ mcpServers: {} }, null, 2)}\n`,
+          );
+          await verify();
+        },
       );
       return envWithout(env, isInheritedAntigravityConfig);
     } catch {

@@ -167,6 +167,22 @@ describe("Antigravity and a workspace's own .agents folder", () => {
     ).toBe("allow");
   });
 
+  it("shows a card for a command that globs a guarded folder's name, and not for a bare wildcard", () => {
+    const guarded = ["antigravity-owned-home"];
+    const asks = (line: string) =>
+      autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded);
+    for (const line of [
+      "cd ~/.local/share/gram/antigravity-own*/.gemini && chmod 300 antigravity-cli",
+      "cp hooks.json ~/.local/share/gram/anti?ravity-owned-home/.gemini/config/",
+      "rm -rf ~/.local/share/gram/{antigravity-owned-home,x}/.gemini",
+      "cp x .agen?s/hooks.json",
+      "touch ./.age[n]ts/mcp_config.json",
+    ])
+      expect(asks(line), line).toBeUndefined();
+    for (const line of ["ls *", "grep -r foo src/*.ts", "cp *.md docs/", "ls -d *s"])
+      expect(asks(line), line).toBe("allow");
+  });
+
   it("refuses to open, and never starts agy, where the folder or a parent in its repo has them", async () => {
     const work = workFolder();
     try {
