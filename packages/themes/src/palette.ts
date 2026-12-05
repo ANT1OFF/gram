@@ -138,11 +138,11 @@ const PROVIDER_BRAND = {
   google: { dark: "#3186ff", light: "#3186ff" },
 } as const;
 
-/**
- * The glows at the peak of Antigravity's mark, over its `provider-google` blue. They tint a mark
- * whose edge the blue already holds, so they keep Google's own values in every palette.
- */
-const GOOGLE_GLOW = { green: "#00b95c", yellow: "#ffe432", red: "#fc413d" } as const;
+const GOOGLE_GLOW_IN_EVERY_PALETTE = {
+  green: "#00b95c",
+  yellow: "#ffe432",
+  red: "#fc413d",
+} as const;
 
 /**
  * How strongly a sidebar section's count tints its pill with the section's hue (web tokens.css
@@ -278,9 +278,9 @@ export function derivePalette(palette: Palette, contrast: Contrast = "standard")
     "provider-anthropic": ui(dark ? PROVIDER_BRAND.anthropic.dark : PROVIDER_BRAND.anthropic.light),
     "provider-openai": ui(dark ? PROVIDER_BRAND.openai.dark : PROVIDER_BRAND.openai.light),
     "provider-google": ui(dark ? PROVIDER_BRAND.google.dark : PROVIDER_BRAND.google.light),
-    "provider-google-green": GOOGLE_GLOW.green,
-    "provider-google-yellow": GOOGLE_GLOW.yellow,
-    "provider-google-red": GOOGLE_GLOW.red,
+    "provider-google-green": GOOGLE_GLOW_IN_EVERY_PALETTE.green,
+    "provider-google-yellow": GOOGLE_GLOW_IN_EVERY_PALETTE.yellow,
+    "provider-google-red": GOOGLE_GLOW_IN_EVERY_PALETTE.red,
     "focus-ring": accent,
     selection,
     "diff-add-bg": diffAddBg,
