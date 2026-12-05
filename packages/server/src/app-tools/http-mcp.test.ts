@@ -21,6 +21,7 @@ import { ServerConfig } from "../config.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import { tokenCookieName } from "../http/auth.ts";
 import { RemoteControl } from "../http/remote-control.ts";
+import { CompanionSignIn } from "../http/companion-sign-in.ts";
 import { AuthMiddleware, LaunchToken, serverPort, ServerLayer } from "../http/server.ts";
 import { HttpRouter, HttpServer } from "../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "../runtime/fake-agent.ts";
@@ -118,6 +119,7 @@ const McpServer = HttpRouter.serve(Layer.mergeAll(McpRoute, AuthMiddleware), {
   Layer.provideMerge(StubRegistry),
   Layer.provideMerge(McpTokens.layer),
   Layer.provideMerge(LaunchToken.layer),
+  Layer.provideMerge(CompanionSignIn.layer),
   Layer.provide(RemoteControl.layer),
   Layer.provideMerge(ServerConfig.layer(TEST_CONFIG)),
   Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 })),
@@ -739,6 +741,7 @@ const productionMcpServer = HttpRouter.serve(Layer.mergeAll(McpRoute, AuthMiddle
   Layer.provideMerge(StubRegistry),
   Layer.provideMerge(McpTokens.layer),
   Layer.provideMerge(LaunchToken.layer),
+  Layer.provideMerge(CompanionSignIn.layer),
   Layer.provide(RemoteControl.layer),
   Layer.provideMerge(ServerConfig.layer(TEST_CONFIG)),
   Layer.provideMerge(

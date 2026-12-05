@@ -39,6 +39,7 @@ import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
 import { installLookDefaults } from "@/theme/look-defaults";
+import { installHostedSkins } from "@/companion/skin-store";
 
 import { bootTheme } from "./theme-boot";
 
@@ -113,6 +114,7 @@ export const mountGram: MountGram = async (options) => {
     const settings = await gram.getSettings();
     const hosted = embeddingOn(settings);
     const shell: ShellContributions = shellFor(settings, options.shell);
+    installHostedSkins(shell.companionSkins, options.defaults?.companion);
     const api = shell.messages === undefined ? gram : carryMessages(gram, shell.messages);
 
     const queryClient = new QueryClient();
@@ -126,6 +128,7 @@ export const mountGram: MountGram = async (options) => {
       threads: shell.threads ?? "shown",
       panel: shell.panel ?? "shown",
       hosted,
+      mounted: true,
       attention: shell.attention,
       threadsPage: shell.threadsPage ?? {},
       machines: shell.machines ?? {},

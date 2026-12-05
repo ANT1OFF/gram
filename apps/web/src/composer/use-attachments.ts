@@ -69,7 +69,14 @@ export function useAttachments(
         status: "uploading",
         ...(previewUrl ? { previewUrl } : {}),
       });
-      attachFile(api, target, file, (f) => window.gram?.getPathForFile(f)).then(
+      attachFile(
+        api,
+        target,
+        file,
+        window.gram?.companion?.isWindow === true
+          ? undefined
+          : (f) => window.gram?.getPathForFile(f),
+      ).then(
         (attachment) => draft.settle(key, { status: "ready", attachment }),
         (error: unknown) => draft.settle(key, { status: "failed", error: errorMessage(error) }),
       );

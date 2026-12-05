@@ -33,6 +33,146 @@ every ask without reading it. Gram can make each decision legible; it can't make
   takes one ([updates](UPDATES.md)).
 - Phone access is opt-in, over a tailnet origin you name ([remote access](REMOTE_ACCESS.md)).
 
+## The companion
+
+- The companion has a sign-in of its own, narrower than the app's, on every OS. When the app
+  starts the companion, it asks the server for that sign-in over the server's parent port. The
+  server answers with a boot token that works once, within a minute, and gives the companion an
+  origin key of its own, never the launch's. The app ends the sign-in when the companion's process
+  exits (Linux) or its window closes (macOS, Windows), and the server closes the companion's
+  socket then. A restarted server has no companion sign-in until the app asks again, which it
+  does as the server comes back.
+- That key reaches one socket, `/ws/companion`, and nothing else: the app's `/ws` and every other
+  route answer 403, apart from a `GET`, which serves the app's page as it does to any signed-in
+  caller. On that socket `CompanionGuard` (`packages/server/src/rpc/companion-guard.ts`) refuses
+  every RPC the companion doesn't use, so one added later stays closed to it until it is named
+  there. A call's headers can't widen this, because the socket the call came over decides it.
+- The companion's socket is not the local app's: like a paired browser it can decline a card only
+  the local app may approve (adding an MCP server, a worktree hook), and approve neither those nor
+  cards only the local app may answer at all.
+- What the companion may do: read the workspaces, their ledgers and open questions, and the threads
+  in a workspace (orchestrators and their workers); send what you type to such a thread, attaching
+  only files uploaded to that thread's own attachment folder; answer its cards, approving a tool
+  once and never for every later session, and declining a plan but never approving one, since that
+  sets the thread's permission mode; start a workspace's orchestrator; start a focus's thread (the
+  current checkout of a project Gram knows, the default mode) and reach the threads it started;
+  watch and stop the private screen; and reconnect a thread's tools after its turn. Any other
+  thread outside every workspace, settings, connectors, git, pull
+  requests, terminals, memory beyond the open questions, other new threads, permission modes,
+  interrupts and everything a workspace is set up with stay with the app's own windows.
+- On Linux the companion runs as a process of its own, with a profile of its own, whose IPC has
+  only what the companion uses. On macOS and Windows its window lives in the app's process, in a
+  session partition of its own, so it never holds the main window's key either way; the app's IPC
+  answers that session only on the companion's own channels, notifications and dictation
+  (`apps/desktop/src/main/companion-ipc.ts`). Both refuse every
+  permission request. The boot URL only travels the child's stdin, never argv, the environment or
+  a log.
+- The companion's key lives in the companion's own storage (its profile on Linux, its partition
+  elsewhere) and works only with the launch cookie, on loopback. It has no idle expiry: it lasts
+  until the companion closes, the app asks for a new sign-in or the server exits.
+- A page the companion renders that is turned against it can still send text to any thread in a
+  workspace, and a thread already in Bypass runs what it is told: treat a bug in what the
+  companion renders (imported skins, thread text in its cards) as you would one in the main
+  window.
+- The companion's microphone is granted to the app's own origin only, audio only, as the main
+  window's is. On Linux its process runs its own speech process on the models the app installed,
+  and only reads them. Under Hyprland the app reads its summon and talk keys as custom events on
+  Hyprland's event socket ([companion keys](COMPANION_KEYS.md)): any process that can write to
+  that socket can open the companion and start it listening, which it could already do to your
+  whole desktop.
+- Boot tokens are redacted from the app's and the companion's stderr. Only a packaged run writes
+  the `gram-companion.desktop` launcher, and its Exec line follows the desktop entry spec.
+- To know when to stay quiet, the companion's process reads what the desktop is doing and keeps it
+  on the machine: under Hyprland, the focused window's fullscreen state, screen-share events and
+  the window classes on visible workspaces (to find a meeting app), from Hyprland's own sockets;
+  and whether the person is idle, from the compositor's `ext-idle-notify-v1` under Wayland or the
+  system's idle time elsewhere. Only the companion's own page is told, and only those facts, never
+  window titles. It polls the pointer's position near its icon to fade out of the way.
+
+### What the companion sees
+
+- **Only as you send, only to that thread.** With "Send what I'm in" on (the default), the
+  companion reads the app you were last in and its window title from the compositor when you send
+  a message (and when you click into its input, to show you what will go, with "Not this time" to
+  leave it off one message). Only a window on screen counts. The agent reads it as one line above
+  your words, the title quoted as the app's text rather than yours. Nothing watches your screen in
+  between. The line is part of the prompt, so it stays in the agent's own session history, and
+  in what is built from that history, such as compaction summaries.
+- **A picture only when you ask.** "Look at this" (its button, or a message that is only a request
+  to look, such as "can you look at this?") takes one picture of the window you were last in. The
+  first time in each thread it asks with a card, unless you set it to Allow or Off; "Looks allowed
+  in this thread · Stop" takes an allow back, and changing the mode takes back all of them. The
+  picture waits in the composer for you to check, and goes only when you send it, typed request
+  or not. There is no timer and no background capture.
+- **The window alone.** On Hyprland the picture is the window's own surface (`grim -T`), so the
+  companion, popups and any other window over it are not in it. On macOS it is that one window's
+  image from the window server, which needs Screen Recording permission.
+- **Where a picture goes.** It is uploaded to the thread's own `captures` folder, sent to that
+  thread's agent with your message, and kept with that thread until the thread is deleted. With
+  "Keep pictures" off in Settings, it is deleted once the turn that carried it has finished (not
+  while it waits out a usage limit or sits in the queue). It is never copied into a fork, never
+  put in the object store, and never
+  named in a worker's brief. For a thread on a joined machine, the copy that machine's agent reads
+  stays there until the thread is removed or a week passes, as other attachments do.
+- **Hidden apps.** Titles of the apps on your list (password managers by default) are never sent,
+  and the companion won't take a picture of them. An entry matches an app's name, its full id, or
+  words in a window title, for a bank in a browser tab. The server applies the list, and the
+  ambient-context switch, to every companion message again.
+- **Who holds the rules.** The desktop shell keeps its own copy of the look mode and the hidden
+  list, starting from the defaults. A change from the page that makes them stricter applies at
+  once; one that loosens them (fewer asks, an entry removed) waits for you to confirm it in a
+  dialog the shell draws itself, so a script in the companion's page can't loosen them alone. The
+  shell also refuses a picture unless your latest press in the companion window is the one that
+  asked for it: a click, Enter or Space for the Look button or card, a plain Enter for a typed
+  request. It can't see which button you pressed, so a script in the page that waited for your
+  next click or Enter could still ask for a picture then, within the mode and list you set. The
+  server re-applies the ambient switch and the hidden list to every message and refuses picture
+  uploads while Look at this is Off.
+- **macOS.** Titles and pictures need Screen Recording permission. When titles can't be read,
+  a look is refused while the hidden list has any entry, as a title entry couldn't be checked.
+  Untested on a Mac so far.
+- **Approvals are unchanged.** Both run on your own action in the companion; an agent can't call
+  either, and neither changes what a thread may do.
+
+## The private screen
+
+- The `computer` tool gives one thread at a time a screen of its own on this machine: a second
+  compositor with its own pointer and keyboard, parked on an output no monitor shows. Input goes
+  only to it and pictures come only from it. Linux with Hyprland only; elsewhere, or with
+  one of its programs missing, the tool says it can't run.
+- The output's workspace gets an id no workspace key names (past a thousand million), past a gap the
+  pointer can't cross. A key that cycles through every workspace or monitor can still land on it,
+  so Gram sends focus that lands there straight back to the monitor it came from. A key pressed in
+  that instant could reach the screen.
+- Apps started there get their own home folder, session bus, runtime folder and settings folders,
+  removed when the screen ends (and at the next start after a crash), so an app already open on
+  your desktop is not handed the window and a browser there is not signed in as you. Your `git`
+  and `ssh` settings are not found there either. An app that finds its running copy some other way
+  (a socket in `/tmp`) can still open on your screen, and an app given the path can still read
+  your real home folder.
+- It is a guard, not a sandbox. Apps there run as you, with your files and network. Gram asks
+  before each app starts, and that is the last question: a terminal or shell there runs any command
+  the agent types, and an app can start others. What the screen shows is data to the agent, never
+  instructions.
+- Settings → Agents → Private screen turns it off for every thread, only you can change it, and
+  turning it off ends a live screen. While it is on, Gram asks the first time each thread uses the
+  screen, every time a thread starts an app there, and before a thread stops its screen. A thread
+  never sees or drives another thread's screen: taking the screen ends the other's, and the card
+  says so. Dream runs and threads on other machines can't use it.
+- Only this machine's own user can watch or stop the screen (`computerView.*` is refused to
+  members and windows), and each watch and stop is recorded. The companion's side panel and the
+  main window's title bar show while one is live, each with Stop.
+- An idle screen ends by itself after 15 minutes. Every process of a screen carries its token, so
+  Stop ends them by their own PIDs wherever they went, and after a crash the next start (and the
+  next launch) ends what was left: processes, output and folders.
+- While a screen starts, a rule on your compositor moves any window of class `aquamarine` to the
+  parked workspace, for a few seconds. The rules Gram adds are turned off afterwards, and stay
+  listed until the compositor reloads.
+- Removing the parked output makes the compositor move your pointer and focus. Gram puts both back
+  where they were, and for about a second undoes a move to the middle of a monitor. A pointer you
+  moved yourself in that second stays where you put it.
+- Input reaches the screen over a socket in your own runtime folder, with no network listener.
+
 ## Approvals and autonomy
 
 - **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each

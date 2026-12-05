@@ -50,6 +50,7 @@ export function useComposerDictation({
   insertingRef,
   enabled,
   threadId,
+  onHoldEnd,
 }: {
   fieldRef: RefObject<HTMLTextAreaElement | null>;
   text: string;
@@ -60,6 +61,8 @@ export function useComposerDictation({
   enabled: boolean;
   /** The thread whose project's names dictation spells; a draft without one has only the user's. */
   threadId?: ThreadId | undefined;
+  /** A held key came up and stopped listening: the companion sends what was heard then. */
+  onHoldEnd?: (() => void) | undefined;
 }): ComposerDictation {
   const dictation = useDictation((spoken) => {
     const field = fieldRef.current;
@@ -73,16 +76,22 @@ export function useComposerDictation({
     }
   }, threadId);
   const latest = useRef(dictation);
+  const holdEnded = useRef(onHoldEnd);
   useEffect(() => {
     latest.current = dictation;
+    holdEnded.current = onHoldEnd;
   });
+  const stopHeld = () => {
+    latest.current.stop();
+    holdEnded.current?.();
+  };
   const machine = useRef<PushToTalk | undefined>(undefined);
   const talk = () =>
     (machine.current ??= createPushToTalk({
       now: () => performance.now(),
       active: () => latest.current.active,
       toggle: () => latest.current.toggle(),
-      stop: () => latest.current.stop(),
+      stop: stopHeld,
     }));
   const enabledNow = useRef(enabled);
   useEffect(() => {
@@ -97,7 +106,7 @@ export function useComposerDictation({
       focus: () => fieldRef.current?.focus(),
       start: () => latest.current.startProvisionally(),
       confirm: () => latest.current.confirm(),
-      stop: () => latest.current.stop(),
+      stop: stopHeld,
       cancel: () => latest.current.cancel(),
     };
     target.current = registered;
