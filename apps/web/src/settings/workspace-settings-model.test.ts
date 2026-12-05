@@ -270,6 +270,35 @@ describe("worker models", () => {
     ]);
   });
 
+  it("admits an Antigravity worker at Full alone, and Grok Build nowhere unless the host adds it", () => {
+    const antigravity = { agent: "antigravity", model: "gemini-synthetic" } as const;
+    const grok = { agent: "grok", model: "grok-synthetic" } as const;
+    const workerModels = [claude, antigravity, grok];
+    const issues = (autonomy: "supervised" | "publish" | "full") =>
+      workerModelIssues({ workerModels, autonomy }).map(({ index, message, unavailable }) => ({
+        index,
+        why: message.split(":")[0],
+        unavailable,
+      }));
+    expect(issues("full")).toEqual([
+      {
+        index: 2,
+        why: "This agent can't run as a worker, so a spawn on it is refused.",
+        unavailable: undefined,
+      },
+    ]);
+    for (const autonomy of ["supervised", "publish"] as const) {
+      expect(issues(autonomy)[0]).toEqual({
+        index: 1,
+        why: "Unavailable",
+        unavailable: { fix: "workspaces" },
+      });
+      expect(workerModelIssues({ workerModels, autonomy })[0]?.message).toContain(
+        "Antigravity workers need Full autonomy",
+      );
+    }
+  });
+
   it("calls the default Sol entry unavailable while there is no gateway, and says where to fix it", () => {
     const sol = SOL_ROSTER[1]!;
     const roster = { workerModels: SOL_ROSTER, autonomy: "full" as const };

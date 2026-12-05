@@ -167,13 +167,13 @@ const workspace = (overrides: Partial<RuleWorkspace> = {}): RuleWorkspace => ({
 });
 
 describe("admission", () => {
-  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", UNADMITTED];
+  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", "antigravity", "grok", UNADMITTED];
   const roles = ["orchestrator", "worker", "dream"] as const;
 
-  it("admits only Claude and Codex for every role", () => {
+  it("admits Claude and Codex for every role, and Antigravity as a worker", () => {
     expect(ADMITTED).toEqual({
       orchestrator: ["claude", "codex"],
-      worker: ["claude", "codex"],
+      worker: ["claude", "codex", "antigravity"],
       dream: ["claude", "codex"],
     });
   });
@@ -181,7 +181,8 @@ describe("admission", () => {
   it.each(roles.flatMap((role) => kinds.map((kind) => [role, kind] as const)))(
     "as %s: %s",
     (role, kind) => {
-      expect(admittedForRole(kind, role)).toBe(kind === "claude" || kind === "codex");
+      const asWorker = kind === "antigravity" && role === "worker";
+      expect(admittedForRole(kind, role)).toBe(kind === "claude" || kind === "codex" || asWorker);
     },
   );
 });
@@ -2801,13 +2802,11 @@ describe("worker models", () => {
     const own = ["gpt-6.1-sol", "kimi-k3"];
     const unfetched = [gateway("example", "vault:example", [], true)];
     expect(workerModelUnavailable({ model: kimi, profiles: unfetched, ownModels: own })).toMatch(
-      /this harness can't run as a worker/,
+      /unadmitted can't run as a worker/,
     );
     const other = [gateway("example", "vault:example", ["gpt-5.5"])];
     const context = { profiles: other, ownModels: own };
-    expect(workerModelUnavailable({ model: kimi, ...context })).toMatch(
-      /this harness can't run as a worker/,
-    );
+    expect(workerModelUnavailable({ model: kimi, ...context })).toMatch(/unadmitted can't run as/);
     expect(workerModelUnavailable({ model: opus, ...context })).toBeUndefined();
   });
 

@@ -93,7 +93,13 @@ import {
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
-import { type GateNeed, gateNeeds, type GateNeedsInput } from "./gate-needs.ts";
+import {
+  type GateNeed,
+  gateNeeds,
+  type GateNeedsInput,
+  holdsNoGate,
+  needsFullReason,
+} from "./gate-needs.ts";
 import { ROLE_AGENTS } from "./role-agents.ts";
 
 export { gateNeeds } from "./gate-needs.ts";
@@ -102,15 +108,20 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles, and the agents a deployment adds
- * (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file bridge. Codex requires an
- * isolated gateway home for outward approval enforcement; its Dreams use guided native permissions
- * rather than a file-only guarantee. Server app-tool approval, thread audience, ownership and
- * confirmed system delivery remain authoritative.
+ * Codex and Claude Code take executable orchestration roles, Antigravity the worker role, and the
+ * agents a deployment adds (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file
+ * bridge. Codex requires an isolated gateway home for outward approval enforcement; its Dreams use
+ * guided native permissions rather than a file-only guarantee. Antigravity holds no outward gate
+ * (`holdsNoGate`), so it works only where none applies: at Full autonomy, with no decision hook on
+ * (`workerModelVerdict`, and `gatedRoleRefusal` at every session open). It runs on Gram's own
+ * config folder with inherited overrides stripped, and refuses a folder's runnable
+ * customizations. Grok Build stays opt-in: an approval it is given for always outlives the
+ * worker's session in the config every Gram Grok session shares. Server app-tool approval, thread
+ * audience, ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
   orchestrator: ["claude", "codex", ...ROLE_AGENTS],
-  worker: ["claude", "codex", ...ROLE_AGENTS],
+  worker: [...new Set<AgentKind>(["claude", "codex", "antigravity", ...ROLE_AGENTS])],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
@@ -658,7 +669,7 @@ export const workerModelUnavailable = (
 ): string | undefined => {
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
-    return "this harness can't run as a worker; choose Codex or Claude Code in Settings → Workspaces";
+    return `${kindName(model.agent)} can't run as a worker; choose Codex, Claude Code or Antigravity in Settings → Workspaces`;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {
@@ -772,10 +783,14 @@ export const gateNeedsReason = (needs: GateNeed, kind: AgentKind, mode: Permissi
 /**
  * Whether a worker may be started on, or moved to, `model`. Its kind must be admitted, and
  * under a gate it must have what `gateNeeds` asks. At `full` autonomy there is no gate, so nothing
- * more applies.
+ * more applies, unless the decision hook is on: a harness that holds no gate is refused under it.
  */
 export const workerModelVerdict = (
-  input: Omit<GateNeedsInput, "gate"> & { readonly autonomy: Autonomy },
+  input: Omit<GateNeedsInput, "gate"> & {
+    readonly autonomy: Autonomy;
+    /** The decision hook is on: every session it opens is gated (`gatedRoleRefusal`). */
+    readonly hooked?: boolean | undefined;
+  },
 ): WorkerModelVerdict => {
   const { model, autonomy } = input;
   if (!admittedForRole(model.agent, "worker")) {
@@ -785,12 +800,13 @@ export const workerModelVerdict = (
       reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
-  const needs = gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
+  const hooked = input.hooked === true && holdsNoGate(model.agent);
+  const needs = hooked ? "harness" : gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
   if (needs === "harness")
     return {
       ok: false,
       code: "not_admitted",
-      reason: gateNeedsReason(needs, model.agent, input.mode),
+      reason: needsFullReason(model.agent, autonomy, hooked),
     };
   if (needs === "home") {
     return {

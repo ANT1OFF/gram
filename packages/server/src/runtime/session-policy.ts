@@ -298,10 +298,14 @@ export const makeSessionPolicy = ({
       });
     });
 
-  const stillAdmitted = (threadId: ThreadId): Effect.Effect<void, AgentUnavailable> =>
+  const stillAdmitted = (
+    threadId: ThreadId,
+    opened: Thread["model"],
+  ): Effect.Effect<void, AgentUnavailable> =>
     Effect.gen(function* () {
-      const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
-      if (holdsNoGate(thread.model.agent)) yield* openingPolicy(thread);
+      const stored = yield* store.getThread(threadId).pipe(Effect.orDie);
+      if (holdsNoGate(opened.agent)) yield* openingPolicy({ ...stored, model: opened });
+      if (holdsNoGate(stored.model.agent)) yield* openingPolicy(stored);
     });
 
   const opening = (thread: Thread): Effect.Effect<void, AgentUnavailable> =>

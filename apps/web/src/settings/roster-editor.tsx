@@ -418,7 +418,8 @@ export function RosterEditor({
   onChange,
   orchestratorDescription,
 }: RosterEditorProps) {
-  const admitted = useAdmittedAgents();
+  const admitted = useAdmittedAgents("worker");
+  const orchestrators = useAdmittedAgents("orchestrator");
   const api = useApi();
   const { data: profiles } = useQuery({
     queryKey: ["profiles"],
@@ -505,7 +506,7 @@ export function RosterEditor({
               no model for, or one on a model that can&apos;t run here, gets the default. With none
               listed, workers run on the orchestrator&apos;s own model.
             </p>
-            <p>{harnessGeneralNote(admitted)}</p>
+            <p>{harnessGeneralNote(orchestrators, admitted)}</p>
           </>
         }
         action={<HarnessNotes notes={notes} />}

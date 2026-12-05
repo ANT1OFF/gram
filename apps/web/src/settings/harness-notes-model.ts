@@ -16,11 +16,14 @@ const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
     "An approval card offers once, the only grant Antigravity gives over ACP. Under the outward gate its Auto asks about every command, and Gram lets through what the gate doesn't stop.",
     "It won't start in a folder whose repository carries Antigravity's own `.agents/hooks.json`, `.agents/mcp_config.json` or `.agents/plugins/`, which `agy` would run unasked; the thread fails with that reason.",
     "Antigravity reports tokens, not cost, and no plan quota.",
+    "Works only at Full autonomy: it can't enforce Gram's outward approval gate for actions through external connectors, so under Supervised or Publish, or where the host's policy asks before actions leave the machine, a spawn on it gets the default model.",
+    "Takes no messages mid-turn: one the orchestrator sends while it works waits for its next turn.",
   ],
   grok: [
     "Uses your local Grok Build login (`grok login`), in a home of Gram's own that shares only that sign-in: none of your own Grok config, MCP servers, plugins or hooks reach it.",
     "An approval card offers once, and the session or always grants Grok Build offers for that call. Under the outward gate it always asks, whatever the mode.",
     "Grok Build reports its tokens and a price it works out.",
+    "Works only at Full autonomy: it can't enforce Gram's outward approval gate for actions through external connectors.",
   ],
 };
 
@@ -36,16 +39,24 @@ const names = (agents: readonly AgentKind[], conjunction: "or" | "and") => {
 };
 
 /**
- * Said under the list whatever is in it: which agents take a role here (`admitted`, as
- * `useAdmittedAgents` gives them), and that the rest run plain threads.
+ * Said under the list whatever is in it: which agents take a role here (`orchestrators` and
+ * `workers`, as `useAdmittedAgents` gives them), and that the rest run plain threads.
  */
-export const harnessGeneralNote = (admitted: readonly AgentKind[] = ADMITTED_AGENTS): string => {
-  const roles = [...new Set(admitted)];
+export const harnessGeneralNote = (
+  orchestrators: readonly AgentKind[] = ADMITTED_AGENTS,
+  workers: readonly AgentKind[] = orchestrators,
+): string => {
+  const roles = [...new Set([...orchestrators, ...workers])];
+  const workersOnly = roles.filter((agent) => !orchestrators.includes(agent));
   const plain = Object.keys(AGENT_LABEL)
     .filter(isAgentKind)
     .filter((agent) => !roles.includes(agent));
   const rest = plain.length === 0 ? "" : ` ${names(plain, "and")} run plain threads.`;
-  return `Orchestrators and workers can run on ${names(roles, "or")} where the harness supports the role; memory updates on Claude Code or Codex.${rest}`;
+  const who =
+    workersOnly.length === 0
+      ? `Orchestrators and workers can run on ${names(roles, "or")}`
+      : `Orchestrators can run on ${names(orchestrators, "or")}, and workers on ${names(workersOnly, "or")} too,`;
+  return `${who} where the harness supports the role; memory updates on Claude Code or Codex.${rest}`;
 };
 
 /**

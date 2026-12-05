@@ -835,6 +835,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               (yield* store.listProfiles).some((profile) => profile.id === chosen.profileId),
             mode,
             gateHoldsInMode: gateHoldsIn(chosen.agent, mode),
+            hooked: yield* kit.hookOn,
           });
           if (!verdict.ok) return yield* toolError(tool, refusal(verdict.code, verdict.reason));
           const machineRecord =

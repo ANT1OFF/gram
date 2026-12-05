@@ -21,6 +21,7 @@ import {
   profileAllowsModel,
   profileModelRefusal,
 } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
 import { holdsNoGate } from "../gate-needs.ts";
@@ -361,7 +362,15 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           for (const thread of [...held, ...parked]) {
             if (!holdsNoGate(thread.model.agent)) continue;
             if (thread.parked === true) yield* reload(thread.id);
-            yield* runtimes.interrupt(thread.id).pipe(Effect.ignore);
+            yield* runtimes
+              .interrupt(thread.id)
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("a turn without the outward gate couldn't be interrupted").pipe(
+                    Effect.annotateLogs({ threadId: thread.id, cause: Cause.pretty(cause) }),
+                  ),
+                ),
+              );
           }
         }
         if (anyCodex) {

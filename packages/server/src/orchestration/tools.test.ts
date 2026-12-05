@@ -1470,15 +1470,18 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
         yield* fake.setSteerCapability(false);
         const acp = yield* spawn(session, { feature: "schema", title: "No steering" });
         yield* fake.setSteerCapability(true);
+        const unsteerable =
+          "Claude Code takes no messages mid-turn, so this one wasn't steered: it was queued for its next turn.";
         expect(yield* to(acp.thread.id, "Use the other queue.")).toEqual({
           threadId: acp.thread.id,
           title: "No steering",
           delivered: "queued",
+          note: unsteerable,
         });
         expect(yield* queuedOrigin(acp.thread.id)).toMatchObject({ mode: "steer" });
         expect(yield* to(acp.thread.id, "Please.", "steer")).toMatchObject({
           delivered: "queued",
-          note: expect.stringContaining("can't be steered right now"),
+          note: expect.stringContaining(unsteerable),
         });
         expect(acp.session.steered).toEqual([]);
       }),
@@ -3027,7 +3030,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           yield* hosted.run({ threadId: b.thread.id, text: "Urgent correction.", mode: "steer" }),
         ).toMatchObject({
           delivered: "queued",
-          note: expect.stringContaining("can't be steered right now"),
+          note: expect.stringContaining("takes no messages mid-turn"),
         });
         expect(b.session.steered).toEqual([]);
         for (let i = 1; i < 5; i++) {

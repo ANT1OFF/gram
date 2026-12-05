@@ -99,7 +99,6 @@ import {
   admittedForRole,
   checkWorkerSend,
   gateNeeds,
-  gateNeedsReason,
   gateOfAutonomy,
   hasAuthority,
   isDelegated,
@@ -127,6 +126,8 @@ import { Conversations } from "../../embedding/conversations.ts";
 import { workerMachinesOffered } from "./worker-machines-offered.ts";
 import { heldBriefOf } from "../limit-pause.ts";
 import { prMarkOf } from "./pr-mark.ts";
+import { DecisionHook } from "../../embedding/decision-hook.ts";
+import { holdsNoGate, needsFullLine } from "../gate-needs.ts";
 
 export { prMarkOf };
 
@@ -584,6 +585,8 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const app = appLabelOf(config);
   const proc = yield* Effect.serviceOption(Proc);
+  const decisions = Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook));
+  const hookOn = decisions === undefined ? Effect.succeed(false) : decisions.enabled;
   const limitReadings = yield* Effect.serviceOption(UsageLimitReadings);
   const remoteHosts = yield* Effect.serviceOption(RemoteHosts);
   const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -655,6 +658,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
           );
           const unavailable = workerModelUnavailable({ model, ...context });
           if (unavailable !== undefined) return unavailable;
+          if (holdsNoGate(model.agent) && (yield* hookOn)) return needsFullLine(model.agent, true);
           const needs = gateNeeds({
             model,
             gate: gateOfAutonomy(autonomyOf(charter)),
@@ -662,7 +666,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
             hasGatewayProfile: true,
             gateHoldsInMode: gateHoldsIn(model.agent, mode),
           });
-          if (needs === "harness") return gateNeedsReason(needs, model.agent, mode);
+          if (needs === "harness") return needsFullLine(model.agent, false);
           return needs === "mode"
             ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
             : undefined;
@@ -1221,6 +1225,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
     });
 
   return {
+    hookOn,
     joinedMachines,
     workerHosts,
     conversations,

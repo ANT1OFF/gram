@@ -199,7 +199,8 @@ describe("a started thread on an ACP agent", () => {
           ...t,
           spawnedBy: { threadId: "t-orchestrator" as ThreadId, feature: "f" },
         }));
-        const refused = yield* Effect.flip(runtimes.startFreshOn(worker.id, ANTIGRAVITY));
+        const grok: ModelRef = { agent: "grok", model: "grok-test" };
+        const refused = yield* Effect.flip(runtimes.startFreshOn(worker.id, grok));
         expect(refused.message).toContain("isn't admitted as a worker");
         const after = yield* store.getThread(worker.id);
         expect(after.model).toEqual(worker.model);
