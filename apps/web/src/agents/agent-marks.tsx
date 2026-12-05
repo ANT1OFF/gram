@@ -1,7 +1,7 @@
 /**
- * The agents' own marks, redrawn on a 24-unit grid. Most are `currentColor` glyphs that take the
- * text colour in every theme; Antigravity's carries its own colours, as Google draws it. Inlined rather than loaded: the renderer fetches nothing at runtime, and
- * no icon package carries all three. Where each came from:
+ * The agents' own marks, redrawn as `currentColor` glyphs on a 24-unit grid so they take the text
+ * colour in every theme; Antigravity's adds Google's glow at its peak. Inlined rather than loaded:
+ * the renderer fetches nothing at runtime, and no icon package carries all three. Where each came from:
  *
  * - Claude: the `claude` icon of simple-icons 16.32.0 (CC0-1.0).
  * - OpenAI: the `openai` icon of simple-icons 15.22.0 (CC0-1.0), the last release to carry it;
@@ -65,29 +65,39 @@ export function OpenCodeMark(props: AgentMarkProps) {
 const ANTIGRAVITY =
   "M20.94 21.67C22.17 22.59 24.01 21.98 22.32 20.29C17.25 15.38 18.33 1.87 12.03 1.87C5.74 1.87 6.81 15.38 1.75 20.29C-.1 22.13 1.9 22.59 3.13 21.67C7.89 18.45 7.58 12.77 12.03 12.77C16.49 12.77 16.18 18.45 20.94 21.67Z";
 
-/** Each glow over the blue arch: where it sits, how far it reaches, and its colour from the centre out. */
+/** Each glow over the blue arch: its colour, where it sits, and how far it reaches. */
 const ANTIGRAVITY_GLOWS = [
-  { cx: 3.5, cy: 6.5, r: 8, stops: ["#00B95C", "#00B95C"], mid: 0.4 },
-  { cx: 18, cy: 2.5, r: 8.5, stops: ["#FC413D", "#FC413D"], mid: 0.4 },
-  { cx: 9.5, cy: 1.5, r: 5.5, stops: ["#FFE432", "#FBBC04"], mid: 0.45 },
+  { color: "var(--provider-google-green)", cx: 3.5, cy: 6.5, r: 8 },
+  { color: "var(--provider-google-red)", cx: 18, cy: 2.5, r: 8.5 },
+  { color: "var(--provider-google-yellow)", cx: 9.5, cy: 1.5, r: 5.5 },
 ] as const;
 
-/** In Google's colours on every theme: its blue reads on black and on white alike. */
+/**
+ * The arch in the text colour (`provider-google` through `AgentIcon`), lit at its peak in Google's
+ * green, yellow and red, which stay the same in every palette.
+ */
 export function AntigravityMark(props: AgentMarkProps) {
   // Ids per drawing: a gradient another copy defines stops painting once that copy is hidden.
   const id = useId();
   return (
     <Mark {...props}>
       <defs>
-        {ANTIGRAVITY_GLOWS.map(({ cx, cy, r, stops: [inner, outer], mid }, i) => (
-          <radialGradient key={i} id={`${id}${i}`} cx={cx} cy={cy} r={r} gradientUnits="userSpaceOnUse">
-            <stop stopColor={inner} />
-            <stop offset={mid} stopColor={outer} stopOpacity={0.9} />
-            <stop offset={1} stopColor={outer} stopOpacity={0} />
+        {ANTIGRAVITY_GLOWS.map(({ color, cx, cy, r }, i) => (
+          <radialGradient
+            key={i}
+            id={`${id}${i}`}
+            cx={cx}
+            cy={cy}
+            r={r}
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop stopColor={color} />
+            <stop offset={0.42} stopColor={color} stopOpacity={0.9} />
+            <stop offset={1} stopColor={color} stopOpacity={0} />
           </radialGradient>
         ))}
       </defs>
-      <path d={ANTIGRAVITY} fill="#3186FF" />
+      <path d={ANTIGRAVITY} />
       {ANTIGRAVITY_GLOWS.map((_, i) => (
         <path key={i} d={ANTIGRAVITY} fill={`url(#${id}${i})`} />
       ))}

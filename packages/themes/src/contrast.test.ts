@@ -171,6 +171,7 @@ function failures(vars: CssVariables, mode: Mode, contrast: Contrast): string[] 
     // Provider colours are drawn as graphics (usage charts, limit meters), so they meet the ui floor.
     "provider-anthropic",
     "provider-openai",
+    "provider-google",
   ]) {
     check(fg, surfaces, target.ui);
   }
