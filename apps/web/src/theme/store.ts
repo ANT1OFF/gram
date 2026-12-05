@@ -47,6 +47,7 @@ export function createThemeStore(storage?: StateStorage) {
           gradientCards: state.gradientCards,
           gradientColors: state.gradientColors,
           chartColors: state.chartColors,
+          surfaceStyles: state.surfaceStyles,
           customPalettes: state.customPalettes,
         }),
         merge: (persisted, current) => {

@@ -52,6 +52,7 @@ import { switchTheme } from "@/theme/transition";
 
 import { OPTION_GROUP, SEGMENT_ROOMY, SettingRow, Toggle } from "./fields";
 import { SettingsGroup } from "./settings-group";
+import { SurfaceStylesRow } from "./surface-styles";
 
 const SURFACE_LABELS: Record<SurfacesId, string> = {
   solid: "Solid",
@@ -180,6 +181,7 @@ export function LookRows({
           onSelect={(surfaces) => switchTheme({ surfaces })}
         />
       )}
+      <SurfaceStylesRow stored={prefs.surfaceStyles} palette={palette} shown={shown} />
       <ChartColors stored={prefs.chartColors} palette={shown?.palette ?? palette} />
       <Choice
         label="Sidebar"

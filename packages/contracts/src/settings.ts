@@ -142,6 +142,11 @@ export const AppearanceSettings = Schema.Struct({
    */
   chartColors: Schema.optionalKey(Schema.String),
   /**
+   * The person's own colour, opacity and blur for cards, the sidebar and the top bar:
+   * `card:#rrggbb,opacity,blur;sidebar:…;topbar:…`, each value empty for the default.
+   */
+  surfaceStyles: Schema.optionalKey(Schema.String),
+  /**
    * Dollar cost for threads on a gateway profile's own API key. Off when absent: subscriptions are
    * limits, which the usage meter shows, not bills.
    */
