@@ -1,4 +1,8 @@
-import { usageHistoryEnabled, type UsageOverview, type UsageProvider } from "@gram/contracts";
+import {
+  usageHistoryEnabled,
+  type UsageOverview,
+  type UsageHistoryProvider,
+} from "@gram/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -13,7 +17,7 @@ import { useServerSettings } from "@/settings-sync/store";
 const WHOLE = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
 const number = (n: number) => WHOLE.format(n);
 
-const HISTORY_HELP: Readonly<Record<UsageProvider, string>> = {
+const HISTORY_HELP: Readonly<Record<UsageHistoryProvider, string>> = {
   claude:
     "Reads token counts and models from Claude Code's local project logs on this computer, including sessions you ran yourself. Never the conversation.",
   codex:
@@ -28,15 +32,15 @@ export function UsageSourcesSection({ data }: { data: UsageOverview | undefined 
   const settings = useServerSettings((s) => s.settings);
   const save = useSaveSettings();
   const queryClient = useQueryClient();
-  const [failed, setFailed] = useState<{ provider: UsageProvider; message: string }>();
-  const files = (provider: UsageProvider) => {
+  const [failed, setFailed] = useState<{ provider: UsageHistoryProvider; message: string }>();
+  const files = (provider: UsageHistoryProvider) => {
     const sources = data?.history?.sources.filter((s) => s.provider === provider) ?? [];
     if (sources.length === 0) return undefined;
     const read = sources.reduce((n, s) => n + s.files, 0);
     const skipped = sources.reduce((n, s) => n + s.skippedFiles, 0);
     return `${number(read)} ${read === 1 ? "file" : "files"} read${skipped === 0 ? "" : ` · ${number(skipped)} skipped`}`;
   };
-  const set = (provider: UsageProvider) => (on: boolean) => {
+  const set = (provider: UsageHistoryProvider) => (on: boolean) => {
     setFailed(undefined);
     save({ usageHistory: { [provider]: on } })
       .then(() => queryClient.invalidateQueries({ queryKey: ["usage-overview"] }))

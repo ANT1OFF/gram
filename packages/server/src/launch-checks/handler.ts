@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { claudeSdkExecutable, nodeFs, pathCandidates, resolveBinary } from "@gram/agents/claude";
 import { canonicalizeOrOwned, findOnPath, PathProbe, Proc } from "@gram/git";
-import type { LaunchChecks } from "@gram/contracts";
+import { AgentKind, type LaunchChecks } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -132,7 +132,7 @@ export const launchChecksHandlers = Effect.gen(function* () {
   const refreshModels = Option.isNone(hosts)
     ? Effect.void
     : Effect.forEach(
-        ["claude", "codex"] as const,
+        AgentKind.literals,
         (agent) =>
           hosts.value.get(agent).pipe(
             Effect.flatMap((host) => host.reloadConfig?.(undefined) ?? Effect.void),

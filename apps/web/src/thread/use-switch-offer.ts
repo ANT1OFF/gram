@@ -1,43 +1,77 @@
-import type { ThreadId } from "@gram/contracts";
+import type { AgentKind, AgentModel, ThreadId } from "@gram/contracts";
 
 import { useServes } from "@/api/use-serves";
 import { useModelsQuery } from "@/composer/models";
 import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
+import { useAdmittedAgents } from "@/orchestration/admitted";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
   installed,
-  otherAgent,
   switchOffer,
+  switchTargets,
   unlistedReason,
   type SwitchOffer,
 } from "./agent-switch-model";
 
+/** One agent the thread can move to, as offered, with the models it lists. */
+export interface SwitchTarget {
+  readonly offer: Extract<SwitchOffer, { offered: true }>;
+  readonly models: readonly AgentModel[] | undefined;
+}
+
 /**
- * Whether "Continue in Codex…" (or "…in Claude Code…") is offered on this thread, and why it's
- * greyed: from the thread's own state, the launch checks' install and sign-in and the other agent's
- * model list, never from credentials.
+ * Every agent this thread can move to ("Continue in Codex…", "Start fresh in Antigravity…"), its
+ * menu's first first, and why each is greyed: from the thread's own state, the launch checks'
+ * install and sign-in and each agent's model list, never from credentials. An agent the launch checks
+ * don't look for is asked for its models, which is how it shows it is installed.
  */
-export function useSwitchOffer(threadId: ThreadId): SwitchOffer {
+export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
   const summary = useThreadsStore((s) => s.byId[threadId]);
   const { checks } = useLaunchChecks();
-  const agent = summary?.thread.model?.agent;
-  const to = summary?.thread.sessionSwitch?.target.agent ?? otherAgent(agent ?? "claude");
-  const wanted = agent !== undefined;
-  const listing = useModelsQuery(to, undefined, wanted && installed(checks, to));
-  const models = listing.isError ? undefined : listing.data?.models;
+  const orchestrators = useAdmittedAgents("orchestrator");
+  const workers = useAdmittedAgents("worker");
   const servesFresh = useServes("thread.startFreshOn");
-  if (summary === undefined || agent === undefined) return { offered: false };
-  return switchOffer({
-    summary,
-    checks,
-    platform: typeof window === "undefined" ? undefined : window.gram?.platform,
-    listed: (models?.length ?? 0) > 0,
-    unlisted: listing.isError
-      ? unlistedReason(to, listing.error)
-      : listing.isSuccess
-        ? unlistedReason(to, undefined)
-        : undefined,
-    servesFresh,
+  const thread = summary?.thread;
+  const admitted = thread?.role === "orchestrator" ? orchestrators : workers;
+  const targets = thread?.model === undefined ? [] : switchTargets(thread, admitted);
+  const wanted = (agent: AgentKind) =>
+    targets.includes(agent) &&
+    (agent === "claude" || agent === "codex" ? installed(checks, agent) : true);
+  const listings: Readonly<Record<AgentKind, ReturnType<typeof useModelsQuery>>> = {
+    claude: useModelsQuery("claude", undefined, wanted("claude")),
+    codex: useModelsQuery("codex", undefined, wanted("codex")),
+    opencode: useModelsQuery("opencode", undefined, wanted("opencode")),
+    grok: useModelsQuery("grok", undefined, wanted("grok")),
+    antigravity: useModelsQuery("antigravity", undefined, wanted("antigravity")),
+  };
+  if (summary === undefined || thread?.model === undefined) return [];
+  return targets.flatMap((to): SwitchTarget[] => {
+    const listing = listings[to];
+    const models = listing.isError ? undefined : listing.data?.models;
+    const offer = switchOffer({
+      summary,
+      checks,
+      to,
+      platform: typeof window === "undefined" ? undefined : window.gram?.platform,
+      listed: (models?.length ?? 0) > 0,
+      unlisted: listing.isError
+        ? unlistedReason(to, listing.error)
+        : listing.isSuccess
+          ? unlistedReason(to, undefined)
+          : undefined,
+      servesFresh,
+    });
+    return offer.offered ? [{ offer, models }] : [];
   });
+}
+
+/**
+ * Whether the move to `to` is offered on this thread, or with no `to` the menu's own one
+ * ("Continue in Codex…" or "…in Claude Code…"), and why it's greyed.
+ */
+export function useSwitchOffer(threadId: ThreadId, to?: AgentKind): SwitchOffer {
+  const targets = useSwitchOffers(threadId);
+  const found = to === undefined ? targets[0] : targets.find((each) => each.offer.to === to);
+  return found?.offer ?? { offered: false };
 }

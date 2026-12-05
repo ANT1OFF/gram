@@ -115,6 +115,14 @@ export const makeAcpHost = (
     capabilities: spec.capabilities,
     open: (options) => openAcpSession(config, spec, options),
     listModels: (options) => (options?.profileId !== undefined ? Effect.succeed([]) : listModels),
+    /**
+     * Every session is a process of its own that reads its config afresh, so all a host keeps is
+     * the model list: Re-check and Retry models list again rather than wait out its five minutes.
+     */
+    reloadConfig: () =>
+      Effect.sync(() => {
+        models = undefined;
+      }),
     ...(parts.readSubscriptionLimits === undefined
       ? {}
       : { readSubscriptionLimits: parts.readSubscriptionLimits }),

@@ -66,7 +66,12 @@ export function ThreadDialogBody({
         <RestartSessionDialog threadId={dialog.threadId} onClose={dismiss} />
       )}
       {dialog.kind === "continueIn" && (
-        <ContinueInDialog threadId={dialog.threadId} model={dialog.model} onClose={dismiss} />
+        <ContinueInDialog
+          threadId={dialog.threadId}
+          model={dialog.model}
+          to={dialog.to}
+          onClose={dismiss}
+        />
       )}
       {dialog.kind === "addRepo" && (
         <AddRepoDialog workspaceId={dialog.workspaceId} onClose={dismiss} />

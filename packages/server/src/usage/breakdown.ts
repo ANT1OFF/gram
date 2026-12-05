@@ -2,6 +2,7 @@ import {
   USAGE_BREAKDOWN_THREADS,
   type UsageBreakdown,
   type UsageModelShare,
+  type UsageHistoryProvider,
   type UsageProvider,
   type UsageThreadRole,
   type UsageTotals,
@@ -49,7 +50,7 @@ const largestFirst = <T extends { readonly totals: UsageTotals }>(rows: T[]): T[
  * The provider of a CLI session Gram never ran: history-merge gives one the thread id
  * `["cli", provider, session]`. Undefined for any Gram thread.
  */
-export function outsideProvider(threadId: string): UsageProvider | undefined {
+export function outsideProvider(threadId: string): UsageHistoryProvider | undefined {
   if (!threadId.startsWith('["cli",')) return undefined;
   try {
     const parsed: unknown = JSON.parse(threadId);
@@ -83,7 +84,7 @@ const roleOf = (thread: BreakdownThread | undefined): UsageThreadRole =>
  */
 export function breakdownCollector() {
   const threads = new Map<string, Tally>();
-  const outside = new Map<UsageProvider, { tally: Tally; sessions: Set<string> }>();
+  const outside = new Map<UsageHistoryProvider, { tally: Tally; sessions: Set<string> }>();
   return {
     onCounted: (record: UsageRecord, provider: UsageProvider, totals: UsageTotals) => {
       const cli = outsideProvider(record.thread_id);

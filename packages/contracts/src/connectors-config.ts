@@ -10,27 +10,53 @@ export const McpScope = Schema.Literals(["local", "project", "user"]);
 export type McpScope = typeof McpScope.Type;
 
 /**
- * The agents whose own MCP config Gram can write. Each keeps its servers, and the OAuth
- * tokens for them, itself; Gram stores neither.
+ * The agents whose own MCP config Gram can read and, on the person's word, write. Each keeps its
+ * servers, and the OAuth tokens for them, itself; Gram stores neither. Antigravity's is the
+ * person's own `agy`'s: Gram's Antigravity threads run on a config folder of Gram's and don't load
+ * it (`MCP_CONFIG_LOADED_BY_THREADS`).
  */
-export const McpTarget = Schema.Literals(["claude", "codex"]);
+export const McpTarget = Schema.Literals(["claude", "codex", "antigravity"]);
 export type McpTarget = typeof McpTarget.Type;
 
 /** What the user calls each agent. */
 export const MCP_TARGET_LABEL: Readonly<Record<McpTarget, string>> = {
   claude: "Claude Code",
   codex: "Codex",
+  antigravity: "Antigravity",
 };
 
-/** `agent` as a config target; `undefined` for an agent whose MCP config Gram can't write. */
+/**
+ * Whether the agent's Gram threads load the servers in its own config. Antigravity's don't: they
+ * get only the servers Gram shares with every agent.
+ */
+export const MCP_CONFIG_LOADED_BY_THREADS: Readonly<Record<McpTarget, boolean>> = {
+  claude: true,
+  codex: true,
+  antigravity: false,
+};
+
+/**
+ * `agent` as the config its threads' servers come from; `undefined` for an agent whose threads
+ * load no config Gram can write, Antigravity's included.
+ */
 export const mcpTargetOf = (agent: string | undefined): McpTarget | undefined =>
   agent === "claude" || agent === "codex" ? agent : undefined;
 
-/** The scopes each agent really has: Codex keeps every server in its one `config.toml`. */
+/**
+ * The scopes each agent really has: Codex keeps every server in its one `config.toml`, Antigravity
+ * in its one `~/.gemini/config/mcp_config.json`.
+ */
 export const MCP_TARGET_SCOPES: Readonly<Record<McpTarget, ReadonlyArray<McpScope>>> = {
   claude: ["local", "project", "user"],
   codex: ["user"],
+  antigravity: ["user"],
 };
+
+/** The agents that speak streamable HTTP only, with no SSE client. */
+export const MCP_TARGET_HTTP_ONLY: ReadonlySet<McpTarget> = new Set<McpTarget>([
+  "codex",
+  "antigravity",
+]);
 
 /** Where `target` keeps a server asked for at `scope`: that scope when it has it, else `user`. */
 export const mcpScopeFor = (target: McpTarget, scope: McpScope): McpScope =>
@@ -102,7 +128,15 @@ export const ConnectorConfigResult = Schema.Struct({
 export type ConnectorConfigResult = typeof ConnectorConfigResult.Type;
 
 /** `connectors.configured`: what each agent's own config holds, read fresh and never kept. */
+/** The agents `connectors.configured` answers for when a request names none. */
+export const MCP_TARGETS_BY_DEFAULT: ReadonlyArray<McpTarget> = ["claude", "codex"];
+
 export const ConfiguredConnectorsPayload = Schema.Struct({
+  /**
+   * The agents to list. Absent: `MCP_TARGETS_BY_DEFAULT`, the ones a client from before
+   * Antigravity's own config was listed knows how to read.
+   */
+  targets: Schema.optionalKey(Schema.Array(McpTarget)),
   /** A project folder, to include the servers an agent keeps per project. Absent: user-wide only. */
   cwd: Schema.optionalKey(Schema.String),
   /**
@@ -181,10 +215,18 @@ export type SeenConnector = typeof SeenConnector.Type;
 
 /**
  * How much an agent says about sign-ins without a thread: `reported` in `signedIn`, `onRequest`
- * only through `checkSignIn`, `liveOnly` only while one of its threads is running.
+ * only through `checkSignIn`, `liveOnly` only while one of its threads is running, `never` not at
+ * all (Antigravity signs in to a server itself, outside Gram, and keeps no state Gram can read).
  */
-export const SignInKnowledge = Schema.Literals(["reported", "onRequest", "liveOnly"]);
+export const SignInKnowledge = Schema.Literals(["reported", "onRequest", "liveOnly", "never"]);
 export type SignInKnowledge = typeof SignInKnowledge.Type;
+
+/** How much each agent says about its servers' sign-ins with no thread of its own asked. */
+export const MCP_TARGET_SIGN_IN: Readonly<Record<McpTarget, SignInKnowledge>> = {
+  claude: "liveOnly",
+  codex: "onRequest",
+  antigravity: "never",
+};
 
 /** `AgentConfiguredServers.claudeAiFrom`. */
 export const ClaudeAiSource = Schema.Literals(["thread", "lastSeen", "history"]);

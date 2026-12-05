@@ -5,7 +5,7 @@ import { CircleHelp } from "lucide-react";
 import { agentLabel } from "@/agents/agent-display";
 
 import { LONG_COPY } from "./fields";
-import { DREAM_HARNESS_NOTE } from "./workspace-settings-model";
+import { DREAM_HARNESS_NOTE } from "./harness-notes-model";
 
 /**
  * "How Codex differs": what to know before letting a harness take a role, and how a Dream is held

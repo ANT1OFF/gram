@@ -13,7 +13,7 @@ import type {
   Thread,
   ToolCheck,
 } from "@gram/contracts";
-import { isPinned, isTierRef } from "@gram/contracts";
+import { isPinned, isTierRef, LATER_DEFAULT_AGENTS } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { installerOf } from "../agent-runtime/policy.ts";
 
@@ -51,7 +51,17 @@ export interface LaunchProbe {
   readonly now: () => number;
 }
 
-const TOOLS: ReadonlyArray<LaunchTool> = ["claude", "git", "gh", "codex"];
+const TOOLS: ReadonlyArray<LaunchTool> = [
+  "claude",
+  "git",
+  "gh",
+  "codex",
+  "antigravity",
+  "grok",
+  "opencode",
+];
+
+const BINARY: Partial<Record<LaunchTool, string>> = { antigravity: "agy" };
 
 /** The version of each gateway agent's CLI that Gram's adapter is tested with. */
 export const TESTED_VERSIONS: Readonly<Record<GatewayAgentTool, string>> = {
@@ -89,8 +99,9 @@ export const upgradeCommand = (
 
 /**
  * The agent a new thread starts on while no default model is saved, read off the installed CLIs as
- * discovery picks it: one that's signed in, Claude Code first, else one that's at least installed.
- * Undefined with neither installed.
+ * discovery picks it: one that's signed in, Claude Code first, else one that's at least installed,
+ * Claude Code and Codex before Antigravity and Grok Build, whose sign-ins can't be read. Undefined
+ * with none of them installed.
  */
 export const inferredAgentOf = (checks: LaunchChecks): AgentKind | undefined => {
   const found = (tool: LaunchTool) => checks.tools.find((t) => t.tool === tool)?.found === true;
@@ -98,7 +109,7 @@ export const inferredAgentOf = (checks: LaunchChecks): AgentKind | undefined => 
   if (found("codex") && checks.codexSignIn === "signedIn") return "codex";
   if (found("claude")) return "claude";
   if (found("codex")) return "codex";
-  return undefined;
+  return LATER_DEFAULT_AGENTS.find(found);
 };
 
 const defaultAgentOf = (settings: Settings, checks: LaunchChecks): AgentKind | undefined =>
@@ -195,9 +206,10 @@ const testedFields = (tool: GatewayAgentTool, resolved: string | undefined) => {
 };
 
 /**
- * Looks up `claude`, `git`, `gh` and `codex` on the login-shell PATH with their versions,
- * asks whether a Claude thread could start from the CLI found, and asks Claude and gh whether
- * they're signed in. For Codex it also names the tested version, the command to get
+ * Looks up `claude`, `git`, `gh`, `codex`, `agy`, `grok` and `opencode` on the login-shell PATH
+ * with their versions, asks whether a Claude thread could start from the CLI found, and asks
+ * Claude, Codex and gh whether they're signed in. Antigravity's, Grok Build's and OpenCode's
+ * sign-ins aren't asked: they keep them where Gram doesn't read (a keyring, a login file). For Codex it also names the tested version, the command to get
  * it, and any other installs further down the PATH. Every step degrades to "not found" /
  * "unknown"; nothing fails.
  */
@@ -214,7 +226,7 @@ export const runLaunchChecks = (probe: LaunchProbe): Effect.Effect<LaunchChecks>
         const path =
           probe.agentBinary !== undefined && (tool === "claude" || tool === "codex")
             ? yield* probe.agentBinary(tool, pathValue)
-            : probe.which(tool, pathValue);
+            : probe.which(BINARY[tool] ?? tool, pathValue);
         if (path === undefined) {
           return {
             tool,

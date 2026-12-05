@@ -77,7 +77,7 @@ const NATIVE: ReadonlyArray<NativeSpec> = [
     action: "addDirectory",
     description: "Give the thread a folder outside its checkout",
     argumentHint: "<path>",
-    agents: ["claude", "codex"],
+    agents: ["claude", "codex", "antigravity"],
   },
   {
     name: "mcp",

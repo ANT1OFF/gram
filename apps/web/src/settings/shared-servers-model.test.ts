@@ -6,6 +6,7 @@ import {
   definitionLines,
   draftFromPaste,
   readPaste,
+  rowNotes,
   shellWords,
   spell,
   spelledKey,
@@ -238,5 +239,21 @@ describe("an unconfirmed server's definition, as it is shown", () => {
     expect(
       whyNotConfirmable({ ...DOCS, server: { type: "stdio", command: "./bin/tool" } }),
     ).toMatch(/./);
+  });
+});
+
+const own = (target: "claude" | "antigravity") => ({
+  target,
+  signIn: "reported" as const,
+  servers: [{ name: "docs", transport: "http" as const, scope: "user", carriesValues: false }],
+});
+
+describe("what a shared server's row says of the agents' own servers", () => {
+  it("names only an agent whose threads load its own server of that name", () => {
+    // Gram's Antigravity threads take the shared server whatever agy's own config holds.
+    expect(rowNotes(DOCS, [own("antigravity")])).toEqual([]);
+    expect(rowNotes(DOCS, [own("claude"), own("antigravity")])).toEqual([
+      "Claude Code uses its own",
+    ]);
   });
 });

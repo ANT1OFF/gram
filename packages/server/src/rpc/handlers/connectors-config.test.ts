@@ -96,7 +96,9 @@ const SeenTestLayer = Layer.unwrap(
   }),
 );
 
-const liveThreadOn = (agent: "claude" | "codex") =>
+const EVERY = ["claude", "codex", "antigravity"] as const;
+
+const liveThreadOn = (agent: "claude" | "codex" | "antigravity") =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const thread = yield* runtimes.create({
@@ -417,6 +419,64 @@ describe("connectors.add / connectors.remove", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect(
+    "writes Antigravity's own config only when asked, and leaves its threads, which don't load it, running",
+    () =>
+      Effect.gen(function* () {
+        const cli = recordingCli();
+        const handlers = yield* connectorHandlers.pipe(Effect.provideService(McpCli, cli.cli));
+        const fake = yield* FakeAgentControl;
+        const thread = yield* liveThreadOn("antigravity");
+        const opened = () => fake.sessions.filter((s) => s.options.threadId === thread.id).length;
+        const config = { type: "http" as const, url: "https://organization.example.invalid/kb" };
+
+        yield* handlers["connectors.add"]({
+          cwd: "/work/repo",
+          scope: "project",
+          name: "kb",
+          config,
+          targets: ["antigravity"],
+        });
+        yield* handlers["connectors.remove"]({
+          cwd: "/work/repo",
+          scope: "user",
+          name: "kb",
+          target: "antigravity",
+        });
+        // Asked for with a thread, which doesn't load that config, it is refused untouched: no
+        // write, and the thread's session isn't reopened (with its pending shared servers).
+        for (const write of [
+          handlers["connectors.add"]({
+            threadId: thread.id,
+            scope: "user",
+            name: "kb",
+            config,
+            targets: ["antigravity"],
+          }),
+          handlers["connectors.remove"]({
+            threadId: thread.id,
+            scope: "user",
+            name: "kb",
+            target: "antigravity",
+          }),
+        ]) {
+          expect((yield* Effect.flip(write)).message).toContain("isn't loaded by a thread");
+        }
+        expect(fake.mcpConfigCalls).toEqual([
+          "antigravity:add:user:kb",
+          "antigravity:remove:user:kb",
+        ]);
+        // One scope, so `project` lands in its user config; Claude Code's CLI is never run.
+        expect(fake.mcpConfigCalls).toEqual([
+          "antigravity:add:user:kb",
+          "antigravity:remove:user:kb",
+        ]);
+        expect(cli.calls).toEqual([]);
+        expect(fake.configReloads).toEqual([]);
+        expect(opened()).toBe(1);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("lists every agent's configured servers with no thread, and no connection", () =>
     Effect.gen(function* () {
       const cli = recordingCli([
@@ -450,10 +510,15 @@ describe("connectors.add / connectors.remove", () => {
         targets: ["codex"],
       });
 
-      const cold = yield* handlers["connectors.configured"]({ fresh: true });
+      const cold = yield* handlers["connectors.configured"]({ fresh: true, targets: EVERY });
+      // A client that names no agents gets the two every client knows how to read.
+      expect(
+        (yield* handlers["connectors.configured"]({ fresh: true })).agents.map((a) => a.target),
+      ).toEqual(["claude", "codex"]);
       expect(cold.agents.map((a) => [a.target, a.signIn, a.servers.map((s) => s.name)])).toEqual([
         ["claude", "liveOnly", ["github", "files"]],
         ["codex", "onRequest", ["example"]],
+        ["antigravity", "never", []],
       ]);
       // With no Claude thread running, nothing says whether Claude Code is signed in.
       expect(cold.agents[0]!.servers.every((s) => s.signedIn === undefined)).toBe(true);
@@ -639,7 +704,9 @@ describe("connectors.add / connectors.remove", () => {
       // Every thread and every agent stalls; the list comes back within the agents' own bound,
       // Claude Code's from its config with its sign-ins unknown, the others' as not answering.
       yield* fake.setMcpReadDelay("1 hour");
-      const reading = yield* Effect.forkScoped(handlers["connectors.configured"]({ fresh: true }));
+      const reading = yield* Effect.forkScoped(
+        handlers["connectors.configured"]({ fresh: true, targets: EVERY }),
+      );
       yield* TestClock.adjust(LIVE_STATUS_TIMEOUT_MS);
       yield* TestClock.adjust(AGENT_LIST_TIMEOUT_MS);
       const listed = yield* Fiber.join(reading);
@@ -648,20 +715,23 @@ describe("connectors.add / connectors.remove", () => {
       ]);
       expect(listed.agents.slice(1).map((a) => a.error)).toEqual([
         "Codex didn't answer in time; refresh to ask again.",
+        "Antigravity didn't answer in time; refresh to ask again.",
       ]);
 
       // A list the page stopped waiting for goes on, so Codex's app-server isn't left half-started,
       // and the next read joins it rather than starting another.
-      expect(fake.mcpLists).toEqual(["codex"]);
-      const again = yield* Effect.forkScoped(handlers["connectors.configured"]({ fresh: true }));
+      expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
+      const again = yield* Effect.forkScoped(
+        handlers["connectors.configured"]({ fresh: true, targets: EVERY }),
+      );
       yield* TestClock.adjust(AGENT_LIST_TIMEOUT_MS);
       expect((yield* Fiber.join(again)).agents[1]!.error).toContain("didn't answer in time");
-      expect(fake.mcpLists).toEqual(["codex"]);
+      expect(fake.mcpLists).toEqual(["codex", "antigravity"]);
       yield* TestClock.adjust("1 hour");
       yield* fake.setMcpReadDelay(undefined);
-      const done = yield* handlers["connectors.configured"]({ fresh: true });
-      expect(done.agents.map((a) => a.error)).toEqual([undefined, undefined]);
-      expect(fake.mcpLists).toEqual(["codex", "codex"]);
+      const done = yield* handlers["connectors.configured"]({ fresh: true, targets: EVERY });
+      expect(done.agents.map((a) => a.error)).toEqual([undefined, undefined, undefined]);
+      expect(fake.mcpLists).toEqual(["codex", "antigravity", "codex", "antigravity"]);
 
       // The threads are asked together, so two slow ones cost one wait, not two. The hour just
       // passed left the first two idle long enough to go cold, so two more start.
@@ -986,9 +1056,75 @@ describe("connectors.add / connectors.remove", () => {
         carriesValues: false,
       }),
     ).toMatchObject({
-      args: ["-y", "server", "--api-key", "••••", "--token=[redacted]", "--port", "80"],
+      args: ["-y", "server", "--api-key", "••••", "--token=••••", "--port", "80"],
       carriesValues: true,
     });
+    // A bridge's arguments: a URL's userinfo and query, and a header's value.
+    const bridged = presentable({
+      name: "x",
+      transport: "stdio",
+      command: "npx",
+      args: [
+        "mcp-remote",
+        "https://demo:synthetic-password@example.test/mcp?sig=synthetic-signature",
+        "url=https://example.test/a?synthetic-bare-query-value",
+        "--header",
+        "X-Key: synthetic-header-value",
+        "--header=X-Other: synthetic-inline-value",
+      ],
+      scope: "user",
+      carriesValues: false,
+    });
+    expect(bridged).toMatchObject({
+      args: [
+        "mcp-remote",
+        "https://example.test/mcp?sig=••••",
+        "url=https://example.test/a?••••",
+        "--header",
+        "••••",
+        "--header=••••",
+      ],
+      carriesValues: true,
+    });
+    expect(JSON.stringify(bridged)).not.toMatch(/synthetic|demo/);
+    // A password or query value may hold a quote or `>`: the userinfo goes whole, and a query
+    // value to the end of the argument.
+    for (const quote of ["'", '"', ">"]) {
+      const quoted = presentable({
+        name: "db",
+        transport: "stdio",
+        command: "npx",
+        args: [
+          "-y",
+          "@modelcontextprotocol/server-postgres",
+          `postgresql://app:synthetic${quote}pw@db.example.test/app`,
+          `https://u:pa${quote}ss-synthetic@example.test/mcp?sig=abc${quote}synthetic-tail`,
+          `//app:synthetic${quote}pw@db.example.test/app`,
+        ],
+        scope: "user",
+        carriesValues: false,
+      });
+      expect(quoted.args).toEqual([
+        "-y",
+        "@modelcontextprotocol/server-postgres",
+        "postgresql://db.example.test/app",
+        "https://example.test/mcp?sig=••••",
+        "//db.example.test/app",
+      ]);
+      expect(quoted.carriesValues).toBe(true);
+    }
+    // A value after a secret-sounding flag is masked even when it starts with "-", as a
+    // base64url token can; a flag there is masked too, which costs nothing.
+    expect(
+      presentable({
+        name: "x",
+        transport: "stdio",
+        command: "srv",
+        args: ["--token", "-c3ludGhldGlj_value", "--no-auth", "--stdio"],
+        scope: "user",
+        carriesValues: false,
+      }),
+    ).toMatchObject({ args: ["--token", "••••", "--no-auth", "••••"], carriesValues: true });
     // A repo's config can name a credential anything, so every query value and the userinfo go,
     // and the server counts as carrying values: the UI's copy of it isn't the whole address.
     expect(

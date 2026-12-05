@@ -342,8 +342,14 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
       });
       const needs = yield* needsUnderGate(thread.model, gate, thread.mode, thread);
       if (needs !== undefined) {
+        const next =
+          needs === "home"
+            ? " Prepare its approval home and start a fresh session."
+            : needs === "mode"
+              ? " Change its mode first."
+              : "";
         return yield* Effect.fail(
-          `The "${state.workspace.name}" workspace asks before ${gate === "irreversible" ? "a merge" : "a push"}. ${gateNeedsReason(needs, thread.model.agent, thread.mode)} ${needs === "home" ? "Prepare its approval home and start a fresh session." : "Change its mode first."}`,
+          `The "${state.workspace.name}" workspace asks before ${gate === "irreversible" ? "a merge" : "a push"}. ${gateNeedsReason(needs, thread.model.agent, thread.mode)}${next}`,
         );
       }
       const from =
@@ -684,10 +690,12 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
       if (needs !== undefined) {
         const who = thread.role === "orchestrator" ? "a workspace's orchestrator" : "a worker";
         return yield* new InvalidState({
-          message: `This thread is ${who} that asks before ${gate === "irreversible" ? "a merge" : "a push"}. ${gateNeedsReason(needs, model.agent, thread.mode)} ${
+          message: `This thread is ${who} that asks before ${gate === "irreversible" ? "a merge" : "a push"}. ${gateNeedsReason(needs, model.agent, thread.mode)}${
             needs === "home"
-              ? "Prepare the native approval home and start a fresh session, or choose a prepared gateway home."
-              : "Change its mode first."
+              ? " Prepare the native approval home and start a fresh session, or choose a prepared gateway home."
+              : needs === "mode"
+                ? " Change its mode first."
+                : ""
           }`,
           threadId,
         });

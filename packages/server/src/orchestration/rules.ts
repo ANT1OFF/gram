@@ -93,28 +93,40 @@ import {
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
+import {
+  type GateNeed,
+  gateNeeds,
+  type GateNeedsInput,
+  holdsNoGate,
+  needsFullReason,
+} from "./gate-needs.ts";
 import { ROLE_AGENTS } from "./role-agents.ts";
+
+export { gateNeeds } from "./gate-needs.ts";
 
 /** The parts a thread can play in orchestration. A worker has no `Thread.role`: it is any thread with `spawnedBy`. */
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles, and the agents a deployment adds
- * (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file bridge. Codex requires an
- * isolated gateway home for outward approval enforcement; its Dreams use guided native permissions
- * rather than a file-only guarantee. Server app-tool approval, thread audience, ownership and
- * confirmed system delivery remain authoritative.
+ * Codex and Claude Code take executable orchestration roles, Antigravity the worker role, and the
+ * agents a deployment adds (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file
+ * bridge. Codex requires an isolated gateway home for outward approval enforcement; its Dreams use
+ * guided native permissions rather than a file-only guarantee. Antigravity holds no outward gate
+ * (`holdsNoGate`), so it works only where none applies: at Full autonomy, with no decision hook on
+ * (`workerModelVerdict`, and `gatedRoleRefusal` at every session open). It runs on Gram's own
+ * config folder with inherited overrides stripped, and refuses a folder's runnable
+ * customizations. Grok Build stays opt-in: an approval it is given for always outlives the
+ * worker's session in the config every Gram Grok session shares. Server app-tool approval, thread
+ * audience, ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
   orchestrator: ["claude", "codex", ...ROLE_AGENTS],
-  worker: ["claude", "codex", ...ROLE_AGENTS],
+  worker: [...new Set<AgentKind>(["claude", "codex", "antigravity", ...ROLE_AGENTS])],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
   }),
 };
-
-const GATE_NEEDS_OWNED_HOME: ReadonlyArray<AgentKind> = ["codex"];
 
 /**
  * Whether a thread of `kind` opened in `auto` gets its harness's own Auto, where the agent's
@@ -657,7 +669,7 @@ export const workerModelUnavailable = (
 ): string | undefined => {
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
-    return "this harness can't run as a worker; choose Codex or Claude Code in Settings → Workspaces";
+    return `${kindName(model.agent)} can't run as a worker; choose Codex, Claude Code or Antigravity in Settings → Workspaces`;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {
@@ -750,71 +762,52 @@ export const rosterText = (
 
 /** An agent kind as prose names it. */
 export const kindName = (kind: AgentKind): string =>
-  kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : kind;
+  kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : (AGENT_NAMES[kind] ?? kind);
 
 export type WorkerModelVerdict =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "not_admitted"; readonly reason: string };
 
-/** What `gateNeeds` weighs: a model, and the gate its thread's sessions would open under. */
-export interface GateNeedsInput {
-  readonly model: Pick<ModelRef, "agent" | "model">;
-  /** The gate the thread's sessions open with (`outwardGateFor`); `undefined` is none. */
-  readonly gate: OutwardGate | undefined;
-  /** `model.profileId` names a gateway profile that exists. */
-  readonly hasGatewayProfile: boolean;
-  readonly mode: PermissionMode;
-  /** The adapter's word on whether its gate holds in `mode` (`gateHoldsInMode`). */
-  readonly gateHoldsInMode: boolean;
-  readonly gateReady?: boolean | undefined;
-  /** Existing provider history stays in its recorded home; user-home sessions cannot be gated. */
-  readonly codexHome?: "user" | "owned" | "gateway" | undefined;
-}
-
-/**
- * What a gated thread on `model` lacks, or `undefined` when it lacks nothing: the one rule behind
- * `spawn_worker`, a model change and a lowered autonomy, so none of them can leave a thread whose
- * next open its adapter refuses. A kind in `GATE_NEEDS_OWNED_HOME` needs a prepared native home
- * or a gateway profile, and every kind needs a mode its gate can ask in. Without a gate nothing is needed.
- */
-export const gateNeeds = (input: GateNeedsInput): "home" | "mode" | undefined => {
-  if (input.gate === undefined) return undefined;
-  if (
-    GATE_NEEDS_OWNED_HOME.includes(input.model.agent) &&
-    (input.codexHome === "user" || (!input.hasGatewayProfile && input.gateReady !== true))
-  ) {
-    return "home";
+/** Why a thread of `kind` can't run under a gate. */
+export const gateNeedsReason = (needs: GateNeed, kind: AgentKind, mode: PermissionMode): string => {
+  if (needs === "harness") {
+    const durableGrant =
+      kind === "grok" ? " It can also pass a lasting merge approval back to the CLI." : "";
+    return `${AGENT_NAMES[kind]} cannot enforce Gram's outward approval gate for actions through external connectors.${durableGrant} Choose a harness that supports the outward gate.`;
   }
-  return input.gateHoldsInMode ? undefined : "mode";
-};
-
-/** Why a thread of `kind` in `mode` can't run under a gate, as one sentence for the user. */
-export const gateNeedsReason = (
-  needs: "home" | "mode",
-  kind: AgentKind,
-  mode: PermissionMode,
-): string =>
-  needs === "home"
+  return needs === "home"
     ? `${kindName(kind)} cannot prepare Gram's native approval home. Check codex login and the Gram data directory, or select a prepared gateway home.`
     : `In ${mode} mode ${kindName(kind)} can't ask before a push.`;
+};
 
 /**
  * Whether a worker may be started on, or moved to, `model`. Its kind must be admitted, and
  * under a gate it must have what `gateNeeds` asks. At `full` autonomy there is no gate, so nothing
- * more applies.
+ * more applies, unless the decision hook is on: a harness that holds no gate is refused under it.
  */
 export const workerModelVerdict = (
-  input: Omit<GateNeedsInput, "gate"> & { readonly autonomy: Autonomy },
+  input: Omit<GateNeedsInput, "gate"> & {
+    readonly autonomy: Autonomy;
+    /** The decision hook is on: every session it opens is gated (`gatedRoleRefusal`). */
+    readonly hooked?: boolean | undefined;
+  },
 ): WorkerModelVerdict => {
   const { model, autonomy } = input;
   if (!admittedForRole(model.agent, "worker")) {
     return {
       ok: false,
       code: "not_admitted",
-      reason: `${model.agent} threads can't be workers yet.`,
+      reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
-  const needs = gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
+  const hooked = input.hooked === true && holdsNoGate(model.agent);
+  const needs = hooked ? "harness" : gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
+  if (needs === "harness")
+    return {
+      ok: false,
+      code: "not_admitted",
+      reason: needsFullReason(model.agent, autonomy, hooked),
+    };
   if (needs === "home") {
     return {
       ok: false,

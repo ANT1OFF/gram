@@ -76,6 +76,7 @@ export const mcpProposeAppToolsLayer = (options: McpProposeToolOptions = {}) =>
           const { agents } = yield* connectors["connectors.configured"]({
             cwd: folder,
             fresh: true,
+            targets: proposal.targets,
           });
           const found: Existing = {};
           for (const target of proposal.targets) {

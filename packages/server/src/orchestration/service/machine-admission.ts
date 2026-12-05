@@ -1,4 +1,4 @@
-import { type AgentKind, hostListing, type ModelRef } from "@gram/contracts";
+import { hostListing, type ModelRef } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { refusal } from "../rules.ts";
 import { type OrchestrationKit, toolError } from "./kit.ts";
@@ -51,18 +51,6 @@ export const admitMachineCodex = (
         ),
       );
   });
-
-/** The models `machine` reports of its CLI for `agent`; Claude's are the machine's own list. */
-export const placedModelsOf = (machine: JoinedMachine | undefined, agent: AgentKind) =>
-  agent === "codex"
-    ? machine?.codex?.models
-    : agent === "opencode"
-      ? machine?.opencode?.models
-      : agent === "grok"
-        ? machine?.grok?.models
-        : agent === "antigravity"
-          ? machine?.antigravity?.models
-          : machine?.models;
 
 /**
  * A direct Grok Build or Antigravity worker on a joined machine, as the machine says of that CLI.

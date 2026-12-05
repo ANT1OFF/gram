@@ -831,7 +831,8 @@ export interface ShellContributions {
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
    * where the server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken.
-   * Read once, when the app mounts.
+   * Antigravity is offered for workers without it; naming it adds the orchestrator role. Read
+   * once, when the app mounts.
    */
   readonly roleAgents?: readonly ShellAgent[];
 }

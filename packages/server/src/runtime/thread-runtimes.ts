@@ -319,11 +319,11 @@ const make = Effect.gen(function* () {
 
   const {
     policyFor,
-    opening,
     modeAfterSwitch,
     switchHandoff,
     methods: policyMethods,
-  } = makeSessionPolicy({ store });
+    ...admission
+  } = makeSessionPolicy({ store, decisions });
   const mcpTokens = yield* Effect.serviceOption(McpTokens);
   const httpServer = yield* Effect.serviceOption(HttpServer.HttpServer);
   const mcpEndpoint = mcpEndpointWith(mcpTokens, httpServer);
@@ -918,7 +918,6 @@ const make = Effect.gen(function* () {
     accountScopeFor,
     limitReadings,
     store,
-    decisions,
     hub,
     checkouts,
     hosts,
@@ -948,7 +947,7 @@ const make = Effect.gen(function* () {
     setRetrying,
     clearPendingRequests,
     policyFor,
-    opening,
+    ...admission,
     setPendingRestart,
     resumeOptions,
     handleEvent,

@@ -20,8 +20,10 @@ The theme stylesheet is the source of truth; this page explains it and the habit
 - **Colour that says whose it is.** Beside the status colours, two marks carry a colour of their
   own, on the glyph alone, never a fill, a pill or a row:
   - An agent's mark wears its provider's brand colour wherever it is drawn (`AgentIcon`):
-    `provider-anthropic`, Claude's orange, and `provider-openai`, white on dark and near-black on
-    light. No palette seeds them, so a provider looks the same in every theme.
+    `provider-anthropic`, Claude's orange, `provider-openai`, white on dark and near-black on
+    light, and `provider-google`, the blue of Antigravity's arch, lit at its peak by
+    `provider-google-green`, `-yellow` and `-red`. No palette seeds them, so a provider looks the
+    same in every theme.
   - The orchestrator's glyph (`Network`) takes `orchestrator`, the palette's second accent
     (`highlight`), on its role glyph and chip, its update's card, a workspace in a picker and the
     New form's Team (`ROLE_TONE`). A worker's glyph stays in the colour around it.

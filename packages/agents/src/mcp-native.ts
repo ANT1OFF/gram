@@ -36,9 +36,39 @@ export const codexServerEntry = (config: McpServerConfig): NativeEntry => {
   };
 };
 
+/**
+ * Antigravity's `mcpServers` entry, in the keys `agy mcp add` writes (`serverUrl` for a URL).
+ * Antigravity speaks streamable HTTP only, so an SSE server is refused rather than written as one
+ * that can never connect.
+ */
+export const antigravityServerEntry = (config: McpServerConfig): NativeEntry => {
+  if (config.type === "sse") {
+    return {
+      unsupported:
+        "Antigravity connects over streamable HTTP only, not SSE. Use the server's HTTP address, or run an SSE bridge as a stdio server.",
+    };
+  }
+  return {
+    entry:
+      config.type === "stdio"
+        ? {
+            command: config.command,
+            ...(config.args === undefined || config.args.length === 0
+              ? {}
+              : { args: [...config.args] }),
+            ...withValues("env", config.env),
+          }
+        : { serverUrl: config.url, ...withValues("headers", config.headers) },
+  };
+};
+
 /** `config` as `target` keeps it. */
 export const nativeServerEntry = (target: McpTarget, config: McpServerConfig): NativeEntry =>
-  target === "claude" ? { entry: claudeServerEntry(config) } : codexServerEntry(config);
+  target === "claude"
+    ? { entry: claudeServerEntry(config) }
+    : target === "codex"
+      ? codexServerEntry(config)
+      : antigravityServerEntry(config);
 
 /** What an entry says about its server; the name, scope and sign-in come from where it was found. */
 export type ServerDescription = Omit<ConfiguredServer, "name" | "scope" | "signedIn">;
@@ -109,5 +139,29 @@ export const describeCodexEntry = (entry: unknown): ServerDescription | undefine
       entry["bearer_token_env_var"],
     ),
     ...switchedOff(entry),
+  };
+};
+
+/**
+ * An entry of Antigravity's `mcpServers`: a `command` (with `args`, `env`) is stdio, a `url` (or
+ * the `serverUrl` its CLI writes) is streamable HTTP, and `disabled: true` switches it off. Any
+ * other entry is `other`, so it is still listed and nothing is added over it unseen.
+ */
+export const describeAntigravityEntry = (entry: unknown): ServerDescription => {
+  if (!isRecord(entry)) return { transport: "other", carriesValues: false };
+  const off = entry["disabled"] === true ? { disabled: true } : {};
+  const command = text(entry["command"]);
+  if (command !== undefined) {
+    return {
+      ...local(command, strings(entry["args"]), holdsValues(entry["env"])),
+      ...off,
+    };
+  }
+  const url = text(entry["url"]) ?? text(entry["serverUrl"]);
+  return {
+    transport: url === undefined ? "other" : "http",
+    ...(url === undefined ? {} : { url }),
+    carriesValues: holdsValues(entry["headers"]) || holdsValues(entry["env"]),
+    ...off,
   };
 };

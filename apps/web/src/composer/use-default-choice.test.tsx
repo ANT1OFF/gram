@@ -50,6 +50,32 @@ describe("new-thread local default discovery", () => {
     },
   );
 
+  it.each(["antigravity", "grok"] as const)(
+    "falls back to %s's default once Claude Code and Codex list nothing",
+    async (available) => {
+      const listModels = vi.fn(async (agent: AgentKind) => {
+        if (agent !== available) throw new Error("Selected CLI is absent or signed out");
+        return models(agent);
+      });
+      const { result } = renderHook(() => useDraftAgentChoice(undefined), {
+        wrapper: wrapper(listModels),
+      });
+      await waitFor(() =>
+        expect(result.current.choice).toEqual({ agent: available, model: `${available}-default` }),
+      );
+      expect(result.current.discovering).toBe(false);
+    },
+  );
+
+  it("asks no other agent while Claude Code lists a model", async () => {
+    const listModels = vi.fn(async (agent: AgentKind) => models(agent));
+    const { result } = renderHook(() => useLocalDefaultChoice(true), {
+      wrapper: wrapper(listModels),
+    });
+    await waitFor(() => expect(result.current.choice.model).toBe("claude-default"));
+    expect(listModels.mock.calls.map(([agent]) => agent).toSorted()).toEqual(["claude", "codex"]);
+  });
+
   it("waits for both initial probes and retains the inferred harness after its auth discovery fails", async () => {
     let finishClaude!: (value: ReturnType<typeof models>) => void;
     let signedOut = false;

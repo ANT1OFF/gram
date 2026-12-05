@@ -61,6 +61,7 @@ import { withOwnedBranch } from "../../git/worker-pr.ts";
 import { makeKeyedLock, type KeyedLock } from "../../git/keyed-lock.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { AgentHosts } from "../../runtime/agent-hosts.ts";
+import { AGENT_NAMES } from "../../runtime/agent-names.ts";
 import { makeThreadCreator } from "../../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../../runtime/hooks.ts";
 import { availableHere } from "../../runtime/model-slots.ts";
@@ -118,13 +119,15 @@ import {
   workerModelLabel,
 } from "../rules.ts";
 import type { OrchestrationShape } from "./shape.ts";
-import { RemoteHosts } from "../../host/remote-hosts.ts";
+import { type ListedMachine, RemoteHosts } from "../../host/remote-hosts.ts";
 import type { OwnerOf } from "../../host/ownership.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { Conversations } from "../../embedding/conversations.ts";
 import { workerMachinesOffered } from "./worker-machines-offered.ts";
 import { heldBriefOf } from "../limit-pause.ts";
 import { prMarkOf } from "./pr-mark.ts";
+import { DecisionHook } from "../../embedding/decision-hook.ts";
+import { holdsNoGate, needsFullLine } from "../gate-needs.ts";
 
 export { prMarkOf };
 
@@ -384,6 +387,10 @@ const NO_AUTHORITY =
 
 export const toolError = (tool: string, message: string) => new AppToolError({ tool, message });
 
+/** The model catalog the joined machine reports for this agent. */
+export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
+  agent === "claude" ? machine?.models : machine?.[agent]?.models;
+
 /** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
 export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
   kind === "codex" ? codexGateHoldsInMode(mode) : kind === "claude";
@@ -578,6 +585,8 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const app = appLabelOf(config);
   const proc = yield* Effect.serviceOption(Proc);
+  const decisions = Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook));
+  const hookOn = decisions === undefined ? Effect.succeed(false) : decisions.enabled;
   const limitReadings = yield* Effect.serviceOption(UsageLimitReadings);
   const remoteHosts = yield* Effect.serviceOption(RemoteHosts);
   const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -647,21 +656,20 @@ export const makeOrchestrationKit = Effect.gen(function* () {
               model.profileId !== undefined,
             ),
           );
-          const cantAsk =
-            admittedForRole(model.agent, "worker") &&
-            gateNeeds({
-              model,
-              gate: gateOfAutonomy(autonomyOf(charter)),
-              mode,
-              hasGatewayProfile: true,
-              gateHoldsInMode: gateHoldsIn(model.agent, mode),
-            }) === "mode";
-          return (
-            workerModelUnavailable({ model, ...context }) ??
-            (cantAsk
-              ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
-              : undefined)
-          );
+          const unavailable = workerModelUnavailable({ model, ...context });
+          if (unavailable !== undefined) return unavailable;
+          if (holdsNoGate(model.agent) && (yield* hookOn)) return needsFullLine(model.agent, true);
+          const needs = gateNeeds({
+            model,
+            gate: gateOfAutonomy(autonomyOf(charter)),
+            mode,
+            hasGatewayProfile: true,
+            gateHoldsInMode: gateHoldsIn(model.agent, mode),
+          });
+          if (needs === "harness") return needsFullLine(model.agent, false);
+          return needs === "mode"
+            ? `workers start in ${mode} mode here, in which a ${kindName(model.agent)} worker can't ask before a push; pick another worker mode in Settings → Workspaces, or set the workspace's autonomy to Full`
+            : undefined;
         });
       const roster: Array<RosterModel> = [];
       const unavailable = new Map<number, string>();
@@ -688,24 +696,14 @@ export const makeOrchestrationKit = Effect.gen(function* () {
           unavailable.set(index, missing);
           continue;
         }
-        const machineList =
-          entry.agent === "claude"
-            ? placed
-            : entry.agent === "codex"
-              ? placedCodex
-              : placedOpenCode;
+        const machineList = placedModelsOf(placedMachine, entry.agent);
         if (
           machineList !== undefined &&
           !("tier" in stored) &&
           entry.profileId === undefined &&
           hostListing(machineList, entry.model) === undefined
         ) {
-          const cli =
-            entry.agent === "claude"
-              ? "Claude Code"
-              : entry.agent === "codex"
-                ? "Codex"
-                : "OpenCode";
+          const cli = AGENT_NAMES[entry.agent];
           roster.push(entry);
           unavailable.set(
             index,
@@ -801,14 +799,18 @@ export const makeOrchestrationKit = Effect.gen(function* () {
             Effect.map((here) => ({ ...here, roster: ownWorkerModel(caller) })),
           );
 
-  const rosterFor = (caller: Pick<Thread, "model">, charter: OrchestratorCharter) =>
+  const rosterFor = (
+    caller: Pick<Thread, "model">,
+    charter: OrchestratorCharter,
+    hostId?: HostId,
+  ) =>
     charter.workerModels === undefined
       ? Effect.succeed({
           roster: ownWorkerModel(caller),
           unavailable: new Map<number, string>(),
           catalogue: new Map() as RosterCatalogue,
         })
-      : rosterHere(charter.workerModels, charter);
+      : rosterHere(charter.workerModels, charter, hostId);
 
   const debounce = config.orchestrationDebounce ?? DEFAULT_WAKE_DEBOUNCE;
   const maxWait = Duration.times(debounce, WAKE_MAX_WAIT_WINDOWS);
@@ -1223,6 +1225,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
     });
 
   return {
+    hookOn,
     joinedMachines,
     workerHosts,
     conversations,

@@ -297,12 +297,14 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** `roleAgents: ["grok", "antigravity"]` offers Grok Build and
-Antigravity beside Claude Code and Codex where a workspace's orchestrator and workers are picked;
-list either or both. The server decides: it admits each to those roles only when it runs with it
-in `GRAM_ROLE_AGENTS` (`grok`, `antigravity`, or `grok,antigravity`), and refuses a pick otherwise.
-Both run in a config home of Gram's own wherever they run, so no allow rule of the person's clears
-their calls. Read once, at mount.
+**More agents for the roles.** Antigravity is offered for workers without any option.
+`roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside Claude Code and Codex
+where a workspace's orchestrator and workers are picked; list either or both. The server decides:
+it admits each to those roles only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
+`antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
+autonomy and never under your decision hook, which gates every session: neither can enforce the
+outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
+person's clears their calls. Read once, at mount.
 
 **The compact sidebar.** Mounted on a server with hosted features on, the compact sidebar is a
 quiet strip of what the open one holds, in its order: your switcher, Needs you (a dot while

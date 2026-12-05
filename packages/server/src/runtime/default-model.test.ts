@@ -119,14 +119,38 @@ for (const agent of ["claude", "codex"] as const) {
   }
 }
 
+for (const agent of ["antigravity", "grok"] as const) {
+  it.effect(`no-model creation with only ${agent} listing starts on its CLI default`, () => {
+    const f = fixture([agent]);
+    return Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const thread = yield* (yield* ThreadRuntimes).create(input);
+      expect(thread.model).toEqual({ agent, model: `${agent}-default` });
+      expect((yield* store.getThread(thread.id)).model).toEqual(thread.model);
+      expect(f.opened).toEqual([agent]);
+      expect(f.discovered.toSorted()).toEqual(["antigravity", "claude", "codex", "grok"]);
+    }).pipe(Effect.provide(f.layer));
+  });
+}
+
+it.effect("Antigravity and Grok Build aren't started to find a default Claude Code offers", () => {
+  const f = fixture(["claude", "antigravity", "grok"]);
+  return Effect.gen(function* () {
+    const thread = yield* (yield* ThreadRuntimes).create(input);
+    expect(thread.model.agent).toBe("claude");
+    expect(f.discovered.toSorted()).toEqual(["claude", "codex"]);
+  }).pipe(Effect.provide(f.layer));
+});
+
 it.effect(
-  "no-model creation refuses when neither local harness is usable before inserting a thread",
+  "no-model creation refuses when no local harness is usable before inserting a thread",
   () => {
     const f = fixture([]);
     return Effect.gen(function* () {
       const failure = yield* (yield* ThreadRuntimes).create(input).pipe(Effect.flip);
       expect(failure.message).toContain("Claude Code: claude synthetic login unavailable");
       expect(failure.message).toContain("Codex: codex synthetic login unavailable");
+      expect(failure.message).toContain("Antigravity: antigravity synthetic login unavailable");
       expect(yield* (yield* ThreadStore).listThreads).toEqual([]);
       expect(f.opened).toEqual([]);
     }).pipe(Effect.provide(f.layer));

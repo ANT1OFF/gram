@@ -85,7 +85,7 @@ export const accessOf = (base: string): CatalogueAccess => {
 /** The agents whose sign-in the app's `auth.yml` has no redirect address for. */
 export const signInUnsupportedBy = (auth: string, url: string): ReadonlyArray<McpTarget> => {
   const redirects = yamlList(auth, "public_client_reply_urls", /^\s*-\s*(\S+)\s*$/);
-  const accepts: Readonly<Record<McpTarget, boolean>> = {
+  const accepts: Readonly<Record<"claude" | "codex", boolean>> = {
     claude: redirects.some((uri) => CLAUDE_REDIRECT.test(uri)),
     codex: redirects.includes(codexRedirect(url)),
   };

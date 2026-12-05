@@ -21,8 +21,10 @@ import {
   profileAllowsModel,
   profileModelRefusal,
 } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
+import { holdsNoGate } from "../gate-needs.ts";
 import { withNotes } from "../outbox.ts";
 import {
   admittedForRole,
@@ -265,21 +267,29 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             (worker) => !worker.parked && worker.completedReason === undefined,
           ),
         ];
-        const inTheWay: Array<{ readonly thread: Thread; readonly why: string }> = [];
+        const inTheWay: Array<{
+          readonly thread: Thread;
+          readonly why: string;
+          readonly mode: boolean;
+        }> = [];
         for (const thread of held) {
           const needs = yield* needsUnderGate(thread.model, gate, thread.mode, thread);
           if (needs !== undefined) {
             inTheWay.push({
               thread,
               why: gateNeedsReason(needs, thread.model.agent, thread.mode),
+              mode: needs === "mode",
             });
           }
         }
         if (inTheWay.length > 0) {
           const names = inTheWay.map(({ thread }) => `“${thread.title}”`).join(", ");
           const whys = [...new Set(inTheWay.map(({ why }) => why))].join(" ");
+          const changeMode = inTheWay.some(({ mode }) => mode)
+            ? " Choose a mode that can ask."
+            : "";
           return yield* new InvalidState({
-            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} couldn't ask before a push. ${whys} Prepare their native approval home and start fresh sessions, choose a prepared gateway home or a mode that can ask, detach them, or let them finish, and then change it.`,
+            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} can't enforce its approval policy. ${whys}${changeMode} You can also detach them or let them finish, then lower autonomy.`,
           });
         }
       }
@@ -347,6 +357,22 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             (thread) => thread.model.agent === "codex",
           );
         for (const thread of held) if (!codex.includes(thread.id)) yield* reload(thread.id);
+        if (gateOfAutonomy(autonomyOf(charter)) !== undefined) {
+          const parked = workersOf(threads, state).filter((worker) => worker.parked === true);
+          for (const thread of [...held, ...parked]) {
+            if (!holdsNoGate(thread.model.agent)) continue;
+            if (thread.parked === true) yield* reload(thread.id);
+            yield* runtimes
+              .interrupt(thread.id)
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("a turn without the outward gate couldn't be interrupted").pipe(
+                    Effect.annotateLogs({ threadId: thread.id, cause: Cause.pretty(cause) }),
+                  ),
+                ),
+              );
+          }
+        }
         if (anyCodex) {
           yield* runtimes.mcpConfigChanged({ agent: "codex", threads: codex, always: true });
         }

@@ -9,6 +9,7 @@ import {
   type ThreadBrowserStatus,
   workerBrowserOn,
 } from "@gram/contracts";
+import { AGENT_NAMES } from "./agent-names.ts";
 import type { ResumeOptions } from "./history-plans.ts";
 import type { SessionPolicy } from "./session-policy.ts";
 
@@ -48,8 +49,30 @@ export const browserNotReady = (
     : `Codex computer use isn't running (${broken.name}: ${broken.status}${detail}). Check that the ChatGPT app is open.`;
 };
 
-const browserName = (thread: Pick<Thread, "model">) =>
-  thread.model.agent === "claude" ? "Claude in Chrome" : "Codex computer use";
+const browserName = (agent: AgentKind) =>
+  agent === "claude" ? "Claude in Chrome" : "Codex computer use";
+
+const browserUnsupported = (agent: AgentKind): string | undefined =>
+  agent === "claude" || agent === "codex"
+    ? undefined
+    : `${AGENT_NAMES[agent]} has no browser of yours.`;
+
+/** Why a worker's requested browser is left out when it spawns. */
+export const workerBrowserProblem = (
+  settings: Settings,
+  agent: AgentKind,
+  outwardGate: SessionPolicy["outwardGate"],
+): string | undefined => {
+  const unsupported = browserUnsupported(agent);
+  if (unsupported !== undefined) return unsupported;
+  if (!workerBrowserOn(settings))
+    return "The user hasn't let workers use their browser (Settings › Workspaces), so this worker runs without it.";
+  if (!browserUseAllowed(settings, agent))
+    return `${browserName(agent)} is off in Settings › Agents, so this worker runs without the browser.`;
+  if (agent === "codex" && outwardGate !== undefined)
+    return "Codex computer use isn't available under this workspace's outward gate, so this worker runs without the browser.";
+  return undefined;
+};
 
 /**
  * Why this thread's session can't have the browser whatever is lent or allowed, or `undefined`.
@@ -65,6 +88,8 @@ export const browserCannot = (
   outwardGate: SessionPolicy["outwardGate"],
 ): string | undefined => {
   if (thread.role === "dream") return "A dream never has your browser.";
+  const unsupported = browserUnsupported(thread.model.agent);
+  if (unsupported !== undefined) return unsupported;
   if (thread.profile !== undefined)
     return "A thread started from a profile keeps to its profile's tools.";
   if (thread.model.agent === "claude") {
@@ -104,7 +129,7 @@ export const browserStatus = (
   return {
     state: "held",
     why: !browserUseAllowed(settings, thread.model.agent)
-      ? `${browserName(thread)} is off in Settings → Agents.`
+      ? `${browserName(thread.model.agent)} is off in Settings → Agents.`
       : thread.role !== "orchestrator" &&
           thread.spawnedBy !== undefined &&
           !workerBrowserOn(settings)

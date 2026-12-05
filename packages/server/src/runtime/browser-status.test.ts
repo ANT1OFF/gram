@@ -15,6 +15,20 @@ const worker = { spawnedBy: { threadId: "t-orch" as ThreadId, feature: "f" }, br
 const granted = { browser: true };
 
 describe("browserStatus", () => {
+  it.each([
+    ["antigravity", "Antigravity"],
+    ["grok", "Grok Build"],
+    ["opencode", "OpenCode"],
+  ] as const)("says why %s cannot use the user's browser", (agent, name) => {
+    const why = `${name} has no browser of yours.`;
+    const thread = { model: { agent, model: "synthetic" }, role: "orchestrator" as const };
+    expect(browserStatus(thread, allOn, { ...granted, outwardGate: undefined }, {})).toEqual({
+      state: "unavailable",
+      why,
+      cannot: why,
+    });
+  });
+
   it("never says on for a Codex orchestrator in Gram's own Codex home (the reviewer's case)", () => {
     expect(
       browserStatus(

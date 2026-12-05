@@ -136,7 +136,7 @@ describe("ConnectorsPanel", () => {
     fireEvent.click(atlassian.getByRole("button", { name: "Use with Codex" }));
     const form = await screen.findByRole("form", { name: "Add MCP server" });
     // Read afresh, which connects nothing, and Codex's own `atlassian` keeps its name.
-    expect(listConfiguredConnectors).toHaveBeenCalledWith({ fresh: true });
+    expect(listConfiguredConnectors).toHaveBeenCalledWith({ fresh: true, targets: ["codex"] });
     expect(within(form).getByRole<HTMLInputElement>("textbox", { name: "URL" }).value).toBe(
       "https://mcp.atlassian.com/v1/mcp",
     );

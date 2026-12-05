@@ -9,6 +9,7 @@ import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
+import { CONNECTORS_SHOTS } from "./connectors-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
 import { PALETTE_NEXT_SHOTS } from "./palette-next-shots";
@@ -2661,10 +2662,13 @@ const openRecommendedDefault = async (page: Page) => {
   await page.waitForTimeout(600);
 };
 
-/** Both CLIs found and signed in, explicitly, for "Continue in Codex…" on a mock thread. */
+/**
+ * Both CLIs found and signed in, explicitly, for "Continue in Codex…" on a mock thread, and
+ * Antigravity listing its models, for "Start fresh in Antigravity…".
+ */
 const seedBothAgents = (page: Page, checks: Record<string, unknown> = {}) =>
   page.addInitScript((extra) => {
-    sessionStorage.setItem("gram.mock.agents", "claude,codex");
+    sessionStorage.setItem("gram.mock.agents", "claude,codex,antigravity");
     sessionStorage.setItem(
       "gram.mock.launchChecks",
       JSON.stringify({
@@ -5424,22 +5428,7 @@ export const SHOTS: readonly Shot[] = [
       await page.getByTestId("preview-markdown").getByRole("heading").first().waitFor();
     },
   },
-  {
-    name: "connectors-cold",
-    title: "The Connectors tab of an archived thread with no session running",
-    open: async (page) => {
-      await page.goto("/t/t-deps");
-      const panel = page.getByTestId("right-panel");
-      await openPanelTab(panel, "Connectors");
-      // Before: the bare empty state. After: the reason, over the agent's configured servers.
-      await panel
-        .getByText("Start the thread to see its connectors.")
-        .or(panel.getByTestId("connectors-snapshot"))
-        .first()
-        .waitFor();
-    },
-    element: (page) => page.getByTestId("right-panel"),
-  },
+  ...CONNECTORS_SHOTS,
   {
     name: "command-palette",
     title: "The command palette over the thread",
