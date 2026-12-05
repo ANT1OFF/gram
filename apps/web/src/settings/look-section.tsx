@@ -14,20 +14,18 @@ import {
   gradientAt,
   gradientCss,
   isGradientId,
-  SCENES,
-  sceneSvg,
   SURFACES_IDS,
   type AccentId,
   type CustomGradient,
   type Gradient,
   type Mode,
   type Palette,
-  type SceneId,
   type SurfacesId,
   type GradientTexture,
 } from "@gram/themes";
 import { useId, useState, type ReactNode } from "react";
 
+import { ChoiceCheck } from "@/components/choice-check";
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
 import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
@@ -36,14 +34,20 @@ import { SegmentSlab } from "@/motion/segment-slab";
 import { gradientFor } from "@/theme/backdrop-gradient";
 import { hostTheme } from "@/theme/host-theme";
 import { shownGradientFor } from "@/theme/shown-gradient";
-import { themeStore } from "@/theme/store";
+import { GRADIENT_PALETTES } from "@/theme/gradient-palettes";
+import { themeStore, useThemeStore } from "@/theme/store";
+import { lookById } from "@/theme/surface-looks";
+import { lookGround } from "@/theme/surface-style";
+import { renderedPalette } from "@/theme/backdrop";
 import {
   formatChartColors,
   formatGradientColors,
+  formatSurfaceStyles,
   parseChartColors,
   parseGradientColors,
   SIDEBAR_ICON_PREFS,
   SIDEBAR_PREFS,
+  surfaceLook,
   type BackdropPref,
   type SidebarIconsPref,
   type SidebarPref,
@@ -52,8 +56,11 @@ import {
 import { switchTheme } from "@/theme/transition";
 
 import { OPTION_GROUP, SEGMENT_ROOMY, SettingRow, Toggle } from "./fields";
-import { SettingsGroup } from "./settings-group";
+import { GROUP_TITLE, SettingsGroup } from "./settings-group";
+import { SettingDescription } from "./help-tip";
+import { useSettingSearch } from "./search-scope";
 import { SurfaceStylesRow } from "./surface-styles";
+import { useThemeAttributes } from "./use-theme-prefs";
 
 const SURFACE_LABELS: Record<SurfacesId, string> = {
   solid: "Solid",
@@ -86,9 +93,12 @@ export function LookRows({
   prefs,
   mode,
   palette,
+  editing,
 }: {
   prefs: ThemePrefs;
   mode: Mode;
+  /** Whether the gradient's own settings show, opened from the gradient palettes' Edit. */
+  editing: boolean;
   /** The palette rendered now, accent included; the gradient's depth and chart colours read it. */
   palette: Palette | undefined;
 }) {
@@ -99,7 +109,7 @@ export function LookRows({
   return (
     <SettingsGroup
       label="Accent and background"
-      description="An accent over the palette, a picture or gradient behind the app, and the sidebar."
+      description="An accent over the palette, the gradient behind the app, its surfaces and the sidebar."
       keywords={["appearance", "wallpaper"]}
       testId="look-settings"
     >
@@ -110,66 +120,66 @@ export function LookRows({
       >
         <Accents value={prefs.accent} mode={mode} />
       </SettingRow>
-      <SettingRow
-        label="Background picture"
-        description="A calm scene behind the app: a dawn version in light, a night one in dark."
-        keywords={["wallpaper", "image", "backdrop"]}
-      >
-        <Pictures value={backdrop} mode={mode} />
-      </SettingRow>
-      <SettingRow
-        label="Background gradient"
-        description="A gradient behind the app, drawn for light and for dark."
-        keywords={["wallpaper", "backdrop", "gradient", "colour", "color"]}
-        testId="gradient-settings"
-      >
-        <Gradients value={backdrop} mode={mode} custom={custom} surfaces={prefs.surfaces} />
-      </SettingRow>
-      {gradient && (
+      {editing && (
         <>
-          <Depth
-            value={prefs.gradientDepth ?? "auto"}
-            readable={shown?.readable ?? 0}
-            shown={shown?.depth ?? 0}
-          />
-          <Toggle
-            nested
-            label="Colours from the gradient"
-            description="Cards, quieter text and the accent take the gradient's colour."
-            keywords={["match", "tint", "accent", "gradient"]}
-            checked={prefs.gradientMatch ?? true}
-            onChange={(gradientMatch) => switchTheme({ gradientMatch })}
-            testId="gradient-match"
-          />
-          <Cards value={prefs.gradientCards} floor={shown?.cardsFloor ?? GRADIENT_CARDS.least} />
-          <Choice
-            label="Texture"
-            description="A fine pattern over the gradient, or none. Grain keeps a long gradient from banding."
-            keywords={["grain", "noise", "stipple", "lines", "linen", "pattern", "gradient"]}
-            value={prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE}
-            options={GRADIENT_TEXTURES}
-            labels={TEXTURE_LABELS}
-            onSelect={(gradientTexture) => switchTheme({ gradientTexture })}
-          />
+          <SettingRow
+            label="Background gradient"
+            description="A gradient behind the app, drawn for light and for dark."
+            keywords={["wallpaper", "backdrop", "gradient", "colour", "color"]}
+            testId="gradient-settings"
+          >
+            <Gradients value={backdrop} mode={mode} custom={custom} surfaces={prefs.surfaces} />
+          </SettingRow>
+          {gradient && (
+            <>
+              <Depth
+                value={prefs.gradientDepth ?? "auto"}
+                readable={shown?.readable ?? 0}
+                shown={shown?.depth ?? 0}
+              />
+              <Toggle
+                nested
+                label="Colours from the gradient"
+                description="Cards, quieter text and the accent take the gradient's colour."
+                keywords={["match", "tint", "accent", "gradient"]}
+                checked={prefs.gradientMatch ?? true}
+                onChange={(gradientMatch) => switchTheme({ gradientMatch })}
+                testId="gradient-match"
+              />
+              <Cards
+                value={prefs.gradientCards}
+                floor={shown?.cardsFloor ?? GRADIENT_CARDS.least}
+              />
+              <Choice
+                label="Texture"
+                description="A fine pattern over the gradient, or none. Grain keeps a long gradient from banding."
+                keywords={["grain", "noise", "stipple", "lines", "linen", "pattern", "gradient"]}
+                value={prefs.gradientTexture ?? DEFAULT_GRADIENT_TEXTURE}
+                options={GRADIENT_TEXTURES}
+                labels={TEXTURE_LABELS}
+                onSelect={(gradientTexture) => switchTheme({ gradientTexture })}
+              />
+            </>
+          )}
+          {backdrop === "custom" && custom && <OwnGradient colors={custom} />}
+          {backdrop !== "off" && (
+            <Choice
+              label="Surfaces"
+              description={
+                gradient
+                  ? "How much of the gradient shows through the sidebar and the title bar."
+                  : "How much of the background shows through cards, the sidebar and the title bar."
+              }
+              keywords={["transparency", "frosted", "glass", "see-through"]}
+              value={prefs.surfaces ?? "solid"}
+              options={SURFACES_IDS}
+              labels={SURFACE_LABELS}
+              onSelect={(surfaces) => switchTheme({ surfaces })}
+            />
+          )}
+          <SurfaceStylesRow stored={prefs.surfaceStyles} palette={palette} shown={shown} />
         </>
       )}
-      {backdrop === "custom" && custom && <OwnGradient colors={custom} />}
-      {backdrop !== "off" && (
-        <Choice
-          label="Surfaces"
-          description={
-            gradient
-              ? "How much of the gradient shows through the sidebar and the title bar."
-              : "How much of the background shows through cards, the sidebar and the title bar."
-          }
-          keywords={["transparency", "frosted", "glass", "see-through"]}
-          value={prefs.surfaces ?? "solid"}
-          options={SURFACES_IDS}
-          labels={SURFACE_LABELS}
-          onSelect={(surfaces) => switchTheme({ surfaces })}
-        />
-      )}
-      <SurfaceStylesRow stored={prefs.surfaceStyles} palette={palette} shown={shown} />
       <ChartColors stored={prefs.chartColors} palette={shown?.palette ?? palette} />
       <Choice
         label="Sidebar"
@@ -193,6 +203,8 @@ export function LookRows({
   );
 }
 
+const PREVIEW_DEPTH = 0.15;
+
 const tileCss = (gradient: Gradient, mode: Mode) =>
   gradientCss(gradientAt(gradient, mode, gradient.mode === mode ? 0.6 : 0.4));
 
@@ -212,6 +224,14 @@ function Gradients({
   const own = custom ?? customFrom(startFrom ?? GRADIENTS[0]);
   return (
     <Radios label="Background gradient">
+      <Radio
+        label="None"
+        checked={!isGradientId(value) && value !== "custom"}
+        onSelect={() => switchTheme({ backdrop: "off" })}
+        className={cn(tile, "grid place-items-center text-meta text-muted-foreground")}
+      >
+        None
+      </Radio>
       {GRADIENTS.map((gradient) => (
         <Radio
           key={gradient.id}
@@ -240,6 +260,136 @@ function Gradients({
         </span>
       </Radio>
     </Radios>
+  );
+}
+
+/** Appearance's gradient palettes beside the palettes, and the Edit that opens their settings. */
+export function GradientPaletteControl({
+  editing,
+  onEdit,
+}: {
+  editing: boolean;
+  onEdit: () => void;
+}) {
+  const { prefs, attrs, palettes } = useThemeAttributes();
+  const search = useSettingSearch({
+    label: "Gradient palette",
+    description: GRADIENT_PALETTE_HINT,
+    keywords: ["gradient", "background", "glass", "surfaces", "sidebar", "top bar", "look"],
+  });
+  return (
+    <section {...search} className="flex flex-col gap-2">
+      <h3 className={GROUP_TITLE}>Gradient palette</h3>
+      <SettingDescription>{GRADIENT_PALETTE_HINT}</SettingDescription>
+      <GradientPaletteCards
+        prefs={prefs}
+        mode={attrs["data-mode"] === "light" ? "light" : "dark"}
+        palette={renderedPalette(attrs, palettes)}
+      />
+      <Button
+        size="xs"
+        variant="ghost"
+        className="self-start"
+        aria-expanded={editing}
+        onClick={onEdit}
+      >
+        {editing ? "Done editing gradient" : "Edit gradient…"}
+      </Button>
+    </section>
+  );
+}
+
+const GRADIENT_PALETTE_HINT = "A gradient with a sidebar, top bar and cards made for it.";
+
+const NO_GRADIENT_SWATCH =
+  "repeating-linear-gradient(135deg, var(--surface-2) 0 6px, var(--surface-3) 6px 12px)";
+
+function GradientPaletteCards({
+  prefs,
+  mode,
+  palette,
+}: {
+  prefs: ThemePrefs;
+  mode: Mode;
+  palette: Palette | undefined;
+}) {
+  const saved = useThemeStore((state) => state.surfacePresets).filter((one) => one.backdrop);
+  const tile = (gradientId: string | undefined, lookId: string | undefined) => {
+    const gradient = GRADIENTS.find((one) => one.id === gradientId);
+    if (!gradient) return NO_GRADIENT_SWATCH;
+    const made = palette
+      ? lookById(lookId)?.make(
+          lookGround(palette, { gradient: gradientAt(gradient, mode, PREVIEW_DEPTH), palette }),
+        )
+      : undefined;
+    const rail = made?.sidebar.color;
+    const back = tileCss(gradient, mode);
+    return rail ? `linear-gradient(to right, ${rail} 0 26%, transparent 26%), ${back}` : back;
+  };
+  const backdrop = prefs.backdrop ?? "off";
+  const off = !isGradientId(backdrop) && backdrop !== "custom";
+  const cards = [
+    {
+      key: "none",
+      name: "None",
+      checked: off,
+      background: NO_GRADIENT_SWATCH,
+      pick: () => switchTheme({ backdrop: "off", surfaceStyles: "" }),
+    },
+    ...GRADIENT_PALETTES.map((one) => {
+      const styles = formatSurfaceStyles({}, one.look);
+      return {
+        key: one.id,
+        name: one.name,
+        checked: backdrop === one.gradient && prefs.surfaceStyles === styles,
+        background: tile(one.gradient, one.look),
+        pick: () =>
+          switchTheme({
+            backdrop: one.gradient,
+            surfaceStyles: styles,
+            surfaces: "frosted",
+            gradientMatch: true,
+          }),
+      };
+    }),
+    ...saved.map((one) => ({
+      key: `own-${one.name}`,
+      name: one.name,
+      checked: backdrop === one.backdrop && prefs.surfaceStyles === one.styles,
+      background: tile(one.backdrop, surfaceLook(one.styles)),
+      pick: () =>
+        switchTheme({
+          ...(one.backdrop ? { backdrop: one.backdrop } : {}),
+          surfaceStyles: one.styles,
+          surfaces: "frosted",
+        }),
+    })),
+  ];
+  return (
+    <div className="grid grid-cols-2 gap-2 @md:grid-cols-3" data-testid="gradient-palettes">
+      {cards.map((card) => (
+        <button
+          key={card.key}
+          type="button"
+          aria-pressed={card.checked}
+          onClick={card.pick}
+          className={cn(
+            "flex flex-col gap-1.5 rounded-md border border-border p-1.5 text-left outline-none hover:bg-accent focus-visible:focus-ring",
+            card.checked && "choice-selected hover:choice-selected",
+          )}
+        >
+          <span
+            aria-hidden
+            className="block h-14 overflow-hidden rounded-xs border border-border"
+            style={{ background: card.background }}
+          />
+          <span className="flex items-center gap-1 px-0.5 text-body font-medium">
+            <span className="truncate">{card.name}</span>
+            <ChoiceCheck checked={card.checked} className="ml-auto" />
+          </span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -438,57 +588,6 @@ function Accents({ value, mode }: { value: AccentId | "palette" | undefined; mod
         />
       ))}
     </Radios>
-  );
-}
-
-function Pictures({ value, mode }: { value: BackdropPref; mode: Mode }) {
-  const tile =
-    "h-10 w-16 overflow-hidden rounded-md border border-border-subtle [&_svg]:block [&_svg]:size-full";
-  return (
-    <Radios label="Background picture">
-      <Radio
-        label="Off"
-        checked={value === "off"}
-        onSelect={() => switchTheme({ backdrop: "off" })}
-        className={cn(tile, "grid place-items-center text-meta text-muted-foreground")}
-      >
-        Off
-      </Radio>
-      {SCENES.map((scene) => (
-        <Picture
-          key={scene.id}
-          scene={scene}
-          mode={mode}
-          checked={value === scene.id}
-          tile={tile}
-        />
-      ))}
-    </Radios>
-  );
-}
-
-function Picture({
-  scene,
-  mode,
-  checked,
-  tile,
-}: {
-  scene: { readonly id: SceneId; readonly name: string };
-  mode: Mode;
-  checked: boolean;
-  tile: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      aria-label={scene.name}
-      title={scene.name}
-      onClick={() => switchTheme({ backdrop: scene.id })}
-      className={cn(tile, "outline-none focus-visible:focus-ring", checked && CHOSEN)}
-      dangerouslySetInnerHTML={{ __html: sceneSvg(scene.id, mode === "dark", `pick-${scene.id}`) }}
-    />
   );
 }
 

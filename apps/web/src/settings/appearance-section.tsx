@@ -34,7 +34,7 @@ import { switchTheme, type Point } from "@/theme/transition";
 
 import { LONG_COPY, OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
 import { FontsSection } from "./fonts-section";
-import { LookRows } from "./look-section";
+import { GradientPaletteControl, LookRows } from "./look-section";
 import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
 import { PaletteEditor } from "./palette-editor";
 import { hostTheme } from "@/theme/host-theme";
@@ -75,7 +75,14 @@ function AppearancePage({ preview }: { preview: boolean }) {
     setEditing(true);
     requestAnimationFrame(() => editor.current?.scrollIntoView({ block: "nearest" }));
   };
-  const palette = <PaletteControls onEditColours={editColours} />;
+  const [gradientEditing, setGradientEditing] = useState(false);
+  const palette = (
+    <PaletteControls
+      onEditColours={editColours}
+      gradientEditing={gradientEditing}
+      onEditGradient={() => setGradientEditing(!gradientEditing)}
+    />
+  );
   return (
     <div className={cn("@container", SETTINGS_STACK)}>
       <ThemeRows />
@@ -117,7 +124,7 @@ function AppearancePage({ preview }: { preview: boolean }) {
           </Button>
         </div>
       )}
-      <LookSection />
+      <LookSection editing={gradientEditing} />
       <SettingsGroup
         label="Fonts"
         description="The typefaces and sizes for text and code."
@@ -135,10 +142,11 @@ const FONT_KEYWORDS = ["typeface", "family", "monospace"];
 const READING_KEYWORDS = ["transcript", "conversation", "text size", "line width"];
 const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "color", "seed"];
 
-function LookSection() {
+function LookSection({ editing }: { editing: boolean }) {
   const { prefs, attrs, palettes } = useThemeAttributes();
   return (
     <LookRows
+      editing={editing}
       prefs={prefs}
       mode={attrs["data-mode"] === "light" ? "light" : "dark"}
       palette={renderedPalette(attrs, palettes)}
@@ -224,7 +232,15 @@ function NavigationRows() {
 
 const AUTO_HIDE = ["off", "on"] as const;
 
-function PaletteControls({ onEditColours }: { onEditColours: () => void }) {
+function PaletteControls({
+  onEditColours,
+  gradientEditing,
+  onEditGradient,
+}: {
+  onEditColours: () => void;
+  gradientEditing: boolean;
+  onEditGradient: () => void;
+}) {
   const { prefs, attrs, palettes } = useThemeAttributes();
   const customPalettes = useThemeStore((s) => s.customPalettes);
   const choices = paletteChoices(
@@ -261,6 +277,7 @@ function PaletteControls({ onEditColours }: { onEditColours: () => void }) {
           Edit colours…
         </Button>
       </Control>
+      <GradientPaletteControl editing={gradientEditing} onEdit={onEditGradient} />
 
       <AppIconControl />
     </SearchScope>

@@ -115,7 +115,10 @@ function partCss(part: SurfacePart, style: SurfaceStyle, palette: Palette, behin
 }
 
 /** What the looks are drawn from: the drawn palette's surfaces and what is behind each part. */
-export function lookGround(palette: Palette, shown: ShownGradient | undefined): LookGround {
+export function lookGround(
+  palette: Palette,
+  shown: Pick<ShownGradient, "gradient" | "palette"> | undefined,
+): LookGround {
   const { colors } = derivePalette(shown?.palette ?? palette);
   const stops = shown?.gradient.layers.at(-1)?.stops ?? [];
   const top = stops[0]?.[1] ?? colors["surface-2"];

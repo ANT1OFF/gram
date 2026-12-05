@@ -173,6 +173,8 @@ export interface SurfacePreset {
   name: string;
   /** `SurfaceStyles` as `formatSurfaceStyles` writes them. */
   styles: string;
+  /** The gradient it was saved over, making it a gradient palette of the person's own. */
+  backdrop?: GradientId;
 }
 
 export const SURFACE_PRESETS_MOST = 24;
@@ -184,7 +186,7 @@ export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
   const seen = new Set<string>();
   const out: SurfacePreset[] = [];
   for (const entry of raw) {
-    const { name, styles } = recordOf(entry);
+    const { name, styles, backdrop } = recordOf(entry);
     if (typeof name !== "string" || typeof styles !== "string") continue;
     const trimmed = name.trim().slice(0, PRESET_NAME_MOST);
     if (!trimmed || seen.has(trimmed)) continue;
@@ -192,6 +194,7 @@ export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
     out.push({
       name: trimmed,
       styles: formatSurfaceStyles(parseSurfaceStyles(styles), surfaceLook(styles)),
+      ...(isGradientId(backdrop) ? { backdrop } : {}),
     });
     if (out.length === SURFACE_PRESETS_MOST) break;
   }

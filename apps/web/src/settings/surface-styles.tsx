@@ -1,4 +1,4 @@
-import { composite, contrastRatio, derivePalette, type Palette } from "@gram/themes";
+import { composite, contrastRatio, derivePalette, isGradientId, type Palette } from "@gram/themes";
 import { XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -66,7 +66,6 @@ export function SurfaceStylesRow({
   palette: Palette | undefined;
   shown: ShownGradient | undefined;
 }) {
-  const [open, setOpen] = useState(false);
   if (!palette) return null;
   const effective = effectiveSurfaces(stored, palette, shown);
   const { colors } = derivePalette(shown?.palette ?? palette);
@@ -90,7 +89,7 @@ export function SurfaceStylesRow({
       ]}
       testId="surface-styles"
       {...(stored ? { onReset: () => switchTheme({ surfaceStyles: "" }) } : {})}
-      detail={open ? <SurfaceEditor stored={stored} palette={palette} shown={shown} /> : undefined}
+      detail={<SurfaceEditor stored={stored} palette={palette} shown={shown} />}
     >
       <div className="flex items-center gap-2">
         <div className="flex overflow-hidden rounded-md border border-border-subtle" aria-hidden>
@@ -105,9 +104,6 @@ export function SurfaceStylesRow({
           data-testid="surface-tuner-open"
         >
           Tune over the app
-        </Button>
-        <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Done" : "Customise"}
         </Button>
       </div>
     </SettingRow>
@@ -246,12 +242,18 @@ const keep = (next: SurfacePreset[]) => themeStore.getState().setSurfacePresets(
 /** The person's saved surface sets: one click puts one back; the current one saves under a name. */
 function SurfacePresets({ stored }: { stored: string }) {
   const presets = useThemeStore((state) => state.surfacePresets);
+  const backdrop = useThemeStore((state) => state.backdrop);
   const [name, setName] = useState("");
   const trimmed = name.trim();
   const add = () => {
     if (!trimmed) return;
     const rest = presets.filter((preset) => preset.name !== trimmed);
-    keep([...rest, { name: trimmed, styles: stored }].slice(-SURFACE_PRESETS_MOST));
+    keep(
+      [
+        ...rest,
+        { name: trimmed, styles: stored, ...(isGradientId(backdrop) ? { backdrop } : {}) },
+      ].slice(-SURFACE_PRESETS_MOST),
+    );
     setName("");
   };
   return (
@@ -270,7 +272,12 @@ function SurfacePresets({ stored }: { stored: string }) {
               <button
                 type="button"
                 aria-pressed={preset.styles === stored}
-                onClick={() => switchTheme({ surfaceStyles: preset.styles })}
+                onClick={() =>
+                  switchTheme({
+                    surfaceStyles: preset.styles,
+                    ...(preset.backdrop ? { backdrop: preset.backdrop } : {}),
+                  })
+                }
                 className="px-2 py-1 text-foreground outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:font-medium"
               >
                 {preset.name}
