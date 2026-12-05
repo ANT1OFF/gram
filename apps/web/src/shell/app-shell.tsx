@@ -156,7 +156,9 @@ export function AppShell() {
         tabIndex={-1}
         inert={chatCovered}
         className={cn(
-          "relative isolate flex min-h-0 min-w-0 flex-col bg-thread outline-none",
+          "relative isolate flex min-h-0 min-w-0 flex-col overflow-hidden bg-thread outline-none",
+          "my-(--sidebar-inset) mr-(--sidebar-inset) rounded-(--sidebar-radius) border-(length:--sidebar-edge) border-sidebar-divider",
+          !sidebarShown && "ml-(--sidebar-inset)",
           panelLeft ? "order-3" : "order-2",
         )}
         style={chatCovered ? { width: chatWidth } : undefined}
