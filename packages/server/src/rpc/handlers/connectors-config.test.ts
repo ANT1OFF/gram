@@ -1113,17 +1113,18 @@ describe("connectors.add / connectors.remove", () => {
       ]);
       expect(quoted.carriesValues).toBe(true);
     }
-    // A flag after a secret-sounding flag is a flag, not its value.
+    // A value after a secret-sounding flag is masked even when it starts with "-", as a
+    // base64url token can; a flag there is masked too, which costs nothing.
     expect(
       presentable({
         name: "x",
         transport: "stdio",
         command: "srv",
-        args: ["--no-auth", "--stdio"],
+        args: ["--token", "-c3ludGhldGlj_value", "--no-auth", "--stdio"],
         scope: "user",
         carriesValues: false,
       }),
-    ).toMatchObject({ args: ["--no-auth", "--stdio"], carriesValues: false });
+    ).toMatchObject({ args: ["--token", "••••", "--no-auth", "••••"], carriesValues: true });
     // A repo's config can name a credential anything, so every query value and the userinfo go,
     // and the server counts as carrying values: the UI's copy of it isn't the whole address.
     expect(
