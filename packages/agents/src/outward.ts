@@ -514,3 +514,58 @@ export const gateLevel = (value: boolean | OutwardGate | undefined): OutwardGate
 /** Whether a gate at `level` asks before a command of `kind`; no gate, or nothing outward, never. */
 export const gateAsks = (level: OutwardGate | undefined, kind: OutwardKind | undefined): boolean =>
   level !== undefined && kind !== undefined && (level === "all" || kind === "irreversible");
+
+/**
+ * How many simple commands a shell line runs: each part of a pipeline or list, and those in its
+ * substitutions and the scripts it feeds a shell. A line of one command exits with that command's
+ * status; any more and the status may be another's.
+ */
+export const commandCount = (command: string): number => {
+  const commands: Array<ReadonlyArray<string>> = [];
+  collectCommands(command, commands);
+  return commands.length;
+};
+
+const PUSH_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  "-o",
+  "--push-option",
+  "--repo",
+  "--receive-pack",
+  "--exec",
+]);
+
+const branchOfPush = (args: ReadonlyArray<string>): string | undefined => {
+  let i = 0;
+  while (i < args.length && args[i]!.startsWith("-")) i += GIT_VALUE_OPTIONS.has(args[i]!) ? 2 : 1;
+  if (args[i] !== "push") return undefined;
+  const positional: Array<string> = [];
+  for (let j = i + 1; j < args.length; j++) {
+    const arg = args[j]!;
+    if (arg === "-d" || arg.startsWith("--delete") || arg === "--all" || arg === "--mirror")
+      return undefined;
+    if (PUSH_VALUE_OPTIONS.has(arg)) j++;
+    else if (!arg.startsWith("-")) positional.push(arg);
+  }
+  const [, refspec, ...more] = positional;
+  if (refspec === undefined || more.length > 0) return undefined;
+  const spec = refspec.replace(/^\+/, "");
+  const colon = spec.indexOf(":");
+  if (colon === 0) return undefined;
+  const target = (colon === -1 ? spec : spec.slice(colon + 1)).replace(/^refs\/heads\//, "");
+  return target === "" || target === "HEAD" || /[*$`￼]|^refs\//.test(target) ? undefined : target;
+};
+
+/**
+ * The branch a shell line pushes to when it says so itself: one `git push` naming a remote and one
+ * refspec, its destination (`HEAD:feat/x` pushes `feat/x`). `undefined` when the line leaves it to
+ * the checkout or config (`git push`, `git push -u origin HEAD`), names several, or deletes.
+ */
+export const pushedBranch = (command: string): string | undefined => {
+  const commands: Array<ReadonlyArray<string>> = [];
+  collectCommands(command, commands);
+  const pushes = commands
+    .map(unwrap)
+    .filter(([head, ...args]) => head !== undefined && binaryName(head) === "git" && gitKind(args));
+  if (pushes.length !== 1) return undefined;
+  return branchOfPush(pushes[0]!.slice(1));
+};

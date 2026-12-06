@@ -35,6 +35,7 @@ import type {
   ThreadId,
   UsageSummary,
 } from "@gram/contracts";
+import { LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
 import { followSpendCap } from "./spend-cap-waits.ts";
 import {
   unavailableMessage,
@@ -572,12 +573,13 @@ export const makeTurnLifecycle = ({
       rt.errorAtRest = undefined;
       yield* cancelIdleTimer(rt);
       const now = yield* Clock.currentTimeMillis;
+      const opening = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
       const turn: Turn = {
         id,
         startedAt: adopted?.startedAt ?? now,
         done: yield* Deferred.make<void>(),
         usage: undefined,
-        model: (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model,
+        model: opening.model,
         lastInputAt: now,
       };
       rt.turn = turn;
@@ -630,7 +632,13 @@ export const makeTurnLifecycle = ({
         }),
       );
       rt.touchedRemote = false;
-      outward.begin(rt.threadId, turn.id, turn.model.agent, now);
+      outward.begin(
+        rt.threadId,
+        turn.id,
+        turn.model.agent,
+        sessionHostOf(opening) === LOCAL_HOST_ID,
+        now,
+      );
       if (adopted === undefined) yield* store.startTurn(rt.threadId, turn.id, now);
       return { turn, now };
     });

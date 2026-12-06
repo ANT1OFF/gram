@@ -1,6 +1,16 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
-import { outwardActions } from "@gram/agents";
+import type { OutwardStart } from "@gram/agents";
 import { AgentKind, type GramUIMessageChunk, ThreadId, TurnId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -10,14 +20,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { DAY_MS } from "../zone-time.ts";
-import { remoteCommandName, shellCommandOf } from "./remote-commands.ts";
 
-/**
- * What one step of a turn did outwardly: an `OutwardAction` the outward gate names a command line
- * by, `unreadable` for a line the gate can't read (it leans outward), `remote` for another command
- * GitHub reacts to (`touchesRemote`, named in `name`), or `gram` for one of Gram's own tools that
- * reaches outside (named in `name`).
- */
 export const OutwardDoing = Schema.Literals([
   "push",
   "pr.open",
@@ -34,9 +37,9 @@ export type OutwardDoing = typeof OutwardDoing.Type;
 
 /**
  * How a step ended, as its tool call's result said: `done` went through, `failed`, `refused` at
- * its approval, `unclear` (the call ended, but not in a way that says how this step went: it ran
- * in the background, or a command of several steps failed), or `open`, no result before the turn
- * was cut off.
+ * its approval, `unclear` (the call ended, but its result can't speak for this step: its line ran
+ * other commands, it ran in the background, or a call of several steps failed), or `open`, no
+ * result before the turn was cut off.
  */
 export const OutwardResult = Schema.Literals(["done", "failed", "refused", "unclear", "open"]);
 export type OutwardResult = typeof OutwardResult.Type;
@@ -47,10 +50,12 @@ export const OutwardStep = Schema.Struct({
   doing: OutwardDoing,
   /** `remote`: the program and subcommand, `gh pr comment`; `gram`: the tool, `merge_when_ready`. */
   name: Schema.optionalKey(Schema.String),
-  /** A push: the branch the thread's checkout was on. */
+  /** A push: the branch its command line named, never one guessed from the checkout. */
   branch: Schema.optionalKey(Schema.String),
   /** A Gram tool's `pr`: a number, `owner/repo#N` or a URL. */
   pr: Schema.optionalKey(Schema.String),
+  /** Its line ran other commands too, so the line's exit status isn't this step's. */
+  compound: Schema.optionalKey(Schema.Literal(true)),
   /** It ran in the background, so its call returned before it finished. */
   background: Schema.optionalKey(Schema.Literal(true)),
   at: Schema.Number,
@@ -63,9 +68,13 @@ export const OutwardTurn = Schema.Struct({
   turnId: TurnId,
   /** The harness the turn ran on: one that can act without Gram seeing it isn't covered. */
   agent: AgentKind,
+  /** When it began, so the session's outward log is read from then on. */
+  startedAt: Schema.Number,
+  /** Its session ran on this machine, whose outward log Gram can read. */
+  local: Schema.Boolean,
   /**
-   * The turn handed work to a subagent whose tool calls its harness doesn't stream to Gram, so
-   * something outward may have run unseen.
+   * Gram lost sight of part of the turn: it handed work to a subagent whose calls its harness
+   * doesn't stream, or Gram quit and left the session running in its host.
    */
   blind: Schema.optionalKey(Schema.Literal(true)),
   steps: Schema.Array(OutwardStep),
@@ -79,55 +88,37 @@ export type OutwardTurn = typeof OutwardTurn.Type;
 const OutwardFile = Schema.Record(ThreadId, OutwardTurn);
 const decodeFile = Schema.decodeUnknownOption(Schema.fromJsonString(OutwardFile));
 
+const StartStep = Schema.Struct({
+  doing: OutwardDoing,
+  name: Schema.optionalKey(Schema.String),
+  branch: Schema.optionalKey(Schema.String),
+  pr: Schema.optionalKey(Schema.String),
+  compound: Schema.optionalKey(Schema.Literal(true)),
+});
+const LogLine = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("opened"),
+    agent: AgentKind,
+    logs: Schema.Boolean,
+    at: Schema.Number,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("started"),
+    call: Schema.String,
+    steps: Schema.Array(StartStep),
+    at: Schema.Number,
+  }),
+]);
+type LogLine = typeof LogLine.Type;
+const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(LogLine));
+
 /** How many outward steps one turn keeps; the rest are counted. */
 export const OUTWARD_STEPS_KEPT = 20;
 
 /** How long a record nothing touched is kept: past this its turn is long past telling of. */
 export const OUTWARD_KEEP_MS = 7 * DAY_MS;
 
-const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Task", "Agent", "codex_agent"]);
-
-const GRAM_OUTWARD_TOOLS: ReadonlySet<string> = new Set([
-  "merge_when_ready",
-  "set_auto_merge",
-  "pr_reply_to_thread",
-  "pr_request_rereview",
-  "rerun_failed_jobs",
-  "report_issue",
-  "reply",
-]);
-
-const GRAM_PREFIX = "mcp__gram__";
-
-const prOf = (input: unknown): string | undefined => {
-  const pr = Predicate.isObject(input) ? input["pr"] : undefined;
-  if (typeof pr === "number" && Number.isInteger(pr)) return String(pr);
-  return typeof pr === "string" && pr.length <= 200 && /^[\w./#:-]+$/.test(pr) ? pr : undefined;
-};
-
-/** One outward thing a tool call starts, before it has a result. */
-export type OutwardStart = Pick<OutwardStep, "doing" | "name" | "pr">;
-
-/**
- * What a tool call starts outwardly: each thing its command line does by the outward gate's reading
- * (`outwardActions`), another command GitHub reacts to (`remoteCommandName`), or one of Gram's own
- * outward tools. Nothing of the command line is kept beyond the program and subcommand.
- */
-export const outwardStarts = (toolName: string, input: unknown): ReadonlyArray<OutwardStart> => {
-  if (toolName.startsWith(GRAM_PREFIX)) {
-    const tool = toolName.slice(GRAM_PREFIX.length);
-    if (!GRAM_OUTWARD_TOOLS.has(tool)) return [];
-    const pr = prOf(input);
-    return [{ doing: "gram", name: tool, ...(pr === undefined ? {} : { pr }) }];
-  }
-  const command = shellCommandOf(toolName, input);
-  if (command === undefined) return [];
-  const actions = outwardActions(command);
-  if (actions === undefined) return [{ doing: "unreadable" }];
-  if (actions.length > 0) return actions.map((doing) => ({ doing }));
-  const name = remoteCommandName(command);
-  return name === undefined ? [] : [{ doing: "remote", name }];
-};
+const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(["Task", "Agent", "Workflow", "codex_agent"]);
 
 /** Whether a tool call hands the turn's work to a subagent. */
 export const handsOff = (toolName: string): boolean => SUBAGENT_TOOLS.has(toolName);
@@ -156,16 +147,27 @@ export const outwardResultOf = (chunk: GramUIMessageChunk): OutwardResult | unde
   }
 };
 
+/** A turn the previous run was cut off in, as `cutTurn` takes it. */
+export interface CutRef {
+  readonly threadId: ThreadId;
+  readonly id: TurnId;
+}
+
 export interface OutwardTurnsShape {
   /**
-   * A turn began on `agent`: the thread's record is this turn's from now on, with nothing in it. A
-   * turn Gram adopts again (a session that outlived it) keeps what it had.
+   * A turn began on `agent`, its session on this machine when `local`: the thread's record is this
+   * turn's from now on, with nothing in it. A turn Gram adopts again keeps what it had.
    */
-  readonly begin: (threadId: ThreadId, turnId: TurnId, agent: AgentKind, now: number) => void;
+  readonly begin: (
+    threadId: ThreadId,
+    turnId: TurnId,
+    agent: AgentKind,
+    local: boolean,
+    now: number,
+  ) => void;
   /**
    * A tool call started in the turn: its outward steps (`outwardStarts`) are kept, open until it
-   * ends, a push with the branch its checkout was on. `blind`: it handed work to a subagent whose
-   * calls the session doesn't stream to Gram, so the record no longer covers the turn.
+   * ends. `blind`: it handed work to a subagent whose calls the session doesn't stream to Gram.
    */
   readonly toolStarted: (
     threadId: ThreadId,
@@ -175,11 +177,10 @@ export interface OutwardTurnsShape {
       readonly input: unknown;
       readonly started: ReadonlyArray<OutwardStart>;
       readonly blind: boolean;
-      readonly branch: string | undefined;
     },
     now: number,
   ) => void;
-  /** A tool call ended with `result`: its steps take it, a step of a failed multi-step call `unclear`. */
+  /** A tool call ended with `result`, which its steps take as far as it can speak for them. */
   readonly toolEnded: (
     threadId: ThreadId,
     call: string,
@@ -188,19 +189,22 @@ export interface OutwardTurnsShape {
   ) => void;
   /** The turn ended while Gram was there to see it: there is nothing to tell of, so it goes. */
   readonly end: (threadId: ThreadId, turnId: TurnId) => void;
-  /** The thread was archived: its record goes. */
+  /** Gram quits and leaves its sessions running: from here on it sees none of what they do. */
+  readonly blindAll: () => void;
+  /** The thread was archived: its record and its sessions' outward log go. */
   readonly forget: (threadId: ThreadId) => void;
+  /** The outward log a session of `threadId` on this machine keeps (`OpenSessionOptions.outwardLog`). */
+  readonly logFor: (threadId: ThreadId) => string | undefined;
   /**
-   * The record, as this boot read it, of `threadId`'s turn among `cut`, the turns the previous run
-   * was cut off in; `undefined` when it has none there, or none was kept or could be read.
+   * What the record, as this boot read it, covers of `threadId`'s turn among `cut`: its steps,
+   * with those its session logged before running and never streamed. `undefined` when it can't
+   * speak for the turn: none was kept or could be read, its session ran elsewhere or out of
+   * Gram's sight for part of it, or the session didn't log each outward call before it ran.
    */
-  readonly cutTurn: (
-    threadId: ThreadId,
-    cut: ReadonlyArray<{ readonly threadId: ThreadId; readonly id: TurnId }>,
-  ) => OutwardTurn | undefined;
+  readonly cutTurn: (threadId: ThreadId, cut: ReadonlyArray<CutRef>) => OutwardTurn | undefined;
 }
 
-const read = (file: string, now: number): Map<ThreadId, OutwardTurn> => {
+const readRecord = (file: string, now: number): Map<ThreadId, OutwardTurn> => {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -216,9 +220,79 @@ const read = (file: string, now: number): Map<ThreadId, OutwardTurn> => {
   );
 };
 
+const takeEachThreadsLog = (dir: string | undefined): Map<ThreadId, ReadonlyArray<LogLine>> => {
+  const logs = new Map<ThreadId, ReadonlyArray<LogLine>>();
+  if (dir === undefined) return logs;
+  let names: ReadonlyArray<string>;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return logs;
+  }
+  for (const name of names) {
+    const file = join(dir, name);
+    if (name.endsWith(".jsonl")) {
+      try {
+        const lines = readFileSync(file, "utf8")
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => Option.getOrUndefined(decodeLine(line)));
+        if (lines.every((line) => line !== undefined))
+          logs.set(ThreadId.make(name.slice(0, -".jsonl".length)), lines);
+      } catch (_unreadIsUncovered) {}
+    }
+    try {
+      rmSync(file, { force: true });
+    } catch (_leftForTheNextBoot) {}
+  }
+  return logs;
+};
+
+const everyOpeningLogsFirst = (
+  log: ReadonlyArray<LogLine>,
+  agent: AgentKind,
+  startedAt: number,
+): boolean => {
+  const opened = log.filter((line) => line.kind === "opened");
+  const before = opened.filter((line) => line.at <= startedAt).at(-1);
+  const held = [
+    ...(before === undefined ? [] : [before]),
+    ...opened.filter((l) => l.at > startedAt),
+  ];
+  return held.length > 0 && held.every((line) => line.logs && line.agent === agent);
+};
+
+const withLogged = (
+  turn: OutwardTurn,
+  log: ReadonlyArray<LogLine>,
+  startedAt: number,
+): OutwardTurn => {
+  const seen = new Set(turn.steps.map((step) => step.call));
+  const unstreamed = log.flatMap((line) =>
+    line.kind === "started" && line.at >= startedAt && !seen.has(line.call)
+      ? line.steps.map((step): OutwardStep => ({
+          call: line.call,
+          ...step,
+          at: line.at,
+          result: "open",
+        }))
+      : [],
+  );
+  if (unstreamed.length === 0) return turn;
+  const room = Math.max(0, OUTWARD_STEPS_KEPT - turn.steps.length);
+  const over = unstreamed.length - Math.min(room, unstreamed.length);
+  return {
+    ...turn,
+    steps: [...turn.steps, ...unstreamed.slice(0, room)],
+    ...(over > 0 ? { more: (turn.more ?? 0) + over } : {}),
+  };
+};
+
 const recordOver = (
   live: Map<ThreadId, OutwardTurn>,
   booted: ReadonlyMap<ThreadId, OutwardTurn>,
+  logs: ReadonlyMap<ThreadId, ReadonlyArray<LogLine>>,
+  logDir: string | undefined,
   save: () => void,
 ): OutwardTurnsShape => {
   const change = (threadId: ThreadId, f: (turn: OutwardTurn) => OutwardTurn | undefined) => {
@@ -230,10 +304,12 @@ const recordOver = (
     else live.set(threadId, next);
     save();
   };
+  const logFor = (threadId: ThreadId) =>
+    logDir === undefined ? undefined : join(logDir, `${threadId}.jsonl`);
   return {
-    begin: (threadId, turnId, agent, now) => {
+    begin: (threadId, turnId, agent, local, now) => {
       if (live.get(threadId)?.turnId === turnId) return;
-      live.set(threadId, { turnId, agent, steps: [], at: now });
+      live.set(threadId, { turnId, agent, startedAt: now, local, steps: [], at: now });
       save();
     },
     toolStarted: (threadId, turnId, call, now) =>
@@ -243,7 +319,6 @@ const recordOver = (
         const steps = call.started.map((step): OutwardStep => ({
           call: call.id,
           ...step,
-          ...(step.doing === "push" && call.branch !== undefined ? { branch: call.branch } : {}),
           ...(ranInBackground(call.input) ? { background: true as const } : {}),
           at: now,
           result: "open",
@@ -263,10 +338,11 @@ const recordOver = (
         const mine = turn.steps.filter((step) => step.call === call && step.result === "open");
         if (mine.length === 0) return turn;
         const settled = (step: OutwardStep): OutwardResult =>
-          (step.background === true && result === "done") ||
-          (mine.length > 1 && result === "failed")
+          result === "done" && (step.compound === true || step.background === true)
             ? "unclear"
-            : result;
+            : result === "failed" && (mine.length > 1 || step.compound === true)
+              ? "unclear"
+              : result;
         return {
           ...turn,
           steps: turn.steps.map((step) =>
@@ -279,32 +355,57 @@ const recordOver = (
       }),
     end: (threadId, turnId) =>
       change(threadId, (turn) => (turn.turnId === turnId ? undefined : turn)),
-    forget: (threadId) => change(threadId, () => undefined),
+    blindAll: () => {
+      if (live.size === 0) return;
+      for (const [threadId, turn] of live) live.set(threadId, { ...turn, blind: true });
+      save();
+    },
+    forget: (threadId) => {
+      change(threadId, () => undefined);
+      const log = logFor(threadId);
+      if (log === undefined) return;
+      try {
+        rmSync(log, { force: true });
+      } catch (_leftForTheNextBoot) {}
+    },
+    logFor,
     cutTurn: (threadId, cut) => {
       const turn = booted.get(threadId);
-      return cut.some((each) => each.threadId === threadId && each.id === turn?.turnId)
-        ? turn
-        : undefined;
+      const ref = cut.find((each) => each.threadId === threadId && each.id === turn?.turnId);
+      if (turn === undefined || ref === undefined || turn.blind === true || !turn.local)
+        return undefined;
+      const log = logs.get(threadId) ?? [];
+      if (!everyOpeningLogsFirst(log, turn.agent, turn.startedAt)) return undefined;
+      return withLogged(turn, log, turn.startedAt);
     },
   };
 };
 
+const writeDurably = (file: string, text: string) => {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const fd = openSync(`${file}.tmp`, "w", 0o600);
+  try {
+    writeSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(`${file}.tmp`, file);
+};
+
 /**
- * The record kept in `file`, read once here: what it held when this boot read it answers
- * `cutTurn`, and goes on being kept until each thread's next turn replaces it. A write that fails
+ * The record kept in `file`, with the sessions' outward logs in `logDir`, both read once here:
+ * what they held then answers `cutTurn`. Each save is flushed before it returns; one that fails
  * removes the file, so a later boot finds no record rather than one that missed a step.
  */
-export const outwardTurnsAt = (file: string, now: number): OutwardTurnsShape => {
-  const booted = read(file, now);
+export const outwardTurnsAt = (file: string, logDir: string, now: number): OutwardTurnsShape => {
+  const booted = readRecord(file, now);
+  const logs = takeEachThreadsLog(logDir);
   const live = new Map(booted);
-  return recordOver(live, booted, () => {
+  return recordOver(live, booted, logs, logDir, () => {
     try {
       if (live.size === 0) rmSync(file, { force: true });
-      else {
-        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-        writeFileSync(`${file}.tmp`, JSON.stringify(Object.fromEntries(live)), { mode: 0o600 });
-        renameSync(`${file}.tmp`, file);
-      }
+      else writeDurably(file, JSON.stringify(Object.fromEntries(live)));
     } catch {
       try {
         rmSync(file, { force: true });
@@ -318,15 +419,15 @@ export class OutwardTurns extends Context.Service<OutwardTurns, OutwardTurnsShap
 ) {
   /** Nothing kept: a cut turn's continuation falls back to telling the worker to check. */
   static off(): OutwardTurnsShape {
-    return recordOver(new Map(), new Map(), () => {});
+    return recordOver(new Map(), new Map(), new Map(), undefined, () => {});
   }
 
-  /** The record in Gram's data folder. */
+  /** The record and the sessions' outward logs in Gram's data folder. */
   static layer(dataDir: string): Layer.Layer<OutwardTurns> {
     return Layer.effect(
       OutwardTurns,
       Effect.map(Clock.currentTimeMillis, (now) =>
-        outwardTurnsAt(join(dataDir, "outward-turns.json"), now),
+        outwardTurnsAt(join(dataDir, "outward-turns.json"), join(dataDir, "outward-log"), now),
       ),
     );
   }

@@ -75,7 +75,7 @@ import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
-import { makeNoteOutward } from "./outward-chunks.ts";
+import { detachingOutOfSight, makeNoteOutward, whileRunning } from "./outward-chunks.ts";
 import { browserNotReady } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
@@ -334,6 +334,7 @@ const make = Effect.gen(function* () {
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
   const { continuationBudget, cutRecord, outwardTurns } = yield* bootRecordsHere;
   const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
+  const detachKept = detachingOutOfSight(kept, outwardTurns);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
     yield* Effect.logInfo("withdrew messages the previous run never sent").pipe(
@@ -511,10 +512,7 @@ const make = Effect.gen(function* () {
     setRetrying: (rt, retrying, detail) => setRetrying(rt, retrying, detail),
     clearPendingRequests: (rt, reason) => clearPendingRequests(rt, reason),
     restoreGate,
-    outward: {
-      begin: outwardTurns.begin,
-      end: (threadId, turnId) => (shuttingDown ? undefined : outwardTurns.end(threadId, turnId)),
-    },
+    outward: whileRunning(outwardTurns, () => shuttingDown),
     ...(remoteHosts === undefined
       ? {}
       : {
@@ -842,7 +840,7 @@ const make = Effect.gen(function* () {
     reopenNow: (rt) => reopenNow(rt),
     beginBoundaryStop: (rt, session, turn) => beginBoundaryStop(rt, session, turn),
     setCurrentCheckout: (threadId, checkout) => setCurrentCheckout(threadId, checkout),
-    noteOutward: makeNoteOutward(store, outwardTurns),
+    noteOutward: makeNoteOutward(outwardTurns),
   });
   const { reloadHostConfig, setPendingRestart, restartIfPending, reopenWhenIdle, reopenNow } =
     makeSessionRestarts({
@@ -953,6 +951,7 @@ const make = Effect.gen(function* () {
         }),
     workerHosts,
     currentAppTools: () => appTools,
+    outwardLogFor: outwardTurns.logFor,
   });
   const { claimClose, settleClose, guardHolds, restsNow, create } = makeThreadLifecycle({
     cancelWorktreeWake: (threadId) => FiberMap.remove(worktreeWakes, threadId),
@@ -1899,7 +1898,7 @@ const make = Effect.gen(function* () {
     }),
     shutdown: Effect.suspend(() => {
       shuttingDown = true;
-      if (kept.on) kept.detach();
+      if (kept.on) detachKept();
       return FiberMap.clear(sessions).pipe(
         Effect.andThen(
           Effect.suspend(() =>
@@ -1940,7 +1939,7 @@ const make = Effect.gen(function* () {
     Effect.sync(() => {
       if (!kept.on) return;
       shuttingDown = true;
-      kept.detach();
+      detachKept();
     }),
   );
   return ThreadRuntimes.of(ownedRuntimes(service, store.getThread, workerHosts.ownerOf));

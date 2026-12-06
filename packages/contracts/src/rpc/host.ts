@@ -410,6 +410,12 @@ export const HostSessionOpen = Schema.Struct({
     Schema.Union([Schema.Boolean, Schema.Literals(["all", "irreversible"])]),
   ),
   gateConnectors: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Where on the host's machine the session keeps its outward log (`OpenSessionOptions.outwardLog`).
+   * A host built before it drops the field and keeps none, which leaves the cut turns it runs to
+   * the continuation's own check.
+   */
+  outwardLog: Schema.optionalKey(Schema.String),
   confineWrites: Schema.optionalKey(Schema.Boolean),
   /** The folder is someone else's code: none of its own agent settings load. */
   untrustedTree: Schema.optionalKey(Schema.Boolean),

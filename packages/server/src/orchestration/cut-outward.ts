@@ -33,6 +33,7 @@ const GRAM_DID: Readonly<Record<string, string>> = {
   merge_when_ready: "armed `merge_when_ready`",
   set_auto_merge: "set auto-merge",
   pr_reply_to_thread: "replied on a review thread",
+  pr_resolve_thread: "resolved a review thread",
   pr_request_rereview: "asked for a re-review",
   rerun_failed_jobs: "reran failed CI jobs",
   report_issue: "filed an issue",
@@ -48,7 +49,7 @@ const wordsOf = (step: OutwardStep): readonly [did: string, ran: string] => {
   if (step.doing === "remote") return [`ran \`${step.name}\``, `\`${step.name}\``];
   const [did, ran] = DID_AND_RAN[step.doing];
   return step.doing === "push" && step.branch !== undefined
-    ? [`${did} ${step.branch}`, `${ran} from ${step.branch}`]
+    ? [`${did} ${step.branch}`, `${ran} to ${step.branch}`]
     : [did, ran];
 };
 
@@ -63,7 +64,7 @@ const stepText = (step: OutwardStep): string => {
     case "refused":
       return `${ran} was refused at its approval`;
     case "unclear":
-      return `${ran} ran at ${clockText(step.at)}, but its result doesn't say whether it went through: ${look}`;
+      return `${ran} started at ${clockText(step.at)}; result unknown: ${look}`;
     case "open":
       return `${ran} started at ${clockText(step.at)} with no result: ${look}`;
   }
@@ -71,13 +72,17 @@ const stepText = (step: OutwardStep): string => {
 
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** What Gram can't see, said after whatever it saw, so the worker still checks those. */
+export const UNSEEN_OUTWARD =
+  "Other outward actions may have run that Gram doesn't see (`gh api` and other `gh` commands, scripts, other connectors and tools): check anything you did by other means before repeating it.";
+
 /**
  * What a restart continuation tells a worker its cut-off turn did outwardly, from the record of
- * that turn (`OutwardTurns`): each push, pull request, merge, comment or other outward step, with
- * whether it went through, failed or has no result to say; or plainly that nothing went out.
- * `undefined` when the record doesn't cover the turn: there is none, its harness can act without
- * Gram seeing it (`holdsNoGate`), or it handed work to a subagent Gram couldn't follow. `head` is
- * the checkout's head now, told after a push.
+ * that turn (`OutwardTurns`): each push, pull request, merge, comment or other outward step Gram
+ * saw, with whether it went through, failed or has no result to say, or that it saw none; and
+ * always that it can't see every outward action. `undefined` when the record doesn't cover the
+ * turn: there is none, its harness can act without Gram seeing it (`holdsNoGate`), or Gram lost
+ * sight of part of it. `head` is the checkout's head now, told after a push.
  */
 export const cutOutwardText = (
   turn: OutwardTurn | undefined,
@@ -85,20 +90,20 @@ export const cutOutwardText = (
 ): string | undefined => {
   if (turn === undefined || turn.blind === true || holdsNoGate(turn.agent)) return undefined;
   if (turn.steps.length === 0)
-    return "Nothing outward ran in it: Gram saw no push, pull request, comment or merge, so there is nothing on GitHub to check first.";
+    return `Gram saw no push, pull request or reply in the cut-off turn. ${UNSEEN_OUTWARD}`;
   const steps = turn.steps.map(stepText);
   const more =
     turn.more === undefined || turn.more === 0
       ? []
       : [
-          `${turn.more} more outward step${turn.more === 1 ? "" : "s"} ran that Gram kept no detail of: look at GitHub before repeating any`,
+          `${turn.more} more outward step${turn.more === 1 ? "" : "s"} that Gram kept no detail of: look at GitHub before repeating any`,
         ];
   const pushed = turn.steps.some((step) => step.doing === "push");
   const at =
     !pushed || head === undefined
       ? ""
       : ` Your checkout's HEAD is ${head.sha.slice(0, 7)}${head.onRemote === true ? ", which the remote has" : head.onRemote === false ? ", which the remote doesn't have yet" : ""}.`;
-  return `In the cut-off turn: ${[...steps, ...more].map((text, i) => (i === 0 ? text : sentence(text))).join(". ")}. Nothing else outward ran.${at}`;
+  return `In the cut-off turn, Gram saw: ${[...steps, ...more].map((text, i) => (i === 0 ? text : sentence(text))).join(". ")}.${at} ${UNSEEN_OUTWARD}`;
 };
 
 /**

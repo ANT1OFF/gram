@@ -156,6 +156,6 @@ Never sleep or poll inside a turn. Pick what wakes you, then end the turn:
   the rest finished first; `report` `blocked`, with what you tried and ruled out, only when nothing
   else can move. To
   settle a conflict with a sibling, `send_message` it by its full `threadId`. After a restart, the
-  continuation names what the cut-off turn did outwardly; repeat nothing it says went through, and
-  where it can't say, check your worktree, git history and GitHub before you repeat a push, a pull
-  request or a comment.
+  continuation names the outward steps Gram saw the cut-off turn start; repeat nothing it says went
+  through, and for the rest, and anything done by other means, check your worktree, git history and
+  GitHub before you repeat a push, a pull request or a comment.

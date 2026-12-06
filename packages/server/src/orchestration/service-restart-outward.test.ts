@@ -11,6 +11,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import type { FakeSession } from "../runtime/fake-agent.ts";
 import { clockText } from "../runtime/limit-wait.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { UNSEEN_OUTWARD } from "./cut-outward.ts";
 import {
   makeWorld,
   offerGit,
@@ -41,7 +42,11 @@ const output = (id: string): AgentEvent =>
  * Run 1: a worker whose brief turn does `work` and is still open as Gram stops, with Resume
  * workers on restart on. Answers the worker and the time its tools ran at.
  */
-const cutWhile = (world: World, work: ReadonlyArray<AgentEvent>) =>
+const cutWhile = (
+  world: World,
+  work: ReadonlyArray<AgentEvent>,
+  before?: (session: FakeSession) => void,
+) =>
   withServer(
     world,
     Effect.gen(function* () {
@@ -54,6 +59,7 @@ const cutWhile = (world: World, work: ReadonlyArray<AgentEvent>) =>
       const cut = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
       const at = yield* Clock.currentTimeMillis;
       yield* cut.session.emit(chunk({ type: "start", messageId: REPLY }), ...work);
+      before?.(cut.session);
       yield* settle;
       yield* (yield* ThreadRuntimes).shutdown;
       return { worker: cut.thread, at };
@@ -78,34 +84,71 @@ describe.skipIf(!hasGit)("a restart's continuation of a cut-off worker", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld;
       const { worker, at } = yield* cutWhile(world, [
-        ...shell("push", `git push origin feat/mail:feat/mail`),
+        ...shell("push", `git push origin HEAD:feat/mail`),
         output("push"),
         ...shell("pr", `gh pr create --title "Mail trigger" --body "x"`),
       ]);
-      // The record keeps no more of a command line than its program and subcommand.
+      // The record keeps no more of a command line than its program, subcommand and branch.
       const kept = fs.readFileSync(nodePath.join(world.dir, "outward-turns.json"), "utf8");
       expect(kept).not.toContain("Mail trigger");
       expect(kept).not.toContain("origin");
       yield* offerGit(world, worker, { head: `3f2a1c0${"0".repeat(33)}`, headOnRemote: true });
 
       const text = yield* continuation(world, worker);
-      const branch = worker.checkout.branch;
-      expect(branch).toBeDefined();
       expect(text).toContain(
-        `In the cut-off turn: pushed ${branch} (went through). \`gh pr create\` started at ${clockText(at)} with no result: look at GitHub before repeating it. Nothing else outward ran. Your checkout's HEAD is 3f2a1c0, which the remote has. Continue where you left off.`,
+        `In the cut-off turn, Gram saw: pushed feat/mail (went through). \`gh pr create\` started at ${clockText(at)} with no result: look at GitHub before repeating it. Your checkout's HEAD is 3f2a1c0, which the remote has. ${UNSEEN_OUTWARD} Continue where you left off.`,
       );
       expect(text).not.toContain(GENERIC);
     }),
   );
 
-  it.effect("says plainly that nothing outward ran when the cut-off turn ran nothing outward", () =>
+  it.effect("says what Gram saw none of, and that it can't see every outward action", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      const { worker } = yield* cutWhile(world, [...shell("ls", "ls -la"), output("ls")]);
+      // `gh api` reaches GitHub by a route Gram doesn't name.
+      const { worker } = yield* cutWhile(world, [
+        ...shell("api", "gh api repos/o/r/issues/1/comments -f body=hi"),
+        output("api"),
+      ]);
 
       const text = yield* continuation(world, worker);
-      expect(text).toContain("Nothing outward ran in it");
+      expect(text).toContain(
+        `Gram saw no push, pull request or reply in the cut-off turn. ${UNSEEN_OUTWARD}`,
+      );
+      expect(text).not.toMatch(/nothing (else )?outward ran/i);
       expect(text).not.toContain(GENERIC);
+    }),
+  );
+
+  it.effect("never says a piped push went through, nor names a branch the line didn't", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { worker, at } = yield* cutWhile(world, [
+        ...shell("push", "git push 2>&1 | tail -3"),
+        output("push"),
+      ]);
+
+      const text = yield* continuation(world, worker);
+      expect(text).toContain(
+        `In the cut-off turn, Gram saw: \`git push\` started at ${clockText(at)}; result unknown: look at GitHub before repeating it.`,
+      );
+      expect(text).not.toContain("went through");
+      expect(text).not.toContain(String(worker.checkout.branch));
+    }),
+  );
+
+  it.effect("names a push its session logged before running it, though nothing streamed", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      // Gram stops between the hook letting the push run and its first chunk reaching the server.
+      const { worker } = yield* cutWhile(world, [], (session) =>
+        session.outwardStarting("toolu_push", "Bash", { command: "git push origin feat/mail" }),
+      );
+
+      const text = yield* continuation(world, worker);
+      expect(text).toMatch(
+        /In the cut-off turn, Gram saw: `git push` to feat\/mail started at \d\d:\d\d with no result: look at GitHub before repeating it\./,
+      );
     }),
   );
 
@@ -126,7 +169,7 @@ describe.skipIf(!hasGit)("a restart's continuation of a cut-off worker", () => {
 
         const text = yield* continuation(world, worker);
         expect(text).toContain(GENERIC);
-        expect(text).not.toContain("Nothing outward ran");
+        expect(text).not.toContain("Gram saw");
       }),
   );
 
@@ -138,7 +181,7 @@ describe.skipIf(!hasGit)("a restart's continuation of a cut-off worker", () => {
 
       const text = yield* continuation(world, worker);
       expect(text).toContain(GENERIC);
-      expect(text).not.toContain("Nothing outward ran");
+      expect(text).not.toContain("Gram saw");
     }),
   );
 });

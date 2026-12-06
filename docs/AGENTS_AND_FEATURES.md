@@ -2201,29 +2201,41 @@ does one opened outside a thread. A joined machine keeps its own in its host fol
 ## Workers after a restart
 
 With **Resume workers on restart** on (Settings → Workspaces), a worker whose turn Gram's quit,
-crash or update cut off is asked once to carry on when Gram starts again. That note says what the
-cut-off turn did outwardly, so the worker doesn't spend a turn checking, or push twice:
+crash or update cut off is asked once to carry on when Gram starts again. That note lists the
+outward steps Gram saw the cut-off turn start, so the worker doesn't push or comment twice:
 
-> In the cut-off turn: pushed feat/mail (went through). `gh pr create` started at 10:44 with no
-> result: look at GitHub before repeating it. Nothing else outward ran.
+> In the cut-off turn, Gram saw: pushed feat/mail (went through). `gh pr create` started at 10:44
+> with no result: look at GitHub before repeating it. Other outward actions may have run that Gram
+> doesn't see (`gh api` and other `gh` commands, scripts, other connectors and tools): check
+> anything you did by other means before repeating it.
 
-Gram keeps that record while each turn runs, in `outward-turns.json` in its data folder (readable
-by your user only): each push (with the branch), pull request create, merge or close, release,
-workflow run, other `gh pr` command GitHub reacts to, a command the outward gate couldn't read,
-and each call of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`,
-`pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`, with when it started and
-whether it went through, failed, was refused or got no result. It keeps the program and subcommand,
-never the rest of a command line. A turn that ends while Gram is there drops its record, and so does
-archiving the thread. A turn that ran nothing outward is told so plainly.
+When it saw none, it says "Gram saw no push, pull request or reply in the cut-off turn", with the
+same caveat: it never says nothing outward ran.
 
-The note falls back to asking the worker to check its worktree, git history and GitHub when the
-record can't speak for the turn: there is none (it was lost or couldn't be read), the turn ran on
-Antigravity or Grok Build, whose actions can reach outside without Gram seeing them, or it handed
-work to a subagent whose tool calls its harness doesn't stream to Gram (Codex's and OpenCode's).
-Gram sees only what a tool call shows: a script that pushes by itself, or a connector call, isn't
-named.
+What Gram sees: each push, pull request create, merge or close, release, workflow run and other
+`gh pr` command GitHub reacts to, by the outward gate's reading of a shell command, and each call
+of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`, `pr_resolve_thread`,
+`pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`. Each has when it started
+and whether it went through, failed, was refused or got no result. A line that runs more than one
+command (`git push 2>&1 | tail`, `git push; gh pr create`) is "started; result unknown", since its
+exit status needn't be the push's, and a push names its branch only when the command does.
+
+Claude Code, and Codex while it asks Gram about every command (Bypass under the outward gate),
+write each such command to a log on this machine and flush it to disk before letting it run: one
+small append and fsync per outward command, about a millisecond on an SSD. So a crash between the
+start of a push and its first output still leaves it named, as started with no result. Gram keeps
+the rest in `outward-turns.json`, also flushed at each change; both live in its data folder,
+readable by your user only, keep a command's program, subcommand and named branch but never the
+rest of its line, and go when the turn ends while Gram runs or the thread is archived.
+
+The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
+can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another
+machine, a session that didn't log each outward command before running it (Codex outside Bypass
+under the gate, OpenCode), Antigravity or Grok Build, a turn that handed work to a subagent whose
+calls its harness doesn't stream to Gram, or a session Gram left running in its host when it quit.
 
 Source: [the record](../packages/server/src/runtime/outward-turns.ts),
+[the log before a command runs](../packages/agents/src/outward-log.ts),
 [the note](../packages/server/src/orchestration/cut-outward.ts).
 
 ## Worktree storage and cleanup

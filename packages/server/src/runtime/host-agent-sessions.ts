@@ -163,6 +163,7 @@ const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): H
     instructions: o.instructions,
     outwardGate: o.outwardGate,
     gateConnectors: o.gateConnectors,
+    outwardLog: o.outwardLog,
     confineWrites: o.confineWrites,
     untrustedTree: o.untrustedTree,
     pinCwd: o.pinCwd,

@@ -125,8 +125,10 @@ fix what is yours:
 - **A fenced merge in the ledger** (Gram can't tell whether it merged): only the user or the owning
   orchestrator resolves it, with `resolve_merge_fence`.
 - **After a restart or a turn that was cut off**: when Gram continues a turn its restart cut off,
-  its note names each push, pull request, comment and merge that turn started and whether it went
-  through, failed or got no result. Repeat none that went through; for one with no result, look at
-  `pr_status` or GitHub first. When the note says nothing outward ran, carry on. When it can't say
-  (a harness or subagent whose commands Gram can't see) or the turn was cut off another way, check
-  `pr_status`, your worktree and git log before you push, open a pull request or arm a merge again.
+  its note names each push, pull request, comment and merge Gram saw that turn start, and whether
+  it went through, failed or has no known result. Repeat none it says went through; for one with no
+  known result, look at `pr_status` or GitHub first. Gram doesn't see every outward action (`gh api`,
+  scripts, other connectors), so check anything you did by other means before repeating it. When
+  the note can't say (a harness or subagent Gram can't follow, a session on another machine) or the
+  turn was cut off another way, check `pr_status`, your worktree and git log before you push, open a
+  pull request or arm a merge again.

@@ -131,6 +131,13 @@ export interface OpenSessionOptions {
    */
   readonly outwardGate?: boolean | OutwardGate;
   /**
+   * A file on this machine the session keeps its outward log in (`OutwardLogLine`): a line when it
+   * opens saying whether it sees each outward command before it runs, and, where it does, a line
+   * per such call (`outwardStarts`), flushed to disk before the call may run. A harness that can't
+   * see a call first says so, or writes nothing.
+   */
+  readonly outwardLog?: string;
+  /**
    * Ask before every call to an MCP server that isn't Gram's own, whatever rules and mode say, as
    * the outward gate asks about a push: for a server that puts each such call to a decision
    * endpoint. A host that can't ask about them ignores it.
