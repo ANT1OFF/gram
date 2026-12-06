@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -19,7 +20,13 @@ import {
   whenReconnected,
 } from "./connection";
 import { iterate } from "./rpc-client";
-import { rpcProtocolLayer, transportRetryDelay, type WakeSource } from "./rpc-protocol";
+import {
+  PING_INTERVAL,
+  PING_TIMEOUT,
+  rpcProtocolLayer,
+  transportRetryDelay,
+  type WakeSource,
+} from "./rpc-protocol";
 
 async function waitFor(predicate: () => boolean, label: string) {
   for (let i = 0; i < 500; i++) {
@@ -65,6 +72,13 @@ describe("backoffDelay", () => {
     expect(backoffDelay(20, { random: () => 0.5 })).toBe(10_000);
     expect(backoffDelay(1, { random: () => 0 })).toBe(400);
     expect(backoffDelay(1, { random: () => 1 })).toBe(600);
+  });
+});
+
+describe("heartbeat", () => {
+  it("drops a silent socket only after several missed pings, so a stalled server is not a dead link", () => {
+    expect(Duration.toMillis(PING_INTERVAL)).toBe(5_000);
+    expect(Duration.toMillis(PING_TIMEOUT)).toBe(20_000);
   });
 });
 
@@ -408,20 +422,22 @@ describe("RPC transport recovery", () => {
     }
   });
 
-  it("reports a silent server within 10 s and restores feeds within 500 ms of its return", async () => {
+  it("reports a silent server within 25 s and restores feeds within 500 ms of its return", async () => {
     vi.useFakeTimers();
     const server = await stalledServer();
     try {
       await vi.advanceTimersByTimeAsync(4998);
       server.stall();
-      await vi.advanceTimersByTimeAsync(5010);
+      await vi.advanceTimersByTimeAsync(25_010);
       expect(server.connection.get().status).toBe("reconnecting");
       await vi.advanceTimersByTimeAsync(100);
       server.resume();
       await vi.advanceTimersByTimeAsync(500);
-      expect(server.seen).toEqual(["1", "2"]);
+      // The feed redials while the server stays silent, so more than one call was made by now.
+      expect(server.seen[0]).toBe("1");
+      expect(server.seen.length).toBeGreaterThan(1);
       expect(server.connection.get().status).toBe("open");
-      expect(server.drops()).toEqual(["SocketReadError"]);
+      expect(new Set(server.drops())).toEqual(new Set(["SocketReadError"]));
     } finally {
       await server.close();
       vi.useRealTimers();
@@ -450,7 +466,7 @@ describe("RPC transport recovery", () => {
     expect(getEventListeners(page, "visibilitychange")).toHaveLength(0);
   });
 
-  it("reports a server that went silent while hidden within 10 s of the tab being shown", async () => {
+  it("reports a server that went silent while hidden within 25 s of the tab being shown", async () => {
     vi.useFakeTimers();
     const page = new FakePage("hidden");
     const server = await stalledServer(1, page);
@@ -460,7 +476,7 @@ describe("RPC transport recovery", () => {
       expect(server.connection.get().status).toBe("open");
       expect(server.drops()).toEqual([]);
       page.show("visible");
-      await vi.advanceTimersByTimeAsync(10_010);
+      await vi.advanceTimersByTimeAsync(25_010);
       expect(server.connection.get().status).toBe("reconnecting");
       server.resume();
       await vi.advanceTimersByTimeAsync(500);
@@ -473,15 +489,15 @@ describe("RPC transport recovery", () => {
     }
   });
 
-  it("reports a silent server within 10 s on a shown page, as without one", async () => {
+  it("reports a silent server within 25 s on a shown page, as without one", async () => {
     vi.useFakeTimers();
     const server = await stalledServer(1, new FakePage("visible"));
     try {
       await vi.advanceTimersByTimeAsync(4998);
       server.stall();
-      await vi.advanceTimersByTimeAsync(5010);
+      await vi.advanceTimersByTimeAsync(25_010);
       expect(server.connection.get().status).toBe("reconnecting");
-      expect(server.drops()).toEqual(["SocketReadError"]);
+      expect(new Set(server.drops())).toEqual(new Set(["SocketReadError"]));
     } finally {
       await server.close();
       vi.useRealTimers();

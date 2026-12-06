@@ -54,7 +54,10 @@ export class GitServerConfig extends Context.Service<GitServerConfig, GitServerC
 ) {
   static readonly defaults: GitServerConfigShape = {
     sweepInterval: Duration.seconds(15),
-    sweepConcurrency: 4,
+    // One checkout at a time: every git read is a child process, and Node's spawn blocks the single
+    // event loop while the child forks and execs, so four at once made multi-second stalls that the
+    // window's heartbeat read as a dead server.
+    sweepConcurrency: 1,
     reviewRoundDebounce: Duration.seconds(10),
     monitorSettleDelay: Duration.seconds(30),
     babysitQuietWindow: Duration.minutes(10),
