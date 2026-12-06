@@ -551,7 +551,7 @@ export const MAX_LINES = {
     "packages/server/src/runtime/message-queue.ts": 1201,
     "packages/server/src/runtime/session-lifecycle.ts": 809,
     "packages/server/src/runtime/thread-runtimes.test.ts": 2191,
-    "packages/server/src/runtime/thread-runtimes.ts": 1887,
+    "packages/server/src/runtime/thread-runtimes.ts": 1889,
     "packages/server/src/settings/workspace-tools.ts": 794,
     "packages/server/src/transfer/thread-transfer.ts": 976,
     "packages/shell/src/core/page-driver.ts": 1309,
