@@ -20,6 +20,10 @@ const ICONS = ["gift", "fanout", "blade", "glass"];
 const LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
 /** The PNG each alternate ships at for the Dock and taskbar: the Dock's largest tile at 2×. */
 const ALTERNATE_SIZE = 512;
+/** The macOS menu bar's icon height in points; its template ships at 1× and 2×. */
+const MENU_BAR_SIZE = 16;
+/** Up to this size the companion ICO draws its 5×5 face, which stays legible where the 9×9 blurs. */
+const COMPANION_SMALL_MAX = 32;
 
 function main() {
   if (!process.versions.electron) {
@@ -91,7 +95,7 @@ function png(width, height, rgba) {
 }
 
 /** Renders one 1024px SVG master, transparent outside its tile, in an offscreen window. */
-async function rasterise(BrowserWindow, nativeImage, file) {
+async function rasterise(BrowserWindow, nativeImage, file, { tile = true } = {}) {
   const svg = fs.readFileSync(file, "utf8");
   const win = new BrowserWindow({
     show: false,
@@ -110,7 +114,7 @@ async function rasterise(BrowserWindow, nativeImage, file) {
     if (width !== 1024 || height !== 1024)
       throw new Error(`${file} rendered at ${width}×${height}`);
     const bitmap = image.toBitmap();
-    if (bitmap[3] !== 0 || bitmap[(512 * 1024 + 512) * 4 + 3] !== 255)
+    if (bitmap[3] !== 0 || (tile && bitmap[(512 * 1024 + 512) * 4 + 3] !== 255))
       throw new Error(`${file} needs transparent corners and an opaque tile`);
     return nativeImage.createFromBuffer(image.toPNG());
   } finally {
@@ -259,8 +263,51 @@ async function generate(BrowserWindow, nativeImage) {
   ICONS.forEach((id, i) =>
     fs.writeFileSync(path.join(WEB, "app-icons", `${id}.png`), sets[i].get(ALTERNATE_SIZE).toPNG()),
   );
+  const companion = await rasterise(
+    BrowserWindow,
+    nativeImage,
+    path.join(ASSETS, "companion-icons", "companion.svg"),
+  );
+  const companionSmall = await rasterise(
+    BrowserWindow,
+    nativeImage,
+    path.join(ASSETS, "companion-icons", "companion-small.svg"),
+  );
+  const companionSet = new Map(
+    SIZES.map((size) => [
+      size,
+      (size <= COMPANION_SMALL_MAX ? companionSmall : companion).resize({
+        width: size,
+        height: size,
+        quality: "best",
+      }),
+    ]),
+  );
+  fs.writeFileSync(
+    path.join(WEB, "app-icons", "companion.png"),
+    companionSet.get(ALTERNATE_SIZE).toPNG(),
+  );
+  fs.writeFileSync(path.join(WEB, "app-icons", "companion.ico"), ico(companionSet));
+  const template = await rasterise(
+    BrowserWindow,
+    nativeImage,
+    path.join(ASSETS, "companion-icons", "companion-template.svg"),
+    { tile: false },
+  );
+  for (const [scale, suffix] of [
+    [1, ""],
+    [2, "@2x"],
+  ])
+    fs.writeFileSync(
+      path.join(WEB, "app-icons", `companionTemplate${suffix}.png`),
+      template
+        .resize({ width: MENU_BAR_SIZE * scale, height: MENU_BAR_SIZE * scale, quality: "best" })
+        .toPNG(),
+    );
   fs.writeFileSync(path.join(ASSETS, "gram-icon-preview.png"), preview(sets));
-  console.log("wrote native icons, browser icons, app-icons/ and assets/gram-icon-preview.png");
+  console.log(
+    "wrote native icons, browser icons, app-icons/ (with the companion's) and assets/gram-icon-preview.png",
+  );
 }
 
 main();

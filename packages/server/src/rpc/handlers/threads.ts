@@ -71,7 +71,7 @@ export const PERSON_NAMES_NO_ID =
   "A thread started from a profile by a signed-in person gets its own id. Leave threadId out.";
 import { ThreadRuntimes, type ForkPlan } from "../../runtime/thread-runtimes.ts";
 import type { Handlers } from "./common.ts";
-import { clientInput } from "../../runtime/user-input.ts";
+import { clientInput, screenedInput } from "../../runtime/user-input.ts";
 import { makeRespondHandlers } from "./respond.ts";
 import { taskCheckoutRequest } from "./task-checkout.ts";
 
@@ -99,6 +99,13 @@ export const heldForRemoval = (
 export const threadHandlers = Effect.gen(function* () {
   const runtimes = yield* ThreadRuntimes;
   const store = yield* ThreadStore;
+  const screened = <A, E, R>(
+    sent: UserInput,
+    go: (input: UserInput) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    sent.screen === undefined
+      ? go(clientInput(sent))
+      : Effect.flatMap(store.getSettings, (settings) => go(screenedInput(sent, settings)));
   const plans = yield* ThreadPlans;
   const hub = yield* EventHub;
   const checkouts = yield* CheckoutService;
@@ -216,7 +223,10 @@ export const threadHandlers = Effect.gen(function* () {
     Effect.gen(function* () {
       const { messageId, task } = yield* store.getTask(threadId, taskId);
       if (task.status !== "offered") {
-        return yield* new InvalidState({ message: `task is already ${task.status}`, threadId });
+        return yield* new InvalidState({
+          message: `task is already ${task.status}`,
+          threadId,
+        });
       }
       const next: TaskChipData = { ...task, status };
       yield* store.putTask(threadId, messageId, next);
@@ -242,15 +252,21 @@ export const threadHandlers = Effect.gen(function* () {
         draftId,
         alsoIn,
       },
-      call?: { readonly headers?: Readonly<Record<string, string | undefined>> },
+      call?: {
+        readonly headers?: Readonly<Record<string, string | undefined>>;
+      },
     ) =>
       Effect.gen(function* () {
         const input = sentInput === undefined ? undefined : clientInput(sentInput);
         if (checkout.kind === "machineFolder" && !isLocalApp(call?.headers)) {
-          return yield* new InvalidState({ message: MACHINE_FOLDER_LOCAL_ONLY });
+          return yield* new InvalidState({
+            message: MACHINE_FOLDER_LOCAL_ONLY,
+          });
         }
         if (resumeSessionId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(resumeSessionId)) {
-          return yield* new InvalidState({ message: `Not a session id: ${resumeSessionId}` });
+          return yield* new InvalidState({
+            message: `Not a session id: ${resumeSessionId}`,
+          });
         }
         if (checkout.kind === "machineFolder" && resumeSessionId !== undefined) {
           return yield* new InvalidState({
@@ -311,46 +327,54 @@ export const threadHandlers = Effect.gen(function* () {
           return yield* new InvalidState({ message: PERSON_NAMES_NO_ID });
         return yield* profiles.start(profile, { threadId });
       }),
-    "thread.send": ({ threadId, input: sent, clientMessageId, deviceGrant }) => {
-      const input = clientInput(sent);
-      const send = runtimes.send(threadId, input);
-      return store.messageReceipt(
-        threadId,
-        clientMessageId,
-        ["send", input],
-        sendRpc.successSchema,
-        sendRpc.errorSchema,
-        deviceTurns === undefined || deviceGrant === undefined
-          ? send
-          : Effect.flatMap(ActingPerson, (person) =>
-              deviceTurns.sending(threadId, person, deviceGrant, send),
-            ),
-      );
-    },
-    "thread.steer": ({ threadId, input: sent, clientMessageId, interrupt }) => {
-      const input = clientInput(sent);
-      return store.messageReceipt(
-        threadId,
-        clientMessageId,
-        interrupt === true ? ["interrupt", input] : ["steer", input],
-        steerRpc.successSchema,
-        steerRpc.errorSchema,
-        runtimes.steer(
+    "thread.send": ({ threadId, input: sent, clientMessageId, deviceGrant }) =>
+      screened(sent, (input) => {
+        const send = runtimes.send(threadId, input);
+        return store.messageReceipt(
           threadId,
-          input,
-          interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
+          clientMessageId,
+          ["send", input],
+          sendRpc.successSchema,
+          sendRpc.errorSchema,
+          deviceTurns === undefined || deviceGrant === undefined
+            ? send
+            : Effect.flatMap(ActingPerson, (person) =>
+                deviceTurns.sending(threadId, person, deviceGrant, send),
+              ),
+        );
+      }),
+    "thread.steer": ({ threadId, input: sent, clientMessageId, interrupt }) =>
+      screened(sent, (input) =>
+        store.messageReceipt(
+          threadId,
+          clientMessageId,
+          interrupt === true ? ["interrupt", input] : ["steer", input],
+          steerRpc.successSchema,
+          steerRpc.errorSchema,
+          runtimes.steer(
+            threadId,
+            input,
+            interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
+          ),
         ),
-      );
-    },
+      ),
     "thread.interrupt": ({ threadId }) =>
-      runtimes.interrupt(threadId, { endLimitWait: true, by: { kind: "user" } }),
+      runtimes.interrupt(threadId, {
+        endLimitWait: true,
+        by: { kind: "user" },
+      }),
     "thread.resumeLimitWait": ({ threadId }) => runtimes.resumeLimitWait(threadId),
     "thread.cancelLimitWait": ({ threadId }) => runtimes.cancelLimitWait(threadId),
     "thread.resumeAfterMachineLost": ({ threadId }) =>
       Effect.asVoid(resumeAfterMachineLost(store, runtimes, threadId)),
     "thread.restoreFromBranch": ({ threadId }) =>
       remoteHosts === undefined
-        ? Effect.fail(new InvalidState({ threadId, message: "This Gram has no joined machines." }))
+        ? Effect.fail(
+            new InvalidState({
+              threadId,
+              message: "This Gram has no joined machines.",
+            }),
+          )
         : restoreFromBranch({ hosts: remoteHosts, store, runtimes }, threadId).pipe(
             Effect.andThen(
               runtimes.updateThread(threadId, (t) => {
@@ -495,7 +519,9 @@ export const threadHandlers = Effect.gen(function* () {
           return {};
         }
         const name = checkout.branch;
-        const keep = (reason: string) => ({ branch: { name, deleted: false, reason } });
+        const keep = (reason: string) => ({
+          branch: { name, deleted: false, reason },
+        });
         if (checkout.repoRoot === undefined) {
           return keep("the repository's main checkout is unknown");
         }
@@ -547,7 +573,10 @@ export const threadHandlers = Effect.gen(function* () {
         let restoreFiles: Effect.Effect<void, GitError> | undefined;
         if (files) {
           if (target.turnId === undefined) {
-            return yield* new InvalidState({ message: "that message has no checkpoint", threadId });
+            return yield* new InvalidState({
+              message: "that message has no checkpoint",
+              threadId,
+            });
           }
           const checkpoint =
             target.role === "user" ? target.turnId : endCheckpointId(target.turnId);
@@ -590,7 +619,10 @@ export const threadHandlers = Effect.gen(function* () {
         const { task } = yield* store.getTask(threadId, taskId);
         const project = (yield* store.listProjects).find((p) => p.id === parent.projectId);
         if (project === undefined) {
-          return yield* new NotFound({ entity: "project", id: parent.projectId });
+          return yield* new NotFound({
+            entity: "project",
+            id: parent.projectId,
+          });
         }
         if (machineOfProject(project) !== undefined) {
           return yield* new InvalidState({
@@ -620,7 +652,11 @@ export const threadHandlers = Effect.gen(function* () {
         if (request === undefined) {
           const checkout = yield* resolveFolder(own.path).pipe(Effect.as(own));
           yield* accept;
-          return yield* runtimes.create({ ...start, projectRoot: project.root, checkout });
+          return yield* runtimes.create({
+            ...start,
+            projectRoot: project.root,
+            checkout,
+          });
         }
         return yield* creator
           .createIn(request, project.root, start, () => accept)

@@ -20,8 +20,6 @@ import { CircleCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { useApi } from "@/api/context";
-import { Switch } from "@/components/ui/switch";
-import { playTone } from "@/dictation/sounds";
 import { isMac } from "@/keyboard/registry";
 import { errorMessage } from "@/api/errors";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -35,6 +33,7 @@ import { DialogShell } from "@/thread/dialog-shell";
 
 import { DictateKeyRow } from "./dictate-key-row";
 import { OptionGroup, SettingRow, Toggle } from "./fields";
+import { SoundsRow, SpeakRepliesRow } from "./voice-output-rows";
 import { SETTINGS_CARD, SETTINGS_STACK, SettingsGroup } from "./settings-group";
 import { useSaveSettings } from "./use-save-settings";
 import { VoiceCleanupRows } from "./voice-cleanup-rows";
@@ -297,6 +296,7 @@ export function VoiceInputSection() {
             }}
           />
         )}
+        <SpeakRepliesRow onChange={() => setError(undefined)} onError={fail} />
         {on && (
           <SoundsRow
             on={dictationSoundVolumeOf(settings) > 0}
@@ -828,61 +828,6 @@ function MicrophoneRow({ held }: { held: boolean }) {
           Open System Settings
         </Button>
       )}
-    </SettingRow>
-  );
-}
-
-function SoundsRow({
-  on,
-  stored,
-  onChange,
-}: {
-  on: boolean;
-  stored: number;
-  onChange: (patch: { sounds?: boolean; soundVolume?: number }) => void;
-}) {
-  const id = useId();
-  const [draft, setDraft] = useState<number>();
-  const shown = draft ?? stored;
-  const commit = () => {
-    if (draft === undefined) return;
-    setDraft(undefined);
-    playTone("start", draft);
-    onChange({ soundVolume: draft });
-  };
-  return (
-    <SettingRow
-      label="Sounds"
-      htmlFor={id}
-      description="A tone when dictation starts listening, and another when it stops."
-      learnMore={<p>A tap or a discarded press makes none.</p>}
-      keywords={["tone", "beep", "volume", "audio", "chime"]}
-    >
-      {on && (
-        <input
-          type="range"
-          aria-label="Sound volume"
-          data-testid="dictation-sound-volume"
-          min={0.05}
-          max={1}
-          step={0.05}
-          value={shown}
-          aria-valuetext={`${Math.round(shown * 100)} %`}
-          className="w-28 accent-primary"
-          onChange={(event) => setDraft(Number(event.target.value))}
-          onPointerUp={commit}
-          onKeyUp={commit}
-          onBlur={commit}
-        />
-      )}
-      <Switch
-        id={id}
-        checked={on}
-        onCheckedChange={(next) => {
-          if (next) playTone("start", stored);
-          onChange({ sounds: next });
-        }}
-      />
     </SettingRow>
   );
 }

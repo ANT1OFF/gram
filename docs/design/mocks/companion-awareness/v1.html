@@ -1,0 +1,657 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion awareness directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        display: flex;
+        justify-content: flex-end;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 16px;
+        min-height: 100%;
+        background: var(--surface-1);
+      }
+      .glass {
+        width: 340px;
+        max-width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 18px;
+        background: color-mix(in oklab, var(--surface-3) 95%, transparent);
+        box-shadow:
+          inset 0 1px 0 color-mix(in oklab, var(--surface-3) 80%, var(--fg) 20%),
+          0 8px 28px color-mix(in oklab, var(--fg) 14%, transparent);
+        font-size: 13px;
+      }
+      .pebble {
+        flex: none;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--surface-3);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+        color: var(--fg-muted);
+      }
+      .pebble .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--fg-muted);
+      }
+      .pebble.looking {
+        box-shadow:
+          inset 0 0 0 1px var(--accent),
+          0 0 0 3px color-mix(in oklab, var(--accent) 35%, transparent);
+        color: var(--accent);
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .bubble {
+        align-self: flex-end;
+        max-width: 85%;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 6px 10px;
+        border-radius: 12px;
+        background: var(--surface-hover);
+      }
+      .seen {
+        align-self: flex-end;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        color: var(--fg-subtle);
+      }
+      .seen .icon,
+      .chip .icon {
+        width: 12px;
+        height: 12px;
+      }
+      .reply {
+        color: var(--fg);
+        line-height: 1.45;
+      }
+      .composer {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 6px;
+        border-radius: 12px;
+        background: color-mix(in oklab, var(--surface-1) 70%, transparent);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+      }
+      .composer .line {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .composer .text {
+        flex: 1;
+        min-width: 0;
+        color: var(--fg);
+        padding: 4px 2px;
+      }
+      .round {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        border: 0;
+        background: transparent;
+        color: var(--fg-muted);
+      }
+      .round.send {
+        background: var(--accent);
+        color: var(--on-accent);
+      }
+      .round.on {
+        color: var(--accent);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        padding: 2px 4px 2px 6px;
+        border-radius: 999px;
+        font-size: 11px;
+        color: var(--fg-muted);
+        background: var(--surface-2);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+      }
+      .chip .label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .chip button {
+        border: 0;
+        background: transparent;
+        color: var(--fg-subtle);
+        padding: 0;
+        display: grid;
+      }
+      .chip.looking {
+        color: var(--accent-text);
+        box-shadow: inset 0 0 0 1px var(--accent);
+        background: color-mix(in oklab, var(--accent) 12%, var(--surface-2));
+      }
+      .shot {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px 3px 3px;
+        border-radius: 8px;
+        font-size: 11px;
+        color: var(--fg-muted);
+        background: var(--surface-2);
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+      }
+      .thumb {
+        width: 44px;
+        height: 28px;
+        border-radius: 5px;
+        background: var(--surface-hover);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+      }
+      .strip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 4px 4px 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        background: color-mix(in oklab, var(--surface-1) 60%, transparent);
+      }
+      .strip .label {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .strip.looking {
+        color: var(--accent-text);
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
+      .redacted {
+        color: var(--fg-subtle);
+        font-style: italic;
+      }
+      .card-ask {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px;
+        border-radius: 12px;
+        background: var(--surface-2);
+        box-shadow: inset 0 0 0 1px var(--border-strong);
+      }
+      .card-ask p {
+        margin: 0;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .card-ask .row {
+        flex-wrap: wrap;
+      }
+      .setting {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .setting:last-child {
+        border-bottom: 0;
+      }
+      .setting .what {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .setting .what span {
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+      .switch {
+        flex: none;
+        width: 30px;
+        height: 18px;
+        border-radius: 999px;
+        background: var(--border-strong);
+        position: relative;
+        border: 0;
+      }
+      .switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--surface-1);
+      }
+      .switch[aria-checked="true"] {
+        background: var(--accent);
+      }
+      .switch[aria-checked="true"]::after {
+        left: 14px;
+      }
+      .seg {
+        display: inline-flex;
+        border-radius: 8px;
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+        overflow: hidden;
+        font-size: 12px;
+        flex: none;
+      }
+      .seg button {
+        border: 0;
+        background: transparent;
+        color: var(--fg-muted);
+        padding: 4px 8px;
+      }
+      .seg button[aria-pressed="true"] {
+        background: var(--surface-hover);
+        color: var(--fg);
+      }
+      .deny {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .settings-page {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 20px 24px;
+        max-width: 620px;
+      }
+      .settings-page h3 {
+        margin: 0 0 4px;
+      }
+      .settings-page p.lede {
+        margin: 0 0 8px;
+        color: var(--fg-muted);
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Where "what you're in" shows, and where "look at this" lives. A, B and C differ in where the
+        context and the control sit; the ask card and both settings boards are shared. Use the state
+        buttons: idle, looking, attached, redacted. Pick one by name.
+      </p>
+
+      <section
+        class="board"
+        data-name="A Chip"
+        data-size="560x460"
+        data-states="idle,looking,attached,redacted"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="glass">
+              <div class="head"><span>Gram · orchestrator</span><span>14:32</span></div>
+              <div class="bubble">Why is the panel blank on the second tab?</div>
+              <div class="seen">
+                <i data-icon="eye"></i>seeing Firefox — PR #1188 · private screen for agents
+              </div>
+              <div class="reply">
+                The panel mounts before the stream subscribes. I'll check
+                <code>server-preview.tsx</code>.
+              </div>
+              <form class="composer" onsubmit="return false;">
+                <div class="chips">
+                  <span class="chip" data-when="idle,attached"
+                    ><i data-icon="eye"></i
+                    ><span class="label">Firefox — PR #1188 · private screen for agents</span
+                    ><button type="button" aria-label="Don't send this time">
+                      <i data-icon="x"></i></button
+                  ></span>
+                  <span class="chip" data-when="redacted"
+                    ><i data-icon="lock"></i
+                    ><span class="label"
+                      >1Password <span class="redacted">· title hidden</span></span
+                    ><button type="button" aria-label="Don't send this time">
+                      <i data-icon="x"></i></button
+                  ></span>
+                  <span class="chip looking" data-when="looking"
+                    ><i data-icon="eye"></i><span class="label">Looking at Firefox…</span></span
+                  >
+                  <span class="shot" data-when="attached"
+                    ><span class="thumb"></span>Firefox — PR #1188.png
+                    <button
+                      class="round"
+                      type="button"
+                      aria-label="Remove capture"
+                      style="width: 20px; height: 20px"
+                    >
+                      <i data-icon="x"></i></button
+                  ></span>
+                </div>
+                <div class="line">
+                  <button class="round" type="button" aria-label="Attach files">
+                    <i data-icon="plus"></i>
+                  </button>
+                  <button
+                    class="round"
+                    type="button"
+                    aria-label="Look at this"
+                    data-when="idle,attached,redacted"
+                  >
+                    <i data-icon="eye"></i>
+                  </button>
+                  <button class="round on" type="button" aria-label="Looking" data-when="looking">
+                    <i data-icon="eye"></i>
+                  </button>
+                  <span class="text">what's wrong with this layout?</span>
+                  <button class="round send" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </form>
+            </div>
+            <div class="pebble" data-when="idle,attached,redacted"><span class="dot"></span></div>
+            <div class="pebble looking" data-when="looking"><i data-icon="eye"></i></div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="B Footnote"
+        data-size="560x460"
+        data-states="idle,looking,attached,redacted"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="glass">
+              <div class="head">
+                <span>Gram · orchestrator</span>
+                <button class="btn sm ghost" type="button" data-when="idle,attached,redacted">
+                  <i data-icon="eye"></i>Look at this
+                </button>
+                <span class="chip looking" data-when="looking"
+                  ><i data-icon="eye"></i><span class="label">Looking…</span></span
+                >
+              </div>
+              <div class="bubble">Why is the panel blank on the second tab?</div>
+              <div class="seen">
+                <i data-icon="eye"></i>Firefox — PR #1188 · private screen for agents
+              </div>
+              <div class="reply">
+                The panel mounts before the stream subscribes. I'll check
+                <code>server-preview.tsx</code>.
+              </div>
+              <form class="composer" onsubmit="return false;">
+                <div class="chips" data-when="attached">
+                  <span class="shot"
+                    ><span class="thumb"></span>Firefox — PR #1188.png
+                    <button
+                      class="round"
+                      type="button"
+                      aria-label="Remove capture"
+                      style="width: 20px; height: 20px"
+                    >
+                      <i data-icon="x"></i></button
+                  ></span>
+                </div>
+                <div class="line">
+                  <button class="round" type="button" aria-label="Attach files">
+                    <i data-icon="plus"></i>
+                  </button>
+                  <span class="text">what's wrong with this layout?</span>
+                  <button class="round send" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+                <div class="seen" style="align-self: flex-start; padding-left: 4px">
+                  <span data-when="idle,looking,attached">Sends what you're in</span>
+                  <span data-when="redacted">Sends 1Password, title hidden</span>
+                </div>
+              </form>
+            </div>
+            <div class="pebble" data-when="idle,attached,redacted"><span class="dot"></span></div>
+            <div class="pebble looking" data-when="looking"><i data-icon="eye"></i></div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="C Strip"
+        data-size="560x460"
+        data-states="idle,looking,attached,redacted"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="glass">
+              <div class="strip" data-when="idle,attached">
+                <i data-icon="eye"></i
+                ><span class="label">Firefox — PR #1188 · private screen for agents</span>
+                <button class="btn sm ghost" type="button">Look at this</button>
+              </div>
+              <div class="strip" data-when="redacted">
+                <i data-icon="lock"></i
+                ><span class="label">1Password <span class="redacted">· title hidden</span></span>
+                <button class="btn sm ghost" type="button">Look at this</button>
+              </div>
+              <div class="strip looking" data-when="looking">
+                <i data-icon="eye"></i><span class="label">Looking at Firefox — PR #1188…</span>
+              </div>
+              <div class="bubble">Why is the panel blank on the second tab?</div>
+              <div class="seen"><i data-icon="eye"></i>Firefox — PR #1188</div>
+              <div class="reply">
+                The panel mounts before the stream subscribes. I'll check
+                <code>server-preview.tsx</code>.
+              </div>
+              <form class="composer" onsubmit="return false;">
+                <div class="chips" data-when="attached">
+                  <span class="shot"
+                    ><span class="thumb"></span>Firefox — PR #1188.png
+                    <button
+                      class="round"
+                      type="button"
+                      aria-label="Remove capture"
+                      style="width: 20px; height: 20px"
+                    >
+                      <i data-icon="x"></i></button
+                  ></span>
+                </div>
+                <div class="line">
+                  <button class="round" type="button" aria-label="Attach files">
+                    <i data-icon="plus"></i>
+                  </button>
+                  <span class="text">what's wrong with this layout?</span>
+                  <button class="round send" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </form>
+            </div>
+            <div class="pebble" data-when="idle,attached,redacted"><span class="dot"></span></div>
+            <div class="pebble looking" data-when="looking"><i data-icon="eye"></i></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Ask card" data-size="560x340" data-states="first,denied">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="glass">
+              <div class="head"><span>Gram · orchestrator</span><span>14:33</span></div>
+              <div class="card-ask" data-when="first">
+                <strong>Look at Firefox — PR #1188?</strong>
+                <p>
+                  Takes one picture of that window and attaches it to your next message in this
+                  thread. Nothing is kept after the message, and the companion is never in it.
+                </p>
+                <div class="row">
+                  <button class="btn sm primary" type="button">Allow in this thread</button>
+                  <button class="btn sm" type="button">Just this once</button>
+                  <button class="btn sm ghost" type="button">Don't</button>
+                </div>
+              </div>
+              <div class="card-ask" data-when="denied">
+                <strong>Not looking</strong>
+                <p>No picture was taken. "Look at this" asks again next time.</p>
+              </div>
+              <form class="composer" onsubmit="return false;">
+                <div class="line">
+                  <button class="round" type="button" aria-label="Attach files">
+                    <i data-icon="plus"></i>
+                  </button>
+                  <span class="text">look at my screen</span>
+                  <button class="round send" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </form>
+            </div>
+            <div class="pebble"><span class="dot"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Customize" data-size="380x480">
+        <div class="board-frame">
+          <div class="desk" style="justify-content: center">
+            <div class="glass" style="width: 260px; gap: 10px">
+              <strong style="font-size: 12px; color: var(--fg-muted)">Customize</strong>
+              <span class="muted small">Background · Workspace · Look</span>
+              <div style="border-top: 1px solid var(--border-subtle)"></div>
+              <strong style="font-size: 12px; color: var(--fg-muted)">Awareness</strong>
+              <div class="setting" style="padding: 0; border: 0">
+                <div class="what">
+                  <strong>Send what I'm in</strong
+                  ><span>App and window title with each message</span>
+                </div>
+                <button
+                  class="switch"
+                  role="switch"
+                  aria-checked="true"
+                  aria-label="Send what I'm in"
+                ></button>
+              </div>
+              <div class="setting" style="padding: 0; border: 0">
+                <div class="what"><strong>Look at this</strong></div>
+                <div class="seg" role="group" aria-label="Look at this">
+                  <button type="button" aria-pressed="true">Ask</button>
+                  <button type="button" aria-pressed="false">Allow</button>
+                  <button type="button" aria-pressed="false">Off</button>
+                </div>
+              </div>
+              <a href="#" data-goto="Settings" class="small">Hidden apps in Settings</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Settings" data-size="760x520">
+        <div class="board-frame">
+          <div class="settings-page">
+            <h3>Companion awareness</h3>
+            <p class="lede">
+              What the companion knows about your screen. It goes only to the thread you're talking
+              to, with the message you send.
+            </p>
+            <div class="setting">
+              <div class="what">
+                <strong>Send what I'm in</strong>
+                <span
+                  >The focused app and window title, as one line with each message. Never in the
+                  background.</span
+                >
+              </div>
+              <button
+                class="switch"
+                role="switch"
+                aria-checked="true"
+                aria-label="Send what I'm in"
+              ></button>
+            </div>
+            <div class="setting">
+              <div class="what">
+                <strong>Look at this</strong>
+                <span
+                  >One picture of the focused window when you ask. Ask: a card the first time in
+                  each thread.</span
+                >
+              </div>
+              <div class="seg" role="group" aria-label="Look at this">
+                <button type="button" aria-pressed="true">Ask</button>
+                <button type="button" aria-pressed="false">Allow</button>
+                <button type="button" aria-pressed="false">Off</button>
+              </div>
+            </div>
+            <div class="setting" style="flex-direction: column; align-items: stretch">
+              <div class="what">
+                <strong>Hide titles for these apps</strong>
+                <span>Only the app's name is sent. "Look at this" won't capture them.</span>
+              </div>
+              <div class="deny">
+                <span class="chip"
+                  ><span class="label">1Password</span
+                  ><button type="button" aria-label="Remove 1Password"><i data-icon="x"></i></button
+                ></span>
+                <span class="chip"
+                  ><span class="label">Bitwarden</span
+                  ><button type="button" aria-label="Remove Bitwarden"><i data-icon="x"></i></button
+                ></span>
+                <span class="chip"
+                  ><span class="label">KeePassXC</span
+                  ><button type="button" aria-label="Remove KeePassXC"><i data-icon="x"></i></button
+                ></span>
+                <span class="chip"
+                  ><span class="label">Proton Pass</span
+                  ><button type="button" aria-label="Remove Proton Pass">
+                    <i data-icon="x"></i></button
+                ></span>
+                <span class="chip"
+                  ><span class="label">[your bank]</span
+                  ><button type="button" aria-label="Remove"><i data-icon="x"></i></button
+                ></span>
+                <button class="btn sm ghost" type="button"><i data-icon="plus"></i>Add app</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
