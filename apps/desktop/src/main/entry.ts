@@ -38,7 +38,12 @@ if (launch.run === "refuse") {
   process.stderr.write(`Gram: ${launch.why}.\n`);
   process.exit(1);
 } else if (launch.run === "app") {
-  require(join(__dirname, process.argv.includes("--gram-companion-process") ? "companion-process.js" : "index.js"));
+  require(
+    join(
+      __dirname,
+      process.argv.includes("--gram-companion-process") ? "companion-process.js" : "index.js",
+    ),
+  );
 } else {
   if (
     process.platform === "linux" &&
