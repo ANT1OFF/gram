@@ -1,7 +1,9 @@
 import { HostId } from "@gram/contracts";
 import { WORKER_MACHINE_RELAYS_MOST } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
+import { isProvisioned, MAX_PROVISIONED } from "../host/paired-machines.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { stopsLetGo } from "./hosted-machine-use.ts";
 import type { StartsSent } from "./signed-in-calls.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 import { forgetReclaimed } from "./signed-in-reclaim.ts";
@@ -67,6 +69,49 @@ export const roomFor = (
     );
     return noRoomWords(hosts.list(), resting);
   });
+
+/** What `makeRoomToRegister` reads and changes. */
+export type RegisterRoomHosts = Pick<RemoteHostsShape, "remove"> & {
+  readonly list: () => ReadonlyArray<ProvidedMachine>;
+  readonly stops?: Parameters<typeof stopsLetGo>[0] | undefined;
+  readonly machines: Partial<Pick<RemoteHostsShape["machines"], "list">>;
+};
+
+/**
+ * Makes room to register one more provisioned host while `MAX_PROVISIONED` are: forgets the
+ * machines set aside longest (`PairedMachine.setAside`), oldest first, until one fits. A machine set
+ * aside is stopped at its server and needed by no thread here, and is otherwise kept for ever,
+ * since a server that keeps saying it is stopped never makes it gone (`forgetReclaimed`); left to
+ * count, they would refuse every new machine. One that something takes up again is never
+ * forgotten: online, a start of its name on its way (`starting`), or anything in its stop marks
+ * (`stopsLetGo`), as `takeBackSetAside` would take it back. Only machines set aside go, so the bound
+ * still refuses a new machine while that many others are registered. Checked and removed at once,
+ * with nothing in between. The names forgotten.
+ */
+export const makeRoomToRegister = (
+  hosts: RegisterRoomHosts,
+  starting: ReadonlySet<string> | undefined,
+): ReadonlyArray<string> => {
+  const registered = hosts.machines.list?.();
+  if (registered === undefined || hosts.stops === undefined) return [];
+  const stops = hosts.stops;
+  const provisioned = registered.filter(isProvisioned);
+  const over = provisioned.length - MAX_PROVISIONED + 1;
+  if (over <= 0) return [];
+  const live = new Map(hosts.list().map((machine) => [machine.id, machine]));
+  const forgotten = provisioned
+    .filter(
+      (machine): machine is typeof machine & { readonly setAside: number } =>
+        machine.setAside !== undefined &&
+        live.get(machine.id)?.onlineSince === undefined &&
+        starting?.has(machine.name) !== true &&
+        stopsLetGo(stops, machine.id),
+    )
+    .toSorted((a, b) => a.setAside - b.setAside || a.joinedAt - b.joinedAt)
+    .slice(0, over);
+  for (const machine of forgotten) hosts.remove(HostId.make(machine.id));
+  return forgotten.map((machine) => machine.name);
+};
 
 /** The relays the app is asked to carry: every worker machine that doesn't rest, to `APP_RELAYS_MOST`. */
 export const relaysOf = (hosts: Pick<RemoteHostsShape, "list" | "stops">, resting: Resting) =>

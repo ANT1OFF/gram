@@ -260,7 +260,12 @@ subscription token reaches a machine, with its own consent.
   restored, and dials each once the sign-in covers it. A machine the server no longer knows
   (`…/status` `404 not_found` three passes in a row, reclaimed after its release) is forgotten,
   so relays never pile up; past 32
-  relayed machines a new one is refused with what to remove.
+  relayed machines a new one is refused with what to remove. A machine set aside (stopped there,
+  needed by no thread here) is kept for whatever takes it up again, and a server that keeps
+  answering that it is stopped never makes it gone. So once 256 provisioned hosts are registered,
+  a new one is registered by forgetting the machines set aside longest, oldest first
+  (`makeRoomToRegister`). One that is online, has a start of its name on its way or has anything
+  in its stop marks is never forgotten. With none of those to forget, the new one is refused.
 - **Revocation.** Signing out, the sign-in ending, or hosted features turning off closes every live
   relay the sign-in no longer covers, at once and in a check every 30 seconds; none dials again
   until it is covered. Each live relay holds a lease besides: every five minutes the app asks the server for a

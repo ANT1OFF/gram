@@ -13,7 +13,12 @@ export interface SignedInDeps {
     /** Its host's hello once online, to refuse one that can't carry app tools; absent in fakes. */
     readonly connection?: RemoteHostsShape["connection"];
     readonly machines: Pick<RemoteHostsShape["machines"], "provision"> &
-      Partial<Pick<RemoteHostsShape["machines"], "get" | "setAside">>;
+      Partial<Pick<RemoteHostsShape["machines"], "get" | "setAside" | "list">>;
+    /**
+     * Its stop marks, which keep a machine set aside from being forgotten to make room
+     * (`makeRoomToRegister`); absent in fakes, which then forget none.
+     */
+    readonly stops?: RemoteHostsShape["stops"];
   };
   readonly now?: () => number;
   readonly timeoutMs?: number;
