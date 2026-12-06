@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileMachineStore, memoryMachineStore } from "../host/paired-machines.ts";
+import { fileMachineStore, MAX_PROVISIONED, memoryMachineStore } from "../host/paired-machines.ts";
 import { generateHostKey } from "../host/machine-keys.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { emptyOutbox, OUTBOX_VERSION } from "../orchestration/outbox.ts";
@@ -28,7 +28,7 @@ import {
   setAsideReleased,
   type SnapshotStore,
 } from "./hosted-machine-set-aside.ts";
-import { fakeApp, NAME, ORIGIN, provisionRelayed } from "./signed-in-fixtures.ts";
+import { fakeApp, NAME, ORIGIN, provisionRelayed, SERVER } from "./signed-in-fixtures.ts";
 import { noRoomWords, RELAYED_MOST, relaysOf, restingBy } from "./signed-in-room.ts";
 import {
   SET_ASIDE_STATUS_MS,
@@ -564,6 +564,77 @@ describe("a machine set aside takes no relay and no room", () => {
         ),
       ).toHaveLength(1);
     }),
+  );
+});
+
+/** `MAX_PROVISIONED` relayed machines, all but the first `kept` set aside, the oldest first. */
+const filledToTheBound = (kept: number) =>
+  Effect.gen(function* () {
+    const hosts = yield* RemoteHosts.make(memoryMachineStore());
+    const ids: string[] = [];
+    // Those not set aside are stopped there too (asleep), so none is carried.
+    const asleep = new Set<string>();
+    for (let index = 0; index < MAX_PROVISIONED; index += 1) {
+      const name = `worker-${index.toString(16).padStart(10, "0")}`;
+      const { id } = provisionRelayed(hosts, name);
+      if (index >= kept) hosts.machines.setAside(id, 1_000 + index);
+      else asleep.add(name);
+      ids.push(id);
+    }
+    return { hosts, ids, asleep };
+  });
+const NEW_WORKER = "worker-fedcba9876";
+const arrivingAtTheBound = (hosts: RemoteHosts["Service"], asleep: Set<string>) => {
+  const key = generateHostKey();
+  const app = fakeApp({
+    answer: () => ({ status: 200, body: { phase: "joining", publicKey: key.publicKey } }),
+  });
+  return signedInSource(SERVER, {
+    port: bridgeWorkerMachines(app.port),
+    hosts,
+    asleep,
+    timeoutMs: 200,
+    everyMs: 20,
+  }).arrive(NEW_WORKER);
+};
+
+describe("machines set aside and the bound on provisioned hosts", () => {
+  it.live("a new machine is registered once the one set aside longest is forgotten", () =>
+    Effect.gen(function* () {
+      // As a desktop's registry ends up: every machine a worker finished on, set aside for good.
+      const { hosts, ids, asleep } = yield* filledToTheBound(24);
+      // It joins no sooner than the timeout here; what matters is that it was registered.
+      expect(yield* arrivingAtTheBound(hosts, asleep)).toEqual({ failed: "timeout" });
+      expect(hosts.list().some((each) => each.name === NEW_WORKER)).toBe(true);
+      expect(hosts.machines.list()).toHaveLength(MAX_PROVISIONED);
+      // The oldest set aside went; every machine not set aside, and every other, stayed.
+      expect(hosts.machines.get(ids[24]!)).toBeUndefined();
+      for (const id of [...ids.slice(0, 24), ...ids.slice(25)])
+        expect(hosts.machines.get(id)).toBeDefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("one set aside that something wants again is kept, and the next oldest goes", () =>
+    Effect.gen(function* () {
+      const { hosts, ids, asleep } = yield* filledToTheBound(0);
+      yield* Effect.forkScoped(hosts.stops.wanting(HostId.make(ids[0]!), Effect.never));
+      yield* Effect.yieldNow;
+      yield* arrivingAtTheBound(hosts, asleep);
+      expect(hosts.list().some((each) => each.name === NEW_WORKER)).toBe(true);
+      expect(hosts.machines.get(ids[0]!)).toBeDefined();
+      expect(hosts.machines.get(ids[1]!)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("with none set aside, the bound still refuses a new machine", () =>
+    Effect.gen(function* () {
+      const { hosts, asleep } = yield* filledToTheBound(MAX_PROVISIONED);
+      const arrived = yield* arrivingAtTheBound(hosts, asleep);
+      expect(arrived).toEqual({
+        failed: expect.stringContaining(`Gram can have ${MAX_PROVISIONED} provisioned hosts`),
+      });
+      expect(hosts.machines.list()).toHaveLength(MAX_PROVISIONED);
+    }).pipe(Effect.scoped),
   );
 });
 

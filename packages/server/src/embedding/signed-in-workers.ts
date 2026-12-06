@@ -79,7 +79,7 @@ import {
 } from "./worker-machine-stops.ts";
 import { plainName } from "./server-name.ts";
 import { askOnDrop } from "./signed-in-drops.ts";
-import { relaysOf, restingBy, roomFor } from "./signed-in-room.ts";
+import { makeRoomToRegister, relaysOf, restingBy, roomFor } from "./signed-in-room.ts";
 import { takeRelayedDial } from "./signed-in-dial.ts";
 
 export { plainName } from "./server-name.ts";
@@ -465,6 +465,12 @@ export const signedInSource = (
             if (machine === undefined && status.publicKey !== undefined) {
               const full = yield* roomFor(port, hosts, deps, resting, deadline - now());
               if (full !== undefined) return { failed: full };
+              const made = makeRoomToRegister(hosts, deps.starting);
+              for (const each of made) deps.asleep?.delete(each);
+              if (made.length > 0)
+                yield* Effect.logInfo(
+                  "machines set aside longest were forgotten to register a new one",
+                ).pipe(Effect.annotateLogs({ forgotten: made.length }));
               const result = hosts.machines.provision({
                 name,
                 publicKey: status.publicKey,
