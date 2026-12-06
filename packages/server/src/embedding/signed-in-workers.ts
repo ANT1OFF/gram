@@ -239,6 +239,9 @@ export const signedInSource = (
         port.unrelay(name);
         const machine = named(name);
         if (machine !== undefined) hosts.remove(HostId.make(machine.id));
+        yield* Effect.logInfo("a worker machine was given back").pipe(
+          Effect.annotateLogs({ machine: name }),
+        );
         return true;
       }),
     );
@@ -290,7 +293,7 @@ export const signedInSource = (
             ),
           ),
       ),
-    abandon: (name, options) => Effect.asVoid(forget(name, options?.unsettled === true)),
+    abandon: (name, options) => forget(name, options?.unsettled === true),
     start: (ask) =>
       Effect.suspend(() => {
         if (frozen(ask.name) !== undefined)

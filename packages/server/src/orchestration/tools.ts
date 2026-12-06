@@ -88,7 +88,7 @@ import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
-import { makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
+import { givingBack, makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
 import { listWorkersTool } from "./list-workers-tool.ts";
@@ -120,9 +120,8 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     const remoteHosts = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
     const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
     const joined = () => (remoteHosts === undefined ? [] : remoteHosts.list());
-    const claims = machineClaimsFor(
-      Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig))?.dataDir,
-    );
+    const dataDir = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig))?.dataDir;
+    const claims = machineClaimsFor(dataDir);
     const planning = {
       orchestration,
       store,
@@ -247,7 +246,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             sandboxPlans.get(input) ?? workerSandbox.byName(input.machine);
           sandboxPlans.delete(input);
           const prepared = plan?.prepare === undefined ? undefined : yield* plan.prepare;
-          const giveBack = prepared?.abandon ?? Effect.void;
+          const giveBack = givingBack(prepared, "spawn_worker placed no worker on it");
           const instead = prepared?.instead;
           const spawned = yield* orchestration.spawnWorker(caller, input, carded, instead).pipe(
             Effect.tapError(() => giveBack),
@@ -571,6 +570,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       sandbox: planning,
       runtimes,
       workerSandbox,
+      moves: { hosts: remoteHosts, proc, dataDir },
       setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
       fallbackWake: waitingWorkerWakes({ orchestration, threadWakes, lock: wakeScheduleLock }),
     });

@@ -10,22 +10,20 @@ import {
   ThreadId,
   type WorkerPlacement,
 } from "@gram/contracts";
-import { Proc, Worktrees } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
-import { ServerConfig } from "../config.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
-import { localMoveEnd, type MoveEnd, withOrigins } from "../host/move-end.ts";
+import { type MoveEnd, withOrigins } from "../host/move-end.ts";
 import { heldOf } from "../host/moved-folders.ts";
-import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import {
   EXCLUSIVE_STAYS,
   makeWorkerMove,
   moveRefusal,
+  movingRefusal,
   type MovePlace,
   type WorkerMoved,
 } from "../host/worker-move.ts";
@@ -36,6 +34,7 @@ import type { OrchestrationShape } from "./service/shape.ts";
 import { orchestratorsMachine, workerMachine } from "./service/spawning.ts";
 import { WorkerSandbox } from "./tool-inputs.ts";
 import type { MovingPlace, WorkerAdmission } from "./worker-admission.ts";
+import { givingBack } from "./worker-sandbox-plan.ts";
 
 const TOOL = "move_worker";
 const fail = (message: string) => new AppToolError({ tool: TOOL, message });
@@ -101,7 +100,7 @@ type MovePrepare = Effect.Effect<
 export interface MoveWorkerDeps {
   readonly orchestration: Pick<OrchestrationShape, "authorityOf" | "isDelegated" | "checkSend">;
   readonly store: Pick<ThreadStore["Service"], "getThread" | "listThreads" | "listProjects">;
-  /** This computer as a move's end; left out, made from the server's own git and data folder. */
+  /** This computer as a move's end; left out, a move to or from it is refused. */
   readonly local?: MoveEnd | undefined;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
@@ -117,7 +116,10 @@ export interface MoveWorkerDeps {
    * thread read hundreds of times in one step.
    */
   readonly now?: () => number;
-  /** The joined machines' connections; left out, the server's own (`RemoteHosts`). */
+  /**
+   * The joined machines' connections (`RemoteHosts`), taken when the tools are built: a tool call
+   * runs with none of the server's services, so it can't look them up. Left out, nothing moves.
+   */
   readonly hosts?:
     | Pick<RemoteHostsShape, "connection" | "machines" | "stops" | "list" | "states">
     | undefined;
@@ -226,6 +228,9 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       return placed.hostId;
     });
 
+  const joinedNow = (named: string | undefined) =>
+    named === undefined || machineNamedIn(confirmed(), named).kind !== "refused";
+
   const workerOf = (callerId: ThreadId, threadId: string) =>
     Effect.gen(function* () {
       const authority = yield* orchestration.authorityOf(callerId);
@@ -315,26 +320,12 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       });
     }).pipe(Effect.catchCause(() => Effect.void));
 
-  const localEnd = Effect.gen(function* () {
-    if (deps.local !== undefined || deps.headless) return deps.local;
-    const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
-    const worktrees = Option.getOrUndefined(yield* Effect.serviceOption(Worktrees));
-    const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-    return proc === undefined || worktrees === undefined || config === undefined
+  const { hosts, local } = deps;
+  const moverOf = Effect.sync(() =>
+    hosts === undefined
       ? undefined
-      : localMoveEnd({
-          proc,
-          worktrees,
-          dataDir: config.dataDir,
-          projects: store.listProjects.pipe(Effect.orElseSucceed(() => [])),
-        });
-  });
-  const moverOf = Effect.gen(function* () {
-    const hosts = deps.hosts ?? Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
-    return hosts === undefined
-      ? undefined
-      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes, local: yield* localEnd });
-  });
+      : makeWorkerMove({ hosts, store, runtimes: deps.runtimes, local }),
+  );
 
   const owing = new Set<ThreadId>();
   let scanned: number | undefined;
@@ -383,9 +374,9 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     }),
   );
 
-  const move = (callerId: ThreadId, target: MoveWorkerTarget) =>
+  const readyToMove = (callerId: ThreadId, target: MoveWorkerTarget, landed: boolean) =>
     Effect.gen(function* () {
-      const { caller, worker, to } = yield* targetOf(callerId, target);
+      const { caller, worker } = yield* workerOf(callerId, target.threadId);
       yield* orchestration.checkSend(callerId, worker.id);
       if (
         worker.spawnedBy?.placement?.packing === "exclusive" &&
@@ -395,12 +386,20 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       const mover = yield* moverOf;
       if (mover === undefined)
         return yield* fail("This Gram has no other machines, so there is nowhere to move it.");
-      const there = to ?? LOCAL_HOST_ID;
-      const refused = moveRefusal(
-        withOrigins(worker, yield* store.listProjects.pipe(Effect.orElseSucceed(() => []))),
-        there,
+      const thread = withOrigins(
+        worker,
+        yield* store.listProjects.pipe(Effect.orElseSucceed(() => [])),
       );
+      const to = landed ? yield* destination(caller, target.machine) : undefined;
+      const refused = landed ? moveRefusal(thread, to ?? LOCAL_HOST_ID) : movingRefusal(thread);
       if (refused !== undefined) return yield* fail(refused);
+      return { caller, worker, to, mover };
+    });
+
+  const move = (callerId: ThreadId, target: MoveWorkerTarget) =>
+    Effect.gen(function* () {
+      const { caller, worker, to, mover } = yield* readyToMove(callerId, target, true);
+      const there = to ?? LOCAL_HOST_ID;
       let untold = false;
       let up = false;
       const moved = yield* mover
@@ -489,15 +488,16 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       Effect.gen(function* () {
         const prepare = plans.get(target) ?? planner.byName(target.machine)?.prepare;
         plans.delete(target);
+        if (prepare !== undefined) yield* readyToMove(caller, target, joinedNow(target.machine));
         const prepared = prepare === undefined ? undefined : yield* prepare;
-        const giveBack = prepared?.abandon ?? Effect.void;
+        const giveBack = (reason: string) => givingBack(prepared, reason);
         return yield* move(caller, target).pipe(
           Effect.map((moved) => ({
             ...movedResult(moved),
             ...(moved.push === undefined ? {} : { push: moved.push }),
           })),
-          Effect.tapError(() => giveBack),
-          Effect.onInterrupt(() => giveBack),
+          Effect.tapError((error) => giveBack(`the move failed: ${error.message}`)),
+          Effect.onInterrupt(() => giveBack("the move was interrupted")),
         );
       }).pipe(Effect.scoped),
   });

@@ -8,15 +8,17 @@ import {
   type ThreadStatus,
   workerPackingOf,
 } from "@gram/contracts";
+import type { ProcShape } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { defineAppTool } from "../app-tools/definition.ts";
 import type { MachineUsage, ProvidedWorkerMachine } from "../embedding/worker-seats.ts";
+import { localMoveEnd } from "../host/move-end.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import { makeMoveWorker, type MovePlanner } from "./move-worker-tool.ts";
+import { makeMoveWorker, type MoveWorkerDeps, type MovePlanner } from "./move-worker-tool.ts";
 import { type HeavyTurnsDeps, makeHeavyTurns } from "./heavy-turns-coordinator.ts";
 import { makeRequestResources } from "./request-resources-tool.ts";
 import {
@@ -105,6 +107,16 @@ export interface WorkerMachineToolsDeps {
   readonly fallbackWake: HeavyTurnsDeps["fallbackWake"];
   /** Whether a joined machine is set aside here (`PairedMachine.setAside`). Left out: none is. */
   readonly setAside?: ((id: string) => boolean) | undefined;
+  /**
+   * What a move works with, taken when the tools are built (a tool call runs with none of the
+   * server's services): the joined machines' connections, and this computer's git and data folder
+   * for its own end. Without `hosts`, `move_worker` refuses every move.
+   */
+  readonly moves?: {
+    readonly hosts?: MoveWorkerDeps["hosts"];
+    readonly proc?: ProcShape | undefined;
+    readonly dataDir?: string | undefined;
+  };
 }
 
 /**
@@ -118,6 +130,7 @@ export const makeWorkerMachineTools = ({
   workerSandbox,
   setAside = () => false,
   fallbackWake,
+  moves = {},
 }: WorkerMachineToolsDeps): Effect.Effect<
   ReadonlyArray<ReturnType<typeof defineAppTool>>,
   never,
@@ -353,14 +366,27 @@ export const makeWorkerMachineTools = ({
       updateThread === undefined
     )
       return [requestResources, workerMachines, heavySteps];
+    const { proc, dataDir } = moves;
+    const headless = sandbox.workerHosts?.headless !== undefined;
+    const here = headless ? undefined : sandbox.workerHosts?.local;
     const moveWorker = makeMoveWorker({
       orchestration: sandbox.orchestration,
       store,
       runtimes: { relocate, startSession, updateThread, status: runtimes.status },
       joined,
       ownerOf: sandbox.workerHosts?.ownerOf ?? (() => undefined),
-      headless: sandbox.workerHosts?.headless !== undefined,
+      headless,
       planner: workerSandbox,
+      hosts: moves.hosts,
+      local:
+        proc === undefined || dataDir === undefined || here === undefined
+          ? undefined
+          : localMoveEnd({
+              proc,
+              worktrees: here.worktrees,
+              dataDir,
+              projects: store.listProjects.pipe(Effect.orElseSucceed(() => [])),
+            }),
     });
     yield* Effect.forkScoped(moveWorker.settleLoop);
     return [requestResources, workerMachines, heavySteps, moveWorker.tool];

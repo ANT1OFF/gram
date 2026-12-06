@@ -940,6 +940,13 @@ export interface WorkerMachineMarks {
   readonly formerAccounts: ReadonlyArray<string>;
 }
 
+/**
+ * How long a worker machine's `start` may wait for the hosting server's answer: it may make the
+ * machine before it answers, which a large machine, another processor or an environment of the
+ * person's own takes far longer over than the fifteen seconds any other call is given.
+ */
+export const WORKER_MACHINE_START_WAIT_MS = 90_000;
+
 export type WorkerMachineOp =
   | { readonly op: "server" }
   | { readonly op: "marks" }

@@ -219,6 +219,15 @@ three asks in all across the whole start, plus the one a take-back of a release 
 `503`, it is refused as the server unavailable, never as over the total or gone, and given back as
 a start whose outcome isn't known, since a `503` can come back for a call that reached its machines.
 
+A start may wait 90 seconds for its answer (`WORKER_MACHINE_START_WAIT_MS`), against 15 for every
+other call: the server may make the machine before it answers, and a large machine, another
+processor or an environment of the person's own takes far longer over that. A start that gets no
+answer in that time is given back the same way, and the refusal says whether the server confirmed
+the stop (nothing of the machine is left running) or is still being asked. A retry with the same
+`clientRequestId` asks for the same name, so never for a second machine. A server that answers a
+start with `202` as soon as it has taken the name, and makes the machine after, never meets this
+wait.
+
 ## 4. Who owns and pays for it
 
 The machine is the signed-in person's on the hosted server, started under their account and their

@@ -66,8 +66,10 @@ import {
   sandboxMisasked,
   type SeatedPlan,
   threadOfRequest,
+  givingBack,
+  refusedStart,
 } from "./worker-sandbox-plan.ts";
-export type { SandboxPrepared } from "./worker-sandbox-plan.ts";
+export { givingBack, type SandboxPrepared } from "./worker-sandbox-plan.ts";
 
 const NONE_WORKING = Effect.succeed<ReadonlyArray<ThreadId>>([]);
 
@@ -420,10 +422,8 @@ export const makeWorkerSandbox = ({
                         ...(offer === undefined ? {} : { sharing }),
                       })
                       .pipe(Effect.onInterrupt(() => source.abandon(name, { unsettled: true })));
-              if (started.kind === "refused") {
-                if (started.unknown === true) yield* source.abandon(name, { unsettled: true });
-                return yield* fail(started.message);
-              }
+              if (started.kind === "refused")
+                return yield* refusedStart(source, name, started, fail);
               if (started.kind === "over-total") {
                 const threads = yield* store.listThreads;
                 return yield* fail(
@@ -448,7 +448,7 @@ export const makeWorkerSandbox = ({
                       : `${arrived.failed} It is registered here from an earlier spawn of this request and was left as it is, since it may hold that spawn's work. Spawn with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`,
                   );
                 if (arrived.failed === "timeout") return yield* fail(yield* source.timedOut(name));
-                yield* source.abandon(name);
+                yield* source.abandon(name).pipe(Effect.annotateLogs({ reason: "it didn't join" }));
                 return yield* fail(arrived.failed);
               }
               return { startedHere: already === undefined };
@@ -540,7 +540,7 @@ export const makeWorkerSandbox = ({
               const refused = (message: string) =>
                 Effect.suspend(() => {
                   seatHolds.release(name, seat, attempt);
-                  return Effect.andThen(prepared.abandon ?? Effect.void, fail(message));
+                  return Effect.andThen(givingBack(prepared, message), fail(message));
                 });
               const ask = yield* askFor(name, packing, elsewhere);
               yield* placement.place(ask).pipe(Effect.catch((error) => refused(error.message)));
@@ -567,7 +567,7 @@ export const makeWorkerSandbox = ({
                   placement.roomRefused(name);
                   if (onNewMachineWithoutRoom !== undefined) {
                     seatHolds.release(name, seat, attempt);
-                    yield* prepared.abandon ?? Effect.void;
+                    yield* givingBack(prepared, "its provider had no room for the worker on it");
                     const moved = (error: AppToolError) =>
                       fail(movedAndFailedWords(name, answered.message, error.message));
                     const next = yield* onNewMachineWithoutRoom(name).pipe(Effect.mapError(moved));
