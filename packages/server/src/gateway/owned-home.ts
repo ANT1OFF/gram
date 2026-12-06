@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { realPathOrOwned } from "@gram/git";
-import { APP_EXECUTABLE_ENV, hostSwitches } from "../host/launch-args.ts";
+import { APP_EXECUTABLE_ENV, hostSwitches, OWNED_WALKER_FLAG } from "../host/launch-args.ts";
 import type { ResetPlan } from "./owned-walk.ts";
 
 export type { Kept, ResetPlan } from "./owned-walk.ts";
@@ -31,8 +31,8 @@ export const resetTesting: {
  * packaged app runs neither. The walker takes one plan as a JSON line on descriptor 3, answers
  * there with `{"ok":true}` or `{"error":…}` as one line, and ends by itself, as Electron's main
  * process, which runs it in the package, never would. Each walk gets a throwaway profile
- * (`--user-data-dir`), removed once it ends, so the packaged app's walk never touches the running
- * app's.
+ * (`--user-data-dir`), removed once it ends, which also stands in for every folder that holds
+ * state in its environment (`walkerEnv`), so the walk never touches the running app's.
  */
 export const walkerEntry = (): string =>
   import.meta.url.endsWith(".ts")
@@ -54,9 +54,51 @@ export const walkerCommand = (
   const app = electron ? env[APP_EXECUTABLE_ENV] : undefined;
   return {
     file: app === undefined || app === "" ? process.execPath : app,
-    args: [walkerEntry(), ...hostSwitches()],
+    args: [walkerEntry(), OWNED_WALKER_FLAG, ...hostSwitches()],
   };
 };
+
+const CARRIED_TO_WALKER = new Set([
+  "PATH",
+  "PATHEXT",
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+]);
+
+/**
+ * The walker's environment, its throwaway `profile` standing in for every folder that holds state:
+ * Gram's data folder, the home folder and the platform's config folders. Nothing else is carried
+ * but what starting a process needs, so a launch that went astray and started the app finds only
+ * the throwaway folder.
+ */
+export const walkerEnv = (
+  profile: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> => ({
+  ...Object.fromEntries(
+    Object.entries(env).filter(
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined && CARRIED_TO_WALKER.has(entry[0].toUpperCase()),
+    ),
+  ),
+  GRAM_DATA_DIR: profile,
+  HOME: profile,
+  USERPROFILE: profile,
+  APPDATA: profile,
+  LOCALAPPDATA: profile,
+  XDG_CONFIG_HOME: profile,
+  XDG_DATA_HOME: profile,
+  XDG_STATE_HOME: profile,
+  XDG_CACHE_HOME: profile,
+  ELECTRON_RUN_AS_NODE: "1",
+});
 
 const WALK_TIMEOUT_MS = 60_000;
 
@@ -82,11 +124,15 @@ const walkAnswer = (
   );
 };
 
-const walkInProcess = (plan: ResetPlan, command: WalkerCommand): Promise<void> =>
+const walkInProcess = (
+  plan: ResetPlan,
+  command: WalkerCommand,
+  env: Record<string, string>,
+): Promise<void> =>
   new Promise((resolve, reject) => {
     const child = spawn(command.file, [...command.args], {
       stdio: ["ignore", "ignore", "ignore", "pipe"],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      env,
       windowsHide: true,
     });
     let timedOut = false;
@@ -121,10 +167,11 @@ const walkInProcess = (plan: ResetPlan, command: WalkerCommand): Promise<void> =
 const walkApart = async (plan: ResetPlan, command: WalkerCommand): Promise<void> => {
   const profile = await mkdtemp(join(tmpdir(), "gram-owned-walker-"));
   try {
-    await walkInProcess(plan, {
-      file: command.file,
-      args: [...command.args, `--user-data-dir=${profile}`],
-    });
+    await walkInProcess(
+      plan,
+      { file: command.file, args: [...command.args, `--user-data-dir=${profile}`] },
+      walkerEnv(profile),
+    );
   } finally {
     await rm(profile, { recursive: true, force: true });
   }

@@ -2,6 +2,12 @@
 export const HOST_MODE_FLAG = "--gram-host";
 
 /**
+ * The switch every launch of the owned-home walker carries. Launched with it, the app runs its
+ * walker or ends, and never starts as the app, whatever its first argument names.
+ */
+export const OWNED_WALKER_FLAG = "--gram-owned-walker";
+
+/**
  * Where the desktop app names its own executable for its server. The server runs in a utility
  * process, whose own executable on a Mac is a helper that runs nothing it is handed, so what the
  * server starts from the app's files it starts with this. Read only under Electron.

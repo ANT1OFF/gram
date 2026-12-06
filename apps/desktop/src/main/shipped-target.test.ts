@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { shippedTarget } from "./shipped-target.ts";
+import { OWNED_WALKER_FLAG } from "@gram/server/host/launch-args";
+import { launchOf, shippedTarget } from "./shipped-target.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -50,5 +51,41 @@ describe("what the packaged binary runs besides the app", () => {
     expect(shippedTarget("--smoke", host, shipped)).toBeUndefined();
     expect(shippedTarget("-e", host, shipped)).toBeUndefined();
     expect(shippedTarget(undefined, host, shipped)).toBeUndefined();
+  });
+
+  it("launched for the walker, runs the walker it ships with a profile of its own, or nothing", () => {
+    const { dir, host, probe, walker } = app();
+    const files = { host, walker, probe };
+    const exe = "/Applications/Gram.app/Contents/MacOS/Gram";
+    const profile = `--user-data-dir=${join(dir, "profile")}`;
+    expect(launchOf([exe, walker, OWNED_WALKER_FLAG, profile], files)).toEqual({
+      run: "file",
+      target: walker,
+    });
+    const foreignWalker = join(dir, "owned-walker.js");
+    writeFileSync(foreignWalker, "");
+    // Never the app, which would open whatever data folder the environment names.
+    for (const first of [
+      "",
+      foreignWalker,
+      join(dir, "nowhere.js"),
+      host,
+      probe,
+      OWNED_WALKER_FLAG,
+    ])
+      expect(launchOf([exe, first, OWNED_WALKER_FLAG, profile], files).run).toBe("refuse");
+    expect(launchOf([exe, OWNED_WALKER_FLAG, profile], files).run).toBe("refuse");
+    expect(launchOf([exe, walker, OWNED_WALKER_FLAG], files).run).toBe("refuse");
+    expect(launchOf([exe, walker, profile], files).run).toBe("refuse");
+  });
+
+  it("without the walker's switch starts the app or the file it names, as before", () => {
+    const { host, probe, walker } = app();
+    const files = { host, walker, probe };
+    const exe = "/Applications/Gram.app/Contents/MacOS/Gram";
+    expect(launchOf([exe], files)).toEqual({ run: "app" });
+    expect(launchOf([exe, "--smoke"], files)).toEqual({ run: "app" });
+    expect(launchOf([exe, "--gram-host"], files)).toEqual({ run: "file", target: host });
+    expect(launchOf([exe, probe], files)).toEqual({ run: "file", target: probe });
   });
 });

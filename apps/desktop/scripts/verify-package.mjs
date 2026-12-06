@@ -26,7 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { ASAR_ENTRIES } from "./asar-entries.mjs";
-import { probePackagedWalker } from "./owned-walker-probe.mjs";
+import { probePackagedWalker, probeWalkerRefusals } from "./owned-walker-probe.mjs";
 
 /** A file's SHA-256, in hex. */
 const sha = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -820,9 +820,13 @@ function verifyLinuxArtifacts() {
 }
 
 // The owned-home reset each Antigravity and Grok Build start runs, in the packaged binary.
-const walked = await probePackagedWalker({ platform, arch, appDir, resources, product: PRODUCT });
+const pkg = { platform, arch, appDir, resources, product: PRODUCT };
+const walked = await probePackagedWalker(pkg);
 if (walked === undefined) console.log(`skip  owned-home reset: needs a ${platform}-${arch} host`);
 else check("packaged app runs the owned-home reset", walked.ok, walked.detail);
+const refused = probeWalkerRefusals(pkg);
+if (refused !== undefined)
+  check("packaged app, launched for the walker, runs it or nothing", refused.ok, refused.detail);
 
 if (failures > 0) {
   console.error(`${failures} check(s) failed`);
