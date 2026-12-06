@@ -139,9 +139,15 @@ const foldersOf = (thread: Thread): ReadonlyArray<Checkout> => [
  * Why `thread` can't be moved as it is, or nothing. Reads only; what `move` asks first.
  * `to` is where it would go.
  */
-export const moveRefusal = (thread: Thread, to: HostId): string | undefined => {
+export const moveRefusal = (thread: Thread, to: HostId): string | undefined =>
+  hostOf(thread.checkout) === to ? "It runs on that machine already." : movingRefusal(thread);
+
+/**
+ * Why `thread` can't be moved anywhere as it is, or nothing: `moveRefusal` short of where it would
+ * go, so it can be asked before a machine for it is started.
+ */
+export const movingRefusal = (thread: Thread): string | undefined => {
   const from = hostOf(thread.checkout);
-  if (from === to) return "It runs on that machine already.";
   if (thread.profile !== undefined || thread.awaitingMachine !== undefined)
     return "A thread started from a profile is moved by whoever started it.";
   if (thread.role !== undefined)

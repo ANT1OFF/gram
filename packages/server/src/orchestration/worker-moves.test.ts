@@ -1,10 +1,19 @@
 // Who may move a worker, and where to: an orchestrator its own workers, placed as a spawn is, with
 // a card unless both machines are a provider's. The move itself is `host/worker-move.acceptance.test.ts`.
 import { describe, expect, it } from "@effect/vitest";
-import { HostId, type Thread, type ThreadId, type WorkerPlacement } from "@gram/contracts";
+import {
+  HostId,
+  HostUnavailable,
+  type Thread,
+  type ThreadId,
+  type WorkerPlacement,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
+import { callAppTool } from "../app-tools/http-mcp.ts";
+import { AppToolRegistry } from "../app-tools/registry.ts";
+import { NO_LOCAL_END } from "../host/move-end.ts";
 import { ServerWork } from "../host/ownership.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { makeStopMarks } from "../host/stop-marks.ts";
@@ -40,12 +49,31 @@ const ISOLATION: Readonly<Record<string, string>> = {
   [HOSTED_VM.name]: "vm",
 };
 
-const withMachines = Layer.succeed(RemoteHosts, {
+/** The joined machines, each offline: a move that gets as far as reaching one says so. */
+const offlineHosts = {
   machines: { list: () => [] },
   stops: makeStopMarks(),
   watch: () => () => undefined,
   list: () => [HOSTED_A, HOSTED_B, HOSTED_VM, JOINED],
-} as unknown as RemoteHostsShape);
+  states: () => [],
+  connection: (hostId: HostId) =>
+    Effect.fail(new HostUnavailable({ hostId, message: "That machine is offline." })),
+} as unknown as RemoteHostsShape;
+const withMachines = Layer.succeed(RemoteHosts, offlineHosts);
+
+const NOWHERE = "This Gram has no other machines";
+
+/**
+ * A tool call as the app's MCP route makes it (`http-mcp.ts`): the tool run on its own, with none
+ * of the server's services, so one that looks a service up when called finds nothing.
+ */
+const callAsTheApp = (caller: ThreadId, input: Record<string, unknown>) =>
+  Effect.gen(function* () {
+    const tools = (yield* AppToolRegistry).forThread(caller, "orchestrator");
+    const tool = tools.find((each) => each.descriptor.name === "move_worker")!;
+    const answered = yield* Effect.promise(() => Effect.runPromise(callAppTool(tool, input)));
+    return answered.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+  });
 
 const inServerWithMachines = <A, E>(
   world: World,
@@ -59,7 +87,12 @@ const inServerWithMachines = <A, E>(
   );
 
 /** `move_worker`'s own decisions over this server, with a planner that places nothing itself. */
-const moverHere = (machines: ReadonlyArray<ReturnType<typeof machine>> = []) =>
+const moverHere = (
+  machines: ReadonlyArray<ReturnType<typeof machine>> = [],
+  more: Pick<Parameters<typeof makeMoveWorker>[0], "hosts"> & {
+    readonly prepare?: Effect.Effect<{}, never, Scope.Scope>;
+  } = {},
+) =>
   Effect.gen(function* () {
     return makeMoveWorker({
       orchestration: yield* Orchestration,
@@ -68,8 +101,9 @@ const moverHere = (machines: ReadonlyArray<ReturnType<typeof machine>> = []) =>
       joined: () => machines,
       ownerOf: () => undefined,
       headless: false,
+      hosts: more.hosts,
       planner: Object.assign(() => Effect.succeed(undefined), {
-        byName: () => undefined,
+        byName: () => (more.prepare === undefined ? undefined : { prepare: more.prepare }),
         picksOf: (name: string) =>
           ISOLATION[name] === undefined ? undefined : { isolation: ISOLATION[name] },
         admission: {
@@ -99,6 +133,41 @@ const placeOn = (
   });
 
 describe("move_worker", () => {
+  it.effect(
+    "reaches the move from a call as the app makes it, to and from every kind of machine",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* inServerWithMachines(
+          world,
+          Effect.gen(function* () {
+            const orchestrator = yield* openOrchestrator(world);
+            const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+            const caller = orchestrator.thread.id;
+            const threadId = worker.thread.id;
+
+            // From this computer to a machine a person joined: the move itself is reached, and it
+            // finds that machine offline.
+            const toJoined = yield* callAsTheApp(caller, { threadId, machine: JOINED.name });
+            expect(toJoined).not.toContain(NOWHERE);
+            expect(toJoined).toContain("offline");
+
+            // From one hosted machine to another.
+            yield* placeOn(threadId, HOSTED_A);
+            const toHosted = yield* callAsTheApp(caller, { threadId, machine: HOSTED_B.name });
+            expect(toHosted).not.toContain(NOWHERE);
+            expect(toHosted).toContain("offline");
+
+            // Back to this computer, whose own end is there too.
+            const toHere = yield* callAsTheApp(caller, { threadId, machine: "this machine" });
+            expect(toHere).not.toContain(NOWHERE);
+            expect(toHere).not.toContain(NO_LOCAL_END);
+            expect(toHere).toContain("offline");
+          }),
+        );
+      }),
+  );
+
   it.effect("is an orchestrator's, for its own workers alone", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -263,6 +332,89 @@ const twoMachines = (options: Parameters<typeof setup>[0]) =>
     return { ...made, from, to, leaving, admission: made.plan.admission };
   });
 const branches = [{ repository: "github.com/acme/shop", branch: "feat/cart" }];
+
+describe("a move that can't happen", () => {
+  it.effect("is refused before any machine is started or woken for it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* inServerWithMachines(
+        world,
+        Effect.gen(function* () {
+          const orchestrator = yield* openOrchestrator(world);
+          const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+          const other = yield* spawn(orchestrator.session, { feature: "checkout" });
+          const caller = orchestrator.thread.id;
+          let started = 0;
+          const starts = Effect.sync(() => {
+            started += 1;
+            return {};
+          });
+          const all = [HOSTED_A, HOSTED_B, JOINED];
+          const tryMove = (
+            mover: ReturnType<typeof makeMoveWorker>,
+            target: Parameters<ReturnType<typeof makeMoveWorker>["move"]>[1],
+          ) =>
+            mover.tool.handle(caller, target, { carded: false }).pipe(
+              Effect.scoped,
+              Effect.flip,
+              Effect.map((error) => error.message),
+            );
+          const NEW = "worker-00000000ff";
+
+          // A Gram with no machines to move it to.
+          const nowhere = yield* moverHere(all, { prepare: starts });
+          expect(
+            yield* tryMove(nowhere, {
+              threadId: worker.thread.id,
+              machine: HOSTED_B.name,
+              key: "k",
+            }),
+          ).toContain(NOWHERE);
+          expect(started).toBe(0);
+
+          const mover = yield* moverHere(all, { hosts: offlineHosts, prepare: starts });
+          // Placed exclusive, to a machine not asked for as exclusive: one being started, or one
+          // that is there.
+          yield* placeOn(worker.thread.id, HOSTED_A, "exclusive");
+          const ownPlace = { machine: NEW, packing: "own" as const };
+          for (const target of [
+            { threadId: worker.thread.id, machine: NEW, placement: ownPlace, key: "k" },
+            { threadId: worker.thread.id, machine: HOSTED_B.name, key: "k" },
+          ])
+            expect(yield* tryMove(mover, target)).toContain("exclusive machine");
+          // Given folders that are only where it runs.
+          yield* (yield* ThreadStore).updateThread(other.thread.id, (thread) => ({
+            ...thread,
+            additionalDirectories: ["/only/here"],
+          }));
+          expect(
+            yield* tryMove(mover, {
+              threadId: other.thread.id,
+              machine: NEW,
+              placement: ownPlace,
+              key: "k",
+            }),
+          ).toContain("can't move with it");
+          // Already on the machine named.
+          yield* (yield* ThreadStore).updateThread(other.thread.id, (thread) => ({
+            ...thread,
+            additionalDirectories: [],
+          }));
+          yield* placeOn(other.thread.id, HOSTED_B);
+          expect(
+            yield* tryMove(mover, { threadId: other.thread.id, machine: HOSTED_B.name, key: "k" }),
+          ).toContain("runs on that machine already");
+          // Not one of the caller's workers.
+          expect(
+            yield* tryMove(mover, { threadId: caller, machine: HOSTED_B.name, key: "k" }),
+          ).toContain("isn't one of your workers");
+
+          expect(started).toBe(0);
+        }),
+      );
+    }),
+  );
+});
 
 describe("a provider that is told of moves", () => {
   it.effect(

@@ -3,6 +3,7 @@ import type { KeyObject } from "node:crypto";
 import {
   type HostedDiscovery,
   startsWorkerMachines,
+  WORKER_MACHINE_START_WAIT_MS,
   type WorkerMachineMarks,
   type WorkerMachineServer,
 } from "@gram/contracts";
@@ -70,6 +71,7 @@ export const callWorkerMachines = async (
     "POST",
     callAddress(endpoint, calls.call),
     calls.body,
+    calls.call === "start" ? WORKER_MACHINE_START_WAIT_MS : undefined,
   );
   calls.fence?.done(!("why" in response) && response.status < 500);
   if (heldBack !== undefined) return failed(heldBack);

@@ -16,6 +16,46 @@ import type { WorkerSandbox } from "./tool-inputs.ts";
 export const reclaimedWords = (name: string) =>
   `The server says it no longer holds the machine ${name}: most likely it was reclaimed once its work was over, so the worker wasn't placed on it. Spawn again with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`;
 
+/**
+ * What is said of a machine whose start got no answer, once it was given back (`abandon`'s
+ * answer, `left`): whether anything of it may still be running, and what asking again does.
+ */
+export const unansweredStartWords = (name: string, left: boolean | void) => {
+  const again = `Asking again with the same clientRequestId asks for ${name} again, never for a second machine.`;
+  if (left === true)
+    return `Whether ${name} was started there isn't known, so it was asked to stop it: nothing of it is left running. ${again}`;
+  if (left === false)
+    return `Whether ${name} was started there isn't known, so it was asked to stop it, and hasn't confirmed yet: it is asked again until it does, and stays listed under Settings → Machines until then. ${again}`;
+  return `Whether ${name} was started there isn't known. ${again}`;
+};
+
+/**
+ * A spawn's refused start: one whose outcome isn't known is given back first, unsettled, and the
+ * refusal says whether anything of it may still be running.
+ */
+export const refusedStart = (
+  source: {
+    readonly abandon: (
+      name: string,
+      options?: { readonly unsettled?: boolean },
+    ) => Effect.Effect<boolean | void>;
+  },
+  name: string,
+  started: { readonly message: string; readonly unknown?: boolean | undefined },
+  fail: (message: string) => AppToolError,
+) =>
+  Effect.gen(function* () {
+    if (started.unknown !== true) return yield* fail(started.message);
+    const left = yield* source
+      .abandon(name, { unsettled: true })
+      .pipe(Effect.annotateLogs({ reason: "its start wasn't answered" }));
+    return yield* fail(`${started.message} ${unansweredStartWords(name, left)}`);
+  });
+
+/** `prepared`'s give-back, with why, for the line its machine's give-back logs. */
+export const givingBack = (prepared: SandboxPrepared | undefined, reason: string) =>
+  (prepared?.abandon ?? Effect.void).pipe(Effect.annotateLogs({ reason }));
+
 /** One machine's bring-up under way, and the spawns that wait on it. */
 export interface Flight {
   readonly name: string;

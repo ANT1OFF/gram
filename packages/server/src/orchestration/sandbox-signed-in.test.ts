@@ -540,13 +540,29 @@ describe("sandbox from a signed-in hosted server", () => {
       yield* Effect.gen(function* () {
         const { session } = yield* openOrchestrator(world);
         const result = yield* session.callTool("spawn_worker", SANDBOX).pipe(Effect.result);
+        // It says what happened, and that nothing of the machine is left running.
         expect(result).toMatchObject({
           _tag: "Failure",
           failure: {
-            message: expect.stringMatching(/couldn't be asked for: The desktop app didn't answer/),
+            message: expect.stringMatching(
+              /couldn't be asked for: The desktop app didn't answer.*nothing of it is left running/,
+            ),
           },
         });
         expect(calls.map((each) => each.call)).toEqual(["choices", "start", "stop"]);
+
+        // Asked again with the same clientRequestId, it asks for that same machine, never a
+        // second; another clientRequestId is another machine.
+        yield* session.callTool("spawn_worker", SANDBOX).pipe(Effect.result);
+        yield* session
+          .callTool("spawn_worker", { ...SANDBOX, clientRequestId: "heavy-2" })
+          .pipe(Effect.result);
+        const started = calls.flatMap((each) =>
+          each.call === "start" ? [(each.body as { name: string }).name] : [],
+        );
+        expect(started).toHaveLength(3);
+        expect(started[1]).toBe(started[0]);
+        expect(started[2]).not.toBe(started[0]);
       }).pipe(Effect.provide(context));
     }).pipe(Effect.scoped),
   );
