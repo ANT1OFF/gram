@@ -2216,17 +2216,25 @@ What Gram sees: each push, pull request create, merge or close, release, workflo
 `gh pr` command GitHub reacts to, by the outward gate's reading of a shell command, and each call
 of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`, `pr_resolve_thread`,
 `pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`. Each has when it started
-and whether it went through, failed, was refused or got no result. A line that runs more than one
-command (`git push 2>&1 | tail`, `git push; gh pr create`) is "started; result unknown", since its
-exit status needn't be the push's, and a push names its branch only when the command does.
+and whether it went through, failed, was refused or got no result. Its result is "started; result
+unknown" when the call's clean exit can't speak for it: a line that runs more than one command
+(`git push 2>&1 | tail`, `git push; gh pr create`), a command the harness moved to the background
+(which the restart then stopped), or a dry run (`--dry-run`, `git push -n`). A `gh pr merge` that
+exits cleanly is never called merged, since it may only have queued the merge, and `gh pr merge
+--auto` is named as asking GitHub to merge when ready. A push names its branch only when the
+command does.
 
 Claude Code, and Codex while it asks Gram about every command (Bypass under the outward gate),
-write each such command to a log on this machine and flush it to disk before letting it run: one
-small append and fsync per outward command, about a millisecond on an SSD. So a crash between the
-start of a push and its first output still leaves it named, as started with no result. Gram keeps
-the rest in `outward-turns.json`, also flushed at each change; both live in its data folder,
-readable by your user only, keep a command's program, subcommand and named branch but never the
-rest of its line, and go when the turn ends while Gram runs or the thread is archived.
+write each such shell command to a log on this machine and flush it to disk before letting it run:
+one small append and fsync per outward command, a few milliseconds on an SSD. Claude does the same
+for Gram's own outward tools; on Codex those are recorded as they stream, not before. So a crash
+between the start of a push and its first output still leaves it named, as started with no result.
+Once a write to the log fails, the session writes no more to it, and its turns fall back. Gram
+keeps the rest in `outward-turns.json`, also flushed at each change. Both live in its data folder,
+readable by your user only, and keep a command's program, subcommand and named branch but never the
+rest of its line. A turn's entry in `outward-turns.json` goes when the turn ends while Gram runs;
+the log grows by a line per outward command until the next start reads and removes it. Archiving
+the thread removes both.
 
 The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
 can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another

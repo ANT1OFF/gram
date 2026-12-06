@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { appendOutwardLog, outwardStarts } from "./outward-log.ts";
+import { appendOutwardLog, outwardLogFor, outwardStarts } from "./outward-log.ts";
 
 const shell = (command: string) => outwardStarts("Bash", { command });
 
@@ -30,6 +30,19 @@ describe("outwardStarts", () => {
     ]);
   });
 
+  it("marks a dry run, and a merge that only asks GitHub to merge when ready", () => {
+    expect(shell("git push --dry-run")).toEqual([{ doing: "push", dryRun: true }]);
+    expect(shell("git push -nu origin feat/x")).toEqual([
+      { doing: "push", branch: "feat/x", dryRun: true },
+    ]);
+    expect(shell("gh pr create --dry-run --fill")).toEqual([{ doing: "pr.open", dryRun: true }]);
+    expect(shell("gh pr merge 5 --auto --squash")).toEqual([
+      { doing: "pr.merge", autoMerge: true },
+    ]);
+    expect(shell("gh pr merge 5 --squash")).toEqual([{ doing: "pr.merge" }]);
+    expect(shell("git push -u origin feat/x")).toEqual([{ doing: "push", branch: "feat/x" }]);
+  });
+
   it("names Gram's own outward tools and none of its others", () => {
     expect(outwardStarts("mcp__gram__merge_when_ready", { pr: 12 })).toEqual([
       { doing: "gram", name: "merge_when_ready", pr: "12" },
@@ -38,6 +51,20 @@ describe("outwardStarts", () => {
       { doing: "gram", name: "pr_resolve_thread" },
     ]);
     expect(outwardStarts("mcp__gram__pr_status", {})).toEqual([]);
+  });
+});
+
+describe("outwardLogFor", () => {
+  it("writes nothing more once a write failed, so a later line can't mend a gap", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gram-outward-log-"));
+    const blocked = join(dir, "log");
+    writeFileSync(blocked, "a file where the log's folder goes");
+    const log = outwardLogFor(join(blocked, "t.jsonl"), "claude");
+    log.starting("c1", "Bash", { command: "git push" });
+    rmSync(blocked);
+    log.opened(true);
+    log.starting("c2", "Bash", { command: "git push" });
+    expect(existsSync(join(blocked, "t.jsonl"))).toBe(false);
   });
 });
 

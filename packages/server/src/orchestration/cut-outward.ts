@@ -18,7 +18,10 @@ const DID_AND_RAN: Readonly<
 > = {
   push: ["pushed", "`git push`"],
   "pr.open": ["opened a pull request", "`gh pr create`"],
-  "pr.merge": ["merged a pull request", "`gh pr merge`"],
+  "pr.merge": [
+    "`gh pr merge` exited without error (it may only have queued the merge): check the PR before repeating it",
+    "`gh pr merge`",
+  ],
   "pr.close": ["closed a pull request", "`gh pr close`"],
   release: ["created a release", "`gh release create`"],
   "workflow.run": ["started a workflow run", "`gh workflow run`"],
@@ -47,6 +50,11 @@ const wordsOf = (step: OutwardStep): readonly [did: string, ran: string] => {
     return [`${GRAM_DID[tool] ?? `called \`${tool}\``}${on}`, `\`${tool}\`${on}`];
   }
   if (step.doing === "remote") return [`ran \`${step.name}\``, `\`${step.name}\``];
+  if (step.doing === "pr.merge" && step.autoMerge === true)
+    return [
+      "asked GitHub to merge a pull request when it is ready (`gh pr merge --auto`)",
+      "`gh pr merge --auto`",
+    ];
   const [did, ran] = DID_AND_RAN[step.doing];
   return step.doing === "push" && step.branch !== undefined
     ? [`${did} ${step.branch}`, `${ran} to ${step.branch}`]
@@ -58,9 +66,9 @@ const stepText = (step: OutwardStep): string => {
   const look = `look at ${step.name === "reply" ? "the conversation" : "GitHub"} before repeating it`;
   switch (step.result) {
     case "done":
-      return `${did} (went through)`;
+      return step.doing === "pr.merge" && step.autoMerge !== true ? did : `${did} (went through)`;
     case "failed":
-      return `${ran} failed`;
+      return `${ran} exited with an error: ${look}`;
     case "refused":
       return `${ran} was refused at its approval`;
     case "unclear":

@@ -3,7 +3,13 @@ import { dirname } from "node:path";
 import type { AgentKind } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 import { APP_TOOLS_SERVER_NAME } from "./app-tools.ts";
-import { commandCount, outwardActions, pushedBranch, type OutwardAction } from "./outward.ts";
+import {
+  commandCount,
+  outwardActions,
+  outwardHedges,
+  pushedBranch,
+  type OutwardAction,
+} from "./outward.ts";
 
 /**
  * What one step of a turn does outwardly: an `OutwardAction` the outward gate names a command line
@@ -23,6 +29,10 @@ export interface OutwardStart {
   readonly pr?: string;
   /** Its line runs more than one command, so the line's exit status needn't be this step's. */
   readonly compound?: true;
+  /** Its command only says what it would do (`--dry-run`, `git push -n`): a clean exit does nothing. */
+  readonly dryRun?: true;
+  /** A `gh pr merge --auto`: a clean exit only asks GitHub to merge once the PR is ready. */
+  readonly autoMerge?: true;
 }
 
 /** Tool names a shell command line runs under, in every harness Gram drives. */
@@ -87,10 +97,13 @@ export const outwardStarts = (toolName: string, input: unknown): ReadonlyArray<O
   if (actions === undefined) return [{ doing: "unreadable", ...compound }];
   if (actions.length > 0) {
     const branch = actions.includes("push") ? pushedBranch(command) : undefined;
+    const hedges = outwardHedges(command);
     return actions.map((doing) => ({
       doing,
       ...(doing === "push" && branch !== undefined ? { branch } : {}),
       ...compound,
+      ...(hedges.dryRun.has(doing) ? { dryRun: true as const } : {}),
+      ...(doing === "pr.merge" && hedges.autoMerge ? { autoMerge: true as const } : {}),
     }));
   }
   const name = remoteCommandName(command);
@@ -121,7 +134,7 @@ export type OutwardLogLine =
  * and a close, about a millisecond on an SSD. A write that fails removes the file, so whoever reads
  * it finds no log rather than one that missed a step.
  */
-export const appendOutwardLog = (file: string, line: OutwardLogLine): void => {
+export const appendOutwardLog = (file: string, line: OutwardLogLine): boolean => {
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     const fd = openSync(file, "a", 0o600);
@@ -131,25 +144,43 @@ export const appendOutwardLog = (file: string, line: OutwardLogLine): void => {
     } finally {
       closeSync(fd);
     }
+    return true;
   } catch {
     try {
       rmSync(file, { force: true });
     } catch (_aLogLeftIsReadOnlyByItsTimes) {}
+    return false;
   }
 };
 
 /**
  * The outward log of a session opened with `outwardLog`: `opened` says whether it sees each
  * outward command before it runs; `starting` records a call's outward steps, flushed, before it
- * may run. Both do nothing without a log.
+ * may run. Both do nothing without a log. Once a write fails, or reading a call throws, the
+ * session writes nothing more, so a later `opened` line can't make a log with a step missing read
+ * as whole again.
  */
-export const outwardLogFor = (file: string | undefined, agent: AgentKind) => ({
-  opened: (logs: boolean, at = Date.now()) => {
-    if (file !== undefined) appendOutwardLog(file, { kind: "opened", agent, logs, at });
-  },
-  starting: (call: string, toolName: string, input: unknown, at = Date.now()) => {
-    if (file === undefined) return;
-    const steps = outwardStarts(toolName, input);
-    if (steps.length > 0) appendOutwardLog(file, { kind: "started", call, steps, at });
-  },
-});
+export const outwardLogFor = (file: string | undefined, agent: AgentKind) => {
+  let broken = file === undefined;
+  const append = (line: OutwardLogLine) => {
+    if (broken || file === undefined) return;
+    if (!appendOutwardLog(file, line)) broken = true;
+  };
+  return {
+    opened: (logs: boolean, at = Date.now()) => append({ kind: "opened", agent, logs, at }),
+    starting: (call: string, toolName: string, input: unknown, at = Date.now()) => {
+      if (broken || file === undefined) return;
+      let steps: ReadonlyArray<OutwardStart>;
+      try {
+        steps = outwardStarts(toolName, input);
+      } catch {
+        broken = true;
+        try {
+          rmSync(file, { force: true });
+        } catch (_aLogLeftIsReadOnlyByItsTimes) {}
+        return;
+      }
+      if (steps.length > 0) append({ kind: "started", call, steps, at });
+    },
+  };
+};

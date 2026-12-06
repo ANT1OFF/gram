@@ -36,10 +36,10 @@ export const OutwardDoing = Schema.Literals([
 export type OutwardDoing = typeof OutwardDoing.Type;
 
 /**
- * How a step ended, as its tool call's result said: `done` went through, `failed`, `refused` at
+ * How a step ended, as its tool call's result said: `done` exited cleanly, `failed`, `refused` at
  * its approval, `unclear` (the call ended, but its result can't speak for this step: its line ran
- * other commands, it ran in the background, or a call of several steps failed), or `open`, no
- * result before the turn was cut off.
+ * other commands, it ran or was moved to the background, it was a dry run, or a call of several
+ * steps failed), or `open`, no result before the turn was cut off.
  */
 export const OutwardResult = Schema.Literals(["done", "failed", "refused", "unclear", "open"]);
 export type OutwardResult = typeof OutwardResult.Type;
@@ -56,6 +56,10 @@ export const OutwardStep = Schema.Struct({
   pr: Schema.optionalKey(Schema.String),
   /** Its line ran other commands too, so the line's exit status isn't this step's. */
   compound: Schema.optionalKey(Schema.Literal(true)),
+  /** Its command only said what it would do (`--dry-run`, `git push -n`). */
+  dryRun: Schema.optionalKey(Schema.Literal(true)),
+  /** A `gh pr merge --auto`: it only asked GitHub to merge once the PR is ready. */
+  autoMerge: Schema.optionalKey(Schema.Literal(true)),
   /** It ran in the background, so its call returned before it finished. */
   background: Schema.optionalKey(Schema.Literal(true)),
   at: Schema.Number,
@@ -94,6 +98,8 @@ const StartStep = Schema.Struct({
   branch: Schema.optionalKey(Schema.String),
   pr: Schema.optionalKey(Schema.String),
   compound: Schema.optionalKey(Schema.Literal(true)),
+  dryRun: Schema.optionalKey(Schema.Literal(true)),
+  autoMerge: Schema.optionalKey(Schema.Literal(true)),
 });
 const LogLine = Schema.Union([
   Schema.Struct({
@@ -126,6 +132,27 @@ export const handsOff = (toolName: string): boolean => SUBAGENT_TOOLS.has(toolNa
 const ranInBackground = (input: unknown): boolean =>
   Predicate.isObject(input) && input["run_in_background"] === true;
 
+const LEFT_RUNNING = /moved to the background|running in (?:the )?background/i;
+
+/**
+ * Whether a call's result says the call returned while its command went on running or was cut
+ * short: the harness moved it to the background (Claude Code does after its timeout, with a result
+ * that isn't an error), or it was interrupted. Its result then says nothing of the command's own.
+ */
+export const leftRunning = (output: unknown): boolean => {
+  if (typeof output === "string") return LEFT_RUNNING.test(output);
+  if (!Predicate.isObject(output)) return false;
+  return Object.entries(output).some(
+    ([key, value]) =>
+      ((/background/i.test(key) || key === "interrupted") &&
+        value !== undefined &&
+        value !== null &&
+        value !== false &&
+        value !== "") ||
+      (typeof value === "string" && LEFT_RUNNING.test(value.slice(0, 2_000))),
+  );
+};
+
 /**
  * How a tool call's last chunk says it went, or `undefined` for a chunk that doesn't end one. An
  * exit code the adapter reports with an output counts as a failure when it isn't zero.
@@ -134,6 +161,7 @@ export const outwardResultOf = (chunk: GramUIMessageChunk): OutwardResult | unde
   switch (chunk.type) {
     case "tool-output-available": {
       if (chunk.preliminary === true) return undefined;
+      if (leftRunning(chunk.output)) return "unclear";
       const exit = Predicate.isObject(chunk.output) ? chunk.output["exitCode"] : undefined;
       return typeof exit === "number" && exit !== 0 ? "failed" : "done";
     }
@@ -338,7 +366,8 @@ const recordOver = (
         const mine = turn.steps.filter((step) => step.call === call && step.result === "open");
         if (mine.length === 0) return turn;
         const settled = (step: OutwardStep): OutwardResult =>
-          result === "done" && (step.compound === true || step.background === true)
+          result === "done" &&
+          (step.compound === true || step.background === true || step.dryRun === true)
             ? "unclear"
             : result === "failed" && (mine.length > 1 || step.compound === true)
               ? "unclear"

@@ -35,8 +35,8 @@ const shell = (id: string, command: string): ReadonlyArray<AgentEvent> => [
   chunk({ type: "tool-input-start", toolCallId: id, toolName: "Bash" }),
   chunk({ type: "tool-input-available", toolCallId: id, toolName: "Bash", input: { command } }),
 ];
-const output = (id: string): AgentEvent =>
-  chunk({ type: "tool-output-available", toolCallId: id, output: "ok" });
+const output = (id: string, text = "ok"): AgentEvent =>
+  chunk({ type: "tool-output-available", toolCallId: id, output: text });
 
 /**
  * Run 1: a worker whose brief turn does `work` and is still open as Gram stops, with Resume
@@ -118,6 +118,51 @@ describe.skipIf(!hasGit)("a restart's continuation of a cut-off worker", () => {
       expect(text).not.toMatch(/nothing (else )?outward ran/i);
       expect(text).not.toContain(GENERIC);
     }),
+  );
+
+  it.effect("never says a push went through when the harness moved it to the background", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      // Claude Code answers a slow command with this once it moves it to the background, not an
+      // error; the restart then killed that shell.
+      const { worker, at } = yield* cutWhile(world, [
+        ...shell("push", "git push origin feat/mail"),
+        output("push", "Command was moved to the background after 120s"),
+      ]);
+
+      const text = yield* continuation(world, worker);
+      expect(text).toContain(
+        `In the cut-off turn, Gram saw: \`git push\` to feat/mail started at ${clockText(at)}; result unknown: look at GitHub before repeating it.`,
+      );
+      expect(text).not.toContain("went through");
+    }),
+  );
+
+  it.effect(
+    "claims no merge for `gh pr merge`, a request for `--auto`, nothing for a dry run",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { worker, at } = yield* cutWhile(world, [
+          ...shell("auto", "gh pr merge 5 --auto --squash"),
+          output("auto"),
+          ...shell("merge", "gh pr merge 6 --squash"),
+          output("merge"),
+          ...shell("dry", "git push --dry-run origin feat/mail"),
+          output("dry"),
+          ...shell("n", "git push -n"),
+          output("n"),
+          ...shell("pr", "gh pr create --dry-run --fill"),
+          output("pr"),
+        ]);
+
+        const text = yield* continuation(world, worker);
+        const time = clockText(at);
+        expect(text).toContain(
+          `In the cut-off turn, Gram saw: asked GitHub to merge a pull request when it is ready (\`gh pr merge --auto\`) (went through). \`gh pr merge\` exited without error (it may only have queued the merge): check the PR before repeating it. \`git push\` to feat/mail started at ${time}; result unknown: look at GitHub before repeating it. \`git push\` started at ${time}; result unknown: look at GitHub before repeating it. \`gh pr create\` started at ${time}; result unknown: look at GitHub before repeating it.`,
+        );
+        expect(text).not.toMatch(/merged a pull request|pushed|opened a pull request/);
+      }),
   );
 
   it.effect("never says a piped push went through, nor names a branch the line didn't", () =>

@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { outwardTurnsAt } from "./outward-turns.ts";
+import { outwardResultOf, outwardTurnsAt } from "./outward-turns.ts";
 
 const THREAD = ThreadId.make("thread-1");
 const TURN = TurnId.make("turn-1");
@@ -120,5 +120,44 @@ describe("the outward record of a cut turn", () => {
     cutRun(w, {}, (run) => run.end(THREAD, TURN));
     expect(fs.existsSync(w.file)).toBe(false);
     expect(w.boot().cutTurn(THREAD, CUT)).toBeUndefined();
+  });
+
+  it("takes a result that says the call went on in the background as no result", () => {
+    expect(
+      outwardResultOf({
+        type: "tool-output-available",
+        toolCallId: "c1",
+        output: "Command was moved to the background after 120s",
+      }),
+    ).toBe("unclear");
+    expect(
+      outwardResultOf({
+        type: "tool-output-available",
+        toolCallId: "c1",
+        output: { stdout: "", backgroundTaskId: "b7" },
+      }),
+    ).toBe("unclear");
+    expect(
+      outwardResultOf({
+        type: "tool-output-available",
+        toolCallId: "c1",
+        output: { stdout: "ok" },
+      }),
+    ).toBe("done");
+  });
+
+  it("never settles a dry run as went through", () => {
+    const w = world();
+    const run = w.boot();
+    outwardLogFor(run.logFor(THREAD), "claude").opened(true, NOW - 10);
+    run.begin(THREAD, TURN, "claude", true, NOW);
+    run.toolStarted(
+      THREAD,
+      TURN,
+      { id: "c1", input: {}, started: [{ doing: "push", dryRun: true }], blind: false },
+      NOW + 1,
+    );
+    run.toolEnded(THREAD, "c1", "done", NOW + 2);
+    expect(w.boot().cutTurn(THREAD, CUT)?.steps[0]?.result).toBe("unclear");
   });
 });
