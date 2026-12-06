@@ -20,7 +20,17 @@ export interface WorkerLive {
 export interface WorkerStateInput extends WorkerLive {
   readonly parked: boolean;
   readonly completedReason?: CompletedReason | undefined;
-  readonly lastReport?: { readonly state: WorkerReportState; readonly at: number } | undefined;
+  readonly lastReport?:
+    | {
+        readonly state: WorkerReportState;
+        readonly at: number;
+        /**
+         * A `done` filed with a newer message from the user or the orchestrator still unread
+         * (`WorkerReport.unreadFrom`): the worker reads that next, so it isn't done yet.
+         */
+        readonly unread?: boolean | undefined;
+      }
+    | undefined;
   /** Epoch ms of the latest input the worker was given, by the user or the orchestrator. */
   readonly lastInputAt?: number | undefined;
   /** A turn has started at some point, so the brief has been picked up. */
@@ -88,7 +98,7 @@ export const workerStateBase = (input: WorkerStateInput): WorkerStateBase => {
   if (unanswered && (report.state === "blocked" || report.state === "question"))
     return at(report.state);
   const marked = input.completedReason === "agent" || input.completedReason === "user";
-  if ((unanswered && report.state === "done") || marked) {
+  if ((unanswered && report.state === "done" && report.unread !== true) || marked) {
     return at(input.pr === undefined && input.canOpenPr === false ? "delivered" : "done");
   }
   return at(input.hasStartedTurn ? "working" : "briefed");
@@ -141,7 +151,9 @@ export const withLive = (base: WorkerStateBase, live: WorkerLive): WorkerState =
  * 7. `blocked` / `question`: its latest report says so and no input has arrived since, so the
  *    report is still unanswered.
  * 8. `done`: its latest report says so and no input has arrived since, or the agent or the user
- *    marked it completed (an old idle completion is nobody's word, and doesn't count).
+ *    marked it completed (an old idle completion is nobody's word, and doesn't count). A done
+ *    filed with a newer message from the user or the orchestrator unread isn't done: the worker
+ *    reads that message next, so it reads `working` until it reports again.
  *    Where no PR can be opened at all (`canOpenPr: false`) that is the end of the road, so it
  *    reads `delivered` instead of waiting for a review that can't come. Never `merged`: nothing the
  *    server can see says the branch is in main, and the ledger states only facts.

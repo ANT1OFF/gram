@@ -163,6 +163,13 @@ export const WorkerMemo = Schema.Struct({
   stoppedTurn: Schema.optionalKey(Schema.String),
   /** Epoch ms its orchestrator was last told it sits idle with open work (`idleWithOpenWork`). */
   idleToldAt: Schema.optionalKey(Schema.Number),
+  /**
+   * `turnEnds` as its latest report, a `done` with a newer message unread (`WorkerReport.unreadFrom`),
+   * was filed: the row reads "done, with a newer message unread" until a turn ends with nothing
+   * queued behind it, the one that read the message, and then as any turn that ended without a
+   * report. Any other report drops it.
+   */
+  unreadAtTurnEnds: Schema.optionalKey(Schema.Int),
 });
 export type WorkerMemo = typeof WorkerMemo.Type;
 

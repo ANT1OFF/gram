@@ -45,7 +45,7 @@ export {
   digestSummaryMax,
   prioritizeDigestReports,
 } from "./digest-report-text.ts";
-import { localCheckText, localGateText, mergeText } from "./digest-row-text.ts";
+import { localCheckText, localGateText, mergeText, rowStateText } from "./digest-row-text.ts";
 import { budgetLines, utcMinute } from "./digest-budget-text.ts";
 
 /** What a thread is beyond a conversation: a workspace's orchestrator, or its memory's dream pass. */
@@ -184,6 +184,12 @@ export const WorkerReport = Schema.Struct({
    * the shared folder there had still not reached the control plane when it reported.
    */
   shared: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(WORKER_REPORT_SHARED_MAX))),
+  /**
+   * Gram's own record, not the worker's: on a `done` report, who had sent the worker a message its
+   * agent had not yet read as it reported (queued behind its turn, or steered in after its last
+   * tool result). The worker reads it next, so the report isn't taken for plain done.
+   */
+  unreadFrom: Schema.optionalKey(Schema.Array(Schema.Literals(["user", "orchestrator"]))),
   /** Epoch ms. */
   at: Schema.Number,
 });
@@ -566,6 +572,13 @@ export const WorkerLedgerEntry = Schema.Struct({
    * `state` says, since an open PR outranks the report there.
    */
   reportStands: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Its latest report is `done`, filed while a message from the user or its orchestrator still
+   * waited for its agent (`WorkerReport.unreadFrom`): it reads "done, with a newer message unread",
+   * its state isn't `done` or `delivered`, and it counts as ongoing work. Dropped by its next
+   * report, or once a turn of it ends without one.
+   */
+  doneWithUnread: Schema.optionalKey(Schema.Literal(true)),
   pendingRequests: Schema.Array(WorkerPendingRequest),
   pr: Schema.optionalKey(WorkerPr),
   /**
@@ -670,6 +683,7 @@ export const workerHasOngoingWork = (
     | "status"
     | "pendingRequests"
     | "reportStands"
+    | "doneWithUnread"
     | "wakes"
     | "runWatches"
     | "userIntervened"
@@ -680,6 +694,7 @@ export const workerHasOngoingWork = (
   worker.state !== "archived" &&
   (worker.status === "running" ||
     worker.openWork !== undefined ||
+    worker.doneWithUnread === true ||
     worker.status === "starting" ||
     worker.status === "error" ||
     worker.limitWait !== undefined ||
@@ -1182,7 +1197,7 @@ const workerLine = (worker: WorkerLedgerEntry): string => {
     inline(worker.project),
     ...(worker.localGate === undefined ? [] : [localGateText(worker.localGate)]),
     `"${inline(worker.title)}" [thread ${worker.threadId}]`,
-    worker.state,
+    rowStateText(worker),
     ...(worker.limitWait === undefined ? [] : [limitWaitText(worker.limitWait)]),
     ...(worker.lastError === undefined ? [] : [errorText(worker.lastError)]),
     ...(worker.branch === undefined ? [] : [`branch ${inline(worker.branch)}`]),

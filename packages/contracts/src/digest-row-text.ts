@@ -1,5 +1,5 @@
 import { inline } from "./agent-text.ts";
-import type { WorkerPr } from "./orchestration.ts";
+import type { WorkerLedgerEntry, WorkerPr } from "./orchestration.ts";
 
 const REASON_MAX = 200;
 
@@ -30,3 +30,18 @@ export const localCheckText = (check: NonNullable<WorkerPr["localCheck"]>): stri
 /** A project's local gate as a digest row gives it; `list_workers` has the whole reason. */
 export const localGateText = (gate: string): string =>
   gate.includes("local gate OFF") ? "local gate off" : inline(gate, REASON_MAX);
+
+const DONE_WITH_UNREAD = "done, with a newer message unread";
+
+/**
+ * A row's state as the digest names it: a `doneWithUnread` row reads "done, with a newer message
+ * unread" in place of `working`, or beside a state its pull request gives it.
+ */
+export const rowStateText = (
+  worker: Pick<WorkerLedgerEntry, "state" | "doneWithUnread">,
+): string =>
+  worker.doneWithUnread !== true
+    ? worker.state
+    : worker.state === "working"
+      ? DONE_WITH_UNREAD
+      : `${worker.state} (${DONE_WITH_UNREAD})`;
