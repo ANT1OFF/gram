@@ -74,6 +74,8 @@ export interface ThemePrefs {
   gradientColors?: string;
   /** Chart colours, `#rrggbb` or empty for the default, joined by commas; empty is the defaults. */
   chartColors?: string;
+  /** Cards', the sidebar's and the top bar's own colour, opacity and blur (`SurfaceStyles`). */
+  surfaceStyles?: string;
 }
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -101,6 +103,34 @@ export function parseChartColors(value: string | undefined): (string | null)[] {
 
 export const formatChartColors = (colors: readonly (string | null)[]) =>
   colors.some(Boolean) ? colors.map((color) => color ?? "").join(",") : "";
+
+/** A part's surface styles or a saved set as stored; parsed where they are drawn or edited. */
+export interface SurfacePreset {
+  name: string;
+  styles: string;
+  backdrop?: GradientId;
+}
+
+const SURFACE_TEXT = /^[a-z0-9#:;,. -]{0,240}$/i;
+export const SURFACE_PRESETS_MOST = 24;
+
+/** Saved surface sets as stored: named once each, styles in their stored form, at most 24. */
+export function sanitizeSurfacePresets(raw: unknown): SurfacePreset[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: SurfacePreset[] = [];
+  for (const entry of raw) {
+    const { name, styles, backdrop } = recordOf(entry);
+    if (typeof name !== "string" || typeof styles !== "string" || !SURFACE_TEXT.test(styles))
+      continue;
+    const trimmed = name.trim().slice(0, 40);
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push({ name: trimmed, styles, ...(isGradientId(backdrop) ? { backdrop } : {}) });
+    if (out.length === SURFACE_PRESETS_MOST) break;
+  }
+  return out;
+}
 
 export const SIDEBAR_PREFS = ["flush", "inset"] as const satisfies readonly SidebarPref[];
 export const SIDEBAR_ICON_PREFS = [
@@ -245,6 +275,8 @@ export function sanitizePrefs(input: unknown): Partial<ThemePrefs> {
     out.gradientColors = formatGradientColors(parseGradientColors(colors)!);
   const charts = raw["chartColors"];
   if (typeof charts === "string") out.chartColors = formatChartColors(parseChartColors(charts));
+  const styles = raw["surfaceStyles"];
+  if (typeof styles === "string" && SURFACE_TEXT.test(styles)) out.surfaceStyles = styles;
   if (oneOf(SURFACES_IDS, raw["surfaces"])) out.surfaces = raw["surfaces"];
   if (oneOf(SIDEBAR_PREFS, raw["sidebar"])) out.sidebar = raw["sidebar"];
   if (oneOf(SIDEBAR_ICON_PREFS, raw["sidebarIcons"])) out.sidebarIcons = raw["sidebarIcons"];

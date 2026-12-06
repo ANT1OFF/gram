@@ -5,7 +5,7 @@ import { app } from "electron";
 
 import { LINUX_HOST_SWITCHES } from "@gram/server/host/launch-args";
 import { installBootRedaction } from "./boot-redaction.ts";
-import { shippedTarget } from "./shipped-target.ts";
+import { launchOf } from "./shipped-target.ts";
 
 installBootRedaction(process.stderr);
 
@@ -28,10 +28,18 @@ const relaunchWithSwitches = (): never => {
   process.exit(done.status ?? 1);
 };
 
-const target = shippedTarget(process.argv[1], shipped("gram-host.js"), shipped("native-probe.js"));
-if (process.argv.includes("--gram-companion-process")) {
+const walker = shipped("owned-walker.js");
+const launch = launchOf(process.argv, {
+  host: shipped("gram-host.js"),
+  walker,
+  probe: shipped("native-probe.js"),
+});
+if (launch.run === "refuse") {
+  process.stderr.write(`Gram: ${launch.why}.\n`);
+  process.exit(1);
+} else if (launch.run === "app" && process.argv.includes("--gram-companion-process")) {
   require(join(__dirname, "companion-process.js"));
-} else if (target === undefined) {
+} else if (launch.run === "app") {
   require(join(__dirname, "index.js"));
 } else {
   if (
@@ -41,6 +49,7 @@ if (process.argv.includes("--gram-companion-process")) {
     relaunchWithSwitches();
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch("disable-gpu");
-  process.argv = [process.execPath, target, ...process.argv.slice(2)];
-  require(target);
+  if (launch.target === walker) app.dock?.hide();
+  process.argv = [process.execPath, launch.target, ...process.argv.slice(2)];
+  require(launch.target);
 }

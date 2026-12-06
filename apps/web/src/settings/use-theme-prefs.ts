@@ -24,6 +24,7 @@ export function useThemePrefs(): ThemePrefs {
   const gradientCards = useThemeStore((s) => s.gradientCards);
   const gradientColors = useThemeStore((s) => s.gradientColors);
   const chartColors = useThemeStore((s) => s.chartColors);
+  const surfaceStyles = useThemeStore((s) => s.surfaceStyles);
   return effectivePrefs(
     {
       look,
@@ -43,6 +44,7 @@ export function useThemePrefs(): ThemePrefs {
       ...(gradientCards !== undefined ? { gradientCards } : {}),
       ...(gradientColors ? { gradientColors } : {}),
       ...(chartColors !== undefined ? { chartColors } : {}),
+      ...(surfaceStyles !== undefined ? { surfaceStyles } : {}),
     },
     hostTheme(),
   );

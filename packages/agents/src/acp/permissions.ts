@@ -28,6 +28,19 @@ export const scopeOf = (option: PermissionOption): ApprovalScope | undefined => 
   return undefined;
 };
 
+/**
+ * `params` offering only the grants the agent's `scopes` hold: an option for a longer grant, which
+ * the agent would keep past what Gram lets it, is left out.
+ */
+export const withinScopes = (params: Json, scopes: ReadonlyArray<ApprovalScope>): Json => ({
+  ...params,
+  options: records(params["options"]).filter((option) => {
+    const [offered] = offeredOptions({ options: [option] });
+    const scope = offered === undefined ? undefined : scopeOf(offered);
+    return scope === undefined || scopes.includes(scope);
+  }),
+});
+
 /** The option that carries `decision` at `scope`, falling back to the narrowest allow. */
 export const optionFor = (
   options: ReadonlyArray<PermissionOption>,
@@ -121,9 +134,62 @@ const WRITING_KINDS: ReadonlySet<string> = new Set(["edit", "delete", "move"]);
 const inGuarded = (path: string, guarded: ReadonlySet<string>) =>
   path.split(/[\\/]/).some((step) => guarded.has(step.toLowerCase()));
 
+const GLOB = /[*?[{]/;
+
+const shellGlobAsPattern = (step: string): RegExp | undefined => {
+  let source = "";
+  let depth = 0;
+  for (let at = 0; at < step.length; at += 1) {
+    const char = step[at]!;
+    if (char === "*") source += ".*";
+    else if (char === "?") source += ".";
+    else if (char === "[") {
+      const end = step.indexOf("]", at + 2);
+      if (end < 0) return undefined;
+      const set = step
+        .slice(at + 1, end)
+        .replace(/^!/, "^")
+        .replace(/[\\\]]/g, "\\$&");
+      source += `[${set}]`;
+      at = end;
+    } else if (char === "{") {
+      depth += 1;
+      source += "(?:";
+    } else if (char === "}" && depth > 0) {
+      depth -= 1;
+      source += ")";
+    } else if (char === "," && depth > 0) source += "|";
+    else source += char.replace(/[.+^$()|\\]/g, "\\$&");
+  }
+  if (depth > 0) return undefined;
+  try {
+    return new RegExp(`^${source}$`, "is");
+  } catch {
+    return undefined;
+  }
+};
+
+const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
+  line
+    .split(/[\s;&|()<>'"`=]+/)
+    .flatMap((word) => word.split(/[\\/]/))
+    .filter((step) => GLOB.test(step) && !/^[*?]+$/.test(step))
+    .some((step) => {
+      const pattern = shellGlobAsPattern(step);
+      return (
+        pattern !== undefined &&
+        [...guarded].some(
+          (name) => pattern.test(name) && (!name.startsWith(".") || step.startsWith(".")),
+        )
+      );
+    });
+
 /**
  * Whether a call that may change files touches one of the `guarded` folders, whose contents the
- * agent loads as its own config: its `command` line mentions one, a path it names (its `locations`
+ * agent loads as its own config: its `command` line mentions one, or has a shell glob step that
+ * would match one (`antigravity-own*`, `.agen?s`; a step of wildcards alone names nothing in
+ * particular and, as in the shell, only a step starting with a dot matches a name that does), a
+ * path it names (its `locations`
  * and its input's `keys`) runs through one, as written or once links are followed, or a writing
  * call, or one of kind `other` with no command line, names no path at all.
  */
@@ -138,6 +204,7 @@ export const touchesGuarded = (
   const names = new Set(guarded.map((name) => name.toLowerCase()));
   const line = command?.toLowerCase();
   if (line !== undefined && [...names].some((name) => line.includes(name))) return true;
+  if (line !== undefined && globsGuarded(line, names)) return true;
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
   const input = record(call["rawInput"]);

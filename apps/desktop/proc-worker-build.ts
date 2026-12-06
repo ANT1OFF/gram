@@ -65,6 +65,18 @@ export const hostProcessPlugin = (): Plugin =>
   );
 
 /**
+ * Emits `owned-walker`, the walk that resets a home of Gram's own for an agent
+ * (`packages/server/src/gateway/owned-home.ts`), beside the server and gram-host, which both start
+ * it as a process of its own. The packaged app, whose RunAsNode fuse is off, runs it as a file it
+ * ships (src/main/entry.ts).
+ */
+export const ownedWalkerPlugin = (): Plugin =>
+  besideServer(
+    "owned-walker",
+    new URL("../../packages/server/src/gateway/owned-walker.ts", import.meta.url),
+  );
+
+/**
  * Emits the release checks' native probe beside the host: the packaged app, whose RunAsNode fuse
  * is off, runs a probe it ships and no other (src/main/entry.ts). It loads the natives from the
  * app.asar it ships in, so nothing of theirs is bundled.

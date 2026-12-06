@@ -627,12 +627,14 @@ export interface WorkerMachineSource {
   /**
    * Gives back a machine started for a spawn that was then refused: stopped there and forgotten
    * here, where this provider does so. `unsettled`: its start's outcome isn't known, so the server
-   * not knowing it yet ends nothing.
+   * not knowing it yet ends nothing. `true`: nothing of it is left running; `false`: the server
+   * hasn't confirmed stopping it, and is asked again until it does; nothing: this provider gives
+   * nothing back.
    */
   readonly abandon: (
     name: string,
     options?: { readonly unsettled?: boolean },
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<boolean | void>;
 }
 
 /** A hosted server's machines' `WorkerMachineSource.identity`: its origin and the sign-in's mark. */

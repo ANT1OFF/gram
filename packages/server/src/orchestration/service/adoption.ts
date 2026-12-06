@@ -3,7 +3,6 @@ import {
   effectiveCheckout,
   InvalidState,
   type Checkout,
-  type ModelRef,
   type Project,
   type JoinTarget,
   type Thread,
@@ -24,6 +23,8 @@ import { repoIdentity } from "../../fs/folders.ts";
 import { redactText } from "../../logging/redact.ts";
 import { withOwnedBranch } from "../../git/worker-pr.ts";
 import { checkedOut } from "../git-facts.ts";
+import { hookedRoleRefusal } from "../gate-needs.ts";
+import { makeRoleAdmission } from "./role-admission.ts";
 import {
   emptyWorkerMemo,
   withoutWakes,
@@ -32,7 +33,6 @@ import {
   type WorkerMemo,
 } from "../outbox.ts";
 import {
-  admittedForRole,
   budgetVerdict,
   featureSlug,
   gateNeedsReason,
@@ -140,6 +140,7 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
     provideProc,
     publisher,
     needsUnderGate,
+    hookOn,
     findWorkspace,
     readOutbox,
     wakeAlarms,
@@ -167,6 +168,7 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
     wake,
     withdrawQuestionsOf,
   } = deps;
+  const { checkAdmitted, admits } = makeRoleAdmission(kit);
 
   const forgetWorker = (workspaceId: WorkspaceId, threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -335,8 +337,11 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
           `"${input.group}" isn't a usable group name. Use a short slug such as release-0-4.`,
         );
       }
+      const joining = { ...thread, workspaceId, spawnedBy: { threadId: holderId, feature } };
+      const hooked = yield* hookedRoleRefusal(joining, hookOn);
+      if (hooked !== undefined) return yield* Effect.fail(hooked);
       const gate = outwardGateFor({
-        thread: { ...thread, workspaceId, spawnedBy: { threadId: holderId, feature } },
+        thread: joining,
         workspace: state.workspace,
         charter: state.charter,
       });
@@ -656,56 +661,6 @@ export const makeAdoption = (kit: OrchestrationKit, deps: AdoptionDeps) => {
       if (thread === undefined) return;
       yield* checkAdmitted(thread, model);
     });
-
-  const checkAdmitted = (thread: Thread, model: ModelRef, asHolder = false) =>
-    Effect.gen(function* () {
-      const threadId = thread.id;
-      if (thread.role !== undefined && !admittedForRole(model.agent, thread.role)) {
-        return yield* new InvalidState({
-          message:
-            thread.role === "orchestrator"
-              ? `This thread is a workspace's orchestrator, and ${model.agent} isn't admitted to orchestrate. Close it and open another to change that.`
-              : `This thread is a memory update, and ${model.agent} isn't admitted for one.`,
-          threadId,
-        });
-      }
-      if (thread.spawnedBy !== undefined && !admittedForRole(model.agent, "worker")) {
-        return yield* new InvalidState({
-          message: `This thread is an orchestrator's worker, and ${model.agent} isn't admitted as one. Detach it from its orchestrator first.`,
-          threadId,
-        });
-      }
-      if (thread.role === "dream" || (thread.role === undefined && thread.spawnedBy === undefined))
-        return;
-      const state = yield* findWorkspace(thread.workspaceId);
-      const gate = outwardGateFor({
-        thread: { ...thread, model },
-        workspace:
-          asHolder && state !== undefined
-            ? { ...state.workspace, orchestratorThreadId: thread.id }
-            : state?.workspace,
-        charter: state?.charter,
-      });
-      const needs = yield* needsUnderGate(model, gate, thread.mode, thread);
-      if (needs !== undefined) {
-        const who = thread.role === "orchestrator" ? "a workspace's orchestrator" : "a worker";
-        return yield* new InvalidState({
-          message: `This thread is ${who} that asks before ${gate === "irreversible" ? "a merge" : "a push"}. ${gateNeedsReason(needs, model.agent, thread.mode)}${
-            needs === "home"
-              ? " Prepare the native approval home and start a fresh session, or choose a prepared gateway home."
-              : needs === "mode"
-                ? " Change its mode first."
-                : ""
-          }`,
-          threadId,
-        });
-      }
-    });
-
-  const admits = (thread: Thread, asHolder = false) =>
-    checkAdmitted(thread, thread.model, asHolder).pipe(
-      Effect.match({ onFailure: () => false, onSuccess: () => true }),
-    );
 
   const reopen: OrchestrationShape["reopen"] = (stored, workers, create) =>
     Effect.gen(function* () {

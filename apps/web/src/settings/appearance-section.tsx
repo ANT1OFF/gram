@@ -34,7 +34,7 @@ import { switchTheme, type Point } from "@/theme/transition";
 
 import { LONG_COPY, OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
 import { FontsSection } from "./fonts-section";
-import { LookRows } from "./look-section";
+import { GradientPaletteControl, LookRows } from "./look-section";
 import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
 import { PaletteEditor } from "./palette-editor";
 import { hostTheme } from "@/theme/host-theme";
@@ -75,7 +75,14 @@ function AppearancePage({ preview }: { preview: boolean }) {
     setEditing(true);
     requestAnimationFrame(() => editor.current?.scrollIntoView({ block: "nearest" }));
   };
-  const palette = <PaletteControls onEditColours={editColours} />;
+  const [gradientEditing, setGradientEditing] = useState(false);
+  const palette = (
+    <PaletteControls
+      onEditColours={editColours}
+      gradientEditing={gradientEditing}
+      onEditGradient={() => setGradientEditing(!gradientEditing)}
+    />
+  );
   return (
     <div className={cn("@container", SETTINGS_STACK)}>
       <ThemeRows />
@@ -89,8 +96,7 @@ function AppearancePage({ preview }: { preview: boolean }) {
         <ReadingSection />
       </SettingsGroup>
       {preview ? (
-        <div className="grid gap-6 @3xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-          {palette}
+        <>
           <SearchScope
             label="Preview"
             className="grid content-start gap-4 @xl:grid-cols-[14rem_minmax(0,1fr)]"
@@ -98,7 +104,8 @@ function AppearancePage({ preview }: { preview: boolean }) {
             <SidebarSample />
             <ToolCardSample />
           </SearchScope>
-        </div>
+          {palette}
+        </>
       ) : (
         palette
       )}
@@ -117,7 +124,7 @@ function AppearancePage({ preview }: { preview: boolean }) {
           </Button>
         </div>
       )}
-      <LookSection />
+      <LookSection editing={gradientEditing} />
       <SettingsGroup
         label="Fonts"
         description="The typefaces and sizes for text and code."
@@ -135,10 +142,11 @@ const FONT_KEYWORDS = ["typeface", "family", "monospace"];
 const READING_KEYWORDS = ["transcript", "conversation", "text size", "line width"];
 const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "color", "seed"];
 
-function LookSection() {
+function LookSection({ editing }: { editing: boolean }) {
   const { prefs, attrs, palettes } = useThemeAttributes();
   return (
     <LookRows
+      editing={editing}
       prefs={prefs}
       mode={attrs["data-mode"] === "light" ? "light" : "dark"}
       palette={renderedPalette(attrs, palettes)}
@@ -224,7 +232,15 @@ function NavigationRows() {
 
 const AUTO_HIDE = ["off", "on"] as const;
 
-function PaletteControls({ onEditColours }: { onEditColours: () => void }) {
+function PaletteControls({
+  onEditColours,
+  gradientEditing,
+  onEditGradient,
+}: {
+  onEditColours: () => void;
+  gradientEditing: boolean;
+  onEditGradient: () => void;
+}) {
   const { prefs, attrs, palettes } = useThemeAttributes();
   const customPalettes = useThemeStore((s) => s.customPalettes);
   const choices = paletteChoices(
@@ -236,31 +252,34 @@ function PaletteControls({ onEditColours }: { onEditColours: () => void }) {
   const shownMode = attrs["data-mode"];
   return (
     <SearchScope label="Palette" className="flex flex-col gap-5">
-      <Control
-        label="Palette"
-        keywords={["theme", "colour", "color", "custom palette", "edit palette"]}
-        hint={PALETTE_HINT}
-        hintFirst
-      >
-        <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
-          {choices.map((choice) => (
-            <PaletteCard
-              key={choice.id}
-              choice={choice}
-              palette={palettes.find((p) => p.id === shownHalf(choice, shownMode))}
-              selected={
-                choice.ids.includes(prefs.palette) || choice.ids.includes(attrs["data-palette"])
-              }
-              onSelect={(event) =>
-                switchTheme({ palette: shownHalf(choice, attrs["data-mode"]) }, originOf(event))
-              }
-            />
-          ))}
-        </div>
-        <Button size="xs" variant="ghost" className="self-start" onClick={onEditColours}>
-          Edit colours…
-        </Button>
-      </Control>
+      <div className="grid gap-6 @3xl:grid-cols-2">
+        <Control
+          label="Palette"
+          keywords={["theme", "colour", "color", "custom palette", "edit palette"]}
+          hint={PALETTE_HINT}
+          hintFirst
+        >
+          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
+            {choices.map((choice) => (
+              <PaletteCard
+                key={choice.id}
+                choice={choice}
+                palette={palettes.find((p) => p.id === shownHalf(choice, shownMode))}
+                selected={
+                  choice.ids.includes(prefs.palette) || choice.ids.includes(attrs["data-palette"])
+                }
+                onSelect={(event) =>
+                  switchTheme({ palette: shownHalf(choice, attrs["data-mode"]) }, originOf(event))
+                }
+              />
+            ))}
+          </div>
+          <Button size="xs" variant="ghost" className="self-start" onClick={onEditColours}>
+            Edit colours…
+          </Button>
+        </Control>
+        <GradientPaletteControl editing={gradientEditing} onEdit={onEditGradient} />
+      </div>
 
       <AppIconControl />
     </SearchScope>

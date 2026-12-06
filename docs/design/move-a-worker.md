@@ -139,6 +139,11 @@ turn on is the caller's own step.
   never puts a worker where a spawn of it would have been refused.
 - A worker placed on an exclusive machine moves only to another exclusive machine of its own; the
   move itself refuses anything else, whoever calls it.
+- Everything that can refuse a move without the machine it goes to (whose worker it is, whether
+  it may be sent to now, its packing, whether this Gram has another machine, the worker's own
+  folders) is asked before a machine is started or woken for it, so a move that can't happen never
+  starts one. A machine started for a move that then fails is given back, and the log says so,
+  with the machine and why.
 - Between two machines a provider started that are kept apart from other machines the same way
   (`isolation`), an orchestrator's move needs no card. Any other move asks the user, with where it
   goes and that the workers on a machine can read each other's files: to or from a machine a

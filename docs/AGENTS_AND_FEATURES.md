@@ -447,7 +447,15 @@ setup reaches a Gram thread: not your `~/.grok` config, MCP servers, plugins, ho
 not the Claude Code and Cursor settings, allow rules, MCP servers, skills and rules Grok would
 otherwise read. A repository's own `.grok` hooks and MCP servers, and its `.mcp.json`, wait for
 folder trust, which that home holds none of, and Gram drops `GROK_FOLDER_TRUST` from the
-environment so trust can't be switched off. Commands it runs still see your `HOME`. The session takes the thread's permission
+environment so trust can't be switched off. Nor does anything a session leaves in that home:
+each time `grok` starts, Gram empties it of all but its sessions (and their index), the link to
+your login, the worktrees its subagents work in, its agent id, logs and lock files, then writes its
+config again. A session's scheduled loops (its `resume_status.json`) aren't kept either. Grok
+refuses its agent's own edits to that config, and commands that name a config path there, in every
+mode; its subagents' worktrees stay open to it. A command that builds the path at run time (say
+with `printf`), or a process left running, can still write there, and that lasts only until the
+next start: the reset at each start is the boundary. Concurrent Gram Grok threads share the home,
+so such a write can reach another running thread before its next start. Commands it runs still see your `HOME`. The session takes the thread's permission
 mode, as Claude Code and Codex do, never a default of Grok's own. How the composer's modes map:
 
 | Mode         | Grok Build                                                                      |
@@ -461,16 +469,16 @@ mode, as Claude Code and Codex do, never a default of Grok's own. How the compos
 Under the outward gate (a supervised orchestrator's push, PR and merge checks) the session always
 asks, whatever the mode, and Gram lets through what the gate doesn't stop. Grok's own policy
 clears some calls without asking even in `ask`, such as writes inside the folder, as Codex's
-sandbox does. An approval card offers once, and the session or always grants Grok offers for that
-call.
+sandbox does. An approval card offers once, or for the session where Grok offers that. Grok
+remembers no approval past its process and keeps no memory between sessions, so no grant or note
+from one session reaches the next.
 
 Grok keeps the conversation; Gram resumes it by id after a restart. Models and their efforts are
 the ones the CLI lists. Each turn reports its tokens, reasoning tokens and context, and a price
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
 threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
 another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is: an
-always grant from one of its cards stays in the config every Gram Grok session shares. Admitted,
+[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is. Admitted,
 it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
@@ -496,7 +504,11 @@ Each thread runs its own `agy acp` and drives it over the
 one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
 folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
 not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. `HOME` stays yours, so the commands it runs see your home as usual. Settings →
+rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
+of all but its conversations (and their index), its sign-in (the method it recorded and, without an OS keyring, its token), its
+installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
+built-in skills included, as on a first start. A write or edit there always comes to you as a card.
+`HOME` stays yours, so the commands it runs see your home as usual. Settings →
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
 
@@ -538,7 +550,8 @@ Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto
 some external connector calls through without a card, so it can't enforce the outward gate that
 Supervised and Publish need. Under those levels, or where a host's decision policy asks before
 actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
-gets the default model. Gram also refuses to open a worker session on it at every point a session
+gets the default model; adopting a thread on it as a worker, or moving a worker onto it, is
+refused with the same reason. Gram also refuses to open a worker session on it at every point a session
 can open: a revival, a reopen, a restart, an adoption or a model switch. Autonomy can't be lowered from Full while such a worker is live or resting; an archived or
 completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
 alike it runs on Gram's own config folder (above), drops environment variables that would point it

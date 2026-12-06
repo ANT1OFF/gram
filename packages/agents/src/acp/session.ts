@@ -39,7 +39,7 @@ import { promptOf } from "./content.ts";
 import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitation.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
-import { offeredOptions, optionFor, type PermissionOption } from "./permissions.ts";
+import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
 
 type Waiting =
   | {
@@ -319,10 +319,11 @@ export const openAcpSession = (
       notification: (method, params) => {
         if (spec.updateMethods.includes(method)) onUpdate(params);
       },
-      request: (method, params) => {
-        if (method === "elicitation/create") return elicit(params);
+      request: (method, asked) => {
+        if (method === "elicitation/create") return elicit(asked);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
+        const params = withinScopes(asked, spec.capabilities.approvalScopes);
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
         const own = spec.autoAnswer(mode, gate, call, roots, appToolsServer);

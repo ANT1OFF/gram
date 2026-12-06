@@ -19,7 +19,8 @@ afterPack: ./build/afterPack.cjs
 # electron-builder writes in Info.plist (macOS) or the exe's resources (Windows).
 electronFuses:
   # Off: the packaged binary never runs a script it is handed. It runs only what its app.asar
-  # ships: gram-host in host mode and the release checks' native probe (src/main/entry.ts).
+  # ships: gram-host in host mode, the owned-home walker and the release checks' native probe
+  # (src/main/entry.ts).
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false

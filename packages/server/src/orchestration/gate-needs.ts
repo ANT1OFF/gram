@@ -1,5 +1,6 @@
 import type { OutwardGate } from "@gram/agents";
 import type { AgentKind, Autonomy, ModelRef, PermissionMode, Thread } from "@gram/contracts";
+import * as Effect from "effect/Effect";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
 
 /** What a gated thread would need to open a session that can enforce the gate. */
@@ -25,7 +26,7 @@ const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok"];
 /**
  * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
  * harness-wide gaps. In Antigravity's and Grok Build's Auto and Bypass some external connector
- * calls run without reaching Gram, and Grok Build can pass a lasting approval back to its CLI.
+ * calls run without reaching Gram.
  */
 export const holdsNoGate = (agent: AgentKind): boolean => HOLDS_NO_GATE.includes(agent);
 
@@ -89,3 +90,16 @@ export const gatedRoleRefusal = (
     ? `${name} can't run as ${who} on this server: its host's policy asks before actions leave the machine, whatever the workspace's autonomy. ${why} Switch this thread to Claude Code or Codex.`
     : `${name} runs as ${who} only at Full autonomy, and this thread would open under the outward approval gate. ${why} Set the workspace's autonomy to Full, ${orchestrator ? "" : "detach this thread, "}or switch it to Claude Code or Codex.`;
 };
+
+/**
+ * `gatedRoleRefusal` under the decision hook, weighed before `thread` takes its role (an adoption,
+ * a model change, a reopen) rather than only at its open, as a spawn weighs it: why it can't hold
+ * that role on this server while `hookOn` says the hook is on.
+ */
+export const hookedRoleRefusal = (
+  thread: Pick<Thread, "role" | "spawnedBy" | "model">,
+  hookOn: Effect.Effect<boolean>,
+): Effect.Effect<string | undefined> =>
+  holdsNoGate(thread.model.agent)
+    ? Effect.map(hookOn, (on) => (on ? gatedRoleRefusal(thread, "all", true) : undefined))
+    : Effect.succeed(undefined);

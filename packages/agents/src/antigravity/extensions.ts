@@ -1,3 +1,5 @@
+import { basename, dirname } from "node:path";
+
 import type { AgentModel, PermissionMode, ReasoningVariant, TokenUsage } from "@gram/contracts";
 
 import type { OutwardGate } from "../host.ts";
@@ -84,7 +86,8 @@ export const commandLineOf = (call: Json): string | undefined => {
  * whose own `name` (never the title the model can shape) is for this session's own name of their
  * server (`mcp_<server>_<tool>`), which no other server can take; Antigravity's auto mode asks the
  * person about what its classifier won't run. A change under `.agents`, where Antigravity reads a
- * workspace's hooks, MCP servers and plugins from, always shows its card.
+ * workspace's hooks, MCP servers and plugins from, or under one of `configFolders` (Gram's own
+ * config folder for it, by name), always shows its card.
  */
 export const autoAnswer = (
   mode: PermissionMode,
@@ -92,14 +95,21 @@ export const autoAnswer = (
   call: Json,
   roots: ReadonlyArray<string>,
   appToolsServer: string,
+  configFolders: ReadonlyArray<string> = [],
 ): "allow" | "deny" | undefined =>
   answerItself(mode, gate, call, roots, {
     appTool: text(call["name"])?.startsWith(`mcp_${appToolsServer}_`) === true,
     command: commandLineOf(call),
     editKeys: EDIT_KEYS,
     autoAsks: true,
-    guarded: [CUSTOMIZATIONS_FOLDER],
+    guarded: [CUSTOMIZATIONS_FOLDER, ...configFolders],
   });
+
+/**
+ * The name Gram's own Antigravity config folder (`--gemini-dir`, `<own folder>/.gemini`) is
+ * guarded by: the folder Gram keeps it in, whose name is its own.
+ */
+export const configFolderName = (geminiDir: string): string => basename(dirname(geminiDir));
 
 /**
  * Antigravity's tools as Gram's cards know them: Claude Code's names and input keys. Gram's own app

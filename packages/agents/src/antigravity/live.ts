@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { MessageId } from "@gram/contracts";
+import { type AgentUnavailable, MessageId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,8 +21,13 @@ export interface AntigravityHostLiveConfig {
    * Gram's own (`geminiDir`) is ready, so the person's Antigravity settings, permission rules,
    * hooks, servers, plugins, skills and rules stay out.
    */
-  readonly ownedHome: (env: Record<string, string>) => Effect.Effect<Record<string, string>>;
-  /** Antigravity's config folder (`--gemini-dir`), of Gram's own. */
+  readonly ownedHome: (
+    env: Record<string, string>,
+  ) => Effect.Effect<Record<string, string>, AgentUnavailable>;
+  /**
+   * Antigravity's config folder (`--gemini-dir`), of Gram's own, in a folder whose name is its own:
+   * a change the agent makes there always shows its card.
+   */
   readonly geminiDir: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
   readonly shell?: string;
@@ -55,7 +60,7 @@ export const AntigravityHostLive = (
       const host = yield* makeAntigravityHost({
         binary: cli.binary,
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
-        args: Effect.succeed(["--gemini-dir", config.geminiDir]),
+        geminiDir: config.geminiDir,
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),
       });

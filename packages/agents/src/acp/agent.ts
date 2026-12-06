@@ -18,8 +18,11 @@ import type { AcpMapper } from "./mapper.ts";
 export interface AcpHostConfig {
   /** The agent's executable; fails when it isn't installed. */
   readonly binary: Effect.Effect<string, AgentUnavailable>;
-  /** The user's login-shell environment, which the CLI runs in. */
-  readonly env: Effect.Effect<Readonly<Record<string, string | undefined>>>;
+  /**
+   * The user's login-shell environment, which the CLI runs in; fails when the agent's own home
+   * can't be prepared, which refuses only this agent's start.
+   */
+  readonly env: Effect.Effect<Readonly<Record<string, string | undefined>>, AgentUnavailable>;
   /** Arguments after the agent's own, such as where its config lives. */
   readonly args?: Effect.Effect<ReadonlyArray<string>>;
   /** Starts an agent process; tests stand one in. */

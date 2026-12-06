@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   isHostedLogo,
+  WORKER_MACHINE_START_WAIT_MS,
   type WorkerMachineMarks,
   type WorkerMachineOp,
   type WorkerMachineRelayMessage,
@@ -238,7 +239,12 @@ const refusedOf = (result: WorkerMachineResult): Refused =>
 /** Requests over `port`, each answered by id or failed after its time, and relayed connections. */
 export const bridgeWorkerMachines = (
   port: WorkerMachineMessagePort,
-  timeoutMs: (op: WorkerMachineOp) => number = (op) => (op.op === "call" ? 45_000 : 15_000),
+  timeoutMs: (op: WorkerMachineOp) => number = (op) =>
+    op.op !== "call"
+      ? 15_000
+      : op.call === "start"
+        ? WORKER_MACHINE_START_WAIT_MS + 30_000
+        : 45_000,
 ): WorkerMachinePortShape => {
   const pending = new Map<string, (result: WorkerMachineResult) => void>();
   const conns = new Map<string, ReturnType<typeof portWebSocket>>();

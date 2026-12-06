@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds the worker host as a folder that runs on its own: `gram-host.js`, one CommonJS bundle of
-// the host's entry, and a `package.json` naming the two native modules the bundle leaves out, at
-// the versions this workspace pins. `npm install --omit=dev` in that folder completes it. The host
+// the host's entry; `owned-walker.js`, the reset it starts as a process of its own; and a
+// `package.json` naming the two native modules the bundle leaves out, at the versions this
+// workspace pins. `npm install --omit=dev` in that folder completes it. The host
 // image is this folder; it can also be copied into another image of the same architecture.
 //
 //   node tools/packages/build-host.mjs <folder>
@@ -22,31 +23,39 @@ const json = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
 
 // The same shape as the desktop app's own host bundle (apps/desktop/proc-worker-build.ts), left
 // readable: one file, everything inlined but the native addons.
-const result = await build({
-  configFile: false,
-  logLevel: "error",
-  ssr: { noExternal: true },
-  build: {
-    ssr: true,
-    write: false,
-    minify: false,
-    sourcemap: false,
-    rolldownOptions: {
-      input: join(root, "packages/server/src/host/main.ts"),
-      platform: "node",
-      external: [...NATIVE],
-      output: { format: "cjs", codeSplitting: false, keepNames: true, comments: { legal: true } },
+const bundle = async (input) => {
+  const result = await build({
+    configFile: false,
+    logLevel: "error",
+    ssr: { noExternal: true },
+    build: {
+      ssr: true,
+      write: false,
+      minify: false,
+      sourcemap: false,
+      rolldownOptions: {
+        input: join(root, input),
+        platform: "node",
+        external: [...NATIVE],
+        output: { format: "cjs", codeSplitting: false, keepNames: true, comments: { legal: true } },
+      },
     },
-  },
-});
-const chunks = (Array.isArray(result) ? result : [result])
-  .flatMap((bundle) => bundle.output)
-  .filter((chunk) => chunk.type === "chunk");
-if (chunks.length !== 1) throw new Error(`Expected one host bundle, got ${chunks.length}`);
+  });
+  const chunks = (Array.isArray(result) ? result : [result])
+    .flatMap((each) => each.output)
+    .filter((chunk) => chunk.type === "chunk");
+  if (chunks.length !== 1) throw new Error(`Expected one bundle of ${input}, got ${chunks.length}`);
+  return chunks[0].code;
+};
+const host = await bundle("packages/server/src/host/main.ts");
+// The walk that resets an agent's home of Gram's own, which the host starts as a process of its
+// own from beside its bundle (`gateway/owned-home.ts`).
+const walker = await bundle("packages/server/src/gateway/owned-walker.ts");
 
 const workspace = json("package.json");
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, "gram-host.js"), chunks[0].code);
+writeFileSync(join(out, "gram-host.js"), host);
+writeFileSync(join(out, "owned-walker.js"), walker);
 writeFileSync(
   join(out, "package.json"),
   `${JSON.stringify(
