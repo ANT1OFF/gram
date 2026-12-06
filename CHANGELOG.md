@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.53.1](https://github.com/ANT1OFF/gram/compare/v1.53.0...v1.53.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* move_worker reaches its machines in the desktop app, and starts none for a move that can't happen ([#1275](https://github.com/ANT1OFF/gram/issues/1275)) ([1f4773f](https://github.com/ANT1OFF/gram/commit/1f4773f8926507f8c320d41b88a567f298b1ca7c))
+* the owned-home reset runs in the packaged app, and its failure refuses only that agent ([#1274](https://github.com/ANT1OFF/gram/issues/1274)) ([356fd12](https://github.com/ANT1OFF/gram/commit/356fd12551e21ef9cc3dd43c269a882d1720af85))
+
 ## [1.53.0](https://github.com/ANT1OFF/gram/compare/v1.52.0...v1.53.0) (2026-12-05)
 
 
