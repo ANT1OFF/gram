@@ -46,6 +46,8 @@ describe("presets", () => {
       ["neutral-dark", "neutral"],
       ["petrol", "petrol-dark"],
       ["petrol-dark", "petrol"],
+      ["paper", "ink"],
+      ["ink", "paper"],
       ["rose", "rose-dark"],
       ["rose-dark", "rose"],
       ["forest", "forest-dark"],
