@@ -45,6 +45,12 @@ export interface WorkerMachineAsk {
    * (`WorkerMachineSource.sharing`); another's start would refuse the field.
    */
   readonly sharing?: MachineSharing | undefined;
+  /**
+   * The repositories the machine is started for, as GitHub's `owner/name`: those its one worker is
+   * briefed to work in, so the provider may start it from a disk prepared for them. Told only to
+   * the embedder's provider (`options.repositories`), which ignores it if it doesn't know it.
+   */
+  readonly repositories?: ReadonlyArray<string> | undefined;
 }
 
 /** A machine an orchestrator already has for its workers, as the provider reports it. */
@@ -304,6 +310,7 @@ export const startWorkerMachine = (hosts: OnDemandHosts, ask: WorkerMachineAsk) 
           title: ask.title.slice(0, 120),
           choices: choicesOfAsk(ask),
           ...sharingOfAsk(ask),
+          ...(ask.repositories === undefined ? {} : { repositories: ask.repositories }),
         },
       },
       accept: [403, 404, 409],
