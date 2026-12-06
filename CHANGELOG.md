@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.54.0](https://github.com/ANT1OFF/gram/compare/v1.53.1...v1.54.0) (2026-12-06)
+
+
+### Features
+
+* **theme:** paper and ink palettes ([#1277](https://github.com/ANT1OFF/gram/issues/1277)) ([7a9cdec](https://github.com/ANT1OFF/gram/commit/7a9cdecf6de6c16ec6180886beb7b08978bb23a6))
+
+
+### Bug Fixes
+
+* machines set aside no longer fill the provisioned-host bound ([#1279](https://github.com/ANT1OFF/gram/issues/1279)) ([6d09884](https://github.com/ANT1OFF/gram/commit/6d0988444d64b0ed47eebb9caa626c646645d2ed))
+
 ## [1.53.1](https://github.com/ANT1OFF/gram/compare/v1.53.0...v1.53.1) (2026-12-06)
 
 
