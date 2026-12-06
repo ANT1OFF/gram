@@ -26,6 +26,7 @@ export const FEATURED_PALETTES: readonly { readonly id: string; readonly name: s
   { id: "rose-dark", name: "Rose" },
   { id: "ember-dark", name: "Ember" },
   { id: "violet-dark", name: "Violet" },
+  { id: "ink", name: "Ink & Paper" },
   { id: "tokyo-night", name: "Tokyo" },
   { id: "catppuccin-mocha", name: "Catppuccin" },
 ];

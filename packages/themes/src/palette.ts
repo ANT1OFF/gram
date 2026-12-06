@@ -152,12 +152,14 @@ export const SECTION_TINT = 0.14;
 
 const LIGHT_BG_THRESHOLD = 0.6;
 
-const TEXT_GRADE_ANSI_IDS = new Set(
-  ["neutral", "rose", "forest", "ocean", "ember", "violet", "petrol"].flatMap((id) => [
+const TEXT_GRADE_ANSI_IDS = new Set([
+  ...["neutral", "rose", "forest", "ocean", "ember", "violet", "petrol"].flatMap((id) => [
     id,
     `${id}-dark`,
   ]),
-);
+  "paper",
+  "ink",
+]);
 
 /**
  * Expands a palette's 10 seeds into semantic colours and an ANSI set.
