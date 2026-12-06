@@ -6,6 +6,7 @@ import {
   placementOf,
   readDock,
   snapDock,
+  pressOrigin,
   resizedBy,
   sizeToPointer,
 } from "./companion-position";
@@ -47,6 +48,16 @@ describe("readDock", () => {
     expect(readDock({ edge: "middle", t: 0.5 })).toEqual(DEFAULT_DOCK);
     expect(readDock({ edge: "left", t: Number.NaN })).toEqual(DEFAULT_DOCK);
     expect(readDock({ edge: "left", t: 4 })).toEqual({ edge: "left", t: 1 });
+  });
+});
+
+describe("pressOrigin", () => {
+  it("takes the window shrinking under a still pointer as no movement, and a real drag as one", () => {
+    const start = { x: 206, y: 41 };
+    const shift = { x: 175, y: 10 };
+    expect(pressOrigin(start, shift, { x: 31, y: 31 })).toEqual({ x: 31, y: 31 });
+    expect(pressOrigin({ x: 31, y: 31 }, shift, { x: 207, y: 42 })).toEqual(start);
+    expect(pressOrigin(start, shift, { x: 214, y: 44 })).toBe(start);
   });
 });
 

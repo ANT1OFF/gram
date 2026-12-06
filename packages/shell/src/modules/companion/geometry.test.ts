@@ -26,6 +26,28 @@ describe("fitBox", () => {
     const open = fitBox(low, { width: 360, height: 480, corner: "top-right" }, area);
     expect(open.y + open.height).toBeLessThanOrEqual(1080);
   });
+
+  it("gives room from the held corner only as far as the display goes, and never moves the corner", () => {
+    const chat = { x: 1300, y: 500, width: 484, height: 524 };
+    const roomy = fitBox(
+      chat,
+      { width: 484, height: 524, corner: "bottom-right", room: { width: 300, height: 700 } },
+      area,
+    );
+    expect(roomy).toEqual({ x: 1000, y: 0, width: 784, height: 1024 });
+    expect(iconOf(roomy, "bottom-right")).toEqual(iconOf(chat, "bottom-right"));
+    const left = { x: 27, y: 27, width: 484, height: 524 };
+    expect(
+      fitBox(
+        left,
+        { width: 484, height: 524, corner: "top-left", room: { width: 300, height: 700 } },
+        area,
+      ),
+    ).toEqual({ x: 27, y: 27, width: 784, height: 1053 });
+    expect(
+      readFit({ width: 900, height: 700, corner: "top-left", room: { width: 9e9 } })?.room,
+    ).toEqual({ width: 140, height: 0 });
+  });
 });
 
 describe("page input", () => {

@@ -38,6 +38,7 @@ import {
   EDGE_GAP,
   ICON_SIZE,
   placementOf,
+  pressOrigin,
   snapDock,
   type Dock,
   type Placement,
@@ -45,7 +46,14 @@ import {
 } from "./companion-position";
 import { Customize } from "./companion-customize";
 import { skinStyle } from "./companion-skin";
-import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
+import {
+  cornerStyle,
+  findPlacement,
+  placementAt,
+  RESTING_WINDOW,
+  useWindowFit,
+  windowSize,
+} from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
 import { desktopCompanion } from "./desktop-companion";
@@ -59,6 +67,15 @@ import {
 } from "./companion-drops";
 
 const HINT_DWELL_MS = 600;
+
+const hintShift = (root: HTMLElement | null, placement: Placement): Point | undefined => {
+  if (root === null) return undefined;
+  const size = windowSize(root, placement);
+  return {
+    x: placement.horizontal === "end" ? size.width - RESTING_WINDOW : 0,
+    y: placement.vertical === "above" ? size.height - RESTING_WINDOW : 0,
+  };
+};
 
 /**
  * The companion's icon where the person put it, with what it shows on its own: a hint naming the
@@ -325,7 +342,9 @@ function Presence({
     tool: tool?.kind ?? "none",
   };
   const anchor = useRef<HTMLDivElement>(null);
-  const press = useRef<{ start: Point; offset: Point; moved: boolean } | undefined>(undefined);
+  const press = useRef<
+    { start: Point; offset: Point; moved: boolean; shift: Point | undefined } | undefined
+  >(undefined);
   const [dragging, setDragging] = useState<Point | undefined>(undefined);
   const dragged = useRef(false);
   const [onScreen, setOnScreen] = useState<Placement>(() => placementAt("top-right"));
@@ -368,12 +387,14 @@ function Presence({
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     setPressedSinceEnter(true);
     if (event.button !== 0) return;
+    dragged.current = false;
     const box = anchor.current?.getBoundingClientRect();
     if (box === undefined) return;
     press.current = {
       start: { x: event.clientX, y: event.clientY },
       offset: { x: event.clientX - box.left, y: event.clientY - box.top },
       moved: false,
+      shift: windowed && hinting ? hintShift(anchor.current, placement) : undefined,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -385,6 +406,8 @@ function Presence({
       endPress();
       return;
     }
+    if (held.shift !== undefined && !held.moved)
+      held.start = pressOrigin(held.start, held.shift, { x: event.clientX, y: event.clientY });
     const dx = event.clientX - held.start.x;
     const dy = event.clientY - held.start.y;
     if (!held.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;

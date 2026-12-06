@@ -662,11 +662,16 @@ export interface DesktopCompanion {
   showApp?(threadId?: string): Promise<void>;
   /** In the app's windows: the companion asked to open `threadId`. */
   onOpenThread?(callback: (threadId: string) => void): () => void;
-  /** Sizes the companion window to its content, keeping `corner` where it is on screen. */
+  /**
+   * Sizes the companion window to its content, keeping `corner` where it is on screen. `room` is
+   * how much further the window should reach from that corner while a surface is dragged to a
+   * size: it gets as much of it as its display has left, and the corner never moves for it.
+   */
   fit(size: {
     readonly width: number;
     readonly height: number;
     readonly corner: CompanionCorner;
+    readonly room?: { readonly width: number; readonly height: number };
   }): void;
   /** Moves the companion window by a drag's step, kept on the display it is on. */
   moveBy(delta: { readonly dx: number; readonly dy: number }): Promise<void>;

@@ -614,7 +614,15 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       const at = await where();
       if (at === undefined || placer === undefined) return;
       const perCssPixel = await placer.perCssPixel(at.box, page);
-      await put(fitBox(at.box, scaled(size, perCssPixel), at.area), at.area);
+      const asked = scaled(size, perCssPixel);
+      await put(
+        fitBox(
+          at.box,
+          size.room === undefined ? asked : { ...asked, room: scaled(size.room, perCssPixel) },
+          at.area,
+        ),
+        at.area,
+      );
     },
   );
   ipc.on(Channels.companionFit, (event, input) => {

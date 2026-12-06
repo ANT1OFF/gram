@@ -352,10 +352,12 @@
 /* While the window grows to what opens beside the icon, that stays hidden with its opening held at
    the start, and plays once the window has room for it (companion-window-fit.ts). When the window
    must also move to grow, the icon hides too: the compositor shows the window's last picture at its
-   new place until the page draws at the new size, which would show the icon jumping. */
+   new place until the page draws at the new size, which would show the icon jumping. Hidden by
+   opacity, not visibility: what is hidden keeps the pointer and the keyboard, so the hover that
+   opened a hint and the box's focus outlast the wait. */
 :root[data-companion-fitting] .companion-beside,
-:root[data-companion-fitting="move"] .companion-anchor {
-  visibility: hidden;
+:root[data-companion-fitting="move"] .companion-anchor > * {
+  opacity: 0 !important;
 }
 :root[data-companion-fitting] .companion-beside > * {
   animation-play-state: paused;

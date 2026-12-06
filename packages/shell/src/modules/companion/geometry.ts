@@ -31,6 +31,9 @@ const sizeOf = (value: unknown, max: number): number =>
     ? Math.round(clamp(value, RESTING_SIZE, max))
     : RESTING_SIZE;
 
+const roomOf = (value: unknown, max: number): number =>
+  typeof value === "number" && Number.isFinite(value) ? Math.round(clamp(value, 0, max)) : 0;
+
 const isCorner = (value: unknown): value is CompanionCorner =>
   value === "top-left" ||
   value === "top-right" ||
@@ -47,18 +50,33 @@ export function readFit(input: unknown):
       readonly height: number;
       readonly corner: CompanionCorner;
       readonly scale?: number;
+      readonly room?: { readonly width: number; readonly height: number };
     }
   | undefined {
   if (typeof input !== "object" || input === null) return undefined;
   const corner = "corner" in input ? input.corner : undefined;
   if (!isCorner(corner)) return undefined;
   const scale = "scale" in input ? input.scale : undefined;
+  const width = sizeOf("width" in input ? input.width : undefined, COMPANION_MAX_WIDTH);
+  const height = sizeOf("height" in input ? input.height : undefined, COMPANION_MAX_HEIGHT);
+  const room = "room" in input ? input.room : undefined;
   return {
-    width: sizeOf("width" in input ? input.width : undefined, COMPANION_MAX_WIDTH),
-    height: sizeOf("height" in input ? input.height : undefined, COMPANION_MAX_HEIGHT),
+    width,
+    height,
     corner,
     ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
       ? { scale }
+      : {}),
+    ...(typeof room === "object" && room !== null
+      ? {
+          room: {
+            width: roomOf("width" in room ? room.width : undefined, COMPANION_MAX_WIDTH - width),
+            height: roomOf(
+              "height" in room ? room.height : undefined,
+              COMPANION_MAX_HEIGHT - height,
+            ),
+          },
+        }
       : {}),
   };
 }
@@ -128,15 +146,24 @@ export function readPoint(input: unknown): { readonly x: number; readonly y: num
     : undefined;
 }
 
-/** `current` resized to `width` × `height` with `corner` held still, kept inside `area`. */
+/**
+ * `current` resized to `width` × `height` with `corner` held still, kept inside `area`. With
+ * `room` it then reaches that much further from the corner, as far as `area` goes and no further,
+ * so asking for room never moves the corner.
+ */
 export function fitBox(
   current: Box,
-  size: { readonly width: number; readonly height: number; readonly corner: CompanionCorner },
+  size: {
+    readonly width: number;
+    readonly height: number;
+    readonly corner: CompanionCorner;
+    readonly room?: { readonly width: number; readonly height: number };
+  },
   area: Box,
 ): Box {
   const right = size.corner.endsWith("right");
   const bottom = size.corner.startsWith("bottom");
-  return within(
+  const fitted = within(
     {
       x: right ? current.x + current.width - size.width : current.x,
       y: bottom ? current.y + current.height - size.height : current.y,
@@ -145,6 +172,23 @@ export function fitBox(
     },
     area,
   );
+  if (size.room === undefined) return fitted;
+  const wider = clamp(
+    size.room.width,
+    0,
+    right ? fitted.x - area.x : area.x + area.width - fitted.x - fitted.width,
+  );
+  const taller = clamp(
+    size.room.height,
+    0,
+    bottom ? fitted.y - area.y : area.y + area.height - fitted.y - fitted.height,
+  );
+  return {
+    x: right ? fitted.x - wider : fitted.x,
+    y: bottom ? fitted.y - taller : fitted.y,
+    width: fitted.width + wider,
+    height: fitted.height + taller,
+  };
 }
 
 /** Where the companion first shows: the top-right of `area`, inset a little. */

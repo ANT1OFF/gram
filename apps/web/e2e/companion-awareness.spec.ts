@@ -13,15 +13,19 @@ interface Fake {
     focused: unknown[];
     look: unknown[];
     awareness: unknown[];
-    fit: { width: number; height: number }[];
+    fit: { width: number; height: number; room?: { width: number; height: number } }[];
   };
   screen: { app: string; title?: string; hidden?: boolean };
   release: () => void;
 }
 
-const start = async (page: Page, settings: Record<string, unknown> = {}) => {
+const start = async (
+  page: Page,
+  settings: Record<string, unknown> = {},
+  corner: "top-left" | "top-right" = "top-right",
+) => {
   await page.addInitScript(
-    ([key, more, png]) => {
+    ([key, more, png, at]) => {
       sessionStorage.setItem(key, JSON.stringify(more));
       let hold: Promise<void> = Promise.resolve();
       let release: (() => void) | undefined;
@@ -80,7 +84,7 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
               fake.calls.fit.push(size);
             },
             moveBy: async () => {},
-            placement: async () => "top-right",
+            placement: async () => at,
             onClosed: () => () => {},
             setAwareness: (told: unknown) => {
               fake.calls.awareness.push(told);
@@ -98,7 +102,7 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
         },
       });
     },
-    [MOCK_SETTINGS_KEY, settings, PNG] as const,
+    [MOCK_SETTINGS_KEY, settings, PNG, corner] as const,
   );
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/t/t-deps");
@@ -569,7 +573,7 @@ test("what opens beside the icon stays hidden, its opening held, until the windo
       if (root.dataset["companionFitting"] === undefined) return;
       const avatar = document.querySelector("[data-testid=companion-avatar]");
       seen.push({
-        hidden: avatar !== null && getComputedStyle(avatar).visibility === "hidden",
+        hidden: avatar !== null && getComputedStyle(avatar).opacity === "0",
         width: window.innerWidth,
         frame: frames,
       });
@@ -599,4 +603,122 @@ test("what opens beside the icon stays hidden, its opening held, until the windo
     .poll(() => page.evaluate(() => document.documentElement.dataset["companionFitting"]))
     .toBeUndefined();
   await expect(bubble).toBeVisible();
+});
+
+const lastFit = (page: Page) =>
+  page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.fit.at(-1)!);
+
+const fitCount = (page: Page) =>
+  page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.fit.length);
+
+const frames = (page: Page, count = 3) =>
+  page.evaluate(async (wait) => {
+    for (let frame = 0; frame < wait; frame += 1)
+      await new Promise((done) => requestAnimationFrame(done));
+  }, count);
+
+// The viewport stands in for the companion's window: the shell's part is played here by giving it
+// the width the page last asked for, with as much of the room as it asked for.
+const giveWindow = async (page: Page) => {
+  const asked = await lastFit(page);
+  const width = asked.width + (asked.room?.width ?? 0);
+  await page.setViewportSize({ width, height: 800 });
+  await frames(page);
+  return width;
+};
+
+// A chat with a size of its own on a full-size screen: the browser under test reports the
+// viewport as the screen, which would cap how large the chat may be dragged.
+const sizedChat = (page: Page) =>
+  page.addInitScript(() => {
+    Object.defineProperty(window.screen, "availWidth", { get: () => 1920 });
+    Object.defineProperty(window.screen, "availHeight", { get: () => 1080 });
+    localStorage.setItem(
+      "gram.companion",
+      JSON.stringify({ state: { sizes: { chat: { width: 400, height: 360 } } }, version: 1 }),
+    );
+  });
+
+const watchDrag = (page: Page) =>
+  page.evaluate(() => {
+    const seen = { hides: 0, outside: 0 };
+    new MutationObserver(() => {
+      if (document.documentElement.dataset["companionFitting"] !== undefined) seen.hides += 1;
+    }).observe(document.documentElement, { attributeFilter: ["data-companion-fitting"] });
+    const tick = () => {
+      const box = document.querySelector("[data-testid=companion-bubble]")?.getBoundingClientRect();
+      if (box !== undefined && (box.left < -1 || box.right > window.innerWidth + 1))
+        seen.outside += 1;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    Object.assign(window, { dragSeen: seen });
+  });
+
+const dragSeen = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { dragSeen: { hides: number; outside: number } }).dragSeen,
+  );
+
+test("dragging the chat bigger from the icon's left never hides it: the window takes the drag's room once, holds still, and fits again on release", async ({
+  page,
+}) => {
+  await sizedChat(page);
+  const bubble = await start(page, {}, "top-left");
+  await expect.poll(async () => (await lastFit(page)).width).toBeGreaterThan(64);
+  await giveWindow(page);
+  const grip = (await bubble.getByTestId("companion-resize").boundingBox())!;
+  const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+  const wide = (await bubble.boundingBox())!.width;
+  await watchDrag(page);
+  const before = await fitCount(page);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await frames(page);
+  await giveWindow(page);
+  for (let step = 1; step <= 12; step += 1) {
+    await page.mouse.move(from.x + step * 10, from.y);
+    await frames(page, 2);
+  }
+  expect((await bubble.boundingBox())!.width).toBeCloseTo(wide + 120, -1);
+  expect(await dragSeen(page)).toEqual({ hides: 0, outside: 0 });
+  expect((await fitCount(page)) - before).toBe(1);
+  await page.mouse.up();
+  await expect.poll(async () => (await lastFit(page)).room).toBeUndefined();
+  const end = (await bubble.boundingBox())!;
+  expect((await lastFit(page)).width).toBeCloseTo(end.x + end.width + 12, -1);
+});
+
+test("dragging the chat bigger from the icon's right takes the room when the drag first needs it, then follows the pointer without hiding or refitting", async ({
+  page,
+}) => {
+  await sizedChat(page);
+  const bubble = await start(page);
+  await expect.poll(async () => (await lastFit(page)).width).toBeGreaterThan(64);
+  const fitted = await giveWindow(page);
+  const grip = (await bubble.getByTestId("companion-resize").boundingBox())!;
+  const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+  const wide = (await bubble.boundingBox())!.width;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 30, from.y, { steps: 3 });
+  await frames(page);
+  expect((await bubble.boundingBox())!.width).toBeCloseTo(wide - 30, -1);
+  expect((await lastFit(page)).room).toEqual({ width: 0, height: 0 });
+  await page.mouse.move(from.x - 10, from.y, { steps: 4 });
+  await expect.poll(async () => (await lastFit(page)).room?.width ?? 0).toBeGreaterThan(0);
+  const moved = (await giveWindow(page)) - fitted;
+  await page.mouse.move(from.x - 10 + moved, from.y);
+  await frames(page);
+  await watchDrag(page);
+  const before = await fitCount(page);
+  for (let step = 1; step <= 10; step += 1) {
+    await page.mouse.move(from.x - 10 + moved - step * 10, from.y);
+    await frames(page, 2);
+  }
+  expect((await bubble.boundingBox())!.width).toBeCloseTo(wide + 110, -1);
+  expect(await dragSeen(page)).toEqual({ hides: 0, outside: 0 });
+  expect(await fitCount(page)).toBe(before);
+  await page.mouse.up();
+  await expect.poll(async () => (await lastFit(page)).room).toBeUndefined();
 });

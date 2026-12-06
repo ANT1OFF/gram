@@ -96,6 +96,21 @@ export function readDock(value: unknown): Dock {
     : DEFAULT_DOCK;
 }
 
+/**
+ * Where a press began, in the window's coordinates as they are now. Pressing the icon while its
+ * hint shows closes the hint, and the window shrinks to the icon under a still pointer; a press
+ * just before the hint's window arrives sees it grow instead. Either way every coordinate moves
+ * by `shift` though the pointer did not. Of the press and the press moved by `shift` each way,
+ * the one nearest `pointer` is where the window is, so its resizing never reads as a drag.
+ */
+export function pressOrigin(start: Point, shift: Point, pointer: Point): Point {
+  const far = (from: Point) => Math.hypot(pointer.x - from.x, pointer.y - from.y);
+  const shrunk = { x: start.x - shift.x, y: start.y - shift.y };
+  const grown = { x: start.x + shift.x, y: start.y + shift.y };
+  const nearest = far(shrunk) < far(grown) ? shrunk : grown;
+  return far(nearest) < far(start) ? nearest : start;
+}
+
 /** How small and how large a surface may be sized, in CSS pixels. */
 export interface SizeLimits {
   readonly min: { readonly width: number; readonly height: number };
