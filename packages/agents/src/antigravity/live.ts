@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { MessageId } from "@gram/contracts";
+import { type AgentUnavailable, MessageId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,9 @@ export interface AntigravityHostLiveConfig {
    * Gram's own (`geminiDir`) is ready, so the person's Antigravity settings, permission rules,
    * hooks, servers, plugins, skills and rules stay out.
    */
-  readonly ownedHome: (env: Record<string, string>) => Effect.Effect<Record<string, string>>;
+  readonly ownedHome: (
+    env: Record<string, string>,
+  ) => Effect.Effect<Record<string, string>, AgentUnavailable>;
   /**
    * Antigravity's config folder (`--gemini-dir`), of Gram's own, in a folder whose name is its own:
    * a change the agent makes there always shows its card.

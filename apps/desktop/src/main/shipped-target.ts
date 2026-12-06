@@ -14,15 +14,15 @@ const same = (a: string, b: string) => {
 
 /**
  * Which of the files the app ships its first argument asks it to run: its `host` (by its path or
- * `--gram-host`) or its native `probe`, or undefined for the app itself. Never any other file.
+ * `--gram-host`) or one of its `others` (the owned-home walker, the native probe), by its path, or
+ * undefined for the app itself. Never any other file.
  */
 export const shippedTarget = (
   first: string | undefined,
   host: string,
-  probe: string,
+  others: ReadonlyArray<string>,
 ): string | undefined => {
   if (first === undefined) return undefined;
   if (first === HOST_MODE_FLAG || same(first, host)) return host;
-  if (same(first, probe)) return probe;
-  return undefined;
+  return others.find((other) => same(first, other));
 };

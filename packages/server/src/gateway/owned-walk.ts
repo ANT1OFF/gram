@@ -52,10 +52,10 @@ export interface ResetPlan {
  * once the folder it is in has been checked. Off Linux a folder without search permission is made
  * private through a handle opened without following a link and checked first; one that can't be
  * opened either fails the reset, naming it.
- * Anything that fails but a name gone meanwhile fails the reset. Self-contained: it runs from its
- * own source text.
+ * Anything that fails but a name gone meanwhile fails the reset. Self-contained: it uses only the
+ * `fs` and `process` it is given (`owned-walker.ts` runs it).
  */
-/* oxlint-disable unicorn/consistent-function-scoping -- the walker runs from its own source text, so all it uses lives inside it */
+/* oxlint-disable unicorn/consistent-function-scoping -- the walk keeps all it uses inside it, needing only the `fs` and `process` it is given */
 export const walkOwnedHome = (
   fs: typeof NodeFs,
   proc: Pick<NodeJS.Process, "chdir" | "platform" | "pid">,

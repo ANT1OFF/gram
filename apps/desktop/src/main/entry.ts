@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { fstatSync } from "node:fs";
+import { fstatSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "electron";
 
@@ -25,7 +26,17 @@ const relaunchWithSwitches = (): never => {
   process.exit(done.status ?? 1);
 };
 
-const target = shippedTarget(process.argv[1], shipped("gram-host.js"), shipped("native-probe.js"));
+const unseenWithAThrowawayProfile = () => {
+  app.dock?.hide();
+  if (!app.commandLine.hasSwitch("user-data-dir"))
+    app.setPath("userData", mkdtempSync(join(tmpdir(), "gram-owned-walker-")));
+};
+
+const walker = shipped("owned-walker.js");
+const target = shippedTarget(process.argv[1], shipped("gram-host.js"), [
+  walker,
+  shipped("native-probe.js"),
+]);
 if (target === undefined) {
   require(join(__dirname, "index.js"));
 } else {
@@ -36,6 +47,7 @@ if (target === undefined) {
     relaunchWithSwitches();
   app.disableHardwareAcceleration();
   app.commandLine.appendSwitch("disable-gpu");
+  if (target === walker) unseenWithAThrowawayProfile();
   process.argv = [process.execPath, target, ...process.argv.slice(2)];
   require(target);
 }

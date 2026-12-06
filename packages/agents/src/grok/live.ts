@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { MessageId } from "@gram/contracts";
+import { type AgentUnavailable, MessageId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +17,9 @@ export interface GrokHostLiveConfig {
    * The environment Grok starts with, given the login shell's: a home of Gram's own, so the
    * person's Claude Code, Cursor and Grok settings, servers, plugins and allow rules stay out.
    */
-  readonly ownedHome: (env: Record<string, string>) => Effect.Effect<Record<string, string>>;
+  readonly ownedHome: (
+    env: Record<string, string>,
+  ) => Effect.Effect<Record<string, string>, AgentUnavailable>;
   /** The home of Gram's own that `ownedHome` prepares: a change there always shows its card. */
   readonly homeFolder: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */

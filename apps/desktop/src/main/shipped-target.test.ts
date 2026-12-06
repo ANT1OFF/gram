@@ -17,31 +17,38 @@ const app = () => {
   mkdirSync(server, { recursive: true });
   const host = join(server, "gram-host.js");
   const probe = join(server, "native-probe.js");
+  const walker = join(server, "owned-walker.js");
   writeFileSync(host, "");
   writeFileSync(probe, "");
-  return { dir, host, probe };
+  writeFileSync(walker, "");
+  return { dir, host, probe, walker, shipped: [walker, probe] };
 };
 
 describe("what the packaged binary runs besides the app", () => {
   it("runs its own gram-host, by its path as every release started it, or by --gram-host", () => {
-    const { dir, host, probe } = app();
-    expect(shippedTarget(host, host, probe)).toBe(host);
-    expect(shippedTarget("--gram-host", host, probe)).toBe(host);
+    const { dir, host, probe, walker, shipped } = app();
+    expect(shippedTarget(host, host, shipped)).toBe(host);
+    expect(shippedTarget("--gram-host", host, shipped)).toBe(host);
     // Another spelling of the same file: a link in the path, as an installer's may have.
     symlinkSync(join(dir, "app.asar"), join(dir, "link.asar"));
     expect(
-      shippedTarget(join(dir, "link.asar", "out", "server", "gram-host.js"), host, probe),
+      shippedTarget(join(dir, "link.asar", "out", "server", "gram-host.js"), host, shipped),
     ).toBe(host);
-    expect(shippedTarget(probe, host, probe)).toBe(probe);
+    expect(shippedTarget(probe, host, shipped)).toBe(probe);
+    expect(shippedTarget(walker, host, shipped)).toBe(walker);
   });
 
   it("runs no other script, whatever its name or place, and otherwise starts the app", () => {
-    const { dir, host, probe } = app();
+    const { dir, host, shipped } = app();
     const foreign = join(dir, "gram-host.js");
     writeFileSync(foreign, "");
-    expect(shippedTarget(foreign, host, probe)).toBeUndefined();
-    expect(shippedTarget(join(dir, "nowhere.js"), host, probe)).toBeUndefined();
-    expect(shippedTarget("--smoke", host, probe)).toBeUndefined();
-    expect(shippedTarget(undefined, host, probe)).toBeUndefined();
+    const foreignWalker = join(dir, "owned-walker.js");
+    writeFileSync(foreignWalker, "");
+    expect(shippedTarget(foreign, host, shipped)).toBeUndefined();
+    expect(shippedTarget(foreignWalker, host, shipped)).toBeUndefined();
+    expect(shippedTarget(join(dir, "nowhere.js"), host, shipped)).toBeUndefined();
+    expect(shippedTarget("--smoke", host, shipped)).toBeUndefined();
+    expect(shippedTarget("-e", host, shipped)).toBeUndefined();
+    expect(shippedTarget(undefined, host, shipped)).toBeUndefined();
   });
 });
