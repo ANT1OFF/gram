@@ -2198,6 +2198,34 @@ the terminal is open, a second after new output, and deletes it when the termina
 program ends, or its thread closes. A terminal whose thread or folder is gone stays gone, and so
 does one opened outside a thread. A joined machine keeps its own in its host folder.
 
+## Workers after a restart
+
+With **Resume workers on restart** on (Settings → Workspaces), a worker whose turn Gram's quit,
+crash or update cut off is asked once to carry on when Gram starts again. That note says what the
+cut-off turn did outwardly, so the worker doesn't spend a turn checking, or push twice:
+
+> In the cut-off turn: pushed feat/mail (went through). `gh pr create` started at 10:44 with no
+> result: look at GitHub before repeating it. Nothing else outward ran.
+
+Gram keeps that record while each turn runs, in `outward-turns.json` in its data folder (readable
+by your user only): each push (with the branch), pull request create, merge or close, release,
+workflow run, other `gh pr` command GitHub reacts to, a command the outward gate couldn't read,
+and each call of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`,
+`pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`, with when it started and
+whether it went through, failed, was refused or got no result. It keeps the program and subcommand,
+never the rest of a command line. A turn that ends while Gram is there drops its record, and so does
+archiving the thread. A turn that ran nothing outward is told so plainly.
+
+The note falls back to asking the worker to check its worktree, git history and GitHub when the
+record can't speak for the turn: there is none (it was lost or couldn't be read), the turn ran on
+Antigravity or Grok Build, whose actions can reach outside without Gram seeing them, or it handed
+work to a subagent whose tool calls its harness doesn't stream to Gram (Codex's and OpenCode's).
+Gram sees only what a tool call shows: a script that pushes by itself, or a connector call, isn't
+named.
+
+Source: [the record](../packages/server/src/runtime/outward-turns.ts),
+[the note](../packages/server/src/orchestration/cut-outward.ts).
+
 ## Worktree storage and cleanup
 
 Settings → Storage lists every known repo's linked worktrees in five groups: in

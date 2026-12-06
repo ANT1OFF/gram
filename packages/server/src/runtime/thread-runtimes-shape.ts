@@ -1,4 +1,5 @@
 import type { CutTurn } from "./cut-at-boot.ts";
+import type { OutwardTurn } from "./outward-turns.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { AskNote } from "../embedding/event-sink.ts";
 import type {
@@ -476,6 +477,11 @@ export interface ThreadRuntimesShape {
    * its thread's last turn.
    */
   readonly cutAtBoot: ReadonlyArray<CutTurn>;
+  /**
+   * What the record kept of what `threadId`'s turn in `cutAtBoot` did outwardly (`OutwardTurns`);
+   * `undefined` when it has no cut turn, or no record covers that turn.
+   */
+  readonly cutOutward?: (threadId: ThreadId) => OutwardTurn | undefined;
   /** Forgets the earlier boots' cut turns, once this boot has told of `cutAtBoot`. */
   readonly settleCutAtBoot?: Effect.Effect<void>;
   /** The one budget for every continuation Gram makes on its own, kept across its restarts. */

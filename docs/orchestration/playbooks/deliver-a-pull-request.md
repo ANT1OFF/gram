@@ -124,5 +124,9 @@ fix what is yours:
 - **GitHub refused**: the thread is told why. Fix it, then arm again.
 - **A fenced merge in the ledger** (Gram can't tell whether it merged): only the user or the owning
   orchestrator resolves it, with `resolve_merge_fence`.
-- **After a restart or a turn that was cut off**: check `pr_status`, your worktree and git log before
-  you push, open a pull request or arm a merge again. It may have gone through.
+- **After a restart or a turn that was cut off**: when Gram continues a turn its restart cut off,
+  its note names each push, pull request, comment and merge that turn started and whether it went
+  through, failed or got no result. Repeat none that went through; for one with no result, look at
+  `pr_status` or GitHub first. When the note says nothing outward ran, carry on. When it can't say
+  (a harness or subagent whose commands Gram can't see) or the turn was cut off another way, check
+  `pr_status`, your worktree and git log before you push, open a pull request or arm a merge again.

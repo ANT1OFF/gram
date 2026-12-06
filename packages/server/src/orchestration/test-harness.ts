@@ -69,6 +69,7 @@ import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
 import { CutAtBootRecord } from "../runtime/cut-at-boot.ts";
+import { OutwardTurns } from "../runtime/outward-turns.ts";
 import { ContinuationBudget } from "../runtime/continuation-budget.ts";
 import type { CiState } from "../wakes/ci-stuck.ts";
 import type { DiskSpace } from "../wakes/machine.ts";
@@ -586,6 +587,7 @@ export const serverLayer = (
           ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir }),
           CutAtBootRecord.layer(world.dir),
           ContinuationBudget.layer(world.dir),
+          OutwardTurns.layer(world.dir),
         ),
       ),
       Layer.orDie,
@@ -614,7 +616,11 @@ export const withRuntimesOnly = <A, E>(
           ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db")),
         ).pipe(
           Layer.provideMerge(
-            Layer.merge(CutAtBootRecord.layer(world.dir), ContinuationBudget.layer(world.dir)),
+            Layer.mergeAll(
+              CutAtBootRecord.layer(world.dir),
+              ContinuationBudget.layer(world.dir),
+              OutwardTurns.layer(world.dir),
+            ),
           ),
         ),
       );

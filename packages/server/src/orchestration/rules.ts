@@ -2064,9 +2064,13 @@ export const restartNote = (costs: ReadonlyArray<RestartCost>): string | undefin
   return parts.join(" ");
 };
 
-/** What a worker the restart cut off is sent to pick up again, when the user has that on. */
-export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>): string =>
-  `Gram restarted while your turn was running, and that cut it off. Continue where you left off, after checking your worktree, git history and GitHub: don't repeat a push, a pull request or a comment that already went through. The PR monitors you turned on are still on, and tell you of anything that settled while it was down.${
+/**
+ * What a worker the restart cut off is sent to pick up again, when the user has that on. `told`
+ * says what the cut-off turn did outwardly (`cutOutwardText`); without it, a record that doesn't
+ * cover the turn, the worker is asked to check before it repeats anything.
+ */
+export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>, told?: string): string =>
+  `Gram restarted while your turn was running, and that cut it off. ${told === undefined ? "Continue where you left off, after checking your worktree, git history and GitHub: don't repeat a push, a pull request or a comment that already went through." : `${told} Continue where you left off.`} The PR monitors you turned on are still on, and tell you of anything that settled while it was down.${
     lost.length === 0
       ? ""
       : ` The restart also stopped your background work (${workList(lost)}); start again what you still need.`

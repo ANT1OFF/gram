@@ -74,7 +74,8 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
-import { bootRecordsHere, closeAtBoot } from "./cut-at-boot.ts";
+import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
+import { makeNoteOutward } from "./outward-chunks.ts";
 import { browserNotReady } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
@@ -331,7 +332,7 @@ const make = Effect.gen(function* () {
   const sharedThroughProxyFor = sharedThroughProxyWith(proxyTokens, httpServer);
 
   const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions)) ?? KeptSessions.off;
-  const { continuationBudget, cutRecord } = yield* bootRecordsHere;
+  const { continuationBudget, cutRecord, outwardTurns } = yield* bootRecordsHere;
   const { closed: cutOff, told: cutAtBoot } = yield* closeAtBoot(store, cutRecord, kept.survivors);
   const withdrawn = yield* store.deleteQueuedMessages();
   if (withdrawn > 0) {
@@ -339,26 +340,7 @@ const make = Effect.gen(function* () {
       Effect.annotateLogs({ messages: withdrawn }),
     );
   }
-  if (cutOff.length > 0) {
-    yield* Effect.logInfo("closed turns the previous run left open").pipe(
-      Effect.annotateLogs({ turns: cutOff.length }),
-    );
-  }
-  yield* Effect.forEach(
-    cutOff,
-    (turn) =>
-      store.getThread(turn.threadId).pipe(
-        Effect.flatMap((thread) =>
-          hooks.onTurnEnd(turn.threadId, turn.id, thread.checkout.path, "interrupted", false),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("end checkpoint for a cut-off turn failed").pipe(
-            Effect.annotateLogs({ threadId: turn.threadId, cause: Cause.pretty(cause) }),
-          ),
-        ),
-      ),
-    { discard: true },
-  );
+  yield* endCutTurns(store, hooks, cutOff);
 
   const getRuntime: GetRuntime = (threadId) =>
     Effect.suspend(() => {
@@ -529,6 +511,10 @@ const make = Effect.gen(function* () {
     setRetrying: (rt, retrying, detail) => setRetrying(rt, retrying, detail),
     clearPendingRequests: (rt, reason) => clearPendingRequests(rt, reason),
     restoreGate,
+    outward: {
+      begin: outwardTurns.begin,
+      end: (threadId, turnId) => (shuttingDown ? undefined : outwardTurns.end(threadId, turnId)),
+    },
     ...(remoteHosts === undefined
       ? {}
       : {
@@ -856,6 +842,7 @@ const make = Effect.gen(function* () {
     reopenNow: (rt) => reopenNow(rt),
     beginBoundaryStop: (rt, session, turn) => beginBoundaryStop(rt, session, turn),
     setCurrentCheckout: (threadId, checkout) => setCurrentCheckout(threadId, checkout),
+    noteOutward: makeNoteOutward(store, outwardTurns),
   });
   const { reloadHostConfig, setPendingRestart, restartIfPending, reopenWhenIdle, reopenNow } =
     makeSessionRestarts({
@@ -1163,6 +1150,7 @@ const make = Effect.gen(function* () {
       const thread = yield* store.updateThread(threadId, edit, authorityCaller, claimScan);
       yield* publishUpsert(thread);
       const unarchived = before.parked && !thread.parked;
+      if (thread.parked && !before.parked) outwardTurns.forget(threadId);
       if (before.parked !== thread.parked) yield* markAgentSession(thread);
       if (unarchived && switchUnarchived !== undefined) yield* switchUnarchived(threadId);
       const rt =
@@ -1592,6 +1580,7 @@ const make = Effect.gen(function* () {
     switchNotePlan: agentSwitch.switchNotePlan,
     handOverSwitch: agentSwitch.handOverSwitch,
     cutAtBoot,
+    cutOutward: (threadId) => outwardTurns.cutTurn(threadId, cutAtBoot),
     settleCutAtBoot: Effect.sync(() => cutRecord.settle()),
     continuationBudget,
     ...queueMethods,
