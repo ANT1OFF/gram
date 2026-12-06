@@ -1,7 +1,4 @@
-const SHELL_TOOL = /bash|shell|exec|command|terminal/i;
-
-const REMOTE_COMMAND =
-  /\bgit\s+(?:-\S+(?:\s+[^\s-]\S*)?\s+)*push\b|\bgh\s+pr\s+(?:create|merge|ready|close|reopen|comment|review|edit|update-branch)\b|\bgh\s+(?:run\s+rerun|workflow\s+run)\b/;
+import { REMOTE_COMMAND, SHELL_TOOL } from "@gram/agents";
 
 const MAX_SCAN = 8_192;
 

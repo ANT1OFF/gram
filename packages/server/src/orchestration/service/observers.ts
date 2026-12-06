@@ -1,4 +1,5 @@
 import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
+import { continueCutWorker } from "../cut-outward.ts";
 import {
   type BackgroundTask,
   DEPENDENCY_DRAG_CONFLICT_MIN,
@@ -47,7 +48,6 @@ import {
 import { questionsOf } from "../worker-questions.ts";
 import {
   contextNote,
-  restartContinuation,
   restartNote,
   type RestartCost,
   modeAfterDowngrade,
@@ -79,7 +79,6 @@ import type { Adoption } from "./adoption.ts";
 import type { OrchestrationShape } from "./shape.ts";
 
 const LIMIT_REASON = "your usage limit has reset";
-const RESTART_CONTINUE_KEY = "restart-continue";
 const WRAP_UP_KEY = "wrap-up";
 
 /** What the observers take from the rest of the service. */
@@ -898,18 +897,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           (yield* store.listQueue(worker.id)).length === 0 &&
           (yield* takeBootContinuation(runtimes, worker.id));
         const continued =
-          eligible &&
-          (yield* runtimes
-            .sendNotice(worker.id, RESTART_CONTINUE_KEY, { text: restartContinuation(lost) })
-            .pipe(
-              Effect.as(true),
-              Effect.catch((e) =>
-                Effect.logWarning("couldn't continue a worker the restart cut off").pipe(
-                  Effect.annotateLogs({ threadId: worker.id, error: e.message }),
-                  Effect.as(false),
-                ),
-              ),
-            ));
+          eligible && (yield* continueCutWorker(runtimes, publisher.stateFor, worker, lost));
         costs.push({ title: worker.title, threadId: worker.id, cutOff: cut, lost, continued });
       }
       const note = restartNote(costs);

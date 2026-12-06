@@ -5,12 +5,11 @@ import {
   type AgentSession,
   type AppTool,
   type OpenSessionOptions,
+  outwardLogFor,
 } from "@gram/agents";
 import {
-  type AgentCapabilities,
   type AgentEvent,
   type AgentKind,
-  type AgentModel,
   AgentUnavailable,
   AnswerUndelivered,
   AppToolError,
@@ -37,6 +36,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { McpCliShape } from "../connectors/mcp-cli.ts";
 import { AgentHosts } from "./agent-hosts.ts";
+import { FAKE_CAPABILITIES, FAKE_MODELS } from "./fake-agent-kit.ts";
+export { FAKE_CAPABILITIES } from "./fake-agent-kit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 type InterruptBehavior = "complete" | "hang" | "fail";
@@ -94,6 +95,11 @@ export interface FakeSession {
    * from anything that holds the thread's lock.
    */
   callTool(name: string, input: unknown): Effect.Effect<unknown, AppToolError>;
+  /**
+   * Writes the outward log line a harness that sees each call first writes before letting it run
+   * (`outwardLogFor`'s `starting`), as Claude's `PreToolUse` hook does; nothing streams with it.
+   */
+  outwardStarting(call: string, toolName: string, input: unknown): void;
 }
 
 export interface FakeAgentControlShape {
@@ -183,27 +189,6 @@ export interface FakeAgentControlShape {
 export class FakeAgentControl extends Context.Service<FakeAgentControl, FakeAgentControlShape>()(
   "@gram/server/FakeAgentControl",
 ) {}
-
-export const FAKE_CAPABILITIES: AgentCapabilities = {
-  fork: true,
-  rewind: "history",
-  steer: true,
-  steerInterrupt: true,
-  planMode: true,
-  approvalScopes: ["once", "session", "always"],
-  userQuestions: true,
-  costReporting: true,
-  perTurnModel: true,
-  reasoningEffort: false,
-  listSessions: false,
-  subagentStreams: false,
-  stopTasks: true,
-};
-
-const FAKE_MODELS: ReadonlyArray<AgentModel> = [
-  { id: "fake-opus", displayName: "Fake Opus (echo)", supportsEffort: false, isDefault: true },
-  { id: "fake-haiku", displayName: "Fake Haiku (echo)", supportsEffort: false },
-];
 
 export interface FakeAgentOptions {
   /**
@@ -444,6 +429,11 @@ export const makeFakeAgentAdapter = (
           }
           const queue = yield* Queue.unbounded<AgentEvent, Cause.Done>();
           const scope = yield* Effect.scope;
+          const outwardLog = outwardLogFor(
+            openOptions.outwardLog,
+            openOptions.model?.agent ?? "claude",
+          );
+          outwardLog.opened(true);
           const agentSessionId =
             resumeId !== undefined && openOptions.fork !== true
               ? resumeId
@@ -545,6 +535,7 @@ export const makeFakeAgentAdapter = (
             emit,
             end: (...events) => emit(...events).pipe(Effect.andThen(Queue.end(queue))),
             callTool,
+            outwardStarting: (call, toolName, input) => outwardLog.starting(call, toolName, input),
             completeTurn: (text = "done") => {
               const messageId = MessageId.make(`reply-${++replies}-${randomUUID().slice(0, 8)}`);
               return emit(

@@ -2198,6 +2198,54 @@ the terminal is open, a second after new output, and deletes it when the termina
 program ends, or its thread closes. A terminal whose thread or folder is gone stays gone, and so
 does one opened outside a thread. A joined machine keeps its own in its host folder.
 
+## Workers after a restart
+
+With **Resume workers on restart** on (Settings → Workspaces), a worker whose turn Gram's quit,
+crash or update cut off is asked once to carry on when Gram starts again. That note lists the
+outward steps Gram saw the cut-off turn start, so the worker doesn't push or comment twice:
+
+> In the cut-off turn, Gram saw: pushed feat/mail (went through). `gh pr create` started at 10:44
+> with no result: look at GitHub before repeating it. Other outward actions may have run that Gram
+> doesn't see (`gh api` and other `gh` commands, scripts, other connectors and tools): check
+> anything you did by other means before repeating it.
+
+When it saw none, it says "Gram saw no push, pull request or reply in the cut-off turn", with the
+same caveat: it never says nothing outward ran.
+
+What Gram sees: each push, pull request create, merge or close, release, workflow run and other
+`gh pr` command GitHub reacts to, by the outward gate's reading of a shell command, and each call
+of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`, `pr_resolve_thread`,
+`pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`. Each has when it started
+and whether it went through, failed, was refused or got no result. Its result is "started; result
+unknown" when the call's clean exit can't speak for it: a line that runs more than one command
+(`git push 2>&1 | tail`, `git push; gh pr create`), a command the harness moved to the background
+(which the restart then stopped), or a dry run (`--dry-run`, `git push -n`). A `gh pr merge` that
+exits cleanly is never called merged, since it may only have queued the merge, and `gh pr merge
+--auto` is named as asking GitHub to merge when ready. A push names its branch only when the
+command does.
+
+Claude Code, and Codex while it asks Gram about every command (Bypass under the outward gate),
+write each such shell command to a log on this machine and flush it to disk before letting it run:
+one small append and fsync per outward command, a few milliseconds on an SSD. Claude does the same
+for Gram's own outward tools; on Codex those are recorded as they stream, not before. So a crash
+between the start of a push and its first output still leaves it named, as started with no result.
+Once a write to the log fails, the session writes no more to it, and its turns fall back. Gram
+keeps the rest in `outward-turns.json`, also flushed at each change. Both live in its data folder,
+readable by your user only, and keep a command's program, subcommand and named branch but never the
+rest of its line. A turn's entry in `outward-turns.json` goes when the turn ends while Gram runs;
+the log grows by a line per outward command until the next start reads and removes it. Archiving
+the thread removes both.
+
+The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
+can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another
+machine, a session that didn't log each outward command before running it (Codex outside Bypass
+under the gate, OpenCode), Antigravity or Grok Build, a turn that handed work to a subagent whose
+calls its harness doesn't stream to Gram, or a session Gram left running in its host when it quit.
+
+Source: [the record](../packages/server/src/runtime/outward-turns.ts),
+[the log before a command runs](../packages/agents/src/outward-log.ts),
+[the note](../packages/server/src/orchestration/cut-outward.ts).
+
 ## Worktree storage and cleanup
 
 Settings → Storage lists every known repo's linked worktrees in five groups: in

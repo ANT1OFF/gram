@@ -41,6 +41,7 @@ import {
 } from "@gram/contracts";
 import { BACKGROUND_SETTLE } from "./session-restarts.ts";
 import { touchesRemote } from "./remote-commands.ts";
+import type { NoteOutward } from "./outward-chunks.ts";
 import { captureToolImageSource } from "../attachments/tool-image-source.ts";
 import { attachmentsDir } from "../attachments/attachments.ts";
 import { storeToolImage } from "../attachments/tool-images.ts";
@@ -128,6 +129,8 @@ export interface AgentEventsDeps {
     turn: Turn,
   ) => Effect.Effect<void>;
   readonly setCurrentCheckout: ThreadRuntimesShape["setCurrentCheckout"];
+  /** Keeps what the open turn's tool calls do outwardly, for a continuation after a restart. */
+  readonly noteOutward: NoteOutward;
 }
 
 /**
@@ -224,6 +227,7 @@ export const makeAgentEvents = ({
   reopenNow,
   beginBoundaryStop,
   setCurrentCheckout,
+  noteOutward,
 }: AgentEventsDeps) => {
   const healQueue = (rt: Runtime) =>
     Effect.gen(function* () {
@@ -529,6 +533,7 @@ export const makeAgentEvents = ({
           }
           yield* appendChunk(rt, event.messageId, idleCompactionMarker(rt, chunk));
           yield* stampToolTime(rt, event.messageId, chunk);
+          yield* noteOutward(rt, chunk);
           if (
             rt.turn !== undefined &&
             rt.open.get(event.messageId)?.nested === false &&

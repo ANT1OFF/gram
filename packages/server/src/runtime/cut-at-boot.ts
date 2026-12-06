@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ThreadId, TurnId } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,6 +10,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import type { ThreadStoreShape, TurnRecord } from "../persistence/thread-store.ts";
 import { ContinuationBudget } from "./continuation-budget.ts";
+import type { TurnHooksShape } from "./hooks.ts";
+import { OutwardTurns } from "./outward-turns.ts";
 
 /**
  * How long a turn a boot closed waits in the record for a boot that gets to tell of it. Past this,
@@ -124,8 +127,41 @@ export const closeAtBoot = (
   });
 
 /**
- * What this boot was given to carry across Gram's restarts: the cut-turn record and the
- * continuation budget, or none kept and a budget for this run where nothing provides them.
+ * Logs the turns this boot closed (`closeAtBoot`'s `closed`) and runs each one's end checkpoint
+ * (`TurnHooks.onTurnEnd`, `interrupted`); a checkpoint that fails is logged.
+ */
+export const endCutTurns = (
+  store: Pick<ThreadStoreShape, "getThread">,
+  hooks: Pick<TurnHooksShape, "onTurnEnd">,
+  closed: ReadonlyArray<CutTurn>,
+) =>
+  Effect.gen(function* () {
+    if (closed.length > 0) {
+      yield* Effect.logInfo("closed turns the previous run left open").pipe(
+        Effect.annotateLogs({ turns: closed.length }),
+      );
+    }
+    yield* Effect.forEach(
+      closed,
+      (turn) =>
+        store.getThread(turn.threadId).pipe(
+          Effect.flatMap((thread) =>
+            hooks.onTurnEnd(turn.threadId, turn.id, thread.checkout.path, "interrupted", false),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("end checkpoint for a cut-off turn failed").pipe(
+              Effect.annotateLogs({ threadId: turn.threadId, cause: Cause.pretty(cause) }),
+            ),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
+/**
+ * What this boot was given to carry across Gram's restarts: the cut-turn record, the continuation
+ * budget and the record of what each open turn did outwardly, or none kept and a budget for this
+ * run where nothing provides them.
  */
 export const bootRecordsHere = Effect.gen(function* () {
   const cutRecord =
@@ -133,5 +169,7 @@ export const bootRecordsHere = Effect.gen(function* () {
   const continuationBudget =
     Option.getOrUndefined(yield* Effect.serviceOption(ContinuationBudget)) ??
     ContinuationBudget.inMemory();
-  return { cutRecord, continuationBudget };
+  const outwardTurns =
+    Option.getOrUndefined(yield* Effect.serviceOption(OutwardTurns)) ?? OutwardTurns.off();
+  return { cutRecord, continuationBudget, outwardTurns };
 });

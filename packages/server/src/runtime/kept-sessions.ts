@@ -8,6 +8,7 @@ import * as Predicate from "effect/Predicate";
 import { LocalHostProcess } from "../host/local-process.ts";
 import { CutAtBootRecord } from "./cut-at-boot.ts";
 import { ContinuationBudget } from "./continuation-budget.ts";
+import { OutwardTurns } from "./outward-turns.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import type { KeepHooks, KeptSession } from "./host-agent-sessions.ts";
 
@@ -145,20 +146,26 @@ export const makeKeptSessions = (
   });
 
 /**
- * The turns a boot closed (`CutAtBootRecord`) and the continuation budget (`ContinuationBudget`),
- * kept in `dataDir` whenever the database is a file; for an in-memory database, whose threads
- * don't outlive the run either, nothing recorded and a budget for this run.
+ * The turns a boot closed (`CutAtBootRecord`), the continuation budget (`ContinuationBudget`) and
+ * what each open turn did outwardly (`OutwardTurns`), kept in `dataDir` whenever the database is a
+ * file; for an in-memory database, whose threads don't outlive the run either, nothing recorded and
+ * a budget for this run.
  */
 export const bootRecords = (
   dataDir: string,
   databaseFile: string,
-): Layer.Layer<CutAtBootRecord | ContinuationBudget> =>
+): Layer.Layer<CutAtBootRecord | ContinuationBudget | OutwardTurns> =>
   databaseFile === ":memory:"
-    ? Layer.merge(
+    ? Layer.mergeAll(
         Layer.succeed(CutAtBootRecord, CutAtBootRecord.off),
         Layer.sync(ContinuationBudget, ContinuationBudget.inMemory),
+        Layer.sync(OutwardTurns, OutwardTurns.off),
       )
-    : Layer.merge(CutAtBootRecord.layer(dataDir), ContinuationBudget.layer(dataDir));
+    : Layer.mergeAll(
+        CutAtBootRecord.layer(dataDir),
+        ContinuationBudget.layer(dataDir),
+        OutwardTurns.layer(dataDir),
+      );
 
 export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShape>()(
   "@gram/server/KeptSessions",
@@ -176,7 +183,11 @@ export class KeptSessions extends Context.Service<KeptSessions, KeptSessionsShap
     dataDir: string,
     keptTerminals: string | undefined,
     databaseFile: string,
-  ): Layer.Layer<KeptSessions | CutAtBootRecord | ContinuationBudget, never, LocalHostProcess> {
+  ): Layer.Layer<
+    KeptSessions | CutAtBootRecord | ContinuationBudget | OutwardTurns,
+    never,
+    LocalHostProcess
+  > {
     return Layer.merge(
       keptTerminals === undefined ? Layer.succeed(KeptSessions, off) : KeptSessions.layer(dataDir),
       bootRecords(dataDir, databaseFile),

@@ -29,13 +29,13 @@ import type {
   ThreadStatus,
   ThreadError,
   AgentFailure,
-  MachineIncident,
   MessageId,
   Thread,
   TurnEndReason,
   ThreadId,
   UsageSummary,
 } from "@gram/contracts";
+import { LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
 import { followSpendCap } from "./spend-cap-waits.ts";
 import {
   unavailableMessage,
@@ -61,6 +61,8 @@ import type { TurnHooksShape, CheckoutServiceShape } from "./hooks.ts";
 import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { TurnActivity } from "./turn-activity.ts";
 import type { FeedWriter } from "./feed-writer.ts";
+import type { OutwardTurnsShape } from "./outward-turns.ts";
+import { incidentAfter, withIncident, type MachineLostNote } from "./machine-incident.ts";
 
 /** What a thread's turns and status read and change beside its `Runtime`. */
 export interface TurnLifecycleDeps {
@@ -90,67 +92,12 @@ export interface TurnLifecycleDeps {
    */
   readonly awayMachine?: (thread: Thread) => string | undefined;
   readonly restoreGate?: ((thread: Thread) => "wait" | "blocked" | undefined) | undefined;
+  /**
+   * What each open turn does outwardly (`OutwardTurns`), begun with the turn and ended with it,
+   * except while Gram stops: a turn the stop cuts off keeps its record for the next boot.
+   */
+  readonly outward: Pick<OutwardTurnsShape, "begin" | "end">;
 }
-
-/** A session a joined machine took with it (`EndedEvent.lostMachine`): which, and what ran. */
-export interface MachineLostNote {
-  readonly machine: string;
-  readonly during?: string;
-}
-
-/**
- * The thread's machine incident after a failure at `at`: `lost` when the failure was a session the
- * machine took with it, `away` when the machine is offline now, and otherwise the one it had,
- * which only a completed turn or a resume clears. Never goes back from `lost` to `away`.
- */
-export const incidentAfter = (
-  thread: Pick<Thread, "machineIncident" | "savedWork" | "lastError">,
-  at: number,
-  lost: MachineLostNote | undefined,
-  away: string | undefined,
-): MachineIncident | undefined => {
-  const legacy = thread.lastError?.machineLost;
-  const kept: MachineIncident | undefined =
-    thread.machineIncident ??
-    (legacy === undefined
-      ? undefined
-      : {
-          at: legacy.at ?? thread.lastError!.at,
-          machine: legacy.machine,
-          state: "lost",
-          ...(legacy.during === undefined ? {} : { during: legacy.during }),
-        });
-  const machine = lost?.machine ?? away;
-  if (machine === undefined) return kept;
-  const state = lost !== undefined || kept?.state === "lost" ? "lost" : "away";
-  if (kept !== undefined && kept.machine === machine) {
-    const during = kept.during ?? lost?.during;
-    return { ...kept, state, ...(during === undefined ? {} : { during }) };
-  }
-  return {
-    at,
-    machine,
-    state,
-    ...(thread.savedWork === undefined ? {} : { saved: thread.savedWork.at }),
-    ...(lost?.during === undefined ? {} : { during: lost.during }),
-  };
-};
-
-/** `error` as kept while `incident` lasts: it says the machine was lost, and since when. */
-export const withIncident = (
-  error: ThreadError,
-  incident: MachineIncident | undefined,
-): ThreadError =>
-  incident === undefined
-    ? error
-    : {
-        ...error,
-        machineLost: {
-          machine: incident.machine,
-          ...(incident.during === undefined ? {} : { during: incident.during }),
-          at: incident.at,
-        },
-      };
 
 const WORK_STATUSES: ReadonlySet<AgentStatus> = new Set<AgentStatus>(["running", "compacting"]);
 
@@ -178,6 +125,7 @@ export const makeTurnLifecycle = ({
   clearPendingRequests,
   awayMachine,
   restoreGate,
+  outward,
 }: TurnLifecycleDeps) => {
   const settleDelivery = (rt: Runtime, outcome: "accepted" | SystemDeliveryFailure) =>
     Effect.suspend(() => {
@@ -557,6 +505,7 @@ export const makeTurnLifecycle = ({
       );
       const endUsage =
         turn.usage === undefined ? undefined : { ...turn.usage, lastRequestAt: turn.lastInputAt };
+      outward.end(rt.threadId, turn.id);
       yield* store.endTurn(turn.id, {
         endedAt,
         reason,
@@ -624,12 +573,13 @@ export const makeTurnLifecycle = ({
       rt.errorAtRest = undefined;
       yield* cancelIdleTimer(rt);
       const now = yield* Clock.currentTimeMillis;
+      const opening = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
       const turn: Turn = {
         id,
         startedAt: adopted?.startedAt ?? now,
         done: yield* Deferred.make<void>(),
         usage: undefined,
-        model: (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model,
+        model: opening.model,
         lastInputAt: now,
       };
       rt.turn = turn;
@@ -682,6 +632,13 @@ export const makeTurnLifecycle = ({
         }),
       );
       rt.touchedRemote = false;
+      outward.begin(
+        rt.threadId,
+        turn.id,
+        turn.model.agent,
+        sessionHostOf(opening) === LOCAL_HOST_ID,
+        now,
+      );
       if (adopted === undefined) yield* store.startTurn(rt.threadId, turn.id, now);
       return { turn, now };
     });
