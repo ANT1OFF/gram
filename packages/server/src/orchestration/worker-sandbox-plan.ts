@@ -2,6 +2,7 @@ import {
   type AppToolError,
   effectiveCheckout,
   hostOf,
+  type ModelRef,
   type Thread,
   type ThreadId,
   type WorkerPlacement,
@@ -11,6 +12,24 @@ import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 import type { WorkerSandbox } from "./tool-inputs.ts";
+
+/** What a spawn, or a move, asks the sandbox planner to place. */
+export interface SandboxAsk {
+  readonly title: string;
+  readonly feature: string;
+  readonly project: string;
+  readonly clientRequestId?: string | undefined;
+  readonly model?: string | undefined;
+  /** The model of a worker that exists already (a move): held to the provider's list as it is. */
+  readonly chosen?: ModelRef | undefined;
+  /** A joined machine named outright: one of workers' is placed on as `shareWith` is. */
+  readonly machine?: string | undefined;
+  /**
+   * The GitHub name of each repository the worker is briefed to work in (undefined for one not on
+   * GitHub), read only as a machine of its own is started for it (`repositoriesOfStart`).
+   */
+  readonly repositories?: Effect.Effect<ReadonlyArray<string | undefined>> | undefined;
+}
 
 /** What the sandbox planner is told when a machine it was to place a worker on was reclaimed. */
 export const reclaimedWords = (name: string) =>

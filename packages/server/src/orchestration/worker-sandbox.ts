@@ -6,7 +6,6 @@ import {
   type WorkerPacking,
   type WorkerPlacement,
   workerPackingOf,
-  type ModelRef,
 } from "@gram/contracts";
 import { packingAllowed } from "@gram/contracts/worker-packing-allowance";
 import * as Deferred from "effect/Deferred";
@@ -48,6 +47,7 @@ import {
 import { makeWorkerPlacement } from "./worker-placement.ts";
 import { placeShared } from "./worker-sandbox-shared.ts";
 import { makeWorkerAdmission } from "./worker-admission.ts";
+import { repositoriesOfStart } from "./worker-repositories.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
 import {
@@ -68,6 +68,7 @@ import {
   threadOfRequest,
   givingBack,
   refusedStart,
+  type SandboxAsk,
 } from "./worker-sandbox-plan.ts";
 export { givingBack, type SandboxPrepared } from "./worker-sandbox-plan.ts";
 
@@ -198,17 +199,7 @@ export const makeWorkerSandbox = ({
     };
     const workerSandbox = (
       caller: ThreadId,
-      input: {
-        readonly title: string;
-        readonly feature: string;
-        readonly project: string;
-        readonly clientRequestId?: string | undefined;
-        readonly model?: string | undefined;
-        /** The model of a worker that exists already (a move): held to the provider's list as it is. */
-        readonly chosen?: ModelRef | undefined;
-        /** A joined machine named outright: one of workers' is placed on as `shareWith` is. */
-        readonly machine?: string | undefined;
-      },
+      input: SandboxAsk,
       given: WorkerSandbox | undefined,
     ): Effect.Effect<
       | {
@@ -420,6 +411,7 @@ export const makeWorkerSandbox = ({
                         isolation: picks.isolation,
                         environment: picks.environment,
                         ...(offer === undefined ? {} : { sharing }),
+                        ...(yield* repositoriesOfStart(input.repositories, sharing)),
                       })
                       .pipe(Effect.onInterrupt(() => source.abandon(name, { unsettled: true })));
               if (started.kind === "refused")

@@ -349,10 +349,19 @@ named as `spawnedBy.placement`, and `list_workers` gives it on the worker's row.
 host, so the provider holds it to what the person and their organisation allow:
 
 - the server asks `POST /hosts/start` with `{ kind: "worker", owner, name, options: { orchestrator,
-  title, choices: { size?, architecture?, isolation?, environment? } } }` and no proof. `owner` is the owner of the
+  title, choices: { size?, architecture?, isolation?, environment? }, repositories? } }` and no proof. `owner` is the owner of the
   orchestrator's own host, never read from the call. `name` is `worker-` and 10 hex characters,
   the same for a retry of the same spawn, so a provider should treat a second ask for a name it
   holds as the same machine;
+- `repositories` is the repositories the machine is started for, so a provider may start it from a
+  disk prepared for them: GitHub's `owner/name` (as the repository's recorded `origin` spells it,
+  case included, which is how the machine's host names its clone) of each repository of the
+  workspace's that the worker is briefed to work in, its `project` and its `alsoIn`, at most 8.
+  A move to a new machine names those the worker has worktrees in. It is sent only for a machine
+  of the worker's own (`own`, `exclusive` or `dedicated`), never for a `shared` one, which later
+  workers bring other repositories to. It is left out when none is on GitHub, and when there are
+  more than 8 (never a list cut short). A repository outside the workspace isn't named: the start
+  comes before the user is asked to add it. A provider that doesn't know the field ignores it;
 - `200` starts it. The provider registers it on `/machines/provision` under that `name`, with
   `owner` and `onDemand: "worker"`, and the server waits up to five minutes for it to come online;
 - `409` is over the person's total: `{ message, asked?, inUse?, total?, machines? }`, CPU and memory

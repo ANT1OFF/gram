@@ -89,6 +89,7 @@ import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-word
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
 import { givingBack, makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
+import { spawnRepositories } from "./worker-repositories.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
 import { listWorkersTool } from "./list-workers-tool.ts";
@@ -194,7 +195,11 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               tool: "spawn_worker",
               message: "Give machine or sandbox, not both.",
             });
-          const placed = yield* workerSandbox(caller, asked, sandbox);
+          const repositories = spawnRepositories({ orchestration, store }, caller, [
+            asked.project,
+            ...(asked.alsoIn ?? []),
+          ]);
+          const placed = yield* workerSandbox(caller, { ...asked, repositories }, sandbox);
           const input =
             placed === undefined
               ? asked

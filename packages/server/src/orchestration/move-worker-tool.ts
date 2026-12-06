@@ -35,6 +35,7 @@ import { orchestratorsMachine, workerMachine } from "./service/spawning.ts";
 import { WorkerSandbox } from "./tool-inputs.ts";
 import type { MovingPlace, WorkerAdmission } from "./worker-admission.ts";
 import { givingBack } from "./worker-sandbox-plan.ts";
+import { workerRepositories } from "./worker-repositories.ts";
 
 const TOOL = "move_worker";
 const fail = (message: string) => new AppToolError({ tool: TOOL, message });
@@ -74,6 +75,7 @@ export interface MovePlanner {
       readonly clientRequestId?: string | undefined;
       readonly chosen?: Thread["model"] | undefined;
       readonly machine?: string | undefined;
+      readonly repositories?: Effect.Effect<ReadonlyArray<string | undefined>> | undefined;
     },
     given: WorkerSandbox | undefined,
   ): Effect.Effect<
@@ -465,6 +467,9 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
             clientRequestId: key,
             chosen: worker.model,
             machine: asked.machine,
+            repositories: Effect.map(store.listProjects, (projects) =>
+              workerRepositories(worker, projects),
+            ).pipe(Effect.orElseSucceed((): ReadonlyArray<string | undefined> => [])),
           },
           sandbox,
         ).pipe(Effect.mapError((error) => fail(error.message)));
