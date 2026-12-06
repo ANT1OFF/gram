@@ -29,6 +29,7 @@ import {
   type ServerEvent,
   type ThreadNotFound,
   type HostId,
+  type UserInput,
 } from "@gram/contracts";
 import type { MessageAccumulator } from "./message-accumulator.ts";
 import type { ThreadFeedItem } from "../events/event-hub.ts";
@@ -363,6 +364,12 @@ export interface Runtime {
    * at its next new part so what follows draws below the message (`splitAfterSteer`).
    */
   steerSplit: { readonly turnId: TurnId; readonly reply: MessageId } | undefined;
+  /**
+   * Input steered into a turn since its last tool result, with that turn: the agent took it, but
+   * reads it only once the tool calls under way return (`unreadInput`). A tool result empties it;
+   * one steered into a turn no longer open doesn't count.
+   */
+  unreadSteers?: Array<{ readonly turnId: TurnId; readonly input: UserInput }> | undefined;
   /** The agent's message id, by its reply split after a steer, to the message it streams into now. */
   readonly replyAliases: Map<MessageId, MessageId>;
   quiet: WorkerQuiet | undefined;

@@ -342,6 +342,7 @@ export const makeMessageQueue = ({
         return false;
       }
       turn.lastInputAt = yield* Clock.currentTimeMillis;
+      (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
       const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
       const reply =
         open !== undefined &&

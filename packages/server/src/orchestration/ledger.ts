@@ -437,7 +437,15 @@ const stateInputOf = (facts: WorkerFacts): WorkerStateInput => {
     status: facts.status,
     parked: thread.parked,
     completedReason: facts.completedReason,
-    ...(report === undefined ? {} : { lastReport: { state: report.state, at: report.at } }),
+    ...(report === undefined
+      ? {}
+      : {
+          lastReport: {
+            state: report.state,
+            at: report.at,
+            ...(report.unreadFrom === undefined ? {} : { unread: true }),
+          },
+        }),
     lastInputAt: memo?.lastInputAt,
     hasStartedTurn:
       memo?.started === true || facts.usage !== undefined || thread.sentTo !== undefined,
@@ -525,6 +533,12 @@ const entryOf = (
       : { limitWait: workerLimitWait(thread.limitWait) }),
     ...(report === undefined ? {} : { lastReport: report }),
     ...(stands ? { reportStands: true as const } : {}),
+    ...(report?.state === "done" &&
+    report.unreadFrom !== undefined &&
+    memo?.unreadAtTurnEnds !== undefined &&
+    memo.unreadAtTurnEnds === memo.turnEnds
+      ? { doneWithUnread: true as const }
+      : {}),
     pendingRequests: facts.pendingRequests,
     ...(pr === undefined ? {} : { pr }),
     ...(morePrs.length === 0 ? {} : { morePrs }),
@@ -816,11 +830,15 @@ export type CompactWorkerRow = Pick<WorkerLedgerEntry, "threadId" | "title" | "s
       | "compacting"
       | "moving"
       | "waitingOnAutomation"
+      | "doneWithUnread"
       | "machine"
       | "limitWait"
     >
   > & {
-    readonly lastReport?: Pick<WorkerReport, "state" | "at" | "summary" | "evidence"> & {
+    readonly lastReport?: Pick<
+      WorkerReport,
+      "state" | "at" | "summary" | "evidence" | "unreadFrom"
+    > & {
       /** The report states an interface, which `detail` quotes. */
       readonly hasInterface?: true;
     };
@@ -853,12 +871,14 @@ export const compactWorkerRow = (worker: WorkerLedgerEntry): CompactWorkerRow =>
       ? {}
       : { morePrs: worker.morePrs }),
     ...(worker.alsoIn === undefined || worker.alsoIn.length === 0 ? {} : { alsoIn: worker.alsoIn }),
+    ...(worker.doneWithUnread === true ? { doneWithUnread: true as const } : {}),
     ...(report === undefined
       ? {}
       : {
           lastReport: {
             state: report.state,
             at: report.at,
+            ...(report.unreadFrom === undefined ? {} : { unreadFrom: report.unreadFrom }),
             summary: clipped(report.summary, COMPACT_SUMMARY_MAX),
             ...(report.evidence === undefined ? {} : { evidence: report.evidence }),
             ...(report.interface === undefined ? {} : { hasInterface: true as const }),

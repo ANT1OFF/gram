@@ -111,6 +111,7 @@ import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
 import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
+import { unreadInputOf } from "./unread-input.ts";
 import { makeThreadLifecycle, makeCloseMethods } from "./thread-lifecycle.ts";
 import { makeAgentEvents } from "./agent-events.ts";
 import { SHARED_NAMED_STEER_WAIT, sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
@@ -1879,6 +1880,7 @@ const make = Effect.gen(function* () {
           Option.isNone(thread) ? Effect.succeed(undefined) : summary(thread.value),
         ),
       ),
+    unreadInput: unreadInputOf(store, runtimes),
     working: Effect.gen(function* () {
       const working: ThreadId[] = [];
       for (const rt of runtimes.values()) {

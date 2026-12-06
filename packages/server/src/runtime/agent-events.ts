@@ -357,6 +357,7 @@ export const makeAgentEvents = ({
             !(event.chunk.type === "tool-output-available" && event.chunk.preliminary === true)
           ) {
             rt.runningTools.delete(event.chunk.toolCallId);
+            rt.unreadSteers = undefined;
             if (rt.turn !== undefined) rt.turn.lastInputAt = rt.lastProgressAt;
           }
         }

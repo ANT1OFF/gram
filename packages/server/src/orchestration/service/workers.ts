@@ -6,6 +6,7 @@ import {
   type ThreadId,
   type LedgerPacking,
   ledgerPackingOf,
+  type UserInput,
   type WorkerReport,
   type WorkspaceState,
   type WorkspaceId,
@@ -161,6 +162,22 @@ export const withMachines = <
     };
   });
 
+/**
+ * Who wrote the input a worker's agent hasn't read yet, of the user and its orchestrator: the user
+ * by `author`, the orchestrator by the thread a message came from. A notice, a sibling's message
+ * and Gram's own words don't count.
+ */
+export const unreadSenders = (
+  unread: ReadonlyArray<UserInput>,
+  ...orchestrators: ReadonlyArray<ThreadId | undefined>
+): ReadonlyArray<"user" | "orchestrator"> => {
+  const user = unread.some((input) => input.author === "user");
+  const orchestrator = unread.some(
+    (input) => input.origin !== undefined && orchestrators.includes(input.origin.threadId),
+  );
+  return [...(user ? ["user" as const] : []), ...(orchestrator ? ["orchestrator" as const] : [])];
+};
+
 export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
   const {
     requireAuthority,
@@ -266,6 +283,14 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
       const worker = yield* findThread(workerId);
       const state = worker === undefined ? undefined : yield* listeningWorkspace(worker);
       if (worker === undefined || state === undefined) return undefined;
+      const unreadFrom =
+        input.state === "done"
+          ? unreadSenders(
+              yield* runtimes.unreadInput(workerId),
+              worker.spawnedBy?.threadId,
+              state.workspace.orchestratorThreadId,
+            )
+          : [];
       const report: WorkerReport = {
         threadId: workerId,
         state: input.state,
@@ -287,13 +312,16 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
         ...(input.learned === undefined ? {} : { learned: redactText(input.learned) }),
         ...(input.verify === undefined ? {} : { verify: input.verify }),
         ...(input.shared === undefined ? {} : { shared: input.shared }),
+        ...(unreadFrom.length === 0 ? {} : { unreadFrom }),
         at: yield* Clock.currentTimeMillis,
       };
       yield* store.addWorkerReport(state.workspace.id, report);
-      yield* updateMemo(state.workspace.id, workerId, (memo) => ({
+      yield* updateMemo(state.workspace.id, workerId, ({ unreadAtTurnEnds: _, ...memo }) => ({
         ...memo,
         userIntervened: false,
-        reportInTurn: true,
+        ...(unreadFrom.length === 0
+          ? { reportInTurn: true }
+          : { reportInTurn: false, unreadAtTurnEnds: memo.turnEnds }),
       }));
       yield* FiberMap.remove(holdTimers, workerId);
       yield* orchestrationChanged(state.workspace.id);

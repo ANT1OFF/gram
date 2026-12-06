@@ -103,6 +103,11 @@ workers, and those on one can read each other's files and share its memory and p
   left out. `app` is the running Gram's version, to tell whether a merged fix is live yet.
 - **`delivered`** means pushed or finished in a repo with no pull requests, not merged. A worker with
   several pull requests is merged only once none of them is open.
+- **"done, with a newer message unread"** (`doneWithUnread`, the report's `unreadFrom`): it reported
+  done while a message from you or the user still waited for it, queued or steered in after its last
+  tool result. It reads that next, so it isn't finished: don't merge on that report, move on or
+  archive it; wait for its next report. If it ends that turn without one, the row reads as any
+  worker that ended its turn without reporting.
 - Link a thread for the user as `[title](#threadId)`.
 
 ## Choose a monitor or a wake
