@@ -36,6 +36,7 @@ import {
   prepareOwnedAntigravityHome,
 } from "./gateway/antigravity-owned-home.ts";
 import { grokOwnedHome, prepareOwnedGrokHome } from "./gateway/grok-owned-home.ts";
+import { smokeOwnedReset } from "./gateway/owned-home.ts";
 import { GatewayCredentials } from "./gateway/credentials.ts";
 import { GitPlatformLive } from "./git/platform.ts";
 import { GitTurnHooksLive } from "./git/turn-hooks.ts";
@@ -290,6 +291,8 @@ const program = Effect.gen(function* () {
     const { text } = yield* Effect.promise(() => plainTail("emulator \x1b[1mok\x1b[0m", 1));
     if (text !== "emulator ok") return yield* Effect.die(`terminal emulator read "${text}"`);
     logger.info("terminal emulator loaded");
+    yield* Effect.tryPromise(() => smokeOwnedReset(config.dataDir)).pipe(Effect.orDie);
+    logger.info("owned-home reset ran");
   }
   const fronted = config.frontedIdentity !== undefined && (yield* embeddingEnabled);
   if (config.frontedIdentity !== undefined && !fronted)

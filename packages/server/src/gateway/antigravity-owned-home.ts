@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path";
+import { AgentUnavailable } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { envWithout, type Kept, resetOwnedHome } from "./owned-home.ts";
 
@@ -66,15 +67,16 @@ export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
  * the CLI rebuilds its own state, its built-in skills included, as on a first start. Its sign-in
  * stays in the OS keyring, or without one in the token file it keeps there, neither of which Gram
  * reads. `HOME` stays the person's, so the commands the
- * agent runs see it. Returns the environment to start Antigravity with.
+ * agent runs see it. Returns the environment to start Antigravity with, or fails
+ * with Antigravity's own `AgentUnavailable`, which refuses only its start, list or read.
  */
 export const prepareOwnedAntigravityHome = (
   dataDir: string,
   home: string,
   env: Readonly<Record<string, string>>,
-): Effect.Effect<Record<string, string>> =>
-  Effect.promise(async () => {
-    try {
+): Effect.Effect<Record<string, string>, AgentUnavailable> =>
+  Effect.tryPromise({
+    try: async () => {
       const realHome = env["HOME"] ?? home;
       await resetOwnedHome(
         {
@@ -96,10 +98,10 @@ export const prepareOwnedAntigravityHome = (
         resolve(realHome, ".gemini"),
       );
       return envWithout(env, isInheritedAntigravityConfig);
-    } catch (error) {
-      throw new Error(
-        `Gram could not prepare its Antigravity home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.gemini.`,
-        { cause: error },
-      );
-    }
+    },
+    catch: (error) =>
+      new AgentUnavailable({
+        agent: "antigravity",
+        message: `Gram could not prepare its Antigravity home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.gemini.`,
+      }),
   });

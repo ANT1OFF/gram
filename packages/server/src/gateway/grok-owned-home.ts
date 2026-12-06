@@ -1,5 +1,6 @@
 import { realPathOrOwned } from "@gram/git";
 import { join, resolve } from "node:path";
+import { AgentUnavailable } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { stringify } from "smol-toml";
 import { envWithout, type Kept, resetOwnedHome } from "./owned-home.ts";
@@ -137,15 +138,16 @@ export const ownedGrokConfig = (
  * start Gram empties that home of all but the sessions and the CLI's own bookkeeping
  * (`KEPT_GROK_STATE`) before writing its configuration again, so what a session wrote there (a
  * hook, a skill, an allow rule, a grant, a memory) never reaches the next one. Commands the agent
- * runs still see the person's `HOME`. Returns the environment to start Grok with.
+ * runs still see the person's `HOME`. Returns the environment to start Grok with, or fails
+ * with Grok's own `AgentUnavailable`, which refuses only its start, list or read.
  */
 export const prepareOwnedGrokHome = (
   dataDir: string,
   home: string,
   env: Readonly<Record<string, string>>,
-): Effect.Effect<Record<string, string>> =>
-  Effect.promise(async () => {
-    try {
+): Effect.Effect<Record<string, string>, AgentUnavailable> =>
+  Effect.tryPromise({
+    try: async () => {
       const realHome = env["HOME"] ?? home;
       const source = resolve(env["GROK_HOME"] ?? join(realHome, ".grok"));
       const target = grokOwnedHome(dataDir);
@@ -171,10 +173,10 @@ export const prepareOwnedGrokHome = (
         source,
       );
       return { ...envWithout(env, isInheritedGrokConfig), HOME: target, GROK_HOME: grokHome };
-    } catch (error) {
-      throw new Error(
-        `Gram could not prepare its Grok Build home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.grok.`,
-        { cause: error },
-      );
-    }
+    },
+    catch: (error) =>
+      new AgentUnavailable({
+        agent: "grok",
+        message: `Gram could not prepare its Grok Build home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.grok.`,
+      }),
   });

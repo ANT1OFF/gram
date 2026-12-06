@@ -76,8 +76,11 @@ export const SIGN_IN_MESSAGE =
 export interface GrokHostConfig {
   /** The `grok` executable; fails when it isn't installed. */
   readonly binary: Effect.Effect<string, AgentUnavailable>;
-  /** The user's login-shell environment, which the CLI runs in. */
-  readonly env: Effect.Effect<Readonly<Record<string, string | undefined>>>;
+  /**
+   * The user's login-shell environment, which the CLI runs in; fails when Grok's own home can't be
+   * prepared, which refuses only Grok's start.
+   */
+  readonly env: Effect.Effect<Readonly<Record<string, string | undefined>>, AgentUnavailable>;
   /** Starts an agent process; tests stand one in. */
   readonly start: (input: StartAcpAgent) => AcpConnection;
   readonly newMessageId: () => MessageId;
