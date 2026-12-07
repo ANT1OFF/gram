@@ -34,7 +34,7 @@
     "@streamdown/code": "2.0.1",
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-router": "catalog:",
-    "@tanstack/react-virtual": "3.14.28",
+    "@tanstack/react-virtual": "3.14.31",
     "ai": "catalog:",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
@@ -45,7 +45,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "shiki": "4.6.0",
-    "streamdown": "2.8.0",
+    "streamdown": "2.8.1",
     "uqr": "0.1.3",
     "zustand": "catalog:"
   },
