@@ -101,6 +101,43 @@ describe.skipIf(!hasGit)("Antigravity worker admission", () => {
       ),
   );
 
+  it.effect("starts an OpenCode worker in Bypass, and none under a Connectors list", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const orchestration = yield* Orchestration;
+        const { thread, listed } = yield* rosterAt(world, "full");
+        expect(listed[3]).not.toHaveProperty("unavailable");
+        const ask = (feature: string) =>
+          orchestration
+            .spawnWorker(thread.id, {
+              project: "shop",
+              feature,
+              title: "On OpenCode",
+              brief: "Do the work.",
+              model: "opencode:fake-opus",
+            })
+            .pipe(Effect.map((spawned) => spawned as Spawned));
+        const free = yield* ask("opencode-free");
+        expect(yield* store.getThread(free.threadId)).toMatchObject({
+          model: { agent: "opencode" },
+          mode: "bypassPermissions",
+        });
+        yield* store.updateWorkspace(thread.workspaceId!, (state) => ({
+          ...state,
+          charter: { ...state.charter, connectors: { deny: ["docs"] } },
+        }));
+        const narrowed = (yield* orchestration.listWorkers(thread.id, {})).workerModels;
+        expect(narrowed[3]).toHaveProperty("unavailable");
+        expect(narrowed[2]).not.toHaveProperty("unavailable");
+        const held = yield* ask("opencode-held");
+        expect((yield* store.getThread(held.threadId)).model.agent).toBe("claude");
+        const moved = yield* Effect.flip(orchestration.checkModelChange(held.threadId, OPENCODE));
+        expect(moved._tag).toBe("InvalidState");
+      }),
+    ),
+  );
+
   it.effect("says why under the decision hook at Full, and spawns no Antigravity worker", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

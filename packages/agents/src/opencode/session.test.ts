@@ -200,7 +200,7 @@ describe("the OpenCode host", () => {
       const host = yield* hostWith(stand);
       for (const lists of [{ mcpAllowlist: [] }, { mcpDenylist: ["docs"] }]) {
         const refused = yield* Effect.flip(host.open({ threadId: THREAD, cwd: "/w", ...lists }));
-        expect(refused.message).toContain("Connectors list can't narrow");
+        expect(refused._tag).toBe("AgentUnavailable");
       }
       expect(stand.started).toHaveLength(0);
       // A denylist that names nothing narrows nothing.

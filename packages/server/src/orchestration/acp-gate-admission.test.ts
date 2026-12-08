@@ -113,7 +113,7 @@ describe("an OpenCode worker and the workspace's connector set", () => {
     expect(narrowsConnectors({ connectors: { allow: [] } })).toBe(true);
     expect(verdictUnder("opencode", true)).toMatchObject({
       ok: false,
-      reason: expect.stringMatching(/Connectors list can't narrow/),
+      code: "not_admitted",
     });
     expect(narrowsConnectors({ connectors: { deny: [] } })).toBe(false);
     expect(narrowsConnectors({})).toBe(false);
