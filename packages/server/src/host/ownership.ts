@@ -38,7 +38,9 @@ export const RoutedFor = Context.Reference<Caller | undefined>("@gram/server/Rou
 /**
  * The capability the server's own work runs with: granted where the server starts (`main.ts`),
  * and to kept work the server wrote (`asRecorded`). Without it, and with no caller said, a fiber
- * is no one's: it reaches only machines open to every caller, never one started for someone.
+ * is no one's: it reaches only machines open to every caller, never one started for someone. A
+ * route or loop that takes a machine's id from a caller names that caller (`RoutedFor`), or it
+ * reaches and places as the server.
  */
 export const ServerWork = Context.Reference<boolean>("@gram/server/ServerWork", {
   defaultValue: () => false,
