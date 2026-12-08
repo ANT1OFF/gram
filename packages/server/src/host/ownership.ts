@@ -164,6 +164,17 @@ export const mayReach = (ownerOf: OwnerOf, hostId: HostId): Effect.Effect<boolea
 };
 
 /**
+ * Whether this fiber's caller may place new work on `hostId` by naming it: a machine open to every
+ * caller, the server's own work (`ServerWork`), or its owner's call. Narrower than `mayReach`: the
+ * person who reaches a machine beside its owner (`PairedMachine.person`) never places on it.
+ */
+export const mayPlaceOn = (ownerOf: OwnerOf, hostId: HostId): Effect.Effect<boolean> => {
+  const owner = ownerOf(hostId);
+  if (owner === undefined) return Effect.succeed(true);
+  return Effect.map(currentCaller, (caller) => caller === undefined || caller.person === owner);
+};
+
+/**
  * `reach` (a machine's host by id), refused for a machine this fiber's caller may not reach: the
  * door every route to a joined machine goes through (`WorkerHosts.get`, the session lookup).
  */

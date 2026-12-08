@@ -288,7 +288,9 @@ naming the person in `owner` and `onDemand: "personal"`. From then on:
   say) takes only those threads and their workers. It names its `owner` as every host started on
   demand does: a person's subject, or one no person signs in with, such as the run's own, with
   the one person who may reach it besides in `person`. With an owner of no person's, its threads
-  and their agents link to nothing of that person's;
+  and their agents link to nothing of that person's. New work is placed on it by name only by its
+  owner's threads and by the platform's own service call (`POST /threads/from-profile`), which
+  carries no person; the person in `person` reaches it and places nothing on it;
 - a worker goes on its orchestrator's machine: when it names none, and when it names "local" (this
   server runs nothing itself). It names another machine only if that machine is the same person's
   own; a machine started for other work, another person's, or (on a headless server) one that says

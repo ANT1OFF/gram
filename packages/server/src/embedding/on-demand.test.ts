@@ -9,6 +9,7 @@ import {
   callerPerson,
   MOVE_CHANGES_OWNER,
   RoutedFor,
+  ServerWork,
 } from "../host/ownership.ts";
 import { ownedRuntimes } from "../runtime/owned-runtimes.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
@@ -48,6 +49,8 @@ const machine = (
   ...over,
   id: id(over.id),
 });
+
+const callFor = (person: string | undefined) => Effect.provideService(RoutedFor, { person });
 
 describe("hosts provisioned on demand: placement", () => {
   const ada = machine({ id: "m-ada", owner: "ada", onDemand: "personal" });
@@ -102,6 +105,47 @@ describe("hosts provisioned on demand: placement", () => {
     expect(await place("ada", "m-grace")).toBe(NOT_YOUR_MACHINE);
     expect(await place(undefined, "m-grace")).toBe(NOT_YOUR_MACHINE);
     expect(await place("ada", "m-shared")).toBe("placed");
+  });
+
+  // A host an embedder starts for one run is owned by the run, a subject no person signs in with,
+  // and names the person the run acts for. The embedder's own service places the run's thread on
+  // it by name, in a call that carries no person.
+  it("lets the server's own work name a run's machine, and no person who isn't its owner", async () => {
+    const run = {
+      ...machine({ id: "m-run", owner: "run/3f9c", onDemand: "thread" }),
+      person: "ada",
+    };
+    const placement = headlessPlacement({ list: () => [run, shared] as never }, true);
+    const named = { kind: "newWorktree", hostId: id("m-run") } as never;
+    const place = (as: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>) =>
+      outcome(as(placeRequest(placement, named)).pipe(Effect.as("placed")));
+
+    expect(await place(asServer)).toBe("placed");
+    expect(await place(Effect.provideService(ServerWork, true))).toBe("placed");
+    // Its own threads' work (an orchestrator's spawn), made as the run.
+    expect(await place(callFor("run/3f9c"))).toBe("placed");
+
+    // Another person, and a caller who says nothing, are refused as before.
+    expect(await place(callFor("grace"))).toBe(NOT_YOUR_MACHINE);
+    expect(await place(Effect.provideService(ActingPerson, "grace"))).toBe(NOT_YOUR_MACHINE);
+    expect(await place((effect) => effect)).toBe(NOT_YOUR_MACHINE);
+    // A call with no signed-in person isn't the server's, even on a fiber the server started.
+    expect(
+      await place((effect) =>
+        effect.pipe(callFor(undefined), Effect.provideService(ServerWork, true)),
+      ),
+    ).toBe(NOT_YOUR_MACHINE);
+    // Nor is a person's call, which stays theirs there.
+    expect(
+      await place((effect) =>
+        effect.pipe(
+          Effect.provideService(ActingPerson, "grace"),
+          Effect.provideService(ServerWork, true),
+        ),
+      ),
+    ).toBe(NOT_YOUR_MACHINE);
+    // The person a run acts for reaches its machine, and never places new work on it.
+    expect(await place(callFor("ada"))).toBe(NOT_YOUR_MACHINE);
   });
 });
 
