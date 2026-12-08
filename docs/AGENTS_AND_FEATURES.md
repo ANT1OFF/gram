@@ -382,7 +382,8 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 ## Accounts, models and speed
 
-Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads (see
+Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
+where the workspace is at Full autonomy, workers (see
 [Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
@@ -476,10 +477,11 @@ from one session reaches the next.
 Grok keeps the conversation; Gram resumes it by id after a restart. Models and their efforts are
 the ones the CLI lists. Each turn reports its tokens, reasoning tokens and context, and a price
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
-threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
-another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is. Admitted,
-it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
+threads and workers: it takes no orchestrator or memory-update role, can't hand its session to
+another agent, and runs on no gateway profile. A deployment can admit it as orchestrator too with `GRAM_ROLE_AGENTS=grok`; see
+[the embedded web app](EMBEDDED_WEB_APP.md). As a worker it runs only at Full autonomy, as Antigravity
+does and for the same reason, and OpenCode workers are held to the same rule: under a gate
+OpenCode asks before a shell command, but in Bypass a connector's call runs unasked. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
 and its past sessions all work as for the other agents. What the shared ACP harness shows besides

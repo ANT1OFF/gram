@@ -54,7 +54,7 @@ describe("gatedRoleRefusal", () => {
     "$agent $name under $gate (hooked $hooked)",
     ({ agent, name, thread, gate, hooked }) => {
       const refused = gatedRoleRefusal({ ...thread, model: { agent, model: "m" } }, gate, hooked);
-      const ungateable = agent === "antigravity" || agent === "grok";
+      const ungateable = agent === "antigravity" || agent === "grok" || agent === "opencode";
       const role = name === "worker" || name === "orchestrator";
       expect(refused !== undefined).toBe(ungateable && role && gate !== undefined);
     },

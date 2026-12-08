@@ -108,20 +108,23 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles, Antigravity the worker role, and the
- * agents a deployment adds (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file
- * bridge. Codex requires an isolated gateway home for outward approval enforcement; its Dreams use
- * guided native permissions rather than a file-only guarantee. Antigravity holds no outward gate
- * (`holdsNoGate`), so it works only where none applies: at Full autonomy, with no decision hook on
- * (`workerModelVerdict`, and `gatedRoleRefusal` at every session open). It runs on Gram's own
- * config folder with inherited overrides stripped, and refuses a folder's runnable
- * customizations. Grok Build stays opt-in: an approval it is given for always outlives the
- * worker's session in the config every Gram Grok session shares. Server app-tool approval, thread
- * audience, ownership and confirmed system delivery remain authoritative.
+ * Codex and Claude Code take executable orchestration roles; Antigravity, Grok Build and OpenCode
+ * the worker role; and the agents a deployment adds (`ROLE_AGENTS`) the orchestrator's too. Claude
+ * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
+ * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
+ * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
+ * work only where none applies: at Full autonomy, with no decision hook on (`workerModelVerdict`,
+ * and `gatedRoleRefusal` at every session open). Antigravity and Grok Build run on a config folder
+ * of Gram's own, reset at each start, so no grant or rule from one session reaches the next:
+ * Grok's cards offer no grant past its session (`GROK_CAPABILITIES.approvalScopes`). OpenCode
+ * runs on the person's own config, as Claude Code does. Server app-tool approval, thread audience,
+ * ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
   orchestrator: ["claude", "codex", ...ROLE_AGENTS],
-  worker: [...new Set<AgentKind>(["claude", "codex", "antigravity", ...ROLE_AGENTS])],
+  worker: [
+    ...new Set<AgentKind>(["claude", "codex", "antigravity", "grok", "opencode", ...ROLE_AGENTS]),
+  ],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
@@ -669,7 +672,7 @@ export const workerModelUnavailable = (
 ): string | undefined => {
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
-    return `${kindName(model.agent)} can't run as a worker; choose Codex, Claude Code or Antigravity in Settings → Workspaces`;
+    return `${kindName(model.agent)} can't run as a worker; choose another agent in Settings → Workspaces`;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {

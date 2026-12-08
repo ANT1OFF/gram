@@ -297,10 +297,10 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** Antigravity is offered for workers without any option.
-`roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside Claude Code and Codex
-where a workspace's orchestrator and workers are picked; list either or both. The server decides:
-it admits each to those roles only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
+**More agents for the roles.** Antigravity, Grok Build and OpenCode are offered for workers
+without any option. `roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside
+Claude Code and Codex where a workspace's orchestrator is picked; list either or both. The server
+decides: it admits each as orchestrator only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
 `antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
 autonomy and never under your decision hook, which gates every session: neither can enforce the
 outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
