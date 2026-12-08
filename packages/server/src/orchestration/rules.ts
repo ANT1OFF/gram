@@ -122,9 +122,7 @@ export type OrchestrationRole = ThreadRole | "worker";
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
   orchestrator: ["claude", "codex", ...ROLE_AGENTS],
-  worker: [
-    ...new Set<AgentKind>(["claude", "codex", "antigravity", "grok", "opencode", ...ROLE_AGENTS]),
-  ],
+  worker: ["claude", "codex", "antigravity", "grok", "opencode"],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
@@ -139,7 +137,7 @@ export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKin
  * would answer a push in the user's place. Nor does a gateway profile's (`gateway`), where nobody has
  * checked that the reviewer's own model resolves; if it didn't, every request would be denied.
  * Anywhere else Codex's `auto` would be its sandboxed on-request policy, where every network need
- * is a card.
+ * is a card. OpenCode has no Auto at all: its `auto` asks before every act, as its `default` does.
  */
 export const hasAuto = (
   kind: AgentKind,
@@ -149,7 +147,9 @@ export const hasAuto = (
     readonly gateway?: boolean;
   },
 ): boolean =>
-  kind !== "codex" || (input.gate === undefined && input.autoReviewReady && input.gateway !== true);
+  kind !== "opencode" &&
+  (kind !== "codex" ||
+    (input.gate === undefined && input.autoReviewReady && input.gateway !== true));
 
 const DREAM_NEEDS_NO_GATE: ReadonlyArray<AgentKind> = [];
 
@@ -299,6 +299,25 @@ export const mcpListsFor = (input: {
 };
 
 /**
+ * Whether a workspace's connector set leaves any server out. An OpenCode session loads the MCP
+ * servers of the person's own OpenCode config, which no list of Gram's can narrow, so a worker on
+ * it can't be held to such a set and isn't started under one (`openCodeUnderConnectorSet`).
+ */
+export const narrowsConnectors = (charter: Pick<OrchestratorCharter, "connectors">): boolean => {
+  const set = connectorSetOf(charter);
+  return set !== undefined && ("allow" in set || set.deny.length > 0);
+};
+
+/** Why a worker on `agent` can't run under a connector set that narrows, as a line ending in its fix. */
+export const openCodeUnderConnectorSet = (
+  agent: AgentKind,
+  narrowed: boolean,
+): string | undefined =>
+  agent === "opencode" && narrowed
+    ? "OpenCode loads the MCP servers of your own OpenCode config, which this workspace's Connectors list can't narrow; clear that list in Settings → Workspaces, or choose another agent"
+    : undefined;
+
+/**
  * What an orchestrator does to a worker it spawned itself without a card, at every level of
  * autonomy, because it moves nothing off the machine: restarting its session. It is `isDelegated`,
  * and a pause takes it away like everything else an orchestrator does on its own.
@@ -429,7 +448,7 @@ export const startModeFor = (
   kind: AgentKind,
   settings: Settings,
   charter: Pick<OrchestratorCharter, "workerMode"> = {},
-  auto: boolean = kind !== "codex",
+  auto: boolean = kind !== "codex" && kind !== "opencode",
 ): PermissionMode => {
   const mode = startMode(settings, charter);
   return !auto && mode === "auto" ? "bypassPermissions" : mode;
@@ -650,6 +669,8 @@ export interface RosterContext {
   readonly gated?: boolean | undefined;
   /** The adapter can prepare a native login home with Gram's prompt rules. */
   readonly gateReady?: boolean | undefined;
+  /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
+  readonly connectorsNarrowed?: boolean | undefined;
 }
 
 const isGatewayKind = (agent: AgentKind): boolean => agent === "codex";
@@ -673,6 +694,8 @@ export const workerModelUnavailable = (
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
     return `${kindName(model.agent)} can't run as a worker; choose another agent in Settings → Workspaces`;
+  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
+  if (unheld !== undefined) return unheld;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {
@@ -791,6 +814,8 @@ export const workerModelVerdict = (
     readonly autonomy: Autonomy;
     /** The decision hook is on: every session it opens is gated (`gatedRoleRefusal`). */
     readonly hooked?: boolean | undefined;
+    /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
+    readonly connectorsNarrowed?: boolean | undefined;
   },
 ): WorkerModelVerdict => {
   const { model, autonomy } = input;
@@ -801,6 +826,8 @@ export const workerModelVerdict = (
       reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
+  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
+  if (unheld !== undefined) return { ok: false, code: "not_admitted", reason: `${unheld}.` };
   const hooked = input.hooked === true && holdsNoGate(model.agent);
   const needs = hooked ? "harness" : gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
   if (needs === "harness")

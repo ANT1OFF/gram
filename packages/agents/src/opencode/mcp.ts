@@ -30,7 +30,8 @@ const entryOf = (server: SessionMcpServer) =>
  * bearer read from `APP_TOOLS_AUTH_ENV`), the session's one `mcpServer`, and its shared servers
  * (`sharedServersFor`). `undefined` when there are none. Only for a server of the thread's
  * own: the bearer binds every call to that thread, so a server other threads share never gets it.
- * The user's own `~/.config/opencode` still loads under it, and the lists can't narrow that.
+ * The user's own `~/.config/opencode` still loads under it, and the lists can't narrow that, so a
+ * session opened under lists that narrow is refused (`open`).
  *
  * A shared server that carries a value or a proxy token is never here: OpenCode starts every MCP
  * server, LSP and formatter with its whole environment, this config included (`valuesWithheld`).

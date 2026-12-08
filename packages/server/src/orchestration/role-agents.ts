@@ -14,5 +14,5 @@ export const roleAgentsFrom = (value: string | undefined): ReadonlyArray<AgentKi
     (value ?? "").split(",").some((entry) => entry.trim().toLowerCase() === agent),
   );
 
-/** The agents this deployment's `GRAM_ROLE_AGENTS` adds to the roles. */
+/** The agents this deployment's `GRAM_ROLE_AGENTS` adds to the orchestrator role. */
 export const ROLE_AGENTS = roleAgentsFrom(process.env["GRAM_ROLE_AGENTS"]);

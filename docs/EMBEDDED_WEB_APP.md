@@ -304,7 +304,12 @@ decides: it admits each as orchestrator only when it runs with it in `GRAM_ROLE_
 `antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
 autonomy and never under your decision hook, which gates every session: neither can enforce the
 outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
-person's clears their calls. Read once, at mount.
+person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode
+config, with its providers, MCP servers and their sign-ins, plugins and rules; only a repository's
+`opencode.json` is kept out. So an OpenCode worker is refused in a workspace whose Connectors
+list leaves servers out, which that config would ignore, and it starts in Bypass, having no Auto.
+To keep these three off as workers, turn your decision hook on, or list no models for them where
+your machines' models are listed. Read once, at mount.
 
 **The compact sidebar.** Mounted on a server with hosted features on, the compact sidebar is a
 quiet strip of what the open one holds, in its order: your switcher, Needs you (a dot while
