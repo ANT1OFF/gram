@@ -10,13 +10,18 @@ import { useEmbedShell } from "@/embed/store";
 export const ADMITTED_AGENTS: readonly AgentKind[] = ["claude", "codex"];
 
 /** The agent kinds that may work, as the server's `ADMITTED.worker` has them. */
-export const WORKER_AGENTS: readonly AgentKind[] = [...ADMITTED_AGENTS, "antigravity"];
+export const WORKER_AGENTS: readonly AgentKind[] = [
+  ...ADMITTED_AGENTS,
+  "antigravity",
+  "grok",
+  "opencode",
+];
 
 /**
  * Agents whose outward approval gate has harness-wide gaps (the server's `holdsNoGate`): a worker
  * on one runs only at Full autonomy.
  */
-export const FULL_ONLY_AGENTS: readonly AgentKind[] = ["antigravity", "grok"];
+export const FULL_ONLY_AGENTS: readonly AgentKind[] = ["antigravity", "grok", "opencode"];
 
 /** A role's agents, with the ones an embedding app adds where its server admits them. */
 export const admittedAgents = (

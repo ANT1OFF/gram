@@ -21,9 +21,14 @@ const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
   ],
   grok: [
     "Uses your local Grok Build login (`grok login`), in a home of Gram's own that shares only that sign-in: none of your own Grok config, MCP servers, plugins or hooks reach it.",
-    "An approval card offers once, and the session or always grants Grok Build offers for that call. Under the outward gate it always asks, whatever the mode.",
+    "An approval card offers once, or for the session where Grok Build offers that; no grant outlasts the session. Under the outward gate it always asks, whatever the mode.",
     "Grok Build reports its tokens and a price it works out.",
     "Works only at Full autonomy: it can't enforce Gram's outward approval gate for actions through external connectors.",
+  ],
+  opencode: [
+    "Uses your own OpenCode config and sign-ins: its providers, MCP servers, plugins and rules all reach it. A repository's own `opencode.json` doesn't.",
+    "A worker on it runs only at Full autonomy, and starts in Bypass, since OpenCode has no Auto: under the outward gate it asks before a shell command, but a connector's call runs unasked.",
+    "A worker on it isn't started in a workspace with a Connectors list, which can't narrow the MCP servers of your own OpenCode config.",
   ],
 };
 

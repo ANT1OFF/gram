@@ -38,6 +38,7 @@ import {
   type OpenCodePermissionReply,
   type OpenCodePermissionRule,
 } from "./protocol.ts";
+import { narrowsMcp } from "../mcp-lists.ts";
 import { openCodeMcpFor, withMcp, type OpenCodeMcp } from "./mcp.ts";
 import type { OpenCodeServer, StartOpenCodeServer } from "./server.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -361,6 +362,12 @@ export const makeOpenCodeHost = (
         if (options.dreamFilesOnly === true || options.confineWrites === true)
           return yield* Effect.fail(
             unavailable("OpenCode can't keep a session's writes, shell and network bounded."),
+          );
+        if (narrowsMcp(options))
+          return yield* Effect.fail(
+            unavailable(
+              "OpenCode loads the MCP servers of your own OpenCode config, which this workspace's Connectors list can't narrow. Clear that list in Settings → Workspaces, or switch this thread to another agent.",
+            ),
           );
         const mcp = openCodeMcpFor(options);
         const owner =

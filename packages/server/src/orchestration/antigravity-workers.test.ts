@@ -40,6 +40,7 @@ type Spawned = { readonly threadId: ThreadId; readonly warning?: string };
 const CLAUDE = { agent: "claude", model: "fake-opus", default: true } as const;
 const ANTIGRAVITY = { agent: "antigravity", model: "fake-opus" } as const;
 const GROK = { agent: "grok", model: "fake-opus" } as const;
+const OPENCODE = { agent: "opencode", model: "fake-opus" } as const;
 
 /** An orchestrator whose workers may be Claude Code, Antigravity or Grok Build, as it lists them. */
 const rosterAt = (world: Parameters<typeof openOrchestrator>[0], autonomy: "full") =>
@@ -49,44 +50,55 @@ const rosterAt = (world: Parameters<typeof openOrchestrator>[0], autonomy: "full
     const { thread, workspaceId } = yield* openOrchestrator(world);
     yield* store.updateWorkspace(workspaceId, (state) => ({
       ...state,
-      charter: { ...DEFAULT_CHARTER, autonomy, workerModels: [CLAUDE, ANTIGRAVITY, GROK] },
+      charter: {
+        ...DEFAULT_CHARTER,
+        autonomy,
+        workerModels: [CLAUDE, ANTIGRAVITY, GROK, OPENCODE],
+      },
     }));
     return { thread, listed: (yield* orchestration.listWorkers(thread.id, {})).workerModels };
   });
 
 describe.skipIf(!hasGit)("Antigravity worker admission", () => {
-  it.effect("is available at Full, says it needs Full elsewhere, and leaves Grok Build out", () =>
-    inServer((world) =>
-      Effect.gen(function* () {
-        const full = yield* rosterAt(world, "full");
-        expect(full.listed[1]).not.toHaveProperty("unavailable");
-        expect(full.listed[2]?.unavailable).toMatch(/Grok Build can't run as a worker/);
-        for (const autonomy of ["publish", "supervised"] as const) {
-          const store = yield* ThreadStore;
-          const orchestration = yield* Orchestration;
-          yield* store.updateWorkspace(full.thread.workspaceId!, (state) => ({
-            ...state,
-            charter: { ...state.charter, autonomy },
-          }));
-          const listed = (yield* orchestration.listWorkers(full.thread.id, {})).workerModels;
-          expect(listed[0]).not.toHaveProperty("unavailable");
-          expect(listed[1]?.unavailable).toMatch(
-            /^needs Full autonomy: Antigravity cannot enforce/,
-          );
-          const spawned = (yield* orchestration.spawnWorker(full.thread.id, {
-            project: "shop",
-            feature: `fallback-${autonomy}`,
-            title: "Fall back",
-            brief: "Do the work.",
-            model: "antigravity:fake-opus",
-          })) as Spawned;
-          expect(spawned.warning).toMatch(
-            /antigravity:fake-opus is unavailable here \(needs Full autonomy.*so this worker runs on/,
-          );
-          expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
-        }
-      }),
-    ),
+  it.effect(
+    "is available at Full, as Grok Build and OpenCode are, and says each needs Full elsewhere",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const full = yield* rosterAt(world, "full");
+          expect(full.listed[1]).not.toHaveProperty("unavailable");
+          expect(full.listed[2]).not.toHaveProperty("unavailable");
+          expect(full.listed[3]).not.toHaveProperty("unavailable");
+          for (const autonomy of ["publish", "supervised"] as const) {
+            const store = yield* ThreadStore;
+            const orchestration = yield* Orchestration;
+            yield* store.updateWorkspace(full.thread.workspaceId!, (state) => ({
+              ...state,
+              charter: { ...state.charter, autonomy },
+            }));
+            const listed = (yield* orchestration.listWorkers(full.thread.id, {})).workerModels;
+            expect(listed[0]).not.toHaveProperty("unavailable");
+            expect(listed[1]?.unavailable).toMatch(
+              /^needs Full autonomy: Antigravity cannot enforce/,
+            );
+            expect(listed[2]?.unavailable).toMatch(
+              /^needs Full autonomy: Grok Build cannot enforce/,
+            );
+            expect(listed[3]?.unavailable).toMatch(/^needs Full autonomy: OpenCode cannot enforce/);
+            const spawned = (yield* orchestration.spawnWorker(full.thread.id, {
+              project: "shop",
+              feature: `fallback-${autonomy}`,
+              title: "Fall back",
+              brief: "Do the work.",
+              model: "antigravity:fake-opus",
+            })) as Spawned;
+            expect(spawned.warning).toMatch(
+              /antigravity:fake-opus is unavailable here \(needs Full autonomy.*so this worker runs on/,
+            );
+            expect((yield* store.getThread(spawned.threadId)).model.agent).toBe("claude");
+          }
+        }),
+      ),
   );
 
   it.effect("says why under the decision hook at Full, and spawns no Antigravity worker", () =>

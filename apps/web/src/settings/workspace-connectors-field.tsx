@@ -65,7 +65,9 @@ export function WorkspaceConnectorsField({
         <p>
           List a server by its name (parse), or a claude.ai connector by its address
           (https://mcp.example.invalid/teams; * matches anything). Claude Code and Codex threads are
-          all held to it; a running thread picks a change up once it is idle.
+          all held to it; a running thread picks a change up once it is idle. An OpenCode worker
+          loads your own OpenCode config, which this list can't narrow, so none starts while a list
+          is set.
         </p>
       }
       keywords={["mcp", "connectors", "allowlist", "denylist", "claude.ai", "tools", "servers"]}

@@ -103,6 +103,7 @@ import {
   hasAuthority,
   isDelegated,
   kindName,
+  narrowsConnectors,
   refusal,
   workerModelUnavailable,
   hasAuto,
@@ -645,6 +646,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
             customModels: customModelsOf(settings, model.agent).map((each) => each.id),
             gated: gateOfAutonomy(autonomyOf(charter)) !== undefined,
             gateReady: yield* nativeGateReady(model.agent),
+            connectorsNarrowed: narrowsConnectors(charter),
           };
           const mode = startModeFor(
             model.agent,

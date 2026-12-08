@@ -194,6 +194,21 @@ describe("the OpenCode host", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("opens no session under MCP lists that narrow, which its own config would ignore", () =>
+    Effect.gen(function* () {
+      const stand = standIn();
+      const host = yield* hostWith(stand);
+      for (const lists of [{ mcpAllowlist: [] }, { mcpDenylist: ["docs"] }]) {
+        const refused = yield* Effect.flip(host.open({ threadId: THREAD, cwd: "/w", ...lists }));
+        expect(refused.message).toContain("Connectors list can't narrow");
+      }
+      expect(stand.started).toHaveLength(0);
+      // A denylist that names nothing narrows nothing.
+      yield* host.open({ threadId: THREAD, cwd: "/w", mcpDenylist: [] });
+      expect(stand.started).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.live(
     "gives a thread's own server Gram's app tools and its MCP servers, the bearer by name",
     () =>
