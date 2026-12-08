@@ -366,7 +366,7 @@ export const makeOpenCodeHost = (
         if (narrowsMcp(options))
           return yield* Effect.fail(
             unavailable(
-              "OpenCode loads the MCP servers of your own OpenCode config, which this workspace's Connectors list can't narrow. Clear that list in Settings → Workspaces, or switch this thread to another agent.",
+              "This thread's MCP servers are limited to a list, which OpenCode can't be held to: it loads the servers of your own OpenCode config. Switch this thread to another agent, or lift the list (a workspace's is its Connectors, in Settings → Workspaces).",
             ),
           );
         const mcp = openCodeMcpFor(options);
