@@ -331,6 +331,11 @@ export interface HostedDeviceView {
     /** The server's own words. */
     readonly name: string;
     readonly signedIn: boolean;
+    /**
+     * Its sign-in on this computer ended (the server ended it, or none was kept): signed out until
+     * the person signs in again, unlike a server not reached yet. Absent from shells older than it.
+     */
+    readonly ended?: true;
     readonly paused: boolean;
     readonly problem?: string;
     /** It takes threads moved from this computer. Absent from shells older than it. */

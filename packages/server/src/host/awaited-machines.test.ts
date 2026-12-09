@@ -5,6 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { makeStopMarks, RESUME_STALL_MS } from "./stop-marks.ts";
 import { stopStatus } from "./stop-resume.ts";
+import type { SignedOut } from "./remote-hosts.ts";
 import { awaitedMachines, type WorkerHost } from "./worker-host.ts";
 
 // A session about to open on a joined machine that was stopped and started on another disk waits
@@ -15,6 +16,7 @@ const HOST = { id: ID } as unknown as WorkerHost;
 
 const setup = (embedding = true, via?: string) => {
   let online = true;
+  let signedOut: SignedOut | undefined;
   const stops = makeStopMarks();
   const get = (id: HostId) =>
     online
@@ -25,11 +27,21 @@ const setup = (embedding = true, via?: string) => {
     {
       machines: { get: () => ({ confirmedAt: 1, name: "The worker", via }) } as never,
       stops,
+      signedOutOf: () => signedOut,
     },
     { getSettings: Effect.succeed({ hosting: { enabled: embedding } } as never) },
     60_000,
   );
-  return { stops, forSession, away: () => (online = false), back: () => (online = true) };
+  return {
+    stops,
+    forSession,
+    away: () => (online = false),
+    back: () => (online = true),
+    /** A call for the machine was refused: this computer is signed out of its server. */
+    refusedSignedOut: (why: string) => {
+      signedOut = { since: 1, why, told: (signedOut?.told ?? 0) + 1 };
+    },
+  };
 };
 
 describe("a session on a machine started again after a stop", () => {
@@ -96,6 +108,30 @@ describe("a session on a machine started again after a stop", () => {
         stops.settle(ID, generation);
         stops.resumed(ID, generation);
         expect(yield* forSession(ID)).toBe(HOST);
+      }),
+    ),
+  );
+
+  it.effect("ends at once, saying so, when a start is refused as this computer is signed out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { stops, forSession, away, refusedSignedOut } = setup(true, "https://hosted.example");
+        away();
+        stops.stopped(ID, []);
+        stops.away(ID);
+        // Said by an earlier wait's wake: this one asks again rather than end on it.
+        refusedSignedOut("This computer is signed out of Hosted. Sign in again.");
+        const opening = yield* Effect.forkScoped(Effect.flip(forSession(ID)));
+        yield* TestClock.adjust("2 seconds");
+        expect(opening.pollUnsafe()).toBeUndefined();
+        expect(stops.wanted(ID)).toBe(true);
+        refusedSignedOut("This computer is signed out of Hosted. Sign in again.");
+        yield* TestClock.adjust("1 second");
+        const failed = yield* Fiber.join(opening);
+        expect(failed).toMatchObject({ hostId: ID, _tag: "HostUnavailable" });
+        expect(failed.message).toContain("This computer is signed out of Hosted. Sign in again.");
+        expect(failed.message).not.toMatch(/not ready within/);
+        expect(stops.wanted(ID)).toBe(false);
       }),
     ),
   );

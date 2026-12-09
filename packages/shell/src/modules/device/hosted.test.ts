@@ -660,6 +660,86 @@ describe("a hosted server", () => {
     expect(await renewal).toMatchObject({ ok: false, signedOut: true });
   });
 
+  it("keeps the refresh token a renewal under way at quit rotates, and starts none after", async () => {
+    const { discovery, tokens } = await signedIn();
+    const held = Promise.withResolvers<void>();
+    const saved: Array<string> = [];
+    let asked = false;
+    const keeper = makeTokenKeeper({
+      discovery,
+      key,
+      subject: tokens.subject,
+      refreshToken: tokens.refreshToken ?? "",
+      saveRefreshToken: async (token) => {
+        saved.push(token);
+      },
+      fetch: async (input, init) => {
+        asked = true;
+        await held.promise;
+        return fetch(input, init);
+      },
+      now,
+    });
+    const renewing = keeper.token("workspaces");
+    await waitFor(() => asked);
+    // The quit begins while the renewal is with the server; its answer comes after. What the
+    // keychain holds as the wait ends is all a process that exits then keeps.
+    const quitting = keeper.settle(1_000).then(() => [...saved]);
+    held.resolve();
+    expect(await quitting).toHaveLength(1);
+    expect((await renewing).ok).toBe(true);
+    expect(saved).toHaveLength(1);
+    expect(keeper.unsaved()).toBe(false);
+    const refreshes = fake.state.refreshes;
+    expect(await keeper.fresh("device:connect")).toMatchObject({ ok: false });
+    expect(fake.state.refreshes).toBe(refreshes);
+    // The next start presents what was kept, which the server takes; the one before is spent.
+    const before = await keeperFor({ refreshToken: tokens.refreshToken ?? "" });
+    const after = await keeperFor({ refreshToken: saved[0] ?? "" });
+    expect((await after.token("workspaces")).ok).toBe(true);
+    expect(await before.token("workspaces")).toMatchObject({ ok: false, signedOut: true });
+  });
+
+  it("writes at quit a rotated refresh token the keychain refused before", async () => {
+    let refuse = true;
+    const saved: Array<string> = [];
+    const keeper = await keeperFor({
+      saveRefreshToken: async (token) => {
+        if (refuse) throw new Error("locked");
+        saved.push(token);
+      },
+    });
+    expect((await keeper.token("workspaces")).ok).toBe(true);
+    expect(keeper.unsaved()).toBe(true);
+    // The keychain takes writes again; no renewal comes before the quit to write it.
+    refuse = false;
+    await keeper.settle(1_000);
+    expect(saved).toHaveLength(1);
+    expect(keeper.unsaved()).toBe(false);
+    // The next start presents what was written, which the server takes.
+    const next = await keeperFor({ refreshToken: saved[0] ?? "" });
+    expect((await next.token("workspaces")).ok).toBe(true);
+  });
+
+  it("doesn't hold a quit past its wait for a renewal that never answers", async () => {
+    const never = Promise.withResolvers<void>();
+    let asked = false;
+    const keeper = await keeperFor({
+      fetch: async (input, init) => {
+        asked = true;
+        await never.promise;
+        return fetch(input, init);
+      },
+    });
+    const renewing = keeper.token("workspaces");
+    await waitFor(() => asked);
+    const started = performance.now();
+    await keeper.settle(30);
+    expect(performance.now() - started).toBeLessThan(500);
+    never.resolve();
+    await renewing;
+  });
+
   it("uses a rotated refresh token the keychain refused, and saves it again at the next renewal", async () => {
     const { discovery, tokens } = await signedIn();
     let refuse = true;
