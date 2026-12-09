@@ -243,6 +243,15 @@ describe("what a machine's mark says of where it stands", () => {
     });
   });
 
+  it("is signed out, not offline or paused, while this computer is signed out of its server", () => {
+    const out = { ...away, signedOut: AT, provider: { phase: "stopped", cause: "idle", at: AT } };
+    expect(shown(out as MachineState)).toEqual({
+      state: "signed out",
+      badge: undefined,
+      since: undefined,
+    });
+  });
+
   it("is paused once readied to stop and gone, or when its provider says idle or released", () => {
     expect(shown({ ...away, paused: AT })).toEqual({
       state: "paused",

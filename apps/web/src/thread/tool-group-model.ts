@@ -32,8 +32,17 @@ export type MemoryWritePart = Extract<MessagePart, { type: "data-memory-write" }
 /** What a run folds: tool calls, and the memory changes they made. */
 export type RunPart = AnyToolPart | MemoryWritePart;
 
-const groupable = (part: MessagePart): part is RunPart =>
-  (isToolPart(part) && !UNGROUPED.has(toolNameOf(part))) || part.type === "data-memory-write";
+/**
+ * Whether a tool call shows a card the embedding app draws for it (`shell.toolCards`): such a
+ * call is something to see, so it stays out of runs and of a finished turn's fold.
+ */
+export type HasCard = (part: AnyToolPart) => boolean;
+
+const NO_CARDS: HasCard = () => false;
+
+const groupable = (part: MessagePart, hasCard: HasCard): part is RunPart =>
+  (isToolPart(part) && !UNGROUPED.has(toolNameOf(part)) && !hasCard(part)) ||
+  part.type === "data-memory-write";
 
 /** A run's tool calls, without the memory changes between them. */
 export const runCalls = (run: readonly RunPart[]): AnyToolPart[] => run.filter(isToolPart);
@@ -58,7 +67,11 @@ const invisible = (part: MessagePart) =>
  * calls ends a run; invisible markers don't. So do the parts in `apart`, which a closed turn fold
  * holds out of any run.
  */
-export function toolRuns(parts: readonly MessagePart[], apart?: ReadonlySet<number>): ToolRuns {
+export function toolRuns(
+  parts: readonly MessagePart[],
+  apart?: ReadonlySet<number>,
+  hasCard: HasCard = NO_CARDS,
+): ToolRuns {
   const starts = new Map<number, readonly RunPart[]>();
   const absorbed = new Set<number>();
   let run: RunPart[] = [];
@@ -74,7 +87,7 @@ export function toolRuns(parts: readonly MessagePart[], apart?: ReadonlySet<numb
   parts.forEach((part, index) => {
     if (apart?.has(index)) return close();
     if (invisible(part)) return;
-    if (!groupable(part)) return close();
+    if (!groupable(part, hasCard)) return close();
     run.push(part);
     indexes.push(index);
   });
@@ -399,6 +412,7 @@ function foldTurn(
   live: boolean,
   working: ReadonlySet<string>,
   folds: Map<string, MessageFold>,
+  hasCard: HasCard,
 ) {
   const ended = replies.findLast((reply) => reply.metadata?.turnEnd)?.metadata?.turnEnd;
   const running = live && ended === undefined;
@@ -426,7 +440,7 @@ function foldTurn(
         if (phase === "error" || phase === "awaiting") apart.add(i);
       }
       if (part.type === "data-task-chip") under.add(i);
-      const held = isToolPart(part) && working.has(part.toolCallId);
+      const held = isToolPart(part) && (working.has(part.toolCallId) || hasCard(part));
       if (foldable(part) && !held && !current(r, i)) {
         hidden.add(i);
         apart.add(i);
@@ -465,6 +479,7 @@ export function turnFolds(
   messages: readonly GramUIMessage[],
   inProgress: boolean,
   working: ReadonlySet<string> = NOTHING_WORKING,
+  hasCard: HasCard = NO_CARDS,
 ): ReadonlyMap<string, MessageFold> {
   const turns = new Map<string, { replies: GramUIMessage[]; startedAt: number | undefined }>();
   let current: string | undefined;
@@ -495,7 +510,7 @@ export function turnFolds(
   for (const [id, { replies, startedAt }] of turns) {
     if (replies.length === 0) continue;
     const start = startedAt ?? replies[0]!.metadata?.createdAt;
-    foldTurn(id, replies, start, inProgress && id === latest, working, folds);
+    foldTurn(id, replies, start, inProgress && id === latest, working, folds, hasCard);
   }
   return folds;
 }

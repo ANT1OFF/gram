@@ -74,6 +74,7 @@ import {
   stopOutcome,
   stopSendBy,
   stopSettled,
+  heldForOf,
   UNANSWERED_STOP_HOLD_MS,
   withName,
 } from "./worker-machine-stops.ts";
@@ -155,10 +156,7 @@ export const signedInSource = (
           each.owner === undefined &&
           !mine(each),
       );
-  const heldFor = (name: string) => {
-    const until = deps.owed?.holds.until(origin, name, now());
-    return until === undefined ? 0 : until - now();
-  };
+  const heldFor = heldForOf(deps.owed?.holds, origin, now);
   const asked = Effect.gen(function* () {
     const kept = offered.get(offeredKey);
     if (kept !== undefined && now() - kept.at < CHOICES_TTL_MS) return kept;
@@ -628,10 +626,8 @@ export const SignedInWorkersLive = Layer.effect(
               sent,
               wanted: () => hosts.stops.wanted(id),
               said: (word) => hosts.providerSaid?.(id, word),
-              heldFor: (name) => {
-                const until = owed.holds.until(machine.via!, name, Date.now());
-                return until === undefined ? 0 : until - Date.now();
-              },
+              signedOut: (why) => hosts.signedOutSaid?.(machine.via!, why),
+              heldFor: heldForOf(owed.holds, machine.via),
             },
           ).pipe(
             Effect.flatMap((woke) =>

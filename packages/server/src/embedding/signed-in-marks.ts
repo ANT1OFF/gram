@@ -12,7 +12,9 @@ export interface SignInMarks {
 
 export const signInMarks = (
   port: Pick<WorkerMachinePortShape, "marks">,
-  hosts: { readonly machines: Pick<RemoteHostsShape["machines"], "remark"> },
+  hosts: Pick<RemoteHostsShape, "signedOutSaid"> & {
+    readonly machines: Pick<RemoteHostsShape["machines"], "remark">;
+  },
   owed: Pick<OwedStops, "remark">,
 ) => {
   const latest = new Map<string, { account: string; formerAccounts: ReadonlyArray<string> }>();
@@ -41,7 +43,12 @@ export const signInMarks = (
     }
   };
   const adoptAll = port.marks().pipe(
-    Effect.tap((marks) => Effect.sync(() => marks.forEach(adopt))),
+    Effect.tap((marks) =>
+      Effect.sync(() => {
+        marks.forEach(adopt);
+        for (const each of marks) hosts.signedOutSaid?.(each.origin, undefined);
+      }),
+    ),
     Effect.catchCause((cause) => Effect.logWarning("moving former sign-in marks failed", cause)),
   );
   return { adopt, adoptAll, markOf };

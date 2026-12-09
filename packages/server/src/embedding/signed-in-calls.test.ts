@@ -13,7 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { memoryMachineStore } from "../host/paired-machines.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { awaitedMachines } from "../host/worker-host.ts";
-import { fakeApp, NAME, ORIGIN, provisionRelayed, SERVER } from "./signed-in-fixtures.ts";
+import { ACCOUNT, fakeApp, NAME, ORIGIN, provisionRelayed, SERVER } from "./signed-in-fixtures.ts";
 import {
   bridgeWorkerMachines,
   forgetReclaimed,
@@ -29,6 +29,19 @@ import {
 } from "./signed-in-workers.ts";
 import { releaseTeller } from "./worker-machine-release.ts";
 import { workerMachineName } from "./worker-machines.ts";
+
+// An app that sends nothing, refusing every call as `refused` says, and counts them.
+const refusing = (refused: { why: string; signIn?: true }) => {
+  let asked = 0;
+  const port = {
+    call: () =>
+      Effect.sync(() => {
+        asked += 1;
+        return { ok: false as const, ...refused };
+      }),
+  } as unknown as WorkerMachinePortShape;
+  return { port, asked: () => asked };
+};
 
 describe("a hosted server's answers about one machine", () => {
   const noMachines = {
@@ -224,6 +237,24 @@ describe("a hosted server's answers about one machine", () => {
       expect(app.calls).toHaveLength(3);
     }),
   );
+
+  it.live("keeps why the app sent no release, and asks no more while it is signed out", () =>
+    Effect.gen(function* () {
+      const away = refusing({ why: "The desktop app didn't answer." });
+      const passing = yield* tellSignedInRelease(away.port, { name: NAME, via: ORIGIN }, true, {
+        retryMs: 1,
+      }).pipe(Effect.flip);
+      expect(passing.message).toBe("The desktop app didn't answer.");
+      expect(away.asked()).toBe(3);
+      const why = "This computer is signed out of Example hosted. Sign in again.";
+      const out = refusing({ why, signIn: true });
+      const signedOut = yield* tellSignedInRelease(out.port, { name: NAME, via: ORIGIN }, true, {
+        retryMs: 1,
+      }).pipe(Effect.flip);
+      expect(signedOut.message).toBe(why);
+      expect(out.asked()).toBe(1);
+    }),
+  );
 });
 
 describe("a machine asked for, as it comes", () => {
@@ -391,6 +422,71 @@ describe("a worker machine that work here wants", () => {
       yield* Deferred.succeed(through, undefined);
       yield* Effect.sleep("100 millis");
       expect(app.calls.map((each) => each.call)).not.toContain("start");
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("ends a session waiting on it at once while this computer is signed out, saying so", () =>
+    Effect.gen(function* () {
+      const hosts = yield* RemoteHosts.make(memoryMachineStore());
+      const { id } = provisionRelayed(hosts, NAME);
+      const app = fakeApp({
+        answer: ({ call }) =>
+          call === "status"
+            ? { status: 200, body: { phase: "stopped" } }
+            : { status: 202, body: {} },
+      });
+      const bridged = bridgeWorkerMachines(app.port);
+      // The app refuses every call unsent: its sign-in to the server ended.
+      const WHY = "This computer is signed out of Example hosted. Sign in again.";
+      let signedIn = false;
+      let signIns: (() => void) | undefined;
+      const port: WorkerMachinePortShape = {
+        ...bridged,
+        call: (origin, call, body, options) =>
+          Effect.suspend(() =>
+            signedIn
+              ? bridged.call(origin, call, body, options)
+              : Effect.succeed({ ok: false as const, why: WHY, signIn: true as const }),
+          ),
+        marks: () =>
+          Effect.sync(() =>
+            signedIn ? [{ origin: ORIGIN, account: ACCOUNT, formerAccounts: [] }] : [],
+          ),
+        onSignIns: (handler) => {
+          signIns = handler;
+        },
+      };
+      yield* Layer.build(
+        SignedInWorkersLive.pipe(
+          Layer.provide(Layer.succeed(WorkerMachinePort)(port)),
+          Layer.provide(Layer.succeed(RemoteHosts)(hosts)),
+        ),
+      );
+      const forSession = awaitedMachines(
+        (hostId) => Effect.fail(new HostUnavailable({ hostId, message: "away" })),
+        hosts,
+        { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
+        60_000,
+      );
+      const started = Date.now();
+      const failed = yield* Effect.flip(forSession(HostId.make(id), "t-1" as ThreadId)).pipe(
+        Effect.timeout("10 seconds"),
+      );
+      // Within moments, not the minute the session would wait for a start.
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(failed.message).toContain(WHY);
+      expect(failed.message).toMatch(/retry once you're signed in/);
+      // The machines show it signed out, not merely offline; nothing was sent there.
+      expect(hosts.states().find((each) => each.id === id)?.signedOut).toEqual(expect.any(Number));
+      expect(app.calls).toEqual([]);
+      // Signed in again: the app tells the server, and the machine is no longer shown signed out.
+      signedIn = true;
+      signIns?.();
+      while (hosts.states().find((each) => each.id === id)?.signedOut !== undefined)
+        yield* Effect.sleep("10 millis");
+      const opening = yield* Effect.forkScoped(forSession(HostId.make(id), "t-1" as ThreadId));
+      while (!app.calls.some((each) => each.call === "start")) yield* Effect.sleep("10 millis");
+      yield* Fiber.interrupt(opening);
     }).pipe(Effect.scoped),
   );
 
