@@ -700,6 +700,27 @@ describe("a hosted server", () => {
     expect(await before.token("workspaces")).toMatchObject({ ok: false, signedOut: true });
   });
 
+  it("writes at quit a rotated refresh token the keychain refused before", async () => {
+    let refuse = true;
+    const saved: Array<string> = [];
+    const keeper = await keeperFor({
+      saveRefreshToken: async (token) => {
+        if (refuse) throw new Error("locked");
+        saved.push(token);
+      },
+    });
+    expect((await keeper.token("workspaces")).ok).toBe(true);
+    expect(keeper.unsaved()).toBe(true);
+    // The keychain takes writes again; no renewal comes before the quit to write it.
+    refuse = false;
+    await keeper.settle(1_000);
+    expect(saved).toHaveLength(1);
+    expect(keeper.unsaved()).toBe(false);
+    // The next start presents what was written, which the server takes.
+    const next = await keeperFor({ refreshToken: saved[0] ?? "" });
+    expect((await next.token("workspaces")).ok).toBe(true);
+  });
+
   it("doesn't hold a quit past its wait for a renewal that never answers", async () => {
     const never = Promise.withResolvers<void>();
     let asked = false;

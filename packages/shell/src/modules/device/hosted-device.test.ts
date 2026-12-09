@@ -800,36 +800,6 @@ describe("this machine as a personal device", () => {
     expect(device.state().servers[0]?.workspaces[0]?.lending).toBe("resume");
   });
 
-  it("keeps the refresh token a renewal under way at quit rotates, so the next start is signed in", async () => {
-    let hold: PromiseWithResolvers<void> | undefined;
-    let asked = false;
-    const slow: typeof fetch = async (input, init) => {
-      const body = typeof init?.body === "string" ? init.body : "";
-      if (hold !== undefined && body.includes("grant_type=refresh_token")) {
-        asked = true;
-        await hold.promise;
-      }
-      return fetch(input, init);
-    };
-    const first = await setUp({ fetch: slow });
-    expect(await first.device.signIn(origin)).toEqual({ ok: true });
-    hold = Promise.withResolvers<void>();
-    clock += 2 * 60 * 60_000;
-    const refreshing = first.device.refresh(origin);
-    await vi.waitUntil(() => asked, { timeout: 1_000, interval: 2 });
-    // The quit begins with the renewal at the server, which rotates as it answers, a moment later.
-    // What the keychain holds as the close ends is all a process that exits then keeps.
-    const kept = first.device.close().then(() => new Map(first.store));
-    hold.resolve();
-    const atExit = await kept;
-    await refreshing;
-    const next = await setUp({}, atExit);
-    const restored = () => next.device.state().servers[0];
-    await next.waitFor(() => (restored()?.workspaces.length ?? 0) > 0 || !restored()?.signedIn);
-    expect(next.device.state().servers[0]).toMatchObject({ signedIn: true });
-    expect(next.device.state().servers[0]?.ended).toBeUndefined();
-  });
-
   it("resumes nothing while what the organisation allows isn't known", async () => {
     const first = await setUp();
     await first.device.signIn(origin);

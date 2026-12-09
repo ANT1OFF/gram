@@ -418,7 +418,8 @@ export interface TokenKeeper {
   readonly signOut: () => Promise<void>;
   /**
    * As the app quits: no renewal starts from now on, and the one under way, with the keychain's
-   * write of a refresh token it rotated, is waited for, at most `waitMs`. The sign-in stays.
+   * write of a refresh token it rotated, is waited for, at most `waitMs`. A rotation the keychain
+   * refused before is written again. The sign-in stays.
    */
   readonly settle: (waitMs?: number) => Promise<void>;
   /** The keychain didn't take the latest refresh token; it is tried again at each renewal. */
@@ -551,7 +552,7 @@ export const makeTokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
     settle: (waitMs = HOSTED_SETTLE_MS) => {
       settling = true;
       return waitedFor(
-        queue.then(() => saving),
+        queue.then(() => writeLatest()),
         waitMs,
       );
     },

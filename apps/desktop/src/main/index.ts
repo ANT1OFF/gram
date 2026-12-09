@@ -248,7 +248,7 @@ const deviceHost = createDeviceHost({
   },
   failed: (error) =>
     log.error({ source: "device", err: error }, "the personal device didn't start"),
-  make: async () => {
+  make: async (stopping) => {
     const files = deviceDataDir(dataDir);
     await mkdir(files, { recursive: true, mode: 0o700 });
     const presence = watchPresence(powerMonitor);
@@ -287,10 +287,7 @@ const deviceHost = createDeviceHost({
           ownFolders: [dataDir, app.getPath("userData")],
           agentHomes: agentHomes(process.env),
         },
-        environment: () => {
-          const filtered = filterEnvironment(process.env);
-          return { env: filtered.env, secrets: filtered.secrets };
-        },
+        environment: () => filterEnvironment(process.env),
         machineName: machineName(),
         platform: devicePlatform(process.platform),
         now: () => Date.now(),
@@ -299,6 +296,7 @@ const deviceHost = createDeviceHost({
           deviceChanged();
           workerMachineRelays.revalidate();
         },
+        stopping,
       });
       return { device, end: ended };
     } catch (error) {
