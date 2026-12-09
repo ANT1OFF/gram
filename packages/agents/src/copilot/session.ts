@@ -1,0 +1,307 @@
+import {
+  AnswerUndelivered,
+  ModeRefused,
+  RequestId,
+  type AgentEvent,
+  type MessageId,
+  type PermissionMode,
+  type UserInput,
+} from "@gram/contracts";
+import {
+  CopilotClient,
+  type CopilotSession,
+  type MCPServerConfig,
+  type PermissionHandler,
+  type PermissionRequest,
+  type PermissionRequestResult,
+  type SessionEvent,
+} from "@microsoft/copilot-sdk";
+import type * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import { randomUUID } from "node:crypto";
+
+import type { AgentSession, OpenSessionOptions } from "../host.ts";
+import { interruptNote, senderOf } from "../interruption.ts";
+import { sharedServersFor } from "../mcp-lists.ts";
+import { gateLevel } from "../outward.ts";
+import { makeCopilotMapper } from "./mapper.ts";
+import { approvalOf, autoAnswer, decisionOf } from "./permissions.ts";
+import { copilotClientOptions, type CopilotLaunch } from "./runtime.ts";
+
+/**
+ * Copilot couldn't open or keep a session. `AgentUnavailable` once `copilot` is an `AgentKind`;
+ * the spike leaves the kind out, so nothing in the app can reach this harness yet.
+ */
+export class CopilotUnavailable extends Data.TaggedError("CopilotUnavailable")<{
+  readonly message: string;
+}> {}
+
+/** The name Copilot's built-in GitHub MCP server goes by, which every Gram session leaves out. */
+export const GITHUB_MCP_SERVER = "github-mcp-server";
+
+/** The app-tools server's name in a Copilot session. */
+export const COPILOT_APP_TOOLS_SERVER = "gram";
+
+export const COPILOT_SIGN_IN_MESSAGE =
+  "Copilot isn't signed in in Gram. Sign in to GitHub Copilot from Gram's settings.";
+
+export interface CopilotSessionDeps {
+  /** The runtime, home and environment; the working folder is the session's. */
+  readonly launch: Omit<CopilotLaunch, "cwd">;
+  readonly newMessageId: () => MessageId;
+}
+
+/**
+ * The MCP servers a session is given: Gram's app tools, the one `mcpServer`, and the shared
+ * servers it keeps. Copilot's own config in Gram's home has none, and its GitHub server is off.
+ */
+export const copilotMcpServers = (options: OpenSessionOptions): Record<string, MCPServerConfig> => {
+  const servers: Record<string, MCPServerConfig> = {};
+  if (options.mcp !== undefined)
+    servers[COPILOT_APP_TOOLS_SERVER] = {
+      type: "http",
+      url: options.mcp.url,
+      headers: { ...options.mcp.headers },
+    };
+  if (options.mcpServer !== undefined)
+    servers[options.mcpServer.name] = { type: "http", url: options.mcpServer.url };
+  for (const shared of sharedServersFor(options, [COPILOT_APP_TOOLS_SERVER]))
+    servers[shared.name] =
+      shared.type === "http"
+        ? { type: "http", url: shared.url, headers: { ...shared.headers } }
+        : {
+            type: "stdio",
+            command: shared.command,
+            args: [...shared.args],
+            env: { ...shared.env },
+          };
+  return servers;
+};
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const SIGNED_IN_IN_GRAM = "user";
+
+const fail = (message: string) => Effect.fail(new CopilotUnavailable({ message }));
+
+const call = <T>(what: string, run: () => Promise<T>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: (error) => new CopilotUnavailable({ message: `${what}: ${messageOf(error)}` }),
+  });
+
+interface Waiting {
+  readonly request: PermissionRequest;
+  readonly answer: (result: PermissionRequestResult) => void;
+}
+
+/**
+ * A thread's session on GitHub Copilot: a runtime process of its own (`copilotClientOptions`),
+ * driven through the Copilot SDK. It opens only on the sign-in made in Gram's Copilot home; one
+ * the runtime found anywhere else (a token in the environment, the `gh` login) refuses the open.
+ * Every tool request comes to Gram's approval cards, which answer it for the thread's mode and
+ * outward gate. The runtime keeps the session; Gram resumes it by id.
+ */
+export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessionOptions) =>
+  Effect.gen(function* () {
+    if (options.dreamFilesOnly === true || options.confineWrites === true)
+      return yield* fail("Copilot can't keep a session's writes, shell and network bounded yet.");
+    if (options.model?.profileId !== undefined)
+      return yield* fail("Copilot runs on its own sign-in, not a gateway.");
+    if (options.resumeAt !== undefined) return yield* fail("Copilot can't rewind a session yet.");
+
+    const client = new CopilotClient(copilotClientOptions({ ...deps.launch, cwd: options.cwd }));
+    yield* Effect.addFinalizer(() => Effect.promise(() => client.stop().catch(() => [])));
+    yield* call("Copilot didn't start", () => client.start());
+    const auth = yield* call("Copilot didn't say how it is signed in", () =>
+      client.getAuthStatus(),
+    );
+    if (!auth.isAuthenticated) return yield* fail(COPILOT_SIGN_IN_MESSAGE);
+    if (auth.authType !== SIGNED_IN_IN_GRAM)
+      return yield* fail(
+        "Copilot found a GitHub sign-in Gram didn't make. Gram uses only the Copilot sign-in made in Gram.",
+      );
+
+    const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
+    const emit = (out: ReadonlyArray<AgentEvent>) => {
+      for (const event of out) Queue.offerUnsafe(events, event);
+    };
+    let mode: PermissionMode = options.permissionMode ?? "default";
+    const gate = gateLevel(options.outwardGate);
+    const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
+    const pending = new Map<RequestId, Waiting>();
+
+    const sessionId =
+      options.resumeId === undefined
+        ? (options.sessionId ?? randomUUID())
+        : options.fork === true
+          ? (yield* call("Copilot didn't fork the session", () =>
+              client.rpc.sessions.fork({ sessionId: options.resumeId ?? "" }),
+            )).sessionId
+          : options.resumeId;
+    const mapper = makeCopilotMapper({ sessionId, newMessageId: deps.newMessageId });
+
+    let turnEnded: (() => void) | undefined;
+    const onEvent = (event: SessionEvent) => {
+      const out = mapper.event(event);
+      emit(out);
+      if (out.some((e) => e.type === "turnEnd")) {
+        turnEnded?.();
+        turnEnded = undefined;
+      }
+    };
+
+    const onRequest: PermissionHandler = (request) => {
+      const own = autoAnswer(request, mode, gate, roots);
+      if (own !== undefined) return own;
+      return new Promise<PermissionRequestResult>((resolve) => {
+        const id = RequestId.make(randomUUID());
+        pending.set(id, { request, answer: resolve });
+        emit(mapper.approval(approvalOf(id, request)));
+      });
+    };
+
+    const withdraw = () => {
+      for (const [id, waiting] of pending) {
+        pending.delete(id);
+        waiting.answer({ kind: "user-not-available" });
+        emit(mapper.resolved(id));
+      }
+    };
+
+    const instructions = options.instructions?.trim();
+    const config = {
+      workingDirectory: options.cwd,
+      ...(options.model === undefined ? {} : { model: options.model.model }),
+      ...(options.model?.variant === undefined
+        ? {}
+        : { inference: { reasoningEffort: options.model.variant } }),
+      ...(instructions === undefined || instructions === ""
+        ? {}
+        : { systemMessage: { mode: "append" as const, content: instructions } }),
+      permissions: { onRequest, mode: "manual" as const },
+      mcp: {
+        servers: copilotMcpServers(options),
+        disabledServers: [GITHUB_MCP_SERVER],
+        oauthTokenStorage: "in-memory" as const,
+      },
+      filesystem: { additionalDirectories: [...(options.additionalDirectories ?? [])] },
+      events: { streaming: true, onEvent },
+    };
+    const session: CopilotSession = yield* options.resumeId === undefined
+      ? call("Couldn't start a Copilot session", () =>
+          client.createSession({ ...config, sessionId }),
+        )
+      : call("Couldn't resume the Copilot session", () => client.resumeSession(sessionId, config));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        withdraw();
+        emit(mapper.exited());
+        Queue.endUnsafe(events);
+        await session.disconnect().catch(() => undefined);
+      }),
+    );
+
+    emit([
+      {
+        type: "identity",
+        agentSessionId: sessionId,
+        model: options.model?.model ?? "",
+        tools: [],
+        commands: [],
+      },
+    ]);
+
+    const failTurn = (error: unknown) =>
+      onEvent({
+        type: "session.error",
+        id: randomUUID(),
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        data: { errorType: "send", message: messageOf(error) },
+      });
+
+    const prompt = (input: UserInput, steering: boolean) =>
+      session
+        .send({
+          prompt: input.text,
+          ...(steering ? { mode: "immediate" as const } : {}),
+          ...(mode === "plan" ? { agentMode: "plan" as const } : {}),
+        })
+        .then(() => undefined);
+
+    const start = (input: UserInput) => {
+      emit(mapper.started());
+      void prompt(input, false).catch(failTurn);
+    };
+
+    const stopTurn = async () => {
+      if (!mapper.running()) return;
+      const ended = new Promise<void>((resolve) => {
+        turnEnded = resolve;
+      });
+      withdraw();
+      await session.abort();
+      await ended;
+    };
+
+    const quietly = (what: string, run: () => Promise<void>) =>
+      Effect.promise(() =>
+        run().catch((error: unknown) => {
+          emit([{ type: "notice", level: "error", message: `${what}: ${messageOf(error)}` }]);
+        }),
+      );
+
+    const agentSession: AgentSession = {
+      events: Stream.fromQueue(events),
+      send: (input) => Effect.sync(() => start(input)),
+      steer: (input, steerOptions) =>
+        steerOptions?.interrupt === true
+          ? quietly("Copilot didn't stop for the message", async () => {
+              await stopTurn();
+              start({ ...input, text: `${input.text}\n\n${interruptNote(senderOf(input))}` });
+            })
+          : mapper.running()
+            ? quietly("Copilot didn't take the message", () => prompt(input, true))
+            : Effect.sync(() => start(input)),
+      interrupt: Effect.promise(() => stopTurn().catch(() => undefined)),
+      respond: (requestId, answer) => {
+        const waiting = pending.get(requestId);
+        if (waiting === undefined)
+          return Effect.fail(new AnswerUndelivered({ message: "Copilot isn't asking that now." }));
+        if (answer.kind !== "approval")
+          return Effect.fail(
+            new AnswerUndelivered({ message: "Copilot asked for an approval, not a form." }),
+          );
+        const decision = decisionOf(waiting.request, answer);
+        if (decision === undefined)
+          return Effect.fail(
+            new AnswerUndelivered({ message: "Copilot offered no option for that answer." }),
+          );
+        pending.delete(requestId);
+        waiting.answer(decision);
+        emit(mapper.resolved(requestId));
+        return Effect.void;
+      },
+      setMode: (next) =>
+        next === "auto" || next === "dontAsk"
+          ? Effect.fail(
+              new ModeRefused({ mode: next, message: "Copilot has no such mode in Gram yet." }),
+            )
+          : Effect.sync(() => {
+              mode = next;
+              emit([{ type: "mode", mode: next }]);
+            }),
+      setModel: (next) =>
+        quietly("Copilot didn't change model", () =>
+          session.setModel(
+            next.model,
+            next.variant === undefined ? undefined : { reasoningEffort: next.variant },
+          ),
+        ),
+    };
+    return agentSession;
+  });
