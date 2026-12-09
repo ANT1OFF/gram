@@ -541,7 +541,7 @@
     },
     {
       "name": "Start from an issue, a PR or a branch",
-      "purpose": "New's Start from field takes an issue, a pull request or a branch (or its URL) and sets the draft and checkout from it; the palette lists the issues assigned to you.",
+      "purpose": "New task's Start from field takes an issue, a pull request or a branch (or its URL) and sets the draft and checkout from it; the palette lists the issues assigned to you.",
       "code": [
         "apps/web/src/composer/start-from*",
         "apps/web/src/palette/github-items.ts",
@@ -557,7 +557,7 @@
       ],
       "docs": ["docs/design/mocks/start-from/handoff.md"],
       "ui": {
-        "where": "New, Start from above What needs doing",
+        "where": "New task (Ctrl+N), Start from above What needs doing",
         "route": "/new",
         "steps": [],
         "landmark": {
