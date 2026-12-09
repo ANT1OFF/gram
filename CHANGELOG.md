@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.55.0](https://github.com/ANT1OFF/gram/compare/v1.54.0...v1.55.0) (2026-12-09)
+
+
+### Features
+
+* a done report filed with a newer message unread reads as such, not plain done ([#1281](https://github.com/ANT1OFF/gram/issues/1281)) ([2eabf2b](https://github.com/ANT1OFF/gram/commit/2eabf2b7d1ab3b74a1c3b1f7bcd25993b72437cb))
+* a restart's continuation names what the cut-off turn did outwardly ([#1280](https://github.com/ANT1OFF/gram/issues/1280)) ([ff89d65](https://github.com/ANT1OFF/gram/commit/ff89d65d8265babf34189d781308862956a4e22d))
+* a worker machine's start names the repositories it is started for ([#1283](https://github.com/ANT1OFF/gram/issues/1283)) ([d9546c0](https://github.com/ANT1OFF/gram/commit/d9546c0be24ecf7e8b79d80917642c74b3c7a57f))
+* Grok Build and OpenCode run as workers at Full autonomy ([#1285](https://github.com/ANT1OFF/gram/issues/1285)) ([7f06554](https://github.com/ANT1OFF/gram/commit/7f065541fcbdc7c72e9a0b40657396a78cdfd8a5))
+
+
+### Bug Fixes
+
+* a quit keeps the hosted sign-in, and signed out is not offline ([#1289](https://github.com/ANT1OFF/gram/issues/1289)) ([173f4d5](https://github.com/ANT1OFF/gram/commit/173f4d591274aba876b91da8f459e90ff8846d1d))
+* an OpenCode worker's connector refusal comes up front, with words that fit any list ([#1286](https://github.com/ANT1OFF/gram/issues/1286)) ([a56c3f9](https://github.com/ANT1OFF/gram/commit/a56c3f975dec8ed5bbcbfe8fd1ab8b2c147e5885))
+* the server's own call places a thread on a host started for a run ([#1287](https://github.com/ANT1OFF/gram/issues/1287)) ([390163e](https://github.com/ANT1OFF/gram/commit/390163e08f7acadd6a7c76cd1efc6757aa5f4cd1))
+
 ## [1.54.0](https://github.com/ANT1OFF/gram/compare/v1.53.1...v1.54.0) (2026-12-06)
 
 
