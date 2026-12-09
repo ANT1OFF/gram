@@ -14,6 +14,8 @@ export const signInMarks = (
   port: Pick<WorkerMachinePortShape, "marks">,
   hosts: { readonly machines: Pick<RemoteHostsShape["machines"], "remark"> },
   owed: Pick<OwedStops, "remark">,
+  /** Told each origin the app says it is signed in to as it tells its marks (`adoptAll`). */
+  signedIn?: (origin: string) => void,
 ) => {
   const latest = new Map<string, { account: string; formerAccounts: ReadonlyArray<string> }>();
   const markOf = (origin: string, account: string) => {
@@ -41,7 +43,12 @@ export const signInMarks = (
     }
   };
   const adoptAll = port.marks().pipe(
-    Effect.tap((marks) => Effect.sync(() => marks.forEach(adopt))),
+    Effect.tap((marks) =>
+      Effect.sync(() => {
+        marks.forEach(adopt);
+        for (const each of marks) signedIn?.(each.origin);
+      }),
+    ),
     Effect.catchCause((cause) => Effect.logWarning("moving former sign-in marks failed", cause)),
   );
   return { adopt, adoptAll, markOf };

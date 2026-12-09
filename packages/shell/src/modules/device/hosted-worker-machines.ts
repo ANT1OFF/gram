@@ -46,7 +46,11 @@ export const callWorkerMachines = async (
     /** Its place in the fence between a stop and a start of one name (`worker-machine-fence.ts`). */
     readonly fence?: FencedCall | undefined;
   },
-): Promise<{ readonly ok: true; readonly status: number; readonly body: unknown } | Failed> => {
+): Promise<
+  | { readonly ok: true; readonly status: number; readonly body: unknown }
+  | Failed
+  | ReturnType<typeof signedOutOf>
+> => {
   const endpoint = calls.discovery.worker_machines_endpoint;
   if (endpoint === undefined || !startsWorkerMachines(calls.discovery))
     return failed("This server doesn't start machines for this computer's workers.");
@@ -75,7 +79,8 @@ export const callWorkerMachines = async (
   );
   calls.fence?.done(!("why" in response) && response.status < 500);
   if (heldBack !== undefined) return failed(heldBack);
-  if ("why" in response) return response;
+  if ("why" in response)
+    return response.signedOut === true ? signedOutOf(calls.discovery.name) : response;
   const after = await calls.keeper.token("machines:workers").catch(() => undefined);
   const secrets = [before, after].flatMap((held) =>
     held?.ok === true ? [held.token.accessToken] : [],
@@ -200,6 +205,16 @@ const NO_WORKER_MACHINE_SERVER =
 
 export const NOT_SIGNED_IN = { ok: false as const, why: "Sign in to the server first." };
 
+/**
+ * Why a worker-machine call wasn't sent: this computer is signed out of the server it goes to, so
+ * nothing but signing in again there helps (`WorkerMachineResult.signIn`).
+ */
+export const signedOutOf = (server: string | undefined) => ({
+  ok: false as const,
+  why: `This computer is signed out of ${server ?? "that hosted server"}. Sign in again under Settings → Machines → Hosted servers.`,
+  signIn: true as const,
+});
+
 /** Why a call made for one sign-in wasn't sent: the app is signed in there as someone else. */
 export const ANOTHER_ACCOUNT = {
   ok: false as const,
@@ -237,7 +252,7 @@ export interface HostedWorkerMachines {
     account?: string,
   ) => Promise<
     | { readonly ok: true; readonly status: number; readonly body: unknown }
-    | { readonly ok: false; readonly why: string }
+    | { readonly ok: false; readonly why: string; readonly signIn?: true }
   >;
   /**
    * Whether the sign-in to `origin` covers carrying its worker machines' connections now: and,
@@ -280,8 +295,22 @@ export const hostedWorkerMachines = <S extends WorkerMachineServerSide>(deps: {
   readonly servers: () => Iterable<S>;
   readonly known: (origin: string) => S | undefined;
   readonly callsOf: (server: S) => HostedCalls;
+  /**
+   * Why there is no sign-in to `origin` to call with, where it is kept but not restored: `ended`
+   * when its sign-in ended there and only signing in again helps, else a passing reason (still
+   * connecting, unreachable at start). Undefined for a server not kept at all.
+   */
+  readonly unrestored?: (
+    origin: string,
+  ) => { readonly ended: boolean; readonly why: string } | undefined;
 }): HostedWorkerMachines => {
   const { servers, known, callsOf } = deps;
+  const notSignedIn = (origin: string, server: S | undefined) => {
+    if (server !== undefined) return signedOutOf(server.discovery.name);
+    const kept = deps.unrestored?.(origin);
+    if (kept !== undefined && !kept.ended) return { ok: false as const, why: kept.why };
+    return signedOutOf(undefined);
+  };
   const fence = makeWorkerMachineFence();
   const logos = hostedLogos();
   return {
@@ -341,7 +370,7 @@ export const hostedWorkerMachines = <S extends WorkerMachineServerSide>(deps: {
 
     workerMachineCall: async (origin, call, body, sendBy, account) => {
       const server = known(origin);
-      if (server === undefined || server.keeper.signedOut()) return NOT_SIGNED_IN;
+      if (server === undefined || server.keeper.signedOut()) return notSignedIn(origin, server);
       if (!ownMark(server, account)) return ANOTHER_ACCOUNT;
       if (call === "start" && server.limits.paused())
         return {

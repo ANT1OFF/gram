@@ -578,7 +578,9 @@ export const SignedInWorkersLive = Layer.effect(
     sync(true);
     const unwatch = hosts.watch(() => sync(false));
     yield* Effect.addFinalizer(() => Effect.sync(unwatch));
-    const { adopt, adoptAll, markOf } = signInMarks(port, hosts, owed);
+    const { adopt, adoptAll, markOf } = signInMarks(port, hosts, owed, (origin) =>
+      hosts.signedOutSaid?.(origin, undefined),
+    );
     yield* Effect.forkScoped(adoptAll);
     const signIns = yield* Queue.sliding<void>(1);
     port.onSignIns(() => {
@@ -628,6 +630,7 @@ export const SignedInWorkersLive = Layer.effect(
               sent,
               wanted: () => hosts.stops.wanted(id),
               said: (word) => hosts.providerSaid?.(id, word),
+              signedOut: (why) => hosts.signedOutSaid?.(machine.via!, why),
               heldFor: (name) => {
                 const until = owed.holds.until(machine.via!, name, Date.now());
                 return until === undefined ? 0 : until - Date.now();

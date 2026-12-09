@@ -265,6 +265,11 @@ export const wakeSignedIn = (
     readonly heldFor?: ((name: string) => number) | undefined;
     /** Told what the server said of the machine, for its mark (`providerWordOf`). */
     readonly said?: ((word: MachineProviderWord | undefined) => void) | undefined;
+    /**
+     * Told the app's words when it refused a call as this computer is signed out of the server
+     * (`Refused.signIn`), and `undefined` once the server answers a call: what a wait shows.
+     */
+    readonly signedOut?: ((why: string | undefined) => void) | undefined;
   } = {},
 ): Effect.Effect<WakeOutcome> =>
   Effect.gen(function* () {
@@ -276,7 +281,19 @@ export const wakeSignedIn = (
       { name: machine.name },
       { account: machine.account },
     );
-    if (!read.ok || read.status >= 500 || read.status === 429) return "retry" as const;
+    if (!read.ok) {
+      if (read.signIn === true) options.signedOut?.(read.why);
+      yield* Effect.logWarning("a worker machine work wants could not be asked about").pipe(
+        Effect.annotateLogs({
+          machine: machine.name,
+          reason: read.why,
+          ...(read.signIn === true ? { signedOut: true } : {}),
+        }),
+      );
+      return "retry" as const;
+    }
+    options.signedOut?.(undefined);
+    if (read.status >= 500 || read.status === 429) return "retry" as const;
     if (!settledSince(options.sent, machine.name, before)) return "retry" as const;
     if (isNotFound(read)) return "gone" as const;
     if (read.status === 404) return "retry" as const;
@@ -301,8 +318,18 @@ export const wakeSignedIn = (
       options.asleep?.delete(machine.name);
       return "started" as const;
     }
+    if (!answered.ok) {
+      if (answered.signIn === true) options.signedOut?.(answered.why);
+      yield* Effect.logWarning("a worker machine work wants could not be woken").pipe(
+        Effect.annotateLogs({
+          machine: machine.name,
+          reason: answered.why,
+          ...(answered.signIn === true ? { signedOut: true } : {}),
+        }),
+      );
+      return "retry" as const;
+    }
     if (
-      !answered.ok ||
       answered.status >= 500 ||
       answered.status === 429 ||
       answered.status === 404 ||
@@ -310,10 +337,7 @@ export const wakeSignedIn = (
     )
       return "retry" as const;
     yield* Effect.logWarning("a worker machine work wants could not be woken").pipe(
-      Effect.annotateLogs({
-        machine: machine.name,
-        reason: answered.ok ? `answered ${answered.status}` : "no answer",
-      }),
+      Effect.annotateLogs({ machine: machine.name, reason: `answered ${answered.status}` }),
     );
     return "refused" as const;
   });
@@ -379,7 +403,8 @@ export const tellSignedInRelease = (
         { account: machine.account, ...(run === undefined ? {} : { run }) },
       );
       if (!answered.ok) {
-        last = "no answer";
+        if (answered.signIn === true) return yield* Effect.fail(new Error(answered.why));
+        last = answered.why;
         continue;
       }
       if (isNotFound(answered)) return "missing" as const;

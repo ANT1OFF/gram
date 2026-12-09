@@ -55,10 +55,21 @@ export const HOSTED_TOKEN_MOST_MS = 15 * 60_000;
 export const HOSTED_SAVE_MS = 10_000;
 /** A token this close to its end is renewed before it is used. */
 export const HOSTED_TOKEN_RENEW_BEFORE_MS = 60_000;
+/**
+ * How long a quit waits for a renewal under way, and the keychain's write of the refresh token it
+ * rotated, before it goes on. Short, so a dead network never holds a quit; a rotation that comes
+ * later is lost, and the server takes the next start's older token as reuse and ends the sign-in.
+ */
+export const HOSTED_SETTLE_MS = 2_000;
 
 export { givesThreads, HOSTED_SCOPES, type HostedScope, scopesAskedOf } from "./hosted-scopes.ts";
 
-export type Failed = { readonly ok: false; readonly why: string };
+export type Failed = {
+  readonly ok: false;
+  readonly why: string;
+  /** The sign-in there ended, or the person signed out: only signing in again helps. */
+  readonly signedOut?: true;
+};
 export const failed = (why: string): Failed => ({ ok: false, why });
 
 export const UNREACHABLE = "The server didn't answer.";
@@ -169,7 +180,7 @@ const nonceFrom = (response: Response): string | undefined => {
 const tokenCall = async (
   options: TokenCallOptions,
   form: Record<string, string>,
-): Promise<{ ok: true; tokens: HostedTokens } | (Failed & { readonly signedOut?: true })> => {
+): Promise<{ ok: true; tokens: HostedTokens } | Failed> => {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await call(options.fetch, options.discovery.token_endpoint, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -384,11 +395,10 @@ export interface TokenKeeperOptions {
   readonly renewed?: (tokens: HostedTokens) => void | Promise<void>;
 }
 
-export type TokenFor =
-  | { readonly ok: true; readonly token: HostedToken }
-  | (Failed & { readonly signedOut?: true });
+export type TokenFor = { readonly ok: true; readonly token: HostedToken } | Failed;
 
 const signedOutNow = (): TokenFor => ({ ...failed("Signed out."), signedOut: true });
+const closingNow = (): TokenFor => failed("Gram is closing.");
 
 export interface TokenKeeper {
   /** The person this sign-in is for: their subject id, as the server issued it. */
@@ -406,6 +416,11 @@ export interface TokenKeeper {
    * keychain is cleared after it.
    */
   readonly signOut: () => Promise<void>;
+  /**
+   * As the app quits: no renewal starts from now on, and the one under way, with the keychain's
+   * write of a refresh token it rotated, is waited for, at most `waitMs`. The sign-in stays.
+   */
+  readonly settle: (waitMs?: number) => Promise<void>;
   /** The keychain didn't take the latest refresh token; it is tried again at each renewal. */
   readonly unsaved: () => boolean;
 }
@@ -417,6 +432,7 @@ export interface TokenKeeper {
 export const makeTokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
   let refreshToken = options.refreshToken;
   let ended = false;
+  let settling = false;
   const tokens = new Map<HostedScope, HostedToken>();
   const nonce: { value?: string } = {};
   const tokenNonce: { value?: string } = {};
@@ -459,8 +475,10 @@ export const makeTokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
   const renew = (scope: HostedScope, keep: boolean): Promise<TokenFor> => {
     const next = queue.then(async (): Promise<TokenFor> => {
       if (ended) return signedOutNow();
+      if (settling) return closingNow();
       if (savedGeneration < generation) await save();
       if (ended) return signedOutNow();
+      if (settling) return closingNow();
       const answer = await tokenCall(
         {
           discovery: options.discovery,
@@ -528,6 +546,20 @@ export const makeTokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
       await queue;
       await saving;
     },
+    settle: async (waitMs = HOSTED_SETTLE_MS) => {
+      settling = true;
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        (async () => {
+          await queue;
+          await saving;
+        })(),
+        new Promise<void>((done) => {
+          timer = setTimeout(done, waitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+    },
   };
 };
 
@@ -543,7 +575,7 @@ export const authorizedCall = async (
   waitMs?: number,
 ): Promise<Response | Failed> => {
   const held = await keeper.token(scope);
-  if (!held.ok) return failed(held.why);
+  if (!held.ok) return held;
   const { token } = held;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await call(

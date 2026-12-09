@@ -106,6 +106,11 @@ export interface AdmittedDial {
  */
 export type ListedMachine = ReturnType<typeof machineView> & {
   /**
+   * Epoch ms since this computer is known to be signed out of the hosted server it came through
+   * (`signedOutSaid`), so it can't be started from here. Set only while it is offline.
+   */
+  readonly signedOut?: number;
+  /**
    * How long it has been offline as it is listed, in ms, as near as this Gram knows: since the
    * latest of when it joined, when this Gram last kept it there (`StopMarks.lastThere`), and since
    * when whoever runs it says it has been stopped or failed. A machine that dropped before drops
@@ -114,6 +119,15 @@ export type ListedMachine = ReturnType<typeof machineView> & {
    */
   readonly offlineFor?: number;
 };
+
+/** That this computer is signed out of a hosted server (`RemoteHostsShape.signedOutSaid`). */
+export interface SignedOut {
+  /** Epoch ms since it was first said. */
+  readonly since: number;
+  readonly why: string;
+  /** How many times it has been said since it was last forgotten. */
+  readonly told: number;
+}
 
 export interface RemoteHostsShape {
   readonly machines: PairedMachines;
@@ -148,6 +162,19 @@ export interface RemoteHostsShape {
    * in: what the provider says is asked again whenever it matters.
    */
   readonly providerSaid?: (id: HostId, word: MachineProviderWord | undefined) => void;
+  /**
+   * Keeps that this computer is signed out of the hosted server at `origin`, in the app's words
+   * (`why`), as a call for one of its machines was refused for it; `undefined` forgets it, as the
+   * app says it is signed in there again. Its machines show it while offline (`signedOut`), and a
+   * session waiting on one ends with it (`awaitedMachines`). Kept in memory only.
+   */
+  readonly signedOutSaid?: (origin: string, why: string | undefined) => void;
+  /**
+   * Whether the server machine `id` came through is known to have this computer signed out:
+   * since when, the app's words, and how many times it was said, which a wait reads to tell a
+   * refusal it caused from one before it.
+   */
+  readonly signedOutOf?: (id: HostId) => SignedOut | undefined;
   /** A provider's structured incident can describe a recent, unplanned loss of its connection. */
   readonly computeIncidentSaid?: (id: HostId, incident: MachineComputeIncident) => void;
   readonly computeIncidentOf?: (
@@ -276,6 +303,11 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
       const online = new Map<HostId, Online>();
       const logos = new Map<string, string>();
       const providerWords = new Map<HostId, MachineProviderWord>();
+      const signedOut = new Map<string, SignedOut>();
+      const signedOutOf = (id: HostId): SignedOut | undefined => {
+        const via = machines.get(id)?.via;
+        return via === undefined ? undefined : signedOut.get(via);
+      };
       const computeIncidents = makeComputeIncidents(now);
       let readAccess: (() => DialAccess) | undefined;
       const root = yield* Effect.scope;
@@ -648,8 +680,13 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             ...(tailscale === undefined ? {} : { tailscale }),
           },
         );
+        const out = live === undefined ? signedOutOf(machine.id) : undefined;
         return live === undefined
-          ? { ...seen, offlineFor: Math.max(0, now() - offlineSince(machine)) }
+          ? {
+              ...seen,
+              offlineFor: Math.max(0, now() - offlineSince(machine)),
+              ...(out === undefined ? {} : { signedOut: out.since }),
+            }
           : seen;
       };
       return RemoteHosts.of({
@@ -676,6 +713,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
               const stalled = restoring ? stops.stalled(machine.id) : undefined;
               const paused = live === undefined ? stops.stoppedAt(machine.id) : undefined;
               const provider = live === undefined ? providerWords.get(machine.id) : undefined;
+              const out = live === undefined ? signedOutOf(machine.id) : undefined;
               const { offline } = machineView(
                 machine,
                 live === undefined ? undefined : { since: live.since },
@@ -697,6 +735,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
                 ...(stalled === undefined ? {} : { stalled }),
                 ...(paused === undefined ? {} : { paused }),
                 ...(provider === undefined ? {} : { provider }),
+                ...(out === undefined ? {} : { signedOut: out.since }),
                 ...hostedOf(machine, logos),
               };
             }),
@@ -712,6 +751,20 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
           else providerWords.set(id, word);
           changed();
         },
+        signedOutSaid: (origin, why) => {
+          const before = signedOut.get(origin);
+          if (why === undefined) {
+            if (before === undefined) return;
+            signedOut.delete(origin);
+          } else
+            signedOut.set(origin, {
+              since: before?.since ?? now(),
+              why: [...why].slice(0, 300).join(""),
+              told: (before?.told ?? 0) + 1,
+            });
+          if (before === undefined || why === undefined) changed();
+        },
+        signedOutOf,
         computeIncidentSaid: (id, incident) => {
           const live = online.get(id);
           computeIncidents.said(

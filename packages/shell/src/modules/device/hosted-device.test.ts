@@ -454,7 +454,8 @@ describe("this machine as a personal device", () => {
     const { machineMark: _gone, ...before } = stored as { machineMark?: string };
     first.store.set(`device-sign-in ${origin}`, JSON.stringify(before));
     const restored = await setUp({}, first.store);
-    await restored.waitFor(() => restored.device.state().servers[0]?.problem === undefined);
+    // Its first renewal gives it its mark.
+    await restored.waitFor(() => markOf(first.store) !== undefined);
     const given = markOf(first.store);
     expect(given).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
     await restored.device.close();
@@ -706,6 +707,13 @@ describe("this machine as a personal device", () => {
         paused: true,
         problem: expect.any(String),
       });
+      expect(second.device.state().servers[0]?.ended).toBeUndefined();
+      // Not reached is not signed out: a worker machine's call says so, and is asked again.
+      const call = await second.device.workerMachineCall(origin, "status", {
+        name: "worker-0123456789",
+      });
+      expect(call).toMatchObject({ ok: false });
+      expect("signIn" in call).toBe(false);
       // Signing in elsewhere doesn't erase it.
       expect(await second.device.signIn(otherOrigin)).toEqual({ ok: true });
       const after = await readDeviceSettings(file, key);
@@ -767,14 +775,60 @@ describe("this machine as a personal device", () => {
     clock += 2 * 60 * 60_000;
     expect(await device.refresh(origin)).toMatchObject({ ok: false });
     await settle();
-    expect(device.state().servers[0]).toMatchObject({ signedIn: false });
+    expect(device.state().servers[0]).toMatchObject({
+      signedIn: false,
+      ended: true,
+      problem: "The server ended the sign-in. Sign in again.",
+    });
+    // A worker machine's call isn't sent, and says this computer is signed out, not offline.
+    expect(
+      await device.workerMachineCall(origin, "status", { name: "worker-0123456789" }),
+    ).toMatchObject({ ok: false, signIn: true, why: expect.stringMatching(/signed out of/) });
     expect(store.has(`device-sign-in ${origin}`)).toBe(false);
+    // So does the next start, which finds no sign-in kept.
+    const next = await setUp({}, new Map(store));
+    expect(next.device.state().servers[0]).toMatchObject({ signedIn: false, ended: true });
+    expect(
+      await next.device.workerMachineCall(origin, "status", { name: "worker-0123456789" }),
+    ).toMatchObject({ ok: false, signIn: true });
+    await next.device.close();
     expect(device.grants(origin)?.size()).toBe(0);
     expect(await device.signIn(origin)).toEqual({ ok: true });
     expect(device.state().servers).toHaveLength(1);
     expect(device.state().servers[0]?.signedIn).toBe(true);
     // What was lent waits to be resumed, never on by itself.
     expect(device.state().servers[0]?.workspaces[0]?.lending).toBe("resume");
+  });
+
+  it("keeps the refresh token a renewal under way at quit rotates, so the next start is signed in", async () => {
+    let hold: PromiseWithResolvers<void> | undefined;
+    let asked = false;
+    const slow: typeof fetch = async (input, init) => {
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (hold !== undefined && body.includes("grant_type=refresh_token")) {
+        asked = true;
+        await hold.promise;
+      }
+      return fetch(input, init);
+    };
+    const first = await setUp({ fetch: slow });
+    expect(await first.device.signIn(origin)).toEqual({ ok: true });
+    hold = Promise.withResolvers<void>();
+    clock += 2 * 60 * 60_000;
+    const refreshing = first.device.refresh(origin);
+    await vi.waitUntil(() => asked, { timeout: 1_000, interval: 2 });
+    // The quit begins with the renewal at the server, which rotates as it answers, a moment later.
+    // What the keychain holds as the close ends is all a process that exits then keeps.
+    const kept = first.device.close().then(() => new Map(first.store));
+    await new Promise((later) => setTimeout(later, 20));
+    hold.resolve();
+    const atExit = await kept;
+    await refreshing;
+    const next = await setUp({}, atExit);
+    const restored = () => next.device.state().servers[0];
+    await next.waitFor(() => (restored()?.workspaces.length ?? 0) > 0 || !restored()?.signedIn);
+    expect(next.device.state().servers[0]).toMatchObject({ signedIn: true });
+    expect(next.device.state().servers[0]?.ended).toBeUndefined();
   });
 
   it("resumes nothing while what the organisation allows isn't known", async () => {
