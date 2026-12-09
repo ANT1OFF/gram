@@ -76,6 +76,11 @@ export interface WorkerMoveInput {
    * Never fails the move: what it couldn't settle stays owed on the thread, and is asked again.
    */
   readonly settle?: (thread: Thread) => Effect.Effect<void>;
+  /**
+   * Why it can't push its pull request's branch from the machine it moves to, decided before the
+   * move (`move_worker`'s `withoutPush`): one more line of what didn't come with it.
+   */
+  readonly pushStays?: string | undefined;
 }
 
 /** One folder as it came to the new machine. */
@@ -540,6 +545,7 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
             ? "Files git ignores (installs, build output, local settings) and stashes didn't come."
             : "Files git ignores (installs, build output, local settings) and stashes didn't come, and go with its old folder.",
           "Anything that ran with it (terminals, background tasks, previews) didn't move.",
+          ...(input.pushStays === undefined ? [] : [input.pushStays]),
         ];
         omitted = left;
         const pathTo = new Map(built.map((each) => [each.kept.folder.path, each.checkout.path]));
