@@ -271,7 +271,10 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
    * or undefined when the server or the sign-in offers none: the window opens the page then.
    */
   readonly siteSignIn: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
-  /** Ends every connection and closes the log, as a quit does. */
+  /**
+   * Ends every connection and closes the log, as a quit does. A renewal under way is waited for,
+   * briefly (`HOSTED_SETTLE_MS`), so the refresh token it rotates is kept; none starts after.
+   */
   readonly close: () => Promise<void>;
 }
 
@@ -583,7 +586,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       fetch: options.fetch,
     });
     if (!listed.ok) {
-      server.problem = listed.why;
+      if (!server.keeper.signedOut()) server.problem = listed.why;
       changed();
       return listed;
     }
@@ -610,15 +613,15 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     if (signingIn.has(saved.origin)) return { ok: false, why: "Signing in there already." };
     signingIn.add(saved.origin);
     const still = () => retained.get(saved.origin)?.saved === saved;
-    const keep = (why: string): Done => {
-      if (still()) retained.set(saved.origin, { saved, problem: why });
+    const keep = (why: string, ended?: true): Done => {
+      if (still()) retained.set(saved.origin, { saved, problem: why, ...(ended ? { ended } : {}) });
       return { ok: false, why };
     };
     try {
       const signIn = parseSignIn(await secrets.get(signInName(saved.origin)));
       const pem = await secrets.get(keyName(saved.origin));
       if (signIn === undefined || pem === undefined) {
-        return keep("Signed out. Sign in again.");
+        return keep("Signed out. Sign in again.", true);
       }
       const found = await discoverHosted(saved.origin, options.fetch);
       if (!found.ok || found.origin !== saved.origin) {
@@ -940,6 +943,10 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       servers: () => servers.values(),
       known,
       callsOf,
+      unrestored: (origin) => {
+        const kept = retained.get(origin);
+        return kept === undefined ? undefined : { ended: kept.ended === true, why: kept.problem };
+      },
     }),
     ...hostedAsks({ servers: () => servers.values(), callsOf }),
     ...asksDecisions({ known, save, changed }),
@@ -1156,7 +1163,9 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       closed = true;
       closing.abort();
       unwatch();
+      const settled = Promise.all([...servers.values()].map((server) => server.keeper.settle()));
       await Promise.all([...servers.values()].map(stopLending));
+      await settled;
       await writing.catch(() => undefined);
       await log?.close();
     },

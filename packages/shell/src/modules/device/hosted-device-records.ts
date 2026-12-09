@@ -62,6 +62,8 @@ export interface Server {
 export interface Retained {
   readonly saved: SavedServer;
   readonly problem: string;
+  /** No sign-in was kept for it: it ended, and only signing in again helps. */
+  readonly ended?: true;
 }
 
 export const signedInAfresh = ({ asks: _allowedBefore, ...kept }: SavedServer): SavedServer => kept;
@@ -115,6 +117,7 @@ export const viewOf = (
       origin: server.origin,
       name: server.discovery.name,
       signedIn: !server.keeper.signedOut(),
+      ...(server.keeper.signedOut() ? { ended: true as const } : {}),
       paused: server.limits.paused(),
       takesThreads: server.discovery.thread_import_endpoint !== undefined,
       givesThreads: givesThreads(server.discovery),
@@ -145,6 +148,7 @@ export const viewOf = (
       origin: kept.saved.origin,
       name: hostOf(kept.saved.origin),
       signedIn: false,
+      ...(kept.ended === true ? { ended: true as const } : {}),
       paused: kept.saved.paused,
       takesThreads: false,
       givesThreads: false,

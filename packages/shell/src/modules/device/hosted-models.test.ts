@@ -37,6 +37,7 @@ const keeper = (): TokenKeeper => ({
   nonce: {},
   signedOut: () => false,
   signOut: async () => undefined,
+  settle: async () => undefined,
   unsaved: () => false,
 });
 

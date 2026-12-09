@@ -25,6 +25,11 @@ export interface JoinedMachine {
   readonly claudeTokenSetAt?: number;
   /** Why it is offline, as this Gram last saw it; set only while it isn't connected. */
   readonly offline?: OfflineReason;
+  /**
+   * Epoch ms since this computer is known to be signed out of the hosted server the machine came
+   * through, so it can't be started from here; set only while it isn't connected.
+   */
+  readonly signedOut?: number;
   /** The Gram release its host said it runs, while online or when it couldn't connect. */
   readonly release?: string;
   /** The `[user@]host` Gram installed it at over SSH, which its update runs again. */
@@ -279,6 +284,7 @@ const isMachine = (value: unknown): value is JoinedMachine => {
     optional("claudeSignInCheckedAt", isNumber) &&
     optional("tools", (field) => Array.isArray(field) && field.every(isTool)) &&
     optional("offline", isOffline) &&
+    optional("signedOut", isNumber) &&
     optional("release", isString) &&
     optional("sshTarget", isString) &&
     optional("selfUpdate", (field) => typeof field === "boolean") &&
