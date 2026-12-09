@@ -69,6 +69,7 @@ const AGENT_NAMES: Record<AgentKind, string> = {
   opencode: "OpenCode",
   grok: "Grok Build",
   antigravity: "Antigravity",
+  copilot: "GitHub Copilot",
 };
 
 const hostOf = (url: string): string | undefined => {

@@ -1,6 +1,6 @@
 import type { AgentKind, ModelRef } from "@gram/contracts";
 
-import { AGENT_LABEL, agentLabel, isAgentKind } from "@/agents/agent-label";
+import { OFFERED_AGENTS, agentLabel } from "@/agents/agent-label";
 import { ADMITTED_AGENTS } from "@/orchestration/admitted";
 
 const HARNESS_NOTES: Partial<Record<AgentKind, readonly string[]>> = {
@@ -53,9 +53,7 @@ export const harnessGeneralNote = (
 ): string => {
   const roles = [...new Set([...orchestrators, ...workers])];
   const workersOnly = roles.filter((agent) => !orchestrators.includes(agent));
-  const plain = Object.keys(AGENT_LABEL)
-    .filter(isAgentKind)
-    .filter((agent) => !roles.includes(agent));
+  const plain = OFFERED_AGENTS.filter((agent) => !roles.includes(agent));
   const rest = plain.length === 0 ? "" : ` ${names(plain, "and")} run plain threads.`;
   const who =
     workersOnly.length === 0

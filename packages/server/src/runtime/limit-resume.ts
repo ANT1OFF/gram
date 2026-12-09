@@ -37,7 +37,7 @@ import type {
   ThreadStatus,
   ThreadError,
 } from "@gram/contracts";
-import { limitDetail } from "@gram/contracts";
+import { limitDetail, limitStopsAccount } from "@gram/contracts";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
@@ -157,6 +157,7 @@ export const makeLimitResume = ({
           (yield* limitReadings.value.all ?? limitReadings.value.current).some(
             (reading) =>
               accountOf(reading) === account &&
+              limitStopsAccount(reading) &&
               reading.status === "rejected" &&
               reading.at > admittedAt,
           );
@@ -185,7 +186,12 @@ export const makeLimitResume = ({
       let until: number | undefined;
       for (const record of yield* limitReadings.value.all ?? limitReadings.value.current) {
         const at = record.resetsAt;
-        if (record.status !== "rejected" || accountOf(record) !== account || at === undefined)
+        if (
+          record.status !== "rejected" ||
+          !limitStopsAccount(record) ||
+          accountOf(record) !== account ||
+          at === undefined
+        )
           continue;
         if (at > now && (until === undefined || at > until)) until = at;
       }

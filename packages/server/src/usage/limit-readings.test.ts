@@ -221,6 +221,44 @@ describe("kept limit readings", () => {
     }),
   );
 
+  it.effect("keeps a month's quotas apart, each with its scope, across a restart", () =>
+    Effect.gen(function* () {
+      const db = tempDb();
+      const month = { window: "monthly" as const, resetsAt: 720 * HOUR };
+      const chat = { ...month, quota: "chat", status: "allowed" as const, utilization: 0.1 };
+      const premium = {
+        ...month,
+        quota: "premium_interactions",
+        scope: "models" as const,
+        status: "rejected" as const,
+        utilization: 1,
+      };
+      yield* withReadings(
+        db.path,
+        Effect.gen(function* () {
+          const readings = yield* UsageLimitReadings;
+          yield* readings.replaceSubscription("copilot", [chat, premium], yield* readings.current);
+        }),
+      );
+      const kept = yield* withReadings(
+        db.path,
+        Effect.gen(function* () {
+          const readings = yield* UsageLimitReadings;
+          const both = yield* readings.current;
+          yield* readings.replaceSubscription("copilot", [chat], both);
+          return { both, after: yield* readings.current };
+        }),
+      );
+      db.done();
+      expect(kept.both.toSorted((a, b) => (a.quota ?? "").localeCompare(b.quota ?? ""))).toEqual([
+        { agent: "copilot", ...chat, at: 0, samples: [{ at: 0, utilization: 0.1 }] },
+        { agent: "copilot", ...premium, at: 0, samples: [{ at: 0, utilization: 1 }] },
+      ]);
+      expect(kept.after).toMatchObject([{ quota: "chat", utilization: 0.1 }]);
+      expect(kept.after).toHaveLength(1);
+    }),
+  );
+
   it.effect("drops a window once it has reset, from memory and from the database", () =>
     Effect.gen(function* () {
       const db = tempDb();

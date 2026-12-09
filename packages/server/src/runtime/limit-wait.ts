@@ -1,6 +1,8 @@
 import {
   LIMIT_SAME_WINDOW_MS,
+  limitStopsAccount,
   type AgentFailure,
+  type LimitScope,
   type LimitWait,
   type ThreadId,
 } from "@gram/contracts";
@@ -376,6 +378,8 @@ export interface AccountReading {
   readonly accountScope?: string | undefined;
   readonly profileId?: string | undefined;
   readonly window: string;
+  /** Absent is `account`; a `models` quota at its limit holds no thread (`limitStopsAccount`). */
+  readonly scope?: LimitScope | undefined;
   readonly status: string;
   readonly utilization: number;
   readonly credits?: true | undefined;
@@ -390,7 +394,7 @@ export interface AccountReading {
  * on it: at least one of its windows was read since its latest limit (`hitAt`) and within
  * `LIMIT_FRESH_MS`, and none of its windows is rejected, or full with no credits to go on with. No
  * reading, or only old ones, is never a release; neither is any window at its limit, however fresh
- * the others are.
+ * the others are. A quota that stops only some models says nothing either way.
  */
 export const limitClearedBy = (
   readings: ReadonlyArray<AccountReading>,
@@ -398,7 +402,9 @@ export const limitClearedBy = (
   hitAt: number,
   now: number,
 ): boolean => {
-  const own = readings.filter((reading) => accountOf(reading) === account);
+  const own = readings.filter(
+    (reading) => accountOf(reading) === account && limitStopsAccount(reading),
+  );
   return (
     own.some((reading) => reading.at > hitAt && now - reading.at <= LIMIT_FRESH_MS) &&
     own.every(

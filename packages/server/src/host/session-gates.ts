@@ -33,10 +33,15 @@ export const HOST_GROK_MISSING =
 export const HOST_ANTIGRAVITY_MISSING =
   "Its gram-host doesn't run Antigravity sessions: it is older than this Gram, or has no Antigravity CLI. Update Gram there (Settings → Machines), then try again.";
 
+/** Why a GitHub Copilot session isn't opened on a host that doesn't name `agent-copilot`. */
+export const HOST_COPILOT_MISSING =
+  "Its gram-host doesn't run GitHub Copilot sessions: it is older than this Gram, or has no Copilot runtime. Update Gram there (Settings → Machines), then try again.";
+
 const AGENT_FEATURES: Partial<Record<AgentKind, HostFeature>> = {
   opencode: "agent-opencode",
   grok: "agent-grok",
   antigravity: "agent-antigravity",
+  copilot: "agent-copilot",
 };
 
 /** Whether the host that said `hello` knows `agent`, so it may be sent that agent's calls. */
@@ -59,15 +64,24 @@ export const HOST_OPENCODE_MISSING =
 export const withoutOpenCodeAgents = (input: UserInput): UserInput =>
   withoutAgents(input, "opencode");
 
-/** `input` with `agent`'s workers named by no agent, for a host that doesn't know that kind. */
+/**
+ * `input` with `agent`'s workers named by no agent, and its limits left out of the budget, for a
+ * host that doesn't know that kind (a Copilot limit's `monthly` window is new with it).
+ */
 export const withoutAgents = (input: UserInput, agent: AgentKind): UserInput => {
   const notice = input.notice;
   if (notice?.kind !== "orchestration") return input;
-  if (!notice.features.some((f) => f.workers.some((w) => w.agent === agent))) return input;
+  const limits = notice.budget.limits;
+  const namesAgent = notice.features.some((f) => f.workers.some((w) => w.agent === agent));
+  const limitsAgent = limits?.some((limit) => limit.agent === agent) === true;
+  if (!namesAgent && !limitsAgent) return input;
   return {
     ...input,
     notice: {
       ...notice,
+      ...(limits !== undefined && limitsAgent
+        ? { budget: { ...notice.budget, limits: limits.filter((limit) => limit.agent !== agent) } }
+        : {}),
       features: notice.features.map((feature) => ({
         ...feature,
         workers: feature.workers.map((worker) => {
@@ -97,6 +111,8 @@ export const openRefusal = (
   if (request.agent === "grok" && !hostServes(hello, "agent-grok")) return HOST_GROK_MISSING;
   if (request.agent === "antigravity" && !hostServes(hello, "agent-antigravity"))
     return HOST_ANTIGRAVITY_MISSING;
+  if (request.agent === "copilot" && !hostServes(hello, "agent-copilot"))
+    return HOST_COPILOT_MISSING;
   if (
     (request.dreamFilesOnly === true || request.audience === "dream") &&
     !hostServes(hello, "dream-sessions")
@@ -110,7 +126,7 @@ export const readableBy =
   (hello: Pick<HostHello, "capabilities" | "features">) =>
   (input: UserInput): UserInput => {
     let known = input;
-    for (const agent of ["opencode", "grok", "antigravity"] as const)
+    for (const agent of ["opencode", "grok", "antigravity", "copilot"] as const)
       if (!hostKnowsAgent(hello, agent)) known = withoutAgents(known, agent);
     return known;
   };

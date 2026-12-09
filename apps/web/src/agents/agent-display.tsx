@@ -9,6 +9,7 @@ import {
   type AgentMarkProps,
   AntigravityMark,
   ClaudeMark,
+  CopilotMark,
   GrokMark,
   OpenAiMark,
   OpenCodeMark,
@@ -34,6 +35,7 @@ export const AGENT_DISPLAY: Readonly<Record<AgentKind, AgentDisplay>> = {
     icon: AntigravityMark,
     tone: "text-provider-google",
   },
+  copilot: { label: AGENT_LABEL.copilot, icon: CopilotMark, tone: "text-foreground" },
 };
 
 const displayOf = (agent: string): AgentDisplay | undefined =>

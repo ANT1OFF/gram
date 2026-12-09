@@ -165,6 +165,7 @@ export const PROFILE_SKILLS_DIR: Readonly<Record<AgentKind, string>> = {
   opencode: ".opencode/skills",
   grok: ".grok/skills",
   antigravity: ".agents/skills",
+  copilot: ".github/skills",
 };
 
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\..*)?$/i;
