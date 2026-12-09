@@ -6,7 +6,7 @@ import {
 } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { createElement, useId, useState, type ReactNode } from "react";
+import { createElement, useId, useMemo, useState, type ReactNode } from "react";
 
 import { Tool } from "@/components/ai-elements/tool";
 import { HighlightedCommand } from "@/components/ai-elements/code-block";
@@ -15,7 +15,7 @@ import { CollapsibleTrigger } from "@/components/ui/collapsible";
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Expand, isMarkPhase, StatusMark, Swap } from "@/motion";
-import { useHostToolCard } from "@/embed/store";
+import { toolCardFor, useHostToolCard, useHostToolCards } from "@/embed/store";
 import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
 
 import { ApprovalSlot, ApprovalSlotsOpen } from "./approval-slots";
@@ -34,7 +34,7 @@ import {
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
 import { FileEditCard } from "./file-edit-card";
 import { ToolImages } from "./tool-images";
-import { toolDetail } from "./tool-group-model";
+import { toolDetail, type HasCard } from "./tool-group-model";
 
 export interface ToolCardProps {
   part: AnyToolPart;
@@ -73,6 +73,16 @@ const answered = (output: unknown): unknown => {
     return output;
   }
 };
+
+/** Whether a call shows the embedding app's card (`HasCard`), as `HostToolCard` draws it. */
+export function useHasHostCard(): HasCard {
+  const cards = useHostToolCards();
+  return useMemo(
+    () => (part: AnyToolPart) =>
+      cards.length > 0 && toolCardFor(cards, toolNameOf(part)) !== undefined,
+    [cards],
+  );
+}
 
 function HostToolCard({ part }: { part: AnyToolPart }) {
   const name = toolNameOf(part);
