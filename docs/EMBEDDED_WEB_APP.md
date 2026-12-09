@@ -89,7 +89,10 @@ title and a plain-text conversation so far: `{ id, title, messages: [{ role, tex
 yours that shows one of your threads then has something to show in a preview. With
 `awaitingMachine: {}` the thread is one [started before its machine](#a-thread-started-before-its-machine):
 its `user` messages wait in its queue, and `awaitingMachine: { failed: "…" }` is one no machine
-came for, saying that sentence. It is ignored with a real server.
+came for, saying that sentence. An assistant message may carry `tools: [{ name, input, output }]`,
+calls it made before its text, drawn as finished calls and by your `toolCards` where one matches,
+so a preview shows a tool card in its thread; `working: true` leaves the thread mid-turn. It is
+ignored with a real server.
 
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest

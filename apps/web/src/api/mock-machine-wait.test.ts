@@ -41,3 +41,45 @@ describe("mock threads started before their machine", () => {
     },
   );
 });
+
+describe("mock threads seeded with tool calls", () => {
+  it("carries each call's answer into the thread, and a working one runs", async () => {
+    const api = createMockApi({ speed: 0, autoplay: false });
+    const threads = createStore<ThreadsState>()((set) => createThreadsSlice(set));
+    const abort = new AbortController();
+    const watching = (async () => {
+      for await (const event of api.events(abort.signal)) threads.getState().applyEvent(event);
+    })();
+    const id = "t-tool-cards" as ThreadId;
+    try {
+      await vi.waitFor(() => expect(threads.getState().ready).toBe(true));
+      await api.simulateThread({
+        id,
+        title: "Fix the reviewer",
+        working: true,
+        messages: [
+          { role: "user", text: "Fix it." },
+          {
+            role: "assistant",
+            text: "",
+            tools: [{ name: "mcp__app__report", input: { a: 1 }, output: { ok: true } }],
+          },
+        ],
+      });
+      await vi.waitFor(() => expect(threads.getState().byId[id]?.status).toBe("running"));
+      const feed = new AbortController();
+      let messages = "";
+      for await (const event of api.threadFeed(id, feed.signal)) {
+        if (event.type === "subscribed") continue;
+        messages = JSON.stringify(event);
+        break;
+      }
+      feed.abort();
+      expect(messages).toContain('"toolName":"mcp__app__report"');
+      expect(messages).toContain('"output":{"ok":true}');
+    } finally {
+      abort.abort();
+      await watching;
+    }
+  });
+});
