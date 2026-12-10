@@ -7,7 +7,12 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hashedNames, publicTextIssues, sha256 } from "../scaffold-boundaries.mjs";
+import {
+  hashedNames,
+  publicTextIssues,
+  sha256,
+  textBoundaryIssues,
+} from "../scaffold-boundaries.mjs";
 import { report, textIssues } from "./check-pr.mjs";
 
 // Synthetic only: a public repository, its owner's private sibling, and a hashed private name.
@@ -43,6 +48,39 @@ describe("public text", () => {
       expect(issues(text)).toEqual([{ line: 1, message: "private product or host name" }]);
     }
     expect(issues("zorbletonclient and zorble ton")).toEqual([]);
+  });
+
+  it("flags a boot URL carrying a launch token, and passes its placeholders", () => {
+    // Assembled here so this file holds no token-shaped literal: 64 hex digits, as a launch has.
+    const token = "0123456789abcdef".repeat(4);
+    for (const text of [
+      `boot http://127.0.0.1:4317/?boot=${token}`,
+      `Open http://localhost:5173/?boot=${token.toUpperCase()}.`,
+      `/app?x=1&boot=${token}#top`,
+      `next=%2F%3Fboot%3D${token}`,
+      `<a href="/?x=1&amp;boot=${token}">`,
+      `{"url":"/?x=1\\u0026boot\\u003d${token}"}`,
+      `?BOOT=${token}`,
+      // A terminal copy wraps the 98-character boot line inside the token.
+      `boot http://127.0.0.1:4317/?boot=${token.slice(0, 40)}\n${token.slice(40)}`,
+      `curl 'http://127.0.0.1:4317/?boot=${token.slice(0, 30)}\\\n    ${token.slice(30)}'`,
+    ]) {
+      expect(issues(text)).toEqual([{ line: 1, message: "possible embedded credential" }]);
+      expect(textBoundaryIssues(text)).toEqual([
+        { line: 1, message: "possible embedded credential" },
+      ]);
+    }
+    for (const text of [
+      `?boot=${token.slice(0, 32)}\n${token.slice(0, 40)}`,
+      "Open the `boot http://127.0.0.1:4317/?boot=…` address the server printed.",
+      "http://127.0.0.1:4317/?boot=<token>",
+      `?boot=${token.slice(0, 32)}`,
+      `?boot=${token}0`,
+      `?reboot=${token}`,
+      `commit ${token.slice(0, 40)}`,
+    ]) {
+      expect(issues(text)).toEqual([]);
+    }
   });
 
   it("reports every line that matches, by line, once per rule", () => {

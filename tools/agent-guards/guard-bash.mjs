@@ -17,6 +17,15 @@ const PUSH_TO_MAIN =
   "Never push to main or master, force pushes included. Push your feature branch " +
   "(`git push -u origin <branch>`) and open a pull request against main.";
 
+const BUN_TEST =
+  "Never run `bun test`: it is Bun's own test runner, and Gram's tests run on Vitest under Node. " +
+  "Run `bun run test <file>` (or `bun run --filter <package> test`) instead.";
+
+const BUN_RUNTIME =
+  "Never force scripts onto Bun's runtime with `--bun`: Node runs the server, native modules, " +
+  "Vitest, Playwright, Vite and Electron tooling. Drop `--bun` (`bun run <script>`, " +
+  "`bun run test <file>`).";
+
 /** `kill $(pgrep …)`, `kill \`pgrep …\`` and `pgrep … | xargs kill`. */
 const KILL_PGREP = [
   /\bkill\b[^;&|\n]*(\$\(|`)\s*pgrep\b/,
@@ -73,17 +82,15 @@ export function commands(line) {
 /** The program a simple command runs, past `sudo`, `env`, `command`, `exec` and assignments. */
 function program(words) {
   let i = 0;
+  const assignments = [];
   while (i < words.length) {
     const w = words[i];
-    if (
-      /^[A-Za-z_][A-Za-z0-9_]*=/.test(w) ||
-      ["sudo", "env", "command", "exec", "nohup"].includes(w)
-    )
-      i++;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) assignments.push(words[i++]);
+    else if (["sudo", "env", "command", "exec", "nohup"].includes(w)) i++;
     else break;
   }
   const name = words[i]?.split("/").pop();
-  return { name, args: words.slice(i + 1) };
+  return { name, args: words.slice(i + 1), assignments };
 }
 
 /** The ref a refspec writes on the remote, without `+` and `refs/heads/`. */
@@ -101,6 +108,63 @@ const PUSH_OPTIONS_WITH_VALUE = new Set([
   "--receive-pack",
   "--exec",
 ]);
+
+/** Bun's global options that take their value as the next word. */
+const BUN_OPTIONS_WITH_VALUE = new Set([
+  "--cwd",
+  "-c",
+  "--config",
+  "--env-file",
+  "-r",
+  "--preload",
+  "--require",
+  "--import",
+  "--shell",
+  "--elide-lines",
+]);
+
+/** `--bun`, `--bun=<value>`: Bun's runtime, wherever it sits before `--`. */
+const forcesBun = (word) => word === "--bun" || word.startsWith("--bun=");
+
+/** An assignment that sets `BUN_OPTIONS` to force Bun's runtime (`--bun`, `-b`). */
+const bunOptionsForceBun = (assignment) =>
+  assignment.startsWith("BUN_OPTIONS=") &&
+  assignment
+    .slice("BUN_OPTIONS=".length)
+    .split(/\s+/)
+    .some((word) => forcesBun(word) || word === "-b");
+
+/**
+ * Why `bun …` or `bunx …` must not run, if it must not: `bun test`, or Bun's runtime forced by
+ * `--bun` before `--`, by `-b` among Bun's own options, or through `BUN_OPTIONS`.
+ */
+function bunMisuse(name, args, assignments = []) {
+  if (assignments.some(bunOptionsForceBun)) return BUN_RUNTIME;
+  if (name === "export" && args.some(bunOptionsForceBun)) return BUN_RUNTIME;
+  if (name !== "bun" && name !== "bunx") return undefined;
+  const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  if (own.some(forcesBun)) return BUN_RUNTIME;
+  // Bun's own options come before its command, and after `run`, `x` or `exec` before what that
+  // runs; `-b` there is `--bun`, and after it the word belongs to the script.
+  let filtered = false;
+  let subcommand = false;
+  for (let i = 0; i < own.length; i++) {
+    const a = own[i];
+    if (a === "-b") return BUN_RUNTIME;
+    // `bun --filter <package> <script>` runs a package script, `test` included.
+    if (a === "-F" || a === "--filter") {
+      filtered = true;
+      i++;
+    } else if (a.startsWith("--filter=")) filtered = true;
+    else if (BUN_OPTIONS_WITH_VALUE.has(a)) i++;
+    else if (!a.startsWith("-")) {
+      if (name === "bun" && !filtered && !subcommand && a === "test") return BUN_TEST;
+      if (name === "bun" && !subcommand && ["run", "x", "exec"].includes(a)) subcommand = true;
+      else return undefined;
+    }
+  }
+  return undefined;
+}
 
 /** Whether `git … push …` would update main or master on the remote. */
 function pushesProtected(args, currentBranch) {
@@ -134,7 +198,7 @@ export function decide(command, { currentBranch } = {}) {
   if (KILL_PGREP.some((pattern) => pattern.test(command)))
     return { block: true, reason: STOP_BY_PATTERN };
   for (const words of commands(command)) {
-    const { name, args } = program(words);
+    const { name, args, assignments } = program(words);
     const script = ["sh", "bash", "zsh"].includes(name) ? args[args.indexOf("-c") + 1] : undefined;
     if (args.includes("-c") && script !== undefined) {
       const inner = decide(script, { currentBranch });
@@ -143,6 +207,8 @@ export function decide(command, { currentBranch } = {}) {
     if (name === "pkill" || name === "killall") return { block: true, reason: STOP_BY_PATTERN };
     if (name === "git" && pushesProtected(args, currentBranch))
       return { block: true, reason: PUSH_TO_MAIN };
+    const bun = bunMisuse(name, args, assignments);
+    if (bun !== undefined) return { block: true, reason: bun };
   }
   return { block: false };
 }
