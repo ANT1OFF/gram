@@ -54,6 +54,21 @@ every ask without reading it. Gram can make each decision legible; it can't make
   Gram's local vault, and run in homes of their own. A saved key never replaces a subscription
   silently, and a gateway profile's key never leaves this Gram, so such a session doesn't run on
   a joined machine.
+- **GitHub Copilot signs in inside Gram's own home** (not offered yet; see
+  [GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)). Gram's pinned Copilot runtime never
+  sees your `~/.copilot`, `gh` login, keychain or token variables. A sign-in made in Gram's
+  Settings is kept only once you agree to plain text, in `<data>/copilot-owned-home/config.json`
+  (owner-only). Only the runtime reads it: Gram never opens it, its own file reads and previews
+  refuse it, and it notes the login and host alone (`<data>/copilot-sign-in.json`). Gram deletes
+  the file on sign-out, after a sign-in that doesn't finish and when it finds one with no note, and
+  never follows a link there; a sign-out that can't delete it names the file. The runtime's cache
+  stays in `copilot-owned-home/cache` (`COPILOT_CACHE_HOME`). The one file it writes outside is a
+  device id it shares with Microsoft's other developer tools, which Settings names before you sign
+  in: `~/Library/Application Support/Microsoft/DeveloperTools/deviceid` on macOS,
+  `~/.cache/Microsoft/DeveloperTools/deviceid` on Linux, and not yet known on Windows. The delete
+  is by path, after checking that the home is a real folder and the file a plain file, so a process
+  already swapping that folder for a link inside Gram's data folder can have a `config.json`
+  elsewhere deleted. Such a process could delete it itself.
 - **A token sent to a joined machine is your choice, each time**
   ([a Claude token from this machine](MACHINES.md#a-claude-token-from-this-machine)). It is never
   shown, kept or logged here, is owner-only there, and lasts a year. Deleting it doesn't revoke
