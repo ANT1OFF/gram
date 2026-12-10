@@ -1,0 +1,224 @@
+import {
+  AgentUnavailable,
+  ReasoningVariant,
+  type AgentCapabilities,
+  type AgentModel,
+  type MessageId,
+  type SubscriptionLimitReport,
+} from "@gram/contracts";
+import type { CopilotClient, Model } from "@microsoft/copilot-sdk";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+import type { AgentHost } from "../host.ts";
+import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
+import type { CopilotHome, CopilotLaunch } from "./runtime.ts";
+import { openCopilotSession } from "./session.ts";
+
+const isVariant = Schema.is(ReasoningVariant);
+
+/**
+ * What Gram offers on Copilot. Approvals are once or for the session: the runtime keeps "always"
+ * (a location's or a domain's grant) in its own home, past Gram's cards and outward gate, so Gram
+ * never grants it. Questions, plans, past sessions and sub-agents aren't mapped yet; cost is a
+ * premium-request multiplier, not money, so it isn't reported as cost.
+ */
+export const COPILOT_CAPABILITIES: AgentCapabilities = {
+  fork: true,
+  rewind: "none",
+  steer: true,
+  steerInterrupt: true,
+  planMode: false,
+  approvalScopes: ["once", "session"],
+  userQuestions: false,
+  costReporting: false,
+  perTurnModel: true,
+  reasoningEffort: true,
+  listSessions: false,
+  subagentStreams: false,
+  stopTasks: false,
+};
+
+/** The runtime's models as Gram's picker lists them, with the efforts Gram can name. */
+export const copilotModels = (models: ReadonlyArray<Model>): ReadonlyArray<AgentModel> =>
+  models
+    .filter((model) => model.policy?.state !== "disabled")
+    .map((model) => {
+      const efforts = (model.supportedReasoningEfforts ?? []).filter(isVariant);
+      return {
+        id: model.id,
+        displayName: model.name,
+        supportsEffort: efforts.length > 0,
+        ...(efforts.length > 0 ? { efforts } : {}),
+        ...(model.capabilities.supports?.vision === true
+          ? { inputModalities: ["text", "image"] as const }
+          : {}),
+      };
+    });
+
+const WARN_AT_REMAINING_PERCENT = 10;
+
+type QuotaSnapshots = Awaited<ReturnType<CopilotClient["rpc"]["account"]["getQuota"]>>;
+
+/**
+ * What each of Copilot's monthly quotas stops: `chat` the account's turns; `premium_interactions`
+ * only the premium models (`auto` and the included ones still run). `completions` is the editor's
+ * and stops nothing Gram runs, so it is left out.
+ */
+export const COPILOT_QUOTA_SCOPES: Readonly<Record<string, SubscriptionLimitReport["scope"]>> = {
+  chat: "account",
+  premium_interactions: "models",
+};
+
+/**
+ * `account.getQuota`'s snapshots as monthly readings, each with its quota and scope; an unlimited
+ * quota says nothing worth showing and is left out. A quota with no reset of its own takes the
+ * account's (the runtime gives it on one of them), since all of them turn over with the month.
+ * Turns that go on past the quota (overage the plan allows) are `credits`.
+ */
+export const copilotLimits = (
+  snapshots: QuotaSnapshots["quotaSnapshots"],
+): ReadonlyArray<SubscriptionLimitReport> => {
+  const resets = Object.values(snapshots).flatMap((snapshot) =>
+    snapshot?.resetDate === undefined ? [] : [Date.parse(snapshot.resetDate)],
+  );
+  const monthReset = resets.find(Number.isFinite);
+  return Object.entries(snapshots).flatMap(([quota, snapshot]) => {
+    const scope = COPILOT_QUOTA_SCOPES[quota];
+    if (scope === undefined || snapshot === undefined || snapshot.isUnlimitedEntitlement) return [];
+    const remaining = Math.min(100, Math.max(0, snapshot.remainingPercentage));
+    const own = snapshot.resetDate === undefined ? Number.NaN : Date.parse(snapshot.resetDate);
+    const resetsAt = Number.isFinite(own) ? own : monthReset;
+    const goesOn =
+      snapshot.usageAllowedWithExhaustedQuota || snapshot.overageAllowedWithExhaustedQuota;
+    return [
+      {
+        window: "monthly",
+        quota,
+        ...(scope === "models" ? { scope } : {}),
+        status:
+          remaining <= 0
+            ? "rejected"
+            : remaining <= WARN_AT_REMAINING_PERCENT
+              ? "warning"
+              : "allowed",
+        utilization: 1 - remaining / 100,
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+        ...(goesOn ? { credits: true as const } : {}),
+      },
+    ];
+  });
+};
+
+export interface CopilotHostConfig {
+  /**
+   * The pinned runtime to start: Gram's managed install, or the SDK's own package in development.
+   * Never fetches: a runtime Gram hasn't installed yet refuses with why. Run in the scope of the
+   * session or query that starts it, so whatever it holds the runtime by (the store marked in use)
+   * lasts exactly as long as that runtime.
+   */
+  readonly runtimePath: Effect.Effect<string, AgentUnavailable, Scope.Scope>;
+  readonly home: CopilotHome;
+  /** The person's environment, before Gram holds back what it withholds from Copilot. */
+  readonly inheritedEnv: Effect.Effect<Readonly<Record<string, string | undefined>>>;
+  /** Where the host's own queries (models, quota, sign-in) run. */
+  readonly workDir: string;
+  readonly newMessageId: () => MessageId;
+  readonly timing?: CopilotRuntimeTiming;
+}
+
+const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * `AgentHost` for GitHub Copilot: each session, and each query of models, quota or sign-in, on a
+ * runtime of its own in Gram's Copilot home. Opens only on the sign-in made in Gram.
+ */
+export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
+  const launch = (cwd: string) =>
+    Effect.gen(function* () {
+      const runtimePath = yield* config.runtimePath;
+      const inheritedEnv = yield* config.inheritedEnv;
+      return { runtimePath, home: config.home, inheritedEnv, cwd } satisfies CopilotLaunch;
+    });
+
+  const query = <T>(what: string, run: (client: CopilotClient) => Promise<T>) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* startCopilotRuntime(
+          yield* launch(config.workDir),
+          config.timing,
+        ).pipe(
+          Effect.mapError(
+            (error) =>
+              new AgentUnavailable({
+                agent: "copilot",
+                reason: "startup-failed",
+                message: error.message,
+              }),
+          ),
+        );
+        return yield* Effect.tryPromise({
+          try: () => run(runtime.client),
+          catch: (error) =>
+            new AgentUnavailable({
+              agent: "copilot",
+              reason: "startup-failed",
+              message: `${what}: ${describe(error)}`,
+            }),
+        });
+      }),
+    );
+
+  const signedIn = query("Copilot didn't say how it is signed in", (client) =>
+    client.getAuthStatus(),
+  ).pipe(
+    Effect.flatMap((auth) =>
+      auth.isAuthenticated && auth.authType === "user"
+        ? Effect.succeed(auth)
+        : Effect.fail(
+            new AgentUnavailable({
+              agent: "copilot",
+              reason: auth.isAuthenticated ? "third-party-provider" : "not-logged-in",
+              message: "Copilot isn't signed in in Gram.",
+            }),
+          ),
+    ),
+  );
+
+  return {
+    kind: "copilot",
+    capabilities: COPILOT_CAPABILITIES,
+    open: (options) =>
+      Effect.gen(function* () {
+        const { cwd: _cwd, ...rest } = yield* launch(options.cwd);
+        return yield* openCopilotSession(
+          {
+            launch: rest,
+            newMessageId: config.newMessageId,
+            ...(config.timing === undefined ? {} : { timing: config.timing }),
+          },
+          options,
+        );
+      }),
+    listModels: (options) =>
+      options?.profileId !== undefined
+        ? Effect.fail(
+            new AgentUnavailable({
+              agent: "copilot",
+              reason: "third-party-provider",
+              message: "Copilot runs on its own sign-in, not a gateway.",
+            }),
+          )
+        : query("Copilot didn't list its models", (client) => client.listModels()).pipe(
+            Effect.map(copilotModels),
+          ),
+    readAccountScope: signedIn.pipe(Effect.map((auth) => auth.login)),
+    readSubscriptionLimits: signedIn.pipe(
+      Effect.andThen(
+        query("Copilot didn't say its quota", (client) => client.rpc.account.getQuota({})),
+      ),
+      Effect.map((result) => copilotLimits(result.quotaSnapshots)),
+    ),
+  };
+};

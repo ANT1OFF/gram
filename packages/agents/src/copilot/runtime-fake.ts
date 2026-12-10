@@ -1,26 +1,25 @@
 import { appendFileSync } from "node:fs";
 
-const handle = (method: string): unknown => {
-  switch (method) {
-    case "connect":
-      return { protocolVersion: 4 };
-    case "ping":
-      return { message: "pong", timestamp: new Date().toISOString(), protocolVersion: 4 };
-    case "status.get":
-      return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.123", protocolVersion: 4 };
-    case "auth.getStatus":
-      return { isAuthenticated: false };
-    default:
-      return {};
-  }
-};
+import { record } from "../acp/json.ts";
 
 /**
  * A stand-in for the Copilot runtime, for tests: it speaks the SDK's JSON-RPC over stdio
- * (`Content-Length` frames, protocol 4), answers the calls a started runtime is asked, and exits
- * once its input closes, as the real one does. It records its start (pid, arguments, the names in
- * its environment) and every request to the file `FAKE_COPILOT_RECORD` names. No network, no
- * sign-in, no real runtime. `FAKE_COPILOT_VERSION` sets the version it reports.
+ * (`Content-Length` frames, protocol 4) and plays a scripted turn for each prompt, chosen by its
+ * first word. It records every request and the names in its environment to the file
+ * `FAKE_COPILOT_RECORD` names. No network, no sign-in, no real runtime.
+ *
+ * - `hello`: reasoning, two text deltas, the final message, usage and context size, idle.
+ * - `run: <command>`: a shell call that asks for permission and runs only if approved.
+ * - `read: <path>`: a read that asks for permission.
+ * - `wait`: text, then nothing until an abort (`idle` with `aborted`) or a steer (`immediate`).
+ * - `fail`: a `session.error`.
+ *
+ * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
+ * `gh-cli` or `none`), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
+ * session loads, as its built-in GitHub server would, until one is disabled.
+ * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
+ * never answers. It exits once its input closes, as the
+ * real runtime does.
  */
 export const runFakeRuntime = (): void => {
   type Json = Record<string, unknown>;
@@ -42,6 +41,247 @@ export const runFakeRuntime = (): void => {
     const body = JSON.stringify({ jsonrpc: "2.0", ...message });
     process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
   };
+  let eventId = 0;
+  const emit = (sessionId: string, type: string, data: Json, ephemeral = false) =>
+    write({
+      method: "session.event",
+      params: {
+        sessionId,
+        event: {
+          id: `event-${++eventId}`,
+          parentId: null,
+          timestamp: new Date().toISOString(),
+          type,
+          data,
+          ...(ephemeral ? { ephemeral: true } : {}),
+        },
+      },
+    });
+
+  const permissions = new Map<string, (result: Json) => void>();
+  let permissionId = 0;
+  const ask = (sessionId: string, permissionRequest: Json) =>
+    new Promise<Json>((resolve) => {
+      const requestId = `perm-${++permissionId}`;
+      permissions.set(requestId, resolve);
+      emit(sessionId, "permission.requested", { requestId, permissionRequest });
+    });
+
+  let waiting: { readonly sessionId: string; readonly end: (aborted: boolean) => void } | undefined;
+
+  const reply = (sessionId: string, messageId: string, text: string) => {
+    emit(sessionId, "assistant.message_delta", { messageId, deltaContent: text }, true);
+    emit(sessionId, "assistant.message", { messageId, content: text });
+  };
+
+  const tool = async (sessionId: string, call: string, request: Json, name: string) => {
+    emit(sessionId, "tool.execution_start", {
+      toolCallId: call,
+      toolName: name,
+      arguments: request,
+    });
+    const decision = await ask(sessionId, { ...request, toolCallId: call });
+    const approved = String(decision["kind"]).startsWith("approve");
+    emit(
+      sessionId,
+      "tool.execution_complete",
+      approved
+        ? { toolCallId: call, success: true, result: { content: "done" } }
+        : { toolCallId: call, success: false, error: { message: "denied" } },
+    );
+  };
+
+  const play = async (sessionId: string, prompt: string) => {
+    emit(sessionId, "assistant.turn_start", { turnId: "turn" }, true);
+    const [word = "", ...rest] = prompt.split(" ");
+    const argument = rest.join(" ");
+    switch (word) {
+      case "hello":
+        emit(
+          sessionId,
+          "assistant.reasoning_delta",
+          { reasoningId: "r1", deltaContent: "thinking" },
+          true,
+        );
+        emit(sessionId, "assistant.message_delta", { messageId: "m1", deltaContent: "Hi" }, true);
+        emit(
+          sessionId,
+          "assistant.message_delta",
+          { messageId: "m1", deltaContent: " there" },
+          true,
+        );
+        emit(sessionId, "assistant.message", { messageId: "m1", content: "Hi there" });
+        emit(
+          sessionId,
+          "assistant.usage",
+          { model: "gpt-test", inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cost: 1 },
+          true,
+        );
+        emit(
+          sessionId,
+          "session.usage_info",
+          { currentTokens: 120, tokenLimit: 1000, messagesLength: 2 },
+          true,
+        );
+        break;
+      case "run:":
+        await tool(
+          sessionId,
+          "call-1",
+          {
+            kind: "shell",
+            fullCommandText: argument,
+            intention: "Run it",
+            commands: [{ identifier: argument.split(" ")[0] ?? "", readOnly: false }],
+            canOfferSessionApproval: true,
+            hasWriteFileRedirection: false,
+            possiblePaths: [],
+            possibleUrls: [],
+          },
+          "bash",
+        );
+        reply(sessionId, "m2", "ran it");
+        break;
+      case "read:":
+        await tool(
+          sessionId,
+          "call-2",
+          { kind: "read", path: argument, intention: "Look" },
+          "view",
+        );
+        reply(sessionId, "m3", "read it");
+        break;
+      case "wait":
+        emit(
+          sessionId,
+          "assistant.message_delta",
+          { messageId: "m4", deltaContent: "working" },
+          true,
+        );
+        if (!(await new Promise<boolean>((end) => (waiting = { sessionId, end })))) {
+          emit(
+            sessionId,
+            "assistant.message_delta",
+            { messageId: "m4", deltaContent: " (steered)" },
+            true,
+          );
+          break;
+        }
+        emit(sessionId, "abort", { reason: "user_initiated" });
+        emit(sessionId, "session.idle", { aborted: true }, true);
+        return;
+      case "fail":
+        emit(sessionId, "session.error", { errorType: "model", message: "the model said no" });
+        return;
+      default:
+        reply(sessionId, "m5", `heard: ${prompt}`);
+    }
+    emit(sessionId, "session.idle", {}, true);
+  };
+
+  const own = (process.env["FAKE_COPILOT_MCP"] ?? "").split(",").filter((name) => name !== "");
+  const stuck = process.env["FAKE_COPILOT_MCP_STUCK"];
+  const disabled = new Set<string>();
+  let given: ReadonlyArray<string> = [];
+
+  let sent = 0;
+  const handle = (method: string, params: Json): unknown => {
+    const sessionId = String(params["sessionId"] ?? "");
+    switch (method) {
+      case "connect":
+        return { protocolVersion: 4 };
+      case "ping":
+        return { message: "pong", timestamp: new Date().toISOString(), protocolVersion: 4 };
+      case "status.get":
+        return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.123", protocolVersion: 4 };
+      case "session.mcp.list":
+        return {
+          servers: [...given, ...own].map((name) => ({
+            name,
+            status: disabled.has(name) && name !== stuck ? "disabled" : "connected",
+          })),
+        };
+      case "session.mcp.disable":
+        disabled.add(String(params["serverName"]));
+        return {};
+      case "auth.getStatus": {
+        const auth = process.env["FAKE_COPILOT_AUTH"] ?? "user";
+        return auth === "none"
+          ? { isAuthenticated: false }
+          : { isAuthenticated: true, authType: auth, login: "octo-test" };
+      }
+      case "models.list":
+        return {
+          models: [
+            {
+              id: "gpt-test",
+              name: "GPT Test",
+              capabilities: { supports: { vision: true, reasoningEffort: true }, limits: {} },
+              supportedReasoningEfforts: ["low", "high", "ultra"],
+            },
+            {
+              id: "off",
+              name: "Off",
+              capabilities: { supports: {} },
+              policy: { state: "disabled" },
+            },
+          ],
+        };
+      case "account.getQuota":
+        return {
+          quotaSnapshots: {
+            premium_interactions: {
+              isUnlimitedEntitlement: false,
+              entitlementRequests: 300,
+              usedRequests: 285,
+              remainingPercentage: 5,
+              overage: 0,
+              overageAllowedWithExhaustedQuota: false,
+              usageAllowedWithExhaustedQuota: false,
+              resetDate: "2027-01-01T00:00:00.000Z",
+            },
+            chat: {
+              isUnlimitedEntitlement: true,
+              entitlementRequests: -1,
+              usedRequests: 0,
+              remainingPercentage: 100,
+              overage: 0,
+              overageAllowedWithExhaustedQuota: false,
+              usageAllowedWithExhaustedQuota: true,
+            },
+          },
+        };
+      case "session.create":
+      case "session.resume":
+        given = Object.keys(record(record(params["mcp"])["servers"]));
+        return { sessionId, workspacePath: process.cwd() };
+      case "sessions.fork":
+        return { sessionId: `forked-${sessionId}` };
+      case "session.send": {
+        const prompt = String(params["prompt"] ?? "");
+        if (params["mode"] === "immediate" && waiting !== undefined) {
+          const { end } = waiting;
+          waiting = undefined;
+          end(false);
+        } else setImmediate(() => void play(sessionId, prompt));
+        return { messageId: `user-${++sent}` };
+      }
+      case "session.abort": {
+        const turn = waiting;
+        waiting = undefined;
+        turn?.end(true);
+        return {};
+      }
+      case "session.permissions.handlePendingPermissionRequest": {
+        const id = String(params["requestId"]);
+        permissions.get(id)?.(params["result"] as Json);
+        permissions.delete(id);
+        return { success: true };
+      }
+      default:
+        return {};
+    }
+  };
 
   let buffer = Buffer.alloc(0);
   process.stdin.on("data", (data: Buffer) => {
@@ -58,8 +298,10 @@ export const runFakeRuntime = (): void => {
       const message = JSON.parse(body) as Json;
       const method = message["method"];
       if (typeof method !== "string") continue;
-      note({ kind: "request", method });
-      const result = handle(method);
+      const params = (message["params"] ?? {}) as Json;
+      note({ kind: "request", method, params });
+      if (method === process.env["FAKE_COPILOT_HANG"]) continue;
+      const result = handle(method, params);
       if (message["id"] !== undefined) write({ id: message["id"], result });
     }
   });

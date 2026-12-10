@@ -75,13 +75,21 @@ const exists = (path: string) => {
   }
 };
 
-const landing = (path: string): string | undefined => {
+/**
+ * Where `path` really is: its nearest existing ancestor with links followed, and the rest of it
+ * under that, so a file not made yet lands where it would be made. `undefined` when it can't be
+ * told, when `path` itself is a link (its target could change before it is used), or when it is a
+ * file with other hard links, any of which may sit outside the folder.
+ */
+export const landing = (path: string): string | undefined => {
   let at = path;
   while (exists(at) === undefined) {
     if (dirname(at) === at) return undefined;
     at = dirname(at);
   }
-  if (at === path && exists(at)?.isSymbolicLink() === true) return undefined;
+  const found = exists(at);
+  if (at === path && found?.isSymbolicLink() === true) return undefined;
+  if (at === path && found !== undefined && found.isFile() && found.nlink > 1) return undefined;
   try {
     return join(realpathSync(at), relative(at, path));
   } catch {

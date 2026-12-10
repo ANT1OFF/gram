@@ -13,6 +13,8 @@ import {
   antigravityMcpConfigFile,
 } from "@gram/agents/antigravity";
 import { GrokHost, GrokHostLive } from "@gram/agents/grok";
+import { CopilotHost, CopilotHostLive } from "@gram/agents/copilot";
+import { AgentUnavailable } from "@gram/contracts";
 import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -20,6 +22,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { homedir } from "node:os";
 import { ManagedRuntimes } from "./agent-runtime/service.ts";
+import { leaseInstalledCopilotRuntime } from "./agent-runtime/copilot-runtime.ts";
+import { makeRuntimeStore, runtimeRoot } from "./agent-runtime/store.ts";
 import { ServerConfig } from "./config.ts";
 import { McpCli, McpCliLive } from "./connectors/mcp-cli.ts";
 import {
@@ -128,6 +132,7 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
       yield* OpenCodeHost,
       yield* GrokHost,
       yield* AntigravityHost,
+      yield* CopilotHost,
     ]);
   }),
 ).pipe(
@@ -145,6 +150,23 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
       ownedHome: (userEnv) => prepareOwnedAntigravityHome(config.dataDir, homedir(), userEnv),
       geminiDir: antigravityGeminiDir(config.dataDir),
       mcpConfigFile: antigravityMcpConfigFile(homedir()),
+    }),
+  ),
+  Layer.provide(
+    CopilotHostLive({
+      dataDir: config.dataDir,
+      managedRuntime: leaseInstalledCopilotRuntime(
+        makeRuntimeStore(runtimeRoot(config.dataDir), "copilot"),
+      ).pipe(
+        Effect.mapError(
+          (error) =>
+            new AgentUnavailable({
+              agent: "copilot",
+              reason: "startup-failed",
+              message: error.message,
+            }),
+        ),
+      ),
     }),
   ),
   Layer.provide(GatewayCredentials.layerProvider),
