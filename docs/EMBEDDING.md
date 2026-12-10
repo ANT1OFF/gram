@@ -711,7 +711,8 @@ follows, and this Gram's own cap is all that bounds a machine.
   worktree moved to), so the move's card always asks the person. It opens with the hand-over as
   fixed fields, first so a copy of the card cut short keeps them: the repository, the pull
   request's `#number` and the branch. It shows no pull request title, which anyone who can edit
-  the pull request can write. A branch is named, on the card and in every message, only when its
+  the pull request can write, and names the worker by its id, not by its title, which the worker
+  sets itself. A branch is named, on the card and in every message, only when its
   name is plain: ASCII letters, digits, `.`, `_`, `-` and `/`, at most 100 characters. A branch
   that isn't is never handed over, on purpose, non-ASCII look-alikes included: the person is told
   to rename it (and open its pull request again from the new name) or to move the worker without
