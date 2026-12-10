@@ -9,6 +9,7 @@ import {
 import type { CopilotClient, Model } from "@microsoft/copilot-sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import type { AgentHost } from "../host.ts";
 import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
@@ -113,9 +114,11 @@ export const copilotLimits = (
 export interface CopilotHostConfig {
   /**
    * The pinned runtime to start: Gram's managed install, or the SDK's own package in development.
-   * Never fetches: a runtime Gram hasn't installed yet refuses with why.
+   * Never fetches: a runtime Gram hasn't installed yet refuses with why. Run in the scope of the
+   * session or query that starts it, so whatever it holds the runtime by (the store marked in use)
+   * lasts exactly as long as that runtime.
    */
-  readonly runtimePath: Effect.Effect<string, AgentUnavailable>;
+  readonly runtimePath: Effect.Effect<string, AgentUnavailable, Scope.Scope>;
   readonly home: CopilotHome;
   /** The person's environment, before Gram holds back what it withholds from Copilot. */
   readonly inheritedEnv: Effect.Effect<Readonly<Record<string, string | undefined>>>;

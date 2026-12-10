@@ -342,7 +342,8 @@ export const leaseInstalledCopilotRuntime = (
  * a wait for the lock or the download; every other step runs to its end, holding the lock, so no
  * half-published tree or late prune outlives a cancelled install. Trees other than the selected
  * one are removed only while no session in any Gram process runs from the store
- * (`whileStoreUnused`); until then they stay. Refused outright on a store whose filesystem can't be
+ * (`whileStoreUnused`); until then they stay. What an install that died left in `staging/` is
+ * cleared by the next, under the same lock. Refused outright on a store whose filesystem can't be
  * trusted to lock (`storeFilesystemProblem`).
  */
 export const ensureCopilotRuntime = (
@@ -367,6 +368,11 @@ export const ensureCopilotRuntime = (
             reason: "too-new",
             message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
           });
+        yield* Effect.promise(() =>
+          rm(deps.store.stagingDir, { recursive: true, force: true, maxRetries: 3 }).catch(
+            () => undefined,
+          ),
+        );
         return yield* Effect.acquireUseRelease(
           Effect.tryPromise({
             try: () => deps.store.makeStaging(),
