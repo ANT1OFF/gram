@@ -2,76 +2,18 @@ import { MessageId, ThreadId, type AgentEvent, type ApprovalRequest } from "@gra
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
-import { copilotLimits, makeCopilotHost } from "./host.ts";
-import type { CopilotRuntimeTiming } from "./owned-runtime.ts";
-import { copilotHome, prepareCopilotHome, type CopilotLaunch } from "./runtime.ts";
+import { writeCopilotSignIn } from "./account.ts";
+import { fakeLaunch, hostOf, QUICK } from "./fake-launch.testing.ts";
+import { copilotLimits } from "./host.ts";
+import type { CopilotLaunch } from "./runtime.ts";
 import { COPILOT_SIGN_IN_MESSAGE, GITHUB_MCP_SERVER, openCopilotSession } from "./session.ts";
 
 type Json = Record<string, unknown>;
-
-const folders: Array<string> = [];
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
-
-/** Synthetic credentials a Gram server's environment may carry for git work. */
-const PERSON_ENV = {
-  GH_TOKEN: "synthetic-gh-token",
-  GITHUB_TOKEN: "synthetic-github-token",
-  COPILOT_GITHUB_TOKEN: "synthetic-copilot-token",
-  GITHUB_COPILOT_API_TOKEN: "synthetic-api-token",
-  COPILOT_API_URL: "http://127.0.0.1:9/never",
-  GH_CONFIG_DIR: "/person/.config/gh",
-  COPILOT_HOME: "/person/.copilot",
-  GITHUB_MCP_SERVER_TOKEN: "synthetic-mcp-token",
-  GH_HOST: "github.example.invalid",
-  GH_ENTERPRISE_TOKEN: "synthetic-enterprise-token",
-};
-
-/** A fake runtime (`runtime-fake.ts`) in a scratch folder of its own, signed in as `auth` says. */
-const fakeLaunch = (
-  auth: "user" | "gh-cli" | "none" = "user",
-  extraEnv: Record<string, string> = {},
-) => {
-  const dir = mkdtempSync(join(tmpdir(), "gram-copilot-"));
-  folders.push(dir);
-  const shim = join(dir, "runtime-fake.js");
-  const fake = pathToFileURL(join(import.meta.dirname, "runtime-fake.ts")).href;
-  writeFileSync(
-    shim,
-    `import { runFakeRuntime } from ${JSON.stringify(fake)};\nrunFakeRuntime();\n`,
-  );
-  const record = join(dir, "record.jsonl");
-  const launch: Omit<CopilotLaunch, "cwd"> = {
-    runtimePath: shim,
-    home: prepareCopilotHome(copilotHome(join(dir, "data"))),
-    inheritedEnv: {
-      PATH: process.env["PATH"],
-      HOME: dir,
-      ...PERSON_ENV,
-      FAKE_COPILOT_RECORD: record,
-      FAKE_COPILOT_AUTH: auth,
-      ...extraEnv,
-    },
-  };
-  const recorded = (): ReadonlyArray<Json> =>
-    readFileSync(record, "utf8")
-      .split("\n")
-      .filter((line) => line !== "")
-      .map((line) => JSON.parse(line) as Json);
-  const requests = (method: string) =>
-    recorded()
-      .filter((entry) => entry["kind"] === "request" && entry["method"] === method)
-      .map((entry) => entry["params"] as Json);
-  return { dir, launch, recorded, requests };
-};
 
 const optionsIn = (cwd: string, more: Partial<OpenSessionOptions> = {}): OpenSessionOptions => ({
   threadId: ThreadId.make("thread-1"),
@@ -80,28 +22,12 @@ const optionsIn = (cwd: string, more: Partial<OpenSessionOptions> = {}): OpenSes
 });
 
 let ids = 0;
-const QUICK: CopilotRuntimeTiming = {
-  pingEveryMs: 20,
-  pingTimeoutMs: 300,
-  stopGraceMs: 300,
-  callTimeoutMs: 1_000,
-};
 
 const deps = (launch: Omit<CopilotLaunch, "cwd">) => ({
   launch,
   newMessageId: () => MessageId.make(`message-${++ids}`),
   timing: QUICK,
 });
-
-const hostOf = (fake: ReturnType<typeof fakeLaunch>) =>
-  makeCopilotHost({
-    runtimePath: Effect.succeed(fake.launch.runtimePath),
-    home: fake.launch.home,
-    inheritedEnv: Effect.succeed(fake.launch.inheritedEnv),
-    workDir: fake.dir,
-    newMessageId: () => MessageId.make(`message-${++ids}`),
-    timing: QUICK,
-  });
 
 /** The session's events as they come, with a wait for the first one after `from` that matches. */
 const watch = (session: AgentSession) =>
@@ -489,7 +415,9 @@ describe("Copilot host on a fake runtime", () => {
   });
 
   it("reads the monthly quota as readings that say what each stops", async () => {
-    const limits = await Effect.runPromise(hostOf(fakeLaunch()).readSubscriptionLimits!);
+    const fake = fakeLaunch();
+    writeCopilotSignIn(fake.launch.home, { login: "octo-test", host: "github.com", at: 1 });
+    const limits = await Effect.runPromise(hostOf(fake).readSubscriptionLimits!);
     expect(limits).toEqual([
       {
         window: "monthly",
@@ -502,12 +430,24 @@ describe("Copilot host on a fake runtime", () => {
     ]);
   });
 
-  it("reads no quota or login, and opens nothing, on a sign-in Gram didn't make", async () => {
-    const host = hostOf(fakeLaunch("gh-cli"));
+  it("reads no quota or login, and starts no runtime, until Gram has noted a sign-in", async () => {
+    const fake = fakeLaunch();
+    const host = hostOf(fake);
+    expect((await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!))).reason).toBe(
+      "not-logged-in",
+    );
+    expect((await Effect.runPromise(Effect.flip(host.readAccountScope!))).reason).toBe(
+      "not-logged-in",
+    );
+    expect(existsSync(join(fake.dir, "record.jsonl"))).toBe(false);
+  });
+
+  it("reads no quota, and opens nothing, on a sign-in Gram didn't make", async () => {
+    const fake = fakeLaunch("gh-cli");
+    writeCopilotSignIn(fake.launch.home, { login: "octo-test", host: "github.com", at: 1 });
+    const host = hostOf(fake);
     const limits = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
     expect(limits.reason).toBe("third-party-provider");
-    const scope = await Effect.runPromise(Effect.flip(host.readAccountScope!));
-    expect(scope.reason).toBe("third-party-provider");
     const gateway = await Effect.runPromise(
       Effect.flip(host.listModels({ profileId: "p-1" as never })),
     );

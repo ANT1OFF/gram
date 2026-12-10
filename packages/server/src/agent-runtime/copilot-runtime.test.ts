@@ -184,6 +184,15 @@ describe("fetching Copilot's runtime", () => {
     expect(fetches).toHaveLength(1);
   });
 
+  it("clears what an install that died left: its staging and an unrenamed selection", async () => {
+    const { deps, store, pins } = world(copilotPackage());
+    mkdirSync(join(store.stagingDir, "dead"), { recursive: true });
+    writeFileSync(join(store.dir, ".active-dead.json"), "{");
+    expect(Exit.isSuccess(await ensure(deps, pins))).toBe(true);
+    expect(readdirSync(store.dir).filter((name) => name.startsWith(".active-"))).toEqual([]);
+    expect(readdirSync(store.stagingDir)).toEqual([]);
+  });
+
   it("fetches it again once any file of the package changes, not only the launcher", async () => {
     const tampering: ReadonlyArray<(path: string) => void> = [
       (exe) => writeFileSync(exe, "tampered"),

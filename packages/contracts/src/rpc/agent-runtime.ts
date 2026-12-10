@@ -12,6 +12,7 @@ import {
   RuntimeInstallState,
   RuntimeSourceChoice,
 } from "../agent-runtime.ts";
+import { CopilotAccount, CopilotSignInPayload, CopilotSignInRefused } from "../copilot-account.ts";
 import { FsError } from "../errors.ts";
 import { errors } from "./shared.ts";
 
@@ -67,5 +68,36 @@ export const AgentRuntimeRpcs = RpcGroup.make(
     payload: { agent: RuntimeAgent },
     success: CliUpdateState,
     error: errors(),
+  }),
+  Rpc.make("agentRuntime.copilotAccount", {
+    payload: {},
+    success: CopilotAccount,
+    error: errors(),
+  }),
+  Rpc.make("agentRuntime.watchCopilotAccount", {
+    payload: {},
+    success: CopilotAccount,
+    error: errors(),
+    stream: true,
+  }),
+  Rpc.make("agentRuntime.copilotSignIn", {
+    payload: CopilotSignInPayload,
+    success: CopilotAccount,
+    error: errors(CopilotSignInRefused),
+  }),
+  Rpc.make("agentRuntime.copilotConsent", {
+    payload: { allowPlaintext: Schema.Boolean },
+    success: CopilotAccount,
+    error: errors(CopilotSignInRefused),
+  }),
+  Rpc.make("agentRuntime.copilotCancelSignIn", {
+    payload: {},
+    success: CopilotAccount,
+    error: errors(),
+  }),
+  Rpc.make("agentRuntime.copilotSignOut", {
+    payload: {},
+    success: CopilotAccount,
+    error: errors(CopilotSignInRefused),
   }),
 );

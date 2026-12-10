@@ -14,7 +14,6 @@ import {
 } from "@gram/agents/antigravity";
 import { GrokHost, GrokHostLive } from "@gram/agents/grok";
 import { CopilotHost, CopilotHostLive } from "@gram/agents/copilot";
-import { AgentUnavailable } from "@gram/contracts";
 import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -22,7 +21,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { homedir } from "node:os";
 import { ManagedRuntimes } from "./agent-runtime/service.ts";
-import { leaseInstalledCopilotRuntime } from "./agent-runtime/copilot-runtime.ts";
+import { CopilotAccounts, copilotManagedRuntime } from "./agent-runtime/copilot-account.ts";
 import { makeRuntimeStore, runtimeRoot } from "./agent-runtime/store.ts";
 import { ServerConfig } from "./config.ts";
 import { McpCli, McpCliLive } from "./connectors/mcp-cli.ts";
@@ -155,17 +154,8 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
   Layer.provide(
     CopilotHostLive({
       dataDir: config.dataDir,
-      managedRuntime: leaseInstalledCopilotRuntime(
+      managedRuntime: copilotManagedRuntime(
         makeRuntimeStore(runtimeRoot(config.dataDir), "copilot"),
-      ).pipe(
-        Effect.mapError(
-          (error) =>
-            new AgentUnavailable({
-              agent: "copilot",
-              reason: "startup-failed",
-              message: error.message,
-            }),
-        ),
       ),
     }),
   ),
@@ -362,6 +352,7 @@ program.pipe(
       Layer.provide(McpCatalogueLayer),
       Layer.provideMerge(GatewayCredentials.layer),
       Layer.provideMerge(ManagedRuntimes.layer),
+      Layer.provideMerge(config.headless || fakeAgent ? Layer.empty : CopilotAccounts.layer),
       Layer.provide(GitTurnHooksLive),
       Layer.provide(GitPlatformLive),
       Layer.provide(ServerConfig.layer(config)),

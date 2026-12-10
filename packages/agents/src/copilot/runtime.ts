@@ -48,6 +48,16 @@ export interface CopilotHome {
   readonly root: string;
   /** `GH_CONFIG_DIR`, left empty so the runtime's `gh auth token` fallback finds no login. */
   readonly ghConfig: string;
+  /**
+   * Where the runtime keeps the sign-in made in Gram, as plain text once the person agreed to it
+   * (the keychain is off). Only the runtime reads it; Gram never opens it.
+   */
+  readonly credentialFile: string;
+  /**
+   * Gram's own note of that sign-in, outside the home: the login and host only, never a token.
+   * It is what tells Gram there is a sign-in to ask about without starting the runtime.
+   */
+  readonly signInRecord: string;
 }
 
 /** The folder in Gram's data folder that Gram's Copilot runs in as its home. */
@@ -55,7 +65,12 @@ export const COPILOT_OWNED_HOME = "copilot-owned-home";
 
 export const copilotHome = (dataDir: string): CopilotHome => {
   const root = join(dataDir, COPILOT_OWNED_HOME);
-  return { root, ghConfig: join(root, "gh-config-none") };
+  return {
+    root,
+    ghConfig: join(root, "gh-config-none"),
+    credentialFile: join(root, "config.json"),
+    signInRecord: join(dataDir, "copilot-sign-in.json"),
+  };
 };
 
 /** Makes the home's folders, readable by the person alone. */
@@ -63,6 +78,36 @@ export const prepareCopilotHome = (home: CopilotHome): CopilotHome => {
   mkdirSync(home.root, { recursive: true, mode: 0o700 });
   mkdirSync(home.ghConfig, { recursive: true, mode: 0o700 });
   return home;
+};
+
+/**
+ * The one file the runtime writes outside Gram's Copilot home: a device id in the person's own
+ * home, shared with GitHub's other developer tools (seen on macOS and Linux). `undefined` where it
+ * hasn't been seen yet.
+ */
+export const copilotDeviceIdFile = (
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined =>
+  platform === "darwin"
+    ? join(home, "Library", "Application Support", "Microsoft", "DeveloperTools", "deviceid")
+    : platform === "linux"
+      ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
+      : undefined;
+
+/**
+ * Files in Gram's Copilot home the runtime would act on and Gram never writes: MCP servers it
+ * would start as a session opens, before Gram can turn them off. Something other than Gram put
+ * one there, so no session opens until it is gone.
+ */
+export const COPILOT_HOME_FOREIGN = ["mcp-config.json"] as const;
+
+/** Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime keep. */
+export const copilotHomeProblem = (home: CopilotHome): string | undefined => {
+  const found = COPILOT_HOME_FOREIGN.find((name) => existsSync(join(home.root, name)));
+  return found === undefined
+    ? undefined
+    : `Gram's Copilot home holds ${join(home.root, found)}, which Gram didn't write and Copilot would run from. Remove it to use Copilot.`;
 };
 
 /**

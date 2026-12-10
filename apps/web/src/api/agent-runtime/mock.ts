@@ -1,14 +1,16 @@
 import { MockAgentRuntime, MockCliUpdates, mockAgentRuntimes } from "../mock-agent-runtime";
+import { MockCopilotAccount } from "../mock-copilot-account";
 import type { MockWorld } from "../mock-world";
 import type { AgentRuntimeApi } from "./types";
 
 /**
- * `AgentRuntimeApi` over `MockAgentRuntime` and `MockCliUpdates`, which specs drive through
- * `agentRuntime` and `cliUpdates`.
+ * `AgentRuntimeApi` over `MockAgentRuntime`, `MockCliUpdates` and `MockCopilotAccount`, which
+ * specs drive through `agentRuntime`, `cliUpdates` and `copilot`.
  */
 export function createAgentRuntimeMock(world: MockWorld) {
   const agentRuntime = new MockAgentRuntime();
   const cliUpdates = new MockCliUpdates(() => world.threads());
+  const copilot = new MockCopilotAccount();
   const listing = () => cliUpdates.applyTo(agentRuntime.applyTo(mockAgentRuntimes()));
   return {
     agentRuntime,
@@ -26,5 +28,16 @@ export function createAgentRuntimeMock(world: MockWorld) {
     updateCli: (agent, command) => cliUpdates.start(agent, command, listing()),
     watchCliUpdate: (agent, signal) => cliUpdates.watch(agent, signal),
     cancelCliUpdate: (agent) => cliUpdates.cancel(agent),
-  } satisfies AgentRuntimeApi & { agentRuntime: MockAgentRuntime; cliUpdates: MockCliUpdates };
+    copilot,
+    copilotAccount: () => copilot.get(),
+    watchCopilotAccount: (signal) => copilot.watch(signal),
+    copilotSignIn: (download) => copilot.signIn(download),
+    copilotConsent: (allow) => copilot.consent(allow),
+    copilotCancelSignIn: () => copilot.cancel(),
+    copilotSignOut: () => copilot.signOut(),
+  } satisfies AgentRuntimeApi & {
+    agentRuntime: MockAgentRuntime;
+    cliUpdates: MockCliUpdates;
+    copilot: MockCopilotAccount;
+  };
 }

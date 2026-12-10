@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
@@ -15,7 +16,8 @@ import { record } from "../acp/json.ts";
  * - `fail`: a `session.error`.
  *
  * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
- * `gh-cli` or `none`), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
+ * `gh-cli`, `none`, or `home`: signed in while its home holds the `config.json` its device-code
+ * sign-in writes once plain-text storage is allowed, and sign-out deletes), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
  * session loads, as its built-in GitHub server would, until one is disabled.
  * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
  * never answers. It exits once its input closes, as the
@@ -184,6 +186,7 @@ export const runFakeRuntime = (): void => {
   const disabled = new Set<string>();
   let given: ReadonlyArray<string> = [];
 
+  const credentials = join(process.env["COPILOT_HOME"] ?? ".", "config.json");
   let sent = 0;
   const handle = (method: string, params: Json): unknown => {
     const sessionId = String(params["sessionId"] ?? "");
@@ -204,8 +207,38 @@ export const runFakeRuntime = (): void => {
       case "session.mcp.disable":
         disabled.add(String(params["serverName"]));
         return {};
+      case "account.deviceCodeLogin.begin":
+        return {
+          flowId: "flow-1",
+          step: {
+            kind: "device-code",
+            userCode: "ABCD-1234",
+            verificationUri:
+              process.env["FAKE_COPILOT_DEVICE_PAGE"] ?? "https://github.com/login/device",
+            expiresIn: 900,
+            interval: 5,
+          },
+        };
+      case "account.deviceCodeLogin.advance": {
+        const allow = params["allowPlaintext"];
+        if (allow === undefined)
+          return { kind: "completed", result: { status: "needs-plaintext-consent" } };
+        if (allow !== true) return { kind: "completed", result: { status: "declined" } };
+        writeFileSync(credentials, JSON.stringify({ fake: true }));
+        return {
+          kind: "completed",
+          result: { status: "completed", host: "https://github.com", login: "octo-test" },
+        };
+      }
+      case "account.logoutCurrent": {
+        const had = existsSync(credentials);
+        rmSync(credentials, { force: true });
+        return had;
+      }
       case "auth.getStatus": {
-        const auth = process.env["FAKE_COPILOT_AUTH"] ?? "user";
+        const configured = process.env["FAKE_COPILOT_AUTH"] ?? "user";
+        const auth =
+          configured === "home" ? (existsSync(credentials) ? "user" : "none") : configured;
         return auth === "none"
           ? { isAuthenticated: false }
           : { isAuthenticated: true, authType: auth, login: "octo-test" };
