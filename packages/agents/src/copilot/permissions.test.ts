@@ -1,5 +1,5 @@
 import type { PermissionRequest } from "@microsoft/copilot-sdk";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -70,6 +70,15 @@ describe("Gram's own answers inside the thread's folders", () => {
     symlinkSync(join(outside, "deep"), join(repo, "src/deep"));
     expect(
       autoAnswer(write(join(repo, "src/deep/x/y.ts")), "acceptEdits", undefined, [repo]),
+    ).toBeUndefined();
+  });
+
+  it("asks about a file with another hard link, which may sit outside the folder", () => {
+    const { repo, outside } = world();
+    linkSync(join(outside, "secret.txt"), join(repo, "hard.txt"));
+    expect(autoAnswer(read(join(repo, "hard.txt")), "default", undefined, [repo])).toBeUndefined();
+    expect(
+      autoAnswer(write(join(repo, "hard.txt")), "acceptEdits", undefined, [repo]),
     ).toBeUndefined();
   });
 

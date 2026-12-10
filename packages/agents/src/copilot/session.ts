@@ -38,6 +38,42 @@ import type { CopilotLaunch } from "./runtime.ts";
 /** The name Copilot's built-in GitHub MCP server goes by, which every Gram session leaves out. */
 export const GITHUB_MCP_SERVER = "github-mcp-server";
 
+/**
+ * Every built-in tool the pinned runtime (1.0.123) offers a session, each decided. Kept tools reach
+ * Gram's cards for whatever they touch outside the thread's folders (a shell command, a read, a
+ * write, a URL) or touch nothing outside the session (`sql`'s own sandboxed database, the shells
+ * Gram already approved). Excluded tools run something no card asks about: `lsp` starts a
+ * repository's `.github/lsp.json` command, the code searches call api.github.com, the dynamic
+ * workflows and sub-agents aren't mapped yet (and sub-agents ran `lsp` too).
+ */
+export const COPILOT_TOOLS = {
+  kept: [
+    "bash",
+    "read_bash",
+    "stop_bash",
+    "list_bash",
+    "view",
+    "create",
+    "edit",
+    "grep",
+    "glob",
+    "web_fetch",
+    "sql",
+  ],
+  excluded: [
+    "lsp",
+    "lexical_code_search",
+    "semantic_code_search",
+    "run_dynamic_workflow",
+    "dynamic_workflows_manage",
+    "task",
+    "read_agent",
+    "list_agents",
+    "write_agent",
+    "skill",
+  ],
+} as const;
+
 /** The app-tools server's name in a Copilot session. */
 export const COPILOT_APP_TOOLS_SERVER = "gram";
 
@@ -281,6 +317,7 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
       },
       filesystem: { additionalDirectories: [...(options.additionalDirectories ?? [])] },
       hooks: { enableRepositoryHooks: false, enableHostHooks: false },
+      tools: { excludedTools: [...COPILOT_TOOLS.excluded] },
       extensions: { enabled: false },
       enableConfigDiscovery: false,
       events: { streaming: true, onEvent },
