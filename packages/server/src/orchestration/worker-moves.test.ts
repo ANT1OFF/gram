@@ -13,13 +13,14 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import { callAppTool } from "../app-tools/http-mcp.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
-import { NO_LOCAL_END } from "../host/move-end.ts";
+import { type MoveEnd, NO_LOCAL_END } from "../host/move-end.ts";
+import { cloneIdentityOf } from "../host/repos.ts";
 import { ServerWork } from "../host/ownership.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { makeStopMarks } from "../host/stop-marks.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { makeMoveWorker, RESCAN_OWED_MS } from "./move-worker-tool.ts";
+import { makeMoveWorker, type MoveWorkerTarget, RESCAN_OWED_MS } from "./move-worker-tool.ts";
 import { Orchestration } from "./service.ts";
 import { CALLER, prepare, setup, worker as placedWorker } from "./worker-packing-harness.ts";
 import {
@@ -42,6 +43,12 @@ const HOSTED_A = machine("m-0123456789abcdef0hosted0a", "hosted-a", "provisioned
 const HOSTED_B = machine("m-0123456789abcdef0hosted0b", "hosted-b", "provisioned");
 const HOSTED_VM = machine("m-0123456789abcdef0hosted0c", "hosted-vm", "provisioned");
 const JOINED = machine("m-0123456789abcdef0joined01", "build box");
+/** A machine the provider started for workers, whose seats it keeps. */
+const WORKERS = {
+  ...machine("m-0123456789abcdef0workers1", "workers-1", "provisioned"),
+  onDemand: "worker" as const,
+  via: "the provider",
+};
 /** How each hosted machine is kept apart from the others, as its claim says. */
 const ISOLATION: Readonly<Record<string, string>> = {
   [HOSTED_A.name]: "container",
@@ -89,8 +96,10 @@ const inServerWithMachines = <A, E>(
 /** `move_worker`'s own decisions over this server, with a planner that places nothing itself. */
 const moverHere = (
   machines: ReadonlyArray<ReturnType<typeof machine>> = [],
-  more: Pick<Parameters<typeof makeMoveWorker>[0], "hosts"> & {
+  more: Pick<Parameters<typeof makeMoveWorker>[0], "hosts" | "local"> & {
     readonly prepare?: Effect.Effect<{}, never, Scope.Scope>;
+    /** What the provider takes of a worker's branches as it moves to one of its machines. */
+    readonly takes?: { readonly up: boolean; readonly from: boolean };
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -102,12 +111,14 @@ const moverHere = (
       ownerOf: () => undefined,
       headless: false,
       hosts: more.hosts,
+      local: more.local,
       planner: Object.assign(() => Effect.succeed(undefined), {
         byName: () => (more.prepare === undefined ? undefined : { prepare: more.prepare }),
         picksOf: (name: string) =>
           ISOLATION[name] === undefined ? undefined : { isolation: ISOLATION[name] },
         admission: {
           handOver: () => Effect.succeed("done" as const),
+          takes: () => Effect.succeed(more.takes ?? { up: false, from: false }),
           moving: (_caller: ThreadId, _thread: unknown, _to: unknown, given?: WorkerPlacement) =>
             Effect.succeed({ placement: given, giveUp: Effect.void }),
         },
@@ -306,6 +317,202 @@ describe("move_worker", () => {
             expect((yield* (yield* ThreadStore).getThread(worker.thread.id)).checkout).toEqual(
               placed.checkout,
             );
+          }),
+        );
+      }),
+  );
+});
+
+describe("a worker with a pull request", () => {
+  const PR = { repo: "acme/shop", number: 12, monitor: false };
+  const withPr = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      yield* (yield* ThreadStore).updateThread(threadId, (thread) => ({
+        ...thread,
+        boundPr: PR,
+        checkout: {
+          ...thread.checkout,
+          cloneIdentity: cloneIdentityOf("https://github.com/acme/shop.git")!,
+        },
+      }));
+    });
+
+  it.effect(
+    "is refused a move to a hosted machine it couldn't push from, before the move, unless told withoutPush",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* inServerWithMachines(
+          world,
+          Effect.gen(function* () {
+            const orchestrator = yield* openOrchestrator(world);
+            const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+            const caller = orchestrator.thread.id;
+            const threadId = worker.thread.id;
+            yield* withPr(threadId);
+
+            // From this computer, whose hosting server takes no branch up: refused as the app
+            // calls it, and the move is never reached.
+            const refused = yield* callAsTheApp(caller, { threadId, machine: HOSTED_B.name });
+            expect(refused).toContain("couldn't push");
+            expect(refused).toContain("withoutPush");
+            expect(refused).not.toContain("offline");
+            // Told withoutPush, it is moved: the move is reached, and finds the machine offline.
+            const anyway = yield* callAsTheApp(caller, {
+              threadId,
+              machine: HOSTED_B.name,
+              withoutPush: true,
+            });
+            expect(anyway).toContain("offline");
+            // To a machine a person joined: it pushes there with that machine's own sign-in.
+            expect(yield* callAsTheApp(caller, { threadId, machine: JOINED.name })).toContain(
+              "offline",
+            );
+            // From that joined machine to a hosted one: its branch is that machine's own push.
+            yield* placeOn(threadId, JOINED);
+            expect(yield* callAsTheApp(caller, { threadId, machine: HOSTED_B.name })).toContain(
+              "with that machine's own git sign-in",
+            );
+            // Its pull request merged: nothing is left to push, so nothing is refused.
+            yield* (yield* ThreadStore).updateThread(threadId, (thread) => ({
+              ...thread,
+              completedReason: "prMerged" as const,
+            }));
+            expect(yield* callAsTheApp(caller, { threadId, machine: HOSTED_B.name })).toContain(
+              "offline",
+            );
+          }),
+        );
+      }),
+  );
+
+  it.effect(
+    "moves up only with a branch this computer names, and between the provider's machines only where it is told",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* inServerWithMachines(
+          world,
+          Effect.gen(function* () {
+            const orchestrator = yield* openOrchestrator(world);
+            const worker = yield* spawn(orchestrator.session, { feature: "cart" });
+            const caller = orchestrator.thread.id;
+            const threadId = worker.thread.id;
+            const store = yield* ThreadStore;
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              boundPr: PR,
+              checkout: {
+                ...thread.checkout,
+                kind: "worktree" as const,
+                branch: "feat/cart",
+                branchMade: true as const,
+                cloneIdentity: cloneIdentityOf("https://github.com/acme/shop.git")!,
+              },
+            }));
+            let tip: string | undefined;
+            const local = { remoteTip: () => Effect.sync(() => tip) } as unknown as MoveEnd;
+            const resolving = (
+              takes: { readonly up: boolean; readonly from: boolean },
+              input: Record<string, unknown> = {},
+            ) =>
+              Effect.gen(function* () {
+                const mover = yield* moverHere([WORKERS, HOSTED_A], { local, takes });
+                const resolve = mover.tool.resolve;
+                if (resolve === undefined) throw new Error("move_worker resolves its target");
+                return yield* resolve(caller, {
+                  threadId,
+                  machine: WORKERS.name,
+                  ...input,
+                }).pipe(
+                  Effect.match({
+                    onFailure: (error) => ({ refused: error.message }),
+                    onSuccess: (target) => ({ target: target as MoveWorkerTarget, mover }),
+                  }),
+                );
+              });
+            const refusal = (outcome: Effect.Success<ReturnType<typeof resolving>>) =>
+              "refused" in outcome ? outcome.refused : undefined;
+
+            // A provider that takes no branch up.
+            tip = "a".repeat(40);
+            expect(refusal(yield* resolving({ up: false, from: false }))).toContain(
+              "isn't told which branch a worker brings from this computer",
+            );
+            // One that does, for a branch this computer can't name.
+            tip = undefined;
+            expect(refusal(yield* resolving({ up: true, from: false }))).toContain(
+              "couldn't show that it made that branch for this worker and alone pushed it",
+            );
+            // One this computer names: the branch goes with it, and nothing is said.
+            tip = "a".repeat(40);
+            const named = yield* resolving({ up: true, from: false });
+            expect(refusal(named)).toBeUndefined();
+            expect("target" in named && named.target.stays).toBeUndefined();
+            // Told withoutPush, the card says the person it won't push from there.
+            tip = undefined;
+            const anyway = yield* resolving({ up: true, from: false }, { withoutPush: true });
+            if ("refused" in anyway) throw new Error(anyway.refused);
+            expect(yield* anyway.mover.describe(caller, anyway.target)).toContain(
+              "It won't be able to push from workers-1: feat/cart (acme/shop#12)",
+            );
+
+            // A second repository: only the main folder's branch goes up, so a pull request on
+            // the other one stays behind, named with its own branch, whether bound or extra.
+            tip = "a".repeat(40);
+            const other = {
+              kind: "worktree" as const,
+              path: "/repos/other/.worktrees/cart",
+              branch: "feat/other",
+              cloneIdentity: cloneIdentityOf("https://github.com/acme/other.git")!,
+            };
+            const OTHER_PR = { repo: "acme/other", number: 5, monitor: false };
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraCheckouts: [other],
+              extraPrs: [OTHER_PR],
+            }));
+            const extra = refusal(yield* resolving({ up: true, from: false }));
+            expect(extra).toContain(
+              "feat/other (acme/other#5): only the branch of its main folder goes up",
+            );
+            expect(extra).not.toContain("feat/cart");
+            yield* store.updateThread(threadId, ({ extraPrs: _extra, ...thread }) => ({
+              ...thread,
+              boundPr: OTHER_PR,
+            }));
+            expect(refusal(yield* resolving({ up: true, from: false }))).toContain(
+              "feat/other (acme/other#5)",
+            );
+            // Its main folder's branch unnamed: each branch is paired with its own pull request.
+            tip = undefined;
+            yield* store.updateThread(threadId, (thread) => ({ ...thread, extraPrs: [PR] }));
+            const both = refusal(yield* resolving({ up: true, from: false }));
+            expect(both).toContain("feat/other (acme/other#5)");
+            expect(both).toContain("feat/cart (acme/shop#12): this computer couldn't show");
+            expect(both).not.toContain("feat/cart (acme/other#5)");
+
+            // From one of the provider's machines: only where the provider is told of moves,
+            // which hands every folder's branch.
+            yield* placeOn(threadId, HOSTED_A);
+            expect(refusal(yield* resolving({ up: false, from: false }))).toContain(
+              "isn't told of this move, so the branch stays with hosted-a",
+            );
+            expect(refusal(yield* resolving({ up: false, from: true }))).toBeUndefined();
+            // A pull request in a repository none of its folders is in: refused, never let by.
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraPrs: [{ repo: "acme/elsewhere", number: 9, monitor: false }],
+            }));
+            expect(refusal(yield* resolving({ up: false, from: true }))).toContain(
+              "its branch (acme/elsewhere#9): none of its folders is in that repository",
+            );
+            // A worker that follows no pull request is never refused for it.
+            yield* store.updateThread(
+              threadId,
+              ({ boundPr: _pr, extraPrs: _extra, ...thread }) => thread,
+            );
+            expect(refusal(yield* resolving({ up: false, from: false }))).toBeUndefined();
           }),
         );
       }),
@@ -544,6 +751,15 @@ describe("a provider that takes a worker's move up from this computer", () => {
         expect(
           (yield* moves.admission.moving(CALLER, here, `m-${moves.to}`, undefined)).movedUp,
         ).toBeUndefined();
+        // What `move_worker` asks before anything is started says the same.
+        expect(yield* up.admission.takes(CALLER, here)).toEqual({ up: true, from: false });
+        expect(yield* up.admission.takes(CALLER, up.leaving)).toEqual({ up: false, from: true });
+        expect(yield* moves.admission.takes(CALLER, here)).toEqual({ up: false, from: false });
+        const silent = yield* twoMachines({});
+        expect(yield* silent.admission.takes(CALLER, silent.leaving)).toEqual({
+          up: false,
+          from: false,
+        });
       }),
   );
 });
@@ -578,6 +794,7 @@ describe("what moved workers still owe", () => {
           picksOf: () => undefined,
           admission: {
             moving: () => Effect.succeed({ placement: undefined, giveUp: Effect.void }),
+            takes: () => Effect.succeed({ up: false, from: false }),
             handOver: (thread: Thread) =>
               Effect.sync(() => {
                 asked.push(thread.id);

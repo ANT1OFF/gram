@@ -180,7 +180,10 @@ turn on is the caller's own step.
    repository, so its project's origin says which it is. A provider that says
    `sharing.movesUp` is told the one branch of a worker moved up, at the commit this computer's
    remote-tracking branch was at (`relocated.handOver` with `up`), and gives it to the new
-   machine on the signed-in person's word.
+   machine on the signed-in person's word. A worker that follows a pull request is refused a move
+   to a hosted machine that won't be handed its branch, before anything is started
+   (`move_worker`'s `pushStaysOf`), unless `withoutPush: true`; then the card and the worker's
+   note say it can't push that branch from there.
 3. The conversation's files saved off the machine as its work is, so a machine that is gone gives
    back the real conversation.
 4. Waiting for a turn to end, and moving now: the turn stops at its next tool boundary and carries

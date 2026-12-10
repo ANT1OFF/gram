@@ -11,6 +11,7 @@ import {
 import * as Effect from "effect/Effect";
 import { newSeat } from "../embedding/worker-seats.ts";
 import { releaseFence, seatRefusedWords, type SeatHolds } from "./worker-packing.ts";
+import type { WorkerMachineSource } from "../embedding/worker-machines.ts";
 import { charterOf, workerMachineSourceFor, type WorkerSandboxDeps } from "./worker-placed.ts";
 import { occupantKey, type WorkerPlacementService } from "./worker-placement.ts";
 
@@ -44,6 +45,11 @@ const UNDECIDED =
  * `reviving` is the same question for an archived thread coming back to the machine its folder is
  * on, a worker or one that is no orchestrator's any more (which must then be alone there): archived, it gave its place up, and others may have been placed there since. It answers
  * why it may not come back, or nothing; allowed, its place is held from here on.
+ *
+ * `takes` says, before anything is started for a move, whether the provider takes `thread`'s
+ * branches along to one of its workers' machines: `up` for its one branch from this computer
+ * (`sharing.movesUp`), `from` for those of the provider's machine it leaves (`sharing.moves`); the
+ * same decision `moving` makes (`handing`), and neither when the provider can't be read.
  *
  * `opening` is asked as a session opens: no session opens on a workers' machine for a thread
  * that has no place there. One that holds a place (`MachineClaim.occupants`) opens; any other is
@@ -242,6 +248,37 @@ export const makeWorkerAdmission = ({
         : yield* reviving(thread);
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(UNDECIDED)));
 
+  const handing = (
+    seats: WorkerMachineSource | undefined,
+    offer: Effect.Success<WorkerMachineSource["sharing"]> | undefined,
+    thread: Thread,
+  ) => {
+    const was = thread.spawnedBy?.placement;
+    const left =
+      was === undefined
+        ? undefined
+        : joined().find((each) => each.name === was.machine && each.onDemand === "worker");
+    const told = seats !== undefined && offer?.moves === true && left !== undefined;
+    const theirs = was !== undefined && left !== undefined && seats?.theirs(left) === true;
+    return {
+      up: seats !== undefined && offer?.movesUp === true && isLocalHost(thread.checkout),
+      from: told && theirs ? { machine: was.machine, seat: was.seat } : undefined,
+      untold: !told && theirs,
+    };
+  };
+
+  const takes = (
+    caller: ThreadId,
+    thread: Thread,
+  ): Effect.Effect<{ readonly up: boolean; readonly from: boolean }> =>
+    Effect.gen(function* () {
+      const source = yield* workerMachineSourceFor(deps, caller, "move_worker");
+      const seats = source === undefined || "refused" in source ? undefined : source;
+      const offer = seats === undefined ? undefined : yield* seats.sharing;
+      const handed = handing(seats, offer, thread);
+      return { up: handed.up, from: handed.from !== undefined };
+    }).pipe(Effect.orElseSucceed(() => ({ up: false, from: false })));
+
   const moving = (
     caller: ThreadId,
     thread: Thread,
@@ -259,25 +296,18 @@ export const makeWorkerAdmission = ({
       const source = yield* workerMachineSourceFor(deps, caller, tool);
       const seats = source === undefined || "refused" in source ? undefined : source;
       const offer = seats === undefined ? undefined : yield* seats.sharing;
-      const was = thread.spawnedBy?.placement;
-      const left =
-        was === undefined
-          ? undefined
-          : joined().find((each) => each.name === was.machine && each.onDemand === "worker");
-      const told = seats !== undefined && offer?.moves === true && left !== undefined;
       const giveUp = Effect.gen(function* () {
         seatHolds.release(machine.name, seat);
         if (seats !== undefined && offer !== undefined)
           yield* seats.seats({ name: machine.name, detach: [seat] });
       }).pipe(Effect.ignore);
-      const theirs = was !== undefined && left !== undefined && seats?.theirs(left) === true;
-      const up = seats !== undefined && offer?.movesUp === true && isLocalHost(thread.checkout);
+      const { up, from, untold } = handing(seats, offer, thread);
       return {
         placement: placed,
         giveUp,
         ...(up ? { movedUp: true as const } : {}),
-        ...(told && theirs ? { movedFrom: { machine: was.machine, seat: was.seat } } : {}),
-        ...(!told && theirs ? { untold: true as const } : {}),
+        ...(from === undefined ? {} : { movedFrom: from }),
+        ...(untold ? { untold: true as const } : {}),
       };
     });
 
@@ -317,6 +347,6 @@ export const makeWorkerAdmission = ({
         : "done";
     }).pipe(Effect.catchCause(() => Effect.succeed<HandOverOutcome>("unknown")));
 
-  return { confirm, adopting, reviving, opening, moving, handOver };
+  return { confirm, adopting, reviving, opening, moving, takes, handOver };
 };
 export type WorkerAdmission = ReturnType<typeof makeWorkerAdmission>;

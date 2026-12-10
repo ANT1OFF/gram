@@ -20,6 +20,7 @@ import { isUntrustedWorktree, markUntrustedWorktree, trustWorktree } from "@gram
 import * as Effect from "effect/Effect";
 import { hasGit, machineRewrites, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { relocatedText } from "../runtime/relocated-note.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { trustArrived } from "./move-end.ts";
 import { RemoteHosts } from "./remote-hosts.ts";
@@ -128,6 +129,20 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
         up: true,
         branches: [{ repository: "git.example.test/acme/widgets", branch: BRANCH, head: tip }],
       });
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("moved up without its branch, its agent reads why it can't push from there", () =>
+    Effect.gen(function* () {
+      const { remote, here, hostB, mover } = yield* world();
+      const { thread } = yield* workedThread(here, remote.bare, undefined);
+      const stays = `You can't push ${BRANCH} (acme/widgets#7) from here: ask to be moved back.`;
+
+      yield* mover.move({ threadId: thread.id, to: hostB.hostId, pushStays: stays });
+
+      const relocated = (yield* (yield* ThreadStore).getThread(thread.id)).relocated!;
+      expect(relocated.omitted).toContain(stays);
+      expect(relocatedText(relocated, relocated.fromPath)).toContain(stays);
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
