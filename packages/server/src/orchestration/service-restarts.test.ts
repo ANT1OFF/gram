@@ -14,7 +14,7 @@ import { MACHINE_RESTART_CONTINUATIONS } from "../runtime/machine-restart.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { encodeOutbox } from "./outbox.ts";
 import { IN_ERROR_DETAIL, Orchestration } from "./service.ts";
-import { wrapUpText } from "./rules.ts";
+import { wrapUpText } from "./early-stop.ts";
 import {
   GIT_HEAVY,
   completeTurn,
