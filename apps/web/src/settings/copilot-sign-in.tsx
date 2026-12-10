@@ -9,7 +9,7 @@ import { CopyCommandButton } from "@/launch-checks/agent-runtime-row";
 import { useSubscription } from "@/lib/effects";
 import { formatClockTime } from "@/lib/time";
 
-import { ExpandableError } from "./fields";
+import { ExpandableError, LONG_COPY } from "./fields";
 
 /** GitHub's terms for Copilot, which the runtime Gram downloads is used under. */
 export const COPILOT_TERMS_URL =
@@ -111,14 +111,14 @@ export function CopilotSignIn() {
       )}
       {phase.state === "signedOut" && runtime !== "unsupported" && (
         <>
-          <p className="text-muted-foreground">
+          <p {...{ [LONG_COPY]: "consent" }} className="text-muted-foreground">
             Gram runs Copilot on a runtime of its own, signed in here with your GitHub account. It
             never uses your <code className="font-mono">gh</code> login, a token in your environment
             or a <code className="font-mono">copilot</code> you installed.
             <OutsideHome account={account} />
           </p>
           {runtime === "download" && (
-            <p className="text-muted-foreground">
+            <p {...{ [LONG_COPY]: "legal" }} className="text-muted-foreground">
               Signing in first downloads Copilot&apos;s runtime through your own npm registry: about
               100 MB, 243 MB once unpacked. It is closed-source software from GitHub, used under{" "}
               <Link href={COPILOT_TERMS_URL}>GitHub&apos;s terms for Copilot</Link>.

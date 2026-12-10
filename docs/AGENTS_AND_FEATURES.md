@@ -384,7 +384,8 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
 where the workspace is at Full autonomy, workers (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
+[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads (see
+[GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -612,8 +613,8 @@ Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 
 ## GitHub Copilot
 
-GitHub Copilot isn't offered yet: no picker, role or machine offers it, and its Settings row is
-hidden. What follows is what the harness in the tree does, for review before it is switched on.
+GitHub Copilot runs plain threads: it takes no orchestrator, worker or memory-update role yet. A
+joined machine runs it only from the release whose host names `agent-copilot` in its hello.
 
 Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
 (1.0.123, the one the pinned Copilot SDK 2.0.10 names) as a child process over stdio, which exits

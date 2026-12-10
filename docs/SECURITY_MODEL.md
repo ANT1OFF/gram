@@ -54,8 +54,8 @@ every ask without reading it. Gram can make each decision legible; it can't make
   Gram's local vault, and run in homes of their own. A saved key never replaces a subscription
   silently, and a gateway profile's key never leaves this Gram, so such a session doesn't run on
   a joined machine.
-- **GitHub Copilot signs in inside Gram's own home** (not offered yet; see
-  [GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)). Gram's pinned Copilot runtime never
+- **GitHub Copilot signs in inside Gram's own home**
+  ([GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)). Gram's pinned Copilot runtime never
   sees your `~/.copilot`, `gh` login, keychain or token variables. A sign-in made in Gram's
   Settings is kept only once you agree to plain text, in `<data>/copilot-owned-home/config.json`
   (owner-only). Only the runtime reads it: Gram never opens it, its own file reads and previews

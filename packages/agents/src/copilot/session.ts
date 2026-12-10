@@ -32,6 +32,7 @@ import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { makeCopilotMapper } from "./mapper.ts";
 import {
+  copilotMode,
   modeAfterPlan,
   PLAN_UNANSWERED,
   planOf,
@@ -280,7 +281,9 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
     const emit = (out: ReadonlyArray<AgentEvent>) => {
       for (const event of out) Queue.offerUnsafe(events, event);
     };
-    let mode: PermissionMode = options.permissionMode ?? "default";
+    const wanted = options.permissionMode ?? "default";
+    let mode: PermissionMode = copilotMode(wanted);
+    if (mode !== wanted) emit([{ type: "mode", mode }]);
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const pending = new Map<RequestId, Waiting>();

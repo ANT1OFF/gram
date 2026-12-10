@@ -323,6 +323,30 @@ describe("Copilot session on a fake runtime", () => {
     });
   });
 
+  it("opens a thread set to Auto in Ask, says so, and asks before a command", async () => {
+    const fake = fakeLaunch();
+    const seen = await run(
+      Effect.gen(function* () {
+        const session = yield* openCopilotSession(
+          deps(fake.launch),
+          optionsIn(fake.dir, { permissionMode: "auto" }),
+        );
+        const events = yield* watch(session);
+        yield* session.send({ text: "run: git status" });
+        const asked = yield* events.until(asking);
+        yield* session.respond(asking(asked) ? asked.request.id : ("" as ApprovalRequest["id"]), {
+          kind: "approval",
+          decision: "deny",
+          scope: "once",
+        });
+        yield* events.until(turnEnd);
+        return events.seen;
+      }),
+    );
+    expect(seen[0]).toEqual({ type: "mode", mode: "default" });
+    expect(seen.some(asking)).toBe(true);
+  });
+
   it("interrupts a turn through the runtime's abort", async () => {
     const fake = fakeLaunch();
     const ended = await run(

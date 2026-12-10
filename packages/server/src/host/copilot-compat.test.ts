@@ -15,6 +15,8 @@ const open = (agent: HostSessionOpen["agent"]): HostSessionOpen => ({
   cwd: "/work",
 });
 
+const OLDER_HOST = HOST_FEATURES.filter((feature) => feature !== "agent-copilot");
+
 const limit = (agent: string, window: string) => ({ agent, window, usedPct: 40 });
 
 const digest = (agents: ReadonlyArray<string>, limits?: ReadonlyArray<ReturnType<typeof limit>>) =>
@@ -41,34 +43,29 @@ const workersOf = (input: UserInput) =>
   (input.notice as unknown as { features: [{ workers: unknown[] }] }).features[0].workers;
 
 describe("a host that doesn't name agent-copilot", () => {
-  it("this build's own host doesn't name it yet, so no GitHub Copilot session opens on one", () => {
-    expect(HOST_FEATURES).not.toContain("agent-copilot");
-    expect(openRefusal(hello(HOST_FEATURES), open("copilot"))).toBe(HOST_COPILOT_MISSING);
-    expect(openRefusal(hello(HOST_FEATURES), open("claude"))).toBeUndefined();
-  });
-
-  it("a host that names it is sent the session", () => {
-    expect(
-      openRefusal(hello([...HOST_FEATURES, "agent-copilot"]), open("copilot")),
-    ).toBeUndefined();
+  it("is refused a GitHub Copilot session, while this build's own host names it", () => {
+    expect(HOST_FEATURES).toContain("agent-copilot");
+    expect(openRefusal(hello(OLDER_HOST), open("copilot"))).toBe(HOST_COPILOT_MISSING);
+    expect(openRefusal(hello(OLDER_HOST), open("claude"))).toBeUndefined();
+    expect(openRefusal(hello(HOST_FEATURES), open("copilot"))).toBeUndefined();
   });
 
   it("reads a digest with a Copilot worker's agent left out, the rest kept", () => {
-    const read = readableBy(hello(HOST_FEATURES))(digest(["claude", "copilot"]));
+    const read = readableBy(hello(OLDER_HOST))(digest(["claude", "copilot"]));
     expect(workersOf(read)).toEqual([
       { threadId: "t-claude", agent: "claude" },
       { threadId: "t-copilot" },
     ]);
-    const knows = readableBy(hello([...HOST_FEATURES, "agent-copilot"]))(digest(["copilot"]));
+    const knows = readableBy(hello(HOST_FEATURES))(digest(["copilot"]));
     expect(workersOf(knows)).toEqual([{ threadId: "t-copilot", agent: "copilot" }]);
   });
 
   it("reads a digest's budget without Copilot's monthly limits, which its release can't decode", () => {
     const both = [limit("claude", "fiveHour"), limit("copilot", "monthly")];
-    const read = readableBy(hello(HOST_FEATURES))(digest(["claude"], both));
+    const read = readableBy(hello(OLDER_HOST))(digest(["claude"], both));
     expect(limitsOf(read)).toEqual([limit("claude", "fiveHour")]);
     expect(workersOf(read)).toEqual([{ threadId: "t-claude", agent: "claude" }]);
-    const knows = readableBy(hello([...HOST_FEATURES, "agent-copilot"]))(digest(["claude"], both));
+    const knows = readableBy(hello(HOST_FEATURES))(digest(["claude"], both));
     expect(limitsOf(knows)).toEqual(both);
   });
 });

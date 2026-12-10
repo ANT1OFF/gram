@@ -156,7 +156,7 @@
     },
     {
       "name": "Harnesses",
-      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins, and GitHub Copilot (not offered yet) on Gram's own pinned runtime and a sign-in made in Gram.",
+      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins, and GitHub Copilot on Gram's own pinned runtime and a sign-in made in Gram.",
       "code": [
         "packages/agents/src/**",
         "packages/server/src/agent-runtime/**",
