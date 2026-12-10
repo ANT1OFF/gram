@@ -45,6 +45,28 @@ describe("public text", () => {
     expect(issues("zorbletonclient and zorble ton")).toEqual([]);
   });
 
+  it("flags a boot URL carrying a launch token, and passes its placeholders", () => {
+    // Assembled here so this file holds no token-shaped literal: 64 hex digits, as a launch has.
+    const token = "0123456789abcdef".repeat(4);
+    for (const text of [
+      `boot http://127.0.0.1:4317/?boot=${token}`,
+      `Open http://localhost:5173/?boot=${token.toUpperCase()}.`,
+      `/app?x=1&boot=${token}#top`,
+    ]) {
+      expect(issues(text)).toEqual([{ line: 1, message: "possible embedded credential" }]);
+    }
+    for (const text of [
+      "Open the `boot http://127.0.0.1:4317/?boot=…` address the server printed.",
+      "http://127.0.0.1:4317/?boot=<token>",
+      `?boot=${token.slice(0, 32)}`,
+      `?boot=${token}0`,
+      `?reboot=${token}`,
+      `commit ${token.slice(0, 40)}`,
+    ]) {
+      expect(issues(text)).toEqual([]);
+    }
+  });
+
   it("reports every line that matches, by line, once per rule", () => {
     const text = ["## Intent", "", "Pairs with example-co/zorbleton#7.", "ok", "zorbleton again"];
     expect(issues(text.join("\n"))).toEqual([

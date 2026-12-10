@@ -17,8 +17,10 @@ export const formerName = new RegExp(
     .join("|"),
   "i",
 );
+// The last branch is a boot URL with its launch token (`makeLaunchToken`: 32 random bytes as 64
+// hex digits), which grants API access. Write `?boot=<token>` or `?boot=…` instead.
 export const embeddedCredential =
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16})\b/;
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16})\b|[?&]boot=[0-9A-Fa-f]{64}(?![0-9A-Za-z])/;
 
 export const sha256 = (word) => createHash("sha256").update(word).digest("hex");
 /**
