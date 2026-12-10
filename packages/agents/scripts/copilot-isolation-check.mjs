@@ -2,20 +2,11 @@
 // it, with their real HOME and environment (GH_TOKEN and the like included), Gram's own Copilot
 // home, an empty `gh` config and the keychain off, it must say it isn't signed in. It never signs
 // in, reads no credential and prints no token: only whether the runtime found a sign-in and from
-// where, the names of the variables Gram held back, and whether ~/.copilot's folder changed. When
-// it finds one, it runs once more with a `gh` of its own first on PATH, which notes how it was
-// called and answers nothing, to tell whether the runtime reached the login through `gh`. Run
-// it from the repo root in your usual shell: `node packages/agents/scripts/copilot-isolation-check.mjs`.
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+// where, the names of the variables Gram held back, whether ~/.copilot's folder changed, and
+// whether Gram's own `gh` (which refuses the runtime's lookups of your GitHub CLI login) is in
+// place, runnable and first on the runtime's PATH. Run it from the repo root in your usual shell:
+// `node packages/agents/scripts/copilot-isolation-check.mjs`.
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { delimiter, join } from "node:path";
 import * as Effect from "effect/Effect";
@@ -24,6 +15,7 @@ import {
   bundledCopilotRuntime,
   copilotHome,
   copilotRuntimeEnv,
+  copilotShimProblem,
   isWithheldFromCopilot,
   prepareCopilotHome,
   startCopilotRuntime,
@@ -69,52 +61,31 @@ const askRuntime = (inheritedEnv) =>
     ),
   );
 
-const shadowingGh = async () => {
-  const bin = join(scratch, "gh-shadow");
-  const log = join(scratch, "gh-calls.log");
-  mkdirSync(bin);
-  writeFileSync(
-    join(bin, "gh"),
-    `#!/bin/sh\nprintf '%s|%s\\n' "$*" "\${GH_CONFIG_DIR:-}" >> '${log}'\nexit 1\n`,
-  );
-  chmodSync(join(bin, "gh"), 0o755);
-  const found = await askRuntime({
-    ...process.env,
-    PATH: [bin, process.env["PATH"] ?? ""].join(delimiter),
-  });
-  const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-  return {
-    signedIn: found.signedIn,
-    source: found.source,
-    ghCalled: calls.map((line) => line.split("|")[0]),
-    ghGivenGramsEmptyConfig: calls.every((line) => line.split("|")[1] === home.ghConfig),
-  };
+const MECHANISM = {
+  "gh-cli": "your GitHub CLI login, through gh on PATH",
+  env: "a token in your environment",
+  user: "a sign-in kept in Gram's own Copilot home",
 };
 
-const mechanism = (found, shadowed) => {
-  if (!found.signedIn) return "none: no sign-in found";
-  if (shadowed === undefined) return "unknown: the second run isn't possible on Windows";
-  if (!shadowed.signedIn && shadowed.ghCalled.length > 0)
-    return "gh on PATH: the runtime ran gh, which found your login although Gram gave it an empty GH_CONFIG_DIR";
-  if (shadowed.signedIn && shadowed.ghCalled.length === 0)
-    return "not gh on PATH: the runtime found the sign-in some other way";
-  return "mixed: see ghShadowed";
-};
+const mechanism = (found, gramsGh) =>
+  !found.signedIn
+    ? "none: no sign-in found"
+    : `${MECHANISM[found.source] ?? `the runtime's "${found.source}" sign-in`}; Gram's gh: ${gramsGh}`;
 
 try {
+  const gramsGh =
+    copilotShimProblem(home, copilotRuntimeEnv(process.env, home)["PATH"]) ??
+    "in place, runnable and first on the runtime's PATH";
   const found = await askRuntime(process.env);
-  const shadowed = found.signedIn && process.platform !== "win32" ? await shadowingGh() : undefined;
+  const firstGh = firstOnPath(process.platform === "win32" ? "gh.exe" : "gh");
   const summary = {
     ...found,
-    ghFirstOnPath: firstOnPath(process.platform === "win32" ? "gh.exe" : "gh") ?? "none",
-    gramsGhFirstForTheRuntime: (copilotRuntimeEnv(process.env, home)["PATH"] ?? "").startsWith(
-      home.ghShim,
-    ),
+    yourGhFirstOnPath: firstGh === undefined ? "none" : firstGh.replace(realHome, "~"),
+    gramsGh,
     yourCopilotFolder: before === undefined ? "none" : "present",
     yourCopilotFolderUntouched: changedAt() === before,
     heldBackFromYourEnvironment: Object.keys(process.env).filter(isWithheldFromCopilot).toSorted(),
-    ...(shadowed === undefined ? {} : { ghShadowed: shadowed }),
-    mechanism: mechanism(found, shadowed),
+    mechanism: mechanism(found, gramsGh),
     verdict: found.signedIn ? "FAIL: the runtime found a sign-in" : "PASS: no sign-in found",
   };
   console.log("\nPaste everything between the lines back to the thread:\n-----");
