@@ -108,6 +108,10 @@ workers, and those on one can read each other's files and share its memory and p
   tool result. It reads that next, so it isn't finished: don't merge on that report, move on or
   archive it; wait for its next report. If it ends that turn without one, the row reads as any
   worker that ended its turn without reporting.
+- **"ended its turn without reporting"** comes after Gram has dealt with the stop. While the
+  worker's plan or checkout showed open work, Gram sent it on, at most twice for the same work, and
+  then asked for its report; the change says which. Read its last messages with `get_thread` before
+  you send it on again.
 - Link a thread for the user as `[title](#threadId)`.
 
 ## Choose a monitor or a wake

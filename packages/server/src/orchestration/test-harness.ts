@@ -55,7 +55,7 @@ import { NO_SENT_WORK, SentWorkPort, type SentWorkPortShape } from "../embedding
 import { OrchestrationMemory } from "./memory.ts";
 import { SentWorkersLive } from "./sent-workers.ts";
 import { decodeOutbox } from "./outbox.ts";
-import { wrapUpText } from "./rules.ts";
+import { wrapUpText } from "./early-stop.ts";
 import { Orchestration, OrchestrationLive } from "./service.ts";
 import type { EventLook, EventLookContext } from "../routines/events.ts";
 import { RoutinesLive } from "../routines/routines.ts";

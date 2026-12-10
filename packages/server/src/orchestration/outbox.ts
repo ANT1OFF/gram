@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import { createHash } from "node:crypto";
 import { decodeStored, type FieldPath } from "../persistence/stored.ts";
 import type { ObservedTurnEnd } from "../runtime/runtime-observer.ts";
+import { EarlyStopNudge } from "./early-stop.ts";
 import type { DigestSnapshot } from "./rules.ts";
 
 const SnapshotEntry = Schema.Struct({
@@ -155,6 +156,8 @@ export const WorkerMemo = Schema.Struct({
    * calling the stop silent; the next turn end takes it off, and gets no wrap-up of its own.
    */
   wrapUp: Schema.optionalKey(Schema.Boolean),
+  /** Gram's turns to it since its last report or outside input (`earlyStopStep`); a report drops it. */
+  nudge: Schema.optionalKey(EarlyStopNudge),
   /** The advisory `spawn_worker.scope` claim. */
   scope: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Its background work as last reported; absent when it has none. A restart stops all of it. */
@@ -186,8 +189,10 @@ export const memoAtTurnEnd = (
   const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...kept } = memo;
   const rest = end.stopAsked === true ? { ...kept, stoppedTurn: end.turnId } : kept;
   const turnEnds = end.queueEmpty ? memo.turnEnds + 1 : memo.turnEnds;
-  if (reportInTurn === true)
-    return { ...rest, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
+  if (reportInTurn === true) {
+    const { nudge: _nudge, ...reported } = rest;
+    return { ...reported, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
+  }
   if (!end.queueEmpty || facts.deliberateWait) return { ...rest, turnEnds };
   const quiet: WorkerQuiet = {
     kind: "turnEnded",
