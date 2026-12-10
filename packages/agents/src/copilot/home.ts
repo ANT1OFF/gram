@@ -129,9 +129,13 @@ export type CredentialRemoval =
 /**
  * Deletes the runtime's `config.json` from Gram's Copilot home and checks it is gone, without
  * reading it and without following a link: a home that is a link, or a `config.json` that is a
- * link, a folder or anything but a plain file, is left alone and named instead, so nothing outside
- * Gram's home is ever deleted. Call it only once no runtime runs in the home, or one could write it
- * back. Never throws.
+ * link, a folder or anything but a plain file, is left alone and named instead. Call it only once
+ * no runtime runs in the home, or one could write it back. Never throws.
+ *
+ * That holds for links already in place. Node has no `unlinkat`, so the delete goes by path: a
+ * process already racing renames inside Gram's data folder can swap a link in between the check
+ * and the delete, and then a `config.json` outside is deleted (about 1 in 100 tries under a tight
+ * rename loop). Such a process could delete that file itself.
  */
 export const removeCopilotCredential = (home: CopilotHome): CredentialRemoval => {
   const problem = folderProblem(home.root, "Gram's Copilot home") ?? credentialProblem(home);

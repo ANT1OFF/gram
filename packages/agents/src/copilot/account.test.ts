@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { signInStepOf } from "./account.ts";
-import { copilotHome, isWithheldFromCopilot } from "./runtime.ts";
+import { copilotHome, copilotRuntimeEnv, isWithheldFromCopilot } from "./runtime.ts";
 import { copilotHomeProblem, prepareCopilotHome } from "./home.ts";
 
 let base = "";
@@ -59,5 +59,11 @@ describe("what Copilot's runtime is given", () => {
       expect(isWithheldFromCopilot(name)).toBe(true);
     for (const name of ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"])
       expect(isWithheldFromCopilot(name)).toBe(false);
+  });
+
+  it("keeps the runtime's cache in Gram's home, not one a copilot you installed shares", () => {
+    const home = copilotHome("/data");
+    const env = copilotRuntimeEnv({ COPILOT_CACHE_HOME: "/person/.cache/copilot" }, home);
+    expect(env["COPILOT_CACHE_HOME"]).toBe(join(home.root, "cache"));
   });
 });

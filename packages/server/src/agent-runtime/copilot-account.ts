@@ -5,7 +5,6 @@ import {
   cancelCopilotSignIn,
   copilotCredentialPresent,
   copilotDeviceIdFile,
-  copilotUserCacheFile,
   COPILOT_RUNTIME_TIMING,
   forgetCopilotSignIn,
   makeCopilotLauncher,
@@ -95,7 +94,6 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
         }).pipe(Effect.asVoid),
         platformSupported: platform !== undefined,
         deviceIdFile: copilotDeviceIdFile(homedir()),
-        userCacheFile: copilotUserCacheFile(homedir()),
         now: Date.now,
       });
     }),
@@ -124,8 +122,6 @@ export interface CopilotAccountsDeps {
   readonly platformSupported: boolean;
   /** `copilotDeviceIdFile` for the person's home. */
   readonly deviceIdFile?: string | undefined;
-  /** `copilotUserCacheFile` for the person's home. */
-  readonly userCacheFile?: string | undefined;
   readonly now: () => number;
   readonly timing?: CopilotRuntimeTiming;
 }
@@ -202,7 +198,6 @@ export const makeCopilotAccounts = (
       runtime: deps.platformSupported ? "download" : "unsupported",
       credentialFile: home.credentialFile,
       ...(deps.deviceIdFile === undefined ? {} : { deviceIdFile: deps.deviceIdFile }),
-      ...(deps.userCacheFile === undefined ? {} : { userCacheFile: deps.userCacheFile }),
       ...(startup === undefined ? {} : { error: startup }),
     });
     const flow = yield* FiberHandle.make<void, never>();

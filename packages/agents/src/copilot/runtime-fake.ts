@@ -22,6 +22,7 @@ import { record } from "../acp/json.ts";
  * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
  * never answers. The sign-in's knobs: `FAKE_COPILOT_NO_CONSENT=1` stores the sign-in without asking
  * about the file, `FAKE_COPILOT_IGNORE_DECLINE=1` stores it after a no, `FAKE_COPILOT_LOGOUT_KEEPS=1` signs out without deleting it, and
+ * `FAKE_COPILOT_ENV_ACCOUNT=1` also lists an account found through the environment, and
  * `FAKE_COPILOT_PERSIST_ON_EXIT=1` writes it back as it exits if it started signed in. It exits
  * once its input closes, as the real runtime does.
  */
@@ -247,17 +248,31 @@ export const runFakeRuntime = (): void => {
         return had;
       }
       case "account.list":
-        return existsSync(credentials)
-          ? [
-              {
-                accountId: "account-1",
-                host: "https://github.com",
-                login: "octo-test",
-                kind: "github",
-                supportsInference: true,
-              },
-            ]
-          : [];
+        return [
+          ...(existsSync(credentials)
+            ? [
+                {
+                  accountId: "account-1",
+                  host: "https://github.com",
+                  login: "octo-test",
+                  kind: "github",
+                  supportsInference: true,
+                },
+              ]
+            : []),
+          ...(process.env["FAKE_COPILOT_ENV_ACCOUNT"] === "1"
+            ? [
+                {
+                  accountId: "env-account",
+                  host: "https://github.com",
+                  login: "octo-env",
+                  kind: "github",
+                  supportsInference: true,
+                  authSource: "GH_TOKEN",
+                },
+              ]
+            : []),
+        ];
       case "account.logout":
         if (process.env["FAKE_COPILOT_LOGOUT_KEEPS"] !== "1") rmSync(credentials, { force: true });
         return { hasMoreUsers: false };

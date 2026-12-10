@@ -90,8 +90,9 @@ export const copilotHome = (dataDir: string): CopilotHome => {
 };
 
 /**
- * The one file the runtime writes outside Gram's Copilot home: a device id in the person's own
- * home, shared with GitHub's other developer tools (seen on macOS and Linux). `undefined` where it
+ * The one file the runtime writes outside Gram's Copilot home, once its cache is pointed inside it
+ * (`COPILOT_CACHE_HOME`; seen on macOS with runtime 1.0.123): a device id in the person's own home,
+ * shared with GitHub's other developer tools. Its path on macOS and Linux; `undefined` where it
  * hasn't been seen yet.
  */
 export const copilotDeviceIdFile = (
@@ -103,19 +104,6 @@ export const copilotDeviceIdFile = (
     : platform === "linux"
       ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
       : undefined;
-
-/**
- * The runtime's cache of Copilot's answer about the account (its login and plan, keyed by a hash;
- * no token) in the person's own home, shared with a `copilot` they run themselves. Seen on macOS
- * with runtime 1.0.123; `undefined` where it hasn't been seen.
- */
-export const copilotUserCacheFile = (
-  home: string,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined =>
-  platform === "darwin"
-    ? join(home, "Library", "Caches", "copilot", "copilot-user-cache.json")
-    : undefined;
 
 /**
  * The runtime's environment: the person's, without what `isWithheldFromCopilot` names, in
@@ -132,6 +120,7 @@ export const copilotRuntimeEnv = (
     if (value !== undefined && !isWithheldFromCopilot(name)) env[name] = value;
   }
   env["COPILOT_HOME"] = home.root;
+  env["COPILOT_CACHE_HOME"] = join(home.root, "cache");
   env["GH_CONFIG_DIR"] = home.ghConfig;
   env["COPILOT_DISABLE_KEYTAR"] = "1";
   return env;

@@ -1,5 +1,14 @@
 import type { CopilotClient } from "@microsoft/copilot-sdk";
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname } from "node:path";
 import * as Schema from "effect/Schema";
 
 import type { CopilotHome } from "./runtime.ts";
@@ -163,10 +172,15 @@ const decodeRecord = Schema.decodeUnknownOption(
   Schema.Struct({ login: Schema.String, host: Schema.String, at: Schema.Number }),
 );
 
-/** The sign-in Gram noted, if any. A file that isn't one reads as none. */
+/**
+ * The sign-in Gram noted, if any. A file that isn't one reads as none, and so does a note Gram
+ * couldn't forget (its folder isn't writable), so a sign-out that couldn't forget it still leaves
+ * Copilot off.
+ */
 export const readCopilotSignIn = (home: CopilotHome): CopilotSignInRecord | undefined => {
   try {
     if (!lstatSync(home.signInRecord).isFile()) return undefined;
+    accessSync(dirname(home.signInRecord), constants.W_OK);
     const found = decodeRecord(JSON.parse(readFileSync(home.signInRecord, "utf8")));
     return found._tag === "Some" ? found.value : undefined;
   } catch {

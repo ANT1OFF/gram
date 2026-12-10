@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -350,6 +351,25 @@ describe("Copilot's sign-in in Gram", () => {
   });
 });
 
+describe("signing out on the runtime", () => {
+  it("never logs out an account the runtime found through the environment", async () => {
+    const record = join(mkdtempSync(join(tmpdir(), "gram-copilot-record-")), "record.jsonl");
+    folders.push(dirname(record));
+    const at = world({
+      FAKE_COPILOT_ENV_ACCOUNT: "1",
+      FAKE_COPILOT_LOGOUT_KEEPS: "1",
+      FAKE_COPILOT_RECORD: record,
+    });
+    signedIn(at);
+    await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+    const logouts = readFileSync(record, "utf8")
+      .split("\n")
+      .filter((line) => line.includes('"account.logout"'))
+      .map((line) => JSON.stringify(JSON.parse(line).params));
+    expect(logouts).toEqual([JSON.stringify({ accountId: "account-1" })]);
+  });
+});
+
 describe("a sign-in Gram can't remove", () => {
   it("ends sign-out naming the file, and keeps Copilot off until it's gone", async () => {
     const at = world();
@@ -372,6 +392,34 @@ describe("a sign-in Gram can't remove", () => {
       chmodSync(at.home.root, 0o700);
     }
     expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+
+  it("opens no session when it can't forget its note either", async () => {
+    const at = world();
+    signedIn(at);
+    const data = dirname(at.home.signInRecord);
+    chmodSync(at.home.root, 0o500);
+    chmodSync(data, 0o500);
+    try {
+      const out = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+      expect(out.phase).toEqual({ state: "signedOut" });
+      expect(out.error).toContain(at.home.signInRecord);
+      const host = makeCopilotHost({
+        runtimePath: Effect.succeed(at.shim),
+        home: at.home,
+        inheritedEnv: at.launcher.inheritedEnv,
+        workDir: at.dir,
+        newMessageId: () => MessageId.make("unforgotten"),
+        timing: QUICK,
+      });
+      const refused = await run(
+        Effect.flip(host.open({ threadId: ThreadId.make("t-unforgotten"), cwd: at.dir })),
+      );
+      expect(refused.reason).toBe("not-logged-in");
+    } finally {
+      chmodSync(data, 0o700);
+      chmodSync(at.home.root, 0o700);
+    }
   });
 
   it("starts, naming it, when config.json is a folder", async () => {

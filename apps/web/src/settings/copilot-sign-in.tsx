@@ -48,19 +48,14 @@ function Link({ href, children }: { href: string; children: string }) {
 }
 
 function OutsideHome({ account }: { account: CopilotAccount }) {
-  const { deviceIdFile, userCacheFile } = account;
+  const { deviceIdFile } = account;
   if (deviceIdFile === undefined) return null;
   return (
     <>
       {" "}
       Each time it runs, the runtime also keeps, in your own home folder, a device id shared with
       GitHub&apos;s other developer tools (
-      <code className="font-mono break-all">{deviceIdFile}</code>)
-      {userCacheFile === undefined
-        ? ""
-        : " and a cache of your Copilot plan, with no sign-in in it ("}
-      {userCacheFile !== undefined && <code className="font-mono break-all">{userCacheFile}</code>}
-      {userCacheFile === undefined ? "." : ")."}
+      <code className="font-mono break-all">{deviceIdFile}</code>).
     </>
   );
 }
