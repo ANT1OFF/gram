@@ -1,4 +1,15 @@
 {
   "mode": "error",
-  "files": {}
+  "reasons": {
+    "apps/web/src/components/code/code-editor.tsx": "left-border: a marked line's number in the editor's gutter, not a card",
+    "apps/web/src/embed/slots.tsx": "uppercase: the roomy sidebar look's group headings are small capitals by its embedding contract (ShellSidebarLook, docs/EMBEDDED_WEB_APP.md)"
+  },
+  "files": {
+    "apps/web/src/components/code/code-editor.tsx": {
+      "left-border border-l-2": 1
+    },
+    "apps/web/src/embed/slots.tsx": {
+      "uppercase uppercase": 1
+    }
+  }
 }

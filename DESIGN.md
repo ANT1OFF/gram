@@ -429,26 +429,20 @@ front. More contrast and forced colours turn the shadows and the blur off and th
 thread's row (a worker, a solo thread, a Done row) takes `choice-selected` (`CURRENT_ROW`), and its
 workspace's line the quieter `bg-sidebar-row-active`, so the deepest current place reads strongest.
 
-**The drift check.** `node tools/design-tokens/check.mjs` (part of `bun run lint`) flags in
-`apps/web/src`: text sizes outside the scale (`text-xs`, `text-[13px]`), raw arbitrary spacing
-(`p-[7px]`), raw radii (`rounded-[6px]`, Tailwind's literal `rounded`), Tailwind's own shadows
-(`shadow-md`), and colours that skip the palette (`#hex`, `bg-[rgb(…)]`, `bg-black/75`).
-Arbitrary values built from tokens (`pl-[max(--spacing(2),var(--x))]`) pass. Existing uses are
-counted per file in [its allowlist](tools/design-tokens/allowlist.json), which only shrinks: move
-a file onto the tokens, then run the check with `--write` to record it. Its `mode` is `error`, so
-the check fails `bun run lint` on any new use; an allowlist entry is for a deliberate exception.
+**The drift check.** `node tools/design-tokens/check.mjs` (in `bun run lint`) holds
+`apps/web/src` to the tokens, the type scale, the ellipsis, sentence case and no coloured left
+borders; its messages say what to use instead. Its [allowlist](tools/design-tokens/allowlist.json)
+only shrinks: move a file onto the tokens, then run the check with `--write`.
 
 ## Voice
 
 - Plain and short. Sentence case. Buttons are verbs ("Create branch", "Open PR").
-- Headings are sentence case too, never all caps: a sidebar section ("Solo threads"), a settings
-  group ("Mode"), a PR panel section ("Checks"), a palette group and a chapter divider.
 - One word set per action, on every surface. An approval is "Allow once", "Always allow this
   rule…" and "Deny" in the thread, the Inbox, the Board and a notification (the verbs live in
   `thread/request-model.ts`), and its receipt names the scope chosen: "Allowed once", "Always
   allowed …", "Denied". A failed step offers "Retry". A search that finds nothing says "No matches".
-- An ellipsis (…, never three dots) ends a button or item only when it asks for more before acting
-  ("Always allow this rule…", "More…"), and a placeholder ("Message…").
+- An ellipsis (…) ends a button or item only when it asks for more before acting ("Always allow
+  this rule…", "More…"), and a placeholder ("Message…").
 - A short empty state is a fragment without a full stop ("No files yet", "Nothing needs you"); one
   that goes on to say what to do is sentences, with full stops.
 - An empty view is `EmptyState` (`components/empty-state.tsx`) on every surface: its glyph, that
@@ -467,9 +461,8 @@ the check fails `bun run lint` on any new use; an allowlist entry is for a delib
 
 ## Not Gram
 
-Gradients and glows; emoji as icons; cards with a coloured left border; everything in a card; a
-second accent colour; hex colours instead of tokens; centred layouts for app screens; drawn device
-status bars.
+Gradients and glows; emoji as icons; everything in a card; a second accent colour; hex colours
+instead of tokens; centred layouts for app screens; drawn device status bars.
 
 ## Where it lives
 
