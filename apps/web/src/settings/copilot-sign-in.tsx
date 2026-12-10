@@ -90,9 +90,10 @@ function KnownLimits() {
         you.
       </li>
       <li>
-        Copilot reads the folder&apos;s instruction files as text: AGENTS.md, CLAUDE.md, GEMINI.md,
-        .claude/CLAUDE.md, .github/copilot-instructions.md and .github/instructions/. Nothing in the
-        folder runs by itself.
+        Copilot reads instruction files as text, from the thread&apos;s folder and its
+        repository&apos;s root: AGENTS.md, CLAUDE.md, GEMINI.md, .claude/CLAUDE.md,
+        .github/copilot-instructions.md and .github/instructions/. Nothing in the folder runs by
+        itself.
       </li>
       <li>
         Signing out deletes the sign-in and Copilot&apos;s record of who you are; your threads&apos;

@@ -59,7 +59,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
                   Stream.runForEach((event) => {
                     if (event.type !== "request" || event.request.kind !== "approval")
                       return Effect.void;
-                    cards.push(event.request.toolName);
+                    cards.push(`${event.request.toolName} ${JSON.stringify(event.request.input)}`);
                     return Effect.ignore(
                       session.respond(event.request.id, {
                         kind: "approval",
@@ -76,8 +76,12 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
             }),
           ),
         );
-        expect(asked.length).toBeGreaterThan(0);
-        expect(new Set(asked)).toEqual(new Set(["shell"]));
+        if (runs) {
+          expect(asked.length).toBeGreaterThan(0);
+          expect(
+            asked.every((each) => each.startsWith("shell ") && each.includes(`touch ${marker}`)),
+          ).toBe(true);
+        } else expect(asked.map((each) => each.split(" ")[0])).toEqual(["shell"]);
         expect(existsSync(marker)).toBe(runs);
       },
       90_000,

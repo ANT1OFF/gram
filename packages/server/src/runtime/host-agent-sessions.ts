@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import { KeptSessions } from "./kept-sessions.ts";
 import { REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
+import { HOST_COPILOT_MISSING } from "../host/session-gates.ts";
 import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attachments.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import { openAfterRedial, type StartRetry } from "../host/start-retry.ts";
@@ -696,12 +697,15 @@ export const agentHostOnMachine = (
     ),
     open: (options) =>
       Effect.suspend(() =>
-        gone()
+        kind === "copilot" || gone()
           ? Effect.fail(
               new AgentUnavailable({
                 agent: kind,
                 reason: "startup-failed",
-                message: `${machineName} is offline; its workers start once it's back.`,
+                message:
+                  kind === "copilot"
+                    ? HOST_COPILOT_MISSING
+                    : `${machineName} is offline; its workers start once it's back.`,
               }),
             )
           : !opensOnMachine(kind, options)

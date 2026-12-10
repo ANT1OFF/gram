@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { copilotShimFile } from "./gh-shim.ts";
 import { prepareCopilotHome } from "./home.ts";
 import { localModel } from "./local-model.testing.ts";
 import { bundledCopilotRuntime, copilotHome } from "./runtime.ts";
@@ -22,12 +23,13 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-const PROBE =
-  'case "$(command -v gh)" in */copilot-owned-home/gh-shim/gh) w=grams ;; *) w=other ;; esac; printf "gh=%s token=%s\\n" "$w" "${GH_TOKEN:-none}"';
+const probeFor = (shim: string) =>
+  `if [ "$(command -v gh)" = '${shim}' ]; then w=grams; else w=other; fi; printf "gh=%s token=%s\\n" "$w" "\${GH_TOKEN:-none}"`;
 
 /**
  * A person whose login profile, as `brew shellenv` or a dotfile would, puts their own `gh` first on
- * `PATH` and exports `GH_TOKEN`; and a local model that runs `PROBE` through the agent's `bash` tool.
+ * `PATH` and exports `GH_TOKEN`; and a local model that runs the probe through the agent's `bash` tool.
+ * The probe compares `gh` with this home's own shim in the shell and prints a fixed word.
  */
 const setUp = async () => {
   base = mkdtempSync(join(tmpdir(), "gram-copilot-login-"));
@@ -41,10 +43,12 @@ const setUp = async () => {
     writeFileSync(join(home, file), profile);
   const repo = join(base, "repo");
   execFileSync("git", ["init", "-q", repo]);
-  const model = await localModel(PROBE);
+  const gramHome = copilotHome(join(base, "data"));
+  const probe = probeFor(copilotShimFile(gramHome));
+  const model = await localModel(probe);
   server = model.server;
   const { answers, opened } = model;
-  return { home, repo, answers, opened, gramHome: copilotHome(join(base, "data")) };
+  return { home, repo, answers, opened, gramHome, probe };
 };
 
 const SHELLS = ["/bin/bash", "/bin/zsh"].filter((shell) => existsSync(shell));
@@ -55,7 +59,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
     it.each(SHELLS)(
       "keeps Gram's gh first and the profile's GH_TOKEN out, for a command and the agent's bash (%s)",
       async (shell) => {
-        const { home, repo, answers, opened, gramHome } = await setUp();
+        const { home, repo, answers, opened, gramHome, probe } = await setUp();
         const runtime = bundledCopilotRuntime();
         const shellOutput = await Effect.runPromise(
           Effect.scoped(
@@ -78,7 +82,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
                 { threadId: ThreadId.make("t"), cwd: repo, permissionMode: "bypassPermissions" },
               );
               const asked = yield* Effect.promise(() =>
-                opened[0]!.rpc.shell.executeUserRequested({ requestId: "r1", command: PROBE }),
+                opened[0]!.rpc.shell.executeUserRequested({ requestId: "r1", command: probe }),
               );
               const ended = yield* Effect.forkScoped(
                 session.events.pipe(

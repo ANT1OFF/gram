@@ -22,6 +22,7 @@ import {
   COPILOT_TOOLS,
   copilotHome,
   copilotRuntimeEnv,
+  copilotShimFile,
   copilotShimProblem,
   isWithheldFromCopilot,
   prepareCopilotHome,
@@ -52,8 +53,7 @@ const firstOnPath = (name) =>
     .map((dir) => join(dir, name))
     .find((path) => existsSync(path));
 
-const PROBE =
-  'case "$(command -v gh)" in */copilot-owned-home/gh-shim/gh) w=grams ;; "") w=none ;; *) w=yours ;; esac; printf "gh=%s GH_TOKEN=%s path=%s\\n" "$w" "${GH_TOKEN:+set}" "$(command -v gh)"';
+const PROBE = `g=$(command -v gh); if [ "$g" = '${copilotShimFile(home)}' ]; then w=grams; elif [ -z "$g" ]; then w=none; else w=yours; fi; printf "gh=%s GH_TOKEN=%s path=%s\\n" "$w" "\${GH_TOKEN:+set}" "$g"`;
 
 /** One server-sent event of a streamed chat completion. */
 const chunk = (choice) =>

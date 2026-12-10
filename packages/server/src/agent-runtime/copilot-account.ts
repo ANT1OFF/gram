@@ -88,11 +88,13 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
       const proc = yield* Proc;
       const store = makeRuntimeStore(runtimeRoot(config.dataDir), "copilot");
       const platform = copilotPlatform();
+      const launcher = yield* makeCopilotLauncher({
+        dataDir: config.dataDir,
+        managedRuntime: copilotManagedRuntime(store),
+      });
+      const runtimeEnv = yield* launcher.inheritedEnv;
       return yield* makeCopilotAccounts({
-        launcher: yield* makeCopilotLauncher({
-          dataDir: config.dataDir,
-          managedRuntime: copilotManagedRuntime(store),
-        }),
+        launcher,
         install: ensureCopilotRuntime({
           store,
           downloader: copilotNpmDownloader(proc),
@@ -101,7 +103,11 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
           now: Date.now,
         }).pipe(Effect.asVoid),
         platformSupported: copilotRunsOn(process.platform, platform),
-        deviceIdFile: copilotDeviceIdFile(homedir()),
+        deviceIdFile: copilotDeviceIdFile(
+          homedir(),
+          process.platform,
+          runtimeEnv["XDG_CACHE_HOME"],
+        ),
         now: Date.now,
       });
     }),
