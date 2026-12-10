@@ -69,6 +69,13 @@ export interface CopilotAccountsShape {
   readonly signOut: Effect.Effect<CopilotAccount, CopilotSignInRefused>;
 }
 
+/**
+ * Whether Gram runs Copilot on this machine: a pinned runtime for it, and not Windows, where Gram
+ * has no `gh` of its own yet to keep the person's GitHub CLI sign-in from the runtime.
+ */
+export const copilotRunsOn = (os: NodeJS.Platform, runtimePlatform: string | undefined): boolean =>
+  runtimePlatform !== undefined && os !== "win32";
+
 export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAccountsShape>()(
   "@gram/server/CopilotAccounts",
 ) {
@@ -92,7 +99,7 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
           platform,
           now: Date.now,
         }).pipe(Effect.asVoid),
-        platformSupported: platform !== undefined,
+        platformSupported: copilotRunsOn(process.platform, platform),
         deviceIdFile: copilotDeviceIdFile(homedir()),
         now: Date.now,
       });
