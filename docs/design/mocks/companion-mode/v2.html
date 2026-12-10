@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion mode · calm icon, glass dropdown, skins · v2</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        position: relative;
+        min-height: 560px;
+        background: var(--surface-2);
+        overflow: hidden;
+      }
+      .desk-busy {
+        position: absolute;
+        inset: 0;
+        padding: 24px;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+        gap: 14px;
+        align-content: start;
+        pointer-events: none;
+      }
+      .desk-busy .card {
+        min-height: 120px;
+        font-size: 12px;
+      }
+      .desk-busy .card strong {
+        color: var(--accent);
+      }
+      .corner {
+        position: absolute;
+        top: 16px;
+        right: 16px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+        width: min(360px, calc(100% - 32px));
+      }
+
+      /* the calm icon */
+      .icon-av {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        border: 1px solid color-mix(in oklab, var(--fg) 14%, transparent);
+        background: color-mix(in oklab, var(--surface-3) 72%, transparent);
+        backdrop-filter: blur(14px) saturate(1.6);
+        box-shadow:
+          inset 0 1px 0 color-mix(in oklab, white 45%, transparent),
+          0 4px 14px color-mix(in oklab, var(--fg) 14%, transparent);
+      }
+      .icon-av .face {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--accent);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+      }
+      .eyes {
+        display: flex;
+        gap: 5px;
+      }
+      .eye {
+        width: 4px;
+        height: 5px;
+        border-radius: 9px;
+        background: var(--on-accent);
+        animation: blink 5s ease-in-out infinite;
+      }
+      .mouth {
+        width: 7px;
+        height: 3px;
+        border: 1.5px solid var(--on-accent);
+        border-top: 0;
+        border-radius: 0 0 7px 7px;
+      }
+      .icon-av[data-state="error"] .face {
+        background: var(--danger);
+      }
+      .icon-av[data-state="error"] .eye {
+        height: 1.5px;
+        animation: none;
+      }
+      .badge-tool {
+        position: absolute;
+        right: -3px;
+        bottom: -3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        color: var(--fg-muted);
+      }
+      .badge-tool .icon {
+        width: 10px;
+        height: 10px;
+      }
+      .icon-av[data-state="working"] .badge-tool {
+        animation: glow 3.2s ease-in-out infinite;
+      }
+      .dot-needs {
+        position: absolute;
+        top: -1px;
+        right: -1px;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--status-needs-mark);
+        border: 2px solid var(--surface-3);
+      }
+      @keyframes blink {
+        0%,
+        94%,
+        100% {
+          transform: scaleY(1);
+        }
+        97% {
+          transform: scaleY(0.1);
+        }
+      }
+      @keyframes glow {
+        50% {
+          color: var(--accent);
+          box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent);
+        }
+      }
+
+      /* liquid glass */
+      .glass {
+        position: relative;
+        width: 100%;
+        border-radius: 22px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        color: var(--fg);
+        background: color-mix(in oklab, var(--surface-3) 58%, transparent);
+        backdrop-filter: blur(22px) saturate(1.8) brightness(1.04);
+        border: 1px solid color-mix(in oklab, white 22%, transparent);
+        box-shadow:
+          inset 0 1px 0 color-mix(in oklab, white 55%, transparent),
+          inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+          inset 1px 0 0 color-mix(in oklab, white 18%, transparent),
+          0 18px 40px color-mix(in oklab, var(--fg) 18%, transparent);
+        transform-origin: top right;
+      }
+      .glass::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: radial-gradient(
+          120% 60% at 20% -10%,
+          color-mix(in oklab, white 24%, transparent),
+          transparent 60%
+        );
+      }
+      [data-theme="dark"] .glass,
+      :root:not([data-theme="light"]) .glass {
+        border-color: color-mix(in oklab, white 12%, transparent);
+      }
+      .glass.solid {
+        background: var(--surface-3);
+        backdrop-filter: none;
+        border-color: var(--border-subtle);
+      }
+      .glass.solid::before {
+        display: none;
+      }
+      .glass.toast {
+        padding: 10px 12px;
+        font-size: 13px;
+        line-height: 1.45;
+        width: auto;
+        max-width: 280px;
+      }
+      .g-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12px;
+        color: var(--fg-muted);
+      }
+      .step {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+      }
+      .step .icon {
+        width: 12px;
+        height: 12px;
+      }
+      .reply {
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .you {
+        align-self: flex-end;
+        font-size: 12px;
+        color: var(--fg-muted);
+        background: color-mix(in oklab, var(--surface-1) 60%, transparent);
+        border-radius: 10px;
+        padding: 4px 8px;
+      }
+      .mini {
+        border-radius: 14px;
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 12px;
+        background: color-mix(in oklab, var(--surface-1) 55%, transparent);
+        border: 1px solid color-mix(in oklab, var(--fg) 8%, transparent);
+      }
+      .mini .tag {
+        font-size: 11px;
+        color: var(--fg-subtle);
+        white-space: nowrap;
+      }
+      .mini code {
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+      .say {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        border-radius: 999px;
+        padding: 4px 4px 4px 12px;
+        background: color-mix(in oklab, var(--surface-1) 70%, transparent);
+        border: 1px solid color-mix(in oklab, var(--fg) 10%, transparent);
+      }
+      .say input {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        outline: none;
+      }
+      .say .btn {
+        border-radius: 999px;
+      }
+      .states {
+        display: flex;
+        gap: 36px;
+        flex-wrap: wrap;
+        padding: 28px;
+      }
+      .states figure {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        font-size: 12px;
+        color: var(--fg-muted);
+        max-width: 120px;
+        text-align: center;
+      }
+
+      /* skins */
+      .skins {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+      }
+      .skin {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+        padding: 14px 10px;
+        border-radius: var(--radius-lg);
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        cursor: pointer;
+        font: inherit;
+        color: var(--fg);
+      }
+      .skin[aria-pressed="true"] {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent);
+      }
+      .skin-row {
+        display: flex;
+        gap: 10px;
+      }
+      .pebble {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: var(--fg);
+        display: grid;
+        place-items: center;
+      }
+      .pebble i {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--surface-1);
+      }
+      .pebble.w i {
+        border-radius: 2px;
+        background: var(--accent);
+      }
+      .pebble.n i {
+        background: var(--status-needs-mark);
+      }
+      .pebble.e {
+        background: var(--danger);
+      }
+      .term {
+        width: 30px;
+        height: 26px;
+        border-radius: 7px;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        display: grid;
+        place-items: center;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--fg);
+      }
+      .term.w {
+        color: var(--accent);
+      }
+      .term.n {
+        color: var(--status-needs);
+      }
+      .term.e {
+        color: var(--danger-text);
+      }
+      pre.manifest {
+        margin: 0;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        line-height: 1.5;
+        background: var(--surface-1);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-md);
+        padding: 10px 12px;
+        overflow: auto;
+        color: var(--fg);
+      }
+      .checks {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .checks .row {
+        gap: 6px;
+      }
+      .checks .icon {
+        width: 14px;
+        height: 14px;
+      }
+      .ok {
+        color: var(--success-text);
+      }
+      .bad {
+        color: var(--danger-text);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .eye,
+        .badge-tool {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        v2: the companion rests as a 40 px icon with no ring and no pill. Working shows only as a
+        slow glow on its tool badge. Clicking it, or anything that needs you, opens a liquid-glass
+        dropdown under it. The last boards propose skins: a manifest built on Gram's themes, picked
+        and previewed in Settings and imported from a file.
+      </p>
+
+      <section class="board" data-name="Calm states" data-size="760x200">
+        <div class="board-frame">
+          <div class="states">
+            <figure>
+              <span class="icon-av" data-state="idle"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+              ></span>
+              <figcaption>Idle: still, a blink now and then</figcaption>
+            </figure>
+            <figure>
+              <span class="icon-av" data-state="working"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+                ><span class="badge-tool"><i data-icon="terminal"></i></span
+              ></span>
+              <figcaption>Working: the tool badge glows slowly, nothing spins</figcaption>
+            </figure>
+            <figure>
+              <span class="icon-av" data-state="idle"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+                ><span class="dot-needs"></span
+              ></span>
+              <figcaption>Needs you: amber dot, and the dropdown opens once</figcaption>
+            </figure>
+            <figure>
+              <span class="icon-av" data-state="error"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+              ></span>
+              <figcaption>Failed: red, still</figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Resting" data-size="760x560">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="desk-busy">
+              <div class="card">
+                <strong>Your editor</strong
+                ><span class="muted">Whatever is under the companion: it floats over it.</span>
+              </div>
+              <div class="card">
+                <strong>Browser</strong
+                ><span class="muted">A page with images and colour, to show the glass.</span>
+              </div>
+              <div class="card">
+                <strong>Terminal</strong><span class="muted mono">$ bun run test</span>
+              </div>
+            </div>
+            <div class="corner">
+              <span class="icon-av" data-state="working" aria-label="Gram is working"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+                ><span class="badge-tool"><i data-icon="orch"></i></span
+              ></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Glass dropdown" data-size="760x560">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="desk-busy">
+              <div class="card">
+                <strong>Your editor</strong
+                ><span class="muted">Whatever is under the companion: it floats over it.</span>
+              </div>
+              <div class="card">
+                <strong>Browser</strong
+                ><span class="muted">A page with images and colour, to show the glass.</span>
+              </div>
+              <div class="card">
+                <strong>Terminal</strong><span class="muted mono">$ bun run test</span>
+              </div>
+              <div class="card">
+                <strong>Notes</strong><span class="muted">More things behind the glass.</span>
+              </div>
+            </div>
+            <div class="corner">
+              <span class="icon-av" data-state="working"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+                ><span class="badge-tool"><i data-icon="orch"></i></span
+                ><span class="dot-needs"></span
+              ></span>
+              <div class="glass" role="dialog" aria-label="Gram companion">
+                <div class="g-head">
+                  <span>Gram · gram</span
+                  ><button class="btn sm ghost" type="button" aria-label="Open full Gram">
+                    <i data-icon="panel"></i>
+                  </button>
+                </div>
+                <div class="step">
+                  <span class="spinner"></span
+                  ><span class="truncate">Running tests · Inline comments in the diff</span>
+                </div>
+                <div class="mini">
+                  <div class="row between">
+                    <span class="row"
+                      ><span class="dot needs"></span><strong>Approve a command</strong></span
+                    ><span class="tag">send-task-flake</span>
+                  </div>
+                  <code>git push mine claude/send-task-flake</code>
+                  <div class="row">
+                    <button class="btn sm primary" type="button">Allow</button
+                    ><button class="btn sm" type="button">Deny</button>
+                  </div>
+                </div>
+                <div class="mini">
+                  <div class="row between">
+                    <span class="row"
+                      ><span class="dot"></span><strong>Draft the 1.0 changelog</strong></span
+                    ><span class="tag">Host · release run</span>
+                  </div>
+                </div>
+                <span class="you">What is running right now?</span>
+                <div class="reply">
+                  Three workers. Diff comments is running its tests, the shortcut sheet is building,
+                  and cold start is measuring again.
+                </div>
+                <label class="say"
+                  ><span class="sr-only">Message</span><input placeholder="Ask Gram…" /><button
+                    class="btn sm primary"
+                    type="button"
+                    aria-label="Send"
+                  >
+                    <i data-icon="up"></i></button
+                ></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Auto drop" data-size="760x360">
+        <div class="board-frame">
+          <div class="desk" style="min-height: 360px">
+            <div class="desk-busy">
+              <div class="card">
+                <strong>Your editor</strong
+                ><span class="muted">The reply drops out under the icon, then folds away.</span>
+              </div>
+              <div class="card">
+                <strong>Browser</strong
+                ><span class="muted">Same glass as the dropdown, smaller.</span>
+              </div>
+            </div>
+            <div class="corner">
+              <span class="icon-av" data-state="idle"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+                ><span class="dot-needs"></span
+              ></span>
+              <div class="glass toast">
+                <strong style="color: var(--status-needs); font-size: 12px">Needs you</strong
+                ><br />A refund webhook can retry for 72 or 24 hours. Which?
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Solid fallback" data-size="760x360">
+        <div class="board-frame">
+          <div class="desk" style="min-height: 360px">
+            <div class="desk-busy">
+              <div class="card">
+                <strong>When glass can't</strong
+                ><span class="muted"
+                  >No backdrop-filter, Surfaces set to Solid, more contrast or less transparency
+                  asked for: the same panel on the solid raised surface.</span
+                >
+              </div>
+            </div>
+            <div class="corner">
+              <span class="icon-av" data-state="idle"
+                ><span class="face"
+                  ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                  ><span class="mouth"></span></span
+              ></span>
+              <div class="glass solid">
+                <div class="g-head">
+                  <span>Gram · gram</span
+                  ><button class="btn sm ghost" type="button" aria-label="Open full Gram">
+                    <i data-icon="panel"></i>
+                  </button>
+                </div>
+                <div class="reply">
+                  All three workers are green. #142 merges when its checks pass.
+                </div>
+                <label class="say"
+                  ><span class="sr-only">Message</span><input placeholder="Ask Gram…" /><button
+                    class="btn sm primary"
+                    type="button"
+                    aria-label="Send"
+                  >
+                    <i data-icon="up"></i></button
+                ></label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Skin picker" data-size="760x520">
+        <div class="board-frame">
+          <div class="content">
+            <div class="row between">
+              <h3>Settings › Appearance › Companion</h3>
+              <button class="btn sm" type="button"><i data-icon="upload"></i>Import skin…</button>
+            </div>
+            <div class="skins">
+              <button class="skin" type="button" aria-pressed="true">
+                <span class="skin-row">
+                  <span class="icon-av" data-state="idle"
+                    ><span class="face"
+                      ><span class="eyes"><span class="eye"></span><span class="eye"></span></span
+                      ><span class="mouth"></span></span
+                  ></span>
+                </span>
+                <strong>Gram</strong><span class="xsmall muted">Face, accent fill</span>
+              </button>
+              <button class="skin" type="button" aria-pressed="false">
+                <span class="skin-row"
+                  ><span class="pebble"><i></i></span><span class="pebble w"><i></i></span
+                  ><span class="pebble n"><i></i></span><span class="pebble e"><i></i></span
+                ></span>
+                <strong>Pebble</strong><span class="xsmall muted">No face, one mark per state</span>
+              </button>
+              <button class="skin" type="button" aria-pressed="false">
+                <span class="skin-row"
+                  ><span class="term">&gt;_</span><span class="term w">&gt;…</span
+                  ><span class="term n">&gt;?</span><span class="term e">&gt;!</span></span
+                >
+                <strong>Prompt</strong><span class="xsmall muted">Mono, squared</span>
+              </button>
+            </div>
+            <div class="row" style="gap: 24px; flex-wrap: wrap">
+              <label class="field"
+                ><span class="small muted">Corner</span
+                ><select class="select">
+                  <option>Top right</option>
+                  <option>Top left</option>
+                  <option>Bottom right</option>
+                  <option>Bottom left</option>
+                </select></label
+              >
+              <label class="field"
+                ><span class="small muted">Size</span>
+                <div class="segmented" role="group">
+                  <button type="button">S</button
+                  ><button type="button" aria-pressed="true">M</button
+                  ><button type="button">L</button>
+                </div></label
+              >
+              <label class="field"
+                ><span class="small muted">Motion</span>
+                <div class="segmented" role="group">
+                  <button type="button">Still</button
+                  ><button type="button" aria-pressed="true">Calm</button
+                  ><button type="button">Lively</button>
+                </div></label
+              >
+              <label class="field"
+                ><span class="small muted">Glass</span>
+                <div class="segmented" role="group">
+                  <button type="button">Solid</button
+                  ><button type="button" aria-pressed="true">Frosted</button
+                  ><button type="button">Clear</button>
+                </div></label
+              >
+            </div>
+            <p class="small muted">
+              The preview beside each card runs the four states. Colours follow your palette and
+              accent; a skin names token roles, never colours.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="board" data-name="Skin import" data-size="760x560">
+        <div class="board-frame">
+          <div class="content">
+            <h3>Import skin · “Moss”</h3>
+            <div class="row" style="gap: 16px; align-items: flex-start; flex-wrap: wrap">
+              <pre class="manifest" style="flex: 1 1 320px">
+{
+  "schema": "gram.companion-skin/1",
+  "name": "Moss",
+  "avatar": { "shape": "circle", "size": 40 },
+  "faces": {
+    "idle":    "faces/idle.svg",
+    "working": "faces/working.svg",
+    "needs":   "faces/needs.svg",
+    "error":   "faces/error.svg"
+  },
+  "motion": { "idle": "blink", "working": "glow",
+              "needs": "nudge", "intensity": "calm" },
+  "tools": { "terminal": "tools/term.svg" },
+  "glass": { "tint": "accent", "alpha": 0.6,
+             "blur": 22, "radius": 22 },
+  "look": { "accent": "sage" }
+}</pre>
+              <div class="checks" style="flex: 1 1 220px">
+                <strong class="small">Checked before it is offered</strong>
+                <span class="row ok"
+                  ><i data-icon="okcircle"></i>Manifest matches gram.companion-skin/1</span
+                >
+                <span class="row ok"
+                  ><i data-icon="okcircle"></i>4 SVGs, 11 KB of 512 KB, 64×64 viewBox</span
+                >
+                <span class="row ok"
+                  ><i data-icon="okcircle"></i>Colours are token roles (accent, on-accent,
+                  needs)</span
+                >
+                <span class="row bad"
+                  ><i data-icon="xcircle"></i>faces/needs.svg: &lt;script&gt; removed</span
+                >
+                <span class="row ok"
+                  ><i data-icon="okcircle"></i>No external links, fonts or images</span
+                >
+                <span class="row ok"
+                  ><i data-icon="okcircle"></i>Faces keep 3:1 against the glass in both modes</span
+                >
+                <div class="row" style="margin-top: 8px">
+                  <button class="btn sm primary" type="button">Use Moss</button>
+                  <button class="btn sm" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

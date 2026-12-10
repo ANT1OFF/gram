@@ -1,0 +1,772 @@
+/*
+ * Companion mode. The icon is Pebble: a filled circle with one inner mark per state, calm by
+ * default. Its dropdown, hint and drops are liquid glass: a translucent, blurred surface with a
+ * specular top edge, over whatever is behind. Glass falls back to the solid raised surface where
+ * the browser can't blur, where Surfaces is Solid, and where the person asks for more contrast or
+ * less transparency. Colour comes only from palette tokens.
+ */
+
+.companion-anchor {
+  z-index: 20;
+  width: var(--companion-size, 40px);
+  height: var(--companion-size, 40px);
+}
+
+/* The desktop app's companion window: nothing but the companion over a clear window. */
+:root[data-companion-window],
+:root[data-companion-window] body,
+:root[data-companion-window] #root {
+  background: transparent;
+  overflow: hidden;
+}
+:root[data-companion-window][data-look] body {
+  background: transparent;
+}
+:root[data-companion-window] .companion-pebble,
+:root[data-companion-window] .companion-glass {
+  -webkit-app-region: no-drag;
+}
+
+/* In its own window the panels size to themselves and the window grows to fit them, up to the
+   widest the shell lets it grow: past that, the chat and the side panel narrow to fit inside. */
+:root[data-companion-window] .companion-beside {
+  max-width: var(--companion-room, none);
+}
+/* Customize fits under the window's height cap beside the icon, and scrolls inside past that. */
+:root[data-companion-window] .companion-customize {
+  max-height: calc(var(--companion-room-height, 100dvh) - var(--companion-size, 40px) - 0.5rem);
+}
+:root[data-companion-window] .companion-beside:has(> .companion-side) > .companion-panel {
+  min-width: 17.5rem;
+}
+:root[data-companion-window] .companion-panel {
+  width: 21.25rem;
+  max-width: none;
+  max-height: 36rem;
+}
+:root[data-companion-window] .companion-sheet {
+  width: 34rem;
+  max-width: none;
+  max-height: min(42rem, 720px);
+}
+:root[data-companion-window] .companion-hint {
+  max-width: 20rem;
+}
+
+/* The side panel sits beside the chat, on the side away from the icon's edge, and the two line up
+   on the edge nearest the icon. */
+.companion-beside:has(> .companion-side) {
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  max-width: calc(100vw - 2rem);
+}
+.companion-beside[data-placement$="-start"]:has(> .companion-side) {
+  flex-direction: row;
+}
+.companion-beside[data-placement^="above"]:has(> .companion-side) {
+  align-items: flex-end;
+}
+.companion-side {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+:root[data-companion-window] .companion-side {
+  width: 35rem;
+  min-width: 18rem;
+  max-width: none;
+}
+/* A screen is shared: the icon says so whether or not the chat is open. */
+:root[data-companion-sharing] .companion-anchor::after {
+  content: "";
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: var(--status-working);
+  box-shadow: 0 0 0 2px var(--surface-3);
+  pointer-events: none;
+}
+
+/* A ring around the icon the window manager moves the window by, where an app may not move its
+   own window (Wayland). The icon itself stays a button. */
+.companion-grip {
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  -webkit-app-region: drag;
+}
+[data-motion="full"] .companion-anchor:not([data-dragging]) {
+  transition:
+    left var(--dur-base) ease-out,
+    top var(--dur-base) ease-out;
+}
+
+/* The icon draws what its skin (companion-skin.ts) names, through companion-figure.tsx: Gram's
+   parameter renderer, the skin's own faces or a Rive canvas. The button is only its hit area and
+   focus ring. At rest nothing moves; a blink and a pop are one-shot Web Animations, and only the
+   working state loops, slowly, while Settings → Motion is full and the skin isn't still. */
+.companion-pebble {
+  width: var(--companion-size, 40px);
+  height: var(--companion-size, 40px);
+  border-radius: var(--companion-radius, 9999px);
+  background: transparent;
+}
+.companion-pebble[data-lifted] {
+  cursor: grabbing;
+}
+
+/* A file held over the icon: a still accent ring around it, outside the drawn face. */
+.companion-pebble[data-file-over] {
+  box-shadow: 0 0 0 2px var(--accent);
+  border-radius: var(--companion-radius, 9999px);
+}
+:root[data-companion-window] .companion-pebble[data-file-over]:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+/* Looking at the person's screen: a wider accent ring, held for as long as the capture runs. */
+[data-looking] .companion-pebble {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 5px color-mix(in oklab, var(--accent) 35%, transparent);
+  border-radius: var(--companion-radius, 9999px);
+}
+.companion-figure,
+.companion-figure > * {
+  display: block;
+}
+.companion-face {
+  overflow: visible;
+  filter: drop-shadow(0 4px 10px color-mix(in oklab, var(--fg) 18%, transparent));
+}
+.companion-pebble[data-lifted] .companion-face {
+  filter: drop-shadow(0 12px 22px color-mix(in oklab, var(--fg) 28%, transparent));
+}
+/* In its own window the face casts no shadow: the window ends 12px past the icon and a shadow
+   that reaches further is cut off straight, a square around the icon on the desktop. */
+:root[data-companion-window] .companion-face,
+:root[data-companion-window] .companion-pebble[data-lifted] .companion-face {
+  filter: none;
+}
+.companion-face-eyes,
+.companion-face {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+[data-motion="full"] .companion-face:not([data-intensity="still"]) .companion-face-glow {
+  animation: companion-glow 3.2s ease-in-out infinite;
+}
+@keyframes companion-glow {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* The avatar kit: held poses, morph layers, gaze and the loops only Working plays. */
+.companion-face [data-kit-pose],
+.companion-face [data-kit-motion],
+.companion-face [data-morph],
+.companion-face [data-part="gaze"],
+.companion-face [data-part="brows"],
+.companion-face [data-part="mouth-gaze"],
+.companion-face [data-part="needs"] {
+  transform-box: view-box;
+}
+.companion-face [data-part="blink"],
+.companion-face [data-part="needs"] {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.companion-face [data-morph]:not([data-active]),
+.companion-face [data-hidden] {
+  opacity: 0;
+}
+[data-motion="full"] .companion-face:not([data-intensity="still"]) [data-kit-pose],
+[data-motion="full"] .companion-face:not([data-intensity="still"]) [data-morph] {
+  transition:
+    transform 200ms ease-out,
+    opacity 200ms ease-out;
+}
+[data-motion="full"] .companion-face[data-gaze]:not([data-intensity="still"]) [data-part="gaze"] {
+  transform: translate(var(--gaze-x, 0px), var(--gaze-y, 0px));
+}
+[data-motion="full"] .companion-face[data-gaze]:not([data-intensity="still"]) [data-part="brows"] {
+  transform: translate(calc(var(--gaze-x, 0px) * 0.4), calc(var(--gaze-y, 0px) * 0.4));
+}
+[data-motion="full"]
+  .companion-face[data-gaze]:not([data-intensity="still"])
+  [data-part="mouth-gaze"] {
+  transform: translate(calc(var(--gaze-x, 0px) * 0.25), calc(var(--gaze-y, 0px) * 0.25));
+}
+[data-motion="full"]
+  .companion-face[data-state="working"]:not([data-intensity="still"])
+  [data-loop] {
+  animation: var(--kit-loop) var(--kit-period, 2400ms) var(--kit-ease, ease-in-out) infinite;
+}
+.companion-face [data-loop="breathe"] {
+  --kit-loop: kit-breathe;
+}
+.companion-face [data-loop="sway"] {
+  --kit-loop: kit-sway;
+}
+.companion-face [data-loop="glow"] {
+  --kit-loop: kit-glow;
+}
+.companion-face [data-loop="spin"],
+.companion-face [data-loop="orbit"] {
+  --kit-loop: kit-spin;
+}
+@keyframes kit-breathe {
+  50% {
+    transform: scale(var(--kit-sx, 1), var(--kit-sy, 1));
+  }
+}
+@keyframes kit-sway {
+  25% {
+    transform: rotate(var(--kit-rot, 0deg));
+  }
+  75% {
+    transform: rotate(calc(var(--kit-rot, 0deg) * -1));
+  }
+}
+@keyframes kit-glow {
+  50% {
+    opacity: var(--kit-op, 1);
+  }
+}
+@keyframes kit-spin {
+  to {
+    transform: rotate(var(--kit-rot, 360deg));
+  }
+}
+
+/* Nothing may draw past what it covers in the companion window: the window is clipped square, so
+   any shadow or halo there shows as a square edge on the desktop. */
+:root[data-companion-window] .companion-glass {
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent);
+}
+:root[data-companion-window] .companion-pebble:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* The opacity the person picks in Customize (`--companion-backdrop` on the root) outranks both
+   defaults below. */
+/* On the desktop the companion is glass whatever the app's Surfaces setting, which is about
+   Gram's own backdrop. Nothing behind a transparent window can be blurred, so the tint is strong
+   enough to read over a busy desktop; contrast, transparency and forced-colour fallbacks stay. */
+:root[data-companion-window] .companion-glass {
+  --companion-glass-alpha: 95%;
+}
+
+/* Liquid glass. */
+.companion-glass {
+  color: var(--fg);
+  background: color-mix(
+    in oklab,
+    var(--companion-glass-tint, var(--surface-3))
+      var(--companion-backdrop, var(--companion-glass-alpha, 58%)),
+    transparent
+  );
+  border: 1px solid color-mix(in oklab, var(--surface-3) 50%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+    0 18px 40px color-mix(in oklab, var(--fg) 18%, transparent);
+  -webkit-backdrop-filter: blur(var(--companion-glass-blur, 22px)) saturate(1.8) brightness(1.04);
+  backdrop-filter: blur(var(--companion-glass-blur, 22px)) saturate(1.8) brightness(1.04);
+}
+.companion-panel,
+.companion-customize,
+.companion-drop {
+  position: relative;
+  border-radius: var(--companion-glass-radius, 18px);
+}
+.companion-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 60% at 20% -10%,
+    color-mix(in oklab, var(--surface-3) 40%, transparent),
+    transparent 60%
+  );
+}
+.companion-glass > * {
+  position: relative;
+}
+.companion-inset {
+  background: color-mix(in oklab, var(--surface-1) 55%, transparent);
+  border: 1px solid color-mix(in oklab, var(--fg) 8%, transparent);
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .companion-glass {
+    background: var(--surface-3);
+  }
+  .companion-glass::before {
+    display: none;
+  }
+}
+:root[data-surfaces="solid"]:not([data-companion-window]) .companion-glass {
+  background: var(--surface-3);
+  border-color: var(--border-subtle);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-surfaces="solid"]:not([data-companion-window]) .companion-glass::before {
+  display: none;
+}
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
+  .companion-glass {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .companion-glass::before {
+    display: none;
+  }
+  .companion-inset {
+    background: var(--surface-1);
+  }
+}
+@media (forced-colors: active) {
+  .companion-glass {
+    background: Canvas;
+    border-color: CanvasText;
+  }
+}
+
+[data-motion="full"] .companion-drop,
+[data-motion="full"] .companion-customize,
+[data-motion="full"] .companion-panel {
+  animation: companion-open var(--dur-fast) ease-out both;
+}
+/* While the window grows to what opens beside the icon, that stays hidden with its opening held at
+   the start, and plays once the window has room for it (companion-window-fit.ts). When the window
+   must also move to grow, the icon hides too: the compositor shows the window's last picture at its
+   new place until the page draws at the new size, which would show the icon jumping. Hidden by
+   opacity, not visibility: what is hidden keeps the pointer and the keyboard, so the hover that
+   opened a hint and the box's focus outlast the wait. */
+:root[data-companion-fitting] .companion-beside,
+:root[data-companion-fitting="move"] .companion-anchor > * {
+  opacity: 0 !important;
+}
+:root[data-companion-fitting] .companion-beside > * {
+  animation-play-state: paused;
+}
+[data-motion="full"] .companion-hint {
+  animation: companion-fade var(--dur-fast) ease-out both;
+}
+@keyframes companion-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes companion-open {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+/* The bubble scrolls by wheel and touch alone: no scrollbar shows. */
+.companion-panel,
+.companion-panel * {
+  scrollbar-width: none;
+}
+.companion-panel::-webkit-scrollbar,
+.companion-panel *::-webkit-scrollbar {
+  display: none;
+}
+
+/* The bubble's top line: empty until the pointer is over the bubble, except an ask, which shows at
+   rest, and its working glyph, which shows at rest while a run goes on. Its overlay sits over the chat inside the bubble, so the chat and the window never move. */
+.companion-topline > * {
+  opacity: 0;
+  transition: opacity var(--dur-fast, 120ms) ease-out;
+}
+.companion-topline > .companion-top-mark,
+.companion-panel:hover .companion-topline > *,
+.companion-topline[data-rest] > *,
+.companion-topline[aria-expanded="true"] > *,
+.companion-topline:focus-visible > * {
+  opacity: 1;
+}
+.companion-panel:hover .companion-topline:not(:disabled):hover,
+.companion-topline[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--surface-1) 55%, transparent);
+}
+.companion-peek {
+  background: var(--surface-2);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
+    0 8px 24px color-mix(in oklab, black 35%, transparent);
+}
+/* The top row is there only while one of its icons has something to show. */
+.companion-toprow:not(:has(.companion-icon, .companion-top-mark)) {
+  display: none;
+}
+
+/* The composer's own buttons (attach, the talk, activity, a look, what goes with a message) sit
+   behind its +: they take no room until the + opens them. One that is on stays in view, so it can
+   be turned off. */
+.companion-tools {
+  display: none;
+}
+.companion-tools[data-open] {
+  display: flex;
+  animation: companion-tools-open var(--dur-fast, 120ms) ease-out;
+}
+.companion-tools:not([data-open]):has([aria-pressed="true"], .companion-tool-on) {
+  display: flex;
+}
+.companion-tools:not([data-open]) > :not([aria-pressed="true"], .companion-tool-on) {
+  display: none;
+}
+@keyframes companion-tools-open {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+.companion-more svg {
+  transition: transform var(--dur-fast, 120ms) ease-out;
+}
+.companion-more[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-topline > *,
+  .companion-more svg {
+    transition: none;
+  }
+  .companion-tools[data-open] {
+    animation: none;
+  }
+}
+
+/* How many things wait on the person: a neutral chip on the icon's edge with the count in amber,
+   never an amber fill (DESIGN.md: a needs-you count is a neutral outline). */
+/* The count says what it counts by colour: amber for asks, red for blocked or failed work. */
+.companion-count {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.companion-count[data-tone="needs"] {
+  color: var(--status-needs);
+  box-shadow: inset 0 0 0 1.5px var(--status-needs-mark);
+}
+.companion-count[data-tone="stuck"] {
+  color: var(--danger-text);
+  box-shadow: inset 0 0 0 1.5px var(--danger);
+}
+.companion-count[data-tone="unseen"] {
+  color: var(--muted-foreground);
+}
+
+/* Do not disturb: a small clock on the icon's lower corner. */
+.companion-dnd-mark {
+  background: var(--surface-2);
+  color: var(--muted-foreground);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* The icon steps back while the pointer passes near it: faint, and clicks go through. */
+.companion-anchor {
+  transition: opacity 160ms ease-out;
+}
+.companion-anchor[data-faded] {
+  opacity: 0.18;
+}
+.companion-anchor[data-hidden] {
+  visibility: hidden;
+}
+.companion-anchor[data-faded] * {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-anchor {
+    transition: none;
+  }
+}
+
+.companion-away-dot {
+  background: var(--muted-foreground);
+}
+.companion-away-dot[data-tone="needs"] {
+  background: var(--status-needs-mark);
+}
+.companion-away-dot[data-tone="failed"] {
+  background: var(--danger);
+}
+.companion-away-dot[data-tone="done"] {
+  background: var(--success);
+}
+
+/* A doc in the sheet reads like a page: a measured line, room between blocks, quiet headings. */
+.companion-reader {
+  font-size: var(--text-reading, 15px);
+  line-height: 1.65;
+}
+.companion-reader :is(h1, h2, h3) {
+  margin-top: 1.25em;
+}
+.companion-reader :is(ul, ol) {
+  padding-left: 1.25em;
+}
+.companion-sheet > div {
+  scrollbar-width: thin;
+}
+
+/* The sheet and the decision view grow out of the icon's corner, calmly, and a step between asks
+   fades in place. Still when motion is reduced. */
+[data-motion="full"] .companion-sheet {
+  animation: companion-grow var(--dur-base) var(--ease-in-out) both;
+}
+.companion-beside[data-placement="below-end"] > .companion-sheet {
+  transform-origin: top right;
+}
+.companion-beside[data-placement="below-start"] > .companion-sheet {
+  transform-origin: top left;
+}
+.companion-beside[data-placement="above-end"] > .companion-sheet {
+  transform-origin: bottom right;
+}
+.companion-beside[data-placement="above-start"] > .companion-sheet {
+  transform-origin: bottom left;
+}
+@keyframes companion-grow {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+[data-motion="full"] .companion-decide-body {
+  animation: companion-fade var(--dur-base) ease-out both;
+}
+
+/* The chat's first line fades in under the top edge instead of being cut mid-glyph, and inline
+   code in replies sits close to the text at the bubble's narrow width. */
+[data-testid="companion-history"] {
+  mask-image: linear-gradient(to bottom, transparent, black 14px);
+  padding-top: 6px;
+}
+.companion-panel :not(pre) > code {
+  font-size: 0.86em;
+  padding-inline: 0.2em;
+}
+[data-testid="companion-history"] ol {
+  list-style: decimal;
+  padding-left: 2.2em;
+}
+[data-testid="companion-history"] ul {
+  list-style: disc;
+  padding-left: 1.2em;
+}
+
+/* The free corner of a surface, away from the icon: a resize cursor and a faint grip that shows on
+   hover. Which corner it is follows where the surface opened. */
+.companion-resize {
+  position: absolute;
+  z-index: 20;
+  width: 18px;
+  height: 18px;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+.companion-resize::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-color: color-mix(in oklab, var(--fg) 30%, transparent);
+  border-style: solid;
+  border-width: 0;
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease-out;
+}
+:is(.companion-panel, .companion-sheet):hover > .companion-resize::after {
+  opacity: 1;
+}
+[data-placement="below-end"] .companion-resize {
+  left: 0;
+  bottom: 0;
+  cursor: nesw-resize;
+}
+[data-placement="below-end"] .companion-resize::after {
+  border-left-width: 2px;
+  border-bottom-width: 2px;
+  border-bottom-left-radius: 6px;
+}
+[data-placement="below-start"] .companion-resize {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+[data-placement="below-start"] .companion-resize::after {
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+  border-bottom-right-radius: 6px;
+}
+[data-placement="above-end"] .companion-resize {
+  left: 0;
+  top: 0;
+  cursor: nwse-resize;
+}
+[data-placement="above-end"] .companion-resize::after {
+  border-left-width: 2px;
+  border-top-width: 2px;
+  border-top-left-radius: 6px;
+}
+[data-placement="above-start"] .companion-resize {
+  right: 0;
+  top: 0;
+  cursor: nesw-resize;
+}
+[data-placement="above-start"] .companion-resize::after {
+  border-right-width: 2px;
+  border-top-width: 2px;
+  border-top-right-radius: 6px;
+}
+
+/* The microphone is open: an accent ring around the icon that grows a little with the voice
+   (companion-voice.ts), dashed while the last words are finishing. It stays inside the 12px the
+   window keeps around the icon, and holds still unless Motion is full. */
+.companion-mic {
+  --mic-level: 0;
+  position: absolute;
+  inset: calc(-4px - var(--mic-level) * 6px);
+  border: 2px solid var(--accent);
+  border-radius: var(--companion-radius, 9999px);
+  opacity: calc(0.55 + var(--mic-level) * 0.45);
+  pointer-events: none;
+}
+.companion-mic[data-phase="finishing"] {
+  border-style: dashed;
+  --mic-level: 0;
+}
+@media (forced-colors: active) {
+  .companion-mic {
+    border-color: Highlight;
+  }
+}
+
+/* The companion's dot glyphs (companion-glyphs.tsx): lit dots in the text colour over a ghost of
+   the grid. The mark dot is amber only for what needs you, else the text colour. Activity's
+   columns breathe while work runs and a new mark blinks twice, only where motion is on. */
+.companion-glyph {
+  --glyph-ghost: 0.22;
+}
+[data-mode="light"] .companion-glyph {
+  --glyph-ghost: 0.28;
+}
+.companion-glyph-ghost {
+  opacity: var(--glyph-ghost);
+}
+.companion-glyph-mark {
+  fill: currentColor;
+}
+.companion-glyph[data-mark="needs"] .companion-glyph-mark {
+  fill: var(--status-needs-mark);
+}
+@keyframes companion-glyph-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: var(--glyph-ghost);
+  }
+}
+[data-motion="full"] .companion-glyph[data-live] .companion-glyph-on {
+  animation: companion-glyph-breathe 1.2s ease-in-out infinite;
+}
+[data-motion="full"] .companion-glyph-mark {
+  animation: companion-glyph-breathe 420ms ease-in-out 2;
+}
+@media (forced-colors: active) {
+  .companion-glyph-mark,
+  .companion-glyph[data-mark="needs"] .companion-glyph-mark {
+    fill: Highlight;
+  }
+}
+
+/* Mote, the dot figure (dot-face.tsx): lit dots in the ink role over a ghost of the grid on the
+   body disc. The rim's orbit and wave rest as ghost dots, the orbit's head lit, so a still figure
+   still says what it is doing; they move, by opacity only, while Settings → Motion is full and
+   the skin isn't still. */
+.dot-face {
+  --dot-ghost: 0.2;
+}
+[data-mode="light"] .dot-face {
+  --dot-ghost: 0.26;
+}
+.dot-face .dot-ghost,
+.dot-face [data-dot-anim="wave"],
+.dot-face [data-dot-anim="orbit"]:not([data-dot-head]) {
+  opacity: var(--dot-ghost);
+}
+@keyframes dot-orbit {
+  0% {
+    opacity: 1;
+  }
+  35%,
+  100% {
+    opacity: var(--dot-ghost);
+  }
+}
+@keyframes dot-wave {
+  0%,
+  100% {
+    opacity: var(--dot-ghost);
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+@keyframes dot-talk {
+  from {
+    opacity: var(--dot-ghost);
+  }
+  to {
+    opacity: 1;
+  }
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="orbit"] {
+  animation: dot-orbit 1.4s linear infinite;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="wave"] {
+  animation: dot-wave 1.6s ease-in-out infinite;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="talk"] {
+  animation: dot-talk 0.7s ease-in-out infinite alternate;
+}
+[data-motion="full"] .dot-face:not([data-intensity="still"]) [data-dot-anim="mark"] {
+  animation: companion-glyph-breathe 420ms ease-in-out 2;
+}
+@media (forced-colors: active) {
+  .dot-face [data-dot-anim="mark"] {
+    fill: Highlight;
+  }
+}
+.dot-face [data-dot-anim="blush"] {
+  opacity: 0.5;
+}
+
+/* Animations off in Customize: the companion holds still, as Settings → Motion → Off does app-wide. */
+html[data-companion-still] .companion-anchor *,
+html[data-companion-still] .companion-anchor *::before,
+html[data-companion-still] .companion-anchor *::after,
+html[data-companion-still][data-companion-window] *,
+html[data-companion-still][data-companion-window] *::before,
+html[data-companion-still][data-companion-window] *::after {
+  animation: none !important;
+  transition: none !important;
+}

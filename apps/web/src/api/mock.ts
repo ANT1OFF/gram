@@ -58,6 +58,7 @@ import type {
   TurnId,
   TurnUndoData,
 } from "@gram/contracts";
+import { userNoteParts } from "./mock-user-parts";
 import {
   AWAITED_HOST_ID,
   browserUseAllowed,
@@ -145,7 +146,7 @@ import { createLabelsMock } from "./labels/mock";
 import { createPeopleMock } from "./people/mock";
 import { createKeybindingsMock } from "./keybindings/mock";
 import { createTerminalMock } from "./terminal/mock";
-import { createBrowserViewMock } from "./browser-view/mock";
+import { createViewMocks } from "./view-mocks";
 import { createRoutinesMock } from "./routines/mock";
 import { createThreadWakesMock } from "./thread-wakes/mock";
 import { createWaitsMock } from "./mock-waits";
@@ -940,9 +941,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
           filename: attachment.name ?? attachment.path,
           url: `file://${attachment.path}`,
         })),
-        ...(waitNote === undefined
-          ? []
-          : [{ type: "data-wait-note" as const, id, data: { text: waitNote } }]),
+        ...userNoteParts(id, waitNote, input.screen),
       ],
     });
     this.#update(runtime, { lastActivityAt: Date.now() });
@@ -3073,7 +3072,7 @@ export function createMockApi(options: MockApiOptions = {}) {
     agentBrowseHosts: agentBrowse.agentBrowseHosts,
     simulateBrowseApproval: agentBrowse.simulateBrowseApproval,
     ...createTerminalMock(world),
-    ...createBrowserViewMock(),
+    ...createViewMocks(),
     ...createThreadWakesMock(world),
     ...createRoutinesMock(world, () => owned.listWorkspaces()),
   };

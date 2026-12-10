@@ -1,4 +1,5 @@
 import type { DesktopWindows } from "./app-windows.ts";
+import type { CompanionLookMode, ScreenContext } from "./companion-awareness.ts";
 import type { DeviceRefusalReason, SignedTurnGrant } from "./device.ts";
 import type { DesktopPreview } from "./preview.ts";
 import type { DesktopPages } from "./page-url.ts";
@@ -520,6 +521,236 @@ export type HostedWorkMessaged =
   | { readonly ok: true; readonly queued: boolean; readonly after?: string }
   | { readonly ok: false; readonly why: string; readonly unknown?: true };
 
+/** The corner of the companion window that stays put while it changes size. */
+export type CompanionCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+/**
+ * What a key pressed outside Gram asks of the companion: `summon` opens its chat focused, or puts
+ * it back; `talk-start` and `talk-stop` are a push-to-talk key's press and release; `talk` is one
+ * press that starts listening, or sends what was heard.
+ */
+export type CompanionCommand = "summon" | "talk" | "talk-start" | "talk-stop";
+
+export const COMPANION_COMMANDS: readonly CompanionCommand[] = [
+  "summon",
+  "talk",
+  "talk-start",
+  "talk-stop",
+];
+
+export const isCompanionCommand = (value: unknown): value is CompanionCommand =>
+  typeof value === "string" && (COMPANION_COMMANDS as readonly string[]).includes(value);
+
+/** The companion's keys that answer from any app, as Electron accelerators; absent means none. */
+export interface CompanionGlobalKeys {
+  readonly summon?: string | undefined;
+  readonly talk?: string | undefined;
+}
+
+/**
+ * How the shell took `setGlobalKeys`: `unsupported` where the desktop gives apps no global keys
+ * (Wayland), so the person binds `gram --companion=<command>` in their compositor instead.
+ */
+export type CompanionGlobalKeysResult =
+  | { readonly kind: "unsupported" }
+  | { readonly kind: "registered"; readonly failed: readonly (keyof CompanionGlobalKeys)[] };
+
+/**
+ * The companion as a window of its own beside the app's: a small frameless, transparent window over
+ * the desktop holding the companion's icon and its dropdown. The app's windows stay as they are.
+ */
+/** A workspace the companion can talk to, as its tray menu lists it. */
+export interface CompanionWorkspace {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** `CompanionWorkspaces.current` when the companion follows every workspace's orchestrator. */
+export const COMPANION_ALL_WORKSPACES = "*";
+
+/** The widest the companion's window grows, in the page's CSS pixels; the page lays out within it. */
+export const COMPANION_MAX_WIDTH = 1040;
+
+/** The tallest the companion's window grows, in the page's CSS pixels. */
+export const COMPANION_MAX_HEIGHT = 800;
+
+/**
+ * The workspaces the companion can talk to, and the one it talks to now:
+ * `COMPANION_ALL_WORKSPACES` when it follows them all.
+ */
+export interface CompanionWorkspaces {
+  readonly workspaces: readonly CompanionWorkspace[];
+  readonly current: string | undefined;
+  /**
+   * The connected sources the companion can focus on instead, listed under the workspaces; a
+   * focus's id is a choice like a workspace's, and `current` when it is the one turned to.
+   */
+  readonly focuses?: readonly CompanionWorkspace[];
+}
+
+/**
+ * One "look at this" picture, or why there is none: no window to look at, one on the person's hidden
+ * list, one not on screen, no permission to capture the screen, no way to on this desktop, looks
+ * turned off, no press or Enter from the person just before, a window other than the one they were
+ * shown, or the capture failed.
+ */
+export type CompanionLook =
+  | {
+      readonly ok: true;
+      readonly png: Uint8Array;
+      readonly app: string;
+      readonly title?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "none"
+        | "hidden"
+        | "offscreen"
+        | "permission"
+        | "unsupported"
+        | "off"
+        | "unasked"
+        | "changed"
+        | "failed";
+    };
+
+/** The person's awareness settings as the companion page tells the shell, which holds them. */
+export interface CompanionAwareness {
+  readonly ambient: boolean;
+  readonly look: CompanionLookMode;
+  readonly hidden: readonly string[];
+}
+
+/** What the desktop around the companion window is doing, as its shell sees it. */
+export interface CompanionSurroundings {
+  /** The focused window is fullscreen. */
+  readonly fullscreen: boolean;
+  /** The screen is being shared or recorded. */
+  readonly sharing: boolean;
+  /** The classes of the windows on a visible workspace, lower-cased, to find a meeting app. */
+  readonly classes: readonly string[];
+  /** When the person went idle (epoch ms); absent while they are at the computer. */
+  readonly idleSince?: number;
+}
+
+/** Where the pointer is against the companion's icon, told only when it changes. */
+export interface CompanionPointer {
+  /** Within reach of the icon, or over it. */
+  readonly near: boolean;
+  /** It has rested on the icon long enough to mean it. */
+  readonly rested: boolean;
+}
+
+/** A do-not-disturb choice from the tray. */
+export type CompanionDndChoice = "30m" | "1h" | "morning" | "off-until-turned-off" | "end";
+
+/** The companion's quiet as the tray shows it. */
+export interface CompanionQuiet {
+  /** Do not disturb runs until this time (epoch ms), until turned off, or is off. */
+  readonly dnd: number | "off" | undefined;
+  /** Urgent items waiting for the quiet to end. */
+  readonly waiting: number;
+}
+
+export interface DesktopCompanion {
+  /** This window is the companion window. */
+  readonly isWindow: boolean;
+  /** Shows the companion window, or brings it forward. */
+  open(): Promise<void>;
+  /** Closes the companion window; the app's windows stay as they are. */
+  close(): Promise<void>;
+  /**
+   * From the companion window: brings the app's window forward, opening `threadId` there when
+   * given. The companion stays open. Absent from shells that predate it.
+   */
+  showApp?(threadId?: string): Promise<void>;
+  /** In the app's windows: the companion asked to open `threadId`. */
+  onOpenThread?(callback: (threadId: string) => void): () => void;
+  /**
+   * Sizes the companion window to its content, keeping `corner` where it is on screen. `room` is
+   * how much further the window should reach from that corner while a surface is dragged to a
+   * size: it gets as much of it as its display has left, and the corner never moves for it.
+   */
+  fit(size: {
+    readonly width: number;
+    readonly height: number;
+    readonly corner: CompanionCorner;
+    readonly room?: { readonly width: number; readonly height: number };
+  }): void;
+  /** Moves the companion window by a drag's step, kept on the display it is on. */
+  moveBy(delta: { readonly dx: number; readonly dy: number }): Promise<void>;
+  /**
+   * The corner of its display the companion window sits nearest, where its icon goes, so what
+   * opens beside it grows toward the middle of the screen.
+   */
+  placement(): Promise<CompanionCorner>;
+  /**
+   * The companion window follows the pointer until `dragEnd`, moved by the shell from where the
+   * pointer is. `grip` is where in the window the press was, in the window's own pixels; the
+   * window hasn't moved since, so it pins the drag to the press exactly.
+   */
+  dragStart?(grip: { readonly x: number; readonly y: number }): void;
+  dragEnd?(): void;
+  /** Called in the app's windows when the companion window closed, by `close` or otherwise. */
+  onClosed(callback: () => void): () => void;
+  /**
+   * From the companion window: the workspaces it can talk to and the current one, for the tray's
+   * Workspace menu. Absent from shells that predate it.
+   */
+  setWorkspaces?(list: CompanionWorkspaces): void;
+  /** In the companion window: the person picked `workspaceId` in the tray's Workspace menu. */
+  onPickWorkspace?(callback: (workspaceId: string) => void): () => void;
+  /**
+   * From the companion window: the person's awareness settings, which the shell holds and applies
+   * to `focused` and `look`. Until they arrive both answer nothing.
+   */
+  setAwareness?(settings: CompanionAwareness): void;
+  /**
+   * From the companion window, as the person sends a message: the app they were last in other
+   * than the companion and on screen, and its title unless the hidden list names it. Read then,
+   * never watched. Nothing when ambient context is off, unless `forLook` asks for the label a look
+   * card names. Absent where the shell can't tell.
+   */
+  focused?(request?: { readonly forLook?: boolean }): Promise<ScreenContext | undefined>;
+  /**
+   * From the companion window, right after the person pressed or hit Enter there: one picture of
+   * the window they were last in, never with the companion or another window in it. `trigger` is
+   * what asked: the Look button or card (`control`) or a message sent with Enter (`message`); the
+   * shell refuses unless the person's latest press was that. `expect` is the label they were
+   * shown, refused when the window changed. Kept nowhere by the shell.
+   */
+  look?(request: {
+    readonly trigger: "control" | "message";
+    readonly expect?: string;
+  }): Promise<CompanionLook>;
+  /** In the companion window: what the desktop around it is doing. Absent from older shells. */
+  onSurroundings?(callback: (surroundings: CompanionSurroundings) => void): () => void;
+  /** In the companion window: the pointer came near the icon, left it or rested on it. */
+  onPointer?(callback: (pointer: CompanionPointer) => void): () => void;
+  /** From the companion window: clicks go through it to the window below while `on`. */
+  passThrough?(on: boolean): void;
+  /** From the companion window: its quiet, for the tray's Do not disturb menu. */
+  setQuiet?(quiet: CompanionQuiet): void;
+  /** In the companion window: the person picked a do-not-disturb choice in the tray. */
+  onDoNotDisturb?(callback: (choice: CompanionDndChoice) => void): () => void;
+  /**
+   * In the companion window: a summon or push-to-talk key was pressed outside Gram. The window is
+   * already shown and focused. A command that arrived before the page listened comes at once.
+   */
+  onCommand?(callback: (command: CompanionCommand) => void): () => void;
+  /**
+   * From the companion window: put back after a summon, handing the focus to the window that had
+   * it before where the desktop allows.
+   */
+  dismiss?(): void;
+  /**
+   * From the app's windows: the companion's keys that answer from any app. Replaces the keys set
+   * before; empty keys release them.
+   */
+  setGlobalKeys?(keys: CompanionGlobalKeys): Promise<CompanionGlobalKeysResult>;
+}
+
 export interface DesktopBridge extends DesktopWindows {
   readonly platform: "darwin" | "win32" | "linux" | (string & {});
   /** Absolute filesystem path of a dropped/selected `File`. */
@@ -808,6 +1039,8 @@ export interface DesktopBridge extends DesktopWindows {
     show(menu: TrayMenu): void;
     onAction(callback: (action: TrayAction) => void): () => void;
   };
+  /** Companion mode in its own window; absent from shells that predate it. */
+  readonly companion?: DesktopCompanion;
   /** Local dictation, behind the voice input setting; absent from shells that predate it. */
   readonly speech?: DesktopSpeech;
   /** The Preview tab's page, loopback only; absent from shells that predate it. */

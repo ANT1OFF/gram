@@ -13,6 +13,7 @@ import {
   ThreadSuggestions,
 } from "../assist.ts";
 import { AttachmentUpload } from "../attachments.ts";
+import { DescribedCompanionSkin } from "../companion-skin.ts";
 import { Attachment } from "../domain.ts";
 import { FeatureCardSummary } from "../feature-cards.ts";
 import { WorkspaceId } from "../ids.ts";
@@ -66,6 +67,11 @@ export const ComposerRpcs = RpcGroup.make(
     payload: { workspaceId: WorkspaceId, feature: Schema.String },
     success: Schema.NullOr(FeatureCardSummary),
     error: errors(NotFound),
+  }),
+  Rpc.make("companion.describeSkin", {
+    payload: { ...threadRef, description: Schema.String.check(Schema.isMaxLength(400)) },
+    success: Schema.NullOr(DescribedCompanionSkin),
+    error: errors(ThreadNotFound),
   }),
   Rpc.make("thread.whyStuck", {
     payload: RecapPayload,

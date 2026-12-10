@@ -18,6 +18,7 @@ import { CodexHome } from "./codex-home.ts";
 import { ThreadRelocated } from "./session-carry.ts";
 import { DocId } from "./docs.ts";
 import { ConversationRef, OwnedConversation } from "./conversations.ts";
+import { ScreenContext } from "./companion-awareness.ts";
 import { SavedWork } from "./saved-work.ts";
 import { ChecksRollup, PrState } from "./git.ts";
 import {
@@ -1311,6 +1312,11 @@ export const UserInput = Schema.Struct({
    * notice queued by its key alone, which is Gram's. Only `user` is ever taken as the user's own words.
    */
   author: Schema.optionalKey(InputAuthor),
+  /**
+   * What the person was in on their own screen as they sent it from the companion, read when they
+   * sent it: the agent reads it as one line above the text, the transcript as a note under it.
+   */
+  screen: Schema.optionalKey(ScreenContext),
 });
 export type UserInput = typeof UserInput.Type;
 

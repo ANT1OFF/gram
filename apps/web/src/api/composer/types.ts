@@ -2,6 +2,7 @@ import type {
   PaletteFilter,
   Attachment,
   CatchUpView,
+  DescribedCompanionSkin,
   DraftStash,
   FileImage,
   HelperEventPayload,
@@ -19,6 +20,11 @@ import type { AttachmentTarget, UploadFile } from "../types";
 export interface ComposerApi {
   /** Optional search chips, never applied or acted on automatically. */
   paletteFilters(threadId: ThreadId, query: string): Promise<readonly PaletteFilter[]>;
+  /** A parameter avatar the helper model drew from a sentence; null when it is off or unsure. */
+  describeCompanionSkin(
+    threadId: ThreadId,
+    description: string,
+  ): Promise<DescribedCompanionSkin | null>;
   /**
    * Stores a file that has no path on disk for a thread, or stages it for a draft; resolves with its
    * absolute path on the server.

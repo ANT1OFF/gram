@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { SqlClient, type SqlError } from "../platform/unstable.ts";
 
 /** Queue/output namespace only; consent and usage remain governed by HelperKind. */
-export type HelperOutputKind = HelperKind | `${HelperKind}:paletteFilters`;
+export type HelperOutputKind = HelperKind | `${HelperKind}:${"paletteFilters" | "companionSkin"}`;
 
 interface HelperOutputRow {
   readonly threadId: ThreadId;
