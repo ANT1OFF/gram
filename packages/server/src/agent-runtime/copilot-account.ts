@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import {
   advanceCopilotSignIn,
   beginCopilotSignIn,
   cancelCopilotSignIn,
+  copilotCredentialPresent,
   copilotDeviceIdFile,
+  copilotUserCacheFile,
   COPILOT_RUNTIME_TIMING,
   forgetCopilotSignIn,
   makeCopilotLauncher,
@@ -27,6 +28,7 @@ import {
 } from "@gram/contracts";
 import { Proc } from "@gram/git";
 import type { CopilotClient } from "@microsoft/copilot-sdk";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
@@ -93,6 +95,7 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
         }).pipe(Effect.asVoid),
         platformSupported: platform !== undefined,
         deviceIdFile: copilotDeviceIdFile(homedir()),
+        userCacheFile: copilotUserCacheFile(homedir()),
         now: Date.now,
       });
     }),
@@ -121,6 +124,8 @@ export interface CopilotAccountsDeps {
   readonly platformSupported: boolean;
   /** `copilotDeviceIdFile` for the person's home. */
   readonly deviceIdFile?: string | undefined;
+  /** `copilotUserCacheFile` for the person's home. */
+  readonly userCacheFile?: string | undefined;
   readonly now: () => number;
   readonly timing?: CopilotRuntimeTiming;
 }
@@ -147,6 +152,15 @@ const call = <T>(what: string, run: () => Promise<T>, timeoutMs = CALL_TIMEOUT_M
 
 const DECLINED =
   "Copilot keeps its sign-in in Gram only in a file, so without your yes it wasn't kept.";
+const problemOf = <E>(effect: Effect.Effect<unknown, E>): Effect.Effect<string | undefined> =>
+  Effect.exit(effect).pipe(
+    Effect.map((exit) => {
+      if (Exit.isSuccess(exit)) return undefined;
+      const cause = Cause.squash(exit.cause);
+      return cause instanceof Error ? cause.message : String(cause);
+    }),
+  );
+
 const UNASKED =
   "Copilot kept the sign-in without asking you about the file, so Gram removed it. Sign in again.";
 
@@ -172,25 +186,24 @@ export const makeCopilotAccounts = (
 
     const purge = Effect.gen(function* () {
       yield* stopCopilotRuntimesIn(home.root, timing);
-      if (!(yield* Effect.sync(() => removeCopilotCredential(home))))
-        return yield* new SignInFailed({
-          message: `Gram couldn't remove Copilot's sign-in from ${home.credentialFile}. Delete that file.`,
-        });
+      const removal = yield* Effect.sync(() => removeCopilotCredential(home));
+      if (!removal.gone) return yield* new SignInFailed({ message: removal.problem });
     });
     const tidy = Effect.gen(function* () {
       const noted = readCopilotSignIn(home) !== undefined;
-      const stored = existsSync(home.credentialFile);
+      const stored = copilotCredentialPresent(home);
       if (noted && !stored) yield* Effect.sync(() => forgetCopilotSignIn(home));
       if (!noted && stored) yield* purge;
     });
 
-    const startup = yield* tidy.pipe(Effect.result);
+    const startup = yield* problemOf(tidy);
     const ref = yield* SubscriptionRef.make<CopilotAccount>({
       phase: settled(),
       runtime: deps.platformSupported ? "download" : "unsupported",
       credentialFile: home.credentialFile,
       ...(deps.deviceIdFile === undefined ? {} : { deviceIdFile: deps.deviceIdFile }),
-      ...(startup._tag === "Failure" ? { error: startup.failure.message } : {}),
+      ...(deps.userCacheFile === undefined ? {} : { userCacheFile: deps.userCacheFile }),
+      ...(startup === undefined ? {} : { error: startup }),
     });
     const flow = yield* FiberHandle.make<void, never>();
     const lock = yield* Semaphore.make(1);
@@ -218,32 +231,28 @@ export const makeCopilotAccounts = (
     );
     const refreshUnlocked = Effect.gen(function* () {
       if (yield* busy) return undefined;
-      const tidied = yield* tidy.pipe(Effect.result);
+      const tidied = yield* problemOf(tidy);
       const found = yield* readiness;
-      const problem =
-        found._tag === "Failure"
-          ? found.failure.message
-          : tidied._tag === "Failure"
-            ? tidied.failure.message
-            : undefined;
+      const problem = found._tag === "Failure" ? found.failure.message : tidied;
       yield* update(({ error: _error, ...account }) => ({
         ...account,
         phase: settled(),
         ...(found._tag === "Success" ? { runtime: found.success } : {}),
         ...(problem === undefined ? {} : { error: problem }),
       }));
-      return found._tag === "Failure" ? found.failure.message : undefined;
+      return problem;
     });
     const refresh = refreshUnlocked.pipe(lock.withPermits(1));
     const get = refresh.pipe(Effect.andThen(SubscriptionRef.get(ref)));
 
-    const finish = (client: CopilotClient, step: CopilotSignInStep, asked: boolean) =>
+    const finish = (client: CopilotClient, step: CopilotSignInStep, allowed: boolean | undefined) =>
       Effect.gen(function* () {
         if (step.kind === "declined") return yield* new SignInFailed({ message: DECLINED });
         if (step.kind === "failed") return yield* new SignInFailed({ message: step.message });
         if (step.kind !== "signedIn")
           return yield* new SignInFailed({ message: "Copilot's sign-in went out of order." });
-        if (!asked) return yield* new SignInFailed({ message: UNASKED });
+        if (allowed === undefined) return yield* new SignInFailed({ message: UNASKED });
+        if (!allowed) return yield* new SignInFailed({ message: DECLINED });
         const auth = yield* call(
           "Copilot didn't say how it is signed in",
           () => client.getAuthStatus(),
@@ -265,7 +274,7 @@ export const makeCopilotAccounts = (
     const awaitSignIn = (client: CopilotClient, flowId: string, first: CopilotSignInStep) =>
       Effect.gen(function* () {
         let step = first;
-        let asked = false;
+        let allowed: boolean | undefined;
         if (step.kind === "code") {
           yield* enter({
             state: "code",
@@ -280,7 +289,6 @@ export const makeCopilotAccounts = (
           );
         }
         if (step.kind === "consent") {
-          asked = true;
           const decided = yield* Deferred.make<boolean>();
           answer = decided;
           yield* enter({ state: "consent" });
@@ -291,6 +299,7 @@ export const makeCopilotAccounts = (
             }),
             Effect.ensuring(Effect.sync(() => (answer = undefined))),
           );
+          allowed = allow;
           yield* enter({ state: "finishing" });
           step = yield* call(
             "Copilot's sign-in didn't finish",
@@ -298,7 +307,7 @@ export const makeCopilotAccounts = (
             timing.callTimeoutMs,
           );
         }
-        yield* finish(client, step, asked);
+        yield* finish(client, step, allowed);
       });
 
     const deviceSignIn = (client: CopilotClient) =>
@@ -348,8 +357,7 @@ export const makeCopilotAccounts = (
     const afterSignIn = (failed: string | undefined) =>
       Effect.gen(function* () {
         const kept = readCopilotSignIn(home) !== undefined;
-        const purged = kept ? undefined : yield* purge.pipe(Effect.result);
-        const leftover = purged?._tag === "Failure" ? purged.failure.message : undefined;
+        const leftover = kept ? undefined : yield* problemOf(purge);
         yield* settle(
           failed !== undefined && leftover !== undefined
             ? `${failed} ${leftover}`
@@ -358,9 +366,7 @@ export const makeCopilotAccounts = (
       });
 
     const runSignIn = (needsDownload: boolean) =>
-      attempt(needsDownload).pipe(
-        Effect.as<string | undefined>(undefined),
-        Effect.catch((error) => Effect.succeed(error.message)),
+      problemOf(attempt(needsDownload)).pipe(
         Effect.onExit((exit) => afterSignIn(Exit.isSuccess(exit) ? exit.value : undefined)),
         Effect.asVoid,
       );
@@ -417,21 +423,28 @@ export const makeCopilotAccounts = (
           message: "Wait for Copilot's sign-in to finish, or cancel it.",
         });
       yield* enter({ state: "signingOut" });
-      yield* Effect.sync(() => forgetCopilotSignIn(home));
+      const forgotten = yield* Effect.sync(() => forgetCopilotSignIn(home));
       yield* stopCopilotRuntimesIn(home.root, timing);
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const runtime = yield* startCopilotForAccount(deps.launcher, timing);
-          if (runtime !== undefined)
-            yield* call(
-              "Copilot didn't sign out",
-              () => signOutCopilot(runtime.client),
-              timing.callTimeoutMs,
-            );
-        }),
-      ).pipe(Effect.ignore);
-      const purged = yield* purge.pipe(Effect.result);
-      yield* settle(purged._tag === "Failure" ? purged.failure.message : undefined);
+      yield* problemOf(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* startCopilotForAccount(deps.launcher, timing);
+            if (runtime !== undefined)
+              yield* call(
+                "Copilot didn't sign out",
+                () => signOutCopilot(runtime.client),
+                timing.callTimeoutMs,
+              );
+          }),
+        ),
+      );
+      const left = yield* problemOf(purge);
+      const unforgotten = forgotten
+        ? undefined
+        : `Gram couldn't forget the sign-in it noted in ${home.signInRecord}. Delete that file.`;
+      yield* settle(
+        [left, unforgotten].filter((each) => each !== undefined).join(" ") || undefined,
+      );
       return yield* SubscriptionRef.get(ref);
     }).pipe(Effect.uninterruptible, lock.withPermits(1));
 

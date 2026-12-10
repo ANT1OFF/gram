@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -322,5 +331,100 @@ describe("Copilot's sign-in in Gram", () => {
       Effect.flip(host.open({ threadId: ThreadId.make("t-unnoted"), cwd: at.dir })),
     );
     expect(refused.reason).toBe("not-logged-in");
+  });
+
+  it("keeps nothing the runtime stored after the person said no", async () => {
+    const at = world({ FAKE_COPILOT_IGNORE_DECLINE: "1" });
+    const account = await run(
+      Effect.gen(function* () {
+        const accounts = yield* accountsOf(at);
+        yield* accounts.signIn(false);
+        yield* until(accounts, "consent");
+        yield* accounts.consent(false);
+        return yield* until(accounts, "signedOut");
+      }),
+    );
+    expect(account.error).toBeDefined();
+    expect(credentialLeft(at)).toBe(false);
+    expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+});
+
+describe("a sign-in Gram can't remove", () => {
+  it("ends sign-out naming the file, and keeps Copilot off until it's gone", async () => {
+    const at = world();
+    signedIn(at);
+    chmodSync(at.home.root, 0o500);
+    try {
+      const out = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+      expect(out.phase).toEqual({ state: "signedOut" });
+      expect(out.error).toContain(at.home.credentialFile);
+      const again = await run(
+        Effect.gen(function* () {
+          const accounts = yield* accountsOf(at);
+          const refused = yield* Effect.flip(accounts.signIn(false));
+          return { account: yield* accounts.get, refused };
+        }),
+      );
+      expect(again.account.error).toContain(at.home.credentialFile);
+      expect(again.refused.reason).toBe("unavailable");
+    } finally {
+      chmodSync(at.home.root, 0o700);
+    }
+    expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+
+  it("starts, naming it, when config.json is a folder", async () => {
+    const at = world();
+    mkdirSync(at.home.credentialFile);
+    const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.get));
+    expect(account.phase).toEqual({ state: "signedOut" });
+    expect(account.error).toContain(at.home.credentialFile);
+    expect(lstatSync(at.home.credentialFile).isDirectory()).toBe(true);
+  });
+});
+
+const linkedHome = (at: ReturnType<typeof world>) => {
+  const own = join(at.dir, "own-copilot");
+  mkdirSync(own);
+  writeFileSync(join(own, "config.json"), "the person's own");
+  rmSync(at.home.root, { recursive: true, force: true });
+  symlinkSync(own, at.home.root);
+  return join(own, "config.json");
+};
+
+describe("links in Gram's Copilot home", () => {
+  it("deletes nothing through a linked home at start, and says why", async () => {
+    const at = world();
+    const own = linkedHome(at);
+    const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.get));
+    expect(existsSync(own)).toBe(true);
+    expect(account.error).toContain(at.home.root);
+  });
+
+  it("deletes nothing through a linked home on sign-out", async () => {
+    const at = world();
+    const own = linkedHome(at);
+    writeCopilotSignIn(at.home, { login: "octo-test", host: "github.com", at: 1 });
+    const out = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+    expect(existsSync(own)).toBe(true);
+    expect(out.error).toContain(at.home.root);
+  });
+
+  it("refuses a config.json that is a link, dangling or not, and signs in nowhere through it", async () => {
+    const at = world();
+    const outside = join(at.dir, "outside-token.json");
+    symlinkSync(outside, at.home.credentialFile);
+    const result = await run(
+      Effect.gen(function* () {
+        const accounts = yield* accountsOf(at);
+        const refused = yield* Effect.flip(accounts.signIn(false));
+        return { account: yield* accounts.get, refused };
+      }),
+    );
+    expect(result.refused.reason).toBe("unavailable");
+    expect(result.account.error).toContain(at.home.credentialFile);
+    expect(existsSync(outside)).toBe(false);
+    expect(lstatSync(at.home.credentialFile).isSymbolicLink()).toBe(true);
   });
 });

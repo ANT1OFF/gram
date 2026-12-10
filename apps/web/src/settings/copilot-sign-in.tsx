@@ -47,6 +47,24 @@ function Link({ href, children }: { href: string; children: string }) {
   );
 }
 
+function OutsideHome({ account }: { account: CopilotAccount }) {
+  const { deviceIdFile, userCacheFile } = account;
+  if (deviceIdFile === undefined) return null;
+  return (
+    <>
+      {" "}
+      Each time it runs, the runtime also keeps, in your own home folder, a device id shared with
+      GitHub&apos;s other developer tools (
+      <code className="font-mono break-all">{deviceIdFile}</code>)
+      {userCacheFile === undefined
+        ? ""
+        : " and a cache of your Copilot plan, with no sign-in in it ("}
+      {userCacheFile !== undefined && <code className="font-mono break-all">{userCacheFile}</code>}
+      {userCacheFile === undefined ? "." : ")."}
+    </>
+  );
+}
+
 /**
  * Settings → Agents → GitHub Copilot: the sign-in Gram's own Copilot runs on, made here with a
  * device code and kept in Gram's Copilot home, never the person's `gh` login or a token in their
@@ -102,14 +120,7 @@ export function CopilotSignIn() {
             Gram runs Copilot on a runtime of its own, signed in here with your GitHub account. It
             never uses your <code className="font-mono">gh</code> login, a token in your environment
             or a <code className="font-mono">copilot</code> you installed.
-            {account.deviceIdFile !== undefined && (
-              <>
-                {" "}
-                Each time it runs, the runtime keeps a device id, shared with GitHub&apos;s other
-                developer tools, in{" "}
-                <code className="font-mono break-all">{account.deviceIdFile}</code>.
-              </>
-            )}
+            <OutsideHome account={account} />
           </p>
           {runtime === "download" && (
             <p className="text-muted-foreground">
@@ -224,13 +235,7 @@ export function CopilotSignIn() {
           <p className="text-meta text-muted-foreground">
             Kept as plain text in <code className="font-mono break-all">{credentialFile}</code>,
             which only Gram&apos;s Copilot runtime reads.
-            {account.deviceIdFile !== undefined && (
-              <>
-                {" "}
-                The runtime also keeps a device id in{" "}
-                <code className="font-mono break-all">{account.deviceIdFile}</code>.
-              </>
-            )}
+            <OutsideHome account={account} />
           </p>
         </>
       )}

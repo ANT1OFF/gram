@@ -1,5 +1,5 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -32,7 +32,11 @@ const GITHUB_ENDPOINTS: ReadonlySet<string> = new Set([
   "GITHUB_API_URL",
   "GITHUB_SERVER_URL",
   "GITHUB_GRAPHQL_URL",
+  "GITHUB_UPLOADS_URL",
   "GITHUB_HOST",
+  "GITHUB_HOST_PROTOCOL",
+  "GITHUB_TOKEN_VARNAME",
+  "GITHUB_ASKPASS",
 ]);
 
 const CREDENTIALS: ReadonlySet<string> = new Set(COPILOT_CREDENTIAL_ENV);
@@ -85,13 +89,6 @@ export const copilotHome = (dataDir: string): CopilotHome => {
   };
 };
 
-/** Makes the home's folders, readable by the person alone. */
-export const prepareCopilotHome = (home: CopilotHome): CopilotHome => {
-  mkdirSync(home.root, { recursive: true, mode: 0o700 });
-  mkdirSync(home.ghConfig, { recursive: true, mode: 0o700 });
-  return home;
-};
-
 /**
  * The one file the runtime writes outside Gram's Copilot home: a device id in the person's own
  * home, shared with GitHub's other developer tools (seen on macOS and Linux). `undefined` where it
@@ -107,42 +104,18 @@ export const copilotDeviceIdFile = (
       ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
       : undefined;
 
-const setsProxyOrCertificates = (value: unknown): boolean => {
-  if (Array.isArray(value)) return value.some(setsProxyOrCertificates);
-  if (typeof value !== "object" || value === null) return false;
-  return Object.entries(value).some(
-    ([key, inner]) => /proxy|cert/i.test(key) || setsProxyOrCertificates(inner),
-  );
-};
-
-const SETTINGS_FILES = ["settings.json", "settings.local.json"] as const;
-
 /**
- * Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime
- * keep. Gram writes none of the runtime's config files, so a `*-config.json` (MCP or LSP servers
- * the runtime would start before Gram can turn them off) or a settings file that sets a proxy or
- * certificates came from something else, and no runtime starts until it is gone. The runtime's
- * own `config.json` holds the sign-in, which Gram never reads.
+ * The runtime's cache of Copilot's answer about the account (its login and plan, keyed by a hash;
+ * no token) in the person's own home, shared with a `copilot` they run themselves. Seen on macOS
+ * with runtime 1.0.123; `undefined` where it hasn't been seen.
  */
-export const copilotHomeProblem = (home: CopilotHome): string | undefined => {
-  const names = existsSync(home.root) ? readdirSync(home.root) : [];
-  const foreign = names.find((name) => name.endsWith("-config.json"));
-  if (foreign !== undefined)
-    return `Gram's Copilot home holds ${join(home.root, foreign)}, which Gram didn't write and Copilot would run from. Remove it to use Copilot.`;
-  for (const name of SETTINGS_FILES) {
-    if (!names.includes(name)) continue;
-    const file = join(home.root, name);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(file, "utf8"));
-    } catch {
-      return `Gram's Copilot home holds ${file}, which Copilot can't read. Remove it to use Copilot.`;
-    }
-    if (setsProxyOrCertificates(parsed))
-      return `Gram's Copilot home holds ${file}, which sets a proxy or certificates Gram didn't. Remove it to use Copilot.`;
-  }
-  return undefined;
-};
+export const copilotUserCacheFile = (
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined =>
+  platform === "darwin"
+    ? join(home, "Library", "Caches", "copilot", "copilot-user-cache.json")
+    : undefined;
 
 /**
  * The runtime's environment: the person's, without what `isWithheldFromCopilot` names, in

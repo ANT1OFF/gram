@@ -1,4 +1,5 @@
 export * from "./runtime.ts";
+export * from "./home.ts";
 export * from "./owned-runtime.ts";
 export * from "./host.ts";
 export { COPILOT_SIGN_IN_MESSAGE, GITHUB_MCP_SERVER, openCopilotSession } from "./session.ts";

@@ -18,7 +18,8 @@ export class MockCopilotAccount {
     phase: { state: "signedOut" },
     runtime: "download",
     credentialFile: CREDENTIAL_FILE,
-    deviceIdFile: "/mock/home/.cache/Microsoft/DeveloperTools/deviceid",
+    deviceIdFile: "/mock/home/Library/Application Support/Microsoft/DeveloperTools/deviceid",
+    userCacheFile: "/mock/home/Library/Caches/copilot/copilot-user-cache.json",
   };
   readonly #watchers = new Set<Channel<CopilotAccount>>();
 

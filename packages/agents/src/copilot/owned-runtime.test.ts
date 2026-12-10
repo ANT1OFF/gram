@@ -13,12 +13,8 @@ import {
   startCopilotRuntime,
   type CopilotRuntimeTiming,
 } from "./owned-runtime.ts";
-import {
-  bundledCopilotRuntime,
-  copilotHome,
-  prepareCopilotHome,
-  type CopilotLaunch,
-} from "./runtime.ts";
+import { bundledCopilotRuntime, copilotHome, type CopilotLaunch } from "./runtime.ts";
+import { prepareCopilotHome } from "./home.ts";
 
 type Json = Record<string, unknown>;
 

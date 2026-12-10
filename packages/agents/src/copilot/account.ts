@@ -1,5 +1,5 @@
 import type { CopilotClient } from "@microsoft/copilot-sdk";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
 
 import type { CopilotHome } from "./runtime.ts";
@@ -136,26 +136,20 @@ export const cancelCopilotSignIn = async (client: CopilotClient, flowId: string)
 };
 
 /**
- * Signs out on the runtime every account it has saved in Gram's home (`account.logout` by id,
- * which removes saved state even for a credential that won't load), and the active one. Each call
- * is best effort: what makes the sign-out hold is `removeCopilotCredential` once the runtime has
- * exited. GitHub still lists the authorisation under Settings → Applications until the person
- * revokes it there.
+ * Signs out on the runtime: the active sign-in (`logoutCurrent`), then each account the runtime
+ * saved itself (`account.logout` by id; seen on runtime 1.0.123 to strip a token `logoutCurrent`
+ * left in `config.json`). An account the runtime found elsewhere (`authSource`: an environment
+ * variable, `gh`) is never logged out. Best effort: what makes the sign-out hold is deleting
+ * `config.json` once the runtime has exited. GitHub still lists the authorisation under
+ * Settings → Applications until the person revokes it there.
  */
 export const signOutCopilot = async (client: CopilotClient): Promise<void> => {
   await client.rpc.account.logoutCurrent().catch(() => false);
   const saved = await client.rpc.account.list().catch(() => []);
-  for (const account of saved)
+  for (const account of saved) {
+    if (account.authSource !== undefined) continue;
     await client.rpc.account.logout({ accountId: account.accountId }).catch(() => undefined);
-};
-
-/**
- * Deletes the runtime's credential file from Gram's home and says whether it is gone. Call it only
- * once no runtime runs in the home, or one could write it back. Deleting isn't reading it.
- */
-export const removeCopilotCredential = (home: CopilotHome): boolean => {
-  rmSync(home.credentialFile, { force: true });
-  return !existsSync(home.credentialFile);
+  }
 };
 
 /** Gram's note of the sign-in made in Gram: who, on which host, and when. */
@@ -171,8 +165,8 @@ const decodeRecord = Schema.decodeUnknownOption(
 
 /** The sign-in Gram noted, if any. A file that isn't one reads as none. */
 export const readCopilotSignIn = (home: CopilotHome): CopilotSignInRecord | undefined => {
-  if (!existsSync(home.signInRecord)) return undefined;
   try {
+    if (!lstatSync(home.signInRecord).isFile()) return undefined;
     const found = decodeRecord(JSON.parse(readFileSync(home.signInRecord, "utf8")));
     return found._tag === "Some" ? found.value : undefined;
   } catch {
@@ -186,5 +180,12 @@ export const writeCopilotSignIn = (home: CopilotHome, record: CopilotSignInRecor
   renameSync(temp, home.signInRecord);
 };
 
-export const forgetCopilotSignIn = (home: CopilotHome): void =>
-  rmSync(home.signInRecord, { force: true });
+/** Forgets the sign-in Gram noted; whether it is forgotten. Never throws. */
+export const forgetCopilotSignIn = (home: CopilotHome): boolean => {
+  try {
+    rmSync(home.signInRecord, { force: true });
+  } catch {
+    return false;
+  }
+  return readCopilotSignIn(home) === undefined;
+};

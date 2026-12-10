@@ -14,13 +14,8 @@ import {
   type CopilotRuntime,
   type CopilotRuntimeTiming,
 } from "./owned-runtime.ts";
-import {
-  bundledCopilotRuntime,
-  copilotHome,
-  copilotHomeProblem,
-  prepareCopilotHome,
-  type CopilotHome,
-} from "./runtime.ts";
+import { bundledCopilotRuntime, copilotHome, type CopilotHome } from "./runtime.ts";
+import { copilotHomeProblem, prepareCopilotHome } from "./home.ts";
 
 export class CopilotHost extends Context.Service<CopilotHost, AgentHost>()(
   "@gram/agents/CopilotHost",

@@ -40,6 +40,8 @@ export const CopilotAccount = Schema.Struct({
   credentialFile: Schema.String,
   /** The device id the runtime keeps in the person's own home, where Gram knows where. */
   deviceIdFile: Schema.optionalKey(Schema.String),
+  /** The runtime's cache of the account's Copilot plan in the person's own home: no sign-in. */
+  userCacheFile: Schema.optionalKey(Schema.String),
   /** Why the last sign-in, download or sign-out didn't go through. */
   error: Schema.optionalKey(Schema.String),
 });

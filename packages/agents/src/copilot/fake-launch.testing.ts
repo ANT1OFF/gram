@@ -8,7 +8,8 @@ import { afterEach } from "vitest";
 
 import { makeCopilotHost } from "./host.ts";
 import type { CopilotRuntimeTiming } from "./owned-runtime.ts";
-import { copilotHome, prepareCopilotHome, type CopilotLaunch } from "./runtime.ts";
+import { copilotHome, type CopilotLaunch } from "./runtime.ts";
+import { prepareCopilotHome } from "./home.ts";
 
 type Json = Record<string, unknown>;
 

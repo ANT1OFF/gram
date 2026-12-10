@@ -17,6 +17,7 @@ import {
   copilotHome,
   makeCopilotHost,
   prepareCopilotHome,
+  copilotHomeProblem,
   readCopilotSignIn,
   stopCopilotRuntimesIn,
   type CopilotLauncher,
@@ -51,7 +52,7 @@ const stopNow = () => {
   stopping = true;
   void cleanUp().finally(() => process.exit(130));
 };
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, stopNow);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, stopNow);
 prompt.on("SIGINT", stopNow);
 
 const scratch = mkdtempSync(join(tmpdir(), "gram-copilot-live-"));
@@ -59,15 +60,21 @@ const removeScratch = () => {
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
-      return;
+      break;
     } catch {
       continue;
     }
   }
+  say(
+    existsSync(scratch)
+      ? `Scratch folder NOT removed: delete ${scratch} yourself; it may hold the plain-text sign-in.`
+      : "Scratch folder removed.",
+  );
 };
 const work = join(scratch, "work");
 const home = copilotHome(join(scratch, "data"));
 cleanUp = async () => {
+  rmSync(home.credentialFile, { force: true });
   await Effect.runPromise(stopCopilotRuntimesIn(home.root)).catch(() => undefined);
   removeScratch();
 };
@@ -138,10 +145,17 @@ const signIn = (accounts: CopilotAccountsShape, label: string) =>
         }),
       ),
     );
+    const signedInAs = readCopilotSignIn(home)?.login ?? null;
+    const credentialFileKept = existsSync(home.credentialFile);
+    if (signedInAs !== null && !credentialFileKept)
+      say(
+        "   FAIL: signed in, but the runtime kept no config.json: Gram can't remove its sign-in.",
+      );
     return {
       steps,
       consentAsked: steps.includes("consent"),
-      signedInAs: readCopilotSignIn(home)?.login ?? null,
+      signedInAs,
+      credentialFileKept,
       homeFiles: homeFiles(),
     };
   });
@@ -249,6 +263,7 @@ try {
           Effect.catch((error) => Effect.succeed(`failed: ${error.message}`)),
         );
         summary["homeFilesAfterSession"] = homeFiles();
+        summary["homeProblemAfterSession"] = copilotHomeProblem(home) ?? null;
         summary["quota"] = yield* host.readSubscriptionLimits!.pipe(
           Effect.catch((error) => Effect.succeed(`failed: ${error.message}`)),
         );

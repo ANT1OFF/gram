@@ -4,12 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { signInStepOf } from "./account.ts";
-import {
-  copilotHome,
-  copilotHomeProblem,
-  isWithheldFromCopilot,
-  prepareCopilotHome,
-} from "./runtime.ts";
+import { copilotHome, isWithheldFromCopilot } from "./runtime.ts";
+import { copilotHomeProblem, prepareCopilotHome } from "./home.ts";
 
 let base = "";
 afterEach(() => rmSync(base, { recursive: true, force: true }));
