@@ -69,6 +69,8 @@ export interface MovingPlace {
   readonly untold?: true;
   /** It moves up from this computer, and the provider takes its one branch (`sharing.movesUp`). */
   readonly movedUp?: true;
+  /** With `movedUp`: the branch may name its pull request (`sharing.movesUpPullRequests`). */
+  readonly movedUpPullRequests?: true;
 }
 
 /**
@@ -77,6 +79,9 @@ export interface MovingPlace {
  * already moved by an ask whose answer was lost); it refused, in its words, which is final; or it
  * didn't answer, and is asked again.
  */
+const NO_LONGER_TAKES =
+  "its provider no longer takes a pull request's branch with a move up, so the branch isn't handed over: move the worker back to push it";
+const UNCHECKED = "its pull request's branch couldn't be checked again before it was handed over";
 export type HandOverOutcome = "done" | "none" | "unknown" | { readonly refused: string };
 
 export const makeWorkerAdmission = ({
@@ -260,8 +265,10 @@ export const makeWorkerAdmission = ({
         : joined().find((each) => each.name === was.machine && each.onDemand === "worker");
     const told = seats !== undefined && offer?.moves === true && left !== undefined;
     const theirs = was !== undefined && left !== undefined && seats?.theirs(left) === true;
+    const up = seats !== undefined && offer?.movesUp === true && isLocalHost(thread.checkout);
     return {
-      up: seats !== undefined && offer?.movesUp === true && isLocalHost(thread.checkout),
+      up,
+      pullRequests: up && offer?.movesUpPullRequests === true,
       from: told && theirs ? { machine: was.machine, seat: was.seat } : undefined,
       untold: !told && theirs,
     };
@@ -270,14 +277,22 @@ export const makeWorkerAdmission = ({
   const takes = (
     caller: ThreadId,
     thread: Thread,
-  ): Effect.Effect<{ readonly up: boolean; readonly from: boolean }> =>
+  ): Effect.Effect<{
+    readonly up: boolean;
+    readonly pullRequests?: boolean;
+    readonly from: boolean;
+  }> =>
     Effect.gen(function* () {
       const source = yield* workerMachineSourceFor(deps, caller, "move_worker");
       const seats = source === undefined || "refused" in source ? undefined : source;
       const offer = seats === undefined ? undefined : yield* seats.sharing;
       const handed = handing(seats, offer, thread);
-      return { up: handed.up, from: handed.from !== undefined };
-    }).pipe(Effect.orElseSucceed(() => ({ up: false, from: false })));
+      return {
+        up: handed.up,
+        pullRequests: handed.pullRequests,
+        from: handed.from !== undefined,
+      };
+    }).pipe(Effect.orElseSucceed(() => ({ up: false, pullRequests: false, from: false })));
 
   const moving = (
     caller: ThreadId,
@@ -301,17 +316,23 @@ export const makeWorkerAdmission = ({
         if (seats !== undefined && offer !== undefined)
           yield* seats.seats({ name: machine.name, detach: [seat] });
       }).pipe(Effect.ignore);
-      const { up, from, untold } = handing(seats, offer, thread);
+      const { up, pullRequests, from, untold } = handing(seats, offer, thread);
       return {
         placement: placed,
         giveUp,
         ...(up ? { movedUp: true as const } : {}),
+        ...(pullRequests ? { movedUpPullRequests: true as const } : {}),
         ...(from === undefined ? {} : { movedFrom: from }),
         ...(untold ? { untold: true as const } : {}),
       };
     });
 
-  const handOver = (thread: Thread): Effect.Effect<HandOverOutcome> =>
+  const handOver = (
+    thread: Thread,
+    stillHanded?: (
+      owed: NonNullable<NonNullable<Thread["relocated"]>["handOver"]>,
+    ) => Effect.Effect<undefined | "unknown" | { readonly refused: string }>,
+  ): Effect.Effect<HandOverOutcome> =>
     Effect.gen(function* () {
       const owed = thread.relocated?.handOver;
       const at = thread.spawnedBy?.placement;
@@ -322,6 +343,14 @@ export const makeWorkerAdmission = ({
       );
       const source = yield* workerMachineSourceFor(deps, caller, "move_worker");
       if (machine === undefined || source === undefined || "refused" in source) return "unknown";
+      if (owed.up === true && owed.branches.some((each) => each.pullRequest !== undefined)) {
+        const offer = yield* source.sharing;
+        if (offer === undefined) return "unknown";
+        if (offer.movesUp !== true || offer.movesUpPullRequests !== true)
+          return { refused: NO_LONGER_TAKES };
+        const still = stillHanded === undefined ? { refused: UNCHECKED } : yield* stillHanded(owed);
+        if (still !== undefined) return still;
+      }
       const claim = placement.claimOf(machine.name, machine, yield* store.listThreads);
       const answered = yield* source.seats({
         name: machine.name,
@@ -332,8 +361,17 @@ export const makeWorkerAdmission = ({
           ...(owed.up === true
             ? {
                 movedUp: {
-                  branches: owed.branches.flatMap(({ repository, branch, head }) =>
-                    head === undefined ? [] : [{ repository, branch, head }],
+                  branches: owed.branches.flatMap(({ repository, branch, head, pullRequest }) =>
+                    head === undefined
+                      ? []
+                      : [
+                          {
+                            repository,
+                            branch,
+                            head,
+                            ...(pullRequest === undefined ? {} : { pullRequest }),
+                          },
+                        ],
                   ),
                 },
               }
