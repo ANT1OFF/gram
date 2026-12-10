@@ -31,10 +31,21 @@ const run = <A>(effect: Effect.Effect<A, SqlError>) =>
   effect.pipe(Effect.catch((error) => Effect.die(error)));
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(LimitRecord));
 const encode = Schema.encodeSync(Schema.fromJsonString(LimitRecord));
-const keyOf = (record: Pick<LimitRecord, "agent" | "profileId" | "accountScope" | "window">) =>
-  record.accountScope === undefined
-    ? `${record.agent}/${record.profileId ?? ""}/${record.window}`
-    : JSON.stringify([record.agent, record.profileId ?? "", record.accountScope, record.window]);
+type LimitKey = Pick<LimitRecord, "agent" | "profileId" | "accountScope" | "window" | "quota">;
+const keyOf = (record: LimitKey) =>
+  record.quota !== undefined
+    ? JSON.stringify([
+        record.agent,
+        record.profileId ?? "",
+        record.accountScope ?? "",
+        record.window,
+        record.quota,
+      ])
+    : record.accountScope === undefined
+      ? `${record.agent}/${record.profileId ?? ""}/${record.window}`
+      : JSON.stringify([record.agent, record.profileId ?? "", record.accountScope, record.window]);
+const windowKey = (report: Pick<LimitRecord, "window" | "quota">) =>
+  JSON.stringify([report.window, report.quota ?? ""]);
 const restOf = (record: LimitRecord) => JSON.stringify({ ...record, at: undefined });
 
 export interface UsageLimitReadingsShape {
@@ -121,10 +132,7 @@ export class UsageLimitReadings extends Context.Service<
           }
         }
 
-        const record = (
-          event: Pick<LimitRecord, "agent" | "profileId" | "accountScope" | "window"> & LimitReport,
-          snapshot = false,
-        ) =>
+        const record = (event: LimitKey & LimitReport, snapshot = false) =>
           Effect.gen(function* () {
             if (!isSubscriptionLimitWindow(event.window)) return;
             const at = yield* Clock.currentTimeMillis;
@@ -137,6 +145,8 @@ export class UsageLimitReadings extends Context.Service<
               ...(event.accountScope === undefined ? {} : { accountScope: event.accountScope }),
               ...(event.profileId === undefined ? {} : { profileId: event.profileId }),
               window: event.window,
+              ...(event.quota === undefined ? {} : { quota: event.quota }),
+              ...(event.scope === undefined ? {} : { scope: event.scope }),
               ...reading,
             };
             records.set(key, next);
@@ -207,7 +217,7 @@ export class UsageLimitReadings extends Context.Service<
               Effect.gen(function* () {
                 selected.set(agent, accountScope);
                 const captured = new Map(beforeQuery.map((before) => [keyOf(before), before]));
-                const windows = new Set<string>(reports.map((report) => report.window));
+                const windows = new Set<string>(reports.map(windowKey));
                 for (const [key, before] of records) {
                   if (
                     before.agent !== agent ||
@@ -216,7 +226,7 @@ export class UsageLimitReadings extends Context.Service<
                     captured.get(key) !== before
                   )
                     continue;
-                  if (!windows.has(before.window)) {
+                  if (!windows.has(windowKey(before))) {
                     records.delete(key);
                     written.delete(key);
                     yield* run(sql`DELETE FROM usage_limits WHERE key = ${key}`);
@@ -227,6 +237,7 @@ export class UsageLimitReadings extends Context.Service<
                     agent,
                     ...(accountScope === undefined ? {} : { accountScope }),
                     window: report.window,
+                    ...(report.quota === undefined ? {} : { quota: report.quota }),
                   };
                   const before = records.get(keyOf(login));
                   if (before !== captured.get(keyOf(login))) continue;

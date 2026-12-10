@@ -1,7 +1,10 @@
 import type { ModelRef, ProfileId } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { harnessNotes } from "./harness-notes-model";
+import { OFFERED_AGENTS } from "@/agents/agent-label";
+import { switchTargets } from "@/thread/agent-switch-model";
+
+import { harnessGeneralNote, harnessNotes } from "./harness-notes-model";
 
 const claude: ModelRef = { agent: "claude", model: "opus" };
 const codex: ModelRef = { agent: "codex", model: "gpt-5-codex" };
@@ -29,5 +32,14 @@ describe("harness notes", () => {
       "antigravity",
       "codex",
     ]);
+  });
+});
+
+describe("GitHub Copilot before its harness ships", () => {
+  it("is offered nowhere a person picks an agent, nor named among the plain threads", () => {
+    expect(OFFERED_AGENTS).not.toContain("copilot");
+    expect(harnessGeneralNote()).not.toMatch(/copilot/i);
+    const thread = { model: claude } as Parameters<typeof switchTargets>[0];
+    expect(switchTargets(thread, [])).not.toContain("copilot");
   });
 });

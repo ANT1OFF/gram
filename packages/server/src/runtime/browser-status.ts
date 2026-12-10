@@ -19,6 +19,7 @@ const BROWSER_SERVERS: Record<AgentKind, ReadonlySet<string>> = {
   opencode: new Set(),
   grok: new Set(),
   antigravity: new Set(),
+  copilot: new Set(),
 };
 
 /**
