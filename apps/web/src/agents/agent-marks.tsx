@@ -9,8 +9,6 @@
  *
  * - OpenCode: a plain frame-and-block glyph drawn here, standing in until a licensed mark is
  *   chosen; it copies no one's logo.
- * - GitHub Copilot: likewise a plain glyph drawn here, two round lenses on a bar, standing in
- *   until a licensed mark is chosen.
  * - Antigravity: the arch of Google's own mark (the favicon at antigravity.google), scaled onto
  *   the grid. Google tints it with ten blurred blobs; here three radial gradients stand in for them,
  *   so a 16 px row costs no filter.
@@ -59,17 +57,6 @@ export function OpenCodeMark(props: AgentMarkProps) {
       <path
         fillRule="evenodd"
         d="M4 2h16a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm1 3v14h14V5H5Zm3 4h8v6H8V9Z"
-      />
-    </Mark>
-  );
-}
-
-export function CopilotMark(props: AgentMarkProps) {
-  return (
-    <Mark {...props}>
-      <path
-        fillRule="evenodd"
-        d="M6.5 7a5 5 0 0 1 4.9 4h1.2a5 5 0 1 1 0 2h-1.2A5 5 0 1 1 6.5 7Zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm11 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"
       />
     </Mark>
   );
