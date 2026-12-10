@@ -34,7 +34,7 @@ export const WINDOW_LABEL: Readonly<Record<LimitWindow, string>> = {
   fiveHour: "5-hour",
   weekly: "Weekly",
   monthly: "Monthly",
-  premium: "Premium requests",
+  premium: "Premium",
 };
 
 /**
@@ -96,9 +96,6 @@ export const METER_RULE =
 
 /** The line under a window spent but carried on credits: a full window here is no stop. */
 export const CREDITS_TEXT = "Past the limit on credits; turns go on";
-
-/** Copilot's premium requests spent: `auto` and the included models still run. */
-export const PREMIUM_SPENT_TEXT = "Other models need premium requests; auto still runs";
 
 /** When a window resets, 24-hour: the time alone today, else the date before it (`formatStamp`). */
 export const resetText = (at: number, now: number, intl: IntlOptions = {}): string =>

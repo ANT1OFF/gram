@@ -17,22 +17,17 @@ export type LimitProvider = (typeof LIMIT_PROVIDERS)[number];
 export const LIMIT_WINDOWS = ["fiveHour", "weekly", "monthly", "premium"] as const;
 export type LimitWindow = (typeof LIMIT_WINDOWS)[number];
 
+const PLAN_WINDOWS: Partial<Record<LimitProvider, readonly LimitWindow[]>> = {
+  grok: ["weekly"],
+  copilot: ["monthly", "premium"],
+};
+
 /**
  * The windows a provider's plan has: Grok's credits run by the week, with no 5-hour window;
  * Copilot's quotas by the month, its chat (`monthly`) and its premium requests (`premium`).
  */
 export const windowsOf = (provider: LimitProvider): readonly LimitWindow[] =>
-  provider === "grok"
-    ? ["weekly"]
-    : provider === "copilot"
-      ? ["monthly", "premium"]
-      : ["fiveHour", "weekly"];
-
-/**
- * Whether running out of `window` stops the account's turns. Copilot's premium requests stop
- * only the premium models (`auto` and the included ones still run), so they never set the meter.
- */
-export const stopsAccount = (window: LimitWindow): boolean => window !== "premium";
+  PLAN_WINDOWS[provider] ?? ["fiveHour", "weekly"];
 
 /**
  * The share of a window used from which the meter turns warning-coloured. Below it the meter stays
@@ -47,6 +42,16 @@ export const NO_RESET_TTL_MS = LIMIT_NO_RESET_TTL_MS;
 export const LIMIT_STALE_MS = 10 * 60 * 1000;
 
 const REPEAT_QUIET_MS = 60 * 1000;
+
+const REPEATED = [
+  "utilization",
+  "status",
+  "credits",
+  "creditsAvailable",
+  "creditsUnlimited",
+  "creditsBalance",
+  "resetsAt",
+] as const;
 
 /** The latest reading of one provider's window. */
 export interface UsageLimit {
@@ -77,14 +82,17 @@ export type UsageLimits = {
 /** The agent's window name as the meter's, or `undefined` for one it doesn't show (overage, per-model). */
 export const limitWindowOf = (
   window: string,
-  quota?: string,
   scope?: "account" | "models",
-): LimitWindow | undefined => {
-  if (window === "five_hour") return "fiveHour";
-  if (window === "seven_day") return "weekly";
-  if (window !== "monthly") return undefined;
-  return quota === "premium_interactions" || scope === "models" ? "premium" : "monthly";
-};
+): LimitWindow | undefined =>
+  window === "five_hour"
+    ? "fiveHour"
+    : window === "seven_day"
+      ? "weekly"
+      : window === "monthly"
+        ? scope === "models"
+          ? "premium"
+          : "monthly"
+        : undefined;
 
 const isProvider = (agent: string): agent is LimitProvider =>
   (LIMIT_PROVIDERS as readonly string[]).includes(agent);
@@ -97,7 +105,7 @@ const isProvider = (agent: string): agent is LimitProvider =>
  */
 export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: number): UsageLimits {
   if (event.accountScope !== undefined) return limits;
-  const window = limitWindowOf(event.window, event.quota, event.scope);
+  const window = limitWindowOf(event.window, event.scope);
   if (event.gateway === true || !isProvider(event.agent) || window === undefined) return limits;
   const before = limits[event.agent]?.[window];
   const reading = nextLimitReading(
@@ -114,13 +122,7 @@ export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: nu
   if (reading === undefined || (before !== undefined && reading.at === before.at)) return limits;
   if (
     before?.at !== undefined &&
-    before.utilization === reading.utilization &&
-    before.status === reading.status &&
-    before.credits === reading.credits &&
-    before.creditsAvailable === reading.creditsAvailable &&
-    before.creditsUnlimited === reading.creditsUnlimited &&
-    before.creditsBalance === reading.creditsBalance &&
-    before.resetsAt === reading.resetsAt &&
+    REPEATED.every((key) => before[key] === reading[key]) &&
     now - before.at < REPEAT_QUIET_MS
   )
     return limits;
@@ -147,7 +149,7 @@ const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): 
 export function limitsOf(records: ReadonlyArray<LimitRecord>, now: number): UsageLimits {
   let limits: UsageLimits = {};
   for (const record of records) {
-    const window = limitWindowOf(record.window, record.quota, record.scope);
+    const window = limitWindowOf(record.window, record.scope);
     if (record.profileId !== undefined || !isProvider(record.agent) || window === undefined)
       continue;
     const limit = limitOf(record);
@@ -187,7 +189,8 @@ export interface TightestLimit {
 
 /**
  * The current reading closest to its limit, of `providers` (every one by default); on a tie, the
- * one that resets first.
+ * one that resets first. Copilot's premium requests stop only the premium models (`auto` and the
+ * included ones still run), so they never count.
  */
 export function tightestLimit(
   limits: UsageLimits,
@@ -197,9 +200,8 @@ export function tightestLimit(
   let best: TightestLimit | undefined;
   for (const provider of providers)
     for (const window of LIMIT_WINDOWS) {
-      const limit = stopsAccount(window)
-        ? currentLimit(limits[provider]?.[window], now)
-        : undefined;
+      const limit =
+        window === "premium" ? undefined : currentLimit(limits[provider]?.[window], now);
       if (limit === undefined) continue;
       if (
         best === undefined ||
@@ -238,41 +240,42 @@ export function shownLimit(
   return { ...own, why: "agent" };
 }
 
+const allLimits = (limits: UsageLimits): UsageLimit[] =>
+  LIMIT_PROVIDERS.flatMap((provider) =>
+    LIMIT_WINDOWS.flatMap((window) => limits[provider]?.[window] ?? []),
+  );
+
+const soonestAfter = (
+  now: number,
+  times: ReadonlyArray<number | undefined>,
+): number | undefined => {
+  const after = times.filter((at): at is number => at !== undefined && at > now);
+  return after.length === 0 ? undefined : Math.min(...after);
+};
+
 /** The soonest expiry after `now` among the readings, when the meter next has to look again. */
-export function nextExpiry(limits: UsageLimits, now: number): number | undefined {
-  let soonest: number | undefined;
-  for (const provider of LIMIT_PROVIDERS)
-    for (const window of LIMIT_WINDOWS) {
-      const at = limits[provider]?.[window]?.expiresAt;
-      if (at !== undefined && at > now && (soonest === undefined || at < soonest)) soonest = at;
-    }
-  return soonest;
-}
+export const nextExpiry = (limits: UsageLimits, now: number): number | undefined =>
+  soonestAfter(
+    now,
+    allLimits(limits).map((limit) => limit.expiresAt),
+  );
 
 /**
  * The soonest moment after `now` the meter reads differently with no new reading: one expires, or
  * one turns stale (`LIMIT_STALE_MS`).
  */
-export function nextLimitChange(limits: UsageLimits, now: number): number | undefined {
-  let soonest = nextExpiry(limits, now);
-  for (const provider of LIMIT_PROVIDERS)
-    for (const window of LIMIT_WINDOWS) {
-      const at = limits[provider]?.[window]?.at;
-      const staleAt = at === undefined ? undefined : at + LIMIT_STALE_MS;
-      if (staleAt !== undefined && staleAt > now && (soonest === undefined || staleAt < soonest))
-        soonest = staleAt;
-    }
-  return soonest;
-}
+export const nextLimitChange = (limits: UsageLimits, now: number): number | undefined =>
+  soonestAfter(
+    now,
+    allLimits(limits).flatMap((limit) => [
+      limit.expiresAt,
+      limit.at === undefined ? undefined : limit.at + LIMIT_STALE_MS,
+    ]),
+  );
 
 /** When the newest reading arrived, or 0 with none. */
-export function latestReadingAt(limits: UsageLimits): number {
-  let latest = 0;
-  for (const provider of LIMIT_PROVIDERS)
-    for (const window of LIMIT_WINDOWS)
-      latest = Math.max(latest, limits[provider]?.[window]?.at ?? 0);
-  return latest;
-}
+export const latestReadingAt = (limits: UsageLimits): number =>
+  Math.max(0, ...allLimits(limits).map((limit) => limit.at ?? 0));
 
 export const limitWarns = (limit: UsageLimit): boolean =>
   limit.status === "rejected" || limit.utilization >= LIMIT_WARN_AT;

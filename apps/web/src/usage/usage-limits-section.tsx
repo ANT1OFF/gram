@@ -22,7 +22,6 @@ import {
 import {
   forecastText,
   CREDITS_TEXT,
-  PREMIUM_SPENT_TEXT,
   limitPercent,
   PROVIDER_SHORT,
   resetAtText,
@@ -221,7 +220,7 @@ function LimitCard({
       )}
       {window === "premium" && spent && (
         <p data-testid="usage-limit-premium" className="mt-0.5 text-meta text-muted-foreground">
-          {PREMIUM_SPENT_TEXT}
+          Other models need premium requests; auto still runs
         </p>
       )}
       {forecast !== undefined && (
