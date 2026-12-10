@@ -10,6 +10,7 @@ export const UsageProvider = Schema.Literals([
   "antigravity",
   "grok",
   "opencode",
+  "copilot",
 ]);
 export type UsageProvider = typeof UsageProvider.Type;
 /** The agents whose own CLI history and limit readings Usage reads: Claude Code's and Codex's. */

@@ -12,8 +12,11 @@ import type { LimitProvider, LimitWindow } from "@/stores/usage-limits";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** The agent's name for each of the meter's windows, as the history keeps them. */
-export const HISTORY_WINDOW: Readonly<Record<LimitWindow, string>> = {
+/**
+ * The agent's name for each of the meter's windows, as the history keeps them. Copilot's monthly
+ * quotas keep no history yet.
+ */
+export const HISTORY_WINDOW: Readonly<Partial<Record<LimitWindow, string>>> = {
   fiveHour: "five_hour",
   weekly: "seven_day",
 };
@@ -100,7 +103,10 @@ export function windowSeries(
 ): readonly LimitHistoryPoint[] {
   return (
     history?.windows.find(
-      (each) => each.agent === provider && each.window === HISTORY_WINDOW[window],
+      (each) =>
+        HISTORY_WINDOW[window] !== undefined &&
+        each.agent === provider &&
+        each.window === HISTORY_WINDOW[window],
     )?.points ?? []
   );
 }
