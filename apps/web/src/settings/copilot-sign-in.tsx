@@ -102,6 +102,14 @@ export function CopilotSignIn() {
             Gram runs Copilot on a runtime of its own, signed in here with your GitHub account. It
             never uses your <code className="font-mono">gh</code> login, a token in your environment
             or a <code className="font-mono">copilot</code> you installed.
+            {account.deviceIdFile !== undefined && (
+              <>
+                {" "}
+                Each time it runs, the runtime keeps a device id, shared with GitHub&apos;s other
+                developer tools, in{" "}
+                <code className="font-mono break-all">{account.deviceIdFile}</code>.
+              </>
+            )}
           </p>
           {runtime === "download" && (
             <p className="text-muted-foreground">
@@ -130,12 +138,16 @@ export function CopilotSignIn() {
           </div>
         </>
       )}
-      {(phase.state === "downloading" || phase.state === "starting") && (
+      {(phase.state === "downloading" ||
+        phase.state === "starting" ||
+        phase.state === "finishing") && (
         <div className="flex min-h-7 items-center gap-2" aria-live="polite">
           <span className="text-muted-foreground">
             {phase.state === "downloading"
               ? "Downloading and checking Copilot's runtime…"
-              : "Starting Copilot's sign-in…"}
+              : phase.state === "finishing"
+                ? "Finishing Copilot's sign-in…"
+                : "Starting Copilot's sign-in…"}
           </span>
           <span className="ms-auto">{cancel}</span>
         </div>

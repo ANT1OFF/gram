@@ -136,11 +136,27 @@ export const cancelCopilotSignIn = async (client: CopilotClient, flowId: string)
 };
 
 /**
- * Signs out the sign-in made in Gram, which the runtime deletes from Gram's home. GitHub still
- * lists the authorisation under Settings → Applications until the person revokes it there.
+ * Signs out on the runtime every account it has saved in Gram's home (`account.logout` by id,
+ * which removes saved state even for a credential that won't load), and the active one. Each call
+ * is best effort: what makes the sign-out hold is `removeCopilotCredential` once the runtime has
+ * exited. GitHub still lists the authorisation under Settings → Applications until the person
+ * revokes it there.
  */
-export const signOutCopilot = (client: CopilotClient): Promise<boolean> =>
-  client.rpc.account.logoutCurrent();
+export const signOutCopilot = async (client: CopilotClient): Promise<void> => {
+  await client.rpc.account.logoutCurrent().catch(() => false);
+  const saved = await client.rpc.account.list().catch(() => []);
+  for (const account of saved)
+    await client.rpc.account.logout({ accountId: account.accountId }).catch(() => undefined);
+};
+
+/**
+ * Deletes the runtime's credential file from Gram's home and says whether it is gone. Call it only
+ * once no runtime runs in the home, or one could write it back. Deleting isn't reading it.
+ */
+export const removeCopilotCredential = (home: CopilotHome): boolean => {
+  rmSync(home.credentialFile, { force: true });
+  return !existsSync(home.credentialFile);
+};
 
 /** Gram's note of the sign-in made in Gram: who, on which host, and when. */
 export interface CopilotSignInRecord {

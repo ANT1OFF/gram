@@ -1,5 +1,5 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -24,17 +24,29 @@ export const COPILOT_CREDENTIAL_ENV = [
   "COPILOT_API_URL",
   "GH_ENTERPRISE_TOKEN",
   "GITHUB_ENTERPRISE_TOKEN",
+  "GITHUB_PAT",
+  "GITHUB_TOKEN_FILE",
 ] as const;
+
+const GITHUB_ENDPOINTS: ReadonlySet<string> = new Set([
+  "GITHUB_API_URL",
+  "GITHUB_SERVER_URL",
+  "GITHUB_GRAPHQL_URL",
+  "GITHUB_HOST",
+]);
 
 const CREDENTIALS: ReadonlySet<string> = new Set(COPILOT_CREDENTIAL_ENV);
 
 /**
- * An inherited name the runtime must not see: a credential, any of the CLI's own settings (its
- * home, its runtime path, a default connection or permission mode), or the `gh` config folder,
- * which Gram points at an empty one of its own.
+ * An inherited name the runtime must not see: a credential, a GitHub endpoint or host it might use
+ * in place of github.com, any of the CLI's own settings (its home, its runtime path, a default
+ * connection or permission mode), or the `gh` config folder, which Gram points at an empty one of
+ * its own. The person's proxy and certificate settings (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`,
+ * `SSL_CERT_FILE`) are their own network's, and pass.
  */
 export const isWithheldFromCopilot = (name: string): boolean =>
   CREDENTIALS.has(name) ||
+  GITHUB_ENDPOINTS.has(name) ||
   name.startsWith("COPILOT_") ||
   name.startsWith("GH_") ||
   name.startsWith("GITHUB_COPILOT_") ||
@@ -95,19 +107,41 @@ export const copilotDeviceIdFile = (
       ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
       : undefined;
 
-/**
- * Files in Gram's Copilot home the runtime would act on and Gram never writes: MCP servers it
- * would start as a session opens, before Gram can turn them off. Something other than Gram put
- * one there, so no session opens until it is gone.
- */
-export const COPILOT_HOME_FOREIGN = ["mcp-config.json"] as const;
+const setsProxyOrCertificates = (value: unknown): boolean => {
+  if (Array.isArray(value)) return value.some(setsProxyOrCertificates);
+  if (typeof value !== "object" || value === null) return false;
+  return Object.entries(value).some(
+    ([key, inner]) => /proxy|cert/i.test(key) || setsProxyOrCertificates(inner),
+  );
+};
 
-/** Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime keep. */
+const SETTINGS_FILES = ["settings.json", "settings.local.json"] as const;
+
+/**
+ * Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime
+ * keep. Gram writes none of the runtime's config files, so a `*-config.json` (MCP or LSP servers
+ * the runtime would start before Gram can turn them off) or a settings file that sets a proxy or
+ * certificates came from something else, and no runtime starts until it is gone. The runtime's
+ * own `config.json` holds the sign-in, which Gram never reads.
+ */
 export const copilotHomeProblem = (home: CopilotHome): string | undefined => {
-  const found = COPILOT_HOME_FOREIGN.find((name) => existsSync(join(home.root, name)));
-  return found === undefined
-    ? undefined
-    : `Gram's Copilot home holds ${join(home.root, found)}, which Gram didn't write and Copilot would run from. Remove it to use Copilot.`;
+  const names = existsSync(home.root) ? readdirSync(home.root) : [];
+  const foreign = names.find((name) => name.endsWith("-config.json"));
+  if (foreign !== undefined)
+    return `Gram's Copilot home holds ${join(home.root, foreign)}, which Gram didn't write and Copilot would run from. Remove it to use Copilot.`;
+  for (const name of SETTINGS_FILES) {
+    if (!names.includes(name)) continue;
+    const file = join(home.root, name);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return `Gram's Copilot home holds ${file}, which Copilot can't read. Remove it to use Copilot.`;
+    }
+    if (setsProxyOrCertificates(parsed))
+      return `Gram's Copilot home holds ${file}, which sets a proxy or certificates Gram didn't. Remove it to use Copilot.`;
+  }
+  return undefined;
 };
 
 /**

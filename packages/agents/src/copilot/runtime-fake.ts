@@ -20,8 +20,10 @@ import { record } from "../acp/json.ts";
  * sign-in writes once plain-text storage is allowed, and sign-out deletes), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
  * session loads, as its built-in GitHub server would, until one is disabled.
  * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
- * never answers. It exits once its input closes, as the
- * real runtime does.
+ * never answers. The sign-in's knobs: `FAKE_COPILOT_NO_CONSENT=1` stores the sign-in without asking
+ * about the file, `FAKE_COPILOT_LOGOUT_KEEPS=1` signs out without deleting it, and
+ * `FAKE_COPILOT_PERSIST_ON_EXIT=1` writes it back as it exits if it started signed in. It exits
+ * once its input closes, as the real runtime does.
  */
 export const runFakeRuntime = (): void => {
   type Json = Record<string, unknown>;
@@ -221,6 +223,13 @@ export const runFakeRuntime = (): void => {
         };
       case "account.deviceCodeLogin.advance": {
         const allow = params["allowPlaintext"];
+        if (allow === undefined && process.env["FAKE_COPILOT_NO_CONSENT"] === "1") {
+          writeFileSync(credentials, JSON.stringify({ fake: true }));
+          return {
+            kind: "completed",
+            result: { status: "completed", host: "https://github.com", login: "octo-test" },
+          };
+        }
         if (allow === undefined)
           return { kind: "completed", result: { status: "needs-plaintext-consent" } };
         if (allow !== true) return { kind: "completed", result: { status: "declined" } };
@@ -231,10 +240,26 @@ export const runFakeRuntime = (): void => {
         };
       }
       case "account.logoutCurrent": {
+        if (process.env["FAKE_COPILOT_LOGOUT_KEEPS"] === "1") return false;
         const had = existsSync(credentials);
         rmSync(credentials, { force: true });
         return had;
       }
+      case "account.list":
+        return existsSync(credentials)
+          ? [
+              {
+                accountId: "account-1",
+                host: "https://github.com",
+                login: "octo-test",
+                kind: "github",
+                supportsInference: true,
+              },
+            ]
+          : [];
+      case "account.logout":
+        if (process.env["FAKE_COPILOT_LOGOUT_KEEPS"] !== "1") rmSync(credentials, { force: true });
+        return { hasMoreUsers: false };
       case "auth.getStatus": {
         const configured = process.env["FAKE_COPILOT_AUTH"] ?? "user";
         const auth =
@@ -338,5 +363,10 @@ export const runFakeRuntime = (): void => {
       if (message["id"] !== undefined) write({ id: message["id"], result });
     }
   });
-  process.stdin.on("end", () => process.exit(0));
+  const signedInAtStart = existsSync(credentials);
+  process.stdin.on("end", () => {
+    if (process.env["FAKE_COPILOT_PERSIST_ON_EXIT"] === "1" && signedInAtStart)
+      writeFileSync(credentials, JSON.stringify({ fake: true, rewritten: true }));
+    process.exit(0);
+  });
 };

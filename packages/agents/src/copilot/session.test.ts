@@ -402,7 +402,9 @@ describe("Copilot session on a fake runtime", () => {
 
 describe("Copilot host on a fake runtime", () => {
   it("lists the models the sign-in may use, with the efforts Gram can name", async () => {
-    const models = await Effect.runPromise(hostOf(fakeLaunch()).listModels());
+    const fake = fakeLaunch();
+    writeCopilotSignIn(fake.launch.home, { login: "octo-test", host: "github.com", at: 1 });
+    const models = await Effect.runPromise(hostOf(fake).listModels());
     expect(models).toEqual([
       {
         id: "gpt-test",

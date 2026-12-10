@@ -1,15 +1,23 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   copilotHome,
+  copilotHomeProblem,
+  makeCopilotHost,
   prepareCopilotHome,
   readCopilotSignIn,
   writeCopilotSignIn,
   type CopilotLauncher,
 } from "@gram/agents/copilot";
-import type { CopilotAccount, CopilotSignInPhase } from "@gram/contracts";
+import {
+  AgentUnavailable,
+  MessageId,
+  ThreadId,
+  type CopilotAccount,
+  type CopilotSignInPhase,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -43,7 +51,12 @@ const world = (env: Record<string, string> = {}, installed = true) => {
   const installs: Array<number> = [];
   const launcher: CopilotLauncher = {
     home,
-    runtimePath: Effect.sync(() => (present ? shim : undefined)),
+    runtimePath: Effect.suspend(() => {
+      const problem = copilotHomeProblem(home);
+      return problem === undefined
+        ? Effect.succeed(present ? shim : undefined)
+        : Effect.fail(new AgentUnavailable({ agent: "copilot", message: problem }));
+    }),
     inheritedEnv: Effect.succeed({
       PATH: process.env["PATH"],
       HOME: dir,
@@ -56,8 +69,16 @@ const world = (env: Record<string, string> = {}, installed = true) => {
     installs.push(Date.now());
     present = true;
   });
-  return { dir, home, launcher, install, installs };
+  return { dir, home, shim, launcher, install, installs };
 };
+
+/** A sign-in Gram noted, with the runtime's credential file beside it. */
+const signedIn = (at: ReturnType<typeof world>) => {
+  writeFileSync(at.home.credentialFile, JSON.stringify({ fake: true }));
+  writeCopilotSignIn(at.home, { login: "octo-test", host: "github.com", at: 1 });
+};
+
+const credentialLeft = (at: ReturnType<typeof world>) => existsSync(at.home.credentialFile);
 
 const accountsOf = (
   { launcher, install }: ReturnType<typeof world>,
@@ -183,5 +204,123 @@ describe("Copilot's sign-in in Gram", () => {
     const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
     expect(account.phase).toEqual({ state: "signedOut" });
     expect(existsSync(at.home.credentialFile)).toBe(false);
+  });
+
+  it("leaves no credential when the sign-in is cancelled after the person allowed the file", async () => {
+    const at = world({ FAKE_COPILOT_HANG: "auth.getStatus" });
+    const account = await run(
+      Effect.gen(function* () {
+        const accounts = yield* accountsOf(at);
+        yield* accounts.signIn(false);
+        yield* until(accounts, "consent");
+        yield* accounts.consent(true);
+        yield* Effect.promise(async () => {
+          while (!credentialLeft(at)) await new Promise((wake) => setImmediate(wake));
+        });
+        return yield* accounts.cancel;
+      }),
+    );
+    expect(account.phase).toEqual({ state: "signedOut" });
+    expect(credentialLeft(at)).toBe(false);
+    expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+
+  it("leaves no credential when the runtime doesn't confirm the sign-in it stored", async () => {
+    const at = world({ FAKE_COPILOT_AUTH: "gh-cli" });
+    const account = await run(
+      Effect.gen(function* () {
+        const accounts = yield* accountsOf(at);
+        yield* accounts.signIn(false);
+        yield* until(accounts, "consent");
+        yield* accounts.consent(true);
+        return yield* until(accounts, "signedOut");
+      }),
+    );
+    expect(account.error).toBeDefined();
+    expect(credentialLeft(at)).toBe(false);
+  });
+
+  it("refuses, and removes, a sign-in the runtime stored without asking about the file", async () => {
+    const at = world({ FAKE_COPILOT_NO_CONSENT: "1" });
+    const account = await run(
+      Effect.gen(function* () {
+        const accounts = yield* accountsOf(at);
+        yield* accounts.signIn(false);
+        yield* until(accounts, "code");
+        return yield* until(accounts, "signedOut");
+      }),
+    );
+    expect(account.error).toBeDefined();
+    expect(credentialLeft(at)).toBe(false);
+    expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+
+  it("removes a credential it finds with no sign-in noted, as after a crash mid sign-in", async () => {
+    const at = world();
+    writeFileSync(at.home.credentialFile, "{}");
+    const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.get));
+    expect(account.phase).toEqual({ state: "signedOut" });
+    expect(credentialLeft(at)).toBe(false);
+  });
+
+  it("removes the credential on sign-out even when the runtime's own sign-out keeps it", async () => {
+    const at = world({ FAKE_COPILOT_LOGOUT_KEEPS: "1" });
+    signedIn(at);
+    const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+    expect(account.phase).toEqual({ state: "signedOut" });
+    expect(account.error).toBeUndefined();
+    expect(credentialLeft(at)).toBe(false);
+    expect(readCopilotSignIn(at.home)).toBeUndefined();
+  });
+
+  it("removes the credential when Copilot's home won't let a runtime start", async () => {
+    const at = world();
+    signedIn(at);
+    writeFileSync(join(at.home.root, "mcp-config.json"), "{}");
+    const account = await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+    expect(account.phase).toEqual({ state: "signedOut" });
+    expect(credentialLeft(at)).toBe(false);
+  });
+
+  it("ends a live session on sign-out, so its runtime can't write the sign-in back", async () => {
+    const at = world({ FAKE_COPILOT_PERSIST_ON_EXIT: "1" });
+    signedIn(at);
+    const work = join(at.dir, "work");
+    await run(
+      Effect.gen(function* () {
+        const host = makeCopilotHost({
+          runtimePath: Effect.succeed(at.shim),
+          home: at.home,
+          inheritedEnv: at.launcher.inheritedEnv,
+          workDir: at.home.root,
+          newMessageId: () => MessageId.make("live-session"),
+          timing: QUICK,
+        });
+        yield* Effect.sync(() => mkdirSync(work));
+        yield* host.open({ threadId: ThreadId.make("t-live"), cwd: work });
+        const accounts = yield* accountsOf(at);
+        const out = yield* accounts.signOut;
+        expect(out.error).toBeUndefined();
+        expect(credentialLeft(at)).toBe(false);
+      }),
+    );
+    expect(credentialLeft(at)).toBe(false);
+  });
+
+  it("opens no session on a credential Gram has no note of", async () => {
+    const at = world();
+    writeFileSync(at.home.credentialFile, "{}");
+    const host = makeCopilotHost({
+      runtimePath: Effect.succeed(at.shim),
+      home: at.home,
+      inheritedEnv: at.launcher.inheritedEnv,
+      workDir: at.home.root,
+      newMessageId: () => MessageId.make("unnoted"),
+      timing: QUICK,
+    });
+    const refused = await run(
+      Effect.flip(host.open({ threadId: ThreadId.make("t-unnoted"), cwd: at.dir })),
+    );
+    expect(refused.reason).toBe("not-logged-in");
   });
 });

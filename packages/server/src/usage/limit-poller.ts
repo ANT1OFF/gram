@@ -20,6 +20,11 @@ const LIMIT_REFRESH_QUIET_MS = 10_000;
  * so a wait ends once the readings show the limit lifted, with nobody looking.
  */
 export const LIMIT_WAIT_POLL_MS = 5 * 60_000;
+/**
+ * How often Copilot's quota is read at most: each read starts Copilot's runtime (a process from a
+ * 243 MB tree), and its quota is monthly.
+ */
+export const COPILOT_LIMIT_POLL_MS = 10 * 60_000;
 
 /** Polls subscription metadata only. No session, model turn, gateway or helper context. */
 export class UsageLimitPoller extends Context.Service<
@@ -36,6 +41,7 @@ export class UsageLimitPoller extends Context.Service<
       const hub = yield* EventHub;
       const lock = yield* Semaphore.make(1);
       let lastAt = -Infinity;
+      let copilotAt = -Infinity;
       const refresh = lock.withPermits(1)(
         Effect.gen(function* () {
           const at = yield* Clock.currentTimeMillis;
@@ -45,6 +51,10 @@ export class UsageLimitPoller extends Context.Service<
             ["claude", "codex", "grok", "copilot"] as const,
             (agent) =>
               Effect.gen(function* () {
+                if (agent === "copilot") {
+                  if (at - copilotAt < COPILOT_LIMIT_POLL_MS) return;
+                  copilotAt = at;
+                }
                 const host = yield* hosts.get(agent).pipe(Effect.option);
                 if (host._tag === "None" || host.value.readSubscriptionLimits === undefined) return;
                 const beforeQuery = yield* readings.all ?? readings.current;

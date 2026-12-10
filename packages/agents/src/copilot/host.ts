@@ -133,10 +133,10 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 
 /**
  * `AgentHost` for GitHub Copilot: each session, and each query of models, quota or sign-in, on a
- * runtime of its own in Gram's Copilot home. Opens only on the sign-in made in Gram. The account
- * and quota are read only once Gram has noted a sign-in (`readCopilotSignIn`), so polling them
- * starts no runtime for someone who never signed in; the quota's runtime must be signed in as the
- * login noted.
+ * runtime of its own in Gram's Copilot home. Sessions, models, the account and the quota all
+ * need the sign-in Gram noted (`readCopilotSignIn`), so nothing starts a runtime for someone who
+ * never signed in, and a runtime must be signed in in Gram as the login noted: a credential left in
+ * the home without Gram's note is never used.
  */
 export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
   const launch = (cwd: string) =>
@@ -210,11 +210,14 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
     capabilities: COPILOT_CAPABILITIES,
     open: (options) =>
       Effect.gen(function* () {
+        const noted = readCopilotSignIn(config.home);
+        if (noted === undefined) return yield* notSignedIn;
         const { cwd: _cwd, ...rest } = yield* launch(options.cwd);
         return yield* openCopilotSession(
           {
             launch: rest,
             newMessageId: config.newMessageId,
+            login: noted.login,
             ...(config.timing === undefined ? {} : { timing: config.timing }),
           },
           options,
@@ -229,7 +232,7 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
               message: "Copilot runs on its own sign-in, not a gateway.",
             }),
           )
-        : query("Copilot didn't list its models", (client) => client.listModels()).pipe(
+        : signedInQuery("Copilot didn't list its models", (client) => client.listModels()).pipe(
             Effect.map(copilotModels),
           ),
     readAccountScope: Effect.suspend(() => {

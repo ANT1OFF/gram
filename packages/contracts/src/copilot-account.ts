@@ -26,6 +26,7 @@ export const CopilotSignInPhase = Schema.Union([
     expiresAt: Schema.Number,
   }),
   Schema.Struct({ state: Schema.Literal("consent") }),
+  Schema.Struct({ state: Schema.Literal("finishing") }),
   Schema.Struct({ state: Schema.Literal("signingOut") }),
   Schema.Struct({ state: Schema.Literal("signedIn"), login: Schema.String, at: Schema.Number }),
 ]);
@@ -52,7 +53,7 @@ export type CopilotSignInPayload = typeof CopilotSignInPayload.Type;
 export class CopilotSignInRefused extends Schema.TaggedError<CopilotSignInRefused>()(
   "CopilotSignInRefused",
   {
-    reason: Schema.Literals(["busy", "needs-download", "unsupported", "not-asked"]),
+    reason: Schema.Literals(["busy", "needs-download", "unsupported", "unavailable", "not-asked"]),
     message: Schema.String,
   },
 ) {}

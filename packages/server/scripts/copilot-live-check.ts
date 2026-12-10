@@ -1,7 +1,8 @@
 // The owner's live check of Copilot's sign-in in Gram, on Gram's own code with a real GitHub
 // account: the sign-in service Settings drives (device code, then the plain-text consent), one
 // session that runs a shell command, writes a file, calls an MCP tool and is denied a command,
-// the quota, and the sign-out. Everything happens in a scratch folder (Gram's data and a HOME of
+// the quota, and the sign-out, which must leave no credential file; then, if you like, a second
+// sign-in to check the file is asked about again. Everything happens in a scratch folder (Gram's data and a HOME of
 // its own) that is deleted at the end; the runtime is the pinned one in node_modules, so nothing is
 // downloaded. It prints no token and no environment: only steps, approval kinds and outcomes.
 // Run it from the repo root: `bun packages/server/scripts/copilot-live-check.ts`.
@@ -17,6 +18,7 @@ import {
   makeCopilotHost,
   prepareCopilotHome,
   readCopilotSignIn,
+  stopCopilotRuntimesIn,
   type CopilotLauncher,
 } from "@gram/agents/copilot";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -42,10 +44,36 @@ if ("missing" in runtime) {
   process.exit(2);
 }
 
+let cleanUp = async () => {};
+let stopping = false;
+const stopNow = () => {
+  if (stopping) return;
+  stopping = true;
+  void cleanUp().finally(() => process.exit(130));
+};
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.once(signal, stopNow);
+prompt.on("SIGINT", stopNow);
+
 const scratch = mkdtempSync(join(tmpdir(), "gram-copilot-live-"));
+const removeScratch = () => {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5 });
+      return;
+    } catch {
+      continue;
+    }
+  }
+};
 const work = join(scratch, "work");
+const home = copilotHome(join(scratch, "data"));
+cleanUp = async () => {
+  await Effect.runPromise(stopCopilotRuntimesIn(home.root)).catch(() => undefined);
+  removeScratch();
+};
+say(`Scratch folder (deleted at the end; delete it yourself if this is killed): ${scratch}`);
 mkdirSync(work);
-const home = prepareCopilotHome(copilotHome(join(scratch, "data")));
+prepareCopilotHome(home);
 const launcher: CopilotLauncher = {
   home,
   runtimePath: Effect.succeed(runtime.path),
@@ -81,10 +109,13 @@ await new Promise<void>((listening) => mcp.listen(0, "127.0.0.1", listening));
 const address = mcp.address();
 const mcpUrl = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}/mcp`;
 
-const signIn = (accounts: CopilotAccountsShape) =>
+const homeFiles = () =>
+  readdirSync(home.root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(home.root, join(entry.parentPath, entry.name)));
+
+const signIn = (accounts: CopilotAccountsShape, label: string) =>
   Effect.gen(function* () {
-    const before = yield* accounts.get;
-    summary["before"] = before.phase.state;
     yield* accounts.signIn(false);
     const steps: Array<string> = [];
     yield* accounts.watch.pipe(
@@ -96,10 +127,10 @@ const signIn = (accounts: CopilotAccountsShape) =>
           const { phase } = account;
           if (steps.at(-1) !== phase.state) steps.push(phase.state);
           if (phase.state === "code")
-            say(`1. Open ${phase.verificationUri} and enter ${phase.userCode}. Waiting…`);
+            say(`${label} Open ${phase.verificationUri} and enter ${phase.userCode}. Waiting…`);
           if (phase.state === "consent") {
             const yes = await ask(
-              `2. Keep the sign-in as plain text in ${account.credentialFile}? [y/N]`,
+              `   Keep the sign-in as plain text in ${account.credentialFile}? [y/N]`,
             );
             await Effect.runPromise(Effect.ignore(accounts.consent(yes.toLowerCase() === "y")));
           }
@@ -107,12 +138,33 @@ const signIn = (accounts: CopilotAccountsShape) =>
         }),
       ),
     );
-    summary["signInSteps"] = steps;
-    const noted = readCopilotSignIn(home);
-    summary["signedInAs"] = noted?.login ?? null;
-    summary["homeFiles"] = readdirSync(home.root, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => relative(home.root, join(entry.parentPath, entry.name)));
+    return {
+      steps,
+      consentAsked: steps.includes("consent"),
+      signedInAs: readCopilotSignIn(home)?.login ?? null,
+      homeFiles: homeFiles(),
+    };
+  });
+
+const signOut = (accounts: CopilotAccountsShape) =>
+  Effect.gen(function* () {
+    const out = yield* accounts.signOut.pipe(
+      Effect.catch((error) =>
+        Effect.succeed({ phase: { state: "refused" }, error: error.message }),
+      ),
+    );
+    const left = existsSync(home.credentialFile);
+    say(
+      left
+        ? "   FAIL: the sign-in's file is still there after signing out."
+        : "   Signed out, and the sign-in's file is gone. GitHub still lists the authorisation under Settings → Applications.",
+    );
+    return {
+      phase: out.phase.state,
+      error: out.error ?? null,
+      credentialFileGone: !left,
+      homeFiles: homeFiles(),
+    };
   });
 
 let ids = 0;
@@ -169,7 +221,6 @@ const oneSession = Effect.scoped(
         ),
       ),
     );
-    say("3. One session: a shell command, a write, an MCP call and a command to deny.");
     yield* session.send({ text: TASK });
     yield* Fiber.join(done);
     summary["cards"] = cards;
@@ -188,21 +239,28 @@ try {
           platformSupported: true,
           now: Date.now,
         });
-        yield* signIn(accounts);
-        if (summary["signedInAs"] === null) return;
+        summary["before"] = (yield* accounts.get).phase.state;
+        const first = yield* signIn(accounts, "1.");
+        summary["signIn"] = first;
+        if (first.signedInAs === null) return;
+        say("2. One session: a shell command, a write, an MCP call and a command to deny.");
         summary["session"] = yield* oneSession.pipe(
           Effect.as("ran"),
           Effect.catch((error) => Effect.succeed(`failed: ${error.message}`)),
         );
+        summary["homeFilesAfterSession"] = homeFiles();
         summary["quota"] = yield* host.readSubscriptionLimits!.pipe(
           Effect.catch((error) => Effect.succeed(`failed: ${error.message}`)),
         );
-        const out = yield* accounts.signOut.pipe(
-          Effect.catch((error) => Effect.succeed({ phase: { state: error.message } })),
+        say("3. Signing out.");
+        summary["signOut"] = yield* signOut(accounts);
+        const again = yield* Effect.promise(() =>
+          ask("4. Sign in once more, to check you're asked about the file again? [y/N]"),
         );
-        summary["signOut"] = out.phase.state;
-        summary["credentialFileAfterSignOut"] = existsSync(home.credentialFile);
-        say("4. Signed out. GitHub still lists the authorisation under Settings → Applications.");
+        if (again.toLowerCase() !== "y") return;
+        const second = yield* signIn(accounts, "4.");
+        summary["secondSignIn"] = second;
+        if (second.signedInAs !== null) summary["secondSignOut"] = yield* signOut(accounts);
       }),
     ),
   );
@@ -211,7 +269,7 @@ try {
 } finally {
   mcp.close();
   prompt.close();
-  rmSync(scratch, { recursive: true, force: true });
+  removeScratch();
 }
 
 say("\nPaste everything between the lines back to the thread:\n-----");

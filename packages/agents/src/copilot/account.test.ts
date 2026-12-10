@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { signInStepOf } from "./account.ts";
-import { copilotHome, copilotHomeProblem, prepareCopilotHome } from "./runtime.ts";
+import {
+  copilotHome,
+  copilotHomeProblem,
+  isWithheldFromCopilot,
+  prepareCopilotHome,
+} from "./runtime.ts";
 
 let base = "";
 afterEach(() => rmSync(base, { recursive: true, force: true }));
@@ -36,5 +41,27 @@ describe("Gram's Copilot home", () => {
     expect(copilotHomeProblem(home)).toBeUndefined();
     writeFileSync(join(home.root, "mcp-config.json"), "{}");
     expect(copilotHomeProblem(home)).toContain("mcp-config.json");
+  });
+
+  it("refuses settings Gram didn't write that would route Copilot's traffic, and LSP servers", () => {
+    base = mkdtempSync(join(tmpdir(), "gram-copilot-home-"));
+    const home = prepareCopilotHome(copilotHome(base));
+    const settings = join(home.root, "settings.json");
+    writeFileSync(settings, JSON.stringify({ model: "auto" }));
+    expect(copilotHomeProblem(home)).toBeUndefined();
+    writeFileSync(settings, JSON.stringify({ network: { proxyUrl: "http://127.0.0.1:9" } }));
+    expect(copilotHomeProblem(home)).toContain("settings.json");
+    rmSync(settings);
+    writeFileSync(join(home.root, "lsp-config.json"), "{}");
+    expect(copilotHomeProblem(home)).toContain("lsp-config.json");
+  });
+});
+
+describe("what Copilot's runtime is given", () => {
+  it("withholds GitHub endpoints and tokens, and keeps the person's proxy and certificates", () => {
+    for (const name of ["GITHUB_API_URL", "GITHUB_SERVER_URL", "GITHUB_HOST", "GITHUB_PAT"])
+      expect(isWithheldFromCopilot(name)).toBe(true);
+    for (const name of ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"])
+      expect(isWithheldFromCopilot(name)).toBe(false);
   });
 });
