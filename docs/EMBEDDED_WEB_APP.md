@@ -1,6 +1,6 @@
 # Mounting Gram in another app
 
-[Up: documentation map](README.md) · the server side is [running Gram behind another service](EMBEDDING.md)
+Up: documentation map · the server side is [running Gram behind another service](EMBEDDING.md)
 
 Gram's web app can be mounted whole inside a web app of your own: a service that runs Gram behind
 it and has pages of its own to show beside Gram's. Your app supplies the page and a little of the
@@ -937,7 +937,7 @@ theme: its colours (`bg-surface-3`, `text-muted-foreground`), type steps (`text-
 and utilities (`focus-ring`). The values behind the names are the custom properties the app's
 stylesheet sets on `<html>`, so your pages follow the person's palette, mode and look.
 
-The type steps are the seven of [the design notes](../DESIGN.md#tokens), and there is no smaller
+The type steps are the seven of the design notes, and there is no smaller
 one: words read for meaning (a time, a state, a chip's word) are `text-meta`, 13 px, and
 `text-caption`, 11 px, is only for what is never read for meaning, such as a key cap or a count.
 A class outside the scale, such as `text-micro`, writes no style at all.
@@ -951,7 +951,7 @@ A class outside the scale, such as `text-micro`, writes no style at all.
 ```
 
 Leave Tailwind's base styles out, as above: the page's are Gram's. Follow
-[the design notes](../DESIGN.md) for which name goes where.
+the design notes for which name goes where.
 
 ### One utilities layer
 

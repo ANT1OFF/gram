@@ -7,7 +7,7 @@ description: Start, drive and verify Gram with the repository's own commands. Us
 
 Use these commands; do not write your own launcher, port finder or screenshot script. Run from
 the checkout's physical root (`pwd -P`). Which checks a task needs is in the
-[verification matrix](../../../docs/VERIFICATION.md#task-verification-matrix). A command's
+verification matrix. A command's
 `--help`, or its script's header, has its flags.
 
 ## To see a UI change
@@ -15,7 +15,7 @@ the checkout's physical root (`pwd -P`). Which checks a task needs is in the
 - Without a server or agent: `bun run dev:mock`.
 - A feature by its name in `docs/features.json`, headless: `bun run drive <feature>`. Read
   `<slug>.aria.yml` first, the picture second; see
-  [reaching a feature](../../../docs/VERIFICATION.md#reaching-a-feature-by-name).
+  reaching a feature.
 - One route in a fresh browser: `bun run dev:preview` (`--capture` for one headless picture).
   Read `initial.png`/`final.png`, the errors in `browser.jsonl` and the result in `preview.json`.
 - Before/after pictures for the pull request: `bun run --filter @gram/web pr:shots`. Look at them

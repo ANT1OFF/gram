@@ -1,5 +1,5 @@
 {
-  "$comment": "The feature map: from the feature a person names to the code, tests and docs that own it, in the app's own words. Paths are globs from the repository root; a docs path may end in #heading. tools/feature-map/check.mjs (bun run lint) fails when a path matches nothing or a heading is gone. A feature with a screen has a ui block: where a person finds it, and the route, steps and landmark `bun run drive` reaches it by (docs/VERIFICATION.md#reaching-a-feature-by-name).",
+  "$comment": "The feature map: from the feature a person names to the code, tests and docs that own it, in the app's own words. Paths are globs from the repository root; a docs path may end in #heading. tools/feature-map/check.mjs (bun run lint) fails when a path matches nothing or a heading is gone. A feature with a screen has a ui block: where a person finds it, and the route, steps and landmark `bun run drive` reaches it by.",
   "features": [
     {
       "name": "Workspaces and the orchestrator",
@@ -95,7 +95,7 @@
         "packages/server/src/runtime/**/*.test.ts",
         "apps/web/e2e/{thread,turn,tool,conversation}*.spec.ts"
       ],
-      "docs": ["docs/ARCHITECTURE.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "Left sidebar, under Solo threads: a thread's row opens its transcript",
         "route": "/",
@@ -292,14 +292,14 @@
       "purpose": "The shell's views of a workspace and solo threads, and the quiet view that holds back what can wait.",
       "code": ["apps/web/src/views/**", "apps/web/src/shell/**"],
       "tests": ["apps/web/src/views/*.test.{ts,tsx}", "apps/web/e2e/quiet*.spec.ts"],
-      "docs": ["DESIGN.md"]
+      "docs": ["README.md"]
     },
     {
       "name": "Sidebar and title bar",
       "purpose": "Workspaces, threads and the Workspace menu around every screen.",
       "code": ["apps/web/src/sidebar/**"],
       "tests": ["apps/web/e2e/{sidebar,titlebar}*.spec.ts"],
-      "docs": ["DESIGN.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "The left sidebar (Orchestrators, Solo threads, At rest, History, Settings) and the bar above the chat",
         "route": "/",
@@ -321,7 +321,7 @@
         "apps/web/src/palette/**/*.test.{ts,tsx}",
         "apps/web/e2e/{command,keyboard}*.spec.ts"
       ],
-      "docs": ["docs/README.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "Search (Ctrl+K) at the top of the left sidebar",
         "route": "/",
@@ -453,7 +453,7 @@
         "packages/git/src/**/*.test.ts",
         "apps/web/e2e/review*.spec.ts"
       ],
-      "docs": ["docs/ARCHITECTURE.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "The right panel's Diff tab (the panel button at the right of the title bar)",
         "route": "/",
@@ -736,7 +736,7 @@
         "apps/web/src/settings/shared-servers*.test.ts",
         "apps/web/e2e/connectors*.spec.ts"
       ],
-      "docs": ["docs/AGENTS_AND_FEATURES.md#overview", "docs/design/shared-mcp-servers.md"],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
       "ui": {
         "where": "Settings → Agents & models → Connectors",
         "route": "/settings/connectors",
@@ -832,7 +832,7 @@
         "packages/server/src/host/session-carry.test.ts",
         "packages/server/src/orchestration/worker-moves.test.ts"
       ],
-      "docs": ["docs/MACHINES.md#move-a-worker-to-another-machine", "docs/design/move-a-worker.md"]
+      "docs": ["docs/MACHINES.md#move-a-worker-to-another-machine"]
     },
     {
       "name": "Hosted servers",
@@ -852,11 +852,7 @@
         "apps/web/src/orchestration/hosted-pane.test.tsx",
         "packages/shell/src/modules/device/**/*.test.ts"
       ],
-      "docs": [
-        "docs/MACHINES.md#a-hosted-servers-workspaces-in-the-sidebar",
-        "docs/design/personal-device.md",
-        "docs/design/hosted-orchestrators-in-sidebar.md"
-      ],
+      "docs": ["docs/MACHINES.md#a-hosted-servers-workspaces-in-the-sidebar"],
       "ui": {
         "where": "Settings → Machines → Hosted servers",
         "route": "/settings/hosted-servers",
@@ -901,7 +897,7 @@
         "packages/server/src/config.test.ts",
         "apps/web/e2e/settings*.spec.ts"
       ],
-      "docs": ["docs/README.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "The gear at the bottom of the left sidebar, Ctrl+,",
         "route": "/settings/general",
@@ -933,7 +929,7 @@
         "tools/design-tokens/check.test.mjs",
         "apps/web/e2e/appearance*.spec.ts"
       ],
-      "docs": ["DESIGN.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "Settings → Appearance",
         "route": "/settings/appearance",
@@ -1052,7 +1048,7 @@
       "purpose": "Past threads by workspace and full-text search across transcripts.",
       "code": ["apps/web/src/history/**", "packages/server/src/search/**"],
       "tests": ["apps/web/src/history/*.test.{ts,tsx}", "packages/server/src/search/*.test.ts"],
-      "docs": ["docs/ARCHITECTURE.md"],
+      "docs": ["README.md"],
       "ui": {
         "where": "History at the bottom of the left sidebar",
         "route": "/",
@@ -1147,7 +1143,7 @@
         "apps/web/src/lib/**"
       ],
       "tests": ["packages/server/src/persistence/**/*.test.ts", "packages/contracts/src/*.test.ts"],
-      "docs": ["docs/ARCHITECTURE.md", "docs/PACKAGES.md"]
+      "docs": ["docs/PACKAGES.md"]
     },
     {
       "name": "Build, checks and release",
@@ -1167,7 +1163,7 @@
         "tools/oxlint/gram.test.mjs",
         "tools/release-*/**/*.test.mjs"
       ],
-      "docs": ["docs/VERIFICATION.md", "docs/RELEASING.md", "docs/DOCKER.md", "CONTRIBUTING.md"]
+      "docs": ["docs/RELEASING.md", "docs/DOCKER.md", "CONTRIBUTING.md"]
     }
   ]
 }

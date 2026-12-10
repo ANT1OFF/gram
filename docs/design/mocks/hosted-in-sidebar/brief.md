@@ -1,7 +1,7 @@
 # Hosted orchestrators in the sidebar
 
 The options, their costs and their security boundaries are in
-[the design note](../../hosted-orchestrators-in-sidebar.md). The mock draws what a person sees.
+the design note. The mock draws what a person sees.
 
 ## Problem
 

@@ -4,7 +4,7 @@ One line per review round: what was asked, what changed, in which version. The m
 keeps this; the build reads it with the approved version.
 
 - Before the first review (v1, 11 November 2026): the independent security review of the
-  [design note](../../personal-device.md#11-what-the-security-review-changed) changed v1 in
+  design note changed v1 in
   place. Lending is turned on, resumed and given folders in a sheet of Gram's own, not on the
   settings page. "Read files without asking" and "Allow this exact command" are gone. The ask
   shows that you wrote to the thread from this Mac and what the command is made of in place of a

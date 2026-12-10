@@ -1,6 +1,6 @@
 # Thread profiles
 
-[Up: documentation map](README.md)
+Up: documentation map
 
 A thread profile is everything a thread is started with when something other than a person at the
 composer starts it: a service Gram runs behind that turns its own templates into threads. The RPC

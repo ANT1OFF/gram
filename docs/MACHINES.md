@@ -24,7 +24,7 @@ orchestrator here can give a heavy worker a machine of its own from that server,
 `spawn_worker`'s `sandbox`. The machine joins this Gram as a worker host: it shows under Machines
 while it runs, takes only the workers placed on it, and is released when their work is over. It
 reaches this Gram through the hosted server, which the app dials, so nothing here listens for it.
-See [the design](design/desktop-worker-machines.md).
+See the design.
 
 ## A hosted server's workspaces in the sidebar
 
@@ -44,7 +44,7 @@ to sign in again. Its menu also opens the server in Settings, or hides it from t
 Each server's **Show in the sidebar** switch, on its card in Settings, is on unless the person
 turns it off. The choice is kept by the app's main process with the server's other settings.
 The rows show what the server's workspace list already says: their names, not whether anything
-runs or asks there. See [the design](design/hosted-orchestrators-in-sidebar.md) for what comes
+runs or asks there. See the design for what comes
 next.
 
 ## Start a thread on a machine
@@ -582,7 +582,7 @@ checks and continuation budget still apply.
 An orchestrator can move one of its own workers from one machine to another (`move_worker`): the
 same thread, conversation, branch and pull request, with what it had committed and what it
 hadn't. It says where as `spawn_worker` does, with `machine` or `sandbox`, and the worker is
-placed there by the same rules as a spawn. The [design note](design/move-a-worker.md) has the
+placed there by the same rules as a spawn. The design note has the
 whole sequence and what is built so far.
 
 - **What comes with it.** Its folders, in every repository it works in: unpushed commits, and
@@ -861,7 +861,7 @@ the local app, as the other `/machines/*` routes are.
   the answer or error the synchronous route gives. A machine runs one job at a time, and a start
   while one of its kind runs, or naming the key of one kept, joins it. So does the synchronous
   route, which stays. After a restart of Gram a poll answers `404`: start again. See
-  [long steps as jobs](design/long-steps-as-jobs.md) for the contract and the budget each
+  long steps as jobs for the contract and the budget each
   caller's deadline must exceed.
 - `POST /machines/stop/expect` says a machine is being started on another disk: `{ "id" }`. Once
   it dials in, it waits for its resume as above, though this Gram saw no stop of it (the machine
@@ -1092,7 +1092,7 @@ on the row of a machine that isn't signed in, and in the **⋯** menu of one tha
 
 Gram runs the `claude` your login shell finds, as a terminal would, but starts it directly
 and without debugger, preload or request-logging settings. The
-[design note](design/machine-setup-token.md) covers the threat model.
+design note covers the threat model.
 
 ## Its repositories
 

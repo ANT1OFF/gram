@@ -1,7 +1,7 @@
 # Lend this Mac to a hosted workspace: handoff
 
 [Brief](brief.md) · [Decisions](decisions.md) · [Approved page](v1.html) ·
-[Design note](../../personal-device.md)
+Design note
 
 ## Target
 
@@ -21,7 +21,7 @@ boards and states:
 
 ## Decisions
 
-Approved as the defaults in [section 10 of the design note](../../personal-device.md#10-open-decisions):
+Approved as the defaults in section 10 of the design note:
 
 - Nothing skips the ask: every command and every file read is asked.
 - Lending turns off when Gram quits; Resume lending is confirmed in the lending sheet.
