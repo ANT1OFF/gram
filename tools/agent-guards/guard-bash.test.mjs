@@ -42,6 +42,46 @@ describe("guard-bash", () => {
     expect(blocked("git push origin HEAD", "master")).toBe(true);
   });
 
+  it("refuses Bun's own test runner and Bun's runtime, naming the fix", () => {
+    for (const command of [
+      "bun test",
+      "bun test apps/web/src/app.test.ts",
+      "bun --cwd apps/web test",
+      "cd packages/server && bun test src/http",
+      "bash -c 'bun test'",
+      "FOO=1 bun test --watch",
+      "/usr/local/bin/bun test",
+    ]) {
+      const verdict = decide(command);
+      expect(verdict.block, command).toBe(true);
+      expect(verdict.reason).toContain("`bun run test <file>`");
+    }
+    for (const command of [
+      "bun --bun run dev",
+      "bun run --bun vite",
+      "bun --bun vitest run",
+      "bunx --bun vitest",
+      "bun x --bun vitest",
+    ]) {
+      const verdict = decide(command);
+      expect(verdict.block, command).toBe(true);
+      expect(verdict.reason).toContain("Drop `--bun`");
+    }
+    for (const command of [
+      "bun run test",
+      "bun run test tools/agent-guards",
+      "bun run --filter @gram/web test",
+      "bun --filter @gram/web test",
+      "bun install --frozen-lockfile",
+      "bunx vitest run",
+      "echo bun test",
+      'rg -n "bun test|bun --bun" docs',
+      'git commit -m "never bun test"',
+      "bun run fmt -- --bun",
+    ])
+      expect(blocked(command), command).toBe(false);
+  });
+
   it("lets a feature branch push through", () => {
     for (const command of [
       "git push -u origin claude/fix-main-menu",

@@ -17,6 +17,15 @@ const PUSH_TO_MAIN =
   "Never push to main or master, force pushes included. Push your feature branch " +
   "(`git push -u origin <branch>`) and open a pull request against main.";
 
+const BUN_TEST =
+  "Never run `bun test`: it is Bun's own test runner, and Gram's tests run on Vitest under Node. " +
+  "Run `bun run test <file>` (or `bun run --filter <package> test`) instead.";
+
+const BUN_RUNTIME =
+  "Never force scripts onto Bun's runtime with `--bun`: Node runs the server, native modules, " +
+  "Vitest, Playwright, Vite and Electron tooling. Drop `--bun` (`bun run <script>`, " +
+  "`bun run test <file>`).";
+
 /** `kill $(pgrep …)`, `kill \`pgrep …\`` and `pgrep … | xargs kill`. */
 const KILL_PGREP = [
   /\bkill\b[^;&|\n]*(\$\(|`)\s*pgrep\b/,
@@ -102,6 +111,36 @@ const PUSH_OPTIONS_WITH_VALUE = new Set([
   "--exec",
 ]);
 
+/** Bun's global options that take their value as the next word. */
+const BUN_OPTIONS_WITH_VALUE = new Set([
+  "--cwd",
+  "-c",
+  "--config",
+  "--env-file",
+  "-r",
+  "--preload",
+  "--require",
+  "--import",
+  "--shell",
+  "--elide-lines",
+]);
+
+/** Why `bun …` or `bunx …` must not run, if it must not: `bun test`, or `--bun` before `--`. */
+function bunMisuse(name, args) {
+  if (name !== "bun" && name !== "bunx") return undefined;
+  const own = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+  if (own.includes("--bun")) return BUN_RUNTIME;
+  if (name === "bunx") return undefined;
+  for (let i = 0; i < own.length; i++) {
+    const a = own[i];
+    // `bun --filter <package> <script>` runs a package script, `test` included.
+    if (a === "-F" || a === "--filter" || a.startsWith("--filter=")) return undefined;
+    if (BUN_OPTIONS_WITH_VALUE.has(a)) i++;
+    else if (!a.startsWith("-")) return a === "test" ? BUN_TEST : undefined;
+  }
+  return undefined;
+}
+
 /** Whether `git … push …` would update main or master on the remote. */
 function pushesProtected(args, currentBranch) {
   let i = 0;
@@ -143,6 +182,8 @@ export function decide(command, { currentBranch } = {}) {
     if (name === "pkill" || name === "killall") return { block: true, reason: STOP_BY_PATTERN };
     if (name === "git" && pushesProtected(args, currentBranch))
       return { block: true, reason: PUSH_TO_MAIN };
+    const bun = bunMisuse(name, args);
+    if (bun !== undefined) return { block: true, reason: bun };
   }
   return { block: false };
 }
