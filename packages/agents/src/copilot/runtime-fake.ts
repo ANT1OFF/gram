@@ -3,29 +3,6 @@ import { join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
-/**
- * A stand-in for the Copilot runtime, for tests: it speaks the SDK's JSON-RPC over stdio
- * (`Content-Length` frames, protocol 4) and plays a scripted turn for each prompt, chosen by its
- * first word. It records every request and the names in its environment to the file
- * `FAKE_COPILOT_RECORD` names. No network, no sign-in, no real runtime.
- *
- * - `hello`: reasoning, two text deltas, the final message, usage and context size, idle.
- * - `run: <command>`: a shell call that asks for permission and runs only if approved.
- * - `read: <path>`: a read that asks for permission.
- * - `wait`: text, then nothing until an abort (`idle` with `aborted`) or a steer (`immediate`).
- * - `fail`: a `session.error`.
- *
- * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
- * `gh-cli`, `none`, or `home`: signed in while its home holds the `config.json` its device-code
- * sign-in writes once plain-text storage is allowed, and sign-out deletes), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
- * session loads, as its built-in GitHub server would, until one is disabled.
- * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
- * never answers. The sign-in's knobs: `FAKE_COPILOT_NO_CONSENT=1` stores the sign-in without asking
- * about the file, `FAKE_COPILOT_IGNORE_DECLINE=1` stores it after a no, `FAKE_COPILOT_LOGOUT_KEEPS=1` signs out without deleting it, and
- * `FAKE_COPILOT_ENV_ACCOUNT=1` also lists an account found through the environment, and
- * `FAKE_COPILOT_PERSIST_ON_EXIT=1` writes it back as it exits if it started signed in. It exits
- * once its input closes, as the real runtime does.
- */
 const pastCwd = () => process.env["FAKE_COPILOT_PAST_CWD"] ?? process.env["HOME"] ?? "";
 const pastSession = (cwd: string, sessionId = "past-1") => ({
   sessionId,
@@ -75,6 +52,39 @@ const pastEvents = () => [
   },
 ];
 
+/**
+ * A stand-in for the Copilot runtime, for tests: it speaks the SDK's JSON-RPC over stdio
+ * (`Content-Length` frames, protocol 4) and plays a scripted turn for each prompt, chosen by its
+ * first word. It records every request and the names in its environment to the file
+ * `FAKE_COPILOT_RECORD` names. No network, no sign-in, no real runtime.
+ *
+ * - `hello`: reasoning, two text deltas, the final message, usage and context size, idle.
+ * - `run: <command>`: a shell call that asks for permission and runs only if approved.
+ * - `read: <path>`: a read that asks for permission.
+ * - `wait`: text, then nothing until an abort (`idle` with `aborted`) or a steer (`immediate`).
+ * - `fail`: a `session.error`.
+ * - `ask: <question>`: asks the person (`userInput.request`, choices red and blue, no free text)
+ *   and replies with the answer.
+ * - `plan`: asks to leave plan mode (`exitPlanMode.request`) and replies with the review.
+ *
+ * It keeps one past session, `past-1`, run in its `HOME` (or `FAKE_COPILOT_PAST_CWD`), whose
+ * history has a tool call and a sub-agent's reply; another, `past-2`, ran elsewhere.
+ *
+ * As the real runtime does, it offers `ask_user` and `exit_plan_mode` only when the client said
+ * it would answer them (`interaction.requestUserInput`, `requestExitPlanMode`); otherwise the
+ * tool "does not exist".
+ *
+ * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
+ * `gh-cli`, `none`, or `home`: signed in while its home holds the `config.json` its device-code
+ * sign-in writes once plain-text storage is allowed, and sign-out deletes), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
+ * session loads, as its built-in GitHub server would, until one is disabled.
+ * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
+ * never answers. The sign-in's knobs: `FAKE_COPILOT_NO_CONSENT=1` stores the sign-in without asking
+ * about the file, `FAKE_COPILOT_IGNORE_DECLINE=1` stores it after a no, `FAKE_COPILOT_LOGOUT_KEEPS=1` signs out without deleting it, and
+ * `FAKE_COPILOT_ENV_ACCOUNT=1` also lists an account found through the environment, and
+ * `FAKE_COPILOT_PERSIST_ON_EXIT=1` writes it back as it exits if it started signed in. It exits
+ * once its input closes, as the real runtime does.
+ */
 export const runFakeRuntime = (): void => {
   type Json = Record<string, unknown>;
   const recordFile = process.env["FAKE_COPILOT_RECORD"];
@@ -113,6 +123,18 @@ export const runFakeRuntime = (): void => {
     });
 
   const permissions = new Map<string, (result: Json) => void>();
+  let offers = { requestUserInput: false, requestExitPlanMode: false };
+  const calls = new Map<
+    number,
+    { resolve: (result: Json) => void; reject: (error: Json) => void }
+  >();
+  let callId = 0;
+  const callClient = (method: string, params: Json) =>
+    new Promise<Json>((resolve, reject) => {
+      const id = ++callId + 1_000_000;
+      calls.set(id, { resolve, reject });
+      write({ id, method, params });
+    });
   let permissionId = 0;
   const ask = (sessionId: string, permissionRequest: Json) =>
     new Promise<Json>((resolve) => {
@@ -227,6 +249,35 @@ export const runFakeRuntime = (): void => {
       case "fail":
         emit(sessionId, "session.error", { errorType: "model", message: "the model said no" });
         return;
+      case "ask:": {
+        if (!offers.requestUserInput) {
+          reply(sessionId, "m5", "Tool 'ask_user' does not exist.");
+          break;
+        }
+        const answer = await callClient("userInput.request", {
+          sessionId,
+          question: argument,
+          choices: ["red", "blue"],
+          allowFreeform: false,
+        }).catch((error: unknown) => ({ failed: String(error) }));
+        reply(sessionId, "m5", `answer ${JSON.stringify(answer)}`);
+        break;
+      }
+      case "plan": {
+        if (!offers.requestExitPlanMode) {
+          reply(sessionId, "m6", "Tool 'exit_plan_mode' does not exist.");
+          break;
+        }
+        const result = await callClient("exitPlanMode.request", {
+          sessionId,
+          summary: "Do the thing",
+          planContent: "1. Do the thing",
+          actions: ["exit_only", "interactive", "autopilot"],
+          recommendedAction: "autopilot",
+        });
+        reply(sessionId, "m6", `plan ${JSON.stringify(result)}`);
+        break;
+      }
       default:
         reply(sessionId, "m5", `heard: ${prompt}`);
     }
@@ -375,9 +426,15 @@ export const runFakeRuntime = (): void => {
           },
         };
       case "session.create":
-      case "session.resume":
+      case "session.resume": {
         given = Object.keys(record(record(params["mcp"])["servers"]));
+        const interaction = record(params["interaction"]);
+        offers = {
+          requestUserInput: interaction["requestUserInput"] === true,
+          requestExitPlanMode: interaction["requestExitPlanMode"] === true,
+        };
         return { sessionId, workspacePath: process.cwd() };
+      }
       case "session.list":
         return { sessions: [pastSession(pastCwd()), pastSession("/elsewhere", "past-2")] };
       case "session.getMetadata": {
@@ -429,7 +486,13 @@ export const runFakeRuntime = (): void => {
       buffer = buffer.subarray(headerEnd + 4 + length);
       const message = JSON.parse(body) as Json;
       const method = message["method"];
-      if (typeof method !== "string") continue;
+      if (typeof method !== "string") {
+        const waiter = calls.get(Number(message["id"]));
+        calls.delete(Number(message["id"]));
+        if (message["error"] !== undefined) waiter?.reject(message["error"] as Json);
+        else waiter?.resolve((message["result"] ?? {}) as Json);
+        continue;
+      }
       const params = (message["params"] ?? {}) as Json;
       note({ kind: "request", method, params });
       if (method === process.env["FAKE_COPILOT_HANG"]) continue;

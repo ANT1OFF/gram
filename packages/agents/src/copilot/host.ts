@@ -25,7 +25,8 @@ const isVariant = Schema.is(ReasoningVariant);
 /**
  * What Gram offers on Copilot. Approvals are once or for the session: the runtime keeps "always"
  * (a location's or a domain's grant) in its own home, past Gram's cards and outward gate, so Gram
- * never grants it. Questions, plans, past sessions and sub-agents aren't mapped yet; cost is a
+ * never grants it. Its questions (`ask_user`) and plans (leaving plan mode) reach Gram's cards. Past
+ * sessions and sub-agents aren't mapped yet; cost is a
  * premium-request multiplier, not money, so it isn't reported as cost.
  */
 export const COPILOT_CAPABILITIES: AgentCapabilities = {
@@ -33,9 +34,9 @@ export const COPILOT_CAPABILITIES: AgentCapabilities = {
   rewind: "none",
   steer: true,
   steerInterrupt: true,
-  planMode: false,
+  planMode: true,
   approvalScopes: ["once", "session"],
-  userQuestions: false,
+  userQuestions: true,
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
