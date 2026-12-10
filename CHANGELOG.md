@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.56.0](https://github.com/ANT1OFF/gram/compare/v1.55.0...v1.56.0) (2026-12-10)
+
+
+### Features
+
+* a worker that stops early with work open is sent on, not told to stop ([#1296](https://github.com/ANT1OFF/gram/issues/1296)) ([9101ae3](https://github.com/ANT1OFF/gram/commit/9101ae3808d91ed4c7ac4e93ad02fc74ddd0b3fa))
+* **agents:** Gram's own Copilot runtime: the pinned SDK, Gram's home, and a runtime Gram holds ([#1298](https://github.com/ANT1OFF/gram/issues/1298)) ([8f9bd18](https://github.com/ANT1OFF/gram/commit/8f9bd18ea6b6cef25a58f323b174b3cb6759a4a2))
+* **copilot:** Copilot's mode list without Auto, off the first paint ([#1306](https://github.com/ANT1OFF/gram/issues/1306)) ([aa4dea9](https://github.com/ANT1OFF/gram/commit/aa4dea9514fdf8dee502364e9da094167038413c))
+* **copilot:** Copilot's questions and plans reach Gram's cards ([#1304](https://github.com/ANT1OFF/gram/issues/1304)) ([b000102](https://github.com/ANT1OFF/gram/commit/b000102cb11e52c012eee60c7da5c97d4d1dd862))
+* **copilot:** list, preview and read back Copilot's past sessions ([#1305](https://github.com/ANT1OFF/gram/issues/1305)) ([cf3166b](https://github.com/ANT1OFF/gram/commit/cf3166b9d744de7ec5c06aba7fc3db3dc2ffaf9e))
+* **copilot:** musl Linux gets Copilot's musl runtime, and an install check for every platform ([#1308](https://github.com/ANT1OFF/gram/issues/1308)) ([7a0ec44](https://github.com/ANT1OFF/gram/commit/7a0ec44e368b6ca2217cf985c5e93ad4d6eef5e4))
+* **copilot:** offer GitHub Copilot for plain threads ([#1317](https://github.com/ANT1OFF/gram/issues/1317)) ([03670bb](https://github.com/ANT1OFF/gram/commit/03670bb45dbf37c5d16b37c38f23ec14c0433f1c))
+* GitHub Copilot as an agent kind, with monthly quotas that say what they stop ([#1293](https://github.com/ANT1OFF/gram/issues/1293)) ([a7eecbe](https://github.com/ANT1OFF/gram/commit/a7eecbeb7245f0b831c03701b58d30d43168f872))
+* GitHub Copilot's host and session on Gram's own runtime, registered but unreachable ([#1301](https://github.com/ANT1OFF/gram/issues/1301)) ([dd248fe](https://github.com/ANT1OFF/gram/commit/dd248fed48ce496fb8c60d904e63db6157ff2ce6))
+* **machines:** a worker moved up names its pull request's branch where the provider takes one ([#1312](https://github.com/ANT1OFF/gram/issues/1312)) ([3789afc](https://github.com/ANT1OFF/gram/commit/3789afcc08207443f23b407cf12c53c140b140a7))
+* **machines:** move_worker says before the move when a worker couldn't push its pull request from there ([#1294](https://github.com/ANT1OFF/gram/issues/1294)) ([44670bb](https://github.com/ANT1OFF/gram/commit/44670bb5bec0521bdd84e455954ab2eab05cffbc))
+* **server:** fetch Copilot's pinned runtime through the person's own npm, verified before use ([#1300](https://github.com/ANT1OFF/gram/issues/1300)) ([8afcba1](https://github.com/ANT1OFF/gram/commit/8afcba14e561ace6c12d78aaf0bddf91aef971a0))
+* sign in to GitHub Copilot from Gram's settings, kept in Gram's own Copilot home ([#1302](https://github.com/ANT1OFF/gram/issues/1302)) ([5b97636](https://github.com/ANT1OFF/gram/commit/5b976364568e2c2736bc7163702f2ed57e346e3c))
+* **usage:** Copilot's monthly chat and premium quotas in the meter and on Settings → Usage ([#1303](https://github.com/ANT1OFF/gram/issues/1303)) ([17aff92](https://github.com/ANT1OFF/gram/commit/17aff92cd889a6649569ef0e90250d68c35fa779))
+
+
+### Bug Fixes
+
+* an embedding app's tool card stays in view; mock threads carry tool calls ([#1291](https://github.com/ANT1OFF/gram/issues/1291)) ([63dc198](https://github.com/ANT1OFF/gram/commit/63dc19850dce6253d7710dc3e3041362db1c3130))
+* **copilot:** keep the person's gh login from Copilot's runtime ([#1309](https://github.com/ANT1OFF/gram/issues/1309)) ([030674d](https://github.com/ANT1OFF/gram/commit/030674d73aa216382644f3a9638c303d4a78edd2))
+* **server:** a full worker allowance names what frees it, and releases reach the server ([#1297](https://github.com/ANT1OFF/gram/issues/1297)) ([82e1a0a](https://github.com/ANT1OFF/gram/commit/82e1a0a4b0b8a6f4b42bf0acd590449f46bad01b))
+
 ## [1.55.0](https://github.com/ANT1OFF/gram/compare/v1.54.0...v1.55.0) (2026-12-09)
 
 
