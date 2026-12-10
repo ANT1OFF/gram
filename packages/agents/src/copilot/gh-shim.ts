@@ -1,47 +1,22 @@
 import { chmodSync, lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { randomUUID } from "node:crypto";
 
 import type { CopilotHome } from "./runtime.ts";
 
+/** What Gram's `gh` says, to the runtime or an agent's command, each time it is run. */
+export const COPILOT_GH_REFUSAL =
+  "gh isn't available to GitHub Copilot in Gram: it would use your GitHub CLI sign-in. git still works.";
+
 /**
- * Gram's `gh`, first on the runtime's `PATH`, so the runtime's own lookups of the person's GitHub
- * CLI login (`gh auth token`, `gh auth git-credential`) find none. It refuses:
- * - `auth`, `config`, `alias`, `extension` (and `extensions`, `ext`), `copilot`, `skill` and
- *   `preview` wherever they appear among the arguments, and any `--show-token`;
- * - any command that isn't one of gh's own, which is how an alias or an extension is run.
- *
- * Everything else goes to the next `gh` on `PATH` that isn't one of Gram's (each carries the
- * marker on its second line), so an agent's `gh pr view` still runs as the person.
+ * Gram's `gh`, first on the runtime's `PATH`: it runs nothing and refuses every call, so neither
+ * the runtime (`gh auth token`, `gh auth git-credential`, `gh pr view`) nor a command an agent runs
+ * by name reaches the person's GitHub CLI login through it.
  */
 export const COPILOT_GH_SHIM = `#!/bin/sh
 # gram-copilot-gh-shim
-set -f
-refuse() {
-  echo "gh: Gram's GitHub Copilot doesn't run \\"$1\\": it keeps your GitHub CLI sign-in from Copilot." >&2
-  exit 1
-}
-command=""
-for arg in "$@"; do
-  case "$arg" in
-  auth | config | alias | extension | extensions | ext | copilot | skill | preview | --show-token*) refuse "$arg" ;;
-  esac
-  if [ -z "$command" ]; then
-    case "$arg" in -*) ;; *) command=$arg ;; esac
-  fi
-done
-case "$command" in
-"" | agent-task | api | attestation | browse | cache | co | codespace | completion | discussion | gist | gpg-key | help | issue | label | licenses | org | pr | project | release | repo | ruleset | run | search | secret | ssh-key | status | variable | version | workflow) ;;
-*) refuse "$command" ;;
-esac
-IFS=:
-for dir in $PATH; do
-  [ -n "$dir" ] || dir=.
-  [ -f "$dir/gh" ] && [ -x "$dir/gh" ] || continue
-  head -c 64 "$dir/gh" 2>/dev/null | grep -q gram-copilot-gh-shim && continue
-  exec "$dir/gh" "$@"
-done
-echo "gh: command not found" >&2
-exit 127
+printf '%s\\n' "${COPILOT_GH_REFUSAL}" >&2
+exit 1
 `;
 
 const SHIM_MODE = 0o700;
@@ -76,8 +51,8 @@ export const writeCopilotShim = (home: CopilotHome): void => {
     if ((found.mode & 0o777) !== SHIM_MODE) chmodSync(file, SHIM_MODE);
     return;
   }
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, COPILOT_GH_SHIM, { mode: SHIM_MODE });
+  const temp = `${file}.${randomUUID()}.tmp`;
+  writeFileSync(temp, COPILOT_GH_SHIM, { mode: SHIM_MODE, flag: "wx" });
   chmodSync(temp, SHIM_MODE);
   renameSync(temp, file);
 };
@@ -95,6 +70,8 @@ export const copilotShimProblem = (
 ): string | undefined => {
   if (platform === "win32")
     return "GitHub Copilot isn't available on Windows yet: Gram can't keep your GitHub CLI sign-in from it there.";
+  if (home.ghShim.includes(delimiter))
+    return `Gram's Copilot home ${home.root} has a "${delimiter}" in its path, so its gh can't be put first on Copilot's PATH. Move Gram's data folder to use Copilot.`;
   const file = copilotShimFile(home);
   const folder = statOf(home.ghShim);
   if (folder === undefined || !folder.isDirectory() || folder.isSymbolicLink())

@@ -16,10 +16,15 @@ import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { fakeLaunch, QUICK } from "./fake-launch.testing.ts";
-import { copilotShimFile, copilotShimProblem } from "./gh-shim.ts";
+import { COPILOT_GH_REFUSAL, copilotShimFile } from "./gh-shim.ts";
 import { copilotHomeProblem, prepareCopilotHome } from "./home.ts";
 import { startCopilotRuntime } from "./owned-runtime.ts";
-import { bundledCopilotRuntime, copilotHome, copilotRuntimeEnv } from "./runtime.ts";
+import {
+  bundledCopilotRuntime,
+  copilotHome,
+  copilotRuntimeEnv,
+  type CopilotHome,
+} from "./runtime.ts";
 
 let base = "";
 afterEach(() => {
@@ -46,57 +51,54 @@ const personsGh = () => {
 
 const runGh = (path: string, args: ReadonlyArray<string>) => {
   try {
-    const out = execFileSync("gh", args, { env: { PATH: path }, encoding: "utf8", timeout: 5_000 });
-    return { out, code: 0 };
+    const out = execFileSync("gh", args, {
+      env: { PATH: path },
+      encoding: "utf8",
+      timeout: 5_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { out, err: "", code: 0 };
   } catch (error) {
-    return { out: "", code: (error as { status: number | null }).status };
+    const failed = error as { status: number | null; stdout: string; stderr: string };
+    return { out: failed.stdout, err: failed.stderr.trim(), code: failed.status };
   }
 };
 
 const modeOf = (path: string) => lstatSync(path).mode & 0o777;
 
 describe.skipIf(process.platform === "win32")("Gram's gh, first on the runtime's PATH", () => {
-  it("refuses gh auth however it is spelled, and whatever else can hand out the token", () => {
+  it("refuses every call in one plain sentence, and never runs the person's gh", () => {
     const { path, calls } = personsGh();
     for (const args of [
       ["auth", "token", "--hostname", "github.com"],
-      ["auth", "--hostname", "github.com", "token"],
-      ["auth", "--hostname=github.com", "token"],
-      ["--hostname=github.com", "auth", "token"],
       ["auth", "git-credential", "get"],
-      ["auth", "status", "-at"],
-      ["auth", "status", "--show-token=true"],
-      ["config", "get", "-h", "github.com", "oauth_token"],
-      ["alias", "set", "tk", "auth token"],
-      ["tk"],
-      ["extension", "exec", "some-ext"],
-      ["copilot"],
-      ["help", "auth"],
+      ["pr", "view", "--json", "number"],
+      ["api", "http://api.github.com/user"],
+      ["-x", "pr", "tks"],
+      ["help", "tokx"],
+      ["--version"],
+      [],
     ])
-      expect({ args, ...runGh(path, args) }).toEqual({ args, out: "", code: 1 });
+      expect({ args, ...runGh(path, args) }).toEqual({
+        args,
+        out: "",
+        err: COPILOT_GH_REFUSAL,
+        code: 1,
+      });
     expect(calls()).toEqual([]);
   });
 
-  it("passes gh's own commands to the person's gh, as they were given", () => {
-    const { path, calls } = personsGh();
-    for (const args of [["pr", "view", "12"], ["api", "user"], ["co", "12"], ["--version"]])
-      expect(runGh(path, args).out).toContain(ANSWER);
-    expect(calls()).toEqual(["pr view 12", "api user", "co 12", "--version"]);
-  });
-
-  it("passes a call on past another Gram's gh, rather than round and round", () => {
-    const { bin, home: inner, calls } = personsGh();
-    const outer = prepareCopilotHome(copilotHome(join(base, "outer")));
-    const path = [inner.ghShim, outer.ghShim, bin, "/usr/bin", "/bin"].join(delimiter);
-    expect(runGh(path, ["pr", "view", "1"]).out).toContain(ANSWER);
-    expect(calls()).toEqual(["pr view 1"]);
-  });
-
-  it("names a gh that can't be run, and writes it back runnable on the next start", () => {
+  it.each([
+    ["the file can't be run", (home: CopilotHome) => chmodSync(copilotShimFile(home), 0o600)],
+    ["others can write the file", (home: CopilotHome) => chmodSync(copilotShimFile(home), 0o777)],
+    ["others can open its folder", (home: CopilotHome) => chmodSync(home.ghShim, 0o755)],
+    ["nobody can open its folder", (home: CopilotHome) => chmodSync(home.ghShim, 0o600)],
+  ])("names a gh whose mode changed (%s), and puts it back on the next start", (_, change) => {
     const { home } = personsGh();
-    chmodSync(copilotShimFile(home), 0o600);
-    expect(copilotHomeProblem(home)).toContain(copilotShimFile(home));
+    change(home);
+    expect(copilotHomeProblem(home)).toContain(home.ghShim);
     prepareCopilotHome(home);
+    expect(modeOf(home.ghShim)).toBe(0o700);
     expect(modeOf(copilotShimFile(home))).toBe(0o700);
     expect(copilotHomeProblem(home)).toBeUndefined();
   });
@@ -120,15 +122,26 @@ describe.skipIf(process.platform === "win32")("Gram's gh, first on the runtime's
     expect(existsSync(join(fake.dir, "record.jsonl"))).toBe(false);
   });
 
-  it("isn't first on a PATH Gram didn't build, and that counts as a problem", () => {
-    const { home, bin } = personsGh();
-    expect(copilotShimProblem(home, [bin, home.ghShim].join(delimiter))).toContain("first");
+  it("names a data folder whose path holds the PATH separator, where its gh can't come first", () => {
+    base = mkdtempSync(join(tmpdir(), "gram-gh-shim-"));
+    const home = prepareCopilotHome(copilotHome(join(base, `da${delimiter}ta`)));
+    expect(copilotHomeProblem(home)).toContain(delimiter);
   });
-});
 
-it("starts no runtime on Windows, where Gram has no gh of its own yet", () => {
-  const home = copilotHome(join(tmpdir(), "gram-no-such-home"));
-  expect(copilotShimProblem(home, undefined, "win32")).toContain("Windows");
+  it("starts no runtime on Windows, where Gram has no gh of its own yet", async () => {
+    const fake = fakeLaunch();
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const exit = await Effect.runPromiseExit(
+        Effect.scoped(startCopilotRuntime({ ...fake.launch, cwd: fake.dir }, QUICK)),
+      );
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain("Windows");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    expect(existsSync(join(fake.dir, "record.jsonl"))).toBe(false);
+  });
 });
 
 describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntime()))(

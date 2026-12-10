@@ -630,17 +630,17 @@ It runs on a sign-in made in Gram and nothing else. The runtime's home is
 tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
 names, any `GITHUB_*TOKEN` and the GitHub endpoint and host names; your proxy and certificate
 settings pass. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
-whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`. It refuses
-`auth`, `config`, `alias`, `extension`, `copilot`, `skill` and `preview` wherever they appear among
-the arguments, any `--show-token`, and any command that isn't one of gh's own (an alias or an
-extension), and hands every other call to the next `gh` on `PATH`. That stops the runtime's own
-lookups of your login (`gh auth token`, `gh auth git-credential`). Gram starts no runtime unless
-its `gh` is in place as Gram wrote it, runnable by you alone and first on that `PATH`, and on
-Windows, which has no such `gh` yet, none at all. So the runtime never uses your `~/.copilot`, your
-`gh` login or an editor's Copilot sign-in. Commands an agent runs, `gh` included, run as you
-through Gram's approval cards, and can reach your own `gh` by its full path. An agent's `gh pr view`
-finds your login where `gh` keeps it in the keychain (macOS); where it keeps it in its config file
-(Linux without a keyring), it finds none, as `GH_CONFIG_DIR` is Gram's empty folder.
+whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`, and it
+refuses every call. Gram starts no runtime unless that `gh` is in place as Gram wrote it, runnable
+by you alone and first on the `PATH`, and on Windows, which has no such `gh` yet, none at all. So
+the runtime never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+
+That has a cost for now: in a Copilot thread, neither Copilot nor the commands its agent runs can
+use `gh` by name (`gh pr view` says `gh` isn't available to Copilot in Gram). `git` still works, with
+your own git credential helpers: a `git push` the agent runs, through Gram's approvals (a card, or
+the mode you picked), pushes as you, as it would in a terminal. A command can still reach your own
+`gh` by its full path, which also runs as you.
+
 You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
 once you agree to it being stored as plain text, which
 [the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from

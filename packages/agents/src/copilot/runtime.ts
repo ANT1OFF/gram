@@ -65,9 +65,9 @@ export interface CopilotHome {
   /** `GH_CONFIG_DIR`, left empty so the runtime's `gh auth token` fallback finds no login. */
   readonly ghConfig: string;
   /**
-   * A folder first on the runtime's `PATH`, holding Gram's own `gh` (`COPILOT_GH_SHIM`): it refuses
-   * the calls that hand over the person's GitHub CLI token and passes every other to their `gh`.
-   * An empty `GH_CONFIG_DIR` alone doesn't stop the runtime: `gh` keeps its token in the keychain.
+   * A folder first on the runtime's `PATH`, holding Gram's own `gh` (`COPILOT_GH_SHIM`), which
+   * refuses every call. An empty `GH_CONFIG_DIR` alone doesn't stop the runtime: `gh` keeps its token
+   * in the keychain.
    */
   readonly ghShim: string;
   /**
