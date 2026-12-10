@@ -17,10 +17,54 @@ export const formerName = new RegExp(
     .join("|"),
   "i",
 );
-// The last branch is a boot URL with its launch token (`makeLaunchToken`: 32 random bytes as 64
-// hex digits), which grants API access. Write `?boot=<token>` or `?boot=…` instead.
-export const embeddedCredential =
-  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16})\b|[?&]boot=[0-9A-Fa-f]{64}(?![0-9A-Za-z])/;
+// Private keys and GitHub and AWS tokens.
+export const tokenCredential =
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16})\b/;
+
+// `?boot=`, `&boot=` and their percent-, HTML- and JSON-escaped forms, in any case.
+const BOOT_KEY = /(?:[?&]|%3f|%26|&amp;|\\u0026|\\u003f)boot(?:=|%3d|\\u003d)/gi;
+const HEX = /[0-9A-Fa-f]/;
+// One hard wrap inside the token: a line break, a shell `\`, then indentation or a quote mark.
+const WRAP = /^\\?\r?\n[ \t>]*/;
+
+/**
+ * A boot URL with its launch token (`makeLaunchToken`: 32 random bytes as 64 hex digits), which
+ * grants API access, also when a terminal copy wrapped the token once. Write `?boot=<token>` or
+ * `?boot=…` instead. Index of its key, or -1.
+ */
+export const bootUrl = {
+  indexIn: (content) => {
+    for (const key of content.matchAll(BOOT_KEY)) {
+      let at = key.index + key[0].length;
+      let digits = 0;
+      let wrapped = false;
+      while (at < content.length && digits <= 64) {
+        if (HEX.test(content[at])) {
+          digits += 1;
+          at += 1;
+          continue;
+        }
+        const wrap = !wrapped && digits > 0 ? WRAP.exec(content.slice(at, at + 80)) : null;
+        if (!wrap) break;
+        wrapped = true;
+        at += wrap[0].length;
+      }
+      if (digits === 64 && !/[0-9A-Za-z]/.test(content[at] ?? "")) return key.index;
+    }
+    return -1;
+  },
+  test: (content) => bootUrl.indexIn(content) !== -1,
+};
+
+/** Any credential this repository checks for: a token or key, or a boot URL with its token. */
+export const embeddedCredential = {
+  indexIn: (content) => {
+    const token = tokenCredential.exec(content)?.index ?? -1;
+    const boot = bootUrl.indexIn(content);
+    return token === -1 ? boot : boot === -1 ? token : Math.min(token, boot);
+  },
+  test: (content) => embeddedCredential.indexIn(content) !== -1,
+};
 
 export const sha256 = (word) => createHash("sha256").update(word).digest("hex");
 /**
@@ -60,10 +104,11 @@ export const siblingRepositoryReference = (repository = PUBLIC_REPOSITORY) => {
 const indexIn = (rule, content) =>
   rule instanceof RegExp ? (rule.exec(content)?.index ?? -1) : rule.indexIn(content);
 const lineAt = (content, index) => content.slice(0, index).split("\n").length;
+const CREDENTIAL = "possible embedded credential";
 const fileRules = (names) => [
   [forbiddenReference, "internal organization reference"],
   [names, "private product or host name"],
-  [embeddedCredential, "possible embedded credential"],
+  [embeddedCredential, CREDENTIAL],
 ];
 
 // Report locations/types only; never print matching identifiers or credential-like values.
@@ -86,11 +131,17 @@ export const publicTextIssues = (
     ...fileRules(names),
     [siblingRepositoryReference(repository), "reference to a private repository"],
   ];
-  return text
+  const issues = text
     .split("\n")
     .flatMap((line, index) =>
       rules.flatMap(([rule, message]) =>
         indexIn(rule, line) === -1 ? [] : [{ line: index + 1, message }],
       ),
     );
+  // A boot token wrapped across two lines is on neither line whole.
+  const wrapped = bootUrl.indexIn(text);
+  const line = wrapped === -1 ? 0 : lineAt(text, wrapped);
+  if (wrapped === -1 || issues.some((issue) => issue.line === line && issue.message === CREDENTIAL))
+    return issues;
+  return [...issues, { line, message: CREDENTIAL }].toSorted((a, b) => a.line - b.line);
 };

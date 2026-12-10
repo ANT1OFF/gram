@@ -62,6 +62,14 @@ describe("guard-bash", () => {
       "bun --bun vitest run",
       "bunx --bun vitest",
       "bun x --bun vitest",
+      "bun -b run dev",
+      "bun run -b vite",
+      "bunx -b vitest",
+      "bun --bun=true run dev",
+      "BUN_OPTIONS=--bun bun run dev",
+      "BUN_OPTIONS=-b bun run dev",
+      "BUN_OPTIONS='--smol --bun' bun run dev",
+      "export BUN_OPTIONS=--bun",
     ]) {
       const verdict = decide(command);
       expect(verdict.block, command).toBe(true);
@@ -78,6 +86,10 @@ describe("guard-bash", () => {
       'rg -n "bun test|bun --bun" docs',
       'git commit -m "never bun test"',
       "bun run fmt -- --bun",
+      "bun --filter=@gram/web test",
+      "bun run build -b",
+      "bunx eslint -b",
+      "BUN_OPTIONS=--smol bun run dev",
     ])
       expect(blocked(command), command).toBe(false);
   });
