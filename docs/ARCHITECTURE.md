@@ -138,8 +138,7 @@ at the changed boundary.
 
 ## Local trust boundaries
 
-The renderer is sandboxed and context-isolated, with no Node integration and DevTools only
-in development. The local HTTP server listens on loopback and uses per-launch
+The renderer has DevTools only in development. The local HTTP server listens on loopback and uses per-launch
 boot-token/cookie authentication with Host and Origin checks;
 see [HTTP auth](../packages/server/src/http/auth.ts). Desktop IPC and app tools
 validate requests again at their authoritative owner. Browser document/access

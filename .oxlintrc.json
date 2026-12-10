@@ -148,6 +148,12 @@
       }
     },
     {
+      "files": ["apps/desktop/src/**", "packages/shell/src/**"],
+      "rules": {
+        "gram/web-preferences": "error"
+      }
+    },
+    {
       "files": ["apps/web/src/**", "apps/web/e2e-embed/**"],
       "rules": {
         "gram/lucide-stroke": "error",
