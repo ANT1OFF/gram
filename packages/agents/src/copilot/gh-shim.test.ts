@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,12 @@ import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { fakeLaunch, QUICK } from "./fake-launch.testing.ts";
-import { COPILOT_GH_REFUSAL, copilotShimFile } from "./gh-shim.ts";
+import {
+  COPILOT_GH_REFUSAL,
+  COPILOT_GH_SHIM,
+  copilotShimFile,
+  copilotShimProblem,
+} from "./gh-shim.ts";
 import { copilotHomeProblem, prepareCopilotHome } from "./home.ts";
 import { startCopilotRuntime } from "./owned-runtime.ts";
 import {
@@ -101,6 +107,25 @@ describe.skipIf(process.platform === "win32")("Gram's gh, first on the runtime's
     expect(modeOf(home.ghShim)).toBe(0o700);
     expect(modeOf(copilotShimFile(home))).toBe(0o700);
     expect(copilotHomeProblem(home)).toBeUndefined();
+  });
+
+  it("counts a gh that isn't first on the runtime's PATH as a problem", () => {
+    const { home, bin } = personsGh();
+    expect(copilotShimProblem(home, [bin, home.ghShim].join(delimiter))).toContain("first");
+    expect(copilotShimProblem(home, [home.ghShim, bin].join(delimiter))).toBeUndefined();
+  });
+
+  it("names a gh that is a hard link to a file elsewhere, and puts its own in its place", () => {
+    const { home } = personsGh();
+    const outside = join(base, "outside-gh");
+    writeFileSync(outside, COPILOT_GH_SHIM, { mode: 0o700 });
+    rmSync(copilotShimFile(home));
+    linkSync(outside, copilotShimFile(home));
+    expect(copilotHomeProblem(home)).toContain(copilotShimFile(home));
+    prepareCopilotHome(home);
+    expect(copilotHomeProblem(home)).toBeUndefined();
+    writeFileSync(outside, "#!/bin/sh\nexec persons-gh\n");
+    expect(readFileSync(copilotShimFile(home), "utf8")).toBe(COPILOT_GH_SHIM);
   });
 
   it("refuses a home whose gh Gram didn't write, and writes its own again on the next start", () => {

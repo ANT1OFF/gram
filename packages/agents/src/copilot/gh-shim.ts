@@ -6,7 +6,7 @@ import type { CopilotHome } from "./runtime.ts";
 
 /** What Gram's `gh` says, to the runtime or an agent's command, each time it is run. */
 export const COPILOT_GH_REFUSAL =
-  "gh isn't available to GitHub Copilot in Gram: it would use your GitHub CLI sign-in. git still works.";
+  "gh isn't available to GitHub Copilot in Gram: it would use your GitHub CLI sign-in. git still works with your own git credential helpers, unless one calls gh by name.";
 
 /**
  * Gram's `gh`, first on the runtime's `PATH`: it runs nothing and refuses every call, so neither
@@ -38,20 +38,21 @@ const ownedBy = (uid: number | undefined) =>
 /**
  * Writes Gram's `gh` into `home` if it isn't there as Gram wrote it, and makes it and its folder
  * the person's alone and runnable again if their mode changed. Leaves alone what isn't a plain
- * file or folder; `copilotShimProblem` then says why. Throws on a failed write.
+ * file or folder; `copilotShimProblem` then says why. Writes through a new temporary file whose
+ * name is `tempName`'s (random), never through one that is already there. Throws on a failed write.
  */
-export const writeCopilotShim = (home: CopilotHome): void => {
+export const writeCopilotShim = (home: CopilotHome, tempName: () => string = randomUUID): void => {
   const folder = statOf(home.ghShim);
   if (folder === undefined || !folder.isDirectory()) return;
   if ((folder.mode & 0o777) !== SHIM_MODE) chmodSync(home.ghShim, SHIM_MODE);
   const file = copilotShimFile(home);
   const found = statOf(file);
   if (found !== undefined && !found.isFile()) return;
-  if (found !== undefined && readFileSync(file, "utf8") === COPILOT_GH_SHIM) {
+  if (found !== undefined && found.nlink === 1 && readFileSync(file, "utf8") === COPILOT_GH_SHIM) {
     if ((found.mode & 0o777) !== SHIM_MODE) chmodSync(file, SHIM_MODE);
     return;
   }
-  const temp = `${file}.${randomUUID()}.tmp`;
+  const temp = `${file}.${tempName()}.tmp`;
   writeFileSync(temp, COPILOT_GH_SHIM, { mode: SHIM_MODE, flag: "wx" });
   chmodSync(temp, SHIM_MODE);
   renameSync(temp, file);
@@ -60,7 +61,7 @@ export const writeCopilotShim = (home: CopilotHome): void => {
 /**
  * Why Gram's `gh` can't keep the person's GitHub CLI login from a runtime started with `path`, or
  * `undefined` when it can: its folder and file are the person's own, mode `0700`, the file is the
- * one Gram wrote, and its folder comes first on `path`. Without `path`, the file alone is checked.
+ * one Gram wrote and has no other name (a hard link), and its folder comes first on `path`. Without `path`, the file alone is checked.
  * Windows has no such `gh` yet, so nothing passes there. Never throws.
  */
 export const copilotShimProblem = (
@@ -81,7 +82,11 @@ export const copilotShimProblem = (
   const found = statOf(file);
   let ours = false;
   try {
-    ours = found !== undefined && found.isFile() && readFileSync(file, "utf8") === COPILOT_GH_SHIM;
+    ours =
+      found !== undefined &&
+      found.isFile() &&
+      found.nlink === 1 &&
+      readFileSync(file, "utf8") === COPILOT_GH_SHIM;
   } catch {
     ours = false;
   }
