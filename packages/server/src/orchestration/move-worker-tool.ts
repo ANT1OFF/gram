@@ -58,7 +58,15 @@ export interface MoveWorkerTarget {
   readonly stays?: PushStays | undefined;
 }
 
-/** What `pushStaysOf` found: why a moved worker's pull request branch stays behind, in three voices. */
+/**
+ * Why a worker couldn't push its pull request's branch from where it moves, in three voices;
+ * decided before any machine is started for the move (`pushStaysOf`). It follows a pull request
+ * (`boundPr`) and goes to a hosted machine, whose hosting server lets a machine push only the
+ * branches it made or was handed, and its branch won't be handed there: up from this computer only
+ * the one branch this computer can show it made and alone pushed (`upHandOverOf`) to a provider
+ * that takes it (`sharing.movesUp`); from one of the provider's machines, its branches where the
+ * provider is told of moves (`sharing.moves`); from any other machine, nothing.
+ */
 export interface PushStays {
   /** The orchestrator's: what it refuses, or with `withoutPush` what came of the move. */
   readonly said: string;
@@ -266,15 +274,6 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       return { caller, worker, to: yield* destination(caller, target.machine) };
     });
 
-  /**
-   * Why `worker` couldn't push its pull request's branch from where it moves, or nothing; asked
-   * before any machine is started for the move. It follows a pull request (`boundPr`) and goes to
-   * a hosted machine, whose hosting server lets a machine push only the branches it made or was
-   * handed, and its branch won't be handed there: up from this computer only the one branch this
-   * computer can show it made and alone pushed (`upHandOverOf`) to a provider that takes it
-   * (`sharing.movesUp`); from one of the provider's machines, its branches where the provider is
-   * told of moves (`sharing.moves`); from any other machine, nothing.
-   */
   const pushStaysOf = (
     callerId: ThreadId,
     worker: Thread,

@@ -46,6 +46,11 @@ const UNDECIDED =
  * on, a worker or one that is no orchestrator's any more (which must then be alone there): archived, it gave its place up, and others may have been placed there since. It answers
  * why it may not come back, or nothing; allowed, its place is held from here on.
  *
+ * `takes` says, before anything is started for a move, whether the provider takes `thread`'s
+ * branches along to one of its workers' machines: `up` for its one branch from this computer
+ * (`sharing.movesUp`), `from` for those of the provider's machine it leaves (`sharing.moves`); the
+ * same decision `moving` makes (`handing`), and neither when the provider can't be read.
+ *
  * `opening` is asked as a session opens: no session opens on a workers' machine for a thread
  * that has no place there. One that holds a place (`MachineClaim.occupants`) opens; any other is
  * decided then, as a return from the archive is, whatever led its session to open (a message to
@@ -243,12 +248,6 @@ export const makeWorkerAdmission = ({
         : yield* reviving(thread);
     }).pipe(Effect.catchCause(() => Effect.succeed<string | undefined>(UNDECIDED)));
 
-  /**
-   * What the provider takes of `thread`'s branches as it moves to one of its workers' machines:
-   * its one branch up from this computer (`sharing.movesUp`), or the branches of the provider's
-   * machine it leaves (`sharing.moves`, `movedFrom`); `untold` when it leaves one of the
-   * provider's machines and the provider isn't told of moves.
-   */
   const handing = (
     seats: WorkerMachineSource | undefined,
     offer: Effect.Success<WorkerMachineSource["sharing"]> | undefined,
@@ -268,12 +267,6 @@ export const makeWorkerAdmission = ({
     };
   };
 
-  /**
-   * Whether `caller`'s provider takes `thread`'s branches along when it moves to one of its
-   * workers' machines, asked before anything is started for the move (`handing`): `up` for its one
-   * branch from this computer, `from` for those of the provider's machine it leaves. Neither when
-   * the provider can't be read.
-   */
   const takes = (
     caller: ThreadId,
     thread: Thread,
