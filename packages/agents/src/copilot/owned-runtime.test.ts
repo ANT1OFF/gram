@@ -52,7 +52,12 @@ const PERSON_ENV = {
   COPILOT_HOME: "/person/.copilot",
 };
 
-const QUICK: CopilotRuntimeTiming = { pingEveryMs: 20, pingTimeoutMs: 300, stopGraceMs: 300 };
+const QUICK: CopilotRuntimeTiming = {
+  pingEveryMs: 20,
+  pingTimeoutMs: 300,
+  stopGraceMs: 300,
+  callTimeoutMs: 1_000,
+};
 
 /** A fake runtime (`runtime-fake.ts`) in a scratch folder of its own. */
 const fakeLaunch = (extraEnv: Record<string, string> = {}) => {

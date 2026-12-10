@@ -6,8 +6,10 @@ import type {
   RequestId,
 } from "@gram/contracts";
 import type { PermissionRequest, PermissionRequestResult } from "@microsoft/copilot-sdk";
+import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 
+import { landing } from "../acp/permissions.ts";
 import type { OutwardGate } from "../host.ts";
 import { gateAsks, outwardKind } from "../outward.ts";
 
@@ -48,14 +50,14 @@ export const cardOf = (request: PermissionRequest): CopilotCard => {
         toolName: "write",
         input: { file_path: request.fileName, diff: request.diff },
         ...intention(request.intention),
-        scopes: request.canOfferSessionApproval ? ONCE_OR_SESSION : ONCE,
+        scopes: ONCE,
       };
     case "read":
       return {
         toolName: "read",
         input: { path: request.path },
         ...intention(request.intention),
-        scopes: ONCE_OR_SESSION,
+        scopes: ONCE,
       };
     case "mcp":
       return {
@@ -71,8 +73,10 @@ export const cardOf = (request: PermissionRequest): CopilotCard => {
         ...intention(request.intention),
         scopes: ONCE_OR_SESSION,
       };
-    default:
-      return { toolName: request.kind, input: {}, scopes: ONCE };
+    default: {
+      const { kind, ...rest } = request;
+      return { toolName: kind, input: rest, scopes: ONCE };
+    }
   }
 };
 
@@ -133,11 +137,44 @@ export const decisionOf = (
   }
 };
 
-const inside = (path: string, roots: ReadonlyArray<string>) =>
-  roots.some((root) => {
-    const from = relative(resolve(root), resolve(path));
-    return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+const realRoot = (root: string) => {
+  try {
+    return realpathSync(resolve(root));
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Whether `path` lands, once every link on the way is followed, inside one of `roots` (also
+ * followed). A path with a `..` step, one that is itself a link, or one either side of which can't
+ * be resolved, isn't: Gram asks.
+ */
+export const landsInside = (path: string, roots: ReadonlyArray<string>): boolean => {
+  if (path === "" || path.split(/[\\/]/).includes("..")) return false;
+  const [first] = roots;
+  if (first === undefined) return false;
+  const real = landing(resolve(first, path));
+  if (real === undefined) return false;
+  return roots.some((root) => {
+    const base = realRoot(root);
+    if (base === undefined) return false;
+    const from = relative(base, real);
+    return from === "" || (!from.split(/[\\/]/).includes("..") && !isAbsolute(from));
   });
+};
+
+const writtenPaths = (request: Extract<PermissionRequest, { kind: "write" }>) =>
+  [
+    request.fileName,
+    ...(
+      (
+        request as {
+          fileEdits?: ReadonlyArray<{ before?: { path?: string }; after?: { path?: string } }>;
+        }
+      ).fileEdits ?? []
+    ).flatMap((each) => [each.before?.path, each.after?.path]),
+  ].filter((path): path is string => typeof path === "string");
 
 /**
  * What Gram answers without asking, for the thread's mode, or `undefined` to ask the person. The
@@ -153,8 +190,12 @@ export const autoAnswer = (
   if (request.kind === "shell" && gateAsks(gate, outwardKind(request.fullCommandText)))
     return undefined;
   if (mode === "bypassPermissions") return { kind: "approve-once" };
-  if (request.kind === "read" && inside(request.path, roots)) return { kind: "approve-once" };
-  if (mode === "acceptEdits" && request.kind === "write" && inside(request.fileName, roots))
+  if (request.kind === "read" && landsInside(request.path, roots)) return { kind: "approve-once" };
+  if (
+    mode === "acceptEdits" &&
+    request.kind === "write" &&
+    writtenPaths(request).every((path) => landsInside(path, roots))
+  )
     return { kind: "approve-once" };
   return undefined;
 };

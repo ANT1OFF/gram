@@ -111,6 +111,9 @@ export const runInstance = async (mode: string, dataDir: string): Promise<void> 
     let ids = 0;
     const host = makeCopilotHost({
       runtimePath: leaseInstalledCopilotRuntime(store, platform).pipe(
+        Effect.mapError(
+          (error) => new AgentUnavailable({ agent: "copilot", message: error.message }),
+        ),
         Effect.flatMap((path) =>
           path === undefined
             ? Effect.fail(new AgentUnavailable({ agent: "copilot", message: "no runtime" }))

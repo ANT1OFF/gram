@@ -11,6 +11,7 @@ import * as Scope from "effect/Scope";
 
 import {
   holdStoreInUse,
+  type StoreLockFailed,
   treeDigest,
   treeIntact,
   whileStoreUnused,
@@ -309,12 +310,13 @@ export const installedCopilotRuntime = (
  * The selected runtime, for a session to start, with the store marked in use for as long as the
  * scope lasts (`holdStoreInUse`): no install in any Gram process prunes a tree meanwhile, so it is
  * checked whole only once held, and nothing can remove it between the check and the start.
- * `undefined`, holding nothing, when none is installed whole for `platform`.
+ * `undefined`, holding nothing, when none is installed whole for `platform`; fails with why when
+ * the store can't be held (another Gram pruning it for over 30 s, or a filesystem that can't lock).
  */
 export const leaseInstalledCopilotRuntime = (
   store: RuntimeStore,
   platform: string | undefined = copilotPlatform(),
-): Effect.Effect<string | undefined, never, Scope.Scope> =>
+): Effect.Effect<string | undefined, StoreLockFailed, Scope.Scope> =>
   Effect.gen(function* () {
     const lease = yield* Effect.uninterruptible(
       Effect.gen(function* () {
@@ -324,8 +326,11 @@ export const leaseInstalledCopilotRuntime = (
       }),
     );
     const held = yield* holdStoreInUse(store.dir).pipe(Scope.provide(lease), Effect.result);
-    const found =
-      held._tag === "Success" ? yield* installedCopilotReceipt(store, platform) : undefined;
+    if (held._tag === "Failure") {
+      yield* Scope.close(lease, Exit.void);
+      return yield* held.failure;
+    }
+    const found = yield* installedCopilotReceipt(store, platform);
     if (found === undefined) yield* Scope.close(lease, Exit.void);
     return found?.executable;
   });

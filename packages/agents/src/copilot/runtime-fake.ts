@@ -17,7 +17,8 @@ import { record } from "../acp/json.ts";
  * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
  * `gh-cli` or `none`), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
  * session loads, as its built-in GitHub server would, until one is disabled.
- * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off. It exits once its input closes, as the
+ * `FAKE_COPILOT_MCP_STUCK` names one that won't turn off, and `FAKE_COPILOT_HANG` a method it
+ * never answers. It exits once its input closes, as the
  * real runtime does.
  */
 export const runFakeRuntime = (): void => {
@@ -299,6 +300,7 @@ export const runFakeRuntime = (): void => {
       if (typeof method !== "string") continue;
       const params = (message["params"] ?? {}) as Json;
       note({ kind: "request", method, params });
+      if (method === process.env["FAKE_COPILOT_HANG"]) continue;
       const result = handle(method, params);
       if (message["id"] !== undefined) write({ id: message["id"], result });
     }

@@ -14,6 +14,7 @@ import {
 } from "@gram/agents/antigravity";
 import { GrokHost, GrokHostLive } from "@gram/agents/grok";
 import { CopilotHost, CopilotHostLive } from "@gram/agents/copilot";
+import { AgentUnavailable } from "@gram/contracts";
 import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -156,6 +157,15 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
       dataDir: config.dataDir,
       managedRuntime: leaseInstalledCopilotRuntime(
         makeRuntimeStore(runtimeRoot(config.dataDir), "copilot"),
+      ).pipe(
+        Effect.mapError(
+          (error) =>
+            new AgentUnavailable({
+              agent: "copilot",
+              reason: "startup-failed",
+              message: error.message,
+            }),
+        ),
       ),
     }),
   ),

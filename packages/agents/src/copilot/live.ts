@@ -27,7 +27,7 @@ export interface CopilotHostLiveConfig {
    * scope so no install prunes it while it runs. The host never fetches one: that is the sign-in's
    * job, so nothing a thread does downloads a runtime.
    */
-  readonly managedRuntime: Effect.Effect<string | undefined, never, Scope.Scope>;
+  readonly managedRuntime: Effect.Effect<string | undefined, AgentUnavailable, Scope.Scope>;
 }
 
 /**

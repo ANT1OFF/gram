@@ -28,7 +28,11 @@ import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { makeCopilotMapper } from "./mapper.ts";
 import { approvalOf, autoAnswer, decisionOf } from "./permissions.ts";
-import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
+import {
+  COPILOT_RUNTIME_TIMING,
+  startCopilotRuntime,
+  type CopilotRuntimeTiming,
+} from "./owned-runtime.ts";
 import type { CopilotLaunch } from "./runtime.ts";
 
 /** The name Copilot's built-in GitHub MCP server goes by, which every Gram session leaves out. */
@@ -82,7 +86,11 @@ const SIGNED_IN_IN_GRAM = "user";
 const fail = (message: string, reason: AgentUnavailable["reason"] = "startup-failed") =>
   Effect.fail(new AgentUnavailable({ agent: "copilot", reason, message }));
 
-const call = <T>(what: string, run: () => Promise<T>) =>
+const callWithin = <T>(
+  what: string,
+  run: () => Promise<T>,
+  timeoutMs = COPILOT_RUNTIME_TIMING.callTimeoutMs,
+) =>
   Effect.tryPromise({
     try: run,
     catch: (error) =>
@@ -91,7 +99,19 @@ const call = <T>(what: string, run: () => Promise<T>) =>
         reason: "startup-failed",
         message: `${what}: ${messageOf(error)}`,
       }),
-  });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeoutMs,
+      orElse: () =>
+        Effect.fail(
+          new AgentUnavailable({
+            agent: "copilot",
+            reason: "startup-failed",
+            message: `${what}: Copilot's runtime didn't answer for ${timeoutMs / 1000} s.`,
+          }),
+        ),
+    }),
+  );
 
 const STATUS_WITHOUT_TOOLS = new Set(["disabled", "not_configured", "stopped"]);
 
@@ -108,14 +128,28 @@ const serversBeyond = (
  * (its built-in GitHub server, one from a repository's config) is disabled, and the open is
  * refused if one is still live after that.
  */
-export const keepOnlyGramServers = (session: CopilotSession, allowed: ReadonlySet<string>) =>
+export const keepOnlyGramServers = (
+  session: CopilotSession,
+  allowed: ReadonlySet<string>,
+  timeoutMs?: number,
+) =>
   Effect.gen(function* () {
-    const first = yield* call("Copilot didn't list its MCP servers", () => session.rpc.mcp.list());
+    const first = yield* callWithin(
+      "Copilot didn't list its MCP servers",
+      () => session.rpc.mcp.list(),
+      timeoutMs,
+    );
     for (const server of serversBeyond(allowed, first))
-      yield* call(`Copilot didn't turn off its ${server.name} server`, () =>
-        session.rpc.mcp.disable({ serverName: server.name }),
+      yield* callWithin(
+        `Copilot didn't turn off its ${server.name} server`,
+        () => session.rpc.mcp.disable({ serverName: server.name }),
+        timeoutMs,
       );
-    const after = yield* call("Copilot didn't list its MCP servers", () => session.rpc.mcp.list());
+    const after = yield* callWithin(
+      "Copilot didn't list its MCP servers",
+      () => session.rpc.mcp.list(),
+      timeoutMs,
+    );
     const left = serversBeyond(allowed, after).map((server) => server.name);
     if (left.length > 0)
       return yield* fail(`Copilot kept MCP servers Gram didn't give it: ${left.join(", ")}.`);
@@ -141,6 +175,12 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
     if (options.model?.profileId !== undefined)
       return yield* fail("Copilot runs on its own sign-in, not a gateway.");
     if (options.resumeAt !== undefined) return yield* fail("Copilot can't rewind a session yet.");
+    if (options.untrustedTree === true)
+      return yield* fail(
+        "Copilot can't open someone else's code yet: it would load the folder's own instructions, skills and agents.",
+      );
+    const timeoutMs = deps.timing?.callTimeoutMs;
+    const call = <T>(what: string, run: () => Promise<T>) => callWithin(what, run, timeoutMs);
 
     const runtime = yield* startCopilotRuntime(
       { ...deps.launch, cwd: options.cwd },
@@ -240,6 +280,9 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         oauthTokenStorage: "in-memory" as const,
       },
       filesystem: { additionalDirectories: [...(options.additionalDirectories ?? [])] },
+      hooks: { enableRepositoryHooks: false, enableHostHooks: false },
+      extensions: { enabled: false },
+      enableConfigDiscovery: false,
       events: { streaming: true, onEvent },
     };
     const session: CopilotSession = yield* options.resumeId === undefined
@@ -255,7 +298,7 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         await session.disconnect().catch(() => undefined);
       }),
     );
-    yield* keepOnlyGramServers(session, new Set(Object.keys(servers)));
+    yield* keepOnlyGramServers(session, new Set(Object.keys(servers)), timeoutMs);
     yield* Effect.forkScoped(
       runtime.lost.pipe(
         Effect.catch((lost) =>

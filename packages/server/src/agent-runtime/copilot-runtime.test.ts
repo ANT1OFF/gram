@@ -411,6 +411,19 @@ describe("fetching Copilot's runtime", () => {
     expect(ran).toEqual([]);
   });
 
+  it("says why when it can't hold the store for a session, not that nothing is set up", async () => {
+    const { deps, pins } = world(copilotPackage());
+    await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    writeFileSync(
+      join(deps.store.dir, "in-use.lock"),
+      "not a database at all, as an old lock would be",
+    );
+    const leased = await Effect.runPromiseExit(
+      Effect.scoped(leaseInstalledCopilotRuntime(deps.store, PLATFORM)),
+    );
+    expect(Exit.isFailure(leased) && String(leased.cause)).toMatch(/StoreLockFailed/);
+  });
+
   it("refuses to install on a store whose filesystem can't be trusted to lock", async () => {
     const { deps, fetches, pins } = world(copilotPackage());
     const exit = await ensure({ ...deps, filesystemProblem: () => "on a smbfs filesystem" }, pins);

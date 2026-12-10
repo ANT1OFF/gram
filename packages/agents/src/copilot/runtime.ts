@@ -36,8 +36,11 @@ const CREDENTIALS: ReadonlySet<string> = new Set(COPILOT_CREDENTIAL_ENV);
 export const isWithheldFromCopilot = (name: string): boolean =>
   CREDENTIALS.has(name) ||
   name.startsWith("COPILOT_") ||
+  name.startsWith("GH_") ||
   name.startsWith("GITHUB_COPILOT_") ||
-  name === "GH_CONFIG_DIR";
+  name.startsWith("GITHUB_MCP_") ||
+  name.startsWith("GITHUB_ENTERPRISE_") ||
+  /^GITHUB_.*TOKEN$/.test(name);
 
 /** The folders Gram's Copilot runs in: its own home, and an empty `gh` config. */
 export interface CopilotHome {

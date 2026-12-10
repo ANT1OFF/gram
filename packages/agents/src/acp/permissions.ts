@@ -75,7 +75,12 @@ const exists = (path: string) => {
   }
 };
 
-const landing = (path: string): string | undefined => {
+/**
+ * Where `path` really is: its nearest existing ancestor with links followed, and the rest of it
+ * under that, so a file not made yet lands where it would be made. `undefined` when it can't be
+ * told, or when `path` itself is a link (its target could change before it is used).
+ */
+export const landing = (path: string): string | undefined => {
   let at = path;
   while (exists(at) === undefined) {
     if (dirname(at) === at) return undefined;

@@ -2,7 +2,7 @@ import { MessageId, ThreadId, type AgentEvent, type ApprovalRequest } from "@gra
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +30,9 @@ const PERSON_ENV = {
   COPILOT_API_URL: "http://127.0.0.1:9/never",
   GH_CONFIG_DIR: "/person/.config/gh",
   COPILOT_HOME: "/person/.copilot",
+  GITHUB_MCP_SERVER_TOKEN: "synthetic-mcp-token",
+  GH_HOST: "github.example.invalid",
+  GH_ENTERPRISE_TOKEN: "synthetic-enterprise-token",
 };
 
 /** A fake runtime (`runtime-fake.ts`) in a scratch folder of its own, signed in as `auth` says. */
@@ -77,7 +80,12 @@ const optionsIn = (cwd: string, more: Partial<OpenSessionOptions> = {}): OpenSes
 });
 
 let ids = 0;
-const QUICK: CopilotRuntimeTiming = { pingEveryMs: 20, pingTimeoutMs: 300, stopGraceMs: 300 };
+const QUICK: CopilotRuntimeTiming = {
+  pingEveryMs: 20,
+  pingTimeoutMs: 300,
+  stopGraceMs: 300,
+  callTimeoutMs: 1_000,
+};
 
 const deps = (launch: Omit<CopilotLaunch, "cwd">) => ({
   launch,
@@ -154,6 +162,9 @@ describe("Copilot session on a fake runtime", () => {
       "COPILOT_GITHUB_TOKEN",
       "GITHUB_COPILOT_API_TOKEN",
       "COPILOT_API_URL",
+      "GITHUB_MCP_SERVER_TOKEN",
+      "GH_HOST",
+      "GH_ENTERPRISE_TOKEN",
     ])
       expect(env).not.toContain(name);
     expect(start["copilotHome"]).toBe(fake.launch.home.root);
@@ -173,6 +184,30 @@ describe("Copilot session on a fake runtime", () => {
       },
     });
     expect(JSON.stringify(created)).toContain("Work as a Gram worker.");
+    expect(created?.["hooks"]).toMatchObject({
+      enableRepositoryHooks: false,
+      enableHostHooks: false,
+    });
+    expect(created?.["enableConfigDiscovery"]).toBe(false);
+  });
+
+  it("refuses someone else's code, before starting the runtime", async () => {
+    const fake = fakeLaunch();
+    const opened = await run(
+      openCopilotSession(deps(fake.launch), optionsIn(fake.dir, { untrustedTree: true })).pipe(
+        Effect.flip,
+      ),
+    );
+    expect(opened.message).toContain("someone else's code");
+    expect(existsSync(join(fake.dir, "record.jsonl"))).toBe(false);
+  });
+
+  it("gives up on a runtime that stops answering while the session opens", async () => {
+    const fake = fakeLaunch("user", { FAKE_COPILOT_HANG: "session.create" });
+    const opened = await run(
+      openCopilotSession(deps(fake.launch), optionsIn(fake.dir)).pipe(Effect.flip),
+    );
+    expect(opened.message).toMatch(/didn't answer for 1 s/);
   });
 
   it("refuses a sign-in Gram didn't make, and none, before opening a session", async () => {

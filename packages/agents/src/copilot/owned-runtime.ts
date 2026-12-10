@@ -23,12 +23,15 @@ export interface CopilotRuntimeTiming {
   readonly pingTimeoutMs: number;
   /** How long an orderly stop may take before the runtime is killed. */
   readonly stopGraceMs: number;
+  /** How long one call while a session opens (sign-in, create, MCP list) may go unanswered. */
+  readonly callTimeoutMs: number;
 }
 
 export const COPILOT_RUNTIME_TIMING: CopilotRuntimeTiming = {
   pingEveryMs: 15_000,
   pingTimeoutMs: 10_000,
   stopGraceMs: 5_000,
+  callTimeoutMs: 120_000,
 };
 
 /** A runtime Gram started and holds, until the scope it was started in closes. */
