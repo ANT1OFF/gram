@@ -176,6 +176,8 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
         const after = yield* (yield* ThreadStore).getThread(thread.id);
         expect(after.checkout.path).toBe(thread.checkout.path);
         expect(after.relocated).toBeUndefined();
+        // Refused before its work was kept: nothing of it went to the remote.
+        expect(run(remote.bare, "for-each-ref", "refs/gram").trim()).toBe("");
       }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 

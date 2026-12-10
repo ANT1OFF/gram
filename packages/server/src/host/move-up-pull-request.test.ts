@@ -244,6 +244,23 @@ describe("the person's card for a pull request's branch", () => {
           expect(asked).toEqual([]);
         }
         expect(shownBranch("feat/c\u0430rt")).toBe("its branch");
+        // Nor a repository outside GitHub's own name characters, whose name the card would show.
+        for (const url of [
+          "https://github.com/acme_co/shop.git",
+          `https://github.com/${"a".repeat(40)}/shop.git`,
+        ]) {
+          const { end, asked } = computer({ 412: OPEN });
+          const owner = url.split("/")[3]!;
+          const odd = { ...folder, cloneIdentity: cloneIdentityOf(url)! };
+          expect(
+            yield* up(
+              end,
+              thread({ boundPr: { repo: `${owner}/shop`, number: 412, monitor: false } }),
+              odd,
+            ),
+          ).toEqual({});
+          expect(asked).toEqual([]);
+        }
         expect(shownBranch("feat/cart")).toBe("feat/cart");
         expect(shownBranch(undefined)).toBe("its branch");
       }),

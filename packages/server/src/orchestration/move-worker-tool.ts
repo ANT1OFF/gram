@@ -41,6 +41,7 @@ import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { machineNamedIn } from "./service/machine-named.ts";
 import type { OrchestrationShape } from "./service/shape.ts";
 import { orchestratorsMachine, workerMachine } from "./service/spawning.ts";
+import { shownMachine, shownPath, shownRepo } from "./move-card-text.ts";
 import { WorkerSandbox } from "./tool-inputs.ts";
 import type { MovingPlace, WorkerAdmission } from "./worker-admission.ts";
 import { givingBack } from "./worker-sandbox-plan.ts";
@@ -70,6 +71,8 @@ export interface MoveWorkerTarget {
    * person's card names it: the move hands over only exactly this.
    */
   readonly handsUp?: HandedPullRequest | undefined;
+  /** The call as the orchestrator made it, for the card's details of a move that hands nothing over. */
+  readonly asked?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /**
@@ -166,6 +169,22 @@ export interface MoveWorkerDeps {
     | undefined;
 }
 
+/**
+ * The card's details: for a move that hands a pull request's branch over, only values Gram read
+ * itself (the worker's id, the repository, the number and the branch), never the call's words;
+ * for any other, the call as made.
+ */
+export const moveCardDetails = (target: MoveWorkerTarget): Readonly<Record<string, unknown>> =>
+  target.handsUp === undefined
+    ? (target.asked ?? { threadId: target.threadId })
+    : {
+        worker: target.threadId,
+        repository: target.handsUp.repository,
+        pullRequest: target.handsUp.pullRequest,
+        branch: target.handsUp.branch,
+        ...(target.withoutPush === true ? { withoutPush: true } : {}),
+      };
+
 /** What the orchestrator reads of a move that went through. */
 export const movedResult = (moved: WorkerMoved) => ({
   threadId: moved.thread.id,
@@ -205,11 +224,6 @@ const heldHereLine = (paths: ReadonlyArray<string>) =>
   `${listed(paths)} what an earlier move left here: kept until its session is open here, then removed with the files git ignores in them, if unchanged since they were kept.`;
 const LANDING_HERE =
   "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
-
-const shownRepo = (repo: string) =>
-  /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo) ? repo : "another repository";
-const shownPath = (path: string) =>
-  /^[A-Za-z0-9._/~-]{1,400}$/.test(path) ? path : "(a folder whose path isn't plain)";
 
 const NO_LOCAL_CHECK =
   "this Gram runs no work on its own computer, so its pull request's branch couldn't be checked again";
@@ -337,7 +351,9 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         ? yield* planner.admission.takes(callerId, worker)
         : { up: false, pullRequests: false, from: false };
       const here = isLocalHost(worker.checkout);
-      const fromName = here ? "this computer" : nameOf(hostOf(worker.checkout));
+      const fromName = here
+        ? "this computer"
+        : shownMachine(nameOf(hostOf(worker.checkout)), "the machine it is on");
       const main =
         here && taken.up && deps.local !== undefined
           ? yield* upHandOverFor(
@@ -373,7 +389,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         ({ pr, folder }) =>
           `${shownBranch(folder?.branch)} (${shownRepo(pr.repo)}#${pr.number}): ${reasonOf(folder)}`,
       );
-      const toName = there?.name ?? "a hosted machine";
+      const toName = shownMachine(there?.name ?? "", "a hosted machine");
       const list = named.join("; ");
       const stays: PushStays = {
         said: `“${worker.title}” couldn't push its pull requests' branches from ${toName}, as a hosted machine pushes only branches it made or was handed: ${list}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
@@ -409,13 +425,18 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         destination(caller, target.machine).pipe(
           Effect.map((hostId) => ({ to: nameOf(hostId), down: hostId === undefined })),
           Effect.orElseSucceed(() => ({
-            to: `a new machine${target.machine === undefined ? "" : ` (${target.machine})`}`,
+            to: `a new machine${target.machine === undefined || target.handsUp !== undefined ? "" : ` (${target.machine})`}`,
             down: false,
           })),
-          Effect.map(({ to, down }) =>
-            [
-              ...(target.handsUp === undefined ? [] : [handedPullRequestLine(target.handsUp, to)]),
-              `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work.`,
+          Effect.map(({ to: named, down }) => {
+            const { handsUp } = target;
+            const to = handsUp === undefined ? named : shownMachine(named, "a new machine");
+            const from = nameOf(hostOf(worker.checkout));
+            return [
+              ...(handsUp === undefined ? [] : [handedPullRequestLine(handsUp, to)]),
+              handsUp === undefined
+                ? `Move “${worker.title}” from ${from} to ${to}, with its conversation and its uncommitted work.`
+                : `Move worker ${worker.id} from ${shownMachine(from, "the machine it is on")} to ${to}, with its conversation and its uncommitted work.`,
               ...(isLocalHost(worker.checkout)
                 ? [
                     leavingHere(
@@ -430,8 +451,8 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
               ...(target.stays === undefined ? [] : [target.stays.card]),
               READS,
-            ].join(" "),
-          ),
+            ].join(" ");
+          }),
         ),
       ),
       Effect.catchCause(() => Effect.succeed("Move a worker to another machine")),
@@ -442,11 +463,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       const moved = thread.relocated;
       if (moved === undefined) return;
       const branches = (moved.handOver?.branches ?? []).map((each) => shownBranch(each.branch));
-      const what = `${branches.length === 0 ? "Its branches weren't" : `${branches.join(", ")} wasn't`} handed over to ${moved.to}, so a push to it from there is refused.`;
+      const to = shownMachine(moved.to, "the machine it moved to");
+      const from = shownMachine(moved.from, "the machine it came from");
+      const what = `${branches.length === 0 ? "Its branches weren't" : `${branches.join(", ")} wasn't`} handed over to ${to}, so a push to it from there is refused.`;
       const key = `move-hand-over-failed:${moved.at}`;
       yield* deps.runtimes
         .sendNotice(thread.id, key, {
-          text: `${what} To push it, ask your orchestrator to move you back to ${moved.from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
+          text: `${what} To push it, ask your orchestrator to move you back to ${from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
           author: "server",
         })
         .pipe(Effect.ignore);
@@ -454,7 +477,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       if (!afterMove || caller === undefined) return;
       yield* deps.runtimes
         .sendNotice(caller, key, {
-          text: `Your worker ${thread.id}: ${what} Move it back to ${moved.from} to push it, or have it push a branch of its own and open a pull request from that.`,
+          text: `Your worker ${thread.id}: ${what} Move it back to ${from} to push it, or have it push a branch of its own and open a pull request from that.`,
           author: "server",
         })
         .pipe(Effect.ignore);
@@ -683,12 +706,19 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           ...(withoutPush === true ? { withoutPush: true as const } : {}),
           ...(stays === undefined ? {} : { stays }),
           ...(handsUp === undefined ? {} : { handsUp }),
+          asked: {
+            ...asked,
+            ...(sandbox === undefined ? {} : { sandbox }),
+            ...(withoutPush === undefined ? {} : { withoutPush }),
+            ...(clientRequestId === undefined ? {} : { clientRequestId }),
+          },
         };
         if (placed !== undefined) plans.set(resolved, placed.prepare);
         return resolved;
       }),
     needsApproval: (caller, _input, resolved) => needsApproval(caller, resolved),
     describe: (caller, resolved) => describe(caller, resolved),
+    cardDetails: moveCardDetails,
     title: () => Effect.succeed("Move this worker to another machine?"),
     handle: (caller, target) =>
       Effect.gen(function* () {
