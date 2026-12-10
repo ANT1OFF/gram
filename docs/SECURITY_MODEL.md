@@ -68,7 +68,8 @@ every ask without reading it. Gram can make each decision legible; it can't make
   you revoke it at [github.com/settings/applications](https://github.com/settings/applications). The one file it writes outside is a
   device id it shares with Microsoft's other developer tools, which Settings names before you sign
   in: `~/Library/Application Support/Microsoft/DeveloperTools/deviceid` on macOS,
-  `~/.cache/Microsoft/DeveloperTools/deviceid` on Linux, and not yet known on Windows. The delete
+  `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` (else `~/.cache/…`) on Linux, and not yet
+  known on Windows. The delete
   is by path, after checking that the home is a real folder and the file a plain file, so a process
   already swapping that folder for a link inside Gram's data folder can have a `config.json`
   elsewhere deleted. Such a process could delete it itself.

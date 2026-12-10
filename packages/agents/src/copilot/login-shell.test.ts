@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { copilotShimFile } from "./gh-shim.ts";
 import { prepareCopilotHome } from "./home.ts";
 import { localModel } from "./local-model.testing.ts";
 import { bundledCopilotRuntime, copilotHome } from "./runtime.ts";
@@ -23,7 +22,8 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-const PROBE = 'printf "gh=%s token=%s\\n" "$(command -v gh)" "${GH_TOKEN:-none}"';
+const PROBE =
+  'case "$(command -v gh)" in */copilot-owned-home/gh-shim/gh) w=grams ;; *) w=other ;; esac; printf "gh=%s token=%s\\n" "$w" "${GH_TOKEN:-none}"';
 
 /**
  * A person whose login profile, as `brew shellenv` or a dotfile would, puts their own `gh` first on
@@ -92,7 +92,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
             }),
           ),
         );
-        const expected = `gh=${copilotShimFile(gramHome)} token=none`;
+        const expected = "gh=grams token=none";
         expect(shellOutput).toContain(expected);
         expect(answers.join("\n")).toContain(expected);
       },

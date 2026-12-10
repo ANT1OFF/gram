@@ -1,15 +1,11 @@
 import type { HostFeature } from "@gram/contracts/host";
 
 /**
- * The features this build's host names in its hello, beside its capabilities: all of
- * `ALL_HOST_FEATURES` but `agent-copilot` on Windows, where Gram doesn't run Copilot yet.
+ * The features this build's host names in its hello, beside its capabilities. Not `agent-copilot`:
+ * `gram-host` has no Copilot host yet, so GitHub Copilot runs only on the person's own computer, and
+ * the release whose `gram-host` runs it will name the feature.
  */
-export const hostFeaturesOn = (os: NodeJS.Platform): ReadonlyArray<HostFeature> =>
-  os === "win32"
-    ? ALL_HOST_FEATURES.filter((feature) => feature !== "agent-copilot")
-    : ALL_HOST_FEATURES;
-
-const ALL_HOST_FEATURES: ReadonlyArray<HostFeature> = [
+export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "app-tools-tunnel",
   "account-scope",
   "thread-places",
@@ -28,7 +24,6 @@ const ALL_HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "agent-opencode-sessions",
   "agent-grok",
   "agent-antigravity",
-  "agent-copilot",
   "shared-folders",
   "dream-sessions",
   "stop-going",
@@ -39,6 +34,3 @@ const ALL_HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "session-carry",
   "stop-detached",
 ];
-
-/** What this machine's host names in its hello. */
-export const HOST_FEATURES: ReadonlyArray<HostFeature> = hostFeaturesOn(process.platform);

@@ -17,7 +17,7 @@ import { readCopilotSignIn } from "./account.ts";
 import { summaryOf, transcriptOf } from "./history.ts";
 import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
 import type { CopilotHome, CopilotLaunch } from "./runtime.ts";
-import { openCopilotSession } from "./session.ts";
+import { openCopilotSession, COPILOT_SIGN_IN_MESSAGE } from "./session.ts";
 import { previewOf } from "../session-preview.ts";
 
 const isVariant = Schema.is(ReasoningVariant);
@@ -199,7 +199,7 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
     : new AgentUnavailable({
         agent: "copilot",
         reason: "not-logged-in",
-        message: "Copilot isn't signed in in Gram.",
+        message: COPILOT_SIGN_IN_MESSAGE,
       });
 
   const asSignedIn = (client: CopilotClient) =>
@@ -209,7 +209,7 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
         ? new AgentUnavailable({
             agent: "copilot",
             reason: "third-party-provider",
-            message: "Copilot isn't signed in in Gram.",
+            message: COPILOT_SIGN_IN_MESSAGE,
           })
         : notSignedIn;
     });

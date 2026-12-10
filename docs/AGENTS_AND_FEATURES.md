@@ -384,7 +384,8 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
 where the workspace is at Full autonomy, workers (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads (see
+[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads on
+your own computer (see
 [GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
@@ -613,8 +614,13 @@ Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 
 ## GitHub Copilot
 
-GitHub Copilot runs plain threads: it takes no orchestrator, worker or memory-update role yet. A
-joined machine runs it only from the release whose host names `agent-copilot` in its hello.
+GitHub Copilot runs plain threads, and only in Gram on your own computer, on macOS or Linux. It
+takes no orchestrator, worker or memory-update role yet, joined machines don't run it yet (their
+`gram-host` has no Copilot host, so it doesn't name `agent-copilot`, and a Copilot thread placed on
+one is refused, saying so), and Windows doesn't run it (see below). A Gram server embedded in
+another app (headless) runs no Copilot either: its Settings row says so, and an embedder that
+doesn't want Copilot in its pickers narrows it out with `ShellModels`. On Linux, sign-in has been
+run offline only; a live sign-in has been run on macOS.
 
 Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
 (1.0.123, the one the pinned Copilot SDK 2.0.10 names) as a child process over stdio, which exits
@@ -657,8 +663,11 @@ revoke it in [GitHub's settings, under Applications](https://github.com/settings
 
 Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
 discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
-aren't loaded. Its instructions (`AGENTS.md`, `.github/copilot-instructions.md`) still reach the
-prompt as text. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
+aren't loaded. The runtime reads the folder's instruction files into the prompt as text: `AGENTS.md`,
+`CLAUDE.md` and `GEMINI.md` at the repository root, `.claude/CLAUDE.md`,
+`.github/copilot-instructions.md` and `.github/instructions/*.instructions.md`. Nothing in them runs,
+and none from your home folder, a parent folder, a subfolder, `.github/agents` or `.github/skills`
+is read. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
 in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
 folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
 the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.

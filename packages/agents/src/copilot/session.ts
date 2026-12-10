@@ -97,7 +97,7 @@ export const COPILOT_TOOLS = {
 export const COPILOT_APP_TOOLS_SERVER = "gram";
 
 export const COPILOT_SIGN_IN_MESSAGE =
-  "Copilot isn't signed in in Gram. Sign in to GitHub Copilot from Gram's settings.";
+  "GitHub Copilot isn't signed in in Gram. Sign in under Settings → Agents → GitHub Copilot.";
 
 export interface CopilotSessionDeps {
   /** The runtime, home and environment; the working folder is the session's. */

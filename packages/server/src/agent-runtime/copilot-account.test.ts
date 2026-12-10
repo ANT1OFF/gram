@@ -211,6 +211,19 @@ describe("Copilot's sign-in in Gram", () => {
     expect(copilotUserCacheFiles(at.home).filter((file) => existsSync(file))).toEqual([]);
   });
 
+  it("deletes nothing through a linked cache folder on sign-out, and names the link", async () => {
+    const at = world();
+    const outside = mkdtempSync(join(tmpdir(), "gram-copilot-persons-cache-"));
+    folders.push(outside);
+    const persons = join(outside, "copilot-user-cache.json");
+    writeFileSync(persons, '{"login":"the-persons-own"}');
+    symlinkSync(outside, join(at.home.root, "cache"));
+    expect(copilotHomeProblem(at.home)).toContain(join(at.home.root, "cache"));
+    writeCopilotSignIn(at.home, { login: "octo-test", host: "github.com", at: 1 });
+    await run(Effect.flatMap(accountsOf(at), (accounts) => accounts.signOut));
+    expect(existsSync(persons)).toBe(true);
+  });
+
   it("deletes the sign-in's file itself when there is no runtime to sign out on", async () => {
     const at = world({}, false);
     writeFileSync(at.home.credentialFile, "{}");

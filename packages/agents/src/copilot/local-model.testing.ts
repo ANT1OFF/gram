@@ -9,14 +9,15 @@ const chunk = (choice: Json) =>
   `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`;
 
 /**
- * A local OpenAI-style model for the pinned runtime: its first answer runs `command` through the
- * agent's `bash` tool, its second says "done". `answers` collects what the tool told the model.
+ * A local OpenAI-style model for the pinned runtime: it runs `command` through the agent's `bash`
+ * tool until the conversation holds the tool's result, then says "done". It answers from what it is
+ * sent, not from how many requests came before, so a request the runtime retries or adds gets the
+ * same answer. `answers` collects what the tool told the model.
  * Every session the runtime opens while it runs is signed in as Gram's (`getAuthStatus`) and talks to
  * it; `opened` holds those sessions. No network, no sign-in. Close `server` when done.
  */
 export const localModel = async (command: string) => {
   const answers: Array<string> = [];
-  let calls = 0;
   const server: Server = createServer((req, res) => {
     let text = "";
     req.on("data", (part: Buffer) => (text += part.toString("utf8")));
@@ -27,9 +28,9 @@ export const localModel = async (command: string) => {
       }
       const messages =
         (JSON.parse(text || "{}") as { messages?: ReadonlyArray<Json> }).messages ?? [];
-      for (const message of messages)
-        if (message["role"] === "tool") answers.push(JSON.stringify(message["content"]));
-      const call = calls++ === 0;
+      const results = messages.filter((message) => message["role"] === "tool");
+      for (const message of results) answers.push(JSON.stringify(message["content"]));
+      const call = results.length === 0;
       const delta = call
         ? {
             role: "assistant",
