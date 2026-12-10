@@ -35,6 +35,7 @@ const PATCH: Record<AgentKind, (on: boolean) => SettingsPatch> = {
   opencode: () => ({}),
   grok: () => ({}),
   antigravity: () => ({}),
+  copilot: () => ({}),
 };
 
 type Surface = keyof CodexSurfaces;

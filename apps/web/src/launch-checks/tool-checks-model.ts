@@ -11,8 +11,11 @@ import { agentLabel } from "@/agents/agent-label";
 
 import { isOlderVersion } from "./issues";
 
-/** The agents Gram runs itself, whose CLIs the launch checks look for. */
-export type Harness = AgentKind;
+/**
+ * The agents Gram runs itself, whose CLIs the launch checks look for. GitHub Copilot's runtime is
+ * Gram's own, pinned and fetched by Gram, so there is no CLI of the person's to look for.
+ */
+export type Harness = Exclude<AgentKind, "copilot">;
 export const HARNESSES: readonly Harness[] = ["claude", "codex", "antigravity", "grok", "opencode"];
 
 /**

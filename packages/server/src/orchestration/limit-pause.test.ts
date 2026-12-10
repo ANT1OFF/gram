@@ -3,6 +3,7 @@ import {
   DEFAULT_CHARTER,
   LIMIT_PAUSE_TOOL,
   serializeDigest,
+  type LimitRecord,
   type OrchestrationDigest,
   type ThreadId,
 } from "@gram/contracts";
@@ -16,7 +17,13 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
-import { subscriptionAgents } from "./limit-pause.ts";
+import {
+  agentStopped,
+  holdingLimit,
+  limitReached,
+  subscriptionAgents,
+  subscriptionLimits,
+} from "./limit-pause.ts";
 import { Orchestration } from "./service.ts";
 import {
   makeWorld,
@@ -350,5 +357,43 @@ describe("subscriptionAgents", () => {
     expect([
       ...subscriptionAgents({ workerModels: [{ tier: "top", agent: "claude" }] }, undefined),
     ]).toEqual(["claude"]);
+  });
+});
+
+describe("a Copilot quota that stops only some models", () => {
+  const NOW = Date.UTC(2026, 11, 10);
+  const RESET = Date.UTC(2027, 0, 1);
+  const copilot = (quota: string, extra: Partial<LimitRecord>): LimitRecord => ({
+    agent: "copilot",
+    window: "monthly",
+    quota,
+    status: "allowed",
+    utilization: 0,
+    resetsAt: RESET,
+    at: NOW,
+    samples: [],
+    ...extra,
+  });
+  const chat = copilot("chat", {});
+  const premium = copilot("premium_interactions", {
+    scope: "models",
+    status: "rejected",
+    utilization: 1,
+  });
+
+  it("holds no brief and stops no worker, while its account's own quota has room", () => {
+    const limits = subscriptionLimits([chat, premium], new Set(["copilot"]), NOW);
+    expect(limits).toEqual([chat]);
+    expect(holdingLimit(limits, undefined)).toBeUndefined();
+    expect(holdingLimit(limits, 90)).toBeUndefined();
+    expect(limitReached(limits)).toBeUndefined();
+    expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(false);
+  });
+
+  it("the account's own monthly quota at its limit still holds and stops", () => {
+    const full = { ...chat, status: "rejected" as const, utilization: 1 };
+    const limits = subscriptionLimits([full, premium], new Set(["copilot"]), NOW);
+    expect(holdingLimit(limits, undefined)).toEqual(full);
+    expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(true);
   });
 });

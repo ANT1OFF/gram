@@ -1,5 +1,5 @@
 import type { AgentKind } from "@gram/contracts";
-import { Plug } from "lucide-react";
+import { Bot, Plug } from "lucide-react";
 import type { ComponentType } from "react";
 
 import { cn } from "@/lib/utils";
@@ -34,6 +34,7 @@ export const AGENT_DISPLAY: Readonly<Record<AgentKind, AgentDisplay>> = {
     icon: AntigravityMark,
     tone: "text-provider-google",
   },
+  copilot: { label: AGENT_LABEL.copilot, icon: Bot, tone: "text-foreground" },
 };
 
 const displayOf = (agent: string): AgentDisplay | undefined =>

@@ -26,6 +26,7 @@ const AGENT: Readonly<Record<AgentKind, { readonly name: string; readonly short:
   opencode: { name: "OpenCode", short: "OpenCode" },
   grok: { name: "Grok Build", short: "Grok" },
   antigravity: { name: "Antigravity", short: "Antigravity" },
+  copilot: { name: "GitHub Copilot", short: "Copilot" },
 };
 
 /** The recent turns' budget, in tokens (characters over four). */
