@@ -1,13 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, relative, sep } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import type { DatabaseSync as Database } from "node:sqlite";
 import { errnoCode, fieldsOf } from "@gram/contracts";
+import { isInside, tryRealPathSync } from "@gram/git";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-
-import { makeKeyedLock } from "../git/keyed-lock.ts";
+import type * as Scope from "effect/Scope";
 import { sha256File } from "./store.ts";
 
 interface TreeEntry {
@@ -89,7 +91,13 @@ const busy = (error: unknown) =>
     `${errnoCode(error) ?? ""} ${String(fieldsOf(error).get("errstr") ?? "")} ${String(error)}`,
   );
 
-const sqliteLock = (path: string, mode: "exclusive" | "shared"): Database | undefined => {
+const closeQuietly = (db: Database) => {
+  try {
+    db.close();
+  } catch (_alreadyClosed) {}
+};
+
+const tryLock = (path: string, mode: "exclusive" | "shared"): Database | undefined => {
   let db: Database | undefined;
   try {
     db = new (databaseSync())(path, { timeout: 0 });
@@ -101,102 +109,210 @@ const sqliteLock = (path: string, mode: "exclusive" | "shared"): Database | unde
     }
     return db;
   } catch (error) {
-    try {
-      db?.close();
-    } catch (_alreadyClosed) {}
+    if (db !== undefined) closeQuietly(db);
     if (busy(error)) return undefined;
     throw error;
   }
 };
 
-const closeQuietly = (db: Database) => {
-  try {
-    db.close();
-  } catch (_alreadyClosed) {}
+/** A lock in a Copilot runtime store couldn't be taken: why, in words for the person. */
+export class StoreLockFailed extends Data.TaggedError("StoreLockFailed")<{
+  readonly message: string;
+  /** The store's filesystem can't be trusted to lock: no wait or retry will change that. */
+  readonly unlockable?: true;
+}> {}
+
+/** Installs and prunes, one at a time in a store, across every Gram process: held exclusively. */
+export const INSTALL_LOCK = "install.lock";
+/** Held shared by every session running from the store; prune runs only when none does. */
+export const IN_USE_LOCK = "in-use.lock";
+
+const LOCK_POLL_MS = 250;
+const INSTALL_WAIT_MS = 15 * 60_000;
+const IN_USE_WAIT_MS = 30_000;
+
+const LOCAL_LINUX_FILESYSTEMS = new Set([
+  "ext2",
+  "ext3",
+  "ext4",
+  "xfs",
+  "btrfs",
+  "f2fs",
+  "zfs",
+  "bcachefs",
+  "jfs",
+  "nilfs2",
+  "tmpfs",
+  "ramfs",
+  "overlay",
+]);
+
+export interface Mount {
+  readonly mount: string;
+  readonly type: string;
+  readonly local: boolean;
+}
+
+/** `/proc/self/mountinfo`'s mounts; a filesystem is local only if it is one Linux keeps on this machine. */
+export const linuxMounts = (mountinfo: string): ReadonlyArray<Mount> =>
+  mountinfo.split("\n").flatMap((line) => {
+    const [left, right] = line.split(" - ");
+    const mount = left?.split(" ")[4];
+    const type = right?.split(" ")[0];
+    if (mount === undefined || type === undefined) return [];
+    const path = mount.replace(/\\([0-7]{3})/g, (_, code: string) =>
+      String.fromCharCode(Number.parseInt(code, 8)),
+    );
+    return [{ mount: path, type, local: LOCAL_LINUX_FILESYSTEMS.has(type) }];
+  });
+
+/** `mount`'s lines on a Mac: `<device> on <path> (<type>, <flags>…)`; `local` is macOS's own flag. */
+export const macMounts = (output: string): ReadonlyArray<Mount> =>
+  output.split("\n").flatMap((line) => {
+    const match = /^.+? on (.+) \(([^)]*)\)$/.exec(line);
+    if (match === null) return [];
+    const flags = match[2]!.split(",").map((flag) => flag.trim());
+    return [{ mount: match[1]!, type: flags[0] ?? "", local: flags.includes("local") }];
+  });
+
+/**
+ * Why store folder `dir` can't be trusted to lock files between Gram processes, or `undefined`
+ * when it can: on Linux and macOS it must be on a local filesystem (a network home's SMB or NFS can
+ * report a lock taken without holding it), on Windows not on a network share. SQLite's locks, which
+ * keep installs one at a time and a running runtime from being removed, rely on it.
+ */
+export const storeFilesystemProblem = (
+  dir: string,
+  platform: NodeJS.Platform = process.platform,
+  mounts: () => ReadonlyArray<Mount> = () => readMounts(platform),
+): string | undefined => {
+  const refused = (what: string) =>
+    `Gram's Copilot runtime folder (${dir}) is on ${what}, where Gram can't rely on file locks between its windows, so it won't install there. Keep Gram's data folder on a local disk.`;
+  if (platform === "win32")
+    return dir.startsWith("\\\\") || dir.startsWith("//") ? refused("a network share") : undefined;
+  if (platform !== "linux" && platform !== "darwin") return refused("a system Gram doesn't know");
+  const real = tryRealPathSync(dir);
+  if (real === undefined) return refused("a folder Gram can't resolve");
+  const mount = mounts()
+    .filter((each) => isInside(each.mount, real))
+    .toSorted((a, b) => b.mount.length - a.mount.length)[0];
+  if (mount === undefined) return refused("a filesystem Gram can't identify");
+  return mount.local ? undefined : refused(`a ${mount.type} filesystem`);
 };
 
-const inProcess = makeKeyedLock<string>();
-
-const OTHER_INSTALL_WAIT_MS = 15 * 60_000;
-const LOCK_POLL_MS = 250;
-
-/** The lock file that makes installs into store `dir` one at a time. */
-export const INSTALL_LOCK = "install.lock";
-
-const takeInstallLock = async (lock: string, signal: AbortSignal): Promise<Database> => {
-  const giveUpAt = Date.now() + OTHER_INSTALL_WAIT_MS;
-  for (;;) {
-    const db = sqliteLock(lock, "exclusive");
-    if (db !== undefined) return db;
-    if (Date.now() > giveUpAt) throw new Error("another Gram has been installing it for too long");
-    await sleep(LOCK_POLL_MS, undefined, { signal });
+const readMounts = (platform: NodeJS.Platform): ReadonlyArray<Mount> => {
+  try {
+    return platform === "linux"
+      ? linuxMounts(readFileSync("/proc/self/mountinfo", "utf8"))
+      : macMounts(execFileSync("/sbin/mount", { encoding: "utf8", timeout: 5_000 }));
+  } catch {
+    return [];
   }
 };
 
+const checked = new Map<string, string | undefined>();
+
+const storeLockable = (dir: string, problemOf?: (dir: string) => string | undefined) =>
+  Effect.promise(async () => {
+    await mkdir(dir, { recursive: true });
+    if (problemOf !== undefined) return problemOf(dir);
+    if (!checked.has(dir)) checked.set(dir, storeFilesystemProblem(dir));
+    return checked.get(dir);
+  }).pipe(
+    Effect.flatMap((problem) =>
+      problem === undefined
+        ? Effect.void
+        : Effect.fail(new StoreLockFailed({ message: problem, unlockable: true })),
+    ),
+  );
+
+const holdLockForScope = (
+  path: string,
+  mode: "exclusive" | "shared",
+  waitMs: number,
+  waiting?: () => void,
+): Effect.Effect<void, StoreLockFailed, Scope.Scope> =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const giveUpAt = Date.now() + waitMs;
+      for (let tries = 0; ; tries++) {
+        const db = yield* Effect.try({
+          try: () => tryLock(path, mode),
+          catch: (error) =>
+            new StoreLockFailed({
+              message: `couldn't lock ${path}: ${error instanceof Error ? error.message : String(error)}`,
+            }),
+        });
+        if (db !== undefined) {
+          yield* Effect.addFinalizer(() => Effect.sync(() => closeQuietly(db)));
+          return;
+        }
+        if (tries === 0) waiting?.();
+        if (Date.now() >= giveUpAt)
+          return yield* new StoreLockFailed({
+            message: "another Gram has held Copilot's runtime folder for too long",
+          });
+        yield* restore(Effect.sleep(LOCK_POLL_MS));
+      }
+    }),
+  );
+
 /**
- * Runs `effect` as the only install in store `dir`: one at a time in this process (a keyed lock),
- * and one at a time across Gram processes (`INSTALL_LOCK`, held as SQLite's exclusive lock, which
- * the kernel frees when its holder ends, so a crashed install never blocks the next and no lock is
- * ever taken over).
+ * Runs `effect` as the only install (or prune) in store `dir` across every Gram process, in this
+ * one too: `INSTALL_LOCK`, held as SQLite's exclusive lock, which the kernel frees when its holder
+ * ends, so nothing is ever taken over. Refused on a store whose filesystem can't be trusted to lock
+ * (`storeFilesystemProblem`). Cancelling while it waits stops at once; `effect` decides for itself
+ * which of its steps may be cancelled, and the lock is held until it has settled.
  */
 export const withInstallLock = <A, E, R>(
   dir: string,
   effect: Effect.Effect<A, E, R>,
-  onBusy: (message: string) => E,
-): Effect.Effect<A, E, R> =>
-  inProcess.withLock(
-    dir,
-    Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: async (signal) => {
-          await mkdir(dir, { recursive: true });
-          return await takeInstallLock(join(dir, INSTALL_LOCK), signal);
-        },
-        catch: (error) =>
-          onBusy(
-            `couldn't take the install lock: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-      }),
-      () => effect,
-      (db) => Effect.sync(() => closeQuietly(db)),
-    ),
+  options: {
+    /** Hears of the first time another holder made it wait. */
+    readonly waiting?: () => void;
+    /** In place of `storeFilesystemProblem`, for tests. */
+    readonly problem?: (dir: string) => string | undefined;
+  } = {},
+): Effect.Effect<A, E | StoreLockFailed, Exclude<R, Scope.Scope>> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* storeLockable(dir, options.problem);
+      yield* holdLockForScope(
+        join(dir, INSTALL_LOCK),
+        "exclusive",
+        INSTALL_WAIT_MS,
+        options.waiting,
+      );
+      return yield* effect;
+    }),
   );
 
-/** The lease file beside tree folder `tree`, which every process running from it holds shared. */
-export const leaseFileOf = (tree: string): string => `${tree}.lease`;
+/**
+ * Marks the store in use for the current scope, as every session running from it does: a shared
+ * lock on `IN_USE_LOCK`, which any number of sessions in any number of Gram processes hold at once.
+ */
+export const holdStoreInUse = (dir: string): Effect.Effect<void, StoreLockFailed, Scope.Scope> =>
+  storeLockable(dir).pipe(
+    Effect.andThen(holdLockForScope(join(dir, IN_USE_LOCK), "shared", IN_USE_WAIT_MS)),
+  );
 
 /**
- * Holds the tree at `tree` for a session running from it, until `release`: a shared lock on its
- * lease file, which any number of sessions in any number of Gram processes hold at once and the
- * kernel frees when a process ends. `pruneTreeUnlessHeld` never removes a tree held this way.
+ * Runs `prune` only if no session in any Gram process is running from the store, keeping it that
+ * way while it runs; resolves whether it ran. Call it holding `withInstallLock`.
  */
-export const holdTree = (tree: string): { readonly release: () => void } => {
-  const db = sqliteLock(leaseFileOf(tree), "shared");
-  if (db === undefined) throw new Error("the runtime is being removed");
-  let released = false;
-  return {
-    release: () => {
-      if (released) return;
-      released = true;
-      closeQuietly(db);
-    },
-  };
-};
-
-/**
- * Removes the tree at `tree` unless a session holds it (`holdTree`), here or in another Gram
- * process, holding its lease exclusively while it does, so no session can take it meanwhile.
- * Resolves whether it removed it.
- */
-export const pruneTreeUnlessHeld = async (tree: string): Promise<boolean> => {
-  const lease = leaseFileOf(tree);
-  const db = sqliteLock(lease, "exclusive");
-  if (db === undefined) return false;
-  try {
-    await rm(tree, { recursive: true, force: true, maxRetries: 3 });
-  } finally {
-    closeQuietly(db);
-  }
-  await rm(lease, { force: true }).catch(() => undefined);
-  return true;
-};
+export const whileStoreUnused = (dir: string, prune: Effect.Effect<void>): Effect.Effect<boolean> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const db = yield* Effect.sync(() => {
+        try {
+          return tryLock(join(dir, IN_USE_LOCK), "exclusive");
+        } catch {
+          return undefined;
+        }
+      });
+      if (db === undefined) return false;
+      yield* Effect.addFinalizer(() => Effect.sync(() => closeQuietly(db)));
+      yield* prune;
+      return true;
+    }),
+  ).pipe(Effect.uninterruptible);

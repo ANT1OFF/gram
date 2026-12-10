@@ -3,7 +3,7 @@ import { appendFile, open, rm } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Effect from "effect/Effect";
 
-import { holdTree, withInstallLock } from "./copilot-tree.ts";
+import { holdStoreInUse, withInstallLock } from "./copilot-tree.ts";
 
 const inside = async (target: string, log: string, holdMs: string) => {
   const marker = `${target}/inside`;
@@ -22,8 +22,8 @@ const inside = async (target: string, log: string, holdMs: string) => {
 /**
  * A second Gram process, for tests: `install <store> <log> <holdMs>` takes the store's install lock,
  * marks itself inside (failing to if another holder is inside too), holds it for `holdMs` and logs
- * `entered`, `overlap` or `left`; `hold-install <store>` and `hold-tree <tree>` take the install
- * lock or a tree's lease, print `held`, and keep it until killed.
+ * `entered`, `overlap` or `left` (printing `waiting` if it had to); `hold-install <store>` and `hold-in-use <store>` take the
+ * install lock or mark the store in use, print `held`, and keep it until killed.
  */
 export const runTreeChild = async (
   mode: string,
@@ -36,7 +36,7 @@ export const runTreeChild = async (
       withInstallLock(
         target,
         Effect.promise(() => inside(target, log, holdMs)),
-        (message) => message,
+        { waiting: () => process.stdout.write("waiting\n") },
       ),
     );
   if (mode === "hold-install")
@@ -47,14 +47,21 @@ export const runTreeChild = async (
           process.stdout.write("held\n");
           await sleep(10 * 60_000);
         }),
-        (message) => message,
       ),
     );
-  if (mode === "hold-tree") {
-    holdTree(target);
-    process.stdout.write("held\n");
-    await sleep(10 * 60_000);
-  }
+  if (mode === "hold-in-use")
+    await Effect.runPromise(
+      Effect.scoped(
+        holdStoreInUse(target).pipe(
+          Effect.andThen(
+            Effect.promise(async () => {
+              process.stdout.write("held\n");
+              await sleep(10 * 60_000);
+            }),
+          ),
+        ),
+      ),
+    );
 };
 
 await runTreeChild(...(process.argv.slice(2) as [string, string, string?, string?]));

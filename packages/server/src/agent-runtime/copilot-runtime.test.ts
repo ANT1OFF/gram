@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   linkSync,
@@ -18,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { ProcSpawnError, type ProcShape } from "@gram/git";
 import {
   COPILOT_RUNTIME_VERSION as AGENTS_RUNTIME,
@@ -39,8 +42,15 @@ import {
   withheldFromCopilotFetch,
   type CopilotRuntimeDeps,
 } from "./copilot-runtime.ts";
-import { INSTALL_LOCK } from "./copilot-tree.ts";
-import { makeRuntimeStore } from "./store.ts";
+import {
+  INSTALL_LOCK,
+  linuxMounts,
+  macMounts,
+  storeFilesystemProblem,
+  withInstallLock,
+  type Mount,
+} from "./copilot-tree.ts";
+import { makeRuntimeStore, type RuntimeStore } from "./store.ts";
 import { tarGz, type Entry } from "./tar.testing.ts";
 import type { Downloader } from "./transaction.ts";
 
@@ -57,7 +67,7 @@ afterEach(() => {
 });
 
 /** Another Gram process (`copilot-tree-child.testing.ts`), resolved `held` once it holds `target`. */
-const child = (mode: "hold-install" | "hold-tree", target: string) => {
+const child = (mode: "hold-install" | "hold-in-use", target: string) => {
   const script = join(import.meta.dirname, "copilot-tree-child.testing.ts");
   const spawned = spawn(process.execPath, [script, mode, target], {
     stdio: ["ignore", "pipe", "inherit"],
@@ -265,11 +275,10 @@ describe("fetching Copilot's runtime", () => {
     expect(otherEndedFirst).toBe(true);
   });
 
-  it("never removes a tree a session holds in another Gram process", async () => {
-    const { deps, pins } = world(copilotPackage());
+  it("removes no tree while a session in another Gram process runs from the store", async () => {
+    const { deps, store, pins } = world(copilotPackage());
     const first = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
-    const tree = join(first, "../../..");
-    const other = child("hold-tree", tree);
+    const other = child("hold-in-use", store.dir);
     await other.held;
     for (let round = 0; round < 3; round++) {
       const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
@@ -278,11 +287,12 @@ describe("fetching Copilot's runtime", () => {
     expect(existsSync(first)).toBe(true);
     other.process.kill("SIGKILL");
     await new Promise((ended) => other.process.once("exit", ended));
-    await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    const last = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
     expect(existsSync(first)).toBe(false);
+    expect(readdirSync(join(last, "../../../.."))).toHaveLength(1);
   });
 
-  it("never removes a tree a session in this process holds, however often it is reinstalled", async () => {
+  it("removes no tree while a session in this process runs from the store", async () => {
     const { deps, pins } = world(copilotPackage());
     const trees: Array<string> = [];
     await Effect.runPromise(
@@ -302,6 +312,110 @@ describe("fetching Copilot's runtime", () => {
     expect(new Set(trees).size).toBe(3);
     await Effect.runPromise(ensureCopilotRuntime(deps, pins));
     expect(existsSync(trees[0]!)).toBe(false);
+  });
+
+  it("holds nothing when it finds no runtime to lease, so a later install can prune", async () => {
+    const { deps, pins } = world(copilotPackage());
+    const first = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          expect(yield* leaseInstalledCopilotRuntime(deps.store, "darwin-x64")).toBeUndefined();
+          writeFileSync(join(first, "../runtime.node"), "damaged");
+          yield* ensureCopilotRuntime(deps, pins);
+          expect(existsSync(first)).toBe(false);
+        }),
+      ),
+    );
+  });
+
+  it("holds the install lock, after a cancel, until its selection is written", async () => {
+    const { deps, store, pins } = world(copilotPackage());
+    const log = join(dir, "order.log");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let writing!: () => void;
+    const writeStarted = new Promise<void>((resolve) => (writing = resolve));
+    const gated: RuntimeStore = {
+      ...store,
+      writeActive: async (record) => {
+        writing();
+        await gate;
+        await store.writeActive(record);
+        appendFileSync(log, "published\n");
+      },
+    };
+    const script = join(import.meta.dirname, "copilot-tree-child.testing.ts");
+    let exited: Promise<unknown> = Promise.resolve();
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const install = yield* Effect.forkScoped(
+            ensureCopilotRuntime({ ...deps, store: gated }, pins),
+          );
+          yield* Effect.promise(() => writeStarted);
+          const cancelled = yield* Effect.forkScoped(Fiber.interrupt(install));
+          const other = spawn(process.execPath, [script, "install", store.dir, log, "0"], {
+            stdio: ["ignore", "pipe", "inherit"],
+          });
+          children.push(other);
+          exited = new Promise((ended) => other.once("exit", ended));
+          yield* Effect.promise(() =>
+            Promise.race([
+              exited,
+              new Promise<void>((resolve) =>
+                other.stdout.on("data", (bytes: Buffer) => {
+                  if (bytes.toString("utf8").includes("waiting")) resolve();
+                }),
+              ),
+            ]),
+          );
+          release();
+          yield* Fiber.join(cancelled);
+        }),
+      ),
+    );
+    await exited;
+    const order = readFileSync(log, "utf8").trim().split("\n");
+    expect(order.map((line) => line.split(" ")[0])).toEqual(["published", "entered", "left"]);
+    const found = await Effect.runPromise(installedCopilotRuntime(store, PLATFORM));
+    expect(found !== undefined && existsSync(found)).toBe(true);
+  });
+
+  it("stops waiting for another Gram's install the moment it is cancelled", async () => {
+    const { store } = world(copilotPackage());
+    mkdirSync(store.dir, { recursive: true });
+    const other = child("hold-install", store.dir);
+    await other.held;
+    let saidWaiting!: () => void;
+    const waiting = new Promise<void>((resolve) => (saidWaiting = resolve));
+    const ran: Array<string> = [];
+    const stopped = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const waiter = yield* Effect.forkScoped(
+            withInstallLock(
+              store.dir,
+              Effect.sync(() => ran.push("ran")),
+              {
+                waiting: saidWaiting,
+              },
+            ),
+          );
+          yield* Effect.promise(() => waiting);
+          return yield* Fiber.interrupt(waiter).pipe(Effect.timeoutOption(2_000));
+        }),
+      ),
+    );
+    expect(Option.isSome(stopped)).toBe(true);
+    expect(ran).toEqual([]);
+  });
+
+  it("refuses to install on a store whose filesystem can't be trusted to lock", async () => {
+    const { deps, fetches, pins } = world(copilotPackage());
+    const exit = await ensure({ ...deps, filesystemProblem: () => "on a smbfs filesystem" }, pins);
+    expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/unlockable-store|smbfs/);
+    expect(fetches).toEqual([]);
   });
 
   it("refuses a package whose bytes aren't the pinned ones, whatever the registry says", async () => {
@@ -438,5 +552,52 @@ describe("the install lock across Gram processes", () => {
     expect(seen.filter((each) => each === "entered")).toHaveLength(4);
     for (let at = 0; at < seen.length; at += 2)
       expect(seen.slice(at, at + 2)).toEqual(["entered", "left"]);
+  });
+});
+
+const on = (mounts: ReadonlyArray<Mount>) => () => mounts;
+
+describe("which stores Gram installs into", () => {
+  const linux = [
+    "22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw",
+    "40 22 0:44 / /home/someone rw,relatime shared:2 - nfs4 server:/home/someone rw",
+    "41 22 0:45 / /mnt/with\\040space rw shared:3 - cifs //server/share rw",
+  ].join("\n");
+  const mac = [
+    "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+    "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)",
+    "//someone@server/home on /Users/someone (smbfs, nodev, nosuid, mounted by someone)",
+  ].join("\n");
+
+  it("reads Linux's and macOS's mount tables, local or not", () => {
+    expect(linuxMounts(linux)).toEqual([
+      { mount: "/", type: "ext4", local: true },
+      { mount: "/home/someone", type: "nfs4", local: false },
+      { mount: "/mnt/with space", type: "cifs", local: false },
+    ]);
+    expect(macMounts(mac).map((each) => [each.mount, each.local])).toEqual([
+      ["/", true],
+      ["/System/Volumes/Data", true],
+      ["/Users/someone", false],
+    ]);
+  });
+
+  it("refuses a store on a network filesystem or share, and takes a local one", () => {
+    const here = mkdtempSync(join(tmpdir(), "gram-copilot-fs-"));
+    dir = here;
+    expect(
+      storeFilesystemProblem(here, "linux", on([{ mount: "/", type: "nfs4", local: false }])),
+    ).toMatch(/nfs4 filesystem/);
+    expect(
+      storeFilesystemProblem(here, "linux", on([{ mount: "/", type: "ext4", local: true }])),
+    ).toBeUndefined();
+    expect(storeFilesystemProblem("\\\\server\\share\\Gram", "win32")).toMatch(/network share/);
+    expect(storeFilesystemProblem("C:\\Users\\me\\AppData\\Local\\Gram", "win32")).toBeUndefined();
+    expect(storeFilesystemProblem(here, "linux", on([]))).toMatch(/can't identify/);
+  });
+
+  it("finds this machine's own test folder local", () => {
+    dir = mkdtempSync(join(tmpdir(), "gram-copilot-fs-"));
+    expect(storeFilesystemProblem(dir)).toBeUndefined();
   });
 });

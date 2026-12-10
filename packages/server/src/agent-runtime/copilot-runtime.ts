@@ -6,17 +6,18 @@ import { join } from "node:path";
 import { isStrictlyInside, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import type * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 
 import {
-  holdTree,
-  pruneTreeUnlessHeld,
+  holdStoreInUse,
   treeDigest,
   treeIntact,
+  whileStoreUnused,
   withInstallLock,
 } from "./copilot-tree.ts";
 import { RELEASE_AGE_MS } from "./gate.ts";
-import { hashFile, type ActiveRecord, type RuntimeReceipt, type RuntimeStore } from "./store.ts";
+import { hashFile, type RuntimeReceipt, type RuntimeStore } from "./store.ts";
 import { npmPackDownloader } from "./npm-pack.ts";
 import { extractTarGz, UnsafeArchive } from "./tar.ts";
 import { RuntimeInstallFailed, RuntimeRefused, type Downloader } from "./transaction.ts";
@@ -268,6 +269,8 @@ export interface CopilotRuntimeDeps {
   /** This machine's platform (`copilotPlatform`). */
   readonly platform: string | undefined;
   readonly now: () => number;
+  /** In place of `storeFilesystemProblem`, for tests. */
+  readonly filesystemProblem?: (dir: string) => string | undefined;
 }
 
 const packageJsonOf = async (root: string) => {
@@ -303,43 +306,44 @@ export const installedCopilotRuntime = (
   installedCopilotReceipt(store, platform).pipe(Effect.map((found) => found?.executable));
 
 /**
- * The selected runtime, held for a session for as long as the scope lasts (`holdTree`: no install
- * in any Gram process removes it meanwhile) and checked whole only once held, so nothing can be
- * pruned between the check and the start. `undefined`, holding nothing, when none is installed
- * whole for `platform`.
+ * The selected runtime, for a session to start, with the store marked in use for as long as the
+ * scope lasts (`holdStoreInUse`): no install in any Gram process prunes a tree meanwhile, so it is
+ * checked whole only once held, and nothing can remove it between the check and the start.
+ * `undefined`, holding nothing, when none is installed whole for `platform`.
  */
 export const leaseInstalledCopilotRuntime = (
   store: RuntimeStore,
   platform: string | undefined = copilotPlatform(),
 ): Effect.Effect<string | undefined, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const { current } = yield* Effect.promise(() => store.readActive());
-    if (!isCopilotReceipt(current)) return undefined;
-    const held = yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        try {
-          return holdTree(treeDir(store, current));
-        } catch {
-          return undefined;
-        }
+    const lease = yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+        return scope;
       }),
-      (lease) => Effect.sync(() => lease?.release()),
     );
-    if (held === undefined) return undefined;
-    const found = yield* installedCopilotReceipt(store, platform);
-    if (found?.receipt.tree !== current.tree) return undefined;
-    return found.executable;
+    const held = yield* holdStoreInUse(store.dir).pipe(Scope.provide(lease), Effect.result);
+    const found =
+      held._tag === "Success" ? yield* installedCopilotReceipt(store, platform) : undefined;
+    if (found === undefined) yield* Scope.close(lease, Exit.void);
+    return found?.executable;
   });
 
 /**
  * The pinned Copilot runtime, installed in Gram's store if it isn't already: fetched with the
  * person's own `npm pack` (their registry, auth and proxy), held back for `RELEASE_AGE_MS` after it
  * was published, checked against the pinned SHA-512 integrity, unpacked with limits into a tree of
- * its own, checked for the package and version it should be, digested whole, and smoke-tested
- * before it is selected. Resolves to its executable. One install runs at a time per store, across
- * Gram processes too (`withInstallLock`), and each re-reads the selection first, so a second caller
- * reuses the first one's install. A tree that is selected, was selected before it, or is held by a
- * session in any Gram process (`leaseInstalledCopilotRuntime`) is never removed.
+ * its own, checked for the package and version it should be, digested whole, smoke-tested, and only
+ * then selected (`active.json`, written beside and renamed into place). Resolves to its executable.
+ *
+ * One install runs at a time per store, across every Gram process (`withInstallLock`); each
+ * re-reads the selection first, so a second caller reuses the first one's install. Cancelling stops
+ * a wait for the lock or the download; every other step runs to its end, holding the lock, so no
+ * half-published tree or late prune outlives a cancelled install. Trees other than the selected
+ * one are removed only while no session in any Gram process runs from the store
+ * (`whileStoreUnused`); until then they stay. Refused outright on a store whose filesystem can't be
+ * trusted to lock (`storeFilesystemProblem`).
  */
 export const ensureCopilotRuntime = (
   deps: CopilotRuntimeDeps,
@@ -347,69 +351,78 @@ export const ensureCopilotRuntime = (
 ): Effect.Effect<string, RuntimeRefused | RuntimeInstallFailed> =>
   withInstallLock(
     deps.store.dir,
-    Effect.gen(function* () {
-      const installed = yield* installedCopilotRuntime(deps.store, deps.platform);
-      if (installed !== undefined) return installed;
-      const wanted = packages.find((each) => each.platform === deps.platform);
-      if (wanted === undefined)
-        return yield* new RuntimeRefused({
-          reason: "wrong-platform",
-          message: "Gram has no Copilot runtime for this machine.",
-        });
-      const eligibleAt = Date.parse(wanted.publishedAt) + RELEASE_AGE_MS;
-      if (!(deps.now() >= eligibleAt))
-        return yield* new RuntimeRefused({
-          reason: "too-new",
-          message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
-        });
-      return yield* Effect.acquireUseRelease(
-        Effect.tryPromise({
-          try: () => deps.store.makeStaging(),
-          catch: (error) =>
-            fail("download", `couldn't create the staging folder: ${describe(error)}`),
-        }),
-        (staging) => stageCopilot(deps, wanted, staging),
-        (staging) =>
-          Effect.promise(() => rm(staging, { recursive: true, force: true, maxRetries: 5 })),
-      );
-    }),
-    (message) => fail("download", message),
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const installed = yield* installedCopilotRuntime(deps.store, deps.platform);
+        if (installed !== undefined) return installed;
+        const wanted = packages.find((each) => each.platform === deps.platform);
+        if (wanted === undefined)
+          return yield* new RuntimeRefused({
+            reason: "wrong-platform",
+            message: "Gram has no Copilot runtime for this machine.",
+          });
+        const eligibleAt = Date.parse(wanted.publishedAt) + RELEASE_AGE_MS;
+        if (!(deps.now() >= eligibleAt))
+          return yield* new RuntimeRefused({
+            reason: "too-new",
+            message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
+          });
+        return yield* Effect.acquireUseRelease(
+          Effect.tryPromise({
+            try: () => deps.store.makeStaging(),
+            catch: (error) =>
+              fail("download", `couldn't create the staging folder: ${describe(error)}`),
+          }),
+          (staging) => stageCopilot(deps, wanted, staging, restore),
+          (staging) =>
+            Effect.promise(() =>
+              rm(staging, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined),
+            ),
+        );
+      }),
+    ),
+    deps.filesystemProblem === undefined ? {} : { problem: deps.filesystemProblem },
+  ).pipe(
+    Effect.catchTag("StoreLockFailed", (error) =>
+      Effect.fail(
+        error.unlockable === true
+          ? new RuntimeRefused({ reason: "unlockable-store", message: error.message })
+          : fail("download", error.message),
+      ),
+    ),
   );
 
-const pruneUnheldTrees = async (store: RuntimeStore, record: ActiveRecord) => {
-  const keep = new Set(
-    [record.current, record.previous]
-      .filter(isCopilotReceipt)
-      .map((receipt) => treeDir(store, receipt)),
-  );
+const removeTreesBut = async (store: RuntimeStore, keep: string) => {
   for (const id of await readdir(store.versionsDir).catch(() => [] as Array<string>)) {
     const versionDir = store.versionDir(id);
     if (!PLAIN_NAME.test(id) || !isStrictlyInside(store.versionsDir, versionDir)) continue;
-    const names = await readdir(versionDir).catch(() => [] as Array<string>);
-    for (const name of names) {
-      const tree = join(versionDir, name.endsWith(".lease") ? name.slice(0, -6) : name);
-      if (keep.has(tree) || !isStrictlyInside(versionDir, tree)) continue;
-      await pruneTreeUnlessHeld(tree).catch(() => false);
+    for (const name of await readdir(versionDir).catch(() => [] as Array<string>)) {
+      const tree = join(versionDir, name);
+      if (tree === keep || !isStrictlyInside(versionDir, tree)) continue;
+      await rm(tree, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
     }
     if ((await readdir(versionDir).catch(() => [""])).length === 0)
       await rm(versionDir, { recursive: true, force: true }).catch(() => undefined);
   }
 };
 
-const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, staging: string) =>
+const stageCopilot = (
+  deps: CopilotRuntimeDeps,
+  wanted: CopilotRuntimePackage,
+  staging: string,
+  cancellable: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+) =>
   Effect.gen(function* () {
     const { store } = deps;
     const download = join(staging, "download");
     yield* Effect.promise(() => mkdir(download));
-    const fetched = yield* deps.downloader
-      .fetch(wanted, download)
-      .pipe(
-        Effect.mapError((error) =>
-          error.notYet === true
-            ? new RuntimeRefused({ reason: "too-new", message: error.message })
-            : fail("download", error.message),
-        ),
-      );
+    const fetched = yield* cancellable(deps.downloader.fetch(wanted, download)).pipe(
+      Effect.mapError((error) =>
+        error.notYet === true
+          ? new RuntimeRefused({ reason: "too-new", message: error.message })
+          : fail("download", error.message),
+      ),
+    );
     if (!isStrictlyInside(download, fetched.path))
       return yield* fail("download", "the registry's tarball landed outside the staging folder");
     if (fetched.integrity !== wanted.npm.integrity)
@@ -485,7 +498,6 @@ const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, s
       yield* drop;
       return yield* fail("test", "the runtime's files changed while it was tested");
     }
-    const before = yield* Effect.promise(() => store.readActive());
     const receipt: CopilotReceipt = {
       id,
       version: COPILOT_RUNTIME_VERSION,
@@ -499,14 +511,13 @@ const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, s
       tree,
       treeSha256,
     };
-    const next: ActiveRecord = {
-      current: receipt,
-      ...(isCopilotReceipt(before.current) ? { previous: before.current } : {}),
-    };
     yield* Effect.tryPromise({
-      try: () => store.writeActive(next),
+      try: () => store.writeActive({ current: receipt }),
       catch: (error) => fail("activate", describe(error)),
     });
-    yield* Effect.promise(() => pruneUnheldTrees(store, next));
+    yield* whileStoreUnused(
+      store.dir,
+      Effect.promise(() => removeTreesBut(store, placed)),
+    );
     return executable;
   });
