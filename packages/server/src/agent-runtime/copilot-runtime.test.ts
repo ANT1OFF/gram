@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,10 +27,14 @@ import {
   copilotEntrypoint,
   copilotPlatform,
   ensureCopilotRuntime,
+  copilotLeaseKey,
+  installedCopilotReceipt,
   installedCopilotRuntime,
   smokeCopilotRuntime,
+  withheldFromCopilotFetch,
   type CopilotRuntimeDeps,
 } from "./copilot-runtime.ts";
+import { makeLeases } from "./leases.ts";
 import { makeRuntimeStore } from "./store.ts";
 import { tarGz, type Entry } from "./tar.testing.ts";
 import type { Downloader } from "./transaction.ts";
@@ -55,7 +68,14 @@ const copilotPackage = (manifest: Record<string, unknown> = {}, extra: Array<Ent
 /** `deps` serving `bytes` as the package, pinned to `integrity` (the bytes' own by default). */
 const world = (
   bytes: Buffer,
-  options: { integrity?: string; reported?: string; smoke?: string; now?: number } = {},
+  options: {
+    integrity?: string;
+    reported?: string;
+    smoke?: string;
+    now?: number;
+    /** Runs inside the fetch, before it returns. */
+    during?: () => Promise<void>;
+  } = {},
 ) => {
   dir = mkdtempSync(join(tmpdir(), "gram-copilot-runtime-"));
   const store = makeRuntimeStore(join(dir, "agents"), "copilot");
@@ -65,6 +85,7 @@ const world = (
     fetch: (artifact, into) =>
       Effect.promise(async () => {
         fetches.push(`${artifact.npm.package}@${artifact.npm.version}`);
+        await options.during?.();
         const path = join(into, "package.tgz");
         await writeFile(path, bytes);
         return { path, integrity: options.reported ?? integrityOf(bytes) };
@@ -85,6 +106,7 @@ const world = (
         : Effect.fail({ message: `${options.smoke} (${version})` });
     },
     platform: PLATFORM,
+    leases: makeLeases(),
     now: () => options.now ?? NOW,
   };
   return { deps, store, fetches, smoked, pins };
@@ -97,30 +119,90 @@ describe("fetching Copilot's runtime", () => {
   it("installs the pinned package once, verified and smoke-tested, then reuses it", async () => {
     const { deps, store, fetches, smoked, pins } = world(copilotPackage());
     const first = await ensure(deps, pins);
-    const path = join(
-      store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`),
-      copilotEntrypoint(PLATFORM),
-    );
-    expect(first).toEqual(Exit.succeed(path));
+    const path = Exit.isSuccess(first) ? first.value : "";
+    expect(path.startsWith(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`))).toBe(true);
+    expect(path.endsWith(copilotEntrypoint(PLATFORM))).toBe(true);
     expect(fetches).toEqual([`@microsoft/copilot-sdk-${PLATFORM}@2.0.10`]);
     expect(smoked).toEqual([path]);
-    expect(
-      existsSync(
-        join(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`), "ripgrep/bin/rg"),
-      ),
-    ).toBe(true);
+    expect(existsSync(join(path, "../../../ripgrep/bin/rg"))).toBe(true);
     expect(await ensure(deps, pins)).toEqual(Exit.succeed(path));
     expect(fetches).toHaveLength(1);
   });
 
-  it("fetches it again once its executable's bytes change", async () => {
-    const { deps, fetches, pins } = world(copilotPackage());
-    const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
-    writeFileSync(path, "tampered");
-    chmodSync(path, 0o755);
-    expect(await Effect.runPromise(installedCopilotRuntime(deps.store))).toBeUndefined();
-    expect(await ensure(deps, pins)).toEqual(Exit.succeed(path));
-    expect(fetches).toHaveLength(2);
+  it("fetches it again once any file of the package changes, not only the launcher", async () => {
+    const tampering: ReadonlyArray<(path: string) => void> = [
+      (exe) => writeFileSync(exe, "tampered"),
+      (exe) => writeFileSync(join(exe, "../runtime.node"), "a native runtime swapped in"),
+      (exe) => rmSync(join(exe, "../../../ripgrep/bin/rg")),
+      (exe) => writeFileSync(join(exe, "../../../builtin-extra.js"), "added"),
+      (exe) => chmodSync(join(exe, "../../../package.json"), 0o755),
+    ];
+    for (const tamper of tampering) {
+      const { deps, fetches, pins } = world(
+        copilotPackage({}, [{ name: `prebuilds/${PLATFORM}/runtime.node`, body: "native" }]),
+      );
+      const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+      expect(await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM))).toBe(path);
+      tamper(path);
+      expect(
+        await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM)),
+      ).toBeUndefined();
+      expect(Exit.isSuccess(await ensure(deps, pins))).toBe(true);
+      expect(fetches).toHaveLength(2);
+      rmSync(dir, { recursive: true, force: true });
+    }
+    dir = mkdtempSync(join(tmpdir(), "gram-copilot-runtime-"));
+  });
+
+  it("reuses no runtime of another platform", async () => {
+    const { deps, pins } = world(copilotPackage());
+    await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    expect(
+      await Effect.runPromise(installedCopilotRuntime(deps.store, "darwin-x64")),
+    ).toBeUndefined();
+  });
+
+  it("installs once for two callers at once, and keeps the tree the first selected", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const { deps, fetches, pins } = world(copilotPackage(), { during: () => held });
+    const a = ensure(deps, pins);
+    const b = ensure(deps, pins);
+    release();
+    const [first, second] = await Promise.all([a, b]);
+    expect(fetches).toHaveLength(1);
+    expect(second).toEqual(first);
+    expect(Exit.isSuccess(first) && existsSync(first.value)).toBe(true);
+  });
+
+  it("waits for another Gram's install, and takes over the lock of one that is gone", async () => {
+    const { deps, store, pins } = world(copilotPackage(), {
+      during: async () => {
+        holders.push(JSON.parse(readFileSync(join(store.dir, "install.lock"), "utf8")).pid);
+      },
+    });
+    const holders: Array<number> = [];
+    mkdirSync(store.dir, { recursive: true });
+    writeFileSync(join(store.dir, "install.lock"), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+    expect(Exit.isSuccess(await ensure(deps, pins))).toBe(true);
+    expect(holders).toEqual([process.pid]);
+    expect(existsSync(join(store.dir, "install.lock"))).toBe(false);
+  });
+
+  it("never removes a tree a session holds, however often the runtime is reinstalled", async () => {
+    const { deps, pins } = world(copilotPackage());
+    const trees: Array<string> = [];
+    for (let round = 0; round < 3; round++) {
+      const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+      trees.push(path);
+      if (round === 0) {
+        const found = await Effect.runPromise(installedCopilotReceipt(deps.store, PLATFORM));
+        deps.leases.acquire(copilotLeaseKey(found!.receipt));
+      }
+      writeFileSync(join(path, "../runtime.node"), `damaged ${round}`);
+    }
+    expect(new Set(trees).size).toBe(3);
+    expect(existsSync(trees[0]!)).toBe(true);
   });
 
   it("refuses a package whose bytes aren't the pinned ones, whatever the registry says", async () => {
@@ -165,7 +247,7 @@ describe("fetching Copilot's runtime", () => {
     const exit = await ensure(deps, pins);
     expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/it exited \(1\.0\.123\)/);
     expect(await store.readActive()).toEqual({});
-    expect(existsSync(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`))).toBe(false);
+    expect(readdirSync(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`))).toEqual([]);
   });
 
   it("holds a release back for 24 hours, and fetches nothing for an unknown platform", async () => {
@@ -218,5 +300,20 @@ describe("the pins", () => {
         .find((each) => each.includes(`"${pin.npm.package}@${pin.npm.version}"`));
       expect(line, pin.platform).toContain(`"${pin.npm.integrity}"`);
     }
+  });
+});
+
+describe("what npm is given", () => {
+  it("holds back the GitHub and Copilot sign-ins, and keeps npm's own settings", () => {
+    for (const name of [
+      "GH_TOKEN",
+      "GITHUB_TOKEN",
+      "COPILOT_GITHUB_TOKEN",
+      "GITHUB_COPILOT_API_TOKEN",
+      "GH_CONFIG_DIR",
+    ])
+      expect(withheldFromCopilotFetch(name), name).toBe(true);
+    for (const name of ["PATH", "HOME", "NPM_TOKEN", "npm_config_registry", "HTTPS_PROXY"])
+      expect(withheldFromCopilotFetch(name), name).toBe(false);
   });
 });

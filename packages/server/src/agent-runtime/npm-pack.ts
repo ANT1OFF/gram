@@ -31,7 +31,10 @@ export const packFailure = (
  * running anything: a registry package needs no lifecycle script to be packed, and Codex's and
  * Copilot's platform packages have none. No npm means no install, never a fallback to another source.
  */
-export const npmPackDownloader = (proc: ProcShape): Downloader => ({
+export const npmPackDownloader = (
+  proc: ProcShape,
+  omitEnv?: (name: string) => boolean,
+): Downloader => ({
   fetch: (artifact, dir) =>
     Effect.gen(function* () {
       const spec = `${artifact.npm.package}@${artifact.npm.version}`;
@@ -39,6 +42,7 @@ export const npmPackDownloader = (proc: ProcShape): Downloader => ({
         .run("npm", ["pack", spec, "--pack-destination", dir, "--ignore-scripts", "--json"], {
           cwd: dir,
           timeoutMs: PACK_TIMEOUT_MS,
+          ...(omitEnv === undefined ? {} : { omitEnv }),
         })
         .pipe(
           Effect.mapError((error) => ({

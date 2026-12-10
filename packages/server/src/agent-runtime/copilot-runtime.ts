@@ -1,13 +1,16 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isStrictlyInside } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 
+import { treeDigest, treeIntact, withInstallLock } from "./copilot-tree.ts";
 import { RELEASE_AGE_MS } from "./gate.ts";
-import { hashFile, sha256File, type RuntimeReceipt, type RuntimeStore } from "./store.ts";
+import type { Leases } from "./leases.ts";
+import { hashFile, type ActiveRecord, type RuntimeReceipt, type RuntimeStore } from "./store.ts";
 import { extractTarGz, UnsafeArchive } from "./tar.ts";
 import { RuntimeInstallFailed, RuntimeRefused, type Downloader } from "./transaction.ts";
 
@@ -21,7 +24,11 @@ export const COPILOT_RUNTIME_VERSION = "1.0.123";
 export interface CopilotRuntimePackage {
   readonly platform: string;
   readonly npm: { readonly package: string; readonly version: string; readonly integrity: string };
-  /** When the registry published it, ISO 8601: nothing installs it within `RELEASE_AGE_MS`. */
+  /**
+   * When the registry published it, ISO 8601: nothing installs it within `RELEASE_AGE_MS`. Typed
+   * in with the pin; what really keeps a too-new pin out is Bun's `minimumReleaseAge` at the time
+   * the pin enters `bun.lock`, which the pins test ties these to.
+   */
   readonly publishedAt: string;
 }
 
@@ -85,22 +92,55 @@ export const copilotPlatform = (
   return COPILOT_RUNTIME_PACKAGES.some((each) => each.platform === name) ? name : undefined;
 };
 
-/** The executable inside an unpacked package, relative to its root. */
+/** The executable inside an unpacked package, relative to its root: a launcher that loads `runtime.node` beside it. */
 export const copilotEntrypoint = (platform: string): string =>
   `prebuilds/${platform}/${platform.startsWith("win32-") ? "copilot-runtime.exe" : "copilot-runtime"}`;
 
 const UNPACK_LIMITS = { maxEntries: 5_000, maxBytes: 1024 * 1024 * 1024 };
 const SMOKE_MS = 30_000;
+const SMOKE_EXIT_MS = 5_000;
+const SMOKE_OUTPUT_MAX = 64 * 1024;
 
 const fail = (step: RuntimeInstallFailed["step"], message: string) =>
   new RuntimeInstallFailed({ step, message });
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const smokeEnv = (home: string): Record<string, string> => ({
+  PATH: process.env["PATH"] ?? "",
+  HOME: home,
+  COPILOT_HOME: join(home, "copilot"),
+  GH_CONFIG_DIR: join(home, "gh"),
+  COPILOT_DISABLE_KEYTAR: "1",
+  ...(process.platform === "win32"
+    ? {
+        SystemRoot: process.env["SystemRoot"] ?? "C:\\Windows",
+        USERPROFILE: home,
+        APPDATA: join(home, "AppData", "Roaming"),
+        LOCALAPPDATA: join(home, "AppData", "Local"),
+        TEMP: home,
+        TMP: home,
+      }
+    : {}),
+});
+
 /**
- * Starts `executable` as Gram's Copilot does, over stdio in an empty scratch home with nothing of
- * the person's environment but `PATH`, asks its version (`status.get`) and closes its input,
- * which it answers by exiting. Fails unless it reports `version`. Never signs in.
+ * Names npm isn't given when it fetches Copilot's runtime: the GitHub and Copilot sign-ins Gram
+ * withholds from the runtime itself. npm needs none of them (its registry's own auth stays).
+ */
+export const withheldFromCopilotFetch = (name: string): boolean =>
+  /^(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR)$/.test(
+    name,
+  ) ||
+  name.startsWith("COPILOT_") ||
+  name.startsWith("GITHUB_COPILOT_");
+
+/**
+ * Starts `executable` as Gram's Copilot does, over stdio in an empty scratch home (and, on
+ * Windows, a scratch profile) with nothing of the person's environment but `PATH`, asks its version (`status.get`), closes its input and waits
+ * for it to exit, killing it if it doesn't within `SMOKE_EXIT_MS`. Fails unless it reports
+ * `version`. Never signs in. It proves the native runtime loads, not that the package is whole:
+ * the tree digest does that.
  */
 export const smokeCopilotRuntime = (
   executable: string,
@@ -117,45 +157,46 @@ export const smokeCopilotRuntime = (
               ["--headless", "--no-auto-update", "--no-auto-login", "--stdio"],
               {
                 cwd: home,
-                env: {
-                  PATH: process.env["PATH"] ?? "",
-                  HOME: home,
-                  COPILOT_HOME: join(home, "copilot"),
-                  GH_CONFIG_DIR: join(home, "gh"),
-                  COPILOT_DISABLE_KEYTAR: "1",
-                },
+                env: smokeEnv(home),
                 stdio: ["pipe", "pipe", "ignore"],
                 windowsHide: true,
               },
             );
-            const timer = setTimeout(() => {
-              child.kill("SIGKILL");
-              reject(new Error(`it didn't answer within ${SMOKE_MS / 1000} s`));
-            }, SMOKE_MS);
+            let reported: string | undefined;
+            let failure: Error | undefined;
+            const stop = (why: Error | undefined, after: number) =>
+              setTimeout(() => {
+                failure ??= why;
+                child.kill("SIGKILL");
+              }, after);
+            let timer = stop(new Error(`it didn't answer within ${SMOKE_MS / 1000} s`), SMOKE_MS);
             let out = "";
             child.stdout.on("data", (bytes: Buffer) => {
-              out += bytes.toString("utf8");
+              if (reported !== undefined) return;
+              out = (out + bytes.toString("utf8")).slice(-SMOKE_OUTPUT_MAX);
               const match = /"version"\s*:\s*"([^"]+)"/.exec(out);
               if (match === null) return;
+              reported = match[1]!;
               clearTimeout(timer);
+              timer = stop(undefined, SMOKE_EXIT_MS);
               child.stdin.end();
-              resolve(match[1]!);
             });
             child.once("error", (error) => {
-              clearTimeout(timer);
-              reject(error);
+              failure ??= error;
             });
-            child.once("exit", (code) => {
+            child.once("close", (code) => {
               clearTimeout(timer);
-              reject(new Error(`it exited (${code ?? "signal"}) before it answered`));
+              if (reported !== undefined) resolve(reported);
+              else
+                reject(failure ?? new Error(`it exited (${code ?? "signal"}) before it answered`));
             });
-            const body = JSON.stringify({
+            const request = JSON.stringify({
               jsonrpc: "2.0",
               id: 1,
               method: "status.get",
               params: {},
             });
-            child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+            child.stdin.write(`Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}`);
           }),
         catch: (error) => ({ message: `Copilot's runtime didn't start: ${describe(error)}` }),
       }).pipe(
@@ -167,8 +208,34 @@ export const smokeCopilotRuntime = (
               }),
         ),
       ),
-    (home) => Effect.promise(() => rm(home, { recursive: true, force: true, maxRetries: 3 })),
+    (home) =>
+      Effect.tryPromise(() => rm(home, { recursive: true, force: true, maxRetries: 3 })).pipe(
+        Effect.ignore,
+      ),
   );
+
+/**
+ * An installed runtime's receipt: `RuntimeReceipt`'s, the tree it was unpacked into (a folder of
+ * its own under `versions/<id>`, so a new install never replaces one in use), and a digest of every
+ * file in that tree as it was extracted from the verified package, before anything ran.
+ */
+export interface CopilotReceipt extends RuntimeReceipt {
+  readonly tree: string;
+  readonly treeSha256: string;
+}
+
+const isCopilotReceipt = (receipt: RuntimeReceipt | undefined): receipt is CopilotReceipt =>
+  receipt !== undefined &&
+  typeof (receipt as Partial<CopilotReceipt>).tree === "string" &&
+  /^[0-9a-f-]{36}$/.test((receipt as Partial<CopilotReceipt>).tree ?? "") &&
+  typeof (receipt as Partial<CopilotReceipt>).treeSha256 === "string";
+
+/** A runtime tree's key in `Leases`: `<id>/<tree>`. A session holds it while it runs. */
+export const copilotLeaseKey = (receipt: Pick<CopilotReceipt, "id" | "tree">): string =>
+  `${receipt.id}/${receipt.tree}`;
+
+const treeDir = (store: RuntimeStore, receipt: Pick<CopilotReceipt, "id" | "tree">) =>
+  join(store.versionDir(receipt.id), receipt.tree);
 
 export interface CopilotRuntimeDeps {
   /** `makeRuntimeStore(runtimeRoot(dataDir), "copilot")`. */
@@ -180,6 +247,8 @@ export interface CopilotRuntimeDeps {
   ) => Effect.Effect<void, { readonly message: string }>;
   /** This machine's platform (`copilotPlatform`). */
   readonly platform: string | undefined;
+  /** The runtime trees sessions run from (`copilotLeaseKey`), which an install never removes. */
+  readonly leases: Leases;
   readonly now: () => number;
 }
 
@@ -188,51 +257,93 @@ const packageJsonOf = async (root: string) => {
   return Predicate.isObject(value) ? value : {};
 };
 
-/** The selected runtime's executable, when it is there with the bytes it was installed with. */
-export const installedCopilotRuntime = (store: RuntimeStore): Effect.Effect<string | undefined> =>
+/**
+ * The selected runtime, when it is the pinned version for `platform` and every file of its tree
+ * is still the one extracted from the verified package (`treeIntact`): its executable and receipt.
+ */
+export const installedCopilotReceipt = (
+  store: RuntimeStore,
+  platform: string | undefined = copilotPlatform(),
+): Effect.Effect<{ readonly executable: string; readonly receipt: CopilotReceipt } | undefined> =>
   Effect.promise(async () => {
     const { current } = await store.readActive();
-    if (current?.version !== COPILOT_RUNTIME_VERSION) return undefined;
-    return (await store.intact(current)) ? store.executable(current) : undefined;
+    if (!isCopilotReceipt(current)) return undefined;
+    if (current.version !== COPILOT_RUNTIME_VERSION || current.target !== platform)
+      return undefined;
+    const executable = store.executable(current);
+    if (!isStrictlyInside(treeDir(store, current), executable)) return undefined;
+    return (await treeIntact(treeDir(store, current), current.treeSha256))
+      ? { executable, receipt: current }
+      : undefined;
   });
+
+/** `installedCopilotReceipt`'s executable. */
+export const installedCopilotRuntime = (
+  store: RuntimeStore,
+  platform?: string,
+): Effect.Effect<string | undefined> =>
+  installedCopilotReceipt(store, platform).pipe(Effect.map((found) => found?.executable));
 
 /**
  * The pinned Copilot runtime, installed in Gram's store if it isn't already: fetched with the
  * person's own `npm pack` (their registry, auth and proxy), held back for `RELEASE_AGE_MS` after it
- * was published, checked against the pinned SHA-512 integrity, unpacked with limits, checked for the
- * package and version it should be, and smoke-tested before it is selected. Resolves to its
- * executable. An executable whose bytes changed since it was installed is fetched again.
+ * was published, checked against the pinned SHA-512 integrity, unpacked with limits into a tree of
+ * its own, checked for the package and version it should be, digested whole, and smoke-tested
+ * before it is selected. Resolves to its executable. One install runs at a time per store, across
+ * Gram processes too (`withInstallLock`), and each re-reads the selection first, so a second caller
+ * reuses the first one's install. A tree that is selected, was selected before it, or is leased is
+ * never removed.
  */
 export const ensureCopilotRuntime = (
   deps: CopilotRuntimeDeps,
   packages: ReadonlyArray<CopilotRuntimePackage> = COPILOT_RUNTIME_PACKAGES,
 ): Effect.Effect<string, RuntimeRefused | RuntimeInstallFailed> =>
-  Effect.gen(function* () {
-    const installed = yield* installedCopilotRuntime(deps.store);
-    if (installed !== undefined) return installed;
-    const wanted = packages.find((each) => each.platform === deps.platform);
-    if (wanted === undefined)
-      return yield* new RuntimeRefused({
-        reason: "wrong-platform",
-        message: "Gram has no Copilot runtime for this machine.",
-      });
-    const eligibleAt = Date.parse(wanted.publishedAt) + RELEASE_AGE_MS;
-    if (!(deps.now() >= eligibleAt))
-      return yield* new RuntimeRefused({
-        reason: "too-new",
-        message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
-      });
-    return yield* Effect.acquireUseRelease(
-      Effect.tryPromise({
-        try: () => deps.store.makeStaging(),
-        catch: (error) =>
-          fail("download", `couldn't create the staging folder: ${describe(error)}`),
-      }),
-      (staging) => stageCopilot(deps, wanted, staging),
-      (staging) =>
-        Effect.promise(() => rm(staging, { recursive: true, force: true, maxRetries: 5 })),
-    );
-  });
+  withInstallLock(
+    deps.store.dir,
+    Effect.gen(function* () {
+      const installed = yield* installedCopilotRuntime(deps.store, deps.platform);
+      if (installed !== undefined) return installed;
+      const wanted = packages.find((each) => each.platform === deps.platform);
+      if (wanted === undefined)
+        return yield* new RuntimeRefused({
+          reason: "wrong-platform",
+          message: "Gram has no Copilot runtime for this machine.",
+        });
+      const eligibleAt = Date.parse(wanted.publishedAt) + RELEASE_AGE_MS;
+      if (!(deps.now() >= eligibleAt))
+        return yield* new RuntimeRefused({
+          reason: "too-new",
+          message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
+        });
+      return yield* Effect.acquireUseRelease(
+        Effect.tryPromise({
+          try: () => deps.store.makeStaging(),
+          catch: (error) =>
+            fail("download", `couldn't create the staging folder: ${describe(error)}`),
+        }),
+        (staging) => stageCopilot(deps, wanted, staging),
+        (staging) =>
+          Effect.promise(() => rm(staging, { recursive: true, force: true, maxRetries: 5 })),
+      );
+    }),
+    (message) => fail("download", message),
+  );
+
+const pruneUnheldTrees = async (store: RuntimeStore, record: ActiveRecord, leases: Leases) => {
+  const kept = [record.current, record.previous].filter(isCopilotReceipt).map(copilotLeaseKey);
+  const keep = new Set([...kept, ...leases.held()]);
+  await store.prune(new Set([...keep].map((key) => key.split("/")[0]!)));
+  for (const id of new Set([...keep].map((key) => key.split("/")[0]!))) {
+    for (const name of await readdir(store.versionDir(id)).catch(() => [] as Array<string>)) {
+      if (keep.has(`${id}/${name}`)) continue;
+      await rm(join(store.versionDir(id), name), {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      }).catch(() => undefined);
+    }
+  }
+};
 
 const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, staging: string) =>
   Effect.gen(function* () {
@@ -294,37 +405,57 @@ const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, s
     if (!isFile) return yield* fail("unpack", `the package has no ${entrypoint}`);
 
     const id = `${COPILOT_RUNTIME_VERSION}-${wanted.platform}`;
+    const tree = randomUUID();
+    const treeSha256 = yield* Effect.tryPromise({
+      try: () => treeDigest(root),
+      catch: (error) => fail("verify", `couldn't digest the package: ${describe(error)}`),
+    });
+    const entrypointSha256 = yield* Effect.tryPromise({
+      try: async () => (await hashFile(join(root, entrypoint))).sha256,
+      catch: (error) => fail("verify", describe(error)),
+    });
+    const placed = join(store.versionDir(id), tree);
     yield* Effect.tryPromise({
-      try: () => store.commit(root, id),
+      try: async () => {
+        await mkdir(store.versionDir(id), { recursive: true });
+        await rename(root, placed);
+      },
       catch: (error) => fail("unpack", `couldn't move the package into place: ${describe(error)}`),
     });
-    const executable = join(store.versionDir(id), entrypoint);
+    const drop = Effect.promise(() =>
+      rm(placed, { recursive: true, force: true, maxRetries: 5 }).catch(() => undefined),
+    );
+    const executable = join(placed, entrypoint);
     yield* deps.smoke(executable, COPILOT_RUNTIME_VERSION).pipe(
       Effect.mapError((error) => fail("test", error.message)),
-      Effect.tapError(() =>
-        Effect.promise(() =>
-          rm(store.versionDir(id), { recursive: true, force: true, maxRetries: 5 }),
-        ),
-      ),
+      Effect.tapError(() => drop),
     );
-    const receipt: RuntimeReceipt = {
+    if (!(yield* Effect.promise(() => treeIntact(placed, treeSha256)))) {
+      yield* drop;
+      return yield* fail("test", "the runtime's files changed while it was tested");
+    }
+    const before = yield* Effect.promise(() => store.readActive());
+    const receipt: CopilotReceipt = {
       id,
       version: COPILOT_RUNTIME_VERSION,
       target: wanted.platform,
       archiveSha256: digests.sha256,
       archiveSize: (yield* Effect.promise(() => stat(fetched.path))).size,
-      entrypoint,
-      entrypointSha256: yield* Effect.tryPromise({
-        try: () => sha256File(executable),
-        catch: (error) => fail("verify", describe(error)),
-      }),
+      entrypoint: `${tree}/${entrypoint}`,
+      entrypointSha256,
       source: "bundled",
       installedAt: new Date(deps.now()).toISOString(),
+      tree,
+      treeSha256,
+    };
+    const next: ActiveRecord = {
+      current: receipt,
+      ...(isCopilotReceipt(before.current) ? { previous: before.current } : {}),
     };
     yield* Effect.tryPromise({
-      try: () => store.writeActive({ current: receipt }),
+      try: () => store.writeActive(next),
       catch: (error) => fail("activate", describe(error)),
     });
-    yield* Effect.promise(() => store.prune(new Set([id])));
+    yield* Effect.promise(() => pruneUnheldTrees(store, next, deps.leases));
     return executable;
   });
