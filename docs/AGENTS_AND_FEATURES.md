@@ -665,6 +665,21 @@ A tool's listed input schema leaves out what its `run` never takes: the `"Infini
 bounds, and `additionalProperties: true`, which is JSON Schema's default. Run still
 decodes each call with the tool's full schema.
 
+### Prompt budget
+
+What a role costs at open is held by `packages/server/src/orchestration/prompt-budget.test.ts`,
+measured as sessions load it. Claude Code loads the core tools (`CORE_APP_TOOLS`) in full and
+lists every other Gram tool by name, fetching it through tool search; Codex keeps every MCP tool
+behind its `tool_search`. So each role has an **up-front** cap: its longest prompt, the core
+tools and one name line per deferred tool. That cap holds the cost of opening a session, which
+role prompt lines and core tools share. A **per-tool** cap holds any one tool's definition, which
+a session pays when it fetches it, so a deferred tool's description can grow without cutting a
+role prompt. A **tool-count** cap and a **core** cap (how many tools load up front, and their
+size) keep the core set from growing unnoticed or at the prompt's expense. Where nothing is
+deferred (OpenCode, Grok, Antigravity, and Claude with tool search off), a loose **full** ceiling
+holds the prompt and every tool in full. A failure names the role, the measure, how far over it
+is and what counts toward it. Raise a cap only on purpose, in the change that needs the room.
+
 Workers may add `evidence: { headSha, gate, pr?, nextStep }` to `report`. These
 bounded, worker-authored claims appear in full before the prose excerpt and in
 compact ledger rows; they do not qualify a server merge gate. The SHA accepts
