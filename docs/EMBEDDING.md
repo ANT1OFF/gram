@@ -697,6 +697,21 @@ follows, and this Gram's own cap is all that bounds a machine.
   pushed. It is asked again until answered, as `movedFrom` is. Only this computer's Gram says it,
   on the signed-in person's word; a provider that doesn't say `movesUp` is told nothing, and the
   orchestrator is told a push from the new machine may be refused.
+- A provider that also adds `"movesUpPullRequests": true` beside `movesUp` takes a pull request's
+  branch with its number. Gram sends it only where this computer can't name the branch itself:
+  `movedUp: { branches: [{ repository, branch, head, pullRequest }] }`, `pullRequest` a whole
+  number above zero. Which pull requests the worker follows decides only when to ask. The fields
+  come from Gram's own reads, never from an agent's words:
+  - GitHub, read with this computer's own `gh` sign-in, has that pull request open, from a branch
+    of the same repository;
+  - that branch is the one Gram gave the worker's main folder, and the folder is on it;
+  - `head` is the pull request's head commit, and it must be exactly this computer's own branch's.
+
+  Where they differ (commits not pushed yet, or commits on GitHub this computer doesn't have), no
+  number is sent, and the move is refused before it starts, saying what to do first. The number
+  proves nothing by itself: the provider is expected to check the branch on GitHub's own record
+  before the new machine pushes it. A provider that doesn't say `movesUpPullRequests` is never
+  sent one, and a branch sent without one keeps the meaning above.
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it

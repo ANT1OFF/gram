@@ -26,6 +26,7 @@ import {
   git,
   isStrictlyInside,
   markUntrustedWorktree,
+  prHead,
   Proc,
   type ProcShape,
   WorktreeError,
@@ -84,7 +85,44 @@ export interface MoveEnd {
     branch: string,
     identity: string,
   ) => Effect.Effect<string | undefined>;
+  /**
+   * Pull request `number` of `repository` (`owner/name` on github.com) as GitHub has it, read
+   * with this computer's own `gh` sign-in: whether it is open, whether its head branch is in that
+   * same repository, and that branch and its commit. Undefined when it couldn't be read. This
+   * computer's alone.
+   */
+  readonly pullRequestHead?: (
+    cwd: string,
+    repository: string,
+    number: number,
+  ) => Effect.Effect<PullRequestHead | undefined>;
+  /**
+   * How the folder `cwd`'s own branch `branch` stands against `commit` (`BranchAgainst`). This
+   * computer's alone.
+   */
+  readonly branchAgainst?: (
+    cwd: string,
+    branch: string,
+    commit: string,
+  ) => Effect.Effect<BranchAgainst>;
 }
+
+/** A pull request as GitHub has it (`MoveEnd.pullRequestHead`). */
+export interface PullRequestHead {
+  readonly open: boolean;
+  /** Its head branch is in the repository it was asked in: not a fork's. */
+  readonly sameRepository: boolean;
+  readonly branch: string;
+  /** The commit its head branch is at; undefined when GitHub didn't say. */
+  readonly head: string | undefined;
+}
+
+/**
+ * A folder's branch against a commit: at it; ahead of it (commits not pushed there yet); behind
+ * it or apart from it (the commit has what this branch doesn't, or this computer doesn't have
+ * the commit at all); the folder isn't on that branch; or it couldn't be read.
+ */
+export type BranchAgainst = "same" | "ahead" | "behind" | "apart" | "elsewhere" | "unread";
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
 export const NO_LOCAL_END =
@@ -381,6 +419,54 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
       }).pipe(
         Effect.provideService(Proc, deps.proc),
         Effect.orElseSucceed(() => undefined),
+      ),
+    pullRequestHead: (cwd, repository, number) =>
+      prHead(cwd, number, repository).pipe(
+        Effect.map((found): PullRequestHead => ({
+          open: found.state === "OPEN",
+          sameRepository:
+            !found.fork &&
+            found.repo.toLowerCase() === repository.toLowerCase() &&
+            (found.headRepo === undefined ||
+              found.headRepo.toLowerCase() === repository.toLowerCase()),
+          branch: found.headRefName,
+          head:
+            found.headRefOid !== undefined && /^[0-9a-f]{40}$/.test(found.headRefOid)
+              ? found.headRefOid
+              : undefined,
+        })),
+        Effect.provideService(Proc, deps.proc),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    branchAgainst: (cwd, branch, commit) =>
+      Effect.gen(function* () {
+        const on = yield* git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+          timeoutMs: 10_000,
+        });
+        if (on.status !== 0 || on.stdout.trim() !== branch) return "elsewhere" as const;
+        const local = yield* git(
+          cwd,
+          ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+          { timeoutMs: 10_000 },
+        );
+        const mine = local.stdout.trim();
+        if (local.status !== 0 || !/^[0-9a-f]{40}$/.test(mine)) return "unread" as const;
+        if (mine === commit) return "same" as const;
+        const known = yield* git(cwd, ["cat-file", "-e", `${commit}^{commit}`], {
+          timeoutMs: 10_000,
+        });
+        if (known.status !== 0) return "apart" as const;
+        const holdsIt = yield* git(cwd, ["merge-base", "--is-ancestor", commit, mine], {
+          timeoutMs: 10_000,
+        });
+        if (holdsIt.status === 0) return "ahead" as const;
+        const heldByIt = yield* git(cwd, ["merge-base", "--is-ancestor", mine, commit], {
+          timeoutMs: 10_000,
+        });
+        return heldByIt.status === 0 ? ("behind" as const) : ("apart" as const);
+      }).pipe(
+        Effect.provideService(Proc, deps.proc),
+        Effect.orElseSucceed((): BranchAgainst => "unread"),
       ),
     sessionCarry: carry,
     keptAsIs,

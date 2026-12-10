@@ -199,6 +199,12 @@ export const ThreadRelocated = Schema.Struct({
           repository: Schema.String.check(Schema.isMaxLength(512)),
           branch: Schema.String.check(Schema.isMaxLength(255)),
           head: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/))),
+          /**
+           * Moved up: the open pull request whose head the branch is, as GitHub had it at `head`,
+           * for a provider that proves the branch on GitHub's own record before the new machine
+           * pushes it. Absent: the branch alone, on this computer's own proof.
+           */
+          pullRequest: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
         }),
       ).check(Schema.isMaxLength(16)),
       up: Schema.optionalKey(Schema.Literal(true)),

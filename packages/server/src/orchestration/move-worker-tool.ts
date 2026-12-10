@@ -16,7 +16,8 @@ import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
-import { type MoveEnd, upHandOverOf, withOrigins } from "../host/move-end.ts";
+import { type MoveEnd, withOrigins } from "../host/move-end.ts";
+import { upHandOverFor } from "../host/move-up-pull-request.ts";
 import { heldOf } from "../host/moved-folders.ts";
 import { repositoryOfIdentity } from "../host/repos.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
@@ -65,7 +66,8 @@ export interface MoveWorkerTarget {
  * (`boundPr` unless merged, and every one of `extraPrs`) is paired with its folder in that
  * repository, and goes to a hosted machine, whose hosting server lets a machine push only the
  * branches it made or was handed. Up from this computer only the main folder's branch is handed,
- * and only when this computer can show it made and alone pushed it (`upHandOverOf`) to a provider
+ * and only when this computer can show it made and alone pushed it (`upHandOverOf`), or GitHub has
+ * it as the head of the open pull request it follows (`upHandOverFor`), to a provider
  * that takes it (`sharing.movesUp`); from one of the provider's machines, every folder's branch
  * where the provider is told of moves (`sharing.moves`); from any other machine, none. A pull
  * request in a repository none of its folders is in is never let by.
@@ -197,6 +199,9 @@ const placeFrom = (place: MovingPlace): MovePlace => ({
   giveUp: place.giveUp,
   ...(place.movedFrom === undefined ? {} : { movedFrom: place.movedFrom }),
   ...(place.movedUp === undefined ? {} : { movedUp: place.movedUp }),
+  ...(place.movedUpPullRequests === undefined
+    ? {}
+    : { movedUpPullRequests: place.movedUpPullRequests }),
 });
 
 const pushNote = (thread: Thread): string | undefined => {
@@ -310,13 +315,20 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       const owned = prs.map((pr) => ({ pr, folder: folderOf(pr.repo) }));
       const taken = workers
         ? yield* planner.admission.takes(callerId, worker)
-        : { up: false, from: false };
+        : { up: false, pullRequests: false, from: false };
       const here = isLocalHost(worker.checkout);
       const fromName = here ? "this computer" : nameOf(hostOf(worker.checkout));
-      const mainNamed =
+      const main =
         here && taken.up && deps.local !== undefined
-          ? (yield* upHandOverOf(deps.local, known.checkout, fromName)) !== undefined
-          : false;
+          ? yield* upHandOverFor(
+              deps.local,
+              known,
+              known.checkout,
+              fromName,
+              taken.pullRequests === true,
+            )
+          : {};
+      const mainNamed = main.handOver !== undefined;
       const stuck = owned.filter(({ folder }) =>
         here
           ? !(mainNamed && folder?.path === known.checkout.path)
@@ -330,7 +342,8 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
             ? !taken.up
               ? "its hosting server isn't told which branch a worker brings from this computer"
               : folder.path === known.checkout.path
-                ? "this computer couldn't show that it made that branch for this worker and alone pushed it"
+                ? (main.why ??
+                  "this computer couldn't show that it made that branch for this worker and alone pushed it")
                 : "only the branch of its main folder goes up with a worker, never one in another repository"
             : hosted(hostOf(worker.checkout))
               ? `its hosting server isn't told of this move, so the branch stays with ${fromName}`

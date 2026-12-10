@@ -64,6 +64,8 @@ export const setup = (
     readonly moves?: boolean;
     /** It takes a worker's move up from the person's computer (`sharing.movesUp`). */
     readonly movesUp?: boolean;
+    /** With it, a move up's branch may name its pull request (`sharing.movesUpPullRequests`). */
+    readonly movesUpPullRequests?: boolean;
     /** Each read of the threads lets other fibers run first, as a store's read would. */
     readonly slowReads?: boolean;
   } = {},
@@ -116,6 +118,9 @@ export const setup = (
                         ...(options.packing === undefined ? {} : { packing: options.packing }),
                         ...(options.moves === true ? { moves: true } : {}),
                         ...(options.movesUp === true ? { movesUp: true } : {}),
+                        ...(options.movesUpPullRequests === true
+                          ? { movesUpPullRequests: true }
+                          : {}),
                       },
                     }
                   : {}),

@@ -70,6 +70,40 @@ describe("a provider's answer about a machine's seats", () => {
     }),
   );
 
+  it.effect("sends a move up's pull request only as a whole number above zero", () =>
+    Effect.gen(function* () {
+      let sent = 0;
+      const send = Effect.sync(() => {
+        sent += 1;
+        return { status: 200, body: { workers: [] } };
+      });
+      const branch = {
+        repository: "github.com/acme/shop",
+        branch: "feat/cart",
+        head: "c".repeat(40),
+      };
+      const up = (pullRequest?: number): WorkerSeatsAsk => ({
+        name: NAME,
+        attach: {
+          worker: "s1",
+          movedUp: {
+            branches: [{ ...branch, ...(pullRequest === undefined ? {} : { pullRequest }) }],
+          },
+        },
+      });
+      for (const bad of [0, -1, 1.5, Number.NaN])
+        expect((yield* askSeats(up(bad), send)).kind).toBe("refused");
+      expect(sent).toBe(0);
+      expect((yield* askSeats(up(412), send)).kind).toBe("seats");
+      expect(seatsBody(up(412)).attach).toEqual({
+        worker: "s1",
+        movedUp: { branches: [{ ...branch, pullRequest: 412 }] },
+      });
+      // Without one, the branch alone, as before.
+      expect(seatsBody(up()).attach).toEqual({ worker: "s1", movedUp: { branches: [branch] } });
+    }),
+  );
+
   it("reads a provider's machines, dropping what isn't one", () => {
     expect(
       parseProvidedMachines(200, {

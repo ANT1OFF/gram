@@ -411,9 +411,24 @@ describe("a worker with a pull request", () => {
               },
             }));
             let tip: string | undefined;
-            const local = { remoteTip: () => Effect.sync(() => tip) } as unknown as MoveEnd;
+            let against = "same";
+            const local = {
+              remoteTip: () => Effect.sync(() => tip),
+              pullRequestHead: () =>
+                Effect.succeed({
+                  open: true,
+                  sameRepository: true,
+                  branch: "feat/cart",
+                  head: "b".repeat(40),
+                }),
+              branchAgainst: () => Effect.sync(() => against),
+            } as unknown as MoveEnd;
             const resolving = (
-              takes: { readonly up: boolean; readonly from: boolean },
+              takes: {
+                readonly up: boolean;
+                readonly pullRequests?: boolean;
+                readonly from: boolean;
+              },
               input: Record<string, unknown> = {},
             ) =>
               Effect.gen(function* () {
@@ -449,6 +464,19 @@ describe("a worker with a pull request", () => {
             const named = yield* resolving({ up: true, from: false });
             expect(refusal(named)).toBeUndefined();
             expect("target" in named && named.target.stays).toBeUndefined();
+            // One that takes a pull request's branch: GitHub's open pull request names it, at
+            // this computer's own commit, and nothing is said.
+            tip = undefined;
+            const byPull = yield* resolving({ up: true, pullRequests: true, from: false });
+            expect(refusal(byPull)).toBeUndefined();
+            // With commits not pushed yet, the person is told to push them first.
+            against = "ahead";
+            expect(
+              refusal(yield* resolving({ up: true, pullRequests: true, from: false })),
+            ).toContain(
+              "feat/cart (acme/shop#12): this computer has commits on it that aren't pushed yet: have the worker push them first, then move it",
+            );
+            against = "same";
             // Told withoutPush, the card says the person it won't push from there.
             tip = undefined;
             const anyway = yield* resolving({ up: true, from: false }, { withoutPush: true });
@@ -752,14 +780,81 @@ describe("a provider that takes a worker's move up from this computer", () => {
           (yield* moves.admission.moving(CALLER, here, `m-${moves.to}`, undefined)).movedUp,
         ).toBeUndefined();
         // What `move_worker` asks before anything is started says the same.
-        expect(yield* up.admission.takes(CALLER, here)).toEqual({ up: true, from: false });
-        expect(yield* up.admission.takes(CALLER, up.leaving)).toEqual({ up: false, from: true });
-        expect(yield* moves.admission.takes(CALLER, here)).toEqual({ up: false, from: false });
+        expect(yield* up.admission.takes(CALLER, here)).toEqual({
+          up: true,
+          pullRequests: false,
+          from: false,
+        });
+        expect(yield* up.admission.takes(CALLER, up.leaving)).toEqual({
+          up: false,
+          pullRequests: false,
+          from: true,
+        });
+        expect(yield* moves.admission.takes(CALLER, here)).toEqual({
+          up: false,
+          pullRequests: false,
+          from: false,
+        });
         const silent = yield* twoMachines({});
         expect(yield* silent.admission.takes(CALLER, silent.leaving)).toEqual({
           up: false,
+          pullRequests: false,
           from: false,
         });
+      }),
+  );
+
+  it.effect(
+    "is given its pull request's number with the branch only where it says it takes one",
+    () =>
+      Effect.gen(function* () {
+        const mover = placedWorker("w-here", "local", undefined, {
+          checkout: { kind: "worktree", path: "/repos/shop/.worktrees/w-here" },
+        } as never);
+        const head = "d".repeat(40);
+        const owing = (worker: Thread, seat: string | undefined, pullRequest?: number) =>
+          ({
+            ...worker,
+            spawnedBy: { ...worker.spawnedBy!, placement: { machine: "", seat } },
+            relocated: {
+              handOver: {
+                machine: "this computer",
+                up: true,
+                branches: [
+                  {
+                    repository: "github.com/acme/shop",
+                    branch: "feat/cart",
+                    head,
+                    ...(pullRequest === undefined ? {} : { pullRequest }),
+                  },
+                ],
+              },
+            },
+          }) as unknown as Thread;
+        const takes = yield* twoMachines({ moves: true, movesUp: true, movesUpPullRequests: true });
+        const place = yield* takes.admission.moving(CALLER, mover, `m-${takes.to}`, undefined);
+        expect(place).toMatchObject({ movedUp: true, movedUpPullRequests: true });
+        expect((yield* takes.admission.takes(CALLER, mover)).pullRequests).toBe(true);
+        const moved = owing(mover, place.placement?.seat, 412);
+        Object.assign(moved.spawnedBy!.placement!, place.placement);
+        takes.handed.branches = 1;
+        expect(yield* takes.admission.handOver(moved)).toBe("done");
+        expect(takes.calls.at(-1)?.body["attach"]).toMatchObject({
+          movedUp: {
+            branches: [
+              { repository: "github.com/acme/shop", branch: "feat/cart", head, pullRequest: 412 },
+            ],
+          },
+        });
+
+        // One that takes a move up but doesn't say it takes a pull request is never told one.
+        const plain = yield* twoMachines({ moves: true, movesUp: true });
+        const elsewhere = mover;
+        const placed = yield* plain.admission.moving(CALLER, elsewhere, `m-${plain.to}`, undefined);
+        expect(placed.movedUpPullRequests).toBeUndefined();
+        // Nor is one that says it without `movesUp`.
+        const half = yield* twoMachines({ moves: true, movesUpPullRequests: true });
+        expect((yield* half.admission.takes(CALLER, mover)).pullRequests).toBe(false);
       }),
   );
 });
