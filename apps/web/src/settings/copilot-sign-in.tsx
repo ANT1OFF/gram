@@ -107,7 +107,10 @@ export function CopilotSignIn() {
   return (
     <div className="flex flex-col gap-2" data-testid="copilot-sign-in" data-phase={phase.state}>
       {phase.state === "signedOut" && runtime === "unsupported" && (
-        <p className="text-muted-foreground">Gram has no Copilot runtime for this computer.</p>
+        <p className="text-muted-foreground">
+          GitHub Copilot doesn&apos;t run on this computer in Gram yet. On Windows, Gram can&apos;t
+          yet keep your GitHub CLI sign-in from it.
+        </p>
       )}
       {phase.state === "signedOut" && runtime !== "unsupported" && (
         <>
