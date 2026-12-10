@@ -3,14 +3,21 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isStrictlyInside } from "@gram/git";
+import { isStrictlyInside, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import type * as Scope from "effect/Scope";
 
-import { treeDigest, treeIntact, withInstallLock } from "./copilot-tree.ts";
+import {
+  holdTree,
+  pruneTreeUnlessHeld,
+  treeDigest,
+  treeIntact,
+  withInstallLock,
+} from "./copilot-tree.ts";
 import { RELEASE_AGE_MS } from "./gate.ts";
-import type { Leases } from "./leases.ts";
 import { hashFile, type ActiveRecord, type RuntimeReceipt, type RuntimeStore } from "./store.ts";
+import { npmPackDownloader } from "./npm-pack.ts";
 import { extractTarGz, UnsafeArchive } from "./tar.ts";
 import { RuntimeInstallFailed, RuntimeRefused, type Downloader } from "./transaction.ts";
 
@@ -136,6 +143,13 @@ export const withheldFromCopilotFetch = (name: string): boolean =>
   name.startsWith("GITHUB_COPILOT_");
 
 /**
+ * The only downloader Copilot's runtime is fetched with: the person's own `npm pack`, given none of
+ * the sign-ins `withheldFromCopilotFetch` names.
+ */
+export const copilotNpmDownloader = (proc: ProcShape): Downloader =>
+  npmPackDownloader(proc, withheldFromCopilotFetch);
+
+/**
  * Starts `executable` as Gram's Copilot does, over stdio in an empty scratch home (and, on
  * Windows, a scratch profile) with nothing of the person's environment but `PATH`, asks its version (`status.get`), closes its input and waits
  * for it to exit, killing it if it doesn't within `SMOKE_EXIT_MS`. Fails unless it reports
@@ -224,15 +238,21 @@ export interface CopilotReceipt extends RuntimeReceipt {
   readonly treeSha256: string;
 }
 
-const isCopilotReceipt = (receipt: RuntimeReceipt | undefined): receipt is CopilotReceipt =>
-  receipt !== undefined &&
-  typeof (receipt as Partial<CopilotReceipt>).tree === "string" &&
-  /^[0-9a-f-]{36}$/.test((receipt as Partial<CopilotReceipt>).tree ?? "") &&
-  typeof (receipt as Partial<CopilotReceipt>).treeSha256 === "string";
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const TREE_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** A runtime tree's key in `Leases`: `<id>/<tree>`. A session holds it while it runs. */
-export const copilotLeaseKey = (receipt: Pick<CopilotReceipt, "id" | "tree">): string =>
-  `${receipt.id}/${receipt.tree}`;
+const isCopilotReceipt = (receipt: RuntimeReceipt | undefined): receipt is CopilotReceipt => {
+  if (receipt === undefined) return false;
+  const { tree, treeSha256 } = receipt as Partial<CopilotReceipt>;
+  return (
+    typeof tree === "string" &&
+    TREE_NAME.test(tree) &&
+    typeof treeSha256 === "string" &&
+    PLAIN_NAME.test(receipt.id) &&
+    PLAIN_NAME.test(receipt.target) &&
+    receipt.id === `${receipt.version}-${receipt.target}`
+  );
+};
 
 const treeDir = (store: RuntimeStore, receipt: Pick<CopilotReceipt, "id" | "tree">) =>
   join(store.versionDir(receipt.id), receipt.tree);
@@ -247,8 +267,6 @@ export interface CopilotRuntimeDeps {
   ) => Effect.Effect<void, { readonly message: string }>;
   /** This machine's platform (`copilotPlatform`). */
   readonly platform: string | undefined;
-  /** The runtime trees sessions run from (`copilotLeaseKey`), which an install never removes. */
-  readonly leases: Leases;
   readonly now: () => number;
 }
 
@@ -285,14 +303,43 @@ export const installedCopilotRuntime = (
   installedCopilotReceipt(store, platform).pipe(Effect.map((found) => found?.executable));
 
 /**
+ * The selected runtime, held for a session for as long as the scope lasts (`holdTree`: no install
+ * in any Gram process removes it meanwhile) and checked whole only once held, so nothing can be
+ * pruned between the check and the start. `undefined`, holding nothing, when none is installed
+ * whole for `platform`.
+ */
+export const leaseInstalledCopilotRuntime = (
+  store: RuntimeStore,
+  platform: string | undefined = copilotPlatform(),
+): Effect.Effect<string | undefined, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const { current } = yield* Effect.promise(() => store.readActive());
+    if (!isCopilotReceipt(current)) return undefined;
+    const held = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        try {
+          return holdTree(treeDir(store, current));
+        } catch {
+          return undefined;
+        }
+      }),
+      (lease) => Effect.sync(() => lease?.release()),
+    );
+    if (held === undefined) return undefined;
+    const found = yield* installedCopilotReceipt(store, platform);
+    if (found?.receipt.tree !== current.tree) return undefined;
+    return found.executable;
+  });
+
+/**
  * The pinned Copilot runtime, installed in Gram's store if it isn't already: fetched with the
  * person's own `npm pack` (their registry, auth and proxy), held back for `RELEASE_AGE_MS` after it
  * was published, checked against the pinned SHA-512 integrity, unpacked with limits into a tree of
  * its own, checked for the package and version it should be, digested whole, and smoke-tested
  * before it is selected. Resolves to its executable. One install runs at a time per store, across
  * Gram processes too (`withInstallLock`), and each re-reads the selection first, so a second caller
- * reuses the first one's install. A tree that is selected, was selected before it, or is leased is
- * never removed.
+ * reuses the first one's install. A tree that is selected, was selected before it, or is held by a
+ * session in any Gram process (`leaseInstalledCopilotRuntime`) is never removed.
  */
 export const ensureCopilotRuntime = (
   deps: CopilotRuntimeDeps,
@@ -329,19 +376,23 @@ export const ensureCopilotRuntime = (
     (message) => fail("download", message),
   );
 
-const pruneUnheldTrees = async (store: RuntimeStore, record: ActiveRecord, leases: Leases) => {
-  const kept = [record.current, record.previous].filter(isCopilotReceipt).map(copilotLeaseKey);
-  const keep = new Set([...kept, ...leases.held()]);
-  await store.prune(new Set([...keep].map((key) => key.split("/")[0]!)));
-  for (const id of new Set([...keep].map((key) => key.split("/")[0]!))) {
-    for (const name of await readdir(store.versionDir(id)).catch(() => [] as Array<string>)) {
-      if (keep.has(`${id}/${name}`)) continue;
-      await rm(join(store.versionDir(id), name), {
-        recursive: true,
-        force: true,
-        maxRetries: 3,
-      }).catch(() => undefined);
+const pruneUnheldTrees = async (store: RuntimeStore, record: ActiveRecord) => {
+  const keep = new Set(
+    [record.current, record.previous]
+      .filter(isCopilotReceipt)
+      .map((receipt) => treeDir(store, receipt)),
+  );
+  for (const id of await readdir(store.versionsDir).catch(() => [] as Array<string>)) {
+    const versionDir = store.versionDir(id);
+    if (!PLAIN_NAME.test(id) || !isStrictlyInside(store.versionsDir, versionDir)) continue;
+    const names = await readdir(versionDir).catch(() => [] as Array<string>);
+    for (const name of names) {
+      const tree = join(versionDir, name.endsWith(".lease") ? name.slice(0, -6) : name);
+      if (keep.has(tree) || !isStrictlyInside(versionDir, tree)) continue;
+      await pruneTreeUnlessHeld(tree).catch(() => false);
     }
+    if ((await readdir(versionDir).catch(() => [""])).length === 0)
+      await rm(versionDir, { recursive: true, force: true }).catch(() => undefined);
   }
 };
 
@@ -456,6 +507,6 @@ const stageCopilot = (deps: CopilotRuntimeDeps, wanted: CopilotRuntimePackage, s
       try: () => store.writeActive(next),
       catch: (error) => fail("activate", describe(error)),
     });
-    yield* Effect.promise(() => pruneUnheldTrees(store, next, deps.leases));
+    yield* Effect.promise(() => pruneUnheldTrees(store, next));
     return executable;
   });

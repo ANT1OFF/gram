@@ -1,12 +1,16 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -14,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { ProcSpawnError, type ProcShape } from "@gram/git";
 import {
   COPILOT_RUNTIME_VERSION as AGENTS_RUNTIME,
   COPILOT_SDK_VERSION,
@@ -25,16 +30,16 @@ import {
   COPILOT_RUNTIME_SDK_VERSION,
   COPILOT_RUNTIME_VERSION,
   copilotEntrypoint,
+  copilotNpmDownloader,
   copilotPlatform,
   ensureCopilotRuntime,
-  copilotLeaseKey,
-  installedCopilotReceipt,
   installedCopilotRuntime,
+  leaseInstalledCopilotRuntime,
   smokeCopilotRuntime,
   withheldFromCopilotFetch,
   type CopilotRuntimeDeps,
 } from "./copilot-runtime.ts";
-import { makeLeases } from "./leases.ts";
+import { INSTALL_LOCK } from "./copilot-tree.ts";
 import { makeRuntimeStore } from "./store.ts";
 import { tarGz, type Entry } from "./tar.testing.ts";
 import type { Downloader } from "./transaction.ts";
@@ -45,7 +50,48 @@ const integrityOf = (bytes: Buffer) =>
   `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
 let dir: string;
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+const children: Array<ChildProcess> = [];
+afterEach(() => {
+  for (const each of children.splice(0)) each.kill("SIGKILL");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** Another Gram process (`copilot-tree-child.testing.ts`), resolved `held` once it holds `target`. */
+const child = (mode: "hold-install" | "hold-tree", target: string) => {
+  const script = join(import.meta.dirname, "copilot-tree-child.testing.ts");
+  const spawned = spawn(process.execPath, [script, mode, target], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  children.push(spawned);
+  const held = new Promise<void>((resolve, reject) => {
+    spawned.stdout.on("data", (bytes: Buffer) => {
+      if (bytes.toString("utf8").includes("held")) resolve();
+    });
+    spawned.once("exit", (code) => reject(new Error(`the other process ended (${code})`)));
+  });
+  return { process: spawned, held };
+};
+
+/** Each of `count` processes takes the install lock at once and holds it for `holdMs`. */
+const contend = async (store: string, count: number, holdMs: number) => {
+  const script = join(import.meta.dirname, "copilot-tree-child.testing.ts");
+  const log = join(store, "log");
+  await Promise.all(
+    Array.from(
+      { length: count },
+      () =>
+        new Promise((ended) =>
+          spawn(process.execPath, [script, "install", store, log, String(holdMs)], {
+            stdio: "inherit",
+          }).once("exit", ended),
+        ),
+    ),
+  );
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" ")[0]);
+};
 
 /** A Copilot platform package as npm packs it: `package/`, its manifest and the runtime. */
 const copilotPackage = (manifest: Record<string, unknown> = {}, extra: Array<Entry> = []) =>
@@ -106,7 +152,6 @@ const world = (
         : Effect.fail({ message: `${options.smoke} (${version})` });
     },
     platform: PLATFORM,
-    leases: makeLeases(),
     now: () => options.now ?? NOW,
   };
   return { deps, store, fetches, smoked, pins };
@@ -154,6 +199,26 @@ describe("fetching Copilot's runtime", () => {
     dir = mkdtempSync(join(tmpdir(), "gram-copilot-runtime-"));
   });
 
+  it("hashes again after a same-size write whose time was set back, or a new hard link", async () => {
+    const { deps, pins } = world(
+      copilotPackage({}, [{ name: `prebuilds/${PLATFORM}/runtime.node`, body: "native" }]),
+    );
+    const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    const native = join(path, "../runtime.node");
+    expect(await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM))).toBe(path);
+    const { atime, mtime } = statSync(native);
+    writeFileSync(native, "NATIVE");
+    utimesSync(native, atime, mtime);
+    expect(await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM))).toBeUndefined();
+    writeFileSync(native, "native");
+    utimesSync(native, atime, mtime);
+    expect(await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM))).toBe(path);
+    linkSync(native, join(dir, "outside-name"));
+    writeFileSync(join(dir, "outside-name"), "NATIVE");
+    utimesSync(native, atime, mtime);
+    expect(await Effect.runPromise(installedCopilotRuntime(deps.store, PLATFORM))).toBeUndefined();
+  });
+
   it("reuses no runtime of another platform", async () => {
     const { deps, pins } = world(copilotPackage());
     await Effect.runPromise(ensureCopilotRuntime(deps, pins));
@@ -175,34 +240,68 @@ describe("fetching Copilot's runtime", () => {
     expect(Exit.isSuccess(first) && existsSync(first.value)).toBe(true);
   });
 
-  it("waits for another Gram's install, and takes over the lock of one that is gone", async () => {
-    const { deps, store, pins } = world(copilotPackage(), {
-      during: async () => {
-        holders.push(JSON.parse(readFileSync(join(store.dir, "install.lock"), "utf8")).pid);
-      },
-    });
-    const holders: Array<number> = [];
+  it("takes a planted empty lock file like any other: it holds nothing", async () => {
+    const { deps, store, pins } = world(copilotPackage());
     mkdirSync(store.dir, { recursive: true });
-    writeFileSync(join(store.dir, "install.lock"), JSON.stringify({ pid: 2 ** 22 + 12345 }));
+    writeFileSync(join(store.dir, INSTALL_LOCK), "");
     expect(Exit.isSuccess(await ensure(deps, pins))).toBe(true);
-    expect(holders).toEqual([process.pid]);
-    expect(existsSync(join(store.dir, "install.lock"))).toBe(false);
   });
 
-  it("never removes a tree a session holds, however often the runtime is reinstalled", async () => {
+  it("waits for another Gram process's install, and goes on the moment that process ends", async () => {
+    let otherEndedFirst: boolean | undefined;
+    let other: ReturnType<typeof child> | undefined;
+    const { deps, store, fetches, pins } = world(copilotPackage(), {
+      during: async () => {
+        otherEndedFirst = other?.process.exitCode !== null || other.process.signalCode !== null;
+      },
+    });
+    mkdirSync(store.dir, { recursive: true });
+    other = child("hold-install", store.dir);
+    await other.held;
+    const install = ensure(deps, pins);
+    other.process.kill("SIGKILL");
+    expect(Exit.isSuccess(await install)).toBe(true);
+    expect(fetches).toHaveLength(1);
+    expect(otherEndedFirst).toBe(true);
+  });
+
+  it("never removes a tree a session holds in another Gram process", async () => {
     const { deps, pins } = world(copilotPackage());
-    const trees: Array<string> = [];
+    const first = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    const tree = join(first, "../../..");
+    const other = child("hold-tree", tree);
+    await other.held;
     for (let round = 0; round < 3; round++) {
       const path = await Effect.runPromise(ensureCopilotRuntime(deps, pins));
-      trees.push(path);
-      if (round === 0) {
-        const found = await Effect.runPromise(installedCopilotReceipt(deps.store, PLATFORM));
-        deps.leases.acquire(copilotLeaseKey(found!.receipt));
-      }
       writeFileSync(join(path, "../runtime.node"), `damaged ${round}`);
     }
+    expect(existsSync(first)).toBe(true);
+    other.process.kill("SIGKILL");
+    await new Promise((ended) => other.process.once("exit", ended));
+    await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    expect(existsSync(first)).toBe(false);
+  });
+
+  it("never removes a tree a session in this process holds, however often it is reinstalled", async () => {
+    const { deps, pins } = world(copilotPackage());
+    const trees: Array<string> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          for (let round = 0; round < 3; round++) {
+            const path = yield* ensureCopilotRuntime(deps, pins);
+            trees.push(path);
+            if (round === 0)
+              expect(yield* leaseInstalledCopilotRuntime(deps.store, PLATFORM)).toBe(path);
+            writeFileSync(join(path, "../runtime.node"), `damaged ${round}`);
+          }
+          expect(existsSync(trees[0]!)).toBe(true);
+        }),
+      ),
+    );
     expect(new Set(trees).size).toBe(3);
-    expect(existsSync(trees[0]!)).toBe(true);
+    await Effect.runPromise(ensureCopilotRuntime(deps, pins));
+    expect(existsSync(trees[0]!)).toBe(false);
   });
 
   it("refuses a package whose bytes aren't the pinned ones, whatever the registry says", async () => {
@@ -304,6 +403,19 @@ describe("the pins", () => {
 });
 
 describe("what npm is given", () => {
+  it("is fetched only with npm given none of those sign-ins", async () => {
+    const omitted: Array<((name: string) => boolean) | undefined> = [];
+    const proc: ProcShape = {
+      run: (_bin, _args, options) => {
+        omitted.push(options.omitEnv);
+        return Effect.fail(new ProcSpawnError({ bin: "npm", message: "no npm here" }));
+      },
+    };
+    const [pin] = COPILOT_RUNTIME_PACKAGES;
+    await Effect.runPromiseExit(copilotNpmDownloader(proc).fetch(pin!, tmpdir()));
+    expect(omitted).toEqual([withheldFromCopilotFetch]);
+  });
+
   it("holds back the GitHub and Copilot sign-ins, and keeps npm's own settings", () => {
     for (const name of [
       "GH_TOKEN",
@@ -315,5 +427,16 @@ describe("what npm is given", () => {
       expect(withheldFromCopilotFetch(name), name).toBe(true);
     for (const name of ["PATH", "HOME", "NPM_TOKEN", "npm_config_registry", "HTTPS_PROXY"])
       expect(withheldFromCopilotFetch(name), name).toBe(false);
+  });
+});
+
+describe("the install lock across Gram processes", () => {
+  it("lets one process in at a time, each in turn", async () => {
+    dir = mkdtempSync(join(tmpdir(), "gram-copilot-lock-"));
+    const seen = await contend(dir, 4, 150);
+    expect(seen.filter((each) => each === "overlap")).toEqual([]);
+    expect(seen.filter((each) => each === "entered")).toHaveLength(4);
+    for (let at = 0; at < seen.length; at += 2)
+      expect(seen.slice(at, at + 2)).toEqual(["entered", "left"]);
   });
 });
