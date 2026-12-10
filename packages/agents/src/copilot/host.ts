@@ -17,7 +17,7 @@ import { readCopilotSignIn } from "./account.ts";
 import { summaryOf, transcriptOf } from "./history.ts";
 import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
 import type { CopilotHome, CopilotLaunch } from "./runtime.ts";
-import { openCopilotSession } from "./session.ts";
+import { openCopilotSession, COPILOT_SIGN_IN_MESSAGE } from "./session.ts";
 import { previewOf } from "../session-preview.ts";
 
 const isVariant = Schema.is(ReasoningVariant);
@@ -133,7 +133,13 @@ export interface CopilotHostConfig {
   readonly workDir: string;
   readonly newMessageId: () => MessageId;
   readonly timing?: CopilotRuntimeTiming;
+  /** The machine's OS; Copilot is refused on Windows (`COPILOT_NOT_ON_WINDOWS`). */
+  readonly platform?: NodeJS.Platform;
 }
+
+/** Why a Copilot thread, model list or quota is refused on Windows. */
+export const COPILOT_NOT_ON_WINDOWS =
+  "GitHub Copilot doesn't run on Windows in Gram yet: Gram can't yet keep your GitHub CLI sign-in from Copilot there. Pick another agent for this thread.";
 
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -182,11 +188,19 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
       }),
     );
 
-  const notSignedIn = new AgentUnavailable({
+  const onWindows = (config.platform ?? process.platform) === "win32";
+  const notHere = new AgentUnavailable({
     agent: "copilot",
-    reason: "not-logged-in",
-    message: "Copilot isn't signed in in Gram.",
+    reason: "startup-failed",
+    message: COPILOT_NOT_ON_WINDOWS,
   });
+  const notSignedIn = onWindows
+    ? notHere
+    : new AgentUnavailable({
+        agent: "copilot",
+        reason: "not-logged-in",
+        message: COPILOT_SIGN_IN_MESSAGE,
+      });
 
   const asSignedIn = (client: CopilotClient) =>
     client.getAuthStatus().then((auth) => {
@@ -195,13 +209,14 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
         ? new AgentUnavailable({
             agent: "copilot",
             reason: "third-party-provider",
-            message: "Copilot isn't signed in in Gram.",
+            message: COPILOT_SIGN_IN_MESSAGE,
           })
         : notSignedIn;
     });
 
   const signedInQuery = <T>(what: string, run: (client: CopilotClient) => Promise<T>) =>
     Effect.suspend(() => {
+      if (onWindows) return Effect.fail(notHere);
       const noted = readCopilotSignIn(config.home);
       if (noted === undefined) return Effect.fail(notSignedIn);
       return query(what, async (client) => {
@@ -247,6 +262,7 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
     capabilities: COPILOT_CAPABILITIES,
     open: (options) =>
       Effect.gen(function* () {
+        if (onWindows) return yield* notHere;
         const noted = readCopilotSignIn(config.home);
         if (noted === undefined) return yield* notSignedIn;
         const { cwd: _cwd, ...rest } = yield* launch(options.cwd);

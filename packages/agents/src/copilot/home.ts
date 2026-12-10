@@ -98,7 +98,7 @@ const settingsProblem = (file: string): string | undefined => {
 /**
  * Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime
  * keep:
- * - the home and its `gh` folders must be folders of Gram's own, not links, and its `gh` the one
+ * - the home, its `gh` folders and its `cache` folder must be folders of Gram's own, not links, and its `gh` the one
  *   Gram wrote (`COPILOT_GH_SHIM`);
  * - the runtime's `config.json`, which holds the sign-in, must be a plain file or absent;
  * - Gram writes none of the runtime's other config files, so a `*-config.json` (MCP or LSP
@@ -111,6 +111,7 @@ export const copilotHomeProblem = (home: CopilotHome): string | undefined => {
   const folder =
     folderProblem(home.root, "Gram's Copilot home") ??
     folderProblem(home.ghConfig, "Gram's empty gh folder") ??
+    folderProblem(cacheFolder(home), "Gram's Copilot cache") ??
     copilotShimProblem(home);
   if (folder !== undefined) return folder;
   const credential = credentialProblem(home);
@@ -168,3 +169,33 @@ export const removeCopilotCredential = (home: CopilotHome): CredentialRemoval =>
 /** Whether `home` holds a `config.json` (or anything at its path), without following a link. */
 export const copilotCredentialPresent = (home: CopilotHome): boolean =>
   kindOf(home.credentialFile) !== "missing";
+
+const cacheFolder = (home: CopilotHome) => join(home.root, "cache");
+
+/** The runtime's cache of who is signed in and on which plan, in Gram's Copilot home. No token. */
+export const copilotUserCacheFiles = (home: CopilotHome): ReadonlyArray<string> => {
+  const file = join(cacheFolder(home), "copilot-user-cache.json");
+  return [file, `${file}.lock`];
+};
+
+/**
+ * Deletes the runtime's user cache (`copilotUserCacheFiles`), which names the account and its plan,
+ * so nothing in Gram's Copilot home names who was signed in. Only plain files are deleted, never
+ * through a link: not when the home or its `cache` folder is a link either. Best effort: never
+ * throws.
+ */
+export const removeCopilotUserCache = (home: CopilotHome): void => {
+  if (
+    folderProblem(home.root, "") !== undefined ||
+    folderProblem(cacheFolder(home), "") !== undefined
+  )
+    return;
+  for (const file of copilotUserCacheFiles(home)) {
+    if (kindOf(file) !== "file") continue;
+    try {
+      unlinkSync(file);
+    } catch {
+      continue;
+    }
+  }
+};

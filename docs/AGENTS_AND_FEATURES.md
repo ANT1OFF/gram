@@ -384,7 +384,9 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
 where the workspace is at Full autonomy, workers (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
+[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads on
+your own computer (see
+[GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -612,8 +614,15 @@ Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 
 ## GitHub Copilot
 
-GitHub Copilot isn't offered yet: no picker, role or machine offers it, and its Settings row is
-hidden. What follows is what the harness in the tree does, for review before it is switched on.
+GitHub Copilot runs plain threads, and only in Gram on your own computer, on macOS or Linux. It
+takes no orchestrator, worker or memory-update role yet, joined machines don't run it yet (their
+`gram-host` has no Copilot host, so it doesn't name `agent-copilot`, and a Copilot thread placed on
+one is refused, saying so), and Windows doesn't run it (see below). A Gram server embedded in
+another app (headless) runs no Copilot either: its Settings row says so. Its agent picker and
+move menu still list GitHub Copilot, and an embedder can't hide it yet; picking it there shows
+that the server runs none, with Retry, and `ShellModels.none` for `copilot` adds the embedder's
+words beside that. On Linux, sign-in has been
+run offline only; a live sign-in has been run on macOS.
 
 Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
 (1.0.123, the one the pinned Copilot SDK 2.0.10 names) as a child process over stdio, which exits
@@ -649,12 +658,18 @@ A command can still reach your own `gh` by its full path, which also runs as you
 You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
 once you agree to it being stored as plain text, which
 [the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
-Gram; GitHub still lists the authorisation under Settings → Applications until you revoke it there.
+Gram, with the runtime's cache of who was signed in and on which plan. Your Copilot threads' history
+(`session-state`) and the runtime's logs stay in Gram's Copilot home, so past threads can still be
+read back; they hold neither the sign-in nor the login. GitHub keeps the authorisation until you
+revoke it in [GitHub's settings, under Applications](https://github.com/settings/applications).
 
 Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
 discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
-aren't loaded. Its instructions (`AGENTS.md`, `.github/copilot-instructions.md`) still reach the
-prompt as text. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
+aren't loaded. The runtime reads instruction files into the prompt as text, those of the thread's folder and of
+its repository's root: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/CLAUDE.md`,
+`.github/copilot-instructions.md`, and everything under `.github/instructions/`. Nothing in them
+runs, and none from your home folder, a parent of the repository, `.github/agents` or
+`.github/skills` is read. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
 in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
 folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
 the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.

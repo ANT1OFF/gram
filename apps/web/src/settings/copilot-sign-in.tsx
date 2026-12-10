@@ -3,17 +3,24 @@ import { ExternalLink } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/api/context";
-import { errorMessage } from "@/api/errors";
+import { errorMessage, isNotImplemented } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { CopyCommandButton } from "@/launch-checks/agent-runtime-row";
 import { useSubscription } from "@/lib/effects";
 import { formatClockTime } from "@/lib/time";
 
-import { ExpandableError } from "./fields";
+import { ExpandableError, LONG_COPY } from "./fields";
+
+/** Where GitHub lists the apps a person authorised, Gram's Copilot sign-in among them. */
+export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
 
 /** GitHub's terms for Copilot, which the runtime Gram downloads is used under. */
 export const COPILOT_TERMS_URL =
   "https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot";
+
+/** What the row says on a Gram server that runs no Copilot (one embedded in another app). */
+export const NOT_ON_THIS_SERVER =
+  "This Gram server doesn't run GitHub Copilot: Copilot runs only in Gram on your own computer.";
 
 function useCopilotAccount() {
   const api = useApi();
@@ -25,7 +32,12 @@ function useCopilotAccount() {
       try {
         for await (const next of api.watchCopilotAccount(stop.signal)) setAccount(next);
       } catch (e) {
-        if (!stop.signal.aborted) setError(`Couldn't read Copilot's sign-in: ${errorMessage(e)}`);
+        if (stop.signal.aborted) return;
+        setError(
+          isNotImplemented(e)
+            ? NOT_ON_THIS_SERVER
+            : `Couldn't read Copilot's sign-in: ${errorMessage(e)}`,
+        );
       }
     })();
     return () => stop.abort();
@@ -60,6 +72,38 @@ function OutsideHome({ account }: { account: CopilotAccount }) {
   );
 }
 
+function KnownLimits() {
+  return (
+    <ul
+      {...{ [LONG_COPY]: "known limits" }}
+      className="list-disc ps-5 text-meta text-muted-foreground"
+      data-testid="copilot-known-limits"
+    >
+      <li>
+        Copilot runs only in Gram on this computer: not on joined machines, and not on Windows. It
+        runs plain threads only, never an orchestrator, a worker or a memory update.
+      </li>
+      <li>
+        In a Copilot thread <code className="font-mono">gh</code> isn&apos;t available, and commands
+        run in bash without your shell profile. <code className="font-mono">git</code> uses your own
+        credential helpers, so a <code className="font-mono">git push</code> you approve pushes as
+        you.
+      </li>
+      <li>
+        Copilot reads instruction files as text, from the thread&apos;s folder and its
+        repository&apos;s root: AGENTS.md, CLAUDE.md, GEMINI.md, .claude/CLAUDE.md,
+        .github/copilot-instructions.md and .github/instructions/. Nothing in the folder runs by
+        itself.
+      </li>
+      <li>
+        Signing out deletes the sign-in and Copilot&apos;s record of who you are; your threads&apos;
+        history and Copilot&apos;s logs stay. GitHub keeps the authorisation until you revoke it in{" "}
+        <Link href={GITHUB_APPLICATIONS_URL}>GitHub&apos;s settings, under Applications</Link>.
+      </li>
+    </ul>
+  );
+}
+
 /**
  * Settings → Agents → GitHub Copilot: the sign-in Gram's own Copilot runs on, made here with a
  * device code and kept in Gram's Copilot home, never the person's `gh` login or a token in their
@@ -88,6 +132,10 @@ export function CopilotSignIn() {
   if (account === undefined)
     return watchError === undefined ? (
       <p className="text-muted-foreground">Checking…</p>
+    ) : watchError === NOT_ON_THIS_SERVER ? (
+      <p className="text-muted-foreground" data-testid="copilot-not-here">
+        {watchError}
+      </p>
     ) : (
       <ExpandableError message={watchError} />
     );
@@ -107,18 +155,21 @@ export function CopilotSignIn() {
   return (
     <div className="flex flex-col gap-2" data-testid="copilot-sign-in" data-phase={phase.state}>
       {phase.state === "signedOut" && runtime === "unsupported" && (
-        <p className="text-muted-foreground">Gram has no Copilot runtime for this computer.</p>
+        <p className="text-muted-foreground">
+          GitHub Copilot doesn&apos;t run on this computer in Gram yet. On Windows, Gram can&apos;t
+          yet keep your GitHub CLI sign-in from it.
+        </p>
       )}
       {phase.state === "signedOut" && runtime !== "unsupported" && (
         <>
-          <p className="text-muted-foreground">
+          <p {...{ [LONG_COPY]: "consent" }} className="text-muted-foreground">
             Gram runs Copilot on a runtime of its own, signed in here with your GitHub account. It
             never uses your <code className="font-mono">gh</code> login, a token in your environment
             or a <code className="font-mono">copilot</code> you installed.
             <OutsideHome account={account} />
           </p>
           {runtime === "download" && (
-            <p className="text-muted-foreground">
+            <p {...{ [LONG_COPY]: "legal" }} className="text-muted-foreground">
               Signing in first downloads Copilot&apos;s runtime through your own npm registry: about
               100 MB, 243 MB once unpacked. It is closed-source software from GitHub, used under{" "}
               <Link href={COPILOT_TERMS_URL}>GitHub&apos;s terms for Copilot</Link>.
@@ -126,8 +177,11 @@ export function CopilotSignIn() {
           )}
           {signedOut && (
             <p className="text-muted-foreground" data-testid="copilot-signed-out">
-              Signed out. GitHub still lists Gram&apos;s Copilot under Settings → Applications until
-              you revoke it there.
+              Signed out: your sign-in and Copilot&apos;s record of who you are are gone, and your
+              threads&apos; history and Copilot&apos;s logs stay. GitHub keeps the authorisation
+              until you revoke it in{" "}
+              <Link href={GITHUB_APPLICATIONS_URL}>GitHub&apos;s settings, under Applications</Link>
+              .
             </p>
           )}
           <div>
@@ -234,6 +288,7 @@ export function CopilotSignIn() {
           </p>
         </>
       )}
+      {runtime !== "unsupported" && <KnownLimits />}
       {account.error !== undefined && <ExpandableError message={account.error} />}
       {error !== undefined && <ExpandableError message={error} />}
     </div>
