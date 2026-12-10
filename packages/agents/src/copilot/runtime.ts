@@ -95,7 +95,8 @@ const PLATFORM_ARCHES: ReadonlySet<string> = new Set([
  * The runtime that ships beside the pinned SDK, in its platform package
  * (`@microsoft/copilot-sdk-<platform>`), never a `copilot` on the PATH: the SDK and runtime must
  * match, or the connection's protocol check fails. `undefined`, with why, when this machine has
- * none or it isn't the pinned version. musl Linux isn't told apart yet.
+ * none or it isn't the pinned version: a packaged Gram, whose bundle resolves no packages, has none.
+ * musl Linux isn't told apart yet.
  */
 export const bundledCopilotRuntime = (
   platform: string = process.platform,
@@ -103,9 +104,9 @@ export const bundledCopilotRuntime = (
 ): { readonly path: string } | { readonly missing: string } => {
   const target = `${platform}-${arch}`;
   if (!PLATFORM_ARCHES.has(target)) return { missing: `Copilot has no runtime for ${target}.` };
-  const fromSdk = createRequire(import.meta.resolve("@microsoft/copilot-sdk"));
   let manifest: string;
   try {
+    const fromSdk = createRequire(import.meta.resolve("@microsoft/copilot-sdk"));
     manifest = fromSdk.resolve(`@microsoft/copilot-sdk-${target}/package.json`);
   } catch {
     return { missing: `The Copilot runtime for ${target} isn't installed.` };
