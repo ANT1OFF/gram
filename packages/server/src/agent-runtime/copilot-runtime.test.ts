@@ -575,6 +575,9 @@ describe("which stores Gram installs into", () => {
       { mount: "/home/someone", type: "nfs4", local: false },
       { mount: "/mnt/with space", type: "cifs", local: false },
     ]);
+    expect(linuxMounts("7 1 0:9 / /home/me rw - ecryptfs /home/.ecryptfs rw")).toEqual([
+      { mount: "/home/me", type: "ecryptfs", local: true },
+    ]);
     expect(macMounts(mac).map((each) => [each.mount, each.local])).toEqual([
       ["/", true],
       ["/System/Volumes/Data", true],
@@ -594,6 +597,14 @@ describe("which stores Gram installs into", () => {
     expect(storeFilesystemProblem("\\\\server\\share\\Gram", "win32")).toMatch(/network share/);
     expect(storeFilesystemProblem("C:\\Users\\me\\AppData\\Local\\Gram", "win32")).toBeUndefined();
     expect(storeFilesystemProblem(here, "linux", on([]))).toMatch(/can't identify/);
+    for (const type of ["ecryptfs", "fuse.gocryptfs", "ntfs3", "fuseblk"])
+      expect(
+        storeFilesystemProblem(here, "linux", on([{ mount: "/", type, local: true }])),
+        type,
+      ).toBeUndefined();
+    expect(
+      storeFilesystemProblem(here, "linux", on([{ mount: "/", type: "fuse.sshfs", local: false }])),
+    ).toMatch(/GRAM_DATA_DIR=<a folder on a local disk>/);
   });
 
   it("finds this machine's own test folder local", () => {

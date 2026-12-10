@@ -21,7 +21,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import { homedir } from "node:os";
 import { ManagedRuntimes } from "./agent-runtime/service.ts";
-import { installedCopilotRuntime } from "./agent-runtime/copilot-runtime.ts";
+import { leaseInstalledCopilotRuntime } from "./agent-runtime/copilot-runtime.ts";
 import { makeRuntimeStore, runtimeRoot } from "./agent-runtime/store.ts";
 import { ServerConfig } from "./config.ts";
 import { McpCli, McpCliLive } from "./connectors/mcp-cli.ts";
@@ -154,7 +154,7 @@ const ClaudeAgents: Layer.Layer<AgentHosts, never, AgentNeeds> = Layer.effect(
   Layer.provide(
     CopilotHostLive({
       dataDir: config.dataDir,
-      managedRuntime: installedCopilotRuntime(
+      managedRuntime: leaseInstalledCopilotRuntime(
         makeRuntimeStore(runtimeRoot(config.dataDir), "copilot"),
       ),
     }),

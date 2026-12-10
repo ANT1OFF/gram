@@ -58,8 +58,8 @@ const verified = new Map<string, { readonly stamps: string; readonly digest: str
 
 /**
  * Whether the tree at `root` still has the digest `expected`. The first check in a process hashes
- * every file (Copilot's runtime is 243 MB: 0.15 s on an Apple M-series disk, up to about 0.9 s
- * measured on linux-x64); later ones only `lstat` each file (a few ms), and hash again once any
+ * every file (Copilot's runtime is 243 MB: about 0.15 s on an Apple M-series disk, about 0.7 s
+ * on linux-x64); later ones only `lstat` each file (a few ms), and hash again once any
  * file's size, mtime, ctime (which no one can set back), inode, mode or link count changed, or a
  * file came or went. It guards against corruption and partial installs, not against someone
  * writing the person's own files on purpose, who could rewrite the receipt as well.
@@ -131,7 +131,14 @@ const LOCK_POLL_MS = 250;
 const INSTALL_WAIT_MS = 15 * 60_000;
 const IN_USE_WAIT_MS = 30_000;
 
-const LOCAL_LINUX_FILESYSTEMS = new Set([
+/**
+ * Linux filesystems Gram installs Copilot's runtime on: those kept on this machine, where the
+ * kernel arbitrates file locks between its processes. Encrypted homes (`ecryptfs`, `gocryptfs`) and
+ * NTFS mounts (`ntfs3`, `fuseblk`) are local too. A network filesystem isn't, nor is any type not
+ * named here: Gram can't tell from inside one process whether another machine shares the folder,
+ * and a probe can't either, so an unknown type is refused with what to do instead.
+ */
+export const LOCAL_LINUX_FILESYSTEMS: ReadonlySet<string> = new Set([
   "ext2",
   "ext3",
   "ext4",
@@ -142,9 +149,19 @@ const LOCAL_LINUX_FILESYSTEMS = new Set([
   "bcachefs",
   "jfs",
   "nilfs2",
+  "reiserfs",
   "tmpfs",
   "ramfs",
   "overlay",
+  "ecryptfs",
+  "fuse.gocryptfs",
+  "fuse.encfs",
+  "ntfs",
+  "ntfs3",
+  "fuseblk",
+  "vfat",
+  "exfat",
+  "hfsplus",
 ]);
 
 export interface Mount {
@@ -187,7 +204,7 @@ export const storeFilesystemProblem = (
   mounts: () => ReadonlyArray<Mount> = () => readMounts(platform),
 ): string | undefined => {
   const refused = (what: string) =>
-    `Gram's Copilot runtime folder (${dir}) is on ${what}, where Gram can't rely on file locks between its windows, so it won't install there. Keep Gram's data folder on a local disk.`;
+    `Gram won't install GitHub Copilot's runtime in ${dir}: it is on ${what}, where Gram can't rely on file locks to keep two Gram windows (or two machines sharing the folder) from installing or removing it at once. Start Gram with its data folder on a local disk (GRAM_DATA_DIR=<a folder on a local disk>), or ask for this filesystem to be added if it is local.`;
   if (platform === "win32")
     return dir.startsWith("\\\\") || dir.startsWith("//") ? refused("a network share") : undefined;
   if (platform !== "linux" && platform !== "darwin") return refused("a system Gram doesn't know");

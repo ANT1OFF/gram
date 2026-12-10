@@ -4,6 +4,7 @@ import { AgentUnavailable, MessageId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
 
 import { loginShellCli } from "../acp/live.ts";
 import type { AgentHost } from "../host.ts";
@@ -22,10 +23,11 @@ export interface CopilotHostLiveConfig {
   /** Gram's data folder, which holds Copilot's home (`copilot-owned-home`). */
   readonly dataDir: string;
   /**
-   * The runtime Gram's managed store has installed and verified, if any. The host never fetches
-   * one: that is the sign-in's job, so nothing a thread does downloads a runtime.
+   * The runtime Gram's managed store has installed and verified, if any, held for the current
+   * scope so no install prunes it while it runs. The host never fetches one: that is the sign-in's
+   * job, so nothing a thread does downloads a runtime.
    */
-  readonly managedRuntime: Effect.Effect<string | undefined>;
+  readonly managedRuntime: Effect.Effect<string | undefined, never, Scope.Scope>;
 }
 
 /**
