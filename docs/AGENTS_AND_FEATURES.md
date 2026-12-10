@@ -610,6 +610,58 @@ forms, or to one that mustn't wait on you; links (URL elicitation) are never off
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
 
+## GitHub Copilot
+
+GitHub Copilot isn't offered yet: no picker, role or machine offers it, and its Settings row is
+hidden. What follows is what the harness in the tree does, for review before it is switched on.
+
+Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
+(1.0.123, the one the pinned Copilot SDK 2.0.10 names) as a child process over stdio, which exits
+when Gram does. The runtime is downloaded only when you ask for it in Settings → Agents, which
+first says its size (about 100 MB, 243 MB unpacked) and that it is closed-source software from
+GitHub, used under GitHub's terms for Copilot. The download is your own `npm pack` (your registry
+and proxy, no GitHub or Copilot sign-in), checked against the pinned integrity, and never taken
+within a day of its publication. Gram records a digest of every file before anything runs and
+checks it at each start. Moving to a newer runtime is its own reviewed change.
+
+It runs on a sign-in made in Gram and nothing else. The runtime's home is
+`copilot-owned-home` in Gram's data folder, its cache is inside it (`COPILOT_CACHE_HOME`), its
+`gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
+tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
+names, any `GITHUB_*TOKEN` and the GitHub endpoint and host names; your proxy and certificate
+settings pass. So it never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
+once you agree to it being stored as plain text, which
+[the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
+Gram; GitHub still lists the authorisation under Settings → Applications until you revoke it there.
+
+Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
+discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
+aren't loaded. Its instructions (`AGENTS.md`, `.github/copilot-instructions.md`) still reach the
+prompt as text. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
+in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
+folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
+the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.
+
+| Mode         | GitHub Copilot                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Ask          | Every tool request comes to you, apart from reads inside the thread's folders                                                 |
+| Accept edits | Ask, with Gram also allowing writes inside the thread's folders                                                               |
+| Plan         | Copilot's plan mode; leaving it is a plan card, and approving goes on in your pick                                            |
+| Auto         | Not offered: Copilot has none in Gram, and a thread set to it runs as Ask                                                     |
+| Bypass       | Gram allows each request, except a command the outward gate holds, or one an organisation's Copilot policy keeps for a person |
+
+A read or write is allowed by itself only when its real path, links followed, lands inside the
+thread's folders and the file has no second hard link; otherwise it asks. Read and write cards
+offer once only, and the runtime's own "always" answers are never offered, as they would pass
+Gram's gate. `ask_user` becomes a question card. Forms, shell passwords and Copilot's switch to
+autopilot stay off. Copilot's monthly chat and premium quotas show in the usage meter and on
+Settings → Usage, read at most every 10 minutes, and its past sessions are listed and read back
+like the other agents'.
+
+Source: [GitHub Copilot adapter](../packages/agents/src/copilot/index.ts),
+[its runtime](../packages/server/src/agent-runtime/copilot-runtime.ts).
+
 ## Orchestration context
 
 Digests count archived groups without listing their names. `list_workers` omits

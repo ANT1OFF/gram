@@ -156,20 +156,24 @@
     },
     {
       "name": "Harnesses",
-      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins.",
+      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins, and GitHub Copilot (not offered yet) on Gram's own pinned runtime and a sign-in made in Gram.",
       "code": [
         "packages/agents/src/**",
         "packages/server/src/agent-runtime/**",
         "packages/server/src/agent-support/**",
-        "apps/web/src/agents/**"
+        "apps/web/src/agents/**",
+        "apps/web/src/settings/copilot-sign-in.tsx"
       ],
       "tests": [
         "packages/agents/src/**/*.test.ts",
-        "packages/server/src/agent-runtime/**/*.test.ts"
+        "packages/server/src/agent-runtime/**/*.test.ts",
+        "apps/web/src/settings/copilot-sign-in.test.tsx"
       ],
       "docs": [
         "docs/AGENTS_AND_FEATURES.md#permission-modes-by-harness",
-        "docs/AGENTS_AND_FEATURES.md#codex-ownership-and-reopening"
+        "docs/AGENTS_AND_FEATURES.md#codex-ownership-and-reopening",
+        "docs/AGENTS_AND_FEATURES.md#github-copilot",
+        "docs/SECURITY_MODEL.md#subscription-credentials"
       ]
     },
     {
