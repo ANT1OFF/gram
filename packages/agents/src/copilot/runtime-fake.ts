@@ -26,6 +26,55 @@ import { record } from "../acp/json.ts";
  * `FAKE_COPILOT_PERSIST_ON_EXIT=1` writes it back as it exits if it started signed in. It exits
  * once its input closes, as the real runtime does.
  */
+const pastCwd = () => process.env["FAKE_COPILOT_PAST_CWD"] ?? process.env["HOME"] ?? "";
+const pastSession = (cwd: string, sessionId = "past-1") => ({
+  sessionId,
+  startTime: "2026-12-01T10:00:00.000Z",
+  modifiedTime: sessionId === "past-1" ? "2026-12-02T10:00:00.000Z" : "2026-12-03T10:00:00.000Z",
+  summary: "Fix the build",
+  isRemote: false,
+  context: { cwd, branch: "main" },
+});
+const at = (n: number) => `2026-12-01T10:00:0${n}.000Z`;
+const pastEvents = () => [
+  {
+    id: "e1",
+    parentId: null,
+    timestamp: at(1),
+    type: "user.message",
+    data: { content: "Fix the build" },
+  },
+  {
+    id: "e2",
+    parentId: "e1",
+    timestamp: at(2),
+    type: "tool.execution_start",
+    data: { toolCallId: "t1", toolName: "bash", arguments: { command: "make" } },
+  },
+  {
+    id: "e3",
+    parentId: "e2",
+    timestamp: at(3),
+    type: "tool.execution_complete",
+    data: { toolCallId: "t1", success: true, result: { content: "ok" } },
+  },
+  {
+    id: "e4",
+    parentId: "e3",
+    timestamp: at(4),
+    agentId: "sub-1",
+    type: "assistant.message",
+    data: { messageId: "s1", content: "a sub-agent's words" },
+  },
+  {
+    id: "e5",
+    parentId: "e3",
+    timestamp: at(5),
+    type: "assistant.message",
+    data: { messageId: "a1", content: "The build passes now." },
+  },
+];
+
 export const runFakeRuntime = (): void => {
   type Json = Record<string, unknown>;
   const recordFile = process.env["FAKE_COPILOT_RECORD"];
@@ -329,6 +378,15 @@ export const runFakeRuntime = (): void => {
       case "session.resume":
         given = Object.keys(record(record(params["mcp"])["servers"]));
         return { sessionId, workspacePath: process.cwd() };
+      case "session.list":
+        return { sessions: [pastSession(pastCwd()), pastSession("/elsewhere", "past-2")] };
+      case "session.getMetadata": {
+        const id = String(params["sessionId"]);
+        return id === "past-1" ? { session: pastSession(pastCwd()) } : {};
+      }
+      case "sessions.readPersistedEvents":
+        if (params["sessionId"] !== "past-1") throw new Error("no such session");
+        return { events: pastEvents(), cursor: "end", hasMore: false, cursorStatus: "ok" };
       case "sessions.fork":
         return { sessionId: `forked-${sessionId}` };
       case "session.send": {
@@ -375,7 +433,14 @@ export const runFakeRuntime = (): void => {
       const params = (message["params"] ?? {}) as Json;
       note({ kind: "request", method, params });
       if (method === process.env["FAKE_COPILOT_HANG"]) continue;
-      const result = handle(method, params);
+      let result: unknown;
+      try {
+        result = handle(method, params);
+      } catch (error) {
+        if (message["id"] !== undefined)
+          write({ id: message["id"], error: { code: -32000, message: String(error) } });
+        continue;
+      }
       if (message["id"] !== undefined) write({ id: message["id"], result });
     }
   });
