@@ -10,6 +10,7 @@ import {
   makeCopilotLauncher,
   readCopilotSignIn,
   removeCopilotCredential,
+  removeCopilotUserCache,
   signOutCopilot,
   startCopilotForAccount,
   stopCopilotRuntimesIn,
@@ -191,6 +192,7 @@ export const makeCopilotAccounts = (
       yield* stopCopilotRuntimesIn(home.root, timing);
       const removal = yield* Effect.sync(() => removeCopilotCredential(home));
       if (!removal.gone) return yield* new SignInFailed({ message: removal.problem });
+      yield* Effect.sync(() => removeCopilotUserCache(home));
     });
     const tidy = Effect.gen(function* () {
       const noted = readCopilotSignIn(home) !== undefined;

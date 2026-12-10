@@ -650,7 +650,10 @@ A command can still reach your own `gh` by its full path, which also runs as you
 You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
 once you agree to it being stored as plain text, which
 [the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
-Gram; GitHub still lists the authorisation under Settings → Applications until you revoke it there.
+Gram, with the runtime's cache of who was signed in and on which plan. Your Copilot threads' history
+(`session-state`) and the runtime's logs stay in Gram's Copilot home, so past threads can still be
+read back; they hold neither the sign-in nor the login. GitHub keeps the authorisation until you
+revoke it in [GitHub's settings, under Applications](https://github.com/settings/applications).
 
 Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
 discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`

@@ -11,6 +11,9 @@ import { formatClockTime } from "@/lib/time";
 
 import { ExpandableError, LONG_COPY } from "./fields";
 
+/** Where GitHub lists the apps a person authorised, Gram's Copilot sign-in among them. */
+export const GITHUB_APPLICATIONS_URL = "https://github.com/settings/applications";
+
 /** GitHub's terms for Copilot, which the runtime Gram downloads is used under. */
 export const COPILOT_TERMS_URL =
   "https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot";
@@ -117,7 +120,10 @@ export function CopilotSignIn() {
           <p {...{ [LONG_COPY]: "consent" }} className="text-muted-foreground">
             Gram runs Copilot on a runtime of its own, signed in here with your GitHub account. It
             never uses your <code className="font-mono">gh</code> login, a token in your environment
-            or a <code className="font-mono">copilot</code> you installed.
+            or a <code className="font-mono">copilot</code> you installed. So in a Copilot thread,{" "}
+            <code className="font-mono">gh</code> isn&apos;t available, and commands run in bash
+            without your shell profile; <code className="font-mono">git</code> uses your own
+            credential helpers.
             <OutsideHome account={account} />
           </p>
           {runtime === "download" && (
@@ -129,8 +135,9 @@ export function CopilotSignIn() {
           )}
           {signedOut && (
             <p className="text-muted-foreground" data-testid="copilot-signed-out">
-              Signed out. GitHub still lists Gram&apos;s Copilot under Settings → Applications until
-              you revoke it there.
+              Signed out. GitHub keeps the authorisation until you revoke it in{" "}
+              <Link href={GITHUB_APPLICATIONS_URL}>GitHub&apos;s settings, under Applications</Link>
+              .
             </p>
           )}
           <div>

@@ -168,3 +168,26 @@ export const removeCopilotCredential = (home: CopilotHome): CredentialRemoval =>
 /** Whether `home` holds a `config.json` (or anything at its path), without following a link. */
 export const copilotCredentialPresent = (home: CopilotHome): boolean =>
   kindOf(home.credentialFile) !== "missing";
+
+/** The runtime's cache of who is signed in and on which plan, in Gram's Copilot home. No token. */
+export const copilotUserCacheFiles = (home: CopilotHome): ReadonlyArray<string> => {
+  const file = join(home.root, "cache", "copilot-user-cache.json");
+  return [file, `${file}.lock`];
+};
+
+/**
+ * Deletes the runtime's user cache (`copilotUserCacheFiles`), which names the account and its plan,
+ * so nothing in Gram's Copilot home names who was signed in. Only plain files are deleted, never
+ * through a link. Best effort: never throws.
+ */
+export const removeCopilotUserCache = (home: CopilotHome): void => {
+  if (folderProblem(home.root, "") !== undefined) return;
+  for (const file of copilotUserCacheFiles(home)) {
+    if (kindOf(file) !== "file") continue;
+    try {
+      unlinkSync(file);
+    } catch {
+      continue;
+    }
+  }
+};

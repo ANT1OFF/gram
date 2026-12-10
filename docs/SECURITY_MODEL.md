@@ -62,7 +62,10 @@ every ask without reading it. Gram can make each decision legible; it can't make
   refuse it, and it notes the login and host alone (`<data>/copilot-sign-in.json`). Gram deletes
   the file on sign-out, after a sign-in that doesn't finish and when it finds one with no note, and
   never follows a link there; a sign-out that can't delete it names the file. The runtime's cache
-  stays in `copilot-owned-home/cache` (`COPILOT_CACHE_HOME`). The one file it writes outside is a
+  stays in `copilot-owned-home/cache` (`COPILOT_CACHE_HOME`); sign-out also deletes its
+  `copilot-user-cache.json`, the one file there that names the account and its plan. Threads'
+  session history and the runtime's logs stay, holding neither. GitHub keeps the authorisation until
+  you revoke it at [github.com/settings/applications](https://github.com/settings/applications). The one file it writes outside is a
   device id it shares with Microsoft's other developer tools, which Settings names before you sign
   in: `~/Library/Application Support/Microsoft/DeveloperTools/deviceid` on macOS,
   `~/.cache/Microsoft/DeveloperTools/deviceid` on Linux, and not yet known on Windows. The delete

@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   copilotHome,
   copilotHomeProblem,
+  copilotUserCacheFiles,
   makeCopilotHost,
   prepareCopilotHome,
   readCopilotSignIn,
@@ -190,9 +191,11 @@ describe("Copilot's sign-in in Gram", () => {
     expect(at.installs).toHaveLength(0);
   });
 
-  it("signs out on the runtime, which deletes the sign-in, and forgets it", async () => {
+  it("signs out on the runtime, which deletes the sign-in, and forgets it and who it was", async () => {
     const at = world();
     writeFileSync(at.home.credentialFile, "{}");
+    mkdirSync(join(at.home.root, "cache"), { recursive: true });
+    for (const file of copilotUserCacheFiles(at.home)) writeFileSync(file, '{"login":"octo-test"}');
     writeCopilotSignIn(at.home, { login: "octo-test", host: "github.com", at: 1 });
     const account = await run(
       Effect.gen(function* () {
@@ -205,6 +208,7 @@ describe("Copilot's sign-in in Gram", () => {
     expect(account.error).toBeUndefined();
     expect(existsSync(at.home.credentialFile)).toBe(false);
     expect(readCopilotSignIn(at.home)).toBeUndefined();
+    expect(copilotUserCacheFiles(at.home).filter((file) => existsSync(file))).toEqual([]);
   });
 
   it("deletes the sign-in's file itself when there is no runtime to sign out on", async () => {
