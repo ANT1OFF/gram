@@ -22,6 +22,7 @@ import {
 import {
   forecastText,
   CREDITS_TEXT,
+  PREMIUM_SPENT_TEXT,
   limitPercent,
   PROVIDER_SHORT,
   resetAtText,
@@ -31,14 +32,30 @@ import {
 
 import { limitHistory, PROVIDER_COLOR } from "./usage-model";
 
-const HISTORY_WINDOW = { fiveHour: "five_hour", weekly: "seven_day" } as const;
-const HISTORY_SPAN: Readonly<Record<LimitWindow, number>> = {
+const HISTORY_WINDOW: Readonly<Partial<Record<LimitWindow, "five_hour" | "seven_day">>> = {
+  fiveHour: "five_hour",
+  weekly: "seven_day",
+};
+const HISTORY_SPAN: Readonly<Partial<Record<LimitWindow, number>>> = {
   fiveHour: 24 * 3_600_000,
   weekly: 7 * 24 * 3_600_000,
 };
-const HISTORY_SPAN_LABEL: Readonly<Record<LimitWindow, string>> = {
+const HISTORY_SPAN_LABEL: Readonly<Partial<Record<LimitWindow, string>>> = {
   fiveHour: "last 24 hours",
   weekly: "last 7 days",
+};
+
+const historyOf = (
+  history: readonly UsageLimitObservation[] | undefined,
+  provider: LimitProvider,
+  window: LimitWindow,
+  now: number,
+): UsageLimitObservation[] => {
+  const name = HISTORY_WINDOW[window];
+  const span = HISTORY_SPAN[window];
+  return name === undefined || span === undefined
+    ? []
+    : limitHistory(history, provider, name, now, span);
 };
 
 /**
@@ -99,7 +116,7 @@ export function UsageLimitsSection({
                 window={w}
                 limit={currentLimit(limits[p]?.[w], now)}
                 now={now}
-                history={limitHistory(history, p, HISTORY_WINDOW[w], now, HISTORY_SPAN[w])}
+                history={historyOf(history, p, w, now)}
               />
             )),
           )}
@@ -202,6 +219,11 @@ function LimitCard({
           {CREDITS_TEXT}
         </p>
       )}
+      {window === "premium" && spent && (
+        <p data-testid="usage-limit-premium" className="mt-0.5 text-meta text-muted-foreground">
+          {PREMIUM_SPENT_TEXT}
+        </p>
+      )}
       {forecast !== undefined && (
         <p
           data-testid="usage-limit-forecast"
@@ -210,7 +232,7 @@ function LimitCard({
           {forecastText(forecast)}
         </p>
       )}
-      {history.length >= 2 && (
+      {history.length >= 2 && HISTORY_SPAN[window] !== undefined && (
         <LimitSpark
           observations={history}
           now={now}

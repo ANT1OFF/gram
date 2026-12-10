@@ -77,6 +77,33 @@ describe("usage limit readings", () => {
     expect(limitWindowOf("usage")).toBeUndefined();
   });
 
+  it("keeps Copilot's chat and premium quotas apart, and only chat sets the meter", () => {
+    const monthly = {
+      agent: "copilot" as const,
+      window: "monthly",
+      resetsAt: NOW + 20 * 24 * HOUR,
+    };
+    let limits = withReading(
+      {},
+      reading({ ...monthly, quota: "chat", status: "allowed", utilization: 0.3 }),
+      NOW,
+    );
+    limits = withReading(
+      limits,
+      reading({
+        ...monthly,
+        quota: "premium_interactions",
+        scope: "models",
+        status: "rejected",
+        utilization: 1,
+      }),
+      NOW,
+    );
+    expect(limits.copilot?.monthly?.utilization).toBe(0.3);
+    expect(limits.copilot?.premium?.status).toBe("rejected");
+    expect(tightestLimit(limits, NOW)).toMatchObject({ provider: "copilot", window: "monthly" });
+  });
+
   it("keeps the latest reading per provider and window", () => {
     const { record } = useUsageLimits.getState();
     record(reading());

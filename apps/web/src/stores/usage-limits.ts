@@ -11,15 +11,28 @@ import { create } from "zustand";
 type UsageLimitEvent = Extract<ServerEvent, { type: "usageLimit" }>;
 
 /** The subscriptions the meter knows: the CLIs' own logins, never a gateway's. */
-export const LIMIT_PROVIDERS = ["claude", "codex", "grok"] as const;
+export const LIMIT_PROVIDERS = ["claude", "codex", "grok", "copilot"] as const;
 export type LimitProvider = (typeof LIMIT_PROVIDERS)[number];
 
-export const LIMIT_WINDOWS = ["fiveHour", "weekly"] as const;
+export const LIMIT_WINDOWS = ["fiveHour", "weekly", "monthly", "premium"] as const;
 export type LimitWindow = (typeof LIMIT_WINDOWS)[number];
 
-/** The windows a provider's plan has: Grok's credits run by the week, with no 5-hour window. */
+/**
+ * The windows a provider's plan has: Grok's credits run by the week, with no 5-hour window;
+ * Copilot's quotas by the month, its chat (`monthly`) and its premium requests (`premium`).
+ */
 export const windowsOf = (provider: LimitProvider): readonly LimitWindow[] =>
-  provider === "grok" ? ["weekly"] : LIMIT_WINDOWS;
+  provider === "grok"
+    ? ["weekly"]
+    : provider === "copilot"
+      ? ["monthly", "premium"]
+      : ["fiveHour", "weekly"];
+
+/**
+ * Whether running out of `window` stops the account's turns. Copilot's premium requests stop
+ * only the premium models (`auto` and the included ones still run), so they never set the meter.
+ */
+export const stopsAccount = (window: LimitWindow): boolean => window !== "premium";
 
 /**
  * The share of a window used from which the meter turns warning-coloured. Below it the meter stays
@@ -62,8 +75,16 @@ export type UsageLimits = {
 };
 
 /** The agent's window name as the meter's, or `undefined` for one it doesn't show (overage, per-model). */
-export const limitWindowOf = (window: string): LimitWindow | undefined =>
-  window === "five_hour" ? "fiveHour" : window === "seven_day" ? "weekly" : undefined;
+export const limitWindowOf = (
+  window: string,
+  quota?: string,
+  scope?: "account" | "models",
+): LimitWindow | undefined => {
+  if (window === "five_hour") return "fiveHour";
+  if (window === "seven_day") return "weekly";
+  if (window !== "monthly") return undefined;
+  return quota === "premium_interactions" || scope === "models" ? "premium" : "monthly";
+};
 
 const isProvider = (agent: string): agent is LimitProvider =>
   (LIMIT_PROVIDERS as readonly string[]).includes(agent);
@@ -76,7 +97,7 @@ const isProvider = (agent: string): agent is LimitProvider =>
  */
 export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: number): UsageLimits {
   if (event.accountScope !== undefined) return limits;
-  const window = limitWindowOf(event.window);
+  const window = limitWindowOf(event.window, event.quota, event.scope);
   if (event.gateway === true || !isProvider(event.agent) || window === undefined) return limits;
   const before = limits[event.agent]?.[window];
   const reading = nextLimitReading(
@@ -126,7 +147,7 @@ const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): 
 export function limitsOf(records: ReadonlyArray<LimitRecord>, now: number): UsageLimits {
   let limits: UsageLimits = {};
   for (const record of records) {
-    const window = limitWindowOf(record.window);
+    const window = limitWindowOf(record.window, record.quota, record.scope);
     if (record.profileId !== undefined || !isProvider(record.agent) || window === undefined)
       continue;
     const limit = limitOf(record);
@@ -176,7 +197,9 @@ export function tightestLimit(
   let best: TightestLimit | undefined;
   for (const provider of providers)
     for (const window of LIMIT_WINDOWS) {
-      const limit = currentLimit(limits[provider]?.[window], now);
+      const limit = stopsAccount(window)
+        ? currentLimit(limits[provider]?.[window], now)
+        : undefined;
       if (limit === undefined) continue;
       if (
         best === undefined ||

@@ -68,6 +68,7 @@ describe("usage model", () => {
       antigravity: 3,
       grok: 0,
       opencode: 0,
+      copilot: 0,
       other: 0,
     });
   });
