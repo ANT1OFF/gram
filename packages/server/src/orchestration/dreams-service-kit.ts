@@ -50,6 +50,7 @@ export interface History {
   readonly opencode?: ReadonlyArray<AgentSessionSummary & { readonly listedIn: string }>;
   readonly grok?: ReadonlyArray<AgentSessionSummary & { readonly listedIn: string }>;
   readonly antigravity?: ReadonlyArray<AgentSessionSummary & { readonly listedIn: string }>;
+  readonly copilot?: ReadonlyArray<AgentSessionSummary & { readonly listedIn: string }>;
 }
 
 /** One entry of a test's history; `cwd` only where the agent names the folder itself. */

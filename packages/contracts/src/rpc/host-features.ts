@@ -23,6 +23,7 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "agent-opencode-sessions",
   "agent-grok",
   "agent-antigravity",
+  "agent-copilot",
   "account-scope",
   "shared-folders",
   "shared-lazy",

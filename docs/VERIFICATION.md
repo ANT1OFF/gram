@@ -360,6 +360,12 @@ The web build fails when the first paint, a lazily loaded chunk or a route's own
 its budget in `apps/web/bundle-budgets.json`; `GRAM_BUNDLE_REPORT=1 bunx vite build` prints every
 route's size. Raise a budget in the pull request that means the growth.
 
+The server's prompt budget (`packages/server/src/orchestration/prompt-budget.test.ts`) fails
+when what a role loads at open, any one tool's definition, a role's tool count or its core tools
+grow past their caps; [Prompt budget](AGENTS_AND_FEATURES.md#prompt-budget) says what each one
+protects. A prompt line competes only with the up-front cap, and a deferred tool's description
+with the per-tool cap and the loose full ceiling.
+
 `tools/perf/ci-flake-rate.mjs` reads GitHub's listing of the trunk's check runs and says how many
 went red, which on a trunk of reviewed commits is mostly tests that fail some of the time.
 
