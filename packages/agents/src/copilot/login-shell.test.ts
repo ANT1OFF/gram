@@ -1,22 +1,19 @@
-import { CopilotClient, type CopilotSession } from "@microsoft/copilot-sdk";
 import { MessageId, ThreadId, type AgentEvent } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { copilotShimFile } from "./gh-shim.ts";
 import { prepareCopilotHome } from "./home.ts";
+import { localModel } from "./local-model.testing.ts";
 import { bundledCopilotRuntime, copilotHome } from "./runtime.ts";
 import { openCopilotSession } from "./session.ts";
-
-type Json = Record<string, unknown>;
 
 let base = "";
 let server: Server | undefined;
@@ -26,15 +23,13 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
-// Copilot's runtime masks a provider key wherever it appears in what a command prints, so the
-// stand-in's key is one no temporary path can contain.
-const FAKE_PROVIDER_KEY = "fake-provider-key-0000";
-const PROBE = 'printf "gh=%s token=%s\\n" "$(command -v gh)" "${GH_TOKEN:-none}"';
+const probeFor = (shim: string) =>
+  `if [ "$(command -v gh)" = '${shim}' ]; then w=grams; else w=other; fi; printf "gh=%s token=%s\\n" "$w" "\${GH_TOKEN:-none}"`;
 
 /**
  * A person whose login profile, as `brew shellenv` or a dotfile would, puts their own `gh` first on
- * `PATH` and exports `GH_TOKEN`; and a local model that runs `PROBE` through the agent's `bash` tool,
- * then records what the tool answered.
+ * `PATH` and exports `GH_TOKEN`; and a local model that runs the probe through the agent's `bash` tool.
+ * The probe compares `gh` with this home's own shim in the shell and prints a fixed word.
  */
 const setUp = async () => {
   base = mkdtempSync(join(tmpdir(), "gram-copilot-login-"));
@@ -48,73 +43,12 @@ const setUp = async () => {
     writeFileSync(join(home, file), profile);
   const repo = join(base, "repo");
   execFileSync("git", ["init", "-q", repo]);
-  const answers: Array<string> = [];
-  let calls = 0;
-  server = createServer((req, res) => {
-    let text = "";
-    req.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
-    req.on("end", () => {
-      if (req.url?.endsWith("/models")) {
-        res.end(JSON.stringify({ data: [{ id: "m", object: "model" }] }));
-        return;
-      }
-      const messages =
-        (JSON.parse(text || "{}") as { messages?: ReadonlyArray<Json> }).messages ?? [];
-      for (const message of messages)
-        if (message["role"] === "tool") answers.push(JSON.stringify(message["content"]));
-      const call = calls++ === 0;
-      const delta = call
-        ? {
-            role: "assistant",
-            tool_calls: [
-              {
-                index: 0,
-                id: "call_1",
-                type: "function",
-                function: {
-                  name: "bash",
-                  arguments: JSON.stringify({ command: PROBE, description: "probe", mode: "sync" }),
-                },
-              },
-            ],
-          }
-        : { role: "assistant", content: "done" };
-      const chunk = (choice: Json) =>
-        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`;
-      res.setHeader("content-type", "text/event-stream");
-      res.end(
-        chunk({ delta, finish_reason: null }) +
-          chunk({ delta: {}, finish_reason: call ? "tool_calls" : "stop" }) +
-          "data: [DONE]\n\n",
-      );
-    });
-  });
-  await new Promise<void>((listening) => server!.listen(0, "127.0.0.1", listening));
-  const port = (server.address() as AddressInfo).port;
-  vi.spyOn(CopilotClient.prototype, "getAuthStatus").mockResolvedValue({
-    isAuthenticated: true,
-    authType: "user",
-  });
-  const opened: Array<CopilotSession> = [];
-  const create = CopilotClient.prototype.createSession;
-  vi.spyOn(CopilotClient.prototype, "createSession").mockImplementation(async function (
-    this: CopilotClient,
-    config,
-  ) {
-    const session = await create.call(this, {
-      ...config,
-      model: "fake/m",
-      inference: {
-        providers: [
-          { name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: FAKE_PROVIDER_KEY },
-        ],
-        models: [{ id: "m", provider: "fake" }],
-      },
-    });
-    opened.push(session);
-    return session;
-  });
-  return { home, repo, answers, opened, gramHome: copilotHome(join(base, "data")) };
+  const gramHome = copilotHome(join(base, "data"));
+  const probe = probeFor(copilotShimFile(gramHome));
+  const model = await localModel(probe);
+  server = model.server;
+  const { answers, opened } = model;
+  return { home, repo, answers, opened, gramHome, probe };
 };
 
 const SHELLS = ["/bin/bash", "/bin/zsh"].filter((shell) => existsSync(shell));
@@ -125,7 +59,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
     it.each(SHELLS)(
       "keeps Gram's gh first and the profile's GH_TOKEN out, for a command and the agent's bash (%s)",
       async (shell) => {
-        const { home, repo, answers, opened, gramHome } = await setUp();
+        const { home, repo, answers, opened, gramHome, probe } = await setUp();
         const runtime = bundledCopilotRuntime();
         const shellOutput = await Effect.runPromise(
           Effect.scoped(
@@ -148,7 +82,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
                 { threadId: ThreadId.make("t"), cwd: repo, permissionMode: "bypassPermissions" },
               );
               const asked = yield* Effect.promise(() =>
-                opened[0]!.rpc.shell.executeUserRequested({ requestId: "r1", command: PROBE }),
+                opened[0]!.rpc.shell.executeUserRequested({ requestId: "r1", command: probe }),
               );
               const ended = yield* Effect.forkScoped(
                 session.events.pipe(
@@ -162,7 +96,7 @@ describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntim
             }),
           ),
         );
-        const expected = `gh=${copilotShimFile(gramHome)} token=none`;
+        const expected = "gh=grams token=none";
         expect(shellOutput).toContain(expected);
         expect(answers.join("\n")).toContain(expected);
       },

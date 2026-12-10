@@ -14,11 +14,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { copilotHomeProblem, prepareCopilotHome, removeCopilotCredential } from "./home.ts";
-import { copilotHome } from "./runtime.ts";
+import { copilotDeviceIdFile, copilotHome } from "./runtime.ts";
 
 let base = "";
 afterEach(() => {
-  if (base !== "") chmodSync(base, 0o700);
+  if (base !== "" && existsSync(base)) chmodSync(base, 0o700);
   rmSync(base, { recursive: true, force: true });
 });
 
@@ -80,5 +80,23 @@ describe("Gram's Copilot home and links", () => {
     const home = prepareCopilotHome(copilotHome(dir));
     execFileSync("mkfifo", [join(home.root, "settings.json")]);
     expect(copilotHomeProblem(home)).toContain("settings.json");
+  });
+});
+
+describe("the device id the runtime keeps outside Gram's home", () => {
+  it("is named where the runtime writes it: XDG_CACHE_HOME on Linux when it is set", () => {
+    expect(copilotDeviceIdFile("/home/p", "linux", "/home/p/xdg")).toBe(
+      "/home/p/xdg/Microsoft/DeveloperTools/deviceid",
+    );
+    expect(copilotDeviceIdFile("/home/p", "linux", undefined)).toBe(
+      "/home/p/.cache/Microsoft/DeveloperTools/deviceid",
+    );
+    expect(copilotDeviceIdFile("/home/p", "linux", "relative")).toBe(
+      "/home/p/.cache/Microsoft/DeveloperTools/deviceid",
+    );
+    expect(copilotDeviceIdFile("/Users/p", "darwin", "/Users/p/xdg")).toBe(
+      "/Users/p/Library/Application Support/Microsoft/DeveloperTools/deviceid",
+    );
+    expect(copilotDeviceIdFile("C:\\Users\\p", "win32", undefined)).toBeUndefined();
   });
 });

@@ -7,7 +7,9 @@
 // signs in, reads no credential and prints no token: only whether the runtime found a sign-in and
 // from where, the names of the variables Gram held back, whether ~/.copilot's folder changed,
 // whether Gram's own `gh` (which refuses every call) is in place, runnable and first on the
-// runtime's PATH, and the session shell's `gh` path and whether `GH_TOKEN` was set. Run it from the
+// runtime's PATH, and whose `gh` the session's shell finds and whether `GH_TOKEN` was set. Which
+// `gh` it is is decided in the shell: the runtime masks parts of command output that look like
+// secrets, a random folder name among them, so the path it prints is for reading only. Run it from the
 // repo root in your usual shell: `node packages/agents/scripts/copilot-isolation-check.mjs`.
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -51,7 +53,7 @@ const firstOnPath = (name) =>
     .map((dir) => join(dir, name))
     .find((path) => existsSync(path));
 
-const PROBE = 'printf "gh=%s GH_TOKEN=%s\\n" "$(command -v gh)" "${GH_TOKEN:+set}"';
+const PROBE = `g=$(command -v gh); if [ "$g" = '${copilotShimFile(home)}' ]; then w=grams; elif [ -z "$g" ]; then w=none; else w=yours; fi; printf "gh=%s GH_TOKEN=%s path=%s\\n" "$w" "\${GH_TOKEN:+set}" "$g"`;
 
 /** One server-sent event of a streamed chat completion. */
 const chunk = (choice) =>
@@ -100,11 +102,17 @@ const standInModel = async () => {
   return { server, port: server.address().port, answers };
 };
 
+const GH_WORDS = { grams: "Gram's", yours: "yours, not Gram's", none: "none" };
+
 const shellLine = (output) => {
-  const line = /gh=(\S*) GH_TOKEN=(\S*)/.exec(output ?? "");
+  const line = /gh=(\S*) GH_TOKEN=(\S*) path=(\S*)/.exec(output ?? "");
   return line === null
     ? { gh: "no answer", ghToken: "no answer" }
-    : { gh: tilde(line[1] || "none"), ghToken: line[2] === "set" ? "set" : "unset" };
+    : {
+        gh: GH_WORDS[line[1]] ?? "no answer",
+        ghPath: tilde(line[3] || "none"),
+        ghToken: line[2] === "set" ? "set" : "unset",
+      };
 };
 
 const askRuntime = (inheritedEnv, model) =>
@@ -179,8 +187,7 @@ const mechanism = (found, gramsGh) =>
     ? "none: no sign-in found"
     : `${MECHANISM[found.source] ?? `the runtime's "${found.source}" sign-in`}; Gram's gh: ${gramsGh}`;
 
-const shellHolds = (shell) =>
-  shell.gh === tilde(copilotShimFile(home)) && shell.ghToken === "unset";
+const shellHolds = (shell) => shell.gh === GH_WORDS.grams && shell.ghToken === "unset";
 
 const report = (summary) => {
   console.log("\nPaste everything between the lines back to the thread:\n-----");

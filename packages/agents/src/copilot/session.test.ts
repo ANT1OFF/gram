@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { writeCopilotSignIn } from "./account.ts";
 import { fakeLaunch, hostOf, QUICK } from "./fake-launch.testing.ts";
-import { copilotLimits } from "./host.ts";
+import { COPILOT_NOT_ON_WINDOWS, copilotLimits } from "./host.ts";
 import type { CopilotLaunch } from "./runtime.ts";
 import { COPILOT_SIGN_IN_MESSAGE, GITHUB_MCP_SERVER, openCopilotSession } from "./session.ts";
 
@@ -323,6 +323,30 @@ describe("Copilot session on a fake runtime", () => {
     });
   });
 
+  it("opens a thread set to Auto in Ask, says so, and asks before a command", async () => {
+    const fake = fakeLaunch();
+    const seen = await run(
+      Effect.gen(function* () {
+        const session = yield* openCopilotSession(
+          deps(fake.launch),
+          optionsIn(fake.dir, { permissionMode: "auto" }),
+        );
+        const events = yield* watch(session);
+        yield* session.send({ text: "run: git status" });
+        const asked = yield* events.until(asking);
+        yield* session.respond(asking(asked) ? asked.request.id : ("" as ApprovalRequest["id"]), {
+          kind: "approval",
+          decision: "deny",
+          scope: "once",
+        });
+        yield* events.until(turnEnd);
+        return events.seen;
+      }),
+    );
+    expect(seen[0]).toEqual({ type: "mode", mode: "default" });
+    expect(seen.some(asking)).toBe(true);
+  });
+
   it("interrupts a turn through the runtime's abort", async () => {
     const fake = fakeLaunch();
     const ended = await run(
@@ -430,6 +454,19 @@ describe("Copilot host on a fake runtime", () => {
         resetsAt: Date.parse("2027-01-01T00:00:00.000Z"),
       },
     ]);
+  });
+
+  it("opens nothing on Windows, with a sign-in noted, and says why in plain words", async () => {
+    const fake = fakeLaunch();
+    writeCopilotSignIn(fake.launch.home, { login: "octo-test", host: "github.com", at: 1 });
+    const host = hostOf(fake, "win32");
+    const refusals = [
+      await Effect.runPromise(Effect.flip(host.open(optionsIn(fake.dir)).pipe(Effect.scoped))),
+      await Effect.runPromise(Effect.flip(host.listModels())),
+      await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!)),
+    ];
+    for (const refused of refusals) expect(refused.message).toBe(COPILOT_NOT_ON_WINDOWS);
+    expect(existsSync(join(fake.dir, "record.jsonl"))).toBe(false);
   });
 
   it("reads no quota or login, and starts no runtime, until Gram has noted a sign-in", async () => {

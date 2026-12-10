@@ -32,6 +32,7 @@ import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { makeCopilotMapper } from "./mapper.ts";
 import {
+  copilotMode,
   modeAfterPlan,
   PLAN_UNANSWERED,
   planOf,
@@ -96,7 +97,7 @@ export const COPILOT_TOOLS = {
 export const COPILOT_APP_TOOLS_SERVER = "gram";
 
 export const COPILOT_SIGN_IN_MESSAGE =
-  "Copilot isn't signed in in Gram. Sign in to GitHub Copilot from Gram's settings.";
+  "GitHub Copilot isn't signed in in Gram. Sign in under Settings → Agents → GitHub Copilot.";
 
 export interface CopilotSessionDeps {
   /** The runtime, home and environment; the working folder is the session's. */
@@ -280,7 +281,9 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
     const emit = (out: ReadonlyArray<AgentEvent>) => {
       for (const event of out) Queue.offerUnsafe(events, event);
     };
-    let mode: PermissionMode = options.permissionMode ?? "default";
+    const wanted = options.permissionMode ?? "default";
+    let mode: PermissionMode = copilotMode(wanted);
+    if (mode !== wanted) emit([{ type: "mode", mode }]);
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const pending = new Map<RequestId, Waiting>();
