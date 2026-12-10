@@ -712,6 +712,7 @@ follows, and this Gram's own cap is all that bounds a machine.
   proves nothing by itself: the provider is expected to check the branch on GitHub's own record
   before the new machine pushes it. A provider that doesn't say `movesUpPullRequests` is never
   sent one, and a branch sent without one keeps the meaning above.
+
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
