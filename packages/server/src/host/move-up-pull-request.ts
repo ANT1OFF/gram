@@ -49,6 +49,10 @@ const BEHIND =
   "GitHub has commits on it that this computer's branch doesn't: have the worker pull them, then move it. If someone else pushed them, a hosted machine can't push that branch at all";
 const NOT_OPEN = "its pull request isn't open from this branch on GitHub";
 const UNASKED = "GitHub couldn't be asked about its pull request: try the move again";
+const PLAIN_BRANCH = /^[A-Za-z0-9._/-]{1,255}$/;
+const UNPLAIN =
+  "its branch's name has characters the person's card can't show plainly (only letters, digits and . _ / -): push it under a plain name and open the pull request from that, then move it";
+const TITLE_SHOWN = 80;
 const WHY: Readonly<Record<Exclude<BranchAgainst, "same">, string>> = {
   ahead: UNPUSHED,
   behind: BEHIND,
@@ -80,6 +84,7 @@ const pullRequestBranchOf = (
     const name = repository.slice(GITHUB.length);
     const asked = followed.filter((pr) => pr.repo.toLowerCase() === name);
     if (asked.length === 0) return undefined;
+    if (!PLAIN_BRANCH.test(branch)) return { why: UNPLAIN };
     let unread = false;
     for (const pr of asked) {
       const found = yield* source.pullRequestHead(folder.path, name, pr.number);
@@ -142,6 +147,55 @@ const sameHanded = (a: HandedPullRequest, b: HandedPullRequest) =>
   a.head === b.head &&
   a.pullRequest === b.pullRequest &&
   a.title === b.title;
+
+/**
+ * A pull request's title as the card shows it: an inert value, never words of the card's own.
+ * Control, format, bidirectional and line-separating characters and every kind of quote go, white
+ * space runs become one space, and it is cut to 80 characters.
+ */
+export const cardTitleOf = (title: string): string => {
+  const plain = title
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/["'`\u00ab\u00bb\u2018-\u201f\u2039\u203a\u2e42\u301d-\u301f\uff02\uff07]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return plain.length <= TITLE_SHOWN ? plain : `${plain.slice(0, TITLE_SHOWN - 1).trimEnd()}…`;
+};
+
+/**
+ * The move card's words for the pull request's branch a move up hands over to `to`: one fixed
+ * sentence of what approving does, then the values it is bound to, each after its label, the
+ * repository, number and branch in full (a branch is named only in plain characters,
+ * `upHandOverFor`), and last the title as GitHub has it (`cardTitleOf`), in quotes.
+ */
+export const handedPullRequestLine = (handed: HandedPullRequest, to: string): string =>
+  `Approving hands pushing one branch over to ${to}: from there the worker may push it, force-pushes included, once its provider finds on GitHub that only you pushed it. Repository: ${handed.repository.replace(/^github\.com\//, "")}. Pull request: #${handed.pullRequest}. Branch: ${handed.branch}. Its title on GitHub: "${cardTitleOf(handed.title)}".`;
+
+/**
+ * What changed of a pull request's branch the person approved handing over, read again as the
+ * move starts (`up`): undefined when nothing did, else what, in words that say what to do.
+ */
+export const handOverChange = (up: UpHandOver, approved: HandedPullRequest): string | undefined => {
+  const now = up.pullRequest;
+  if (now === undefined)
+    return up.handOver !== undefined
+      ? undefined
+      : (up.why ?? "its pull request's branch can no longer be handed over");
+  const changed = (
+    [
+      ["repository", now.repository !== approved.repository],
+      ["branch", now.branch !== approved.branch],
+      ["pull request", now.pullRequest !== approved.pullRequest],
+      ["commit", now.head !== approved.head],
+      ["title", now.title !== approved.title],
+    ] as const
+  )
+    .filter(([, differs]) => differs)
+    .map(([what]) => what);
+  return changed.length === 0
+    ? undefined
+    : `its pull request's ${changed.join(", ")} changed since the card was approved`;
+};
 
 /**
  * What a move up hands over, held to the person's approval: a pull request's branch only when

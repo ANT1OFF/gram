@@ -132,6 +132,37 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 
+  it.live(
+    "moved up with a pull request's branch the card approved, it moves nothing once that changed",
+    () =>
+      Effect.gen(function* () {
+        const { remote, here, hostB, mover } = yield* world();
+        const { thread } = yield* workedThread(here, remote.bare, undefined);
+        const approvedUp = {
+          repository: "github.com/acme/widgets",
+          branch: BRANCH,
+          head: "c".repeat(40),
+          pullRequest: 7,
+          title: "Widgets",
+        };
+        // The provider stopped taking a pull request's branch between the card and the move.
+        const refused = yield* mover
+          .move({
+            threadId: thread.id,
+            to: hostB.hostId,
+            approvedUp,
+            place: Effect.succeed({ movedUp: true, giveUp: Effect.void }),
+          })
+          .pipe(Effect.flip);
+        expect(refused.message).toBe(
+          "Nothing was moved: its machines' provider no longer takes a pull request's branch with a move up. Move it again to approve what it is now.",
+        );
+        const after = yield* (yield* ThreadStore).getThread(thread.id);
+        expect(after.checkout.path).toBe(thread.checkout.path);
+        expect(after.relocated).toBeUndefined();
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
   it.live("moved up without its branch, its agent reads why it can't push from there", () =>
     Effect.gen(function* () {
       const { remote, here, hostB, mover } = yield* world();

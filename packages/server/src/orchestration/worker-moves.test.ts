@@ -496,7 +496,7 @@ describe("a worker with a pull request", () => {
               title: "Cart \u202etotals",
             });
             expect(yield* byPull.mover.describe(caller, byPull.target)).toContain(
-              "It hands pushing feat/cart over to workers-1: the branch of acme/shop#12 “Cart totals”.",
+              'Approving hands pushing one branch over to workers-1: from there the worker may push it, force-pushes included, once its provider finds on GitHub that only you pushed it. Repository: acme/shop. Pull request: #12. Branch: feat/cart. Its title on GitHub: "Cart totals".',
             );
             expect(yield* byPull.mover.needsApproval(caller, byPull.target)).toBe(true);
             // With commits not pushed yet, the person is told to push them first.
@@ -974,5 +974,132 @@ describe("what moved workers still owe", () => {
       yield* mover.settleOwed;
       expect(asked).toEqual(["t-owes", "t-owes"]);
     }),
+  );
+
+  it.effect(
+    "checks a pull request's branch again before each send, and tells the worker and its orchestrator when it fails",
+    () =>
+      Effect.gen(function* () {
+        const HEAD = "c".repeat(40);
+        const MOVED = 1_000_000;
+        const notices: Array<{ readonly to: string; readonly text: string }> = [];
+        const sent: Array<string> = [];
+        const read: Array<string> = [];
+        let gitHubHead = HEAD;
+        let thread = {
+          id: "t-pr",
+          title: "Cart",
+          spawnedBy: { threadId: CALLER, feature: "f" },
+          relocated: {
+            at: MOVED,
+            from: "this computer",
+            to: "workers-1",
+            handOver: {
+              machine: "this computer",
+              up: true,
+              clone: "/repos/shop",
+              branches: [
+                {
+                  repository: "github.com/acme/shop",
+                  branch: "feat/cart",
+                  head: HEAD,
+                  pullRequest: 12,
+                },
+              ],
+            },
+          },
+        } as unknown as Thread;
+        const owed = thread;
+        let now = MOVED + 60_000;
+        const local = {
+          pullRequestHead: () =>
+            Effect.sync(() => {
+              read.push("github");
+              return {
+                open: true,
+                title: "Cart",
+                sameRepository: true,
+                branch: "feat/cart",
+                head: gitHubHead,
+              };
+            }),
+          branchHead: () => Effect.succeed(HEAD),
+        } as unknown as MoveEnd;
+        const mover = makeMoveWorker({
+          now: () => now,
+          orchestration: {} as never,
+          store: {
+            listThreads: Effect.sync(() => [thread]),
+            listProjects: Effect.succeed([]),
+            getThread: () => Effect.sync(() => thread),
+          },
+          runtimes: {
+            updateThread: (_id: ThreadId, change: (t: Thread) => Thread) =>
+              Effect.sync(() => {
+                thread = change(thread);
+                return thread;
+              }),
+            sendNotice: (to: ThreadId, _key: string, input: { readonly text: string }) =>
+              Effect.sync(() => {
+                notices.push({ to, text: input.text });
+                return {} as never;
+              }),
+          } as never,
+          local,
+          joined: () => [],
+          ownerOf: () => undefined,
+          headless: false,
+          hosts: {} as never,
+          planner: Object.assign(() => Effect.succeed(undefined), {
+            byName: () => undefined,
+            picksOf: () => undefined,
+            admission: {
+              moving: () => Effect.succeed({ placement: undefined, giveUp: Effect.void }),
+              takes: () => Effect.succeed({ up: false, from: false }),
+              // As the admission does: the check runs first, and only a pass is sent.
+              handOver: (
+                each: Thread,
+                stillHanded?: (
+                  o: never,
+                ) => Effect.Effect<undefined | "unknown" | { refused: string }>,
+              ) =>
+                Effect.gen(function* () {
+                  const still = yield* stillHanded!(each.relocated!.handOver as never);
+                  if (still !== undefined) return still;
+                  sent.push(each.id);
+                  return "done" as const;
+                }),
+            },
+          }),
+        });
+        // Still as approved: sent, after GitHub was read again.
+        yield* mover.settleOwed;
+        expect(read).toEqual(["github"]);
+        expect(sent).toEqual(["t-pr"]);
+        expect(notices).toEqual([]);
+        // Someone pushed to it on GitHub since: refused, never sent, and both told what to do.
+        thread = owed;
+        gitHubHead = "d".repeat(40);
+        now += 30 * 60_000 + 1;
+        yield* mover.settleOwed;
+        expect(sent).toEqual(["t-pr"]);
+        expect(thread.relocated?.handOver?.failed).toContain("feat/cart moved on GitHub");
+        expect(notices.map((notice) => notice.to)).toEqual(["t-pr", CALLER]);
+        expect(notices[0]?.text).toMatch(
+          /^feat\/cart wasn't handed over to workers-1: feat\/cart moved on GitHub since the move.*ask your orchestrator to move you back to this computer/,
+        );
+        expect(notices[1]?.text).toMatch(/move it back to this computer to push it/);
+        // An hour after the move it is refused without asking GitHub, and both are told.
+        thread = owed;
+        gitHubHead = HEAD;
+        read.length = 0;
+        notices.length = 0;
+        now = MOVED + 60 * 60_000 + 1 + 30 * 60_000;
+        yield* mover.settleOwed;
+        expect(read).toEqual([]);
+        expect(sent).toEqual(["t-pr"]);
+        expect(thread.relocated?.handOver?.failed).toContain("wasn't taken within 60 minutes");
+        expect(notices.map((notice) => notice.to)).toEqual(["t-pr", CALLER]);
+      }),
   );
 });

@@ -22,7 +22,12 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
-import { approvedHandOver, type HandedPullRequest, upHandOverFor } from "./move-up-pull-request.ts";
+import {
+  approvedHandOver,
+  type HandedPullRequest,
+  handOverChange,
+  upHandOverFor,
+} from "./move-up-pull-request.ts";
 import { type KeptFolder, makeFolder } from "./move-folder.ts";
 import { carriedRefOf, heldOf } from "./moved-folders.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
@@ -485,19 +490,28 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
         const kept =
           source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
-        const up =
+        const read =
           place?.movedUp === true && source !== undefined
-            ? approvedHandOver(
-                yield* upHandOverFor(
-                  source,
-                  thread,
-                  thread.checkout,
-                  cut(fromName, 200),
-                  place.movedUpPullRequests === true && input.approvedUp !== undefined,
-                ),
-                input.approvedUp,
+            ? yield* upHandOverFor(
+                source,
+                thread,
+                thread.checkout,
+                cut(fromName, 200),
+                place.movedUpPullRequests === true && input.approvedUp !== undefined,
               )
             : undefined;
+        if (input.approvedUp !== undefined) {
+          const changed =
+            read === undefined || place?.movedUpPullRequests !== true
+              ? "its machines' provider no longer takes a pull request's branch with a move up"
+              : handOverChange(read, input.approvedUp);
+          if (changed !== undefined)
+            return yield* refuse(
+              `Nothing was moved: ${changed}. Move it again to approve what it is now.`,
+              threadId,
+            );
+        }
+        const up = read === undefined ? undefined : approvedHandOver(read, input.approvedUp);
         if (!isLocalHost({ hostId: to }) && earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(

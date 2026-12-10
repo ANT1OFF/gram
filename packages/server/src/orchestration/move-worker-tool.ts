@@ -14,11 +14,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
-import { plainCardText } from "../app-tools/approval-gate.ts";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
 import { type MoveEnd, withOrigins } from "../host/move-end.ts";
 import {
+  handedPullRequestLine,
   type HandedPullRequest,
   stillHandedUp,
   upHandOverFor,
@@ -143,7 +143,7 @@ export interface MoveWorkerDeps {
   readonly local?: MoveEnd | undefined;
   readonly runtimes: Pick<
     ThreadRuntimesShape,
-    "relocate" | "startSession" | "status" | "updateThread"
+    "relocate" | "startSession" | "status" | "updateThread" | "sendNotice"
   >;
   readonly joined: () => ReadonlyArray<ListedMachine>;
   readonly ownerOf: OwnerOf;
@@ -206,12 +206,6 @@ const LANDING_HERE =
 
 const NO_LOCAL_CHECK =
   "this Gram runs no work on its own computer, so its pull request's branch couldn't be checked again";
-
-const handsUpLine = (handed: HandedPullRequest, to: string) => {
-  const repo = handed.repository.replace(/^github\.com\//, "");
-  const title = plainCardText(handed.title).slice(0, 120);
-  return `It hands pushing ${handed.branch} over to ${to}: the branch of ${repo}#${handed.pullRequest} “${title}”. From there the worker may push that branch, force-pushes included, once its provider finds on GitHub that only you pushed it.`;
-};
 
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
@@ -427,7 +421,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               ...(down ? [LANDING_HERE] : []),
               ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
               ...(target.stays === undefined ? [] : [target.stays.card]),
-              ...(target.handsUp === undefined ? [] : [handsUpLine(target.handsUp, to)]),
+              ...(target.handsUp === undefined ? [] : [handedPullRequestLine(target.handsUp, to)]),
               READS,
             ].join(" "),
           ),
@@ -436,7 +430,30 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       Effect.catchCause(() => Effect.succeed("Move a worker to another machine")),
     );
 
-  const settle = (thread: Thread): Effect.Effect<void> =>
+  const tellFailed = (thread: Thread, failed: string, afterMove: boolean) =>
+    Effect.gen(function* () {
+      const moved = thread.relocated;
+      if (moved === undefined) return;
+      const names = (moved.handOver?.branches ?? []).map((each) => each.branch).join(", ");
+      const what = `${names === "" ? "Its branches weren't" : `${names} wasn't`} handed over to ${moved.to}: ${failed}.`;
+      const key = `move-hand-over-failed:${moved.at}`;
+      yield* deps.runtimes
+        .sendNotice(thread.id, key, {
+          text: `${what} A push to it from here is refused. To push it, ask your orchestrator to move you back to ${moved.from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
+          author: "server",
+        })
+        .pipe(Effect.ignore);
+      const caller = thread.spawnedBy?.threadId;
+      if (!afterMove || caller === undefined) return;
+      yield* deps.runtimes
+        .sendNotice(caller, key, {
+          text: `“${thread.title}” (${thread.id}): ${what} Its push to that branch from there is refused: move it back to ${moved.from} to push it, or have it push a branch of its own and open a pull request from that.`,
+          author: "server",
+        })
+        .pipe(Effect.ignore);
+    });
+
+  const settle = (thread: Thread, afterMove = false): Effect.Effect<void> =>
     Effect.gen(function* () {
       const moved = thread.relocated;
       if (moved?.handOver === undefined || moved.handOver.failed !== undefined) return;
@@ -460,6 +477,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
                 : { ...rest, handOver: { ...handOver, failed: outcome.refused.slice(0, 400) } },
         };
       });
+      if (typeof outcome === "object") yield* tellFailed(thread, outcome.refused, afterMove);
     }).pipe(Effect.catchCause(() => Effect.void));
 
   const { hosts, local } = deps;
@@ -487,7 +505,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         owing.delete(id);
         continue;
       }
-      if (thread.value.relocated?.handOver !== undefined) yield* settle(thread.value);
+      if (thread.value.relocated?.handOver !== undefined) yield* settle(thread.value, true);
       if (thread.value.relocated?.sourceHeld !== undefined)
         yield* mover?.release(id) ?? Effect.void;
       const after = yield* store.getThread(id).pipe(Effect.option);
@@ -562,7 +580,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
             Effect.map(placeFrom),
             Effect.mapError(asInvalid),
           ),
-          settle,
+          settle: (thread) => settle(thread),
         })
         .pipe(Effect.mapError((error) => fail(error.message)));
       owing.add(worker.id);

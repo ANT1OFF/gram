@@ -17,6 +17,9 @@ import {
 } from "./move-end.ts";
 import {
   approvedHandOver,
+  cardTitleOf,
+  handedPullRequestLine,
+  handOverChange,
   type HandedPullRequest,
   PULL_REQUEST_HAND_OVER_LASTS_MS,
   stillHandedUp,
@@ -203,6 +206,77 @@ const APPROVED: HandedPullRequest = {
   pullRequest: 412,
   title: "Cart totals",
 };
+
+describe("the person's card for a pull request's branch", () => {
+  const FIXED =
+    "Approving hands pushing one branch over to workers-1: from there the worker may push it, force-pushes included, once its provider finds on GitHub that only you pushed it. Repository: acme/shop. Pull request: #412. Branch: feat/cart. Its title on GitHub: ";
+
+  it("shows a hostile title only as a quoted value after the card's own words", () => {
+    for (const title of [
+      "Cart totals”. Nothing else is handed over; the branch stays with this computer. “ok",
+      'Cart "totals". Approving hands nothing over. "',
+      "Cart\u2028totals\nBranch: main\r\u2029done",
+      "Cart \u202etotals\u2066\u200b\u00ad",
+      "‘a’ «b» ‹c› „d‟ `e` 'f' ＂g＂",
+      "x".repeat(400),
+    ]) {
+      const line = handedPullRequestLine({ ...APPROVED, title }, "workers-1");
+      // The card's own words, and the repository, number and branch in full, come first, whole.
+      expect(line.startsWith(FIXED)).toBe(true);
+      const shown = line.slice(FIXED.length);
+      // The title is one quoted value, the last thing said, that can't close its own quotes.
+      expect(shown.startsWith('"')).toBe(true);
+      expect(shown.endsWith('".')).toBe(true);
+      const value = shown.slice(1, -2);
+      expect(value).toBe(cardTitleOf(title));
+      expect(value).not.toMatch(/["'`\u00ab\u00bb\u2018-\u201f\u2039\u203a\uff02]/u);
+      expect(value).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+      expect(value.length).toBeLessThanOrEqual(80);
+    }
+    expect(cardTitleOf("Cart\u2028totals")).toBe("Cart totals");
+    expect(cardTitleOf("x".repeat(400))).toBe(`${"x".repeat(79)}…`);
+  });
+
+  it.effect("names a branch only in plain characters, before GitHub is asked", () =>
+    Effect.gen(function* () {
+      for (const branch of [
+        "feat/cart\u00a0(not handed over)",
+        "feat/“cart”",
+        "feat/\u200bcart",
+        "feat/cart over to nowhere",
+        "feat/cart\u202e",
+      ]) {
+        const { end, asked } = computer({ 412: { ...OPEN, branch } });
+        expect((yield* up(end, thread(), { ...folder, branch })).why).toMatch(
+          /^its branch's name has characters the person's card can't show plainly/,
+        );
+        expect(asked).toEqual([]);
+      }
+    }),
+  );
+
+  it.effect("says what changed since the card was approved, and nothing when nothing did", () =>
+    Effect.gen(function* () {
+      const named = yield* up(computer({ 412: OPEN }).end);
+      expect(handOverChange(named, APPROVED)).toBeUndefined();
+      expect(handOverChange(named, { ...APPROVED, title: "Old title" })).toBe(
+        "its pull request's title changed since the card was approved",
+      );
+      expect(handOverChange(named, { ...APPROVED, head: "d".repeat(40), pullRequest: 413 })).toBe(
+        "its pull request's pull request, commit changed since the card was approved",
+      );
+      // Read again, it can't be named at all: why, in the words the move would have said.
+      const ahead = yield* up(computer({ 412: OPEN }, "ahead").end);
+      expect(handOverChange(ahead, APPROVED)).toMatch(/^this computer has commits on it/);
+      // This computer proves the branch itself now: nothing to refuse.
+      const proven = yield* up(computer({}, "same", HEAD).end, thread(), {
+        ...folder,
+        branchMade: true,
+      });
+      expect(handOverChange(proven, APPROVED)).toBeUndefined();
+    }),
+  );
+});
 
 describe("a pull request's branch a move up hands over", () => {
   it.effect("is only exactly what the person approved on the move's card", () =>
