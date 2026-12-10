@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerEvent, ThreadId } from "@gram/contracts";
+import { ServerEvent, type ThreadId } from "@gram/contracts";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -218,6 +219,68 @@ describe("kept limit readings", () => {
           samples: [{ at: 20 * MINUTE, utilization: 0.61 }],
         },
       ]);
+    }),
+  );
+
+  it.effect("keeps a month's rejected quotas apart as their events arrive over the wire", () =>
+    withReadings(
+      ":memory:",
+      Effect.gen(function* () {
+        const readings = yield* UsageLimitReadings;
+        const decode = Schema.decodeUnknownSync(ServerEvent);
+        const wire = (quota: string, extra: Record<string, unknown>) =>
+          decode({
+            ...reading({ agent: "copilot", window: "monthly", status: "rejected", utilization: 1 }),
+            resetsAt: 720 * HOUR,
+            quota,
+            ...extra,
+          }) as UsageLimitEvent;
+        yield* readings.record(wire("chat", {}));
+        yield* readings.record(wire("premium_interactions", { scope: "models" }));
+        const kept = (yield* readings.current).map(({ quota, scope }) => ({ quota, scope }));
+        expect(kept.toSorted((a, b) => (a.quota ?? "").localeCompare(b.quota ?? ""))).toEqual([
+          { quota: "chat", scope: undefined },
+          { quota: "premium_interactions", scope: "models" },
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("keeps a month's quotas apart, each with its scope, across a restart", () =>
+    Effect.gen(function* () {
+      const db = tempDb();
+      const month = { window: "monthly" as const, resetsAt: 720 * HOUR };
+      const chat = { ...month, quota: "chat", status: "allowed" as const, utilization: 0.1 };
+      const premium = {
+        ...month,
+        quota: "premium_interactions",
+        scope: "models" as const,
+        status: "rejected" as const,
+        utilization: 1,
+      };
+      yield* withReadings(
+        db.path,
+        Effect.gen(function* () {
+          const readings = yield* UsageLimitReadings;
+          yield* readings.replaceSubscription("copilot", [chat, premium], yield* readings.current);
+        }),
+      );
+      const kept = yield* withReadings(
+        db.path,
+        Effect.gen(function* () {
+          const readings = yield* UsageLimitReadings;
+          const both = yield* readings.current;
+          yield* readings.replaceSubscription("copilot", [chat], both);
+          return { both, after: yield* readings.current };
+        }),
+      );
+      db.done();
+      expect(kept.both.toSorted((a, b) => (a.quota ?? "").localeCompare(b.quota ?? ""))).toEqual([
+        { agent: "copilot", ...chat, at: 0, samples: [{ at: 0, utilization: 0.1 }] },
+        { agent: "copilot", ...premium, at: 0, samples: [{ at: 0, utilization: 1 }] },
+      ]);
+      expect(kept.after).toMatchObject([{ quota: "chat", utilization: 0.1 }]);
+      expect(kept.after).toHaveLength(1);
     }),
   );
 

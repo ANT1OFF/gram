@@ -390,7 +390,7 @@ export const toolError = (tool: string, message: string) => new AppToolError({ t
 
 /** The model catalog the joined machine reports for this agent. */
 export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
-  agent === "claude" ? machine?.models : machine?.[agent]?.models;
+  agent === "claude" ? machine?.models : agent === "copilot" ? undefined : machine?.[agent]?.models;
 
 /** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
 export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
