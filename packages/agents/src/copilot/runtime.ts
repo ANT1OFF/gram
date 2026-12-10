@@ -1,7 +1,7 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
@@ -41,15 +41,19 @@ const GITHUB_ENDPOINTS: ReadonlySet<string> = new Set([
 
 const CREDENTIALS: ReadonlySet<string> = new Set(COPILOT_CREDENTIAL_ENV);
 
+const SHELL_STARTUP: ReadonlySet<string> = new Set(["BASH_ENV", "ENV", "ZDOTDIR"]);
+
 /**
  * An inherited name the runtime must not see: a credential, a GitHub endpoint or host it might use
  * in place of github.com, any of the CLI's own settings (its home, its runtime path, a default
  * connection or permission mode), or the `gh` config folder, which Gram points at an empty one of
- * its own. The person's proxy and certificate settings (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`,
- * `SSL_CERT_FILE`) are their own network's, and pass.
+ * its own, or a shell startup file (`BASH_ENV`, `ENV`, `ZDOTDIR`) that would run the person's profile
+ * in Copilot's commands. The person's proxy and certificate settings (`HTTPS_PROXY`,
+ * `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`) are their own network's, and pass.
  */
 export const isWithheldFromCopilot = (name: string): boolean =>
   CREDENTIALS.has(name) ||
+  SHELL_STARTUP.has(name) ||
   GITHUB_ENDPOINTS.has(name) ||
   name.startsWith("COPILOT_") ||
   name.startsWith("GH_") ||
@@ -64,6 +68,12 @@ export interface CopilotHome {
   readonly root: string;
   /** `GH_CONFIG_DIR`, left empty so the runtime's `gh auth token` fallback finds no login. */
   readonly ghConfig: string;
+  /**
+   * A folder first on the runtime's `PATH`, holding Gram's own `gh` (`COPILOT_GH_SHIM`), which
+   * refuses every call. An empty `GH_CONFIG_DIR` alone doesn't stop the runtime: `gh` keeps its token
+   * in the keychain.
+   */
+  readonly ghShim: string;
   /**
    * Where the runtime keeps the sign-in made in Gram, as plain text once the person agreed to it
    * (the keychain is off). Only the runtime reads it; Gram never opens it.
@@ -84,6 +94,7 @@ export const copilotHome = (dataDir: string): CopilotHome => {
   return {
     root,
     ghConfig: join(root, "gh-config-none"),
+    ghShim: join(root, "gh-shim"),
     credentialFile: join(root, "config.json"),
     signInRecord: join(dataDir, "copilot-sign-in.json"),
   };
@@ -106,10 +117,22 @@ export const copilotDeviceIdFile = (
       : undefined;
 
 /**
+ * The shell Copilot runs a person's `!command` in: bash, which the runtime starts without the
+ * person's profile, or `sh` where there is none. Never their own `SHELL`: zsh reads `~/.zshenv`,
+ * `~/.zprofile` and `~/.zshrc` there, which put their `gh` back first and export their `GH_TOKEN`.
+ */
+export const COPILOT_SHELL = (): string => (existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh");
+
+/**
  * The runtime's environment: the person's, without what `isWithheldFromCopilot` names, in
  * Gram's home, with the keychain off so the runtime can't read or write the sign-in of a `copilot`
  * the person installed themselves. The sign-in then lives in Gram's home, in a file only after the
- * person agreed to it (the runtime's `needs-plaintext-consent` step).
+ * person agreed to it (the runtime's `needs-plaintext-consent` step). Gram's `gh` comes first on
+ * `PATH`, so the runtime's `gh auth token` fallback gets no login either (not on Windows yet). The
+ * runtime doesn't load the person's login shell again for its commands
+ * (`COPILOT_DISABLE_LOGIN_SHELL_ENV`), and runs them in `COPILOT_SHELL`: Gram already passes that
+ * shell's environment, and loading their profile would put its `PATH` ahead of Gram's `gh` and bring
+ * back their `GH_TOKEN`.
  */
 export const copilotRuntimeEnv = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -123,6 +146,10 @@ export const copilotRuntimeEnv = (
   env["COPILOT_CACHE_HOME"] = join(home.root, "cache");
   env["GH_CONFIG_DIR"] = home.ghConfig;
   env["COPILOT_DISABLE_KEYTAR"] = "1";
+  env["COPILOT_DISABLE_LOGIN_SHELL_ENV"] = "1";
+  env["SHELL"] = COPILOT_SHELL();
+  if (process.platform !== "win32")
+    env["PATH"] = env["PATH"] ? `${home.ghShim}${delimiter}${env["PATH"]}` : home.ghShim;
   return env;
 };
 

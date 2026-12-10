@@ -69,6 +69,17 @@ every ask without reading it. Gram can make each decision legible; it can't make
   is by path, after checking that the home is a real folder and the file a plain file, so a process
   already swapping that folder for a link inside Gram's data folder can have a `config.json`
   elsewhere deleted. Such a process could delete it itself.
+- **Copilot doesn't reach your GitHub CLI login.** Its runtime would otherwise run `gh auth token`,
+  and `gh` finds its token in the keychain whatever its config folder. Gram puts a `gh` of its own
+  first on the runtime's `PATH` that refuses every call, checks before each start that it is
+  Gram's, unchanged, runnable by you alone and first, and starts nothing otherwise; Windows has no
+  such `gh` yet, so Copilot doesn't run there. The session's commands get the same environment as
+  the runtime, with Gram's `gh` first and your token variables withheld: the runtime doesn't load
+  your login profile for them, runs a `!command` in bash rather than your shell, and gets no
+  `BASH_ENV`, `ENV` or `ZDOTDIR`. **Known limits:** in a Copilot thread, the agent's commands can't
+  use `gh` by name, and don't load your login profile. They still run as you: `git` uses your own
+  credential helpers (a `git push` pushes as you), unless a helper calls `gh` by name, and a command
+  that names your `gh` by its full path uses your login.
 - **A token sent to a joined machine is your choice, each time**
   ([a Claude token from this machine](MACHINES.md#a-claude-token-from-this-machine)). It is never
   shown, kept or logged here, is owner-only there, and lasts a year. Deleting it doesn't revoke

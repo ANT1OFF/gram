@@ -1133,3 +1133,43 @@ describe("no-raw-git", () => {
     expect(lint(readFileSync(join(root, file), "utf8"), rule).length).toBeGreaterThan(0);
   });
 });
+
+describe("web-preferences", () => {
+  const rule = "gram/web-preferences";
+  const kept = "sandbox: true, contextIsolation: true, nodeIntegration: false";
+
+  it("refuses webPreferences that leave out or loosen the sandbox, isolation or Node", () => {
+    const found = lint(
+      `new BrowserWindow({ webPreferences: { contextIsolation: true, nodeIntegration: false } });
+      new BrowserWindow({ webPreferences: { ${kept}, sandbox: false } });
+      new WebContentsView({ webPreferences: { ${kept.replace("false", "dev")} } });
+      new BrowserWindow({ webPreferences: { ${kept}, ...(dev ? { nodeIntegration: true } : {}) } });
+      new BrowserWindow({ webPreferences: { ${kept}, ...extra } });
+      const a = (): WebPreferences => ({ sandbox: true, contextIsolation: false, nodeIntegration: false });
+      const b: Electron.WebPreferences = { sandbox: true };
+    `,
+      rule,
+    );
+    expect(found.map((d) => d.labels[0].span.line)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(found[0].message).toContain("`sandbox: true` is missing");
+  });
+
+  it("allows webPreferences that set all three, beside anything else", () => {
+    expect(
+      lint(
+        `new BrowserWindow({ webPreferences: { preload, ${kept}, ...(local ? { spellcheck: false } : {}) } });
+        const site = (partition: string): WebPreferences => ({ partition, ${kept} });
+        function view(): WebPreferences { return { ${kept}, webviewTag: false }; }
+        const other = { preferences: { sandbox: false } };
+      `,
+        rule,
+      ),
+    ).toEqual([]);
+  });
+
+  it("holds the desktop app and the shell to it", () => {
+    const source = "export const w = { webPreferences: { sandbox: false } };";
+    for (const dir of ["apps/desktop/src/main", "packages/shell/src"])
+      expect(probeConfig(dir, source)).toContain("gram(web-preferences)");
+  });
+});

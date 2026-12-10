@@ -5,9 +5,8 @@ description: Drive every feature in docs/features.json in the mock UI and fix th
 
 # Feature-map upkeep
 
-`tools/feature-map/check.mjs` catches a path, heading or test id that no longer exists, and
-`bun run drive --all` catches a feature that is no longer where its steps say. Neither catches an
-entry whose words went stale: a page moved under another settings group, a tab that now sits in
+`tools/feature-map/check.mjs` and `bun run drive --all` catch what no longer exists or is no
+longer reached, not an entry whose words went stale: a page moved under another settings group, a tab that now sits in
 a menu, a purpose that lists pages that are gone. This pass reads each feature as a person sees it
 and fixes the words. It follows pstack's feature-map upkeep (Cursor's pstack plugin, MIT), with
 no code from it.
@@ -18,9 +17,8 @@ no code from it.
 bun run drive --all --no-shot --full
 ```
 
-On the cloud machines add `--chromium /opt/pw-browsers/chromium`. Each feature gets
-`<slug>.aria.yml`, the whole page's accessibility tree with `--full`, so the settings navigation
-and the sidebar are in it. A feature that is not reached is a finding by itself: fix its `ui`
+On the cloud machines add `--chromium /opt/pw-browsers/chromium`. `--full` keeps the whole page's
+accessibility tree, so the settings navigation and the sidebar are in it. A feature that is not reached is a finding by itself: fix its `ui`
 steps or landmark first (docs/VERIFICATION.md#reaching-a-feature-by-name).
 
 ## 2. Compare each entry with what it shows
@@ -42,6 +40,6 @@ Change the entry, never the product: a screen that reads wrong is a separate iss
 
 ## 3. Land it
 
-`bun run lint` (the feature-map check) and `bun run fmt`. Open one pull request titled
+`bun run lint` and `bun run fmt`. Open one pull request titled
 `docs: the feature map matches the app again`, listing each change with the words in the tree
 that showed it was stale. A pass that finds nothing stale opens no pull request and says so.

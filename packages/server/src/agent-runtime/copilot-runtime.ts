@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,16 @@ export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
     "2026-12-08T18:12:45.049Z",
   ),
   pinned(
+    "linuxmusl-arm64",
+    "sha512-i5eSL3HB6gd7PRqLe5LUJutVux+Y444Iet2AHLjYr2nk3I6xmrczSfzxbTOc0eCcFIEJddIOThrTeePdIMyaJw==",
+    "2026-12-08T18:11:59.465Z",
+  ),
+  pinned(
+    "linuxmusl-x64",
+    "sha512-f5Vbu5ofmghuVkoIPSlnos+HQgGMbRyZexKbwRs/Qy1LStJWPEw0ahEIgg8Izf1VQAIy8+Hd1k3gGc33WAbxfA==",
+    "2026-12-08T18:13:16.466Z",
+  ),
+  pinned(
     "win32-arm64",
     "sha512-w2YLl3V9WT8NEa1AR+tYwe3h59sI+pe27yqAOhr2dgtgVJm2zYPHlXo74YAeM8GFP02S1gGTQbVUHsV5kJmaCQ==",
     "2026-12-08T18:12:38.241Z",
@@ -89,15 +100,51 @@ export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
   ),
 ];
 
+/** What says which C library this Linux process runs on. */
+export interface LinuxLibcFacts {
+  /** The glibc version this process runs on, from its own process report; absent on musl. */
+  readonly glibcRuntime: string | undefined;
+  /** The names in `/lib`, where musl keeps its loader. */
+  readonly lib: ReadonlyArray<string>;
+}
+
+const MUSL_LOADER: Readonly<Record<string, string>> = {
+  x64: "ld-musl-x86_64.so.1",
+  arm64: "ld-musl-aarch64.so.1",
+};
+
 /**
- * This machine's Copilot platform, or `undefined` where Gram fetches none. musl Linux has packages
- * of its own, which this doesn't tell apart yet, so Linux is glibc's.
+ * The C library this Linux process runs on, decided as the Copilot SDK, npm and Bun decide it: glibc
+ * when the process report names a glibc version, else musl when this architecture's musl loader is
+ * in `/lib`, else `undefined` (Gram fetches nothing). A musl loader alone doesn't make a glibc
+ * desktop musl: Debian, Ubuntu and Arch install one with their `musl` package.
  */
+export const linuxLibc = (arch: string, facts: LinuxLibcFacts): "glibc" | "musl" | undefined => {
+  if (facts.glibcRuntime !== undefined) return "glibc";
+  const loader = MUSL_LOADER[arch];
+  return loader !== undefined && facts.lib.includes(loader) ? "musl" : undefined;
+};
+
+const processLibcFacts = (): LinuxLibcFacts => {
+  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } };
+  let lib: ReadonlyArray<string> = [];
+  try {
+    lib = readdirSync("/lib");
+  } catch {
+    lib = [];
+  }
+  return { glibcRuntime: report.header?.glibcVersionRuntime, lib };
+};
+
+/** This machine's Copilot platform, or `undefined` where Gram fetches none. */
 export const copilotPlatform = (
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
+  libcFacts: () => LinuxLibcFacts = processLibcFacts,
 ): string | undefined => {
-  const name = `${platform}-${arch}`;
+  const libc = platform === "linux" ? linuxLibc(arch, libcFacts()) : undefined;
+  if (platform === "linux" && libc === undefined) return undefined;
+  const name = libc === "musl" ? `linuxmusl-${arch}` : `${platform}-${arch}`;
   return COPILOT_RUNTIME_PACKAGES.some((each) => each.platform === name) ? name : undefined;
 };
 

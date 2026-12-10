@@ -193,6 +193,12 @@ const documentLinks = (clean, fail) => {
   return links;
 };
 
+// Gram writes times on a 24-hour clock (gram/clock-24h holds the web app to it); a 12-hour time
+// such as "2:30 pm" in prose is caught here. Code spans and fences are not prose.
+const TWELVE_HOUR = /\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s?(?:[ap]\.m\.|[ap]m)(?!\w)/gi;
+// The changelog is written by release-please from merged titles; its lines are not authored here.
+const GENERATED_DOCS = new Set(["CHANGELOG.md"]);
+
 const checkDocument = (root, file, checkScripts = true, referenced = new Set()) => {
   const errors = [];
   const fail = (line, message) => errors.push(`${file}:${line}: ${message}`);
@@ -213,6 +219,13 @@ const checkDocument = (root, file, checkScripts = true, referenced = new Set()) 
   }
   const clean = withoutFences(body).replace(/`[^`\n]*`/g, (value) => " ".repeat(value.length));
   for (const issue of textBoundaryIssues(body)) fail(issue.line, issue.message);
+  if (!GENERATED_DOCS.has(file)) {
+    for (const [index, line] of clean.split("\n").entries()) {
+      for (const match of line.matchAll(TWELVE_HOUR)) {
+        fail(index + 1, `12-hour time "${match[0]}": write times on a 24-hour clock (14:30)`);
+      }
+    }
+  }
   const htmlImages = [...clean.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map((match) => ({
     target: match[1],
     line: clean.slice(0, match.index).split("\n").length,
@@ -409,6 +422,15 @@ const selfTest = () => {
       "boundary.md:3: possible embedded credential",
     ]);
     assert(boundaryErrors.every((error) => !error.includes(syntheticToken)));
+    writeFileSync(
+      join(root, "clock.md"),
+      "Runs at 14:30 and 09:00.\nRuns at 2:30 pm, 9 AM or 11 p.m.\n`at 3pm` in code\nI am 5 amps\n",
+    );
+    assert.deepEqual(checkDocument(root, "clock.md", false), [
+      'clock.md:2: 12-hour time "2:30 pm": write times on a 24-hour clock (14:30)',
+      'clock.md:2: 12-hour time "9 AM": write times on a 24-hour clock (14:30)',
+      'clock.md:2: 12-hour time "11 p.m.": write times on a 24-hour clock (14:30)',
+    ]);
     writeFileSync(join(root, "shot.png"), "");
     writeFileSync(join(root, "logo.png"), "");
     writeFileSync(join(root, "loose.png"), "");
@@ -438,15 +460,16 @@ const selfTest = () => {
       ],
     );
     console.log(
-      "Docs verifier fixtures passed (destination syntax, complete fragments, input/target realpath containment, anchors, examples, workspace commands, value-free text boundaries, committed images and retired folders).",
+      "Docs verifier fixtures passed (destination syntax, complete fragments, input/target realpath containment, anchors, examples, workspace commands, value-free text boundaries, 24-hour times, committed images and retired folders).",
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 };
 
-if (process.argv.includes("--self-test")) selfTest();
-else {
+// The fixtures run first on every check, so a change to the verifier that breaks one fails here.
+selfTest();
+if (!process.argv.includes("--self-test")) {
   const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   const files = execFileSync("git", ["ls-files", "-z", "--", "*.md", "*.mdx"], {
     cwd: root,
@@ -465,6 +488,6 @@ else {
     process.exitCode = 1;
   } else
     console.log(
-      `Docs links, anchors, text boundaries, Bun commands and committed images passed (${files.length} tracked Markdown files).`,
+      `Docs links, anchors, text boundaries, 24-hour times, Bun commands and committed images passed (${files.length} tracked Markdown files).`,
     );
 }

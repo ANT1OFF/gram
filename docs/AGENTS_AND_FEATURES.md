@@ -628,8 +628,24 @@ It runs on a sign-in made in Gram and nothing else. The runtime's home is
 `copilot-owned-home` in Gram's data folder, its cache is inside it (`COPILOT_CACHE_HOME`), its
 `gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
 tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
-names, any `GITHUB_*TOKEN` and the GitHub endpoint and host names; your proxy and certificate
-settings pass. So it never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+names, any `GITHUB_*TOKEN`, the GitHub endpoint and host names, and the shell startup names
+`BASH_ENV`, `ENV` and `ZDOTDIR`; your proxy and certificate settings pass. The same environment is
+what the session's commands get: the runtime doesn't load your login profile again for them
+(`COPILOT_DISABLE_LOGIN_SHELL_ENV`), and a `!command` runs in bash, not your own shell, so neither
+your profile's `PATH` nor its `GH_TOKEN` comes back. So a Copilot session's shell doesn't load your
+login profile: what you add to `PATH` or export there after Gram started isn't in it. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
+whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`, and it
+refuses every call. Gram starts no runtime unless that `gh` is in place as Gram wrote it, runnable
+by you alone and first on the `PATH`, and on Windows, which has no such `gh` yet, none at all. So
+the runtime never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+
+That has a cost for now: in a Copilot thread, neither Copilot nor the commands its agent runs can
+use `gh` by name (`gh pr view` says `gh` isn't available to Copilot in Gram). `git` still works,
+with your own git credential helpers, unless one of them calls `gh` by name (`!gh auth
+git-credential`; the full path `gh auth setup-git` writes works): a `git push` the agent runs,
+through Gram's approvals (a card, or the mode you picked), pushes as you, as it would in a terminal.
+A command can still reach your own `gh` by its full path, which also runs as you.
+
 You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
 once you agree to it being stored as plain text, which
 [the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from

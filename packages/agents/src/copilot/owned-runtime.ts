@@ -4,7 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 
-import { COPILOT_RUNTIME_VERSION, copilotClientOptions, type CopilotLaunch } from "./runtime.ts";
+import { copilotShimProblem } from "./gh-shim.ts";
+import { prepareCopilotHome } from "./home.ts";
+import {
+  COPILOT_RUNTIME_VERSION,
+  copilotClientOptions,
+  copilotRuntimeEnv,
+  type CopilotLaunch,
+} from "./runtime.ts";
 
 /** Copilot's runtime didn't start, or isn't the one Gram is pinned to. */
 export class CopilotUnavailable extends Data.TaggedError("CopilotUnavailable")<{
@@ -91,7 +98,8 @@ export const stopCopilotRuntimesIn = (
  * token an agent's command could inherit, and a runtime that exits once its input closes, so a
  * Gram that crashes leaves none behind. Refuses a runtime of another version than
  * `COPILOT_RUNTIME_VERSION`. Closing the scope stops it, and kills it after
- * `timing.stopGraceMs`.
+ * `timing.stopGraceMs`. Starts nothing unless Gram's `gh` is in place, as Gram wrote it, runnable and
+ * first on the runtime's `PATH` (`copilotShimProblem`), writing it again once if it isn't.
  */
 export const startCopilotRuntime = (
   launch: CopilotLaunch,
@@ -99,6 +107,11 @@ export const startCopilotRuntime = (
 ): Effect.Effect<CopilotRuntime, CopilotUnavailable, Scope.Scope> =>
   Effect.gen(function* () {
     const home = launch.home.root;
+    const shimProblem = () =>
+      copilotShimProblem(launch.home, copilotRuntimeEnv(launch.inheritedEnv, launch.home)["PATH"]);
+    if (shimProblem() !== undefined) prepareCopilotHome(launch.home);
+    const refused = shimProblem();
+    if (refused !== undefined) return yield* new CopilotUnavailable({ message: refused });
     const client = yield* Effect.acquireRelease(
       Effect.sync(() => {
         const made = new CopilotClient(copilotClientOptions(launch));
