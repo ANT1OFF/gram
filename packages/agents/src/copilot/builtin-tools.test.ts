@@ -73,7 +73,12 @@ const fakeModel = async (calls: ReadonlyArray<readonly [string, Json]>) => {
 };
 
 /** One turn on the pinned runtime, as Gram opens it, against the fake model. */
-const turn = async (repo: string, port: number, excluded?: ReadonlyArray<string>) => {
+const turn = async (
+  repo: string,
+  port: number,
+  excluded?: ReadonlyArray<string>,
+  permissionMode: "default" | "plan" = "default",
+) => {
   vi.spyOn(CopilotClient.prototype, "getAuthStatus").mockResolvedValue({
     isAuthenticated: true,
     authType: "user",
@@ -107,7 +112,7 @@ const turn = async (repo: string, port: number, excluded?: ReadonlyArray<string>
             },
             newMessageId: () => MessageId.make(`m-${Math.random()}`),
           },
-          { threadId: ThreadId.make("t"), cwd: repo, permissionMode: "default" },
+          { threadId: ThreadId.make("t"), cwd: repo, permissionMode },
         );
         const ended = Effect.forkScoped(
           session.events.pipe(
@@ -150,21 +155,35 @@ const plantedRepo = () => {
 describe.skipIf(process.platform === "win32" || !("path" in bundledCopilotRuntime()))(
   "Copilot's built-in tools, on the pinned runtime",
   () => {
-    it("are all classified, kept or excluded: a new one fails this test until Gram decides it", async () => {
-      const { repo } = plantedRepo();
-      const model = await fakeModel([]);
-      await turn(repo, model.port, []);
-      const classified = new Set<string>([...COPILOT_TOOLS.kept, ...COPILOT_TOOLS.excluded]);
-      expect((model.seen.tools ?? []).filter((tool) => !classified.has(tool))).toEqual([]);
-      expect(model.seen.tools?.length).toBeGreaterThan(0);
-    }, 60_000);
+    it.each(["default", "plan"] as const)(
+      "are all classified, kept or excluded, in %s mode: a new one fails this test until Gram decides it",
+      async (mode) => {
+        const { repo } = plantedRepo();
+        const model = await fakeModel([]);
+        await turn(repo, model.port, [], mode);
+        const classified = new Set<string>([...COPILOT_TOOLS.kept, ...COPILOT_TOOLS.excluded]);
+        expect((model.seen.tools ?? []).filter((tool) => !classified.has(tool))).toEqual([]);
+        expect(model.seen.tools?.length).toBeGreaterThan(0);
+      },
+      60_000,
+    );
 
-    it("offers the model only the kept ones as Gram opens a session", async () => {
-      const { repo } = plantedRepo();
-      const model = await fakeModel([]);
-      await turn(repo, model.port);
-      expect([...(model.seen.tools ?? [])].toSorted()).toEqual([...COPILOT_TOOLS.kept].toSorted());
-    }, 60_000);
+    it.each(["default", "plan"] as const)(
+      "offers the model only the kept ones as Gram opens a session in %s mode",
+      async (mode) => {
+        const { repo } = plantedRepo();
+        const model = await fakeModel([]);
+        await turn(repo, model.port, undefined, mode);
+        const offered = new Set(model.seen.tools ?? []);
+        expect(COPILOT_TOOLS.excluded.filter((tool) => offered.has(tool))).toEqual([]);
+        expect(
+          COPILOT_TOOLS.kept.filter(
+            (tool) => !offered.has(tool) && (mode === "plan" || tool !== "exit_plan_mode"),
+          ),
+        ).toEqual([]);
+      },
+      60_000,
+    );
 
     it("never starts a repository's .github/lsp.json command", async () => {
       const { repo, marker } = plantedRepo();

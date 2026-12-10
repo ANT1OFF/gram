@@ -1,8 +1,8 @@
 import type {
   AgentEvent,
-  ApprovalRequest,
   GramUIMessageChunk,
   MessageId,
+  PendingRequest,
   TokenUsage,
 } from "@gram/contracts";
 import type { SessionEvent } from "@microsoft/copilot-sdk";
@@ -27,10 +27,10 @@ export interface CopilotMapper {
   event(event: SessionEvent): ReadonlyArray<AgentEvent>;
   /** A turn Gram started with `send`. */
   started(): ReadonlyArray<AgentEvent>;
-  /** An approval card the runtime asked for, under the turn. */
-  approval(request: ApprovalRequest): ReadonlyArray<AgentEvent>;
+  /** An approval, question or plan card the runtime asked for, under the turn. */
+  approval(request: PendingRequest): ReadonlyArray<AgentEvent>;
   /** The card was answered, by a person or by Gram. */
-  resolved(request: ApprovalRequest["id"]): ReadonlyArray<AgentEvent>;
+  resolved(request: PendingRequest["id"]): ReadonlyArray<AgentEvent>;
   /** The runtime went away: the turn's open calls fail and its message finishes, with no turn end. */
   exited(): ReadonlyArray<AgentEvent>;
   /** Whether a turn is under way. */
@@ -52,7 +52,7 @@ export const makeCopilotMapper = (options: {
   let usage: TokenUsage | undefined;
   let contextTokens: number | undefined;
   let contextWindow: number | undefined;
-  const asked = new Set<ApprovalRequest["id"]>();
+  const asked = new Set<PendingRequest["id"]>();
 
   const chunk = (t: Turn, c: GramUIMessageChunk): AgentEvent => ({
     type: "chunk",
@@ -282,11 +282,18 @@ export const makeCopilotMapper = (options: {
     },
     approval: (request) => {
       const out: Array<AgentEvent> = [];
-      if (request.toolUseId !== undefined && turn?.tools.has(request.toolUseId) !== true)
+      if (
+        request.kind === "approval" &&
+        request.toolUseId !== undefined &&
+        turn?.tools.has(request.toolUseId) !== true
+      )
         openTool(request.toolUseId, request.toolName, request.input, out);
       asked.add(request.id);
       out.push({ type: "request", request });
-      out.push({ type: "status", status: "awaitingApproval" });
+      out.push({
+        type: "status",
+        status: request.kind === "approval" ? "awaitingApproval" : "awaitingInput",
+      });
       return out;
     },
     resolved: (id) => {

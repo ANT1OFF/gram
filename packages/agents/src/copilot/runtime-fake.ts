@@ -14,6 +14,13 @@ import { record } from "../acp/json.ts";
  * - `read: <path>`: a read that asks for permission.
  * - `wait`: text, then nothing until an abort (`idle` with `aborted`) or a steer (`immediate`).
  * - `fail`: a `session.error`.
+ * - `ask: <question>`: asks the person (`userInput.request`, choices red and blue, no free text)
+ *   and replies with the answer.
+ * - `plan`: asks to leave plan mode (`exitPlanMode.request`) and replies with the review.
+ *
+ * As the real runtime does, it offers `ask_user` and `exit_plan_mode` only when the client said
+ * it would answer them (`interaction.requestUserInput`, `requestExitPlanMode`); otherwise the
+ * tool "does not exist".
  *
  * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
  * `gh-cli`, `none`, or `home`: signed in while its home holds the `config.json` its device-code
@@ -64,6 +71,18 @@ export const runFakeRuntime = (): void => {
     });
 
   const permissions = new Map<string, (result: Json) => void>();
+  let offers = { requestUserInput: false, requestExitPlanMode: false };
+  const calls = new Map<
+    number,
+    { resolve: (result: Json) => void; reject: (error: Json) => void }
+  >();
+  let callId = 0;
+  const callClient = (method: string, params: Json) =>
+    new Promise<Json>((resolve, reject) => {
+      const id = ++callId + 1_000_000;
+      calls.set(id, { resolve, reject });
+      write({ id, method, params });
+    });
   let permissionId = 0;
   const ask = (sessionId: string, permissionRequest: Json) =>
     new Promise<Json>((resolve) => {
@@ -178,6 +197,35 @@ export const runFakeRuntime = (): void => {
       case "fail":
         emit(sessionId, "session.error", { errorType: "model", message: "the model said no" });
         return;
+      case "ask:": {
+        if (!offers.requestUserInput) {
+          reply(sessionId, "m5", "Tool 'ask_user' does not exist.");
+          break;
+        }
+        const answer = await callClient("userInput.request", {
+          sessionId,
+          question: argument,
+          choices: ["red", "blue"],
+          allowFreeform: false,
+        }).catch((error: unknown) => ({ failed: String(error) }));
+        reply(sessionId, "m5", `answer ${JSON.stringify(answer)}`);
+        break;
+      }
+      case "plan": {
+        if (!offers.requestExitPlanMode) {
+          reply(sessionId, "m6", "Tool 'exit_plan_mode' does not exist.");
+          break;
+        }
+        const result = await callClient("exitPlanMode.request", {
+          sessionId,
+          summary: "Do the thing",
+          planContent: "1. Do the thing",
+          actions: ["exit_only", "interactive", "autopilot"],
+          recommendedAction: "autopilot",
+        });
+        reply(sessionId, "m6", `plan ${JSON.stringify(result)}`);
+        break;
+      }
       default:
         reply(sessionId, "m5", `heard: ${prompt}`);
     }
@@ -326,9 +374,15 @@ export const runFakeRuntime = (): void => {
           },
         };
       case "session.create":
-      case "session.resume":
+      case "session.resume": {
         given = Object.keys(record(record(params["mcp"])["servers"]));
+        const interaction = record(params["interaction"]);
+        offers = {
+          requestUserInput: interaction["requestUserInput"] === true,
+          requestExitPlanMode: interaction["requestExitPlanMode"] === true,
+        };
         return { sessionId, workspacePath: process.cwd() };
+      }
       case "sessions.fork":
         return { sessionId: `forked-${sessionId}` };
       case "session.send": {
@@ -371,7 +425,13 @@ export const runFakeRuntime = (): void => {
       buffer = buffer.subarray(headerEnd + 4 + length);
       const message = JSON.parse(body) as Json;
       const method = message["method"];
-      if (typeof method !== "string") continue;
+      if (typeof method !== "string") {
+        const waiter = calls.get(Number(message["id"]));
+        calls.delete(Number(message["id"]));
+        if (message["error"] !== undefined) waiter?.reject(message["error"] as Json);
+        else waiter?.resolve((message["result"] ?? {}) as Json);
+        continue;
+      }
       const params = (message["params"] ?? {}) as Json;
       note({ kind: "request", method, params });
       if (method === process.env["FAKE_COPILOT_HANG"]) continue;
