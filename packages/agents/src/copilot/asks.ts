@@ -1,0 +1,88 @@
+import type {
+  PermissionMode,
+  PlanAnswer,
+  PlanRequest,
+  QuestionAnswer,
+  QuestionRequest,
+  RequestId,
+} from "@gram/contracts";
+import type {
+  ExitPlanModeRequest,
+  ExitPlanModeResult,
+  UserInputRequest,
+  UserInputResponse,
+} from "@microsoft/copilot-sdk";
+
+/** The card for Copilot's `ask_user`: one question, its choices as options. */
+export const questionOf = (id: RequestId, request: UserInputRequest): QuestionRequest => ({
+  kind: "question",
+  id,
+  questions: [
+    {
+      question: request.question,
+      header: "Copilot asks",
+      options: (request.choices ?? []).map((label) => ({ label, description: "" })),
+      multiSelect: false,
+    },
+  ],
+});
+
+/**
+ * The runtime's answer for a person's: the chosen option, or the words they typed when the question
+ * takes them. `undefined` when the answer has none, or free text the question doesn't take.
+ */
+export const userInputOf = (
+  request: UserInputRequest,
+  answer: QuestionAnswer,
+): UserInputResponse | undefined => {
+  const [given] = answer.answers[request.question] ?? [];
+  if (given === undefined || given.trim() === "") return undefined;
+  const chosen = (request.choices ?? []).includes(given);
+  if (!chosen && request.allowFreeform === false) return undefined;
+  return { answer: given, wasFreeform: !chosen };
+};
+
+/** The card for Copilot's plan, asking to leave plan mode. */
+export const planOf = (id: RequestId, request: ExitPlanModeRequest): PlanRequest => ({
+  kind: "plan",
+  id,
+  plan: request.planContent?.trim() || request.summary,
+});
+
+/**
+ * The runtime's answer for a person's review of the plan. An approval always goes on
+ * `interactive`, where every tool request still reaches Gram's cards, never `autopilot`, which
+ * would carry on with no one asked.
+ */
+export const planResultOf = (
+  request: ExitPlanModeRequest,
+  answer: PlanAnswer,
+): ExitPlanModeResult =>
+  answer.decision === "approve"
+    ? {
+        approved: true,
+        ...(request.actions.includes("interactive")
+          ? { selectedAction: "interactive" }
+          : request.actions.includes("exit_only")
+            ? { selectedAction: "exit_only" }
+            : {}),
+      }
+    : {
+        approved: false,
+        feedback: answer.message ?? "The user rejected the plan. Stay in plan mode and revise it.",
+      };
+
+/**
+ * The mode a thread goes on in once its plan is approved: the one the person picked, else Accept
+ * edits as for Claude. Copilot has no `auto` or `dontAsk` in Gram, so those go on asking.
+ */
+export const modeAfterPlan = (answer: PlanAnswer): PermissionMode => {
+  const picked = answer.mode ?? "acceptEdits";
+  return picked === "auto" || picked === "dontAsk" ? "default" : picked;
+};
+
+/** A plan nobody answered: the runtime stays in plan mode. */
+export const PLAN_UNANSWERED: ExitPlanModeResult = {
+  approved: false,
+  feedback: "Nobody answered the plan. Stay in plan mode.",
+};

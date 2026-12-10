@@ -10,11 +10,15 @@ import {
 } from "@gram/contracts";
 import type {
   CopilotSession,
+  ExitPlanModeRequest,
+  ExitPlanModeResult,
   MCPServerConfig,
   PermissionHandler,
   PermissionRequest,
   PermissionRequestResult,
   SessionEvent,
+  UserInputRequest,
+  UserInputResponse,
 } from "@microsoft/copilot-sdk";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -27,6 +31,14 @@ import { interruptNote, senderOf } from "../interruption.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { makeCopilotMapper } from "./mapper.ts";
+import {
+  modeAfterPlan,
+  PLAN_UNANSWERED,
+  planOf,
+  planResultOf,
+  questionOf,
+  userInputOf,
+} from "./asks.ts";
 import { approvalOf, autoAnswer, decisionOf } from "./permissions.ts";
 import {
   COPILOT_RUNTIME_TIMING,
@@ -42,7 +54,7 @@ export const GITHUB_MCP_SERVER = "github-mcp-server";
  * Every built-in tool the pinned runtime (1.0.123) offers a session, each decided. Kept tools reach
  * Gram's cards for whatever they touch outside the thread's folders (a shell command, a read, a
  * write, a URL) or touch nothing outside the session (`sql`'s own sandboxed database, the shells
- * Gram already approved). Excluded tools run something no card asks about: `lsp` starts a
+ * Gram already approved, `ask_user`'s question on Gram's card). Excluded tools run something no card asks about: `lsp` starts a
  * repository's `.github/lsp.json` command, the code searches call api.github.com, the dynamic
  * workflows and sub-agents aren't mapped yet (and sub-agents ran `lsp` too).
  */
@@ -59,6 +71,7 @@ export const COPILOT_TOOLS = {
     "glob",
     "web_fetch",
     "sql",
+    "ask_user",
   ],
   excluded: [
     "lsp",
@@ -193,10 +206,22 @@ export const keepOnlyGramServers = (
       return yield* fail(`Copilot kept MCP servers Gram didn't give it: ${left.join(", ")}.`);
   });
 
-interface Waiting {
-  readonly request: PermissionRequest;
-  readonly answer: (result: PermissionRequestResult) => void;
-}
+type Waiting =
+  | {
+      readonly kind: "approval";
+      readonly request: PermissionRequest;
+      readonly answer: (result: PermissionRequestResult) => void;
+    }
+  | {
+      readonly kind: "question";
+      readonly request: UserInputRequest;
+      readonly answer: (result: UserInputResponse | undefined) => void;
+    }
+  | {
+      readonly kind: "plan";
+      readonly request: ExitPlanModeRequest;
+      readonly answer: (result: ExitPlanModeResult) => void;
+    };
 
 /**
  * A thread's session on GitHub Copilot: a runtime process of its own (`startCopilotRuntime`),
@@ -280,10 +305,31 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
       if (own !== undefined) return own;
       return new Promise<PermissionRequestResult>((resolve) => {
         const id = RequestId.make(randomUUID());
-        pending.set(id, { request, answer: resolve });
+        pending.set(id, { kind: "approval", request, answer: resolve });
         emit(mapper.approval(approvalOf(id, request)));
       });
     };
+
+    const onUserInputRequest = (request: UserInputRequest) =>
+      new Promise<UserInputResponse>((resolve, reject) => {
+        const id = RequestId.make(randomUUID());
+        pending.set(id, {
+          kind: "question",
+          request,
+          answer: (result) =>
+            result === undefined
+              ? reject(new Error("Nobody answered the question."))
+              : resolve(result),
+        });
+        emit(mapper.approval(questionOf(id, request)));
+      });
+
+    const onExitPlanModeRequest = (request: ExitPlanModeRequest) =>
+      new Promise<ExitPlanModeResult>((resolve) => {
+        const id = RequestId.make(randomUUID());
+        pending.set(id, { kind: "plan", request, answer: resolve });
+        emit(mapper.approval(planOf(id, request)));
+      });
 
     const failTurn = (error: unknown) =>
       onEvent({
@@ -297,7 +343,9 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
     const withdraw = () => {
       for (const [id, waiting] of pending) {
         pending.delete(id);
-        waiting.answer({ kind: "user-not-available" });
+        if (waiting.kind === "approval") waiting.answer({ kind: "user-not-available" });
+        else if (waiting.kind === "question") waiting.answer(undefined);
+        else waiting.answer(PLAN_UNANSWERED);
         emit(mapper.resolved(id));
       }
     };
@@ -314,6 +362,8 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         ? {}
         : { systemMessage: { mode: "append" as const, content: instructions } }),
       permissions: { onRequest, mode: "manual" as const },
+      onUserInputRequest,
+      onExitPlanModeRequest,
       mcp: {
         servers,
         disabledServers: [GITHUB_MCP_SERVER],
@@ -412,18 +462,44 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         const waiting = pending.get(requestId);
         if (waiting === undefined)
           return Effect.fail(new AnswerUndelivered({ message: "Copilot isn't asking that now." }));
-        if (answer.kind !== "approval")
+        if (answer.kind !== waiting.kind)
           return Effect.fail(
-            new AnswerUndelivered({ message: "Copilot asked for an approval, not a form." }),
+            new AnswerUndelivered({
+              message: `Copilot asked for ${waiting.kind === "approval" ? "an approval" : `a ${waiting.kind}`}, not a ${answer.kind}.`,
+            }),
           );
-        const decision = decisionOf(waiting.request, answer);
-        if (decision === undefined)
-          return Effect.fail(
-            new AnswerUndelivered({ message: "Copilot offered no option for that answer." }),
-          );
-        pending.delete(requestId);
-        waiting.answer(decision);
-        emit(mapper.resolved(requestId));
+        const finish = () => {
+          pending.delete(requestId);
+          emit(mapper.resolved(requestId));
+        };
+        if (waiting.kind === "approval" && answer.kind === "approval") {
+          const decision = decisionOf(waiting.request, answer);
+          if (decision === undefined)
+            return Effect.fail(
+              new AnswerUndelivered({ message: "Copilot offered no option for that answer." }),
+            );
+          finish();
+          waiting.answer(decision);
+          return Effect.void;
+        }
+        if (waiting.kind === "question" && answer.kind === "question") {
+          const response = userInputOf(waiting.request, answer);
+          if (response === undefined)
+            return Effect.fail(
+              new AnswerUndelivered({ message: "Copilot's question takes one of its choices." }),
+            );
+          finish();
+          waiting.answer(response);
+          return Effect.void;
+        }
+        if (waiting.kind === "plan" && answer.kind === "plan") {
+          finish();
+          if (answer.decision === "approve") {
+            mode = modeAfterPlan(answer);
+            emit([{ type: "mode", mode }]);
+          }
+          waiting.answer(planResultOf(waiting.request, answer));
+        }
         return Effect.void;
       },
       setMode: (next) =>
