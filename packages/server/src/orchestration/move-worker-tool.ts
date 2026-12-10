@@ -392,7 +392,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       const toName = shownMachine(there?.name ?? "", "a hosted machine");
       const list = named.join("; ");
       const stays: PushStays = {
-        said: `“${worker.title}” couldn't push its pull requests' branches from ${toName}, as a hosted machine pushes only branches it made or was handed: ${list}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
+        said: `${main.pullRequest === undefined ? `“${worker.title}”` : `Worker ${worker.id}`} couldn't push its pull requests' branches from ${toName}, as a hosted machine pushes only branches it made or was handed: ${list}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
         card: `It won't be able to push from ${toName}: ${list}.`,
         note: `You can't push these from here, as this machine's hosting server refuses them: ${list}. To push to those pull requests, ask your orchestrator to move you back to ${fromName}; don't look for a way round the refusal.`,
       };
