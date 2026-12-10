@@ -362,6 +362,13 @@ export class ReleaseRateLimited extends Error {}
 export class ReleaseNotApplied extends Error {}
 
 /**
+ * A release the app didn't send because this computer is signed out of the server
+ * (`Refused.signIn`): not told, and sent again soon rather than after a wait that grows, so it
+ * goes once the person signs in again (`releaseSends`).
+ */
+export class ReleaseSignedOut extends Error {}
+
+/**
  * Tells a signed-in server a worker machine's work is over, or going on again. `missing`: answered
  * `404 not_found`, which a server says of a machine it reclaimed, but also for a while of every
  * machine while it has no backend or the workspace no backend: never taken as the machine gone
@@ -403,7 +410,7 @@ export const tellSignedInRelease = (
         { account: machine.account, ...(run === undefined ? {} : { run }) },
       );
       if (!answered.ok) {
-        if (answered.signIn === true) return yield* Effect.fail(new Error(answered.why));
+        if (answered.signIn === true) return yield* Effect.fail(new ReleaseSignedOut(answered.why));
         last = answered.why;
         continue;
       }

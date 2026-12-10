@@ -341,6 +341,8 @@ export interface ProvidedWorkerMachine {
   readonly workers: ReadonlyArray<string>;
   /** What it uses now, where the provider measures it: absent, it was not measured. */
   readonly usage?: MachineUsage;
+  /** Its work was said to be over there, where the provider says so. */
+  readonly released?: true;
 }
 
 /**
@@ -453,6 +455,7 @@ export const parseProvidedMachines = (
       ...(cap === undefined ? {} : { cap }),
       workers: seatsIn(entry["workers"]) ?? [],
       ...(usage === undefined ? {} : { usage }),
+      ...(entry["released"] === true ? { released: true as const } : {}),
     });
   }
   return machines;

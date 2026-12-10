@@ -21,6 +21,7 @@ import {
   type MachineRun,
   ReleaseRateLimited,
   ReleaseRefused,
+  ReleaseSignedOut,
   SignedInWorkers,
   tellSignedInRelease,
   type WorkerMachinePortShape,
@@ -35,6 +36,7 @@ import { busyThreads, setAsideReleased } from "./hosted-machine-set-aside.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ServerConfig } from "../config.ts";
 import { privateJsonFile } from "../http/remote-sessions.ts";
+import { RECONCILE_EVERY_MS, releaseForgotten } from "./worker-machine-reconcile.ts";
 
 /**
  * The workers whose machine may be told its work is over: finished as the ledger reads them and
@@ -129,7 +131,8 @@ export const workerMachineWork = (
  * what changed, as it always was. A hosted server's: one at work is told it is working
  * unless that was told this run already: after a restart nothing is kept of what was told, and a
  * release the provider still holds would have it reclaim a machine its worker came back to. One
- * whose work is over is told it is released, unless that was told already: at once once a thread
+ * whose work is over is told it is released, unless that was told already (within `TOLD_FOR_MS`,
+ * or `TOLD_STOPPED_FOR_MS` for one not online, which its release stopped): at once once a thread
  * was placed on it, else once it has settled (`WORKER_RELEASE_SETTLE_MS` from when it joined, so
  * its first worker is placed first). Never from its last dial: a relay that drops and dials again
  * every few minutes would keep it settling for good. `told` is by `toldKey`.
@@ -169,7 +172,10 @@ export const releaseDecisions = (
           : [{ machine, released }];
       }
       const fresh = (released: boolean) =>
-        said !== undefined && said.released === released && now - said.at < TOLD_FOR_MS;
+        said !== undefined &&
+        said.released === released &&
+        now - said.at <
+          (released && machine.onlineSince === undefined ? TOLD_STOPPED_FOR_MS : TOLD_FOR_MS);
       if (working) return fresh(false) ? [] : [{ machine, released: false }];
       const placed = threads.some((thread) => hostOf(effectiveCheckout(thread)) === machine.id);
       const since = machine.joinedAt ?? machine.onlineSince;
@@ -204,6 +210,12 @@ export const recordTold = (
 
 /** How long what was told of a machine is trusted before it is told again. */
 export const TOLD_FOR_MS = 60 * 60_000;
+/**
+ * How long a release told of a machine not online is trusted: a released machine is stopped, so
+ * one told every `TOLD_FOR_MS` would have the server asked once an hour for each machine kept
+ * until it reclaims them, which rate-limits releases still owed.
+ */
+export const TOLD_STOPPED_FOR_MS = 6 * TOLD_FOR_MS;
 
 /** Tells the provider a worker machine's work is over, or going on again. 404: it keeps none. */
 export const tellRelease = (hosts: OnDemandHosts, machine: ReleaseMachine, released: boolean) =>
@@ -317,6 +329,8 @@ export const RELEASE_RETRY_FIRST_MS = Duration.toMillis(WORKER_RELEASE_EVERY);
 export const RELEASE_PAUSE_FIRST_MS = Duration.toMillis(WORKER_RELEASE_EVERY);
 export const RELEASE_PAUSE_MOST_MS = 30 * 60_000;
 
+const signInOf = (machine: ReleaseMachine) => `${machine.via}\n${machine.viaAccount ?? ""}`;
+
 /** A release that wasn't told: what it said, when it is sent again, and the wait it was given. */
 export interface ReleaseRetry {
   readonly released: boolean;
@@ -429,7 +443,8 @@ export const fileReleaseState = (dataDir: string, now: () => number = Date.now):
 
 /**
  * Sends this pass's releases, one at a time, `gapMs` apart: each machine at work first (so none
- * is reclaimed while releases wait), then each whose work is over. A release not told is sent
+ * is reclaimed while releases wait), then each whose work is over, those online first (they hold
+ * room until told). A release not told is sent
  * again after `RELEASE_RETRY_FIRST_MS`, twice that after each miss more, to `TOLD_FOR_MS`, and
  * not before, whatever the passes in between decide; one deciding the other way is sent at once.
  * A `429` (`ReleaseRateLimited`) ends the pass, and no release is sent until
@@ -437,7 +452,9 @@ export const fileReleaseState = (dataDir: string, now: () => number = Date.now):
  * A release its provider held back because workers still have seats on the machine
  * (`ReleaseOccupied`) is no miss: `occupied` is told, the seats of workers whose work is over are
  * given up (`worker-seat-upkeep.ts`), and the next pass sends it again.
- * `state` is written down once the pass is over.
+ * A release not sent because this computer is signed out of its server (`ReleaseSignedOut`) waits
+ * only `RELEASE_RETRY_FIRST_MS`, so it goes soon after the person signs in, and no other release
+ * of that sign-in is sent this pass. `state` is written down once the pass is over.
  */
 export const releaseSends = (
   decided: ReadonlyArray<{
@@ -477,10 +494,16 @@ export const releaseSends = (
         const retry = state.retry.get(toldKey(machine));
         return retry === undefined || retry.released !== released || start >= retry.at;
       })
-      .toSorted((a, b) => Number(a.released) - Number(b.released));
+      .toSorted(
+        (a, b) =>
+          Number(a.released) - Number(b.released) ||
+          Number(b.machine.onlineSince !== undefined) - Number(a.machine.onlineSince !== undefined),
+      );
     let notTold = 0;
+    const signedOut = new Set<string>();
     for (const [index, decision] of due.entries()) {
       const { machine, run } = decision;
+      if (machine.via !== undefined && signedOut.has(signInOf(machine))) continue;
       if (index > 0) yield* Effect.sleep(options.gapMs ?? RELEASE_GAP_MS);
       const held =
         decision.released && options.fence !== undefined ? options.fence(machine) : undefined;
@@ -524,8 +547,10 @@ export const releaseSends = (
         continue;
       }
       const before = state.retry.get(key);
+      const out = sent.failure instanceof ReleaseSignedOut;
+      if (out) signedOut.add(signInOf(machine));
       const waitMs =
-        before === undefined || before.released !== released
+        out || before === undefined || before.released !== released
           ? RELEASE_RETRY_FIRST_MS
           : Math.min(before.waitMs * 2, TOLD_FOR_MS);
       state.retry.set(key, { released, at: at + waitMs, waitMs });
@@ -576,6 +601,17 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
     const claims = machineClaimsFor(config?.dataDir);
     const asker = seatAsker(hosts, relayed);
     const upkeep = asker === undefined ? undefined : makeSeatUpkeep(asker);
+    const ledgers = Effect.gen(function* () {
+      const finished = new Set<ThreadId>();
+      const embeddedFinished = new Set<ThreadId>();
+      for (const workspace of yield* store.listWorkspaces) {
+        const ledger = yield* orchestration.ledger(workspace.workspace.id).pipe(Effect.option);
+        if (Option.isNone(ledger)) continue;
+        for (const id of releasableWorkers(ledger.value.features)) finished.add(id);
+        for (const id of finishedWorkers(ledger.value.features)) embeddedFinished.add(id);
+      }
+      return { finished, embeddedFinished };
+    });
     const pass = Effect.gen(function* () {
       const machines = remote.list().filter((machine) => machine.onDemand === "worker");
       upkeep?.prune(new Set(machines.map((machine) => machine.id)));
@@ -601,14 +637,7 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         ]),
         Date.now(),
       );
-      const finished = new Set<ThreadId>();
-      const embeddedFinished = new Set<ThreadId>();
-      for (const workspace of yield* store.listWorkspaces) {
-        const ledger = yield* orchestration.ledger(workspace.workspace.id).pipe(Effect.option);
-        if (Option.isNone(ledger)) continue;
-        for (const id of releasableWorkers(ledger.value.features)) finished.add(id);
-        for (const id of finishedWorkers(ledger.value.features)) embeddedFinished.add(id);
-      }
+      const { finished, embeddedFinished } = yield* ledgers;
       if (upkeep !== undefined)
         for (const machine of machines)
           yield* upkeep.look(
@@ -648,6 +677,36 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         ...(upkeep === undefined ? {} : { occupied: upkeep.occupied }),
       });
     });
+    const forgottenTold = new Map<string, number>();
+    let reconcileAt = 0;
+    const reconcilePass = Effect.gen(function* () {
+      const at = Date.now();
+      if (relayed === undefined || signedIn === undefined || at < reconcileAt) return;
+      if (state.paused !== undefined && at < state.paused.until) return;
+      reconcileAt = at + RECONCILE_EVERY_MS;
+      const now = yield* signedIn.source;
+      if ("refused" in now) return;
+      const threads = (yield* store.listThreads).filter(
+        (thread) => thread.spawnedBy?.placement !== undefined,
+      );
+      if (threads.length === 0) return;
+      const { finished } = yield* ledgers;
+      const parked = threads.filter((thread) => thread.parked === true);
+      const busy =
+        runtimes === undefined
+          ? new Set(parked.map((thread) => thread.id))
+          : yield* busyThreads(runtimes, parked);
+      yield* releaseForgotten(
+        relayed,
+        now.server,
+        {
+          registered: new Set(remote.list().map((machine) => machine.name)),
+          threads,
+          over: (thread) => !atWork(thread, finished, busy),
+        },
+        forgottenTold,
+      );
+    });
     const asidePass = Effect.gen(function* () {
       const aside = signedIn?.setAside;
       if (aside === undefined || runtimes === undefined) return;
@@ -677,6 +736,13 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         asidePass.pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("the worker machine set-aside pass failed", cause),
+          ),
+        ),
+      ),
+      Effect.andThen(
+        reconcilePass.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("the forgotten worker machine pass failed", cause),
           ),
         ),
       ),
