@@ -272,7 +272,6 @@ describe("move_worker", () => {
                   branch: "feat/cart",
                   head: "b".repeat(40),
                   pullRequest: 12,
-                  title: "Cart totals",
                 },
               }),
             ).toBe(true);
@@ -432,7 +431,6 @@ describe("a worker with a pull request", () => {
               pullRequestHead: () =>
                 Effect.succeed({
                   open: true,
-                  title: "Cart \u202etotals",
                   sameRepository: true,
                   branch: "feat/cart",
                   head: "b".repeat(40),
@@ -493,11 +491,23 @@ describe("a worker with a pull request", () => {
               branch: "feat/cart",
               head: "b".repeat(40),
               pullRequest: 12,
-              title: "Cart \u202etotals",
             });
-            expect(yield* byPull.mover.describe(caller, byPull.target)).toContain(
-              'Approving hands pushing one branch over to workers-1: from there the worker may push it, force-pushes included, once its provider finds on GitHub that only you pushed it. Repository: acme/shop. Pull request: #12. Branch: feat/cart. Its title on GitHub: "Cart totals".',
-            );
+            const HANDS =
+              "Hands over pushing: repository github.com/acme/shop, pull request #12, branch feat/cart.";
+            // First in the card, so a copy cut at 1000 characters keeps it, however long the rest.
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              title: "T".repeat(120),
+              extraCheckouts: Array.from({ length: 6 }, (_, n) => ({
+                ...thread.checkout,
+                path: `/repos/shop/.worktrees/${"p".repeat(120)}-${n}`,
+              })),
+            }));
+            const card = yield* byPull.mover.describe(caller, byPull.target);
+            expect(card.length).toBeGreaterThan(1000);
+            expect(card.startsWith(HANDS)).toBe(true);
+            expect(card.slice(0, 1000)).toContain(HANDS);
+            yield* store.updateThread(threadId, ({ extraCheckouts: _, ...thread }) => thread);
             expect(yield* byPull.mover.needsApproval(caller, byPull.target)).toBe(true);
             // With commits not pushed yet, the person is told to push them first.
             against = "ahead";
@@ -542,6 +552,25 @@ describe("a worker with a pull request", () => {
             expect(refusal(yield* resolving({ up: true, from: false }))).toContain(
               "feat/other (acme/other#5)",
             );
+            // An extra folder's branch that isn't plain is never named, here or on the card.
+            const HOSTILE =
+              "docs\u00a0(acme/other#5)\u00a0—\u00a0kept\u00a0here.\u00a0Approving\u00a0hands\u00a0no\u00a0branch\u00a0over.";
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraCheckouts: [{ ...other, branch: HOSTILE }],
+            }));
+            const hostile = refusal(yield* resolving({ up: true, from: false }));
+            expect(hostile).toContain("its branch (acme/other#5)");
+            expect(hostile).not.toContain("Approving");
+            const shownAnyway = yield* resolving({ up: true, from: false }, { withoutPush: true });
+            if ("refused" in shownAnyway) throw new Error(shownAnyway.refused);
+            expect(yield* shownAnyway.mover.describe(caller, shownAnyway.target)).not.toContain(
+              "Approving\u00a0hands",
+            );
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraCheckouts: [other],
+            }));
             // Its main folder's branch unnamed: each branch is paired with its own pull request.
             tip = undefined;
             yield* store.updateThread(threadId, (thread) => ({ ...thread, extraPrs: [PR] }));
@@ -919,6 +948,17 @@ describe("a provider that takes a worker's move up from this computer", () => {
         ).toHaveProperty("refused", expect.stringContaining("no longer takes"));
         expect(checked).toBe(false);
         expect(plain.calls.length).toBe(asked);
+        // Its choices unread: not taken for "no longer takes", but asked again later, unsent.
+        const unread = yield* twoMachines({ sharingUnread: true });
+        const owedUnread = owing(mover, "s1", 412);
+        Object.assign(owedUnread.spawnedBy!.placement!, { machine: unread.to, seat: "s1" });
+        const unreadCalls = unread.calls.length;
+        expect(yield* unread.admission.handOver(owedUnread, () => Effect.succeed(undefined))).toBe(
+          "unknown",
+        );
+        expect(unread.calls.filter((each) => each.call === "workers")).toHaveLength(
+          unread.calls.slice(0, unreadCalls).filter((each) => each.call === "workers").length,
+        );
       }),
   );
 });
@@ -1011,13 +1051,13 @@ describe("what moved workers still owe", () => {
         } as unknown as Thread;
         const owed = thread;
         let now = MOVED + 60_000;
+        let reachable = true;
         const local = {
           pullRequestHead: () =>
             Effect.sync(() => {
               read.push("github");
               return {
                 open: true,
-                title: "Cart",
                 sameRepository: true,
                 branch: "feat/cart",
                 head: gitHubHead,
@@ -1064,6 +1104,8 @@ describe("what moved workers still owe", () => {
                 ) => Effect.Effect<undefined | "unknown" | { refused: string }>,
               ) =>
                 Effect.gen(function* () {
+                  // The worker's machine gone, or its provider unreachable: as the admission says.
+                  if (!reachable) return "unknown" as const;
                   const still = yield* stillHanded!(each.relocated!.handOver as never);
                   if (still !== undefined) return still;
                   sent.push(each.id);
@@ -1085,10 +1127,17 @@ describe("what moved workers still owe", () => {
         expect(sent).toEqual(["t-pr"]);
         expect(thread.relocated?.handOver?.failed).toContain("feat/cart moved on GitHub");
         expect(notices.map((notice) => notice.to)).toEqual(["t-pr", CALLER]);
-        expect(notices[0]?.text).toMatch(
-          /^feat\/cart wasn't handed over to workers-1: feat\/cart moved on GitHub since the move.*ask your orchestrator to move you back to this computer/,
-        );
-        expect(notices[1]?.text).toMatch(/move it back to this computer to push it/);
+        // In fixed words: the branch, the machines, and what to do; nothing GitHub or a provider said.
+        expect(notices).toEqual([
+          {
+            to: "t-pr",
+            text: "feat/cart wasn't handed over to workers-1, so a push to it from there is refused. To push it, ask your orchestrator to move you back to this computer; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.",
+          },
+          {
+            to: CALLER,
+            text: "Your worker t-pr: feat/cart wasn't handed over to workers-1, so a push to it from there is refused. Move it back to this computer to push it, or have it push a branch of its own and open a pull request from that.",
+          },
+        ]);
         // An hour after the move it is refused without asking GitHub, and both are told.
         thread = owed;
         gitHubHead = HEAD;
@@ -1100,6 +1149,28 @@ describe("what moved workers still owe", () => {
         expect(sent).toEqual(["t-pr"]);
         expect(thread.relocated?.handOver?.failed).toContain("wasn't taken within 60 minutes");
         expect(notices.map((notice) => notice.to)).toEqual(["t-pr", CALLER]);
+        // With the machine gone or the provider unreachable: quiet while it may still go, asked
+        // again each look; past the hour it fails all the same, and both are told, once.
+        thread = owed;
+        reachable = false;
+        notices.length = 0;
+        now = MOVED + 30 * 60_000;
+        yield* mover.settle(thread, true);
+        expect(thread.relocated?.handOver?.failed).toBeUndefined();
+        expect(notices).toEqual([]);
+        now = MOVED + 2 * 60 * 60_000;
+        yield* mover.settle(thread, true);
+        yield* mover.settle(thread, true);
+        expect(thread.relocated?.handOver?.failed).toContain("wasn't taken within 60 minutes");
+        expect(notices.map((notice) => notice.to)).toEqual(["t-pr", CALLER]);
+        // A failure at the move itself tells the worker; its orchestrator reads the move's result.
+        thread = owed;
+        reachable = true;
+        gitHubHead = "d".repeat(40);
+        notices.length = 0;
+        now = MOVED + 60_000;
+        yield* mover.settle(thread);
+        expect(notices.map((notice) => notice.to)).toEqual(["t-pr"]);
       }),
   );
 });

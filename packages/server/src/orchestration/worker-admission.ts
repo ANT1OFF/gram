@@ -345,7 +345,8 @@ export const makeWorkerAdmission = ({
       if (machine === undefined || source === undefined || "refused" in source) return "unknown";
       if (owed.up === true && owed.branches.some((each) => each.pullRequest !== undefined)) {
         const offer = yield* source.sharing;
-        if (offer?.movesUp !== true || offer.movesUpPullRequests !== true)
+        if (offer === undefined) return "unknown";
+        if (offer.movesUp !== true || offer.movesUpPullRequests !== true)
           return { refused: NO_LONGER_TAKES };
         const still = stillHanded === undefined ? { refused: UNCHECKED } : yield* stillHanded(owed);
         if (still !== undefined) return still;

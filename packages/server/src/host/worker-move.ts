@@ -488,8 +488,6 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
         const had = thread.spawnedBy?.placement;
         if (had?.packing === "exclusive" && place?.placement?.packing !== "exclusive")
           return yield* refuse(EXCLUSIVE_STAYS, threadId);
-        const kept =
-          source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
         const read =
           place?.movedUp === true && source !== undefined
             ? yield* upHandOverFor(
@@ -512,6 +510,8 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
             );
         }
         const up = read === undefined ? undefined : approvedHandOver(read, input.approvedUp);
+        const kept =
+          source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
         if (!isLocalHost({ hostId: to }) && earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);
           stillHeld = heldOf(

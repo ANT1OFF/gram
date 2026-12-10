@@ -143,7 +143,6 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
           branch: BRANCH,
           head: "c".repeat(40),
           pullRequest: 7,
-          title: "Widgets",
         };
         // The provider stopped taking a pull request's branch between the card and the move.
         const refused = yield* mover
@@ -156,6 +155,23 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
           .pipe(Effect.flip);
         expect(refused.message).toBe(
           "Nothing was moved: its machines' provider no longer takes a pull request's branch with a move up. Move it again to approve what it is now.",
+        );
+        // It still takes one, but the branch read again isn't what the card approved (here, no
+        // pull request's branch can be named at all): refused the same way, saying so.
+        const changed = yield* mover
+          .move({
+            threadId: thread.id,
+            to: hostB.hostId,
+            approvedUp,
+            place: Effect.succeed({
+              movedUp: true,
+              movedUpPullRequests: true,
+              giveUp: Effect.void,
+            }),
+          })
+          .pipe(Effect.flip);
+        expect(changed.message).toBe(
+          "Nothing was moved: its pull request's branch can no longer be handed over. Move it again to approve what it is now.",
         );
         const after = yield* (yield* ThreadStore).getThread(thread.id);
         expect(after.checkout.path).toBe(thread.checkout.path);

@@ -625,8 +625,9 @@ whole sequence and what is built so far.
   folder's branch when this computer made it for the worker and alone pushed it. Where the
   provider takes a pull request's branch, Gram also names it when GitHub has the pull request
   open from that branch of the same repository, at exactly this computer's commit. Then the move's
-  card names the branch and the pull request, its number and title, and the move hands over only
-  what you approved there. Otherwise the refusal says what to do first: push commits not pushed
+  card opens with the repository, the pull request's number and the branch (no title), and the
+  move hands over only what you approved there. A branch whose name isn't plain ASCII letters,
+  digits and `. _ - /` isn't handed over. Otherwise the refusal says what to do first: push commits not pushed
   yet, pull ones GitHub has that this computer doesn't, or switch the folder back to its branch; from a machine you joined, any branch; from one
   of the provider's machines, where the provider isn't told of moves. The
   refusal comes before any machine is started, and says why. `withoutPush: true` moves it

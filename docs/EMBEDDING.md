@@ -708,22 +708,26 @@ follows, and this Gram's own cap is all that bounds a machine.
   - `head` is the pull request's head commit, and it must be exactly this computer's own branch's.
 
   The folder's branch may be one an agent chose (a worker started on an existing branch, a
-  worktree moved to), so the move's card always asks the person. It says what approving does, then
-  names the repository, the pull request's number and the branch in full, and last the pull
-  request's title as GitHub gives it, in quotes. The title is shown with control, bidirectional
-  and line-separating characters and quotes taken out, cut to 80 characters, so it can't read as
-  the card's own words. A branch whose name has anything but letters, digits and `. _ / -` isn't
-  named. The move hands over only exactly what that card approved; if any of it changed by the
-  time the move starts, nothing is moved, and the refusal says what changed. Where the reads differ
-  (commits not pushed yet, or commits on GitHub this computer doesn't have), no number is sent,
-  and the move is refused before it starts, saying what to do first.
+  worktree moved to), so the move's card always asks the person. It opens with the hand-over as
+  fixed fields, first so a copy of the card cut short keeps them: the repository, the pull
+  request's `#number` and the branch. It shows no pull request title, which anyone who can edit
+  the pull request can write. A branch is named, on the card and in every message, only when its
+  name is plain: ASCII letters, digits, `.`, `_`, `-` and `/`, at most 100 characters. A branch
+  that isn't is never handed over, on purpose, non-ASCII look-alikes included: the person is told
+  to rename it (and open its pull request again from the new name) or to move the worker without
+  the hand-over. The move hands over only exactly what that card approved; if any of it changed
+  by the time the move starts, nothing is moved, and the refusal says what changed. Where the
+  reads differ (commits not pushed yet, or commits on GitHub this computer doesn't have), no
+  number is sent, and the move is refused before it starts, saying what to do first.
 
   Each send checks it all again: that the provider still says `movesUpPullRequests` (its choices
   are kept 30 seconds), and that GitHub and this computer's clone still have the branch at that
-  commit. While either can't be read, the hand-over is asked again later. Once anything changed,
-  or an hour after the move, it fails: the worker and its orchestrator are each told, with what to
-  do (move it back to push the branch, or push a branch of its own), and the branch is never sent
-  without its number. Any other hand-over that fails after the move is told the same way. The number proves nothing by itself: the provider is expected to check the
+  commit. While either, the worker's machine or the provider can't be read, the hand-over is asked
+  again later, quietly. Once anything changed, or an hour after the move whatever can be read, it
+  fails: the worker and its orchestrator are each told once, in fixed words (the branch, the
+  machines, and to move it back to push the branch or push a branch of its own), and the branch is
+  never sent without its number. Any other hand-over that fails after the move is told the same
+  way; one that fails at the move tells the worker, and its orchestrator reads the move's result. The number proves nothing by itself: the provider is expected to check the
   branch on GitHub's own record before the new machine pushes it. A provider that doesn't say
   `movesUpPullRequests` is never sent one, and a branch sent without one keeps the meaning above.
 

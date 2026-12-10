@@ -64,6 +64,8 @@ export const setup = (
     readonly moves?: boolean;
     /** It takes a worker's move up from the person's computer (`sharing.movesUp`). */
     readonly movesUp?: boolean;
+    /** Its choices answer without `sharing`, as when they couldn't be read. */
+    readonly sharingUnread?: boolean;
     /** With it, a move up's branch may name its pull request (`sharing.movesUpPullRequests`). */
     readonly movesUpPullRequests?: boolean;
     /** Each read of the threads lets other fibers run first, as a store's read would. */
@@ -110,7 +112,7 @@ export const setup = (
                     ],
                   },
                 ],
-                ...(keeps
+                ...(keeps && options.sharingUnread !== true
                   ? {
                       sharing: {
                         workers: { large: cap, xlarge: cap * 2 },

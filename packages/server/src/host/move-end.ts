@@ -118,8 +118,6 @@ export interface MoveEnd {
  */
 export interface PullRequestHead {
   readonly open: boolean;
-  /** Its title as GitHub gives it, for the person's card. */
-  readonly title: string;
   /** Its head branch is in the repository it was asked in: not a fork's. */
   readonly sameRepository: boolean;
   readonly branch: string;
@@ -445,7 +443,6 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
             ? undefined
             : {
                 open: found.state === "OPEN",
-                title: found.title,
                 sameRepository:
                   !found.fork &&
                   found.repo.toLowerCase() === repository.toLowerCase() &&

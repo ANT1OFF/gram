@@ -20,6 +20,8 @@ import { type MoveEnd, withOrigins } from "../host/move-end.ts";
 import {
   handedPullRequestLine,
   type HandedPullRequest,
+  handOverExpired,
+  shownBranch,
   stillHandedUp,
   upHandOverFor,
 } from "../host/move-up-pull-request.ts";
@@ -204,6 +206,11 @@ const heldHereLine = (paths: ReadonlyArray<string>) =>
 const LANDING_HERE =
   "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
 
+const shownRepo = (repo: string) =>
+  /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(repo) ? repo : "another repository";
+const shownPath = (path: string) =>
+  /^[A-Za-z0-9._/~-]{1,400}$/.test(path) ? path : "(a folder whose path isn't plain)";
+
 const NO_LOCAL_CHECK =
   "this Gram runs no work on its own computer, so its pull request's branch couldn't be checked again";
 
@@ -364,7 +371,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               : `it was pushed from ${fromName} with that machine's own git sign-in`;
       const named = stuck.map(
         ({ pr, folder }) =>
-          `${folder?.branch ?? "its branch"} (${pr.repo}#${pr.number}): ${reasonOf(folder)}`,
+          `${shownBranch(folder?.branch)} (${shownRepo(pr.repo)}#${pr.number}): ${reasonOf(folder)}`,
       );
       const toName = there?.name ?? "a hosted machine";
       const list = named.join("; ");
@@ -407,13 +414,14 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           })),
           Effect.map(({ to, down }) =>
             [
+              ...(target.handsUp === undefined ? [] : [handedPullRequestLine(target.handsUp, to)]),
               `Move “${worker.title}” from ${nameOf(hostOf(worker.checkout))} to ${to}, with its conversation and its uncommitted work.`,
               ...(isLocalHost(worker.checkout)
                 ? [
                     leavingHere(
                       [worker.checkout, ...(worker.extraCheckouts ?? [])]
                         .filter((folder) => isLocalHost(folder))
-                        .map((folder) => folder.path),
+                        .map((folder) => shownPath(folder.path)),
                       to,
                     ),
                   ]
@@ -421,7 +429,6 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               ...(down ? [LANDING_HERE] : []),
               ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
               ...(target.stays === undefined ? [] : [target.stays.card]),
-              ...(target.handsUp === undefined ? [] : [handedPullRequestLine(target.handsUp, to)]),
               READS,
             ].join(" "),
           ),
@@ -430,16 +437,16 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       Effect.catchCause(() => Effect.succeed("Move a worker to another machine")),
     );
 
-  const tellFailed = (thread: Thread, failed: string, afterMove: boolean) =>
+  const tellFailed = (thread: Thread, afterMove: boolean) =>
     Effect.gen(function* () {
       const moved = thread.relocated;
       if (moved === undefined) return;
-      const names = (moved.handOver?.branches ?? []).map((each) => each.branch).join(", ");
-      const what = `${names === "" ? "Its branches weren't" : `${names} wasn't`} handed over to ${moved.to}: ${failed}.`;
+      const branches = (moved.handOver?.branches ?? []).map((each) => shownBranch(each.branch));
+      const what = `${branches.length === 0 ? "Its branches weren't" : `${branches.join(", ")} wasn't`} handed over to ${moved.to}, so a push to it from there is refused.`;
       const key = `move-hand-over-failed:${moved.at}`;
       yield* deps.runtimes
         .sendNotice(thread.id, key, {
-          text: `${what} A push to it from here is refused. To push it, ask your orchestrator to move you back to ${moved.from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
+          text: `${what} To push it, ask your orchestrator to move you back to ${moved.from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
           author: "server",
         })
         .pipe(Effect.ignore);
@@ -447,7 +454,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       if (!afterMove || caller === undefined) return;
       yield* deps.runtimes
         .sendNotice(caller, key, {
-          text: `“${thread.title}” (${thread.id}): ${what} Its push to that branch from there is refused: move it back to ${moved.from} to push it, or have it push a branch of its own and open a pull request from that.`,
+          text: `Your worker ${thread.id}: ${what} Move it back to ${moved.from} to push it, or have it push a branch of its own and open a pull request from that.`,
           author: "server",
         })
         .pipe(Effect.ignore);
@@ -458,11 +465,16 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       const moved = thread.relocated;
       if (moved?.handOver === undefined || moved.handOver.failed !== undefined) return;
       const local = deps.local;
-      const outcome = yield* planner.admission.handOver(thread, (owed) =>
-        local === undefined
-          ? Effect.succeed({ refused: NO_LOCAL_CHECK })
-          : stillHandedUp(local, owed, moved.at, (deps.now ?? Date.now)()),
-      );
+      const clock = (deps.now ?? Date.now)();
+      const expired = handOverExpired(moved.handOver, moved.at, clock);
+      const outcome =
+        expired !== undefined
+          ? { refused: expired }
+          : yield* planner.admission.handOver(thread, (owed) =>
+              local === undefined
+                ? Effect.succeed({ refused: NO_LOCAL_CHECK })
+                : stillHandedUp(local, owed, moved.at, clock),
+            );
       if (outcome === "unknown") return;
       yield* deps.runtimes.updateThread(thread.id, (now) => {
         if (now.relocated?.handOver === undefined || now.relocated.at !== moved.at) return now;
@@ -477,7 +489,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
                 : { ...rest, handOver: { ...handOver, failed: outcome.refused.slice(0, 400) } },
         };
       });
-      if (typeof outcome === "object") yield* tellFailed(thread, outcome.refused, afterMove);
+      if (typeof outcome === "object") yield* tellFailed(thread, afterMove);
     }).pipe(Effect.catchCause(() => Effect.void));
 
   const { hosts, local } = deps;
@@ -696,5 +708,5 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       }).pipe(Effect.scoped),
   });
 
-  return { tool, move, needsApproval, describe, settleOwed, settleLoop };
+  return { tool, move, needsApproval, describe, settle, settleOwed, settleLoop };
 };

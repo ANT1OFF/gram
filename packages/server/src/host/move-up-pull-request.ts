@@ -7,15 +7,15 @@ type HandOver = NonNullable<ThreadRelocated["handOver"]>;
 
 /**
  * A pull request's branch a move up hands over, as the person's card names it: the repository
- * (`host/owner/name`), the branch, the commit, and the pull request's number and title as
- * GitHub gives them.
+ * (`github.com/owner/name`), the pull request's number, the branch and the commit, each plain
+ * (`PLAIN_REPOSITORY`, `PLAIN_BRANCH`). Its title is never read for it: a title is anyone's
+ * words, and the card shows none.
  */
 export interface HandedPullRequest {
   readonly repository: string;
   readonly branch: string;
   readonly head: string;
   readonly pullRequest: number;
-  readonly title: string;
 }
 
 /** What a move up from this computer brings its provider (`upHandOverFor`). */
@@ -49,10 +49,15 @@ const BEHIND =
   "GitHub has commits on it that this computer's branch doesn't: have the worker pull them, then move it. If someone else pushed them, a hosted machine can't push that branch at all";
 const NOT_OPEN = "its pull request isn't open from this branch on GitHub";
 const UNASKED = "GitHub couldn't be asked about its pull request: try the move again";
-const PLAIN_BRANCH = /^[A-Za-z0-9._/-]{1,255}$/;
+/** A branch name the card may show: ASCII letters, digits, `.`, `_`, `-` and `/`, at most 100. */
+export const PLAIN_BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
+const PLAIN_REPOSITORY = /^github\.com\/[a-z0-9-]{1,39}\/[a-z0-9._-]{1,100}$/;
 const UNPLAIN =
-  "its branch's name has characters the person's card can't show plainly (only letters, digits and . _ / -): push it under a plain name and open the pull request from that, then move it";
-const TITLE_SHOWN = 80;
+  "its branch's name isn't plain (only ASCII letters, digits and . _ - /, at most 100 characters), so it isn't handed over: rename the branch and open its pull request again from the new name, or move the worker without the hand-over (withoutPush)";
+
+/** A branch as the card and every message may name it: itself when plain, else "its branch". */
+export const shownBranch = (branch: string | undefined): string =>
+  branch !== undefined && PLAIN_BRANCH.test(branch) ? branch : "its branch";
 const WHY: Readonly<Record<Exclude<BranchAgainst, "same">, string>> = {
   ahead: UNPUSHED,
   behind: BEHIND,
@@ -73,7 +78,7 @@ const pullRequestBranchOf = (
     const { branch } = folder;
     if (
       repository === undefined ||
-      !repository.startsWith(GITHUB) ||
+      !PLAIN_REPOSITORY.test(repository) ||
       branch === undefined ||
       folder.kind !== "worktree" ||
       folder.untrusted === true ||
@@ -96,7 +101,7 @@ const pullRequestBranchOf = (
       }
       const against = yield* source.branchAgainst(folder.path, branch, found.head);
       if (against !== "same") return { why: WHY[against] };
-      return { repository, branch, head: found.head, pullRequest: pr.number, title: found.title };
+      return { repository, branch, head: found.head, pullRequest: pr.number };
     }
     return { why: unread ? UNASKED : NOT_OPEN };
   });
@@ -145,31 +150,16 @@ const sameHanded = (a: HandedPullRequest, b: HandedPullRequest) =>
   a.repository === b.repository &&
   a.branch === b.branch &&
   a.head === b.head &&
-  a.pullRequest === b.pullRequest &&
-  a.title === b.title;
+  a.pullRequest === b.pullRequest;
 
 /**
- * A pull request's title as the card shows it: an inert value, never words of the card's own.
- * Control, format, bidirectional and line-separating characters and every kind of quote go, white
- * space runs become one space, and it is cut to 80 characters.
- */
-export const cardTitleOf = (title: string): string => {
-  const plain = title
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ")
-    .replace(/["'`\u00ab\u00bb\u2018-\u201f\u2039\u203a\u2e42\u301d-\u301f\uff02\uff07]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
-  return plain.length <= TITLE_SHOWN ? plain : `${plain.slice(0, TITLE_SHOWN - 1).trimEnd()}…`;
-};
-
-/**
- * The move card's words for the pull request's branch a move up hands over to `to`: one fixed
- * sentence of what approving does, then the values it is bound to, each after its label, the
- * repository, number and branch in full (a branch is named only in plain characters,
- * `upHandOverFor`), and last the title as GitHub has it (`cardTitleOf`), in quotes.
+ * The move card's opening for the pull request's branch a move up hands over to `to`: the
+ * repository (at most 151 characters), `#number` (at most 10 digits) and branch (at most 100) as
+ * fixed fields, in that order and first in the card, so a cut copy of the card keeps them; then one
+ * fixed sentence of what approving does. Every value is plain by construction (`upHandOverFor`).
  */
 export const handedPullRequestLine = (handed: HandedPullRequest, to: string): string =>
-  `Approving hands pushing one branch over to ${to}: from there the worker may push it, force-pushes included, once its provider finds on GitHub that only you pushed it. Repository: ${handed.repository.replace(/^github\.com\//, "")}. Pull request: #${handed.pullRequest}. Branch: ${handed.branch}. Its title on GitHub: "${cardTitleOf(handed.title)}".`;
+  `Hands over pushing: repository ${handed.repository}, pull request #${handed.pullRequest}, branch ${handed.branch}. Approving lets the worker push that branch from ${to}, force-pushes included, once its provider finds on GitHub that only you pushed it.`;
 
 /**
  * What changed of a pull request's branch the person approved handing over, read again as the
@@ -187,7 +177,6 @@ export const handOverChange = (up: UpHandOver, approved: HandedPullRequest): str
       ["branch", now.branch !== approved.branch],
       ["pull request", now.pullRequest !== approved.pullRequest],
       ["commit", now.head !== approved.head],
-      ["title", now.title !== approved.title],
     ] as const
   )
     .filter(([, differs]) => differs)
@@ -199,7 +188,7 @@ export const handOverChange = (up: UpHandOver, approved: HandedPullRequest): str
 
 /**
  * What a move up hands over, held to the person's approval: a pull request's branch only when
- * the card approved exactly that repository, branch, commit, number and title (`approved`);
+ * the card approved exactly that repository, branch, commit and number (`approved`);
  * a branch this computer proves as before. Otherwise nothing.
  */
 export const approvedHandOver = (
@@ -209,6 +198,17 @@ export const approvedHandOver = (
   if (up.pullRequest === undefined) return up.handOver;
   return approved !== undefined && sameHanded(up.pullRequest, approved) ? up.handOver : undefined;
 };
+
+/**
+ * Why a hand-over owed with a pull request's number is past its time (`PULL_REQUEST_HAND_OVER_LASTS_MS`
+ * since the move at `movedAt`), whatever its provider's state; undefined while it isn't, or for a
+ * hand-over that names none.
+ */
+export const handOverExpired = (owed: HandOver, movedAt: number, now: number) =>
+  owed.branches.some((branch) => branch.pullRequest !== undefined) &&
+  now - movedAt > PULL_REQUEST_HAND_OVER_LASTS_MS
+    ? `its pull request's branch wasn't taken within ${PULL_REQUEST_HAND_OVER_LASTS_MS / 60_000} minutes of the move, so it isn't handed over: move the worker back to push it, or move it again`
+    : undefined;
 
 /**
  * Whether a pull request's branch owed to the provider may still be sent, asked again at each
@@ -227,10 +227,8 @@ export const stillHandedUp = (
   Effect.gen(function* () {
     const numbered = owed.branches.filter((branch) => branch.pullRequest !== undefined);
     if (numbered.length === 0) return undefined;
-    if (now - movedAt > PULL_REQUEST_HAND_OVER_LASTS_MS)
-      return {
-        refused: `its pull request's branch wasn't taken within ${PULL_REQUEST_HAND_OVER_LASTS_MS / 60_000} minutes of the move, so it isn't handed over: move the worker back to push it, or move it again`,
-      };
+    const expired = handOverExpired(owed, movedAt, now);
+    if (expired !== undefined) return { refused: expired };
     const { clone } = owed;
     if (
       clone === undefined ||
