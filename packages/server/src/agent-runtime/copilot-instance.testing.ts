@@ -5,7 +5,12 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { AgentUnavailable, fieldsOf, MessageId, ThreadId } from "@gram/contracts";
-import { copilotHome, makeCopilotHost, prepareCopilotHome } from "@gram/agents/copilot";
+import {
+  copilotHome,
+  makeCopilotHost,
+  prepareCopilotHome,
+  writeCopilotSignIn,
+} from "@gram/agents/copilot";
 import * as Effect from "effect/Effect";
 
 import {
@@ -105,6 +110,7 @@ export const runInstance = async (mode: string, dataDir: string): Promise<void> 
   }
   if (mode === "session") {
     const home = prepareCopilotHome(copilotHome(dataDir));
+    writeCopilotSignIn(home, { login: "octo-test", host: "github.com", at: 1 });
     const record = join(dataDir, `record-${process.pid}.jsonl`);
     const work = join(dataDir, "work");
     mkdirSync(work, { recursive: true });

@@ -1,5 +1,5 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
@@ -24,17 +24,33 @@ export const COPILOT_CREDENTIAL_ENV = [
   "COPILOT_API_URL",
   "GH_ENTERPRISE_TOKEN",
   "GITHUB_ENTERPRISE_TOKEN",
+  "GITHUB_PAT",
+  "GITHUB_TOKEN_FILE",
 ] as const;
+
+const GITHUB_ENDPOINTS: ReadonlySet<string> = new Set([
+  "GITHUB_API_URL",
+  "GITHUB_SERVER_URL",
+  "GITHUB_GRAPHQL_URL",
+  "GITHUB_UPLOADS_URL",
+  "GITHUB_HOST",
+  "GITHUB_HOST_PROTOCOL",
+  "GITHUB_TOKEN_VARNAME",
+  "GITHUB_ASKPASS",
+]);
 
 const CREDENTIALS: ReadonlySet<string> = new Set(COPILOT_CREDENTIAL_ENV);
 
 /**
- * An inherited name the runtime must not see: a credential, any of the CLI's own settings (its
- * home, its runtime path, a default connection or permission mode), or the `gh` config folder,
- * which Gram points at an empty one of its own.
+ * An inherited name the runtime must not see: a credential, a GitHub endpoint or host it might use
+ * in place of github.com, any of the CLI's own settings (its home, its runtime path, a default
+ * connection or permission mode), or the `gh` config folder, which Gram points at an empty one of
+ * its own. The person's proxy and certificate settings (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`,
+ * `SSL_CERT_FILE`) are their own network's, and pass.
  */
 export const isWithheldFromCopilot = (name: string): boolean =>
   CREDENTIALS.has(name) ||
+  GITHUB_ENDPOINTS.has(name) ||
   name.startsWith("COPILOT_") ||
   name.startsWith("GH_") ||
   name.startsWith("GITHUB_COPILOT_") ||
@@ -48,6 +64,16 @@ export interface CopilotHome {
   readonly root: string;
   /** `GH_CONFIG_DIR`, left empty so the runtime's `gh auth token` fallback finds no login. */
   readonly ghConfig: string;
+  /**
+   * Where the runtime keeps the sign-in made in Gram, as plain text once the person agreed to it
+   * (the keychain is off). Only the runtime reads it; Gram never opens it.
+   */
+  readonly credentialFile: string;
+  /**
+   * Gram's own note of that sign-in, outside the home: the login and host only, never a token.
+   * It is what tells Gram there is a sign-in to ask about without starting the runtime.
+   */
+  readonly signInRecord: string;
 }
 
 /** The folder in Gram's data folder that Gram's Copilot runs in as its home. */
@@ -55,15 +81,29 @@ export const COPILOT_OWNED_HOME = "copilot-owned-home";
 
 export const copilotHome = (dataDir: string): CopilotHome => {
   const root = join(dataDir, COPILOT_OWNED_HOME);
-  return { root, ghConfig: join(root, "gh-config-none") };
+  return {
+    root,
+    ghConfig: join(root, "gh-config-none"),
+    credentialFile: join(root, "config.json"),
+    signInRecord: join(dataDir, "copilot-sign-in.json"),
+  };
 };
 
-/** Makes the home's folders, readable by the person alone. */
-export const prepareCopilotHome = (home: CopilotHome): CopilotHome => {
-  mkdirSync(home.root, { recursive: true, mode: 0o700 });
-  mkdirSync(home.ghConfig, { recursive: true, mode: 0o700 });
-  return home;
-};
+/**
+ * The one file the runtime writes outside Gram's Copilot home, once its cache is pointed inside it
+ * (`COPILOT_CACHE_HOME`; seen on macOS with runtime 1.0.123): a device id in the person's own home,
+ * shared with GitHub's other developer tools. Its path on macOS and Linux; `undefined` where it
+ * hasn't been seen yet.
+ */
+export const copilotDeviceIdFile = (
+  home: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined =>
+  platform === "darwin"
+    ? join(home, "Library", "Application Support", "Microsoft", "DeveloperTools", "deviceid")
+    : platform === "linux"
+      ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
+      : undefined;
 
 /**
  * The runtime's environment: the person's, without what `isWithheldFromCopilot` names, in
@@ -80,6 +120,7 @@ export const copilotRuntimeEnv = (
     if (value !== undefined && !isWithheldFromCopilot(name)) env[name] = value;
   }
   env["COPILOT_HOME"] = home.root;
+  env["COPILOT_CACHE_HOME"] = join(home.root, "cache");
   env["GH_CONFIG_DIR"] = home.ghConfig;
   env["COPILOT_DISABLE_KEYTAR"] = "1";
   return env;

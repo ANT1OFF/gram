@@ -119,4 +119,45 @@ describe("Copilot's cards", () => {
       scopes: ["once"],
     });
   });
+
+  it("asks, once only and in every mode, about what an organisation's policy keeps for a person", () => {
+    const { repo } = world();
+    const managed = {
+      ...read(join(repo, "src/a.ts")),
+      managedApprovalRequired: true,
+    } as PermissionRequest;
+    expect(autoAnswer(managed, "default", undefined, [repo])).toBeUndefined();
+    expect(autoAnswer(managed, "bypassPermissions", undefined, [repo])).toBeUndefined();
+    const shell = {
+      kind: "shell",
+      fullCommandText: "ls",
+      intention: "List",
+      commands: [{ identifier: "ls", readOnly: true }],
+      canOfferSessionApproval: true,
+      hasWriteFileRedirection: false,
+      possiblePaths: [],
+      possibleUrls: [],
+      managedApprovalRequired: true,
+    } as unknown as PermissionRequest;
+    expect(cardOf(shell).scopes).toEqual(["once"]);
+    expect(cardOf(shell).description).not.toBe("List");
+  });
+
+  it("says when a command would leave the sandbox, and the runtime's warning", () => {
+    const card = cardOf({
+      kind: "shell",
+      fullCommandText: "nohup server &",
+      intention: "Start the server",
+      warning: "Detaches from the session",
+      requestSandboxBypass: true,
+      requestSandboxBypassReason: "It detaches.",
+      commands: [{ identifier: "nohup", readOnly: false }],
+      canOfferSessionApproval: false,
+      hasWriteFileRedirection: false,
+      possiblePaths: [],
+      possibleUrls: [],
+    } as unknown as PermissionRequest);
+    expect(card.description).toContain("Detaches from the session");
+    expect(card.description).toContain("It detaches.");
+  });
 });

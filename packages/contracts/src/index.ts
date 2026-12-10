@@ -101,6 +101,7 @@ export * from "./connectors.ts";
 export * from "./connectors-config.ts";
 export * from "./launch-checks.ts";
 export * from "./agent-runtime.ts";
+export * from "./copilot-account.ts";
 export * from "./redact.ts";
 export * from "./speech.ts";
 export * from "./vocabulary.ts";

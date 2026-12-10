@@ -57,6 +57,35 @@ const stopClient = (client: CopilotClient, graceMs: number) =>
     Effect.ignore,
   );
 
+const running = new Map<string, Set<CopilotClient>>();
+
+const track = (home: string, client: CopilotClient) => {
+  const clients = running.get(home) ?? new Set<CopilotClient>();
+  running.set(home, clients);
+  clients.add(client);
+};
+
+const untrack = (home: string, client: CopilotClient) => {
+  const clients = running.get(home);
+  clients?.delete(client);
+  if (clients?.size === 0) running.delete(home);
+};
+
+/**
+ * Stops every runtime this process started in the Copilot home `home` (sessions, queries, a
+ * sign-in), waiting for each to exit: a sign-out does this so no runtime still holding the sign-in
+ * outlives it or writes it back. A session whose runtime this stops ends as `lost`.
+ */
+export const stopCopilotRuntimesIn = (
+  home: string,
+  timing: CopilotRuntimeTiming = COPILOT_RUNTIME_TIMING,
+): Effect.Effect<void> =>
+  Effect.forEach(
+    [...(running.get(home) ?? [])],
+    (client) => stopClient(client, timing.stopGraceMs),
+    { concurrency: "unbounded", discard: true },
+  );
+
 /**
  * Starts the pinned runtime as a child process over stdio (`copilotClientOptions`): no port, no
  * token an agent's command could inherit, and a runtime that exits once its input closes, so a
@@ -69,9 +98,17 @@ export const startCopilotRuntime = (
   timing: CopilotRuntimeTiming = COPILOT_RUNTIME_TIMING,
 ): Effect.Effect<CopilotRuntime, CopilotUnavailable, Scope.Scope> =>
   Effect.gen(function* () {
+    const home = launch.home.root;
     const client = yield* Effect.acquireRelease(
-      Effect.sync(() => new CopilotClient(copilotClientOptions(launch))),
-      (started) => stopClient(started, timing.stopGraceMs),
+      Effect.sync(() => {
+        const made = new CopilotClient(copilotClientOptions(launch));
+        track(home, made);
+        return made;
+      }),
+      (started) =>
+        stopClient(started, timing.stopGraceMs).pipe(
+          Effect.ensuring(Effect.sync(() => untrack(home, started))),
+        ),
     );
     const status = yield* Effect.tryPromise({
       try: async () => {

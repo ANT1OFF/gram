@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { AgentHost } from "../host.ts";
+import { readCopilotSignIn } from "./account.ts";
 import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
 import type { CopilotHome, CopilotLaunch } from "./runtime.ts";
 import { openCopilotSession } from "./session.ts";
@@ -132,7 +133,10 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 
 /**
  * `AgentHost` for GitHub Copilot: each session, and each query of models, quota or sign-in, on a
- * runtime of its own in Gram's Copilot home. Opens only on the sign-in made in Gram.
+ * runtime of its own in Gram's Copilot home. Sessions, models, the account and the quota all
+ * need the sign-in Gram noted (`readCopilotSignIn`), so nothing starts a runtime for someone who
+ * never signed in, and a runtime must be signed in in Gram as the login noted: a credential left in
+ * the home without Gram's note is never used.
  */
 export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
   const launch = (cwd: string) =>
@@ -161,41 +165,59 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
         return yield* Effect.tryPromise({
           try: () => run(runtime.client),
           catch: (error) =>
-            new AgentUnavailable({
-              agent: "copilot",
-              reason: "startup-failed",
-              message: `${what}: ${describe(error)}`,
-            }),
+            error instanceof AgentUnavailable
+              ? error
+              : new AgentUnavailable({
+                  agent: "copilot",
+                  reason: "startup-failed",
+                  message: `${what}: ${describe(error)}`,
+                }),
         });
       }),
     );
 
-  const signedIn = query("Copilot didn't say how it is signed in", (client) =>
-    client.getAuthStatus(),
-  ).pipe(
-    Effect.flatMap((auth) =>
-      auth.isAuthenticated && auth.authType === "user"
-        ? Effect.succeed(auth)
-        : Effect.fail(
-            new AgentUnavailable({
-              agent: "copilot",
-              reason: auth.isAuthenticated ? "third-party-provider" : "not-logged-in",
-              message: "Copilot isn't signed in in Gram.",
-            }),
-          ),
-    ),
-  );
+  const notSignedIn = new AgentUnavailable({
+    agent: "copilot",
+    reason: "not-logged-in",
+    message: "Copilot isn't signed in in Gram.",
+  });
+
+  const asSignedIn = (client: CopilotClient) =>
+    client.getAuthStatus().then((auth) => {
+      if (auth.isAuthenticated && auth.authType === "user") return auth;
+      throw auth.isAuthenticated
+        ? new AgentUnavailable({
+            agent: "copilot",
+            reason: "third-party-provider",
+            message: "Copilot isn't signed in in Gram.",
+          })
+        : notSignedIn;
+    });
+
+  const signedInQuery = <T>(what: string, run: (client: CopilotClient) => Promise<T>) =>
+    Effect.suspend(() => {
+      const noted = readCopilotSignIn(config.home);
+      if (noted === undefined) return Effect.fail(notSignedIn);
+      return query(what, async (client) => {
+        const auth = await asSignedIn(client);
+        if (auth.login !== noted.login) throw notSignedIn;
+        return run(client);
+      });
+    });
 
   return {
     kind: "copilot",
     capabilities: COPILOT_CAPABILITIES,
     open: (options) =>
       Effect.gen(function* () {
+        const noted = readCopilotSignIn(config.home);
+        if (noted === undefined) return yield* notSignedIn;
         const { cwd: _cwd, ...rest } = yield* launch(options.cwd);
         return yield* openCopilotSession(
           {
             launch: rest,
             newMessageId: config.newMessageId,
+            login: noted.login,
             ...(config.timing === undefined ? {} : { timing: config.timing }),
           },
           options,
@@ -210,15 +232,15 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
               message: "Copilot runs on its own sign-in, not a gateway.",
             }),
           )
-        : query("Copilot didn't list its models", (client) => client.listModels()).pipe(
+        : signedInQuery("Copilot didn't list its models", (client) => client.listModels()).pipe(
             Effect.map(copilotModels),
           ),
-    readAccountScope: signedIn.pipe(Effect.map((auth) => auth.login)),
-    readSubscriptionLimits: signedIn.pipe(
-      Effect.andThen(
-        query("Copilot didn't say its quota", (client) => client.rpc.account.getQuota({})),
-      ),
-      Effect.map((result) => copilotLimits(result.quotaSnapshots)),
-    ),
+    readAccountScope: Effect.suspend(() => {
+      const noted = readCopilotSignIn(config.home);
+      return noted === undefined ? Effect.fail(notSignedIn) : Effect.succeed(noted.login);
+    }),
+    readSubscriptionLimits: signedInQuery("Copilot didn't say its quota", (client) =>
+      client.rpc.account.getQuota({}),
+    ).pipe(Effect.map((result) => copilotLimits(result.quotaSnapshots))),
   };
 };

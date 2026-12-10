@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { bundledCopilotRuntime, copilotHome, prepareCopilotHome } from "./runtime.ts";
+import { bundledCopilotRuntime, copilotHome } from "./runtime.ts";
+import { prepareCopilotHome } from "./home.ts";
 import { COPILOT_TOOLS, openCopilotSession } from "./session.ts";
 
 type Json = Record<string, unknown>;

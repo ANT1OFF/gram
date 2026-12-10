@@ -27,19 +27,49 @@ const ONCE_OR_SESSION: ReadonlyArray<ApprovalScope> = ["once", "session"];
 const intention = (text: string | undefined) =>
   text === undefined || text.trim() === "" ? {} : { description: text };
 
+const MANAGED = "Your organisation's Copilot policy asks a person to approve this.";
+
+const shellNotes = (request: Extract<PermissionRequest, { kind: "shell" }>) => {
+  const bypass =
+    request.requestSandboxBypass === true
+      ? request.requestSandboxPermissive === true
+        ? "Runs again in the sandbox with its file limits only recorded."
+        : "Runs outside the sandbox."
+      : undefined;
+  return [
+    request.intention,
+    request.warning,
+    bypass === undefined
+      ? undefined
+      : `${bypass}${request.requestSandboxBypassReason === undefined ? "" : ` ${request.requestSandboxBypassReason}`}`,
+  ].filter((line): line is string => line !== undefined && line.trim() !== "");
+};
+
 /**
  * The card for one of the runtime's requests. A session-wide yes is offered only where the runtime
- * says it can remember one, and never for an outward command, which is asked about every time.
+ * says it can remember one, and never for an outward command or a request an organisation's policy
+ * keeps for a person, which are asked about every time. The card says what the runtime adds: a
+ * shell command's warning, that it would leave the sandbox, and such a policy.
  * "Always" is never offered: the runtime keeps a permanent yes itself (a URL's domain, or a command
  * for a git root), past Gram's cards and its outward gate.
  */
 export const cardOf = (request: PermissionRequest): CopilotCard => {
+  const card = baseCard(request);
+  if (request.managedApprovalRequired !== true) return card;
+  return {
+    ...card,
+    description: card.description === undefined ? MANAGED : `${card.description}\n${MANAGED}`,
+    scopes: ONCE,
+  };
+};
+
+const baseCard = (request: PermissionRequest): CopilotCard => {
   switch (request.kind) {
     case "shell":
       return {
         toolName: "shell",
         input: { command: request.fullCommandText },
-        ...intention(request.intention),
+        ...intention(shellNotes(request).join("\n")),
         scopes:
           request.canOfferSessionApproval && outwardKind(request.fullCommandText) === undefined
             ? ONCE_OR_SESSION
@@ -177,9 +207,10 @@ const writtenPaths = (request: Extract<PermissionRequest, { kind: "write" }>) =>
   ].filter((path): path is string => typeof path === "string");
 
 /**
- * What Gram answers without asking, for the thread's mode, or `undefined` to ask the person. The
- * outward gate comes first: a gated command is asked about in every mode. Bypass approves the rest
- * once; reads inside the thread's folders, and in Accept edits its writes there too, go through.
+ * What Gram answers without asking, for the thread's mode, or `undefined` to ask the person. A
+ * request an organisation's policy keeps for a person (`managedApprovalRequired`), and a command
+ * the outward gate holds, are asked about in every mode. Bypass approves the rest once; reads
+ * inside the thread's folders, and in Accept edits its writes there too, go through.
  */
 export const autoAnswer = (
   request: PermissionRequest,
@@ -187,6 +218,7 @@ export const autoAnswer = (
   gate: OutwardGate | undefined,
   roots: ReadonlyArray<string>,
 ): PermissionRequestResult | undefined => {
+  if (request.managedApprovalRequired === true) return undefined;
   if (request.kind === "shell" && gateAsks(gate, outwardKind(request.fullCommandText)))
     return undefined;
   if (mode === "bypassPermissions") return { kind: "approve-once" };

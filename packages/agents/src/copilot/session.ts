@@ -86,6 +86,8 @@ export interface CopilotSessionDeps {
   readonly newMessageId: () => MessageId;
   /** How the runtime is watched and stopped; `COPILOT_RUNTIME_TIMING` by default. */
   readonly timing?: CopilotRuntimeTiming;
+  /** The login Gram noted for the sign-in made in Gram: the runtime must be signed in as it. */
+  readonly login?: string;
 }
 
 /**
@@ -241,6 +243,8 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         "Copilot found a GitHub sign-in Gram didn't make. Gram uses only the Copilot sign-in made in Gram.",
         "third-party-provider",
       );
+    if (deps.login !== undefined && auth.login !== deps.login)
+      return yield* fail(COPILOT_SIGN_IN_MESSAGE, "not-logged-in");
 
     const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
     const emit = (out: ReadonlyArray<AgentEvent>) => {

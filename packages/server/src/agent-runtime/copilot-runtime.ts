@@ -347,8 +347,9 @@ export const leaseInstalledCopilotRuntime = (
  * a wait for the lock or the download; every other step runs to its end, holding the lock, so no
  * half-published tree or late prune outlives a cancelled install. Trees other than the selected
  * one are removed only while no session in any Gram process runs from the store
- * (`whileStoreUnused`); until then they stay. What an install that died left in `staging/` is
- * cleared by the next, under the same lock. Refused outright on a store whose filesystem can't be
+ * (`whileStoreUnused`); until then they stay. What an install that died left in `staging/`, and a
+ * selection it never renamed into place (`.active-*.json`), is cleared by the next, under the same
+ * lock. Refused outright on a store whose filesystem can't be
  * trusted to lock (`storeFilesystemProblem`).
  */
 export const ensureCopilotRuntime = (
@@ -373,11 +374,7 @@ export const ensureCopilotRuntime = (
             reason: "too-new",
             message: `Copilot's runtime can be installed from ${new Date(eligibleAt).toISOString()}: releases wait at least 24 hours.`,
           });
-        yield* Effect.promise(() =>
-          rm(deps.store.stagingDir, { recursive: true, force: true, maxRetries: 3 }).catch(
-            () => undefined,
-          ),
-        );
+        yield* Effect.promise(() => clearLeftovers(deps.store));
         return yield* Effect.acquireUseRelease(
           Effect.tryPromise({
             try: () => deps.store.makeStaging(),
@@ -402,6 +399,16 @@ export const ensureCopilotRuntime = (
       ),
     ),
   );
+
+const clearLeftovers = async (store: RuntimeStore) => {
+  await rm(store.stagingDir, { recursive: true, force: true, maxRetries: 3 }).catch(
+    () => undefined,
+  );
+  for (const name of await readdir(store.dir).catch(() => [] as Array<string>)) {
+    if (name.startsWith(".active-"))
+      await rm(join(store.dir, name), { force: true }).catch(() => undefined);
+  }
+};
 
 const removeTreesBut = async (store: RuntimeStore, keep: string) => {
   for (const id of await readdir(store.versionsDir).catch(() => [] as Array<string>)) {

@@ -22,4 +22,16 @@ export const agentRuntimeRpc = ({ client, connection }: RpcContext): AgentRuntim
   watchCliUpdate: (agent, signal) =>
     untilGone((s) => iterate(client["agentRuntime.watchUpdate"]({ agent }), s), connection, signal),
   cancelCliUpdate: (agent) => run(client["agentRuntime.cancelUpdate"]({ agent })),
+  copilotAccount: () => run(client["agentRuntime.copilotAccount"]({})),
+  watchCopilotAccount: (signal) =>
+    untilGone(
+      (s) => iterate(client["agentRuntime.watchCopilotAccount"]({}), s),
+      connection,
+      signal,
+    ),
+  copilotSignIn: (download) => run(client["agentRuntime.copilotSignIn"]({ download })),
+  copilotConsent: (allowPlaintext) =>
+    run(client["agentRuntime.copilotConsent"]({ allowPlaintext })),
+  copilotCancelSignIn: () => run(client["agentRuntime.copilotCancelSignIn"]({})),
+  copilotSignOut: () => run(client["agentRuntime.copilotSignOut"]({})),
 });
