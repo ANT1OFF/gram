@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerEvent, ThreadId } from "@gram/contracts";
+import { ServerEvent, type ThreadId } from "@gram/contracts";
+import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -219,6 +220,30 @@ describe("kept limit readings", () => {
         },
       ]);
     }),
+  );
+
+  it.effect("keeps a month's rejected quotas apart as their events arrive over the wire", () =>
+    withReadings(
+      ":memory:",
+      Effect.gen(function* () {
+        const readings = yield* UsageLimitReadings;
+        const decode = Schema.decodeUnknownSync(ServerEvent);
+        const wire = (quota: string, extra: Record<string, unknown>) =>
+          decode({
+            ...reading({ agent: "copilot", window: "monthly", status: "rejected", utilization: 1 }),
+            resetsAt: 720 * HOUR,
+            quota,
+            ...extra,
+          }) as UsageLimitEvent;
+        yield* readings.record(wire("chat", {}));
+        yield* readings.record(wire("premium_interactions", { scope: "models" }));
+        const kept = (yield* readings.current).map(({ quota, scope }) => ({ quota, scope }));
+        expect(kept.toSorted((a, b) => (a.quota ?? "").localeCompare(b.quota ?? ""))).toEqual([
+          { quota: "chat", scope: undefined },
+          { quota: "premium_interactions", scope: "models" },
+        ]);
+      }),
+    ),
   );
 
   it.effect("keeps a month's quotas apart, each with its scope, across a restart", () =>

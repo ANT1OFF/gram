@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { rateLimitFields } from "./agent.ts";
+import { rateLimitFields, type LimitScope } from "./agent.ts";
 import { AgentKind } from "./domain.ts";
 
 /**
@@ -29,14 +29,6 @@ export const LIMIT_SAMPLES_MAX = 120;
 export const LIMIT_SAME_WINDOW_MS = 10 * 60 * 1000;
 
 const LIMIT_DROP = 0.1;
-
-/**
- * What a limit stops once it is reached. `account`: every turn on the login, so Gram holds and
- * waits on it. `models`: only the models it pays for (Copilot's premium requests), while the rest
- * still run, so it never holds a brief or keeps a thread waiting.
- */
-export const LimitScope = /* @__PURE__ */ Schema.Literals(["account", "models"]);
-export type LimitScope = typeof LimitScope.Type;
 
 /** Whether reaching `limit` stops its whole login; absent `scope` is `account`. */
 export const limitStopsAccount = (limit: { readonly scope?: LimitScope | undefined }): boolean =>
@@ -74,10 +66,8 @@ export const LimitRecord = Schema.Struct({
   profileId: Schema.optionalKey(Schema.String),
   /** The agent's name for it, one of `SUBSCRIPTION_LIMIT_WINDOWS`. */
   window: Schema.String,
-  /** Which of the window's quotas, where it has several (Copilot's `chat`, `premium_interactions`). */
-  quota: Schema.optionalKey(Schema.String),
-  /** Absent is `account`. */
-  scope: Schema.optionalKey(LimitScope),
+  quota: rateLimitFields.quota,
+  scope: rateLimitFields.scope,
   ...LimitReading.fields,
 });
 export type LimitRecord = typeof LimitRecord.Type;
