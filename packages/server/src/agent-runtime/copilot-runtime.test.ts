@@ -498,7 +498,18 @@ describe("fetching Copilot's runtime", () => {
     expect(copilotPlatform("aix", "ppc64")).toBeUndefined();
     expect(copilotPlatform("darwin", "arm64")).toBe("darwin-arm64");
   });
+
+  it("fetches musl Linux its own package, whose runtime starts there, not glibc's", () => {
+    expect(copilotPlatform("linux", "x64", onMusl)).toBe("linuxmusl-x64");
+    expect(copilotPlatform("linux", "arm64", onMusl)).toBe("linuxmusl-arm64");
+    expect(copilotPlatform("linux", "x64", onGlibc)).toBe("linux-x64");
+    expect(copilotPlatform("darwin", "arm64", onMusl)).toBe("darwin-arm64");
+    expect(copilotEntrypoint("linuxmusl-arm64")).toBe("prebuilds/linuxmusl-arm64/copilot-runtime");
+  });
 });
+
+const onMusl = () => true;
+const onGlibc = () => false;
 
 const script = (body: string) => {
   dir = mkdtempSync(join(tmpdir(), "gram-copilot-smoke-test-"));

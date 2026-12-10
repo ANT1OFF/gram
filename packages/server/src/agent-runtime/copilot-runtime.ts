@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +79,16 @@ export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
     "2026-12-08T18:12:45.049Z",
   ),
   pinned(
+    "linuxmusl-arm64",
+    "sha512-i5eSL3HB6gd7PRqLe5LUJutVux+Y444Iet2AHLjYr2nk3I6xmrczSfzxbTOc0eCcFIEJddIOThrTeePdIMyaJw==",
+    "2026-12-08T18:11:59.465Z",
+  ),
+  pinned(
+    "linuxmusl-x64",
+    "sha512-f5Vbu5ofmghuVkoIPSlnos+HQgGMbRyZexKbwRs/Qy1LStJWPEw0ahEIgg8Izf1VQAIy8+Hd1k3gGc33WAbxfA==",
+    "2026-12-08T18:13:16.466Z",
+  ),
+  pinned(
     "win32-arm64",
     "sha512-w2YLl3V9WT8NEa1AR+tYwe3h59sI+pe27yqAOhr2dgtgVJm2zYPHlXo74YAeM8GFP02S1gGTQbVUHsV5kJmaCQ==",
     "2026-12-08T18:12:38.241Z",
@@ -90,14 +101,24 @@ export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
 ];
 
 /**
- * This machine's Copilot platform, or `undefined` where Gram fetches none. musl Linux has packages
- * of its own, which this doesn't tell apart yet, so Linux is glibc's.
+ * Whether this Linux runs on musl (Alpine and its kin): its loader, `ld-musl-*`, is in `/lib`.
+ * glibc's runtime can't start there, so musl takes packages of its own.
  */
+export const isMuslLinux = (): boolean => {
+  try {
+    return readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
+  } catch {
+    return false;
+  }
+};
+
+/** This machine's Copilot platform, or `undefined` where Gram fetches none. */
 export const copilotPlatform = (
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
+  musl: () => boolean = isMuslLinux,
 ): string | undefined => {
-  const name = `${platform}-${arch}`;
+  const name = platform === "linux" && musl() ? `linuxmusl-${arch}` : `${platform}-${arch}`;
   return COPILOT_RUNTIME_PACKAGES.some((each) => each.platform === name) ? name : undefined;
 };
 
