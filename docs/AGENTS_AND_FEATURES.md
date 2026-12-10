@@ -629,7 +629,11 @@ It runs on a sign-in made in Gram and nothing else. The runtime's home is
 `gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
 tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
 names, any `GITHUB_*TOKEN` and the GitHub endpoint and host names; your proxy and certificate
-settings pass. So it never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+settings pass. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
+whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`: it refuses
+`gh auth token`, `gh auth git-credential` and `gh auth status --show-token`, and hands every other
+call to your `gh`, so an agent's `gh pr view` still works (not on Windows yet). So it never uses
+your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
 You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
 once you agree to it being stored as plain text, which
 [the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from

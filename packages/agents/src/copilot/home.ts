@@ -1,4 +1,13 @@
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, unlinkSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { CopilotHome } from "./runtime.ts";
@@ -44,18 +53,74 @@ const credentialProblem = (home: CopilotHome): string | undefined => {
 };
 
 /**
- * Makes the home's folders, readable by the person alone. Never through a link: where the home or
- * its `gh` folder is anything but a folder of Gram's own, nothing is made and
- * `copilotHomeProblem` says why. Never throws.
+ * Gram's `gh`, first on the runtime's `PATH`. It refuses what would hand the runtime the person's
+ * GitHub CLI token (`gh auth token`, `gh auth git-credential`, `gh auth status --show-token`) and
+ * runs the next `gh` on `PATH` for everything else, so an agent's `gh pr view` still works as the
+ * person. POSIX `sh`; Windows has none yet.
+ */
+export const COPILOT_GH_SHIM = `#!/bin/sh
+refuse() {
+  echo "gh: Gram's GitHub Copilot doesn't use your GitHub CLI sign-in." >&2
+  exit 1
+}
+case "$1 $2" in
+"auth token" | "auth git-credential") refuse ;;
+"auth status") for arg in "$@"; do case "$arg" in -t | --show-token) refuse ;; esac; done ;;
+esac
+here=$(cd "$(dirname "$0")" && pwd -P)
+IFS=:
+for dir in $PATH; do
+  [ "$(cd "$dir" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  [ -f "$dir/gh" ] && [ -x "$dir/gh" ] && exec "$dir/gh" "$@"
+done
+echo "gh: command not found" >&2
+exit 127
+`;
+
+const shimFile = (home: CopilotHome) => join(home.ghShim, "gh");
+
+const writeShim = (home: CopilotHome) => {
+  const file = shimFile(home);
+  const kind = kindOf(file);
+  if (kind !== "missing" && kind !== "file") return;
+  if (kind === "file" && readFileSync(file, "utf8") === COPILOT_GH_SHIM) return;
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, COPILOT_GH_SHIM, { mode: 0o700 });
+  renameSync(temp, file);
+};
+
+const shimProblem = (home: CopilotHome): string | undefined => {
+  if (process.platform === "win32") return undefined;
+  const folder = folderProblem(home.ghShim, "Gram's gh folder");
+  if (folder !== undefined) return folder;
+  const file = shimFile(home);
+  try {
+    if (kindOf(file) === "file" && readFileSync(file, "utf8") === COPILOT_GH_SHIM) return undefined;
+  } catch {
+    return `Gram can't read its own gh, ${file}.`;
+  }
+  return `${file} isn't the gh Gram wrote, which keeps your GitHub CLI sign-in from Copilot. Remove it to use Copilot.`;
+};
+
+/**
+ * Makes the home's folders, readable by the person alone, and writes Gram's `gh`
+ * (`COPILOT_GH_SHIM`). Never through a link: where the home or one of its folders is anything but
+ * a folder of Gram's own, nothing is made and `copilotHomeProblem` says why. Never throws.
  */
 export const prepareCopilotHome = (home: CopilotHome): CopilotHome => {
-  for (const folder of [home.root, home.ghConfig]) {
+  for (const folder of [home.root, home.ghConfig, home.ghShim]) {
     if (folderProblem(folder, "") !== undefined) return home;
     try {
       mkdirSync(folder, { recursive: true, mode: 0o700 });
     } catch {
       return home;
     }
+  }
+  if (process.platform === "win32") return home;
+  try {
+    writeShim(home);
+  } catch {
+    return home;
   }
   return home;
 };
@@ -90,7 +155,8 @@ const settingsProblem = (file: string): string | undefined => {
 /**
  * Why no runtime may start in `home`, or `undefined` when it holds only what Gram and the runtime
  * keep:
- * - the home and its `gh` folder must be folders of Gram's own, not links;
+ * - the home and its `gh` folders must be folders of Gram's own, not links, and its `gh` the one
+ *   Gram wrote (`COPILOT_GH_SHIM`);
  * - the runtime's `config.json`, which holds the sign-in, must be a plain file or absent;
  * - Gram writes none of the runtime's other config files, so a `*-config.json` (MCP or LSP
  *   servers the runtime would start before Gram can turn them off), managed or host settings,
@@ -101,7 +167,8 @@ const settingsProblem = (file: string): string | undefined => {
 export const copilotHomeProblem = (home: CopilotHome): string | undefined => {
   const folder =
     folderProblem(home.root, "Gram's Copilot home") ??
-    folderProblem(home.ghConfig, "Gram's empty gh folder");
+    folderProblem(home.ghConfig, "Gram's empty gh folder") ??
+    shimProblem(home);
   if (folder !== undefined) return folder;
   const credential = credentialProblem(home);
   if (credential !== undefined) return credential;

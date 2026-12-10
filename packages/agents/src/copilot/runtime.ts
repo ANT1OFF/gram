@@ -1,7 +1,7 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
@@ -65,6 +65,12 @@ export interface CopilotHome {
   /** `GH_CONFIG_DIR`, left empty so the runtime's `gh auth token` fallback finds no login. */
   readonly ghConfig: string;
   /**
+   * A folder first on the runtime's `PATH`, holding Gram's own `gh` (`COPILOT_GH_SHIM`): it refuses
+   * the calls that hand over the person's GitHub CLI token and passes every other to their `gh`.
+   * An empty `GH_CONFIG_DIR` alone doesn't stop the runtime: `gh` keeps its token in the keychain.
+   */
+  readonly ghShim: string;
+  /**
    * Where the runtime keeps the sign-in made in Gram, as plain text once the person agreed to it
    * (the keychain is off). Only the runtime reads it; Gram never opens it.
    */
@@ -84,6 +90,7 @@ export const copilotHome = (dataDir: string): CopilotHome => {
   return {
     root,
     ghConfig: join(root, "gh-config-none"),
+    ghShim: join(root, "gh-shim"),
     credentialFile: join(root, "config.json"),
     signInRecord: join(dataDir, "copilot-sign-in.json"),
   };
@@ -109,7 +116,8 @@ export const copilotDeviceIdFile = (
  * The runtime's environment: the person's, without what `isWithheldFromCopilot` names, in
  * Gram's home, with the keychain off so the runtime can't read or write the sign-in of a `copilot`
  * the person installed themselves. The sign-in then lives in Gram's home, in a file only after the
- * person agreed to it (the runtime's `needs-plaintext-consent` step).
+ * person agreed to it (the runtime's `needs-plaintext-consent` step). Gram's `gh` comes first on
+ * `PATH`, so the runtime's `gh auth token` fallback gets no login either (not on Windows yet).
  */
 export const copilotRuntimeEnv = (
   inherited: Readonly<Record<string, string | undefined>>,
@@ -123,6 +131,8 @@ export const copilotRuntimeEnv = (
   env["COPILOT_CACHE_HOME"] = join(home.root, "cache");
   env["GH_CONFIG_DIR"] = home.ghConfig;
   env["COPILOT_DISABLE_KEYTAR"] = "1";
+  if (process.platform !== "win32")
+    env["PATH"] = env["PATH"] ? `${home.ghShim}${delimiter}${env["PATH"]}` : home.ghShim;
   return env;
 };
 
