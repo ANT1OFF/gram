@@ -26,6 +26,9 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+// Copilot's runtime masks a provider key wherever it appears in what a command prints, so the
+// stand-in's key is one no temporary path can contain.
+const FAKE_PROVIDER_KEY = "fake-provider-key-0000";
 const PROBE = 'printf "gh=%s token=%s\\n" "$(command -v gh)" "${GH_TOKEN:-none}"';
 
 /**
@@ -102,7 +105,9 @@ const setUp = async () => {
       ...config,
       model: "fake/m",
       inference: {
-        providers: [{ name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "x" }],
+        providers: [
+          { name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: FAKE_PROVIDER_KEY },
+        ],
         models: [{ id: "m", provider: "fake" }],
       },
     });

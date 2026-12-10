@@ -29,6 +29,9 @@ afterEach(() => {
  * A local OpenAI-style model for the real runtime: it records the tools of the first request and
  * answers with the given tool calls, one per request, then "done". No network, no sign-in.
  */
+// Copilot's runtime masks a provider key wherever it appears in what a command prints, so the
+// stand-in's key is one no temporary path can contain.
+const FAKE_PROVIDER_KEY = "fake-provider-key-0000";
 const fakeModel = async (calls: ReadonlyArray<readonly [string, Json]>) => {
   const seen: { tools?: ReadonlyArray<string> } = {};
   let next = 0;
@@ -93,7 +96,9 @@ const turn = async (
       ...(excluded === undefined ? {} : { tools: { excludedTools: [...excluded] } }),
       model: "fake/m",
       inference: {
-        providers: [{ name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "x" }],
+        providers: [
+          { name: "fake", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: FAKE_PROVIDER_KEY },
+        ],
         models: [{ id: "m", provider: "fake" }],
       },
     });
