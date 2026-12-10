@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ReleaseNotApplied, ReleaseRateLimited } from "./signed-in-calls.ts";
+import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 import {
   fileReleaseState,
   memoryReleaseState,
@@ -19,6 +20,9 @@ import {
   recordTold,
   releaseDecisions,
   releaseSends,
+  releaseTeller,
+  TOLD_FOR_MS,
+  TOLD_STOPPED_FOR_MS,
   type ReleaseMachine,
   tellRelease,
   WORKER_RELEASE_SETTLE_MS,
@@ -516,4 +520,83 @@ describe("the releases a pass sends", () => {
       }
     }),
   );
+
+  it.effect("sends the releases of machines online first, after those at work", () =>
+    Effect.gen(function* () {
+      const offline = relayed("aaaa", { onlineSince: undefined }) as ReleaseMachine;
+      const decided = [
+        { machine: offline, released: true },
+        { machine: hosted("bbbb"), released: true },
+        { machine: hosted("cccc"), released: false },
+      ];
+      const all = recorder(() => undefined);
+      yield* releaseSends(decided, all.tell, memoryReleaseState(), { gapMs: 0 });
+      expect(all.sent).toEqual([
+        ["cccc", false],
+        ["bbbb", true],
+        ["aaaa", true],
+      ]);
+    }),
+  );
+
+  it.effect(
+    "sends a release refused as signed out again soon once signed in, holding back the rest of that sign-in",
+    () =>
+      Effect.gen(function* () {
+        let signedIn = false;
+        const asked: string[] = [];
+        const port = {
+          call: (_origin: string, _call: string, body: Record<string, unknown>) =>
+            Effect.sync(() => {
+              asked.push(String(body["name"]));
+              return signedIn
+                ? { ok: true as const, status: 200, body: { known: true, released: true } }
+                : {
+                    ok: false as const,
+                    why: "Sign in to the server again.",
+                    signIn: true as const,
+                  };
+            }),
+        } as unknown as WorkerMachinePortShape;
+        const tell = releaseTeller(undefined, port);
+        if (tell === undefined) throw new Error("expected a teller");
+        const state = memoryReleaseState();
+        let clock = now;
+        const decided = ["aaaa", "bbbb", "cccc"].map((id) => ({
+          machine: hosted(id),
+          released: true,
+        }));
+        const pass = () => releaseSends(decided, tell, state, { now: () => clock, gapMs: 0 });
+        // Signed out for hours: one ask a pass, and the wait never grows.
+        for (let each = 0; each < 6; each += 1) {
+          yield* pass();
+          clock += RELEASE_RETRY_FIRST_MS;
+        }
+        expect(asked).toHaveLength(6);
+        expect(state.retry.get(toldKey(hosted("aaaa")))?.waitMs).toBe(RELEASE_RETRY_FIRST_MS);
+        // Signed in: the next pass after the first wait sends every one.
+        signedIn = true;
+        asked.length = 0;
+        yield* pass();
+        expect(asked.toSorted()).toEqual(decided.map((each) => each.machine.name).toSorted());
+        expect(state.retry.size).toBe(0);
+      }),
+  );
+});
+
+describe("a release told of a machine", () => {
+  it("is told again after an hour while it is online, and after six once its release stopped it", () => {
+    const online = relayed("aaaa") as ReleaseMachine;
+    const stopped = relayed("bbbb", { onlineSince: undefined }) as ReleaseMachine;
+    const told = new Map([
+      [toldKey(online), { released: true, at: now }],
+      [toldKey(stopped), { released: true, at: now }],
+    ]);
+    const due = (at: number) =>
+      releaseDecisions([online, stopped], [], new Set(), at, told).map((each) => each.machine.id);
+    expect(due(now + TOLD_FOR_MS - 1)).toEqual([]);
+    expect(due(now + TOLD_FOR_MS)).toEqual(["aaaa"]);
+    expect(due(now + TOLD_STOPPED_FOR_MS - 1)).toEqual(["aaaa"]);
+    expect(due(now + TOLD_STOPPED_FOR_MS)).toEqual(["aaaa", "bbbb"]);
+  });
 });

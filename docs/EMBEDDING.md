@@ -368,9 +368,13 @@ host, so the provider holds it to what the person and their organisation allow:
   `owner` and `onDemand: "worker"`, and the server waits up to five minutes for it to come online;
 - `409` is over the person's total: `{ message, asked?, inUse?, total?, machines? }`, CPU and memory
   as `{ cpu, memoryGb }`, and the worker machines the person has as `{ name, size?, architecture?,
-  running }`. Nothing starts: the orchestrator is refused with `over_total`, what is in use and
-  which of its workers are on which machine, and decides whether to wait, share one, run the worker
-  on its own machine or ask for less;
+  running, holds?, released?, workers? }`: whether it takes room of the total now, whether its work
+  was said to be over, and how many workers are seated on it. Nothing starts: the orchestrator is
+  refused with `over_total`. It leads with the machines that hold room with no worker on them, to
+  share or release, then what is in use and which of its workers are on which machine that holds
+  room, with stopped machines counted in a line, and decides whether to wait, share one, run the
+  worker on its own machine or ask for less. A provider that doesn't say `holds` is read by
+  `running`;
 - `403` or `404` is not allowed, with the provider's `message`.
 
 A worker host is placed on only by its owner's orchestrators, and is never anyone's default. Pausing
@@ -384,6 +388,15 @@ or closed, delivered or archived, or closed with its worktree), it asks `POST /h
 again, a worker reopened, it asks the same with `released: false, reason: "working"`, so the
 provider keeps the disk. Each is told once; after a restart it may be told again, which a provider
 takes as the same word. `404` means the provider keeps none of this.
+
+A hosted server a desktop app signed in to is told the same through the app. Releases of machines
+online go first, as they hold room until told. A release told is told again after an hour while
+its machine is online, and after six once the release stopped it. One the app couldn't send because
+the computer is signed out of that server is sent again within minutes of signing in, never after a
+wait that grows. Every half hour the server's own list of the person's machines (`machines`, with
+`all: true` where it knows the field) is held against what is registered here: a machine there that
+this app forgot is released once every thread here placed on it is over and no worker is seated on
+it (`embedding/worker-machine-reconcile.ts`).
 
 A worker host can hold a larger size for a while (`request_resources`,
 `orchestration/request-resources-tool.ts`). A worker asks for its host before a heavy step,
