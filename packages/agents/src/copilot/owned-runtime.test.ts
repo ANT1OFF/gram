@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,8 +22,22 @@ import {
 
 type Json = Record<string, unknown>;
 
+const running = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const folders: Array<string> = [];
+const starts: Array<() => Json | undefined> = [];
 afterEach(() => {
+  for (const start of starts.splice(0)) {
+    const pid = start()?.["pid"];
+    if (typeof pid === "number" && running(pid)) process.kill(pid, "SIGKILL");
+  }
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -46,7 +60,10 @@ const fakeLaunch = (extraEnv: Record<string, string> = {}) => {
   folders.push(dir);
   const shim = join(dir, "runtime-fake.js");
   const fake = pathToFileURL(join(import.meta.dirname, "runtime-fake.ts")).href;
-  writeFileSync(shim, `import { runFakeRuntime } from ${JSON.stringify(fake)};\nrunFakeRuntime();\n`);
+  writeFileSync(
+    shim,
+    `import { runFakeRuntime } from ${JSON.stringify(fake)};\nrunFakeRuntime();\n`,
+  );
   const record = join(dir, "record.jsonl");
   const launch: CopilotLaunch = {
     runtimePath: shim,
@@ -61,23 +78,16 @@ const fakeLaunch = (extraEnv: Record<string, string> = {}) => {
     cwd: dir,
   };
   const recorded = (): ReadonlyArray<Json> =>
-    readFileSync(record, "utf8")
+    (existsSync(record) ? readFileSync(record, "utf8") : "")
       .split("\n")
       .filter((line) => line !== "")
       .map((line) => JSON.parse(line) as Json);
-  const start = () => recorded().find((entry) => entry["kind"] === "start")!;
+  const startOrNone = () => recorded().find((entry) => entry["kind"] === "start");
+  starts.push(startOrNone);
+  const start = () => startOrNone()!;
   const pings = () =>
     recorded().filter((entry) => entry["kind"] === "request" && entry["method"] === "ping").length;
   return { launch, start, pings };
-};
-
-const running = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 const gone = (pid: number) =>
@@ -91,7 +101,14 @@ describe("Gram's own Copilot runtime", () => {
     expect(start["args"]).toEqual(expect.arrayContaining(["--headless", "--stdio"]));
     expect(start["args"]).not.toContain("--port");
     const env = start["env"] as ReadonlyArray<string>;
-    for (const name of ["GH_TOKEN", "GITHUB_TOKEN", "COPILOT_GITHUB_TOKEN", "GITHUB_COPILOT_API_TOKEN", "COPILOT_API_URL", "COPILOT_CONNECTION_TOKEN"])
+    for (const name of [
+      "GH_TOKEN",
+      "GITHUB_TOKEN",
+      "COPILOT_GITHUB_TOKEN",
+      "GITHUB_COPILOT_API_TOKEN",
+      "COPILOT_API_URL",
+      "COPILOT_CONNECTION_TOKEN",
+    ])
       expect(env).not.toContain(name);
     expect(start["copilotHome"]).toBe(fake.launch.home.root);
     expect(start["ghConfigDir"]).toBe(fake.launch.home.ghConfig);
@@ -106,7 +123,9 @@ describe("Gram's own Copilot runtime", () => {
 
   it("refuses a runtime that isn't the pinned version, and stops it", async () => {
     const fake = fakeLaunch({ FAKE_COPILOT_VERSION: "9.9.9" });
-    const exit = await Effect.runPromiseExit(Effect.scoped(startCopilotRuntime(fake.launch, QUICK)));
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(startCopilotRuntime(fake.launch, QUICK)),
+    );
     expect(exit).toEqual(
       Exit.fail(
         new CopilotUnavailable({
@@ -118,34 +137,40 @@ describe("Gram's own Copilot runtime", () => {
   });
 });
 
-describe.skipIf(process.platform === "win32")("noticing a runtime Gram holds has stopped", () => {
-  const lostWhen = (stop: (pid: number) => void) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fake = fakeLaunch();
-        const runtime = yield* startCopilotRuntime(fake.launch, QUICK);
-        const watching = yield* Effect.forkScoped(runtime.lost);
-        yield* Effect.promise(() =>
-          vi.waitFor(() => expect(fake.pings()).toBeGreaterThanOrEqual(3), { timeout: 5_000 }),
-        );
-        expect(watching.pollUnsafe()).toBeUndefined();
-        const pid = fake.start()["pid"] as number;
-        stop(pid);
-        const exit = yield* Fiber.await(watching);
-        return { exit, pid };
-      }),
-    );
+const lostWhen = (stop: (pid: number) => void) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fake = fakeLaunch();
+      const runtime = yield* startCopilotRuntime(fake.launch, QUICK);
+      const watching = yield* Effect.forkScoped(runtime.lost);
+      yield* Effect.promise(() =>
+        vi.waitFor(() => expect(fake.pings()).toBeGreaterThanOrEqual(3), { timeout: 5_000 }),
+      );
+      expect(watching.pollUnsafe()).toBeUndefined();
+      const pid = fake.start()["pid"] as number;
+      stop(pid);
+      const exit = yield* Fiber.await(watching);
+      return { exit, pid };
+    }),
+  );
 
+describe.skipIf(process.platform === "win32")("noticing a runtime Gram holds has stopped", () => {
   it("fails once it crashes", async () => {
-    const { exit, pid } = await Effect.runPromise(lostWhen((pid) => process.kill(pid, "SIGKILL")));
+    const { exit, pid } = await Effect.runPromise(
+      lostWhen((child) => process.kill(child, "SIGKILL")),
+    );
     expect(Exit.isFailure(exit) && exit.cause.toString()).toMatch(/CopilotRuntimeLost/);
     await gone(pid);
   });
 
   it("fails once it hangs, and the scope then kills it", async () => {
-    const { exit, pid } = await Effect.runPromise(lostWhen((pid) => process.kill(pid, "SIGSTOP")));
+    const { exit, pid } = await Effect.runPromise(
+      lostWhen((child) => process.kill(child, "SIGSTOP")),
+    );
     expect(exit).toEqual(
-      Exit.fail(new CopilotRuntimeLost({ message: "Copilot's runtime stopped answering for 0.3 s." })),
+      Exit.fail(
+        new CopilotRuntimeLost({ message: "Copilot's runtime stopped answering for 0.3 s." }),
+      ),
     );
     await gone(pid);
   });
@@ -154,7 +179,11 @@ describe.skipIf(process.platform === "win32")("noticing a runtime Gram holds has
 describe("the pinned runtime", () => {
   it("comes from the SDK's own platform package, never a copilot on the PATH", () => {
     const found = bundledCopilotRuntime();
-    expect(found).toEqual({ path: expect.stringMatching(/@microsoft[\\/]copilot-sdk-[a-z0-9]+-[a-z0-9]+[\\/]prebuilds[\\/]/) });
+    expect(found).toEqual({
+      path: expect.stringMatching(
+        /@microsoft[\\/]copilot-sdk-[a-z0-9]+-[a-z0-9]+[\\/]prebuilds[\\/]/,
+      ),
+    });
     expect(bundledCopilotRuntime("plan9", "mips")).toEqual({
       missing: "Copilot has no runtime for plan9-mips.",
     });

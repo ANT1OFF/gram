@@ -1,5 +1,20 @@
 import { appendFileSync } from "node:fs";
 
+const handle = (method: string): unknown => {
+  switch (method) {
+    case "connect":
+      return { protocolVersion: 4 };
+    case "ping":
+      return { message: "pong", timestamp: new Date().toISOString(), protocolVersion: 4 };
+    case "status.get":
+      return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.123", protocolVersion: 4 };
+    case "auth.getStatus":
+      return { isAuthenticated: false };
+    default:
+      return {};
+  }
+};
+
 /**
  * A stand-in for the Copilot runtime, for tests: it speaks the SDK's JSON-RPC over stdio
  * (`Content-Length` frames, protocol 4), answers the calls a started runtime is asked, and exits
@@ -26,21 +41,6 @@ export const runFakeRuntime = (): void => {
   const write = (message: Json) => {
     const body = JSON.stringify({ jsonrpc: "2.0", ...message });
     process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-  };
-
-  const handle = (method: string): unknown => {
-    switch (method) {
-      case "connect":
-        return { protocolVersion: 4 };
-      case "ping":
-        return { message: "pong", timestamp: new Date().toISOString(), protocolVersion: 4 };
-      case "status.get":
-        return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.123", protocolVersion: 4 };
-      case "auth.getStatus":
-        return { isAuthenticated: false };
-      default:
-        return {};
-    }
   };
 
   let buffer = Buffer.alloc(0);

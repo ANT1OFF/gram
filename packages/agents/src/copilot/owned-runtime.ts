@@ -42,7 +42,8 @@ export interface CopilotRuntime {
   readonly lost: Effect.Effect<never, CopilotRuntimeLost>;
 }
 
-const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const describe = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
 const stopClient = (client: CopilotClient, graceMs: number) =>
   Effect.promise(() => client.stop()).pipe(
