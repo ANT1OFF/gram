@@ -100,25 +100,51 @@ export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
   ),
 ];
 
+/** What says which C library this Linux process runs on. */
+export interface LinuxLibcFacts {
+  /** The glibc version this process runs on, from its own process report; absent on musl. */
+  readonly glibcRuntime: string | undefined;
+  /** The names in `/lib`, where musl keeps its loader. */
+  readonly lib: ReadonlyArray<string>;
+}
+
+const MUSL_LOADER: Readonly<Record<string, string>> = {
+  x64: "ld-musl-x86_64.so.1",
+  arm64: "ld-musl-aarch64.so.1",
+};
+
 /**
- * Whether this Linux runs on musl (Alpine and its kin): its loader, `ld-musl-*`, is in `/lib`.
- * glibc's runtime can't start there, so musl takes packages of its own.
+ * The C library this Linux process runs on, decided as the Copilot SDK, npm and Bun decide it: glibc
+ * when the process report names a glibc version, else musl when this architecture's musl loader is
+ * in `/lib`, else `undefined` (Gram fetches nothing). A musl loader alone doesn't make a glibc
+ * desktop musl: Debian, Ubuntu and Arch install one with their `musl` package.
  */
-export const isMuslLinux = (): boolean => {
+export const linuxLibc = (arch: string, facts: LinuxLibcFacts): "glibc" | "musl" | undefined => {
+  if (facts.glibcRuntime !== undefined) return "glibc";
+  const loader = MUSL_LOADER[arch];
+  return loader !== undefined && facts.lib.includes(loader) ? "musl" : undefined;
+};
+
+const processLibcFacts = (): LinuxLibcFacts => {
+  const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } };
+  let lib: ReadonlyArray<string> = [];
   try {
-    return readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
+    lib = readdirSync("/lib");
   } catch {
-    return false;
+    lib = [];
   }
+  return { glibcRuntime: report.header?.glibcVersionRuntime, lib };
 };
 
 /** This machine's Copilot platform, or `undefined` where Gram fetches none. */
 export const copilotPlatform = (
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
-  musl: () => boolean = isMuslLinux,
+  libcFacts: () => LinuxLibcFacts = processLibcFacts,
 ): string | undefined => {
-  const name = platform === "linux" && musl() ? `linuxmusl-${arch}` : `${platform}-${arch}`;
+  const libc = platform === "linux" ? linuxLibc(arch, libcFacts()) : undefined;
+  if (platform === "linux" && libc === undefined) return undefined;
+  const name = libc === "musl" ? `linuxmusl-${arch}` : `${platform}-${arch}`;
   return COPILOT_RUNTIME_PACKAGES.some((each) => each.platform === name) ? name : undefined;
 };
 

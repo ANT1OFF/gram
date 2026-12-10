@@ -2,10 +2,12 @@
 // the app runs: your own `npm pack` of the pinned package, the integrity check, the unpack, the
 // digest of every file, the smoke test (the runtime asked its version over stdio, in an empty
 // scratch HOME), the selection, a second install that reuses it, a session's lease, and a changed
-// file being noticed. It never signs in, starts no session, reads no login and runs nothing in
-// your HOME. Everything is in a scratch folder deleted at the end, and Gram's own store (in its
-// data folder, or %LOCALAPPDATA%\Gram\agents on Windows) is never touched. It downloads about
-// 100 MB. Run it from the repo root: `bun packages/server/scripts/copilot-install-check.ts`.
+// file being noticed. It never signs in and starts no session; the runtime runs only in the smoke
+// test's scratch HOME. npm uses your own npm config (its registry, proxy and any registry login),
+// as Gram's install does, but caches into the scratch folder, not your ~/.npm. Everything is in that
+// scratch folder, deleted at the end, and Gram's own store (in its data folder, or
+// %LOCALAPPDATA%\Gram\agents on Windows) is never touched. It downloads about 100 MB. Run it from
+// the repo root: `bun packages/server/scripts/copilot-install-check.ts`.
 import { appendFileSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { arch, platform, release, tmpdir } from "node:os";
@@ -27,6 +29,7 @@ import { makeRuntimeStore } from "../src/agent-runtime/store.ts";
 const say = (line: string) => process.stdout.write(`${line}\n`);
 
 const scratch = mkdtempSync(join(tmpdir(), "gram-copilot-install-"));
+process.env["npm_config_cache"] = join(scratch, "npm-cache");
 let removed = false;
 const removeScratch = () => {
   if (removed) return;

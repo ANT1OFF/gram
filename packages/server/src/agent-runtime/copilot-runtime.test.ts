@@ -35,6 +35,7 @@ import {
   copilotEntrypoint,
   copilotNpmDownloader,
   copilotPlatform,
+  linuxLibc,
   ensureCopilotRuntime,
   installedCopilotRuntime,
   leaseInstalledCopilotRuntime,
@@ -506,10 +507,32 @@ describe("fetching Copilot's runtime", () => {
     expect(copilotPlatform("darwin", "arm64", onMusl)).toBe("darwin-arm64");
     expect(copilotEntrypoint("linuxmusl-arm64")).toBe("prebuilds/linuxmusl-arm64/copilot-runtime");
   });
+
+  it("goes by the C library this process runs on, not by which loaders are installed", () => {
+    expect(linuxLibc("x64", { glibcRuntime: "2.39", lib: ["ld-musl-x86_64.so.1"] })).toBe("glibc");
+    expect(linuxLibc("x64", { glibcRuntime: undefined, lib: ["ld-musl-x86_64.so.1"] })).toBe(
+      "musl",
+    );
+    expect(
+      linuxLibc("x64", { glibcRuntime: undefined, lib: ["ld-musl-aarch64.so.1"] }),
+    ).toBeUndefined();
+    expect(linuxLibc("arm64", { glibcRuntime: undefined, lib: [] })).toBeUndefined();
+    expect(copilotPlatform("linux", "x64", onNeither)).toBeUndefined();
+  });
+
+  it.skipIf(process.platform !== "linux")("picks what this Linux process runs on", () => {
+    const report = process.report.getReport() as { header?: { glibcVersionRuntime?: string } };
+    const libc = report.header?.glibcVersionRuntime === undefined ? "linuxmusl" : "linux";
+    expect(copilotPlatform()).toBe(`${libc}-${process.arch}`);
+  });
 });
 
-const onMusl = () => true;
-const onGlibc = () => false;
+const onMusl = () => ({
+  glibcRuntime: undefined,
+  lib: ["ld-musl-x86_64.so.1", "ld-musl-aarch64.so.1"],
+});
+const onGlibc = () => ({ glibcRuntime: "2.39", lib: ["ld-musl-x86_64.so.1"] });
+const onNeither = () => ({ glibcRuntime: undefined, lib: [] });
 
 const script = (body: string) => {
   dir = mkdtempSync(join(tmpdir(), "gram-copilot-smoke-test-"));
