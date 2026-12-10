@@ -330,6 +330,10 @@ describe("a worker with a pull request", () => {
       yield* (yield* ThreadStore).updateThread(threadId, (thread) => ({
         ...thread,
         boundPr: PR,
+        checkout: {
+          ...thread.checkout,
+          cloneIdentity: cloneIdentityOf("https://github.com/acme/shop.git")!,
+        },
       }));
     });
 
@@ -450,17 +454,64 @@ describe("a worker with a pull request", () => {
             const anyway = yield* resolving({ up: true, from: false }, { withoutPush: true });
             if ("refused" in anyway) throw new Error(anyway.refused);
             expect(yield* anyway.mover.describe(caller, anyway.target)).toContain(
-              "It won't be able to push feat/cart, the branch of acme/shop#12",
+              "It won't be able to push from workers-1: feat/cart (acme/shop#12)",
             );
 
-            // From one of the provider's machines: only where the provider is told of moves.
+            // A second repository: only the main folder's branch goes up, so a pull request on
+            // the other one stays behind, named with its own branch, whether bound or extra.
+            tip = "a".repeat(40);
+            const other = {
+              kind: "worktree" as const,
+              path: "/repos/other/.worktrees/cart",
+              branch: "feat/other",
+              cloneIdentity: cloneIdentityOf("https://github.com/acme/other.git")!,
+            };
+            const OTHER_PR = { repo: "acme/other", number: 5, monitor: false };
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraCheckouts: [other],
+              extraPrs: [OTHER_PR],
+            }));
+            const extra = refusal(yield* resolving({ up: true, from: false }));
+            expect(extra).toContain(
+              "feat/other (acme/other#5): only the branch of its main folder goes up",
+            );
+            expect(extra).not.toContain("feat/cart");
+            yield* store.updateThread(threadId, ({ extraPrs: _extra, ...thread }) => ({
+              ...thread,
+              boundPr: OTHER_PR,
+            }));
+            expect(refusal(yield* resolving({ up: true, from: false }))).toContain(
+              "feat/other (acme/other#5)",
+            );
+            // Its main folder's branch unnamed: each branch is paired with its own pull request.
+            tip = undefined;
+            yield* store.updateThread(threadId, (thread) => ({ ...thread, extraPrs: [PR] }));
+            const both = refusal(yield* resolving({ up: true, from: false }));
+            expect(both).toContain("feat/other (acme/other#5)");
+            expect(both).toContain("feat/cart (acme/shop#12): this computer couldn't show");
+            expect(both).not.toContain("feat/cart (acme/other#5)");
+
+            // From one of the provider's machines: only where the provider is told of moves,
+            // which hands every folder's branch.
             yield* placeOn(threadId, HOSTED_A);
             expect(refusal(yield* resolving({ up: false, from: false }))).toContain(
               "isn't told of this move, so the branch stays with hosted-a",
             );
             expect(refusal(yield* resolving({ up: false, from: true }))).toBeUndefined();
+            // A pull request in a repository none of its folders is in: refused, never let by.
+            yield* store.updateThread(threadId, (thread) => ({
+              ...thread,
+              extraPrs: [{ repo: "acme/elsewhere", number: 9, monitor: false }],
+            }));
+            expect(refusal(yield* resolving({ up: false, from: true }))).toContain(
+              "its branch (acme/elsewhere#9): none of its folders is in that repository",
+            );
             // A worker that follows no pull request is never refused for it.
-            yield* store.updateThread(threadId, ({ boundPr: _pr, ...thread }) => thread);
+            yield* store.updateThread(
+              threadId,
+              ({ boundPr: _pr, extraPrs: _extra, ...thread }) => thread,
+            );
             expect(refusal(yield* resolving({ up: false, from: false }))).toBeUndefined();
           }),
         );

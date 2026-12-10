@@ -618,11 +618,12 @@ whole sequence and what is built so far.
 - **Its branches.** Where the machines' provider keeps the right to push a branch per machine, it
   is told of the move and hands the worker's branches to the new machine. When it isn't told of
   moves, or moved none of them, the result says a push from the new machine may be refused.
-- **A worker with a pull request.** A worker that follows a pull request (`pr_bind`) isn't moved
-  to a hosted machine whose provider won't hand it that pull request's branch: moved up from
-  this computer, a branch Gram can't name (one it made in another thread or on another machine,
-  or one a fetch moved), or a provider that takes no branch up; from a machine you joined, any
-  branch; from one of the provider's machines, where the provider isn't told of moves. The
+- **A worker with a pull request.** A worker that follows pull requests (`pr_bind`, each in the
+  repository of one of its folders) isn't moved to a hosted machine whose provider won't hand it
+  each one's branch: moved up from this computer, any but its main folder's branch, that one when
+  Gram can't name it (made in another thread or on another machine, or moved by a fetch), and all
+  of them where the provider takes no branch up; from a machine you joined, any branch; from one
+  of the provider's machines, where the provider isn't told of moves. The
   refusal comes before any machine is started, and says why. `withoutPush: true` moves it
   anyway: the card says it won't push that branch from there, and the worker's note says to ask
   to be moved back to push. A merged pull request leaves nothing to push, so nothing is refused.

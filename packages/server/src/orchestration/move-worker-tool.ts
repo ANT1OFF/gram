@@ -18,6 +18,7 @@ import { defineAppTool } from "../app-tools/definition.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
 import { type MoveEnd, upHandOverOf, withOrigins } from "../host/move-end.ts";
 import { heldOf } from "../host/moved-folders.ts";
+import { repositoryOfIdentity } from "../host/repos.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import {
   EXCLUSIVE_STAYS,
@@ -59,13 +60,15 @@ export interface MoveWorkerTarget {
 }
 
 /**
- * Why a worker couldn't push its pull request's branch from where it moves, in three voices;
- * decided before any machine is started for the move (`pushStaysOf`). It follows a pull request
- * (`boundPr`) and goes to a hosted machine, whose hosting server lets a machine push only the
- * branches it made or was handed, and its branch won't be handed there: up from this computer only
- * the one branch this computer can show it made and alone pushed (`upHandOverOf`) to a provider
- * that takes it (`sharing.movesUp`); from one of the provider's machines, its branches where the
- * provider is told of moves (`sharing.moves`); from any other machine, nothing.
+ * Why a worker couldn't push its pull requests' branches from where it moves, in three voices;
+ * decided before any machine is started for the move (`pushStaysOf`). Each pull request it follows
+ * (`boundPr` unless merged, and every one of `extraPrs`) is paired with its folder in that
+ * repository, and goes to a hosted machine, whose hosting server lets a machine push only the
+ * branches it made or was handed. Up from this computer only the main folder's branch is handed,
+ * and only when this computer can show it made and alone pushed it (`upHandOverOf`) to a provider
+ * that takes it (`sharing.movesUp`); from one of the provider's machines, every folder's branch
+ * where the provider is told of moves (`sharing.moves`); from any other machine, none. A pull
+ * request in a repository none of its folders is in is never let by.
  */
 export interface PushStays {
   /** The orchestrator's: what it refuses, or with `withoutPush` what came of the move. */
@@ -280,43 +283,68 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     to: { readonly hostId?: HostId | undefined; readonly placement?: WorkerPlacement | undefined },
   ): Effect.Effect<PushStays | undefined> =>
     Effect.gen(function* () {
-      const pr = worker.boundPr;
-      const branch = worker.checkout.branch;
-      if (pr === undefined || branch === undefined || worker.completedReason === "prMerged")
-        return undefined;
+      const prs = [
+        ...(worker.boundPr === undefined || worker.completedReason === "prMerged"
+          ? []
+          : [worker.boundPr]),
+        ...(worker.extraPrs ?? []),
+      ];
+      if (prs.length === 0) return undefined;
       const there =
         to.hostId === undefined ? undefined : confirmed().find((each) => each.id === to.hostId);
       const workers = to.placement !== undefined || there?.onDemand === "worker";
       if (!workers && there?.kind !== "provisioned") return undefined;
+      const known = withOrigins(
+        worker,
+        yield* store.listProjects.pipe(Effect.orElseSucceed(() => [])),
+      );
+      const folders = [known.checkout, ...(known.extraCheckouts ?? [])];
+      const folderOf = (repo: string) =>
+        folders.find((folder) => {
+          const at =
+            folder.cloneIdentity === undefined
+              ? undefined
+              : repositoryOfIdentity(folder.cloneIdentity);
+          return at !== undefined && at.endsWith(`/${repo.toLowerCase()}`);
+        });
+      const owned = prs.map((pr) => ({ pr, folder: folderOf(pr.repo) }));
       const taken = workers
         ? yield* planner.admission.takes(callerId, worker)
         : { up: false, from: false };
-      const from = hostOf(worker.checkout);
       const here = isLocalHost(worker.checkout);
-      const fromName = here ? "this computer" : nameOf(from);
-      const named =
+      const fromName = here ? "this computer" : nameOf(hostOf(worker.checkout));
+      const mainNamed =
         here && taken.up && deps.local !== undefined
-          ? yield* upHandOverOf(
-              deps.local,
-              withOrigins(worker, yield* store.listProjects.pipe(Effect.orElseSucceed(() => [])))
-                .checkout,
-              fromName,
-            )
-          : undefined;
-      if (here ? named !== undefined : taken.from) return undefined;
-      const reason = here
-        ? taken.up
-          ? "this computer couldn't show that it made that branch for this worker and alone pushed it"
-          : "its hosting server isn't told which branch a worker brings from this computer"
-        : hosted(from)
-          ? `its hosting server isn't told of this move, so the branch stays with ${fromName}`
-          : `it was pushed from ${fromName} with that machine's own git sign-in`;
+          ? (yield* upHandOverOf(deps.local, known.checkout, fromName)) !== undefined
+          : false;
+      const stuck = owned.filter(({ folder }) =>
+        here
+          ? !(mainNamed && folder?.path === known.checkout.path)
+          : !(taken.from && folder !== undefined),
+      );
+      if (stuck.length === 0) return undefined;
+      const reasonOf = (folder: (typeof folders)[number] | undefined) =>
+        folder === undefined
+          ? "none of its folders is in that repository, so Gram can't tell which branch it is"
+          : here
+            ? !taken.up
+              ? "its hosting server isn't told which branch a worker brings from this computer"
+              : folder.path === known.checkout.path
+                ? "this computer couldn't show that it made that branch for this worker and alone pushed it"
+                : "only the branch of its main folder goes up with a worker, never one in another repository"
+            : hosted(hostOf(worker.checkout))
+              ? `its hosting server isn't told of this move, so the branch stays with ${fromName}`
+              : `it was pushed from ${fromName} with that machine's own git sign-in`;
+      const named = stuck.map(
+        ({ pr, folder }) =>
+          `${folder?.branch ?? "its branch"} (${pr.repo}#${pr.number}): ${reasonOf(folder)}`,
+      );
       const toName = there?.name ?? "a hosted machine";
-      const prName = `${pr.repo}#${pr.number}`;
+      const list = named.join("; ");
       return {
-        said: `“${worker.title}” follows ${prName}, and on ${toName} it couldn't push ${branch}, that pull request's branch: a hosted machine pushes only branches it made or was handed, and ${reason}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
-        card: `It won't be able to push ${branch}, the branch of ${prName}, from ${toName}: ${reason}.`,
-        note: `You can't push ${branch} (${prName}) from here: this machine's hosting server refuses it, as ${reason}. To push to that pull request, ask your orchestrator to move you back to ${fromName}; don't look for a way round the refusal.`,
+        said: `“${worker.title}” couldn't push its pull requests' branches from ${toName}, as a hosted machine pushes only branches it made or was handed: ${list}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
+        card: `It won't be able to push from ${toName}: ${list}.`,
+        note: `You can't push these from here, as this machine's hosting server refuses them: ${list}. To push to those pull requests, ask your orchestrator to move you back to ${fromName}; don't look for a way round the refusal.`,
       };
     }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
@@ -517,7 +545,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       name: TOOL,
       class: "crossThread",
       description:
-        "Move one of your own workers to another machine with its conversation, branch, pull request and uncommitted work. `machine` names it, or `sandbox` asks for one as spawn_worker does; it is placed by a spawn's rules. Refused mid-turn, and refused for a worker that couldn't push its pull request's branch from there unless `withoutPush: true`. `lost: true` when its machine is gone: its work is then as last saved. The result says what came and what didn't.",
+        "Move your worker to another machine with its conversation, branch, PR, uncommitted work. `machine` names it, or `sandbox` as in spawn_worker. Refused mid-turn or where it couldn't push its PRs unless `withoutPush: true`. `lost: true` if its machine is gone: work as last saved. Its result says what didn't come.",
     },
     audience: ["orchestrator"],
     input: Schema.Struct({
@@ -525,7 +553,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       machine: Schema.optionalKey(Schema.NonEmptyString),
       sandbox: Schema.optionalKey(WorkerSandbox),
       lost: Schema.optionalKey(Schema.Boolean),
-      withoutPush: Schema.optionalKey(Schema.Literal(true)),
+      withoutPush: Schema.optionalKey(Schema.Boolean),
       clientRequestId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(100))),
     }),
     resolve: (caller, { sandbox, clientRequestId, withoutPush, ...asked }) =>
@@ -578,7 +606,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               ? {}
               : { machine: asked.machine }
             : { machine: placed.name, placement: placed.placement }),
-          ...(withoutPush === true ? { withoutPush } : {}),
+          ...(withoutPush === true ? { withoutPush: true as const } : {}),
           ...(stays === undefined ? {} : { stays }),
         };
         if (placed !== undefined) plans.set(resolved, placed.prepare);
