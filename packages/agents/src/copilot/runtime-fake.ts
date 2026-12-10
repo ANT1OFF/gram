@@ -3,6 +3,55 @@ import { join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
+const pastCwd = () => process.env["FAKE_COPILOT_PAST_CWD"] ?? process.env["HOME"] ?? "";
+const pastSession = (cwd: string, sessionId = "past-1") => ({
+  sessionId,
+  startTime: "2026-12-01T10:00:00.000Z",
+  modifiedTime: sessionId === "past-1" ? "2026-12-02T10:00:00.000Z" : "2026-12-03T10:00:00.000Z",
+  summary: "Fix the build",
+  isRemote: false,
+  context: { cwd, branch: "main" },
+});
+const at = (n: number) => `2026-12-01T10:00:0${n}.000Z`;
+const pastEvents = () => [
+  {
+    id: "e1",
+    parentId: null,
+    timestamp: at(1),
+    type: "user.message",
+    data: { content: "Fix the build" },
+  },
+  {
+    id: "e2",
+    parentId: "e1",
+    timestamp: at(2),
+    type: "tool.execution_start",
+    data: { toolCallId: "t1", toolName: "bash", arguments: { command: "make" } },
+  },
+  {
+    id: "e3",
+    parentId: "e2",
+    timestamp: at(3),
+    type: "tool.execution_complete",
+    data: { toolCallId: "t1", success: true, result: { content: "ok" } },
+  },
+  {
+    id: "e4",
+    parentId: "e3",
+    timestamp: at(4),
+    agentId: "sub-1",
+    type: "assistant.message",
+    data: { messageId: "s1", content: "a sub-agent's words" },
+  },
+  {
+    id: "e5",
+    parentId: "e3",
+    timestamp: at(5),
+    type: "assistant.message",
+    data: { messageId: "a1", content: "The build passes now." },
+  },
+];
+
 /**
  * A stand-in for the Copilot runtime, for tests: it speaks the SDK's JSON-RPC over stdio
  * (`Content-Length` frames, protocol 4) and plays a scripted turn for each prompt, chosen by its
@@ -17,6 +66,9 @@ import { record } from "../acp/json.ts";
  * - `ask: <question>`: asks the person (`userInput.request`, choices red and blue, no free text)
  *   and replies with the answer.
  * - `plan`: asks to leave plan mode (`exitPlanMode.request`) and replies with the review.
+ *
+ * It keeps one past session, `past-1`, run in its `HOME` (or `FAKE_COPILOT_PAST_CWD`), whose
+ * history has a tool call and a sub-agent's reply; another, `past-2`, ran elsewhere.
  *
  * As the real runtime does, it offers `ask_user` and `exit_plan_mode` only when the client said
  * it would answer them (`interaction.requestUserInput`, `requestExitPlanMode`); otherwise the
@@ -383,6 +435,15 @@ export const runFakeRuntime = (): void => {
         };
         return { sessionId, workspacePath: process.cwd() };
       }
+      case "session.list":
+        return { sessions: [pastSession(pastCwd()), pastSession("/elsewhere", "past-2")] };
+      case "session.getMetadata": {
+        const id = String(params["sessionId"]);
+        return id === "past-1" ? { session: pastSession(pastCwd()) } : {};
+      }
+      case "sessions.readPersistedEvents":
+        if (params["sessionId"] !== "past-1") throw new Error("no such session");
+        return { events: pastEvents(), cursor: "end", hasMore: false, cursorStatus: "ok" };
       case "sessions.fork":
         return { sessionId: `forked-${sessionId}` };
       case "session.send": {
@@ -435,7 +496,14 @@ export const runFakeRuntime = (): void => {
       const params = (message["params"] ?? {}) as Json;
       note({ kind: "request", method, params });
       if (method === process.env["FAKE_COPILOT_HANG"]) continue;
-      const result = handle(method, params);
+      let result: unknown;
+      try {
+        result = handle(method, params);
+      } catch (error) {
+        if (message["id"] !== undefined)
+          write({ id: message["id"], error: { code: -32000, message: String(error) } });
+        continue;
+      }
       if (message["id"] !== undefined) write({ id: message["id"], result });
     }
   });

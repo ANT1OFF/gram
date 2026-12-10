@@ -1,21 +1,24 @@
 import {
   AgentUnavailable,
+  NotFound,
   ReasoningVariant,
   type AgentCapabilities,
   type AgentModel,
   type MessageId,
   type SubscriptionLimitReport,
 } from "@gram/contracts";
-import type { CopilotClient, Model } from "@microsoft/copilot-sdk";
+import type { CopilotClient, Model, SessionEvent } from "@microsoft/copilot-sdk";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { AgentHost } from "../host.ts";
 import { readCopilotSignIn } from "./account.ts";
+import { summaryOf, transcriptOf } from "./history.ts";
 import { startCopilotRuntime, type CopilotRuntimeTiming } from "./owned-runtime.ts";
 import type { CopilotHome, CopilotLaunch } from "./runtime.ts";
 import { openCopilotSession } from "./session.ts";
+import { previewOf } from "../session-preview.ts";
 
 const isVariant = Schema.is(ReasoningVariant);
 
@@ -37,7 +40,7 @@ export const COPILOT_CAPABILITIES: AgentCapabilities = {
   costReporting: false,
   perTurnModel: true,
   reasoningEffort: true,
-  listSessions: false,
+  listSessions: true,
   subagentStreams: false,
   stopTasks: false,
 };
@@ -60,6 +63,8 @@ export const copilotModels = (models: ReadonlyArray<Model>): ReadonlyArray<Agent
     });
 
 const WARN_AT_REMAINING_PERCENT = 10;
+
+const MAX_HISTORY_PAGES = 50;
 
 type QuotaSnapshots = Awaited<ReturnType<CopilotClient["rpc"]["account"]["getQuota"]>>;
 
@@ -206,6 +211,37 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
       });
     });
 
+  const readPast = (cwd: string, agentSessionId: string) =>
+    signedInQuery("Copilot didn't read the session", async (client) => {
+      const session = await client.getSessionMetadata(agentSessionId);
+      if (session === undefined || summaryOf(session, cwd) === undefined) return undefined;
+      const events: Array<SessionEvent> = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
+        const read = await client.rpc.sessions.readPersistedEvents({
+          sessionId: agentSessionId,
+          max: 1000,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        events.push(...read.events);
+        if (!read.hasMore || read.cursorStatus !== "ok") break;
+        cursor = read.cursor;
+      }
+      return transcriptOf(events);
+    }).pipe(
+      Effect.flatMap((messages) =>
+        messages === undefined
+          ? Effect.fail(
+              new NotFound({
+                entity: "session",
+                id: agentSessionId,
+                message: "Copilot has no such session in this folder.",
+              }),
+            )
+          : Effect.succeed(messages),
+      ),
+    );
+
   return {
     kind: "copilot",
     capabilities: COPILOT_CAPABILITIES,
@@ -236,6 +272,36 @@ export const makeCopilotHost = (config: CopilotHostConfig): AgentHost => {
         : signedInQuery("Copilot didn't list its models", (client) => client.listModels()).pipe(
             Effect.map(copilotModels),
           ),
+    listSessions: ({ cwd, limit }) =>
+      signedInQuery("Copilot didn't list its sessions", (client) =>
+        client.listSessions({ workingDirectory: cwd }),
+      ).pipe(
+        Effect.map((sessions) =>
+          sessions
+            .flatMap((session) => summaryOf(session, cwd) ?? [])
+            .toSorted((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, limit ?? 50),
+        ),
+      ),
+    readSession: ({ cwd, agentSessionId, limit }) =>
+      readPast(cwd, agentSessionId).pipe(
+        Effect.map((messages) => ({
+          agentSessionId,
+          cwd,
+          messages: limit === undefined ? messages : messages.slice(0, limit),
+        })),
+      ),
+    previewSession: ({ cwd, agentSessionId }) =>
+      readPast(cwd, agentSessionId).pipe(
+        Effect.map((messages) =>
+          previewOf(
+            messages.flatMap((message) =>
+              message.role === "system" ? [] : [{ role: message.role, text: message.text }],
+            ),
+          ),
+        ),
+        Effect.catchTag("NotFound", () => Effect.succeed({})),
+      ),
     readAccountScope: Effect.suspend(() => {
       const noted = readCopilotSignIn(config.home);
       return noted === undefined ? Effect.fail(notSignedIn) : Effect.succeed(noted.login);
