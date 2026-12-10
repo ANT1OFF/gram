@@ -127,9 +127,9 @@ keeps its database under a new name, `gram-v1.db`
 line, that they are there.
 
 To change the schema in 1.x, append a migration to `migrations` with the next id (`0002_name`)
-after merging main. Never edit the baseline or a shipped migration: the loader refuses gaps,
-malformed keys, a reused id and an id below the latest applied one. Test it on a database the
-baseline made, as [the migration tests](../packages/server/src/persistence/migrations.test.ts) do.
+after merging main. The loader refuses gaps, malformed keys, a reused id and an id below the
+latest applied one. Test it on a database the baseline made, as
+[the migration tests](../packages/server/src/persistence/migrations.test.ts) do.
 
 Before splitting a large service, assign its queues, transactions, leases, locks
 and finalizers. Move an owner and its invariants together; splitting a closure by
