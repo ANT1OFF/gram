@@ -66,6 +66,7 @@ import { useServerSettings } from "@/settings-sync/store";
 import { inOpenFence } from "./mention";
 import { enterSends } from "./send-key";
 import { AgentFields, choiceModel, gatewayReady } from "./agent-fields";
+import { modeOn } from "./agent-modes";
 import { modeSection } from "./choice-sections";
 import { ComposerChoices } from "./choices";
 import { useModels } from "./models";
@@ -215,11 +216,12 @@ function ConfiguredNewThreadDraft() {
     s.settings === undefined ? undefined : defaultSlotOf(s.settings),
   );
   const { choice, setChoice, discovering, unavailable } = useDraftAgentChoice(savedDefaultModel);
-  const [mode, setMode] = useState<PermissionMode>(
+  const [pickedMode, setMode] = useState<PermissionMode>(
     () =>
       useServerSettings.getState().settings?.agents.defaultMode ??
       DEFAULT_SETTINGS.agents.defaultMode,
   );
+  const mode = modeOn(choice.agent, pickedMode);
   const [carried] = useState(carriedDraft);
   useEffect(dropCarriedDraft, []);
   const [prompt, setPrompt] = useState(carried?.text ?? "");
@@ -420,7 +422,7 @@ function ConfiguredNewThreadDraft() {
     stage === "failed"
       ? "Retry"
       : (newForm?.solo?.start ?? (soloWord === undefined ? "Start chat" : "Start agent"));
-  const modeChoice = modeSection({ value: mode, onChange: setMode });
+  const modeChoice = modeSection({ agent: choice.agent, value: mode, onChange: setMode });
   const [picked, setPicked] = useState<string>();
   const pickedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(pickedTimer.current), []);

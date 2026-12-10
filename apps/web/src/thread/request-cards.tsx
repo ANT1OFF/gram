@@ -52,6 +52,7 @@ import { Kbd, SendAnswer } from "@/orchestration/ask-choices";
 import { answerKey, plainKeysReach, types } from "@/orchestration/ask-keys";
 import { answeredAmong, useAskStackStore } from "@/orchestration/ask-stack-store";
 import { useRequestRevealStore } from "@/stores/reveal";
+import { useThreadsStore } from "@/stores/threads";
 
 import {
   NO_CHOICE,
@@ -88,6 +89,7 @@ import {
 import { ApprovalReceiptLine, useApprovalReceipts } from "./approval-receipt";
 import { useApprovalSlots } from "./approval-slots";
 import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
+import { PlanModeChoice, planModesOf } from "./plan-modes";
 import { useRespond } from "./use-respond";
 import { RoleChip } from "./role-chip";
 
@@ -1625,15 +1627,9 @@ export function ChoiceList({
   );
 }
 
-const PLAN_MODES: { mode: PermissionMode; label: string; hint: string }[] = [
-  { mode: "acceptEdits", label: "Accept edits", hint: "Edits apply; commands still ask" },
-  { mode: "auto", label: "Auto", hint: "The agent decides what needs approval" },
-  { mode: "default", label: "Ask", hint: "Ask before edits and commands" },
-  { mode: "bypassPermissions", label: "Bypass", hint: "Never ask" },
-];
-
 export function PlanCard({ threadId, request }: { threadId: ThreadId; request: PlanRequest }) {
   const { respond, pending } = useRespond(threadId, request);
+  const modes = planModesOf(useThreadsStore((s) => s.byId[threadId]?.thread.model.agent));
   const inSheet = useContext(SheetContext);
   const [stage, setStage] = useState<"review" | "approve" | "reject">("review");
   const [mode, setMode] = useState<PermissionMode>("acceptEdits");
@@ -1662,7 +1658,7 @@ export function PlanCard({ threadId, request }: { threadId: ThreadId; request: P
               disabled={pending}
               onClick={() => void respond({ kind: "plan", decision: "approve", mode })}
             >
-              Start in {PLAN_MODES.find((m) => m.mode === mode)?.label}
+              Start in {modes.find((m) => m.mode === mode)?.label}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setStage("review")}>
               Back
@@ -1702,30 +1698,7 @@ export function PlanCard({ threadId, request }: { threadId: ThreadId; request: P
       {request.planFilePath && (
         <p className="mt-1 font-mono text-meta text-muted-foreground">{request.planFilePath}</p>
       )}
-      {stage === "approve" && (
-        <div
-          role="radiogroup"
-          aria-label="Mode after approval"
-          className="mt-3 grid grid-cols-2 gap-1.5"
-        >
-          {PLAN_MODES.map((option) => (
-            <button
-              key={option.mode}
-              type="button"
-              role="radio"
-              aria-checked={mode === option.mode}
-              onClick={() => setMode(option.mode)}
-              className={cn(
-                "rounded-(--radius-sm) border border-border px-2 py-1 text-left",
-                mode === option.mode && "border-primary bg-primary/10",
-              )}
-            >
-              <span className="block text-reading">{option.label}</span>
-              <span className="block text-meta text-muted-foreground">{option.hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {stage === "approve" && <PlanModeChoice modes={modes} mode={mode} onChange={setMode} />}
       {stage === "reject" && (
         <textarea
           aria-label="What should change?"

@@ -474,7 +474,7 @@ export const MAX_LINES = {
     "apps/web/src/thread/message-block.test.tsx": 1538,
     "apps/web/src/thread/orchestration-cards.tsx": 947,
     "apps/web/src/thread/request-cards.test.tsx": 1253,
-    "apps/web/src/thread/request-cards.tsx": 1638,
+    "apps/web/src/thread/request-cards.tsx": 1612,
     "apps/web/src/thread/thread-view.tsx": 947,
     "apps/web/src/thread/transcript.tsx": 1094,
     "packages/agents/src/claude/mapper.test.ts": 2134,

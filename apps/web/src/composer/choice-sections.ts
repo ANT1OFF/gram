@@ -14,8 +14,9 @@ import { agentLabel } from "@/agents/agent-display";
 import { cn } from "@/lib/utils";
 import { modeWarning } from "@/thread/mode-warning";
 
+import { modeOn, modesOf } from "./agent-modes";
 import type { ChoiceOption, ChoiceSection } from "./choices";
-import { DEFAULT_EFFORT, DEFAULT_EFFORT_OPTION, MODE_ICONS, MODE_OPTIONS } from "./options";
+import { DEFAULT_EFFORT, DEFAULT_EFFORT_OPTION, MODE_ICONS } from "./options";
 import { SpeedGlyph } from "./picker-glyphs";
 import type { PickerOption } from "./picker";
 import { speedOptions, speedReport, speedUsage, speedValueWord } from "./speed-field";
@@ -101,18 +102,23 @@ const modeGlyph = (mode: PermissionMode, size: string) =>
 /**
  * The permission mode: its glyph always on the chip, and each mode's beside its row in the list. One
  * that never asks (Bypass) is in the warning colour wherever its glyph is: what the agent may do
- * without asking matters.
+ * without asking matters. Only the modes `agent` runs are listed, and a thread set to one it doesn't
+ * run shows the mode it runs in.
  */
 export function modeSection({
-  value,
+  agent,
+  value: set,
   onChange,
   shortcut,
 }: {
+  agent: AgentKind | undefined;
   value: PermissionMode | undefined;
   onChange: (value: PermissionMode) => void;
   shortcut?: ChoiceSection["shortcut"];
 }): ChoiceSection {
-  const chosen = MODE_OPTIONS.find((option) => option.value === value);
+  const value = set === undefined ? undefined : modeOn(agent, set);
+  const options = modesOf(agent);
+  const chosen = options.find((option) => option.value === value);
   const named = chosen?.label ?? value ?? "Ask";
   const warning = modeWarning(value);
   return {
@@ -123,7 +129,7 @@ export function modeSection({
     warning,
     shortcut,
     value,
-    options: MODE_OPTIONS.map((option) => ({
+    options: options.map((option) => ({
       ...option,
       icon: modeGlyph(option.value, "size-icon-row"),
     })),
