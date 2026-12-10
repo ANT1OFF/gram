@@ -42,12 +42,19 @@ export const userInputOf = (
   return { answer: given, wasFreeform: !chosen };
 };
 
-/** The card for Copilot's plan, asking to leave plan mode. */
-export const planOf = (id: RequestId, request: ExitPlanModeRequest): PlanRequest => ({
-  kind: "plan",
-  id,
-  plan: request.planContent?.trim() || request.summary,
-});
+/**
+ * The card for Copilot's plan, asking to leave plan mode: the summary the model gives with this
+ * request, then the session's plan file when it has one (which may be left from an earlier plan).
+ */
+export const planOf = (id: RequestId, request: ExitPlanModeRequest): PlanRequest => {
+  const summary = request.summary.trim();
+  const file = request.planContent?.trim() ?? "";
+  return {
+    kind: "plan",
+    id,
+    plan: file === "" || file === summary ? summary : `${summary}\n\n---\n\n${file}`,
+  };
+};
 
 /**
  * The runtime's answer for a person's review of the plan. An approval always goes on
@@ -61,9 +68,9 @@ export const planResultOf = (
   answer.decision === "approve"
     ? {
         approved: true,
-        ...(request.actions.includes("interactive")
+        ...((request.actions ?? []).includes("interactive")
           ? { selectedAction: "interactive" }
-          : request.actions.includes("exit_only")
+          : (request.actions ?? []).includes("exit_only")
             ? { selectedAction: "exit_only" }
             : {}),
       }

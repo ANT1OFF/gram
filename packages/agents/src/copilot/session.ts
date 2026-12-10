@@ -54,9 +54,12 @@ export const GITHUB_MCP_SERVER = "github-mcp-server";
  * Every built-in tool the pinned runtime (1.0.123) offers a session, each decided. Kept tools reach
  * Gram's cards for whatever they touch outside the thread's folders (a shell command, a read, a
  * write, a URL) or touch nothing outside the session (`sql`'s own sandboxed database, the shells
- * Gram already approved, `ask_user`'s question on Gram's card). Excluded tools run something no card asks about: `lsp` starts a
+ * Gram already approved, `ask_user`'s question and `exit_plan_mode`'s plan on Gram's cards).
+ * Excluded tools run something no card asks about: `lsp` starts a
  * repository's `.github/lsp.json` command, the code searches call api.github.com, the dynamic
- * workflows and sub-agents aren't mapped yet (and sub-agents ran `lsp` too).
+ * workflows and sub-agents aren't mapped yet (and sub-agents ran `lsp` too), and `task_complete`
+ * ends an autopilot run, which Gram never selects. Plan mode adds `exit_plan_mode` and
+ * `task_complete` to the tools a session is offered, from then on.
  */
 export const COPILOT_TOOLS = {
   kept: [
@@ -72,6 +75,7 @@ export const COPILOT_TOOLS = {
     "web_fetch",
     "sql",
     "ask_user",
+    "exit_plan_mode",
   ],
   excluded: [
     "lsp",
@@ -84,6 +88,7 @@ export const COPILOT_TOOLS = {
     "list_agents",
     "write_agent",
     "skill",
+    "task_complete",
   ],
 } as const;
 
@@ -362,8 +367,7 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
         ? {}
         : { systemMessage: { mode: "append" as const, content: instructions } }),
       permissions: { onRequest, mode: "manual" as const },
-      onUserInputRequest,
-      onExitPlanModeRequest,
+      interaction: { onUserInputRequest, onExitPlanModeRequest },
       mcp: {
         servers,
         disabledServers: [GITHUB_MCP_SERVER],
@@ -493,12 +497,13 @@ export const openCopilotSession = (deps: CopilotSessionDeps, options: OpenSessio
           return Effect.void;
         }
         if (waiting.kind === "plan" && answer.kind === "plan") {
+          const result = planResultOf(waiting.request, answer);
           finish();
-          if (answer.decision === "approve") {
+          if (result.approved) {
             mode = modeAfterPlan(answer);
             emit([{ type: "mode", mode }]);
           }
-          waiting.answer(planResultOf(waiting.request, answer));
+          waiting.answer(result);
         }
         return Effect.void;
       },

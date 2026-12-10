@@ -104,7 +104,10 @@ describe("Copilot's plans", () => {
         const events = yield* watch(session);
         yield* session.send({ text: "plan" });
         const request = yield* events.request;
-        expect(request).toMatchObject({ kind: "plan", plan: "1. Do the thing" });
+        expect(request).toMatchObject({ kind: "plan" });
+        const shown = request?.kind === "plan" ? request.plan : "";
+        expect(shown).toContain("Do the thing");
+        expect(shown).toContain("1. Do the thing");
         yield* session.respond(request?.id ?? ("" as never), {
           kind: "plan",
           decision: "approve",
@@ -132,11 +135,47 @@ describe("Copilot's plans", () => {
           kind: "plan",
           decision: "reject",
           message: "Smaller steps.",
+          mode: "bypassPermissions",
         });
+        const text = yield* events.reply;
+        return { text, modes: events.seen.filter((event) => event.type === "mode") };
+      }),
+    );
+    expect(reply.text).toContain('"approved":false');
+    expect(reply.text).toContain("Smaller steps.");
+    expect(reply.modes).toEqual([]);
+  });
+
+  it("answers a plan nobody answered before the turn stopped as not approved", async () => {
+    const fake = fakeLaunch();
+    const reply = await run(
+      Effect.gen(function* () {
+        const session = yield* open(fake, "plan");
+        const events = yield* watch(session);
+        yield* session.send({ text: "plan" });
+        yield* events.request;
+        yield* session.interrupt;
         return yield* events.reply;
       }),
     );
     expect(reply).toContain('"approved":false');
-    expect(reply).toContain("Smaller steps.");
+  });
+});
+
+describe("a question nobody answered", () => {
+  it("fails at the runtime when the turn stops, rather than being answered", async () => {
+    const fake = fakeLaunch();
+    const reply = await run(
+      Effect.gen(function* () {
+        const session = yield* open(fake);
+        const events = yield* watch(session);
+        yield* session.send({ text: "ask: Which colour?" });
+        yield* events.request;
+        yield* session.interrupt;
+        return yield* events.reply;
+      }),
+    );
+    expect(reply).toContain("failed");
+    expect(reply).not.toContain('"answer"');
   });
 });

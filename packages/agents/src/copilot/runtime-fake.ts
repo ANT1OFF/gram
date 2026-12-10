@@ -18,6 +18,10 @@ import { record } from "../acp/json.ts";
  *   and replies with the answer.
  * - `plan`: asks to leave plan mode (`exitPlanMode.request`) and replies with the review.
  *
+ * As the real runtime does, it offers `ask_user` and `exit_plan_mode` only when the client said
+ * it would answer them (`interaction.requestUserInput`, `requestExitPlanMode`); otherwise the
+ * tool "does not exist".
+ *
  * `FAKE_COPILOT_VERSION` sets the version it reports, `FAKE_COPILOT_AUTH` its sign-in (`user`,
  * `gh-cli`, `none`, or `home`: signed in while its home holds the `config.json` its device-code
  * sign-in writes once plain-text storage is allowed, and sign-out deletes), and `FAKE_COPILOT_MCP` (comma-separated) MCP servers of its own that each
@@ -67,6 +71,7 @@ export const runFakeRuntime = (): void => {
     });
 
   const permissions = new Map<string, (result: Json) => void>();
+  let offers = { requestUserInput: false, requestExitPlanMode: false };
   const calls = new Map<
     number,
     { resolve: (result: Json) => void; reject: (error: Json) => void }
@@ -193,6 +198,10 @@ export const runFakeRuntime = (): void => {
         emit(sessionId, "session.error", { errorType: "model", message: "the model said no" });
         return;
       case "ask:": {
+        if (!offers.requestUserInput) {
+          reply(sessionId, "m5", "Tool 'ask_user' does not exist.");
+          break;
+        }
         const answer = await callClient("userInput.request", {
           sessionId,
           question: argument,
@@ -203,6 +212,10 @@ export const runFakeRuntime = (): void => {
         break;
       }
       case "plan": {
+        if (!offers.requestExitPlanMode) {
+          reply(sessionId, "m6", "Tool 'exit_plan_mode' does not exist.");
+          break;
+        }
         const result = await callClient("exitPlanMode.request", {
           sessionId,
           summary: "Do the thing",
@@ -361,9 +374,15 @@ export const runFakeRuntime = (): void => {
           },
         };
       case "session.create":
-      case "session.resume":
+      case "session.resume": {
         given = Object.keys(record(record(params["mcp"])["servers"]));
+        const interaction = record(params["interaction"]);
+        offers = {
+          requestUserInput: interaction["requestUserInput"] === true,
+          requestExitPlanMode: interaction["requestExitPlanMode"] === true,
+        };
         return { sessionId, workspacePath: process.cwd() };
+      }
       case "sessions.fork":
         return { sessionId: `forked-${sessionId}` };
       case "session.send": {
