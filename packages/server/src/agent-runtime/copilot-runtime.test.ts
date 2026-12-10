@@ -1,14 +1,19 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import {
+  COPILOT_RUNTIME_VERSION as AGENTS_RUNTIME,
+  COPILOT_SDK_VERSION,
+} from "@gram/agents/copilot";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   COPILOT_RUNTIME_PACKAGES,
+  COPILOT_RUNTIME_SDK_VERSION,
   COPILOT_RUNTIME_VERSION,
   copilotEntrypoint,
   copilotPlatform,
@@ -199,5 +204,19 @@ describe.skipIf(process.platform === "win32")("the runtime's smoke test", () => 
     expect(Exit.isFailure(wrong) && String(wrong.cause)).toMatch(/reports 1\.0\.99/);
     const dies = await Effect.runPromiseExit(smokeCopilotRuntime(script("exit 3"), "1.0.123"));
     expect(Exit.isFailure(dies) && String(dies.cause)).toMatch(/exited \(3\)/);
+  });
+});
+
+describe("the pins", () => {
+  it("are the SDK's own: the version @gram/agents drives, and the integrity bun.lock holds", () => {
+    expect(COPILOT_RUNTIME_SDK_VERSION).toBe(COPILOT_SDK_VERSION);
+    expect(COPILOT_RUNTIME_VERSION).toBe(AGENTS_RUNTIME);
+    const lock = readFileSync(join(import.meta.dirname, "../../../../bun.lock"), "utf8");
+    for (const pin of COPILOT_RUNTIME_PACKAGES) {
+      const line = lock
+        .split("\n")
+        .find((each) => each.includes(`"${pin.npm.package}@${pin.npm.version}"`));
+      expect(line, pin.platform).toContain(`"${pin.npm.integrity}"`);
+    }
   });
 });
