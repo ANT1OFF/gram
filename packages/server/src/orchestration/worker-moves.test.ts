@@ -261,6 +261,21 @@ describe("move_worker", () => {
             // Between two machines a provider started: no card.
             yield* placeOn(worker.thread.id, HOSTED_A);
             expect(yield* asks(HOSTED_B.name)).toBe(false);
+            // A move that hands a pull request's branch over always asks, wherever it goes.
+            expect(
+              yield* mover.needsApproval(caller, {
+                threadId: worker.thread.id,
+                machine: HOSTED_B.name,
+                key: "k",
+                handsUp: {
+                  repository: "github.com/acme/shop",
+                  branch: "feat/cart",
+                  head: "b".repeat(40),
+                  pullRequest: 12,
+                  title: "Cart totals",
+                },
+              }),
+            ).toBe(true);
             // To a hosted machine kept apart another way (a VM, not a container): asks.
             expect(yield* asks(HOSTED_VM.name)).toBe(true);
             // To this computer, the one Gram runs on: asks, and the card says where it lands.
@@ -417,6 +432,7 @@ describe("a worker with a pull request", () => {
               pullRequestHead: () =>
                 Effect.succeed({
                   open: true,
+                  title: "Cart \u202etotals",
                   sameRepository: true,
                   branch: "feat/cart",
                   head: "b".repeat(40),
@@ -469,6 +485,20 @@ describe("a worker with a pull request", () => {
             tip = undefined;
             const byPull = yield* resolving({ up: true, pullRequests: true, from: false });
             expect(refusal(byPull)).toBeUndefined();
+            // The person's card names exactly what is handed over, and is always asked: the
+            // branch may be one an agent chose, so the person's approval is what covers it.
+            if (!("target" in byPull)) throw new Error("resolved");
+            expect(byPull.target.handsUp).toEqual({
+              repository: "github.com/acme/shop",
+              branch: "feat/cart",
+              head: "b".repeat(40),
+              pullRequest: 12,
+              title: "Cart \u202etotals",
+            });
+            expect(yield* byPull.mover.describe(caller, byPull.target)).toContain(
+              "It hands pushing feat/cart over to workers-1: the branch of acme/shop#12 “Cart totals”.",
+            );
+            expect(yield* byPull.mover.needsApproval(caller, byPull.target)).toBe(true);
             // With commits not pushed yet, the person is told to push them first.
             against = "ahead";
             expect(
@@ -835,10 +865,27 @@ describe("a provider that takes a worker's move up from this computer", () => {
         const place = yield* takes.admission.moving(CALLER, mover, `m-${takes.to}`, undefined);
         expect(place).toMatchObject({ movedUp: true, movedUpPullRequests: true });
         expect((yield* takes.admission.takes(CALLER, mover)).pullRequests).toBe(true);
+        // A worker that isn't on this computer doesn't move up, so names no pull request.
+        expect((yield* takes.admission.takes(CALLER, takes.leaving)).pullRequests).toBe(false);
         const moved = owing(mover, place.placement?.seat, 412);
         Object.assign(moved.spawnedBy!.placement!, place.placement);
         takes.handed.branches = 1;
-        expect(yield* takes.admission.handOver(moved)).toBe("done");
+        // Each send asks again whether the branch is still the pull request's, as approved: not
+        // sent while that can't be read, never once it isn't, nor with nothing to ask it.
+        const sent = takes.calls.length;
+        expect(yield* takes.admission.handOver(moved, () => Effect.succeed("unknown"))).toBe(
+          "unknown",
+        );
+        expect(
+          yield* takes.admission.handOver(moved, () =>
+            Effect.succeed({ refused: "feat/cart moved on GitHub since the move" }),
+          ),
+        ).toEqual({ refused: "feat/cart moved on GitHub since the move" });
+        expect(yield* takes.admission.handOver(moved)).toHaveProperty("refused");
+        expect(takes.calls.length).toBe(sent);
+        expect(yield* takes.admission.handOver(moved, () => Effect.succeed(undefined))).toBe(
+          "done",
+        );
         expect(takes.calls.at(-1)?.body["attach"]).toMatchObject({
           movedUp: {
             branches: [
@@ -855,6 +902,23 @@ describe("a provider that takes a worker's move up from this computer", () => {
         // Nor is one that says it without `movesUp`.
         const half = yield* twoMachines({ moves: true, movesUpPullRequests: true });
         expect((yield* half.admission.takes(CALLER, mover)).pullRequests).toBe(false);
+        // A number owed from when it said so is never sent once it doesn't: the hand-over fails,
+        // and the branch isn't sent without it either, as this computer never proved it.
+        const before = yield* plain.admission.moving(CALLER, mover, `m-${plain.to}`, undefined);
+        const owedThere = owing(mover, before.placement?.seat, 412);
+        Object.assign(owedThere.spawnedBy!.placement!, before.placement);
+        const asked = plain.calls.length;
+        let checked = false;
+        expect(
+          yield* plain.admission.handOver(owedThere, () =>
+            Effect.sync(() => {
+              checked = true;
+              return undefined;
+            }),
+          ),
+        ).toHaveProperty("refused", expect.stringContaining("no longer takes"));
+        expect(checked).toBe(false);
+        expect(plain.calls.length).toBe(asked);
       }),
   );
 });

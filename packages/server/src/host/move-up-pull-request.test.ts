@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import type { Checkout, Thread } from "@gram/contracts";
-import { Proc, ProcLive } from "@gram/git";
+import { Proc, ProcLive, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { hasGit, removeDir, tempDir, write } from "../git/test-repo.ts";
 import {
@@ -15,7 +15,13 @@ import {
   type MoveEnd,
   type PullRequestHead,
 } from "./move-end.ts";
-import { upHandOverFor } from "./move-up-pull-request.ts";
+import {
+  approvedHandOver,
+  type HandedPullRequest,
+  PULL_REQUEST_HAND_OVER_LASTS_MS,
+  stillHandedUp,
+  upHandOverFor,
+} from "./move-up-pull-request.ts";
 import { cloneIdentityOf } from "./repos.ts";
 
 const HEAD = "c".repeat(40);
@@ -33,7 +39,13 @@ const thread = (more: Partial<Thread> = {}) =>
     boundPr: { repo: "acme/shop", number: 412, monitor: false },
     ...more,
   }) as Thread;
-const OPEN: PullRequestHead = { open: true, sameRepository: true, branch: "feat/cart", head: HEAD };
+const OPEN: PullRequestHead = {
+  open: true,
+  title: "Cart totals",
+  sameRepository: true,
+  branch: "feat/cart",
+  head: HEAD,
+};
 
 /** This computer as a move up asks it: GitHub's pull requests by number, and its own branch. */
 const computer = (
@@ -77,6 +89,14 @@ describe("a move up's branch named by its pull request", () => {
               pullRequest: 412,
             },
           ],
+          clone: "/repos/shop",
+        },
+        pullRequest: {
+          repository: "github.com/acme/shop",
+          branch: "feat/cart",
+          head: HEAD,
+          pullRequest: 412,
+          title: "Cart totals",
         },
       });
       expect(asked).toEqual(["acme/shop#412", `feat/cart@${HEAD}`]);
@@ -169,7 +189,162 @@ describe("a move up's branch named by its pull request", () => {
       expect((yield* up(computer({ 412: { ...OPEN, head: undefined } }).end)).why).toBe(
         "GitHub couldn't be asked about its pull request: try the move again",
       );
+      expect((yield* up(computer({ 412: OPEN }, "unread").end)).why).toBe(
+        "this computer couldn't read that branch's commit: try the move again",
+      );
     }),
+  );
+});
+
+const APPROVED: HandedPullRequest = {
+  repository: "github.com/acme/shop",
+  branch: "feat/cart",
+  head: HEAD,
+  pullRequest: 412,
+  title: "Cart totals",
+};
+
+describe("a pull request's branch a move up hands over", () => {
+  it.effect("is only exactly what the person approved on the move's card", () =>
+    Effect.gen(function* () {
+      const named = yield* up(computer({ 412: OPEN }).end);
+      expect(approvedHandOver(named, APPROVED)).toEqual(named.handOver);
+      expect(approvedHandOver(named, undefined)).toBeUndefined();
+      for (const differs of [
+        { repository: "github.com/acme/other" },
+        { branch: "feat/other" },
+        { head: "d".repeat(40) },
+        { pullRequest: 413 },
+        { title: "Something else" },
+      ])
+        expect(approvedHandOver(named, { ...APPROVED, ...differs })).toBeUndefined();
+      // A branch this computer proves itself goes as before, approved or not.
+      const proven = yield* up(computer({}, "same", HEAD).end, thread(), {
+        ...folder,
+        branchMade: true,
+      });
+      expect(approvedHandOver(proven, undefined)).toEqual(proven.handOver);
+    }),
+  );
+
+  it.effect("is checked again before each send, and expires", () =>
+    Effect.gen(function* () {
+      const owed = (yield* up(computer({ 412: OPEN }).end)).handOver!;
+      const MOVED = 1_000_000;
+      const check = (
+        pulls: Readonly<Record<number, PullRequestHead | undefined>>,
+        local: string | null = HEAD,
+        now = MOVED + 60_000,
+        handed = owed,
+      ) => {
+        const asked: Array<string> = [];
+        const end = {
+          pullRequestHead: (cwd: string, repository: string, number: number) =>
+            Effect.sync(() => {
+              asked.push(`${cwd} ${repository}#${number}`);
+              return pulls[number];
+            }),
+          branchHead: (cwd: string, branch: string) =>
+            Effect.sync(() => {
+              asked.push(`${cwd} ${branch}`);
+              return local ?? undefined;
+            }),
+        } as unknown as MoveEnd;
+        return stillHandedUp(end, handed, MOVED, now).pipe(
+          Effect.map((still) => ({ still, asked })),
+        );
+      };
+      const fine = yield* check({ 412: OPEN });
+      expect(fine.still).toBeUndefined();
+      expect(fine.asked).toEqual(["/repos/shop acme/shop#412", "/repos/shop feat/cart"]);
+      // GitHub, or this computer, couldn't be read: asked again later.
+      expect((yield* check({})).still).toBe("unknown");
+      expect((yield* check({ 412: OPEN }, null)).still).toBe("unknown");
+      // Anything that changed is final.
+      for (const pull of [
+        { ...OPEN, open: false },
+        { ...OPEN, sameRepository: false },
+        { ...OPEN, branch: "feat/other" },
+        { ...OPEN, head: "d".repeat(40) },
+      ])
+        expect((yield* check({ 412: pull })).still).toHaveProperty("refused");
+      expect((yield* check({ 412: OPEN }, "d".repeat(40))).still).toHaveProperty("refused");
+      // Past its time it isn't sent at all, and GitHub isn't asked.
+      const late = yield* check({ 412: OPEN }, HEAD, MOVED + PULL_REQUEST_HAND_OVER_LASTS_MS + 1);
+      expect(late.still).toHaveProperty("refused");
+      expect(late.asked).toEqual([]);
+      // A branch this computer proved owes no check; one with no clone recorded can't be checked.
+      const { clone: _none, ...noClone } = owed;
+      expect((yield* check({ 412: OPEN }, HEAD, MOVED, noClone)).still).toHaveProperty("refused");
+      const { pullRequest: _number, ...unnumbered } = owed.branches[0]!;
+      const plain = { ...owed, branches: [unnumbered] };
+      expect((yield* check({}, null, MOVED, plain)).still).toBeUndefined();
+    }),
+  );
+});
+
+/** `gh` as a stand-in answers it (no network, no sign-in); everything else as it runs. */
+const withGh = (live: ProcShape, answer: () => { status: number; view: object }): ProcShape => ({
+  run: (bin, args, options) =>
+    bin === "gh"
+      ? Effect.sync(() => {
+          const { status, view } = answer();
+          return {
+            status,
+            stdout: status === 0 ? JSON.stringify(view) : "",
+            stderr: status === 0 ? "" : "API rate limit exceeded",
+          } as never;
+        })
+      : live.run(bin, args, options),
+});
+
+describe("a pull request as this computer reads it from GitHub", () => {
+  it.live("is open, from this repository, on github.com, only as GitHub says it is", () =>
+    Effect.gen(function* () {
+      let answer = { status: 0, view: {} as object };
+      const end = localMoveEnd({
+        proc: withGh(yield* Proc, () => answer),
+        worktrees: { remove: () => Effect.void },
+        projects: Effect.succeed([]),
+        dataDir: "/nonexistent",
+      });
+      const read = (view: object, status = 0) => {
+        answer = {
+          status,
+          view: {
+            number: 412,
+            url: "https://github.com/Acme/Shop/pull/412",
+            title: "Cart totals",
+            headRefName: "feat/cart",
+            isCrossRepository: false,
+            state: "OPEN",
+            headRefOid: HEAD,
+            baseRefName: "main",
+            headRepository: { name: "Shop" },
+            headRepositoryOwner: { login: "Acme" },
+            ...view,
+          },
+        };
+        return end.pullRequestHead!("/repos/shop", "acme/shop", 412);
+      };
+      expect(yield* read({})).toEqual(OPEN);
+      // A draft is the person's own open pull request.
+      expect((yield* read({ isDraft: true }))?.open).toBe(true);
+      for (const state of ["CLOSED", "MERGED"]) expect((yield* read({ state }))?.open).toBe(false);
+      for (const view of [
+        { isCrossRepository: true },
+        { isCrossRepository: true, headRepositoryOwner: { login: "someone" } },
+        { url: "https://github.com/acme/shop-v2/pull/412" },
+        { headRepositoryOwner: { login: "someone" } },
+      ])
+        expect((yield* read(view))?.sameRepository).toBe(false);
+      for (const headRefOid of [HEAD.toUpperCase(), "", "c".repeat(39)])
+        expect((yield* read({ headRefOid }))?.head).toBeUndefined();
+      // Another GitHub than github.com (gh's default host may be one), or no answer, is none.
+      expect(yield* read({ url: "https://ghe.example.test/Acme/Shop/pull/412" })).toBeUndefined();
+      expect(yield* read({}, 1)).toBeUndefined();
+      expect(yield* read({ nope: 1, url: "", headRefName: "" })).toBeUndefined();
+    }).pipe(Effect.provide(ProcLive)),
   );
 });
 
@@ -224,8 +399,15 @@ describe.skipIf(!hasGit)("this computer's branch against GitHub's commit, with r
       const theirs = commit(other, "d.txt");
       sh(other, "push", "--quiet", "origin", "feat/cart");
       expect(yield* against(theirs)).toBe("apart");
+      // A tag named like the branch doesn't make the folder seem off it.
+      sh(seed, "tag", "feat/cart", pushed);
+      expect(yield* against(pushed)).toBe("same");
+      expect(yield* end.branchHead!(seed, "feat/cart")).toBe(pushed);
       sh(seed, "checkout", "--quiet", "main");
       expect(yield* against(pushed)).toBe("elsewhere");
+      // The clone's own branch is read whichever branch it has checked out.
+      expect(yield* end.branchHead!(seed, "feat/cart")).toBe(pushed);
+      expect(yield* end.branchHead!(seed, "feat/none")).toBeUndefined();
       removeDir(dir);
     }).pipe(Effect.provide(ProcLive)),
   );

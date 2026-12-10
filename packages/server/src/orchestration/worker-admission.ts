@@ -79,6 +79,9 @@ export interface MovingPlace {
  * already moved by an ask whose answer was lost); it refused, in its words, which is final; or it
  * didn't answer, and is asked again.
  */
+const NO_LONGER_TAKES =
+  "its provider no longer takes a pull request's branch with a move up, so the branch isn't handed over: move the worker back to push it";
+const UNCHECKED = "its pull request's branch couldn't be checked again before it was handed over";
 export type HandOverOutcome = "done" | "none" | "unknown" | { readonly refused: string };
 
 export const makeWorkerAdmission = ({
@@ -324,7 +327,12 @@ export const makeWorkerAdmission = ({
       };
     });
 
-  const handOver = (thread: Thread): Effect.Effect<HandOverOutcome> =>
+  const handOver = (
+    thread: Thread,
+    stillHanded?: (
+      owed: NonNullable<NonNullable<Thread["relocated"]>["handOver"]>,
+    ) => Effect.Effect<undefined | "unknown" | { readonly refused: string }>,
+  ): Effect.Effect<HandOverOutcome> =>
     Effect.gen(function* () {
       const owed = thread.relocated?.handOver;
       const at = thread.spawnedBy?.placement;
@@ -335,6 +343,13 @@ export const makeWorkerAdmission = ({
       );
       const source = yield* workerMachineSourceFor(deps, caller, "move_worker");
       if (machine === undefined || source === undefined || "refused" in source) return "unknown";
+      if (owed.up === true && owed.branches.some((each) => each.pullRequest !== undefined)) {
+        const offer = yield* source.sharing;
+        if (offer?.movesUp !== true || offer.movesUpPullRequests !== true)
+          return { refused: NO_LONGER_TAKES };
+        const still = stillHanded === undefined ? { refused: UNCHECKED } : yield* stillHanded(owed);
+        if (still !== undefined) return still;
+      }
       const claim = placement.claimOf(machine.name, machine, yield* store.listThreads);
       const answered = yield* source.seats({
         name: machine.name,

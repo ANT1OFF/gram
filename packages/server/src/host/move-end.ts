@@ -105,11 +105,21 @@ export interface MoveEnd {
     branch: string,
     commit: string,
   ) => Effect.Effect<BranchAgainst>;
+  /**
+   * The commit `branch` is at in the clone `cwd`, whichever branch it has checked out; undefined
+   * when it can't be read. This computer's alone.
+   */
+  readonly branchHead?: (cwd: string, branch: string) => Effect.Effect<string | undefined>;
 }
 
-/** A pull request as GitHub has it (`MoveEnd.pullRequestHead`). */
+/**
+ * A pull request as github.com has it (`MoveEnd.pullRequestHead`). A draft is open: it is the
+ * person's own pull request, pushed to as any other.
+ */
 export interface PullRequestHead {
   readonly open: boolean;
+  /** Its title as GitHub gives it, for the person's card. */
+  readonly title: string;
   /** Its head branch is in the repository it was asked in: not a fork's. */
   readonly sameRepository: boolean;
   readonly branch: string;
@@ -123,6 +133,14 @@ export interface PullRequestHead {
  * the commit at all); the folder isn't on that branch; or it couldn't be read.
  */
 export type BranchAgainst = "same" | "ahead" | "behind" | "apart" | "elsewhere" | "unread";
+
+const onGithubCom = (url: string): boolean => {
+  try {
+    return new URL(url).hostname === "github.com";
+  } catch {
+    return false;
+  }
+};
 
 /** Why a move can't use this computer: a server that runs no work here (headless). */
 export const NO_LOCAL_END =
@@ -422,28 +440,32 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
       ),
     pullRequestHead: (cwd, repository, number) =>
       prHead(cwd, number, repository).pipe(
-        Effect.map((found): PullRequestHead => ({
-          open: found.state === "OPEN",
-          sameRepository:
-            !found.fork &&
-            found.repo.toLowerCase() === repository.toLowerCase() &&
-            (found.headRepo === undefined ||
-              found.headRepo.toLowerCase() === repository.toLowerCase()),
-          branch: found.headRefName,
-          head:
-            found.headRefOid !== undefined && /^[0-9a-f]{40}$/.test(found.headRefOid)
-              ? found.headRefOid
-              : undefined,
-        })),
+        Effect.map((found): PullRequestHead | undefined =>
+          !onGithubCom(found.url)
+            ? undefined
+            : {
+                open: found.state === "OPEN",
+                title: found.title,
+                sameRepository:
+                  !found.fork &&
+                  found.repo.toLowerCase() === repository.toLowerCase() &&
+                  (found.headRepo === undefined ||
+                    found.headRepo.toLowerCase() === repository.toLowerCase()),
+                branch: found.headRefName,
+                head:
+                  found.headRefOid !== undefined && /^[0-9a-f]{40}$/.test(found.headRefOid)
+                    ? found.headRefOid
+                    : undefined,
+              },
+        ),
         Effect.provideService(Proc, deps.proc),
         Effect.orElseSucceed(() => undefined),
       ),
     branchAgainst: (cwd, branch, commit) =>
       Effect.gen(function* () {
-        const on = yield* git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], {
-          timeoutMs: 10_000,
-        });
-        if (on.status !== 0 || on.stdout.trim() !== branch) return "elsewhere" as const;
+        const on = yield* git(cwd, ["symbolic-ref", "--quiet", "HEAD"], { timeoutMs: 10_000 });
+        if (on.status !== 0 || on.stdout.trim() !== `refs/heads/${branch}`)
+          return "elsewhere" as const;
         const local = yield* git(
           cwd,
           ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
@@ -467,6 +489,17 @@ export const localMoveEnd = (deps: LocalMoveEndDeps): MoveEnd => {
       }).pipe(
         Effect.provideService(Proc, deps.proc),
         Effect.orElseSucceed((): BranchAgainst => "unread"),
+      ),
+    branchHead: (cwd, branch) =>
+      git(cwd, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], {
+        timeoutMs: 10_000,
+      }).pipe(
+        Effect.map((out) => {
+          const head = out.stdout.trim();
+          return out.status === 0 && /^[0-9a-f]{40}$/.test(head) ? head : undefined;
+        }),
+        Effect.provideService(Proc, deps.proc),
+        Effect.orElseSucceed(() => undefined),
       ),
     sessionCarry: carry,
     keptAsIs,

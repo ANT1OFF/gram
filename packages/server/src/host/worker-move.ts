@@ -22,7 +22,7 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import { BACKGROUND_WORK } from "../runtime/runtime-state.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { type MoveEnd, moveEndsOf, withOrigins } from "./move-end.ts";
-import { upHandOverFor } from "./move-up-pull-request.ts";
+import { approvedHandOver, type HandedPullRequest, upHandOverFor } from "./move-up-pull-request.ts";
 import { type KeptFolder, makeFolder } from "./move-folder.ts";
 import { carriedRefOf, heldOf } from "./moved-folders.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
@@ -84,6 +84,11 @@ export interface WorkerMoveInput {
    * move (`move_worker`'s `withoutPush`): one more line of what didn't come with it.
    */
   readonly pushStays?: string | undefined;
+  /**
+   * The pull request's branch the person approved handing over on the move's card: moved up,
+   * such a branch is handed over only when it is exactly this (`approvedHandOver`).
+   */
+  readonly approvedUp?: HandedPullRequest | undefined;
 }
 
 /** One folder as it came to the new machine. */
@@ -482,13 +487,16 @@ export const makeWorkerMove = (deps: WorkerMoveDeps) => {
           source === undefined ? lastKept(thread, from) : yield* keepNow(source, thread, from, to);
         const up =
           place?.movedUp === true && source !== undefined
-            ? (yield* upHandOverFor(
-                source,
-                thread,
-                thread.checkout,
-                cut(fromName, 200),
-                place.movedUpPullRequests === true,
-              )).handOver
+            ? approvedHandOver(
+                yield* upHandOverFor(
+                  source,
+                  thread,
+                  thread.checkout,
+                  cut(fromName, 200),
+                  place.movedUpPullRequests === true && input.approvedUp !== undefined,
+                ),
+                input.approvedUp,
+              )
             : undefined;
         if (!isLocalHost({ hostId: to }) && earlierHeld.some((held) => held.fromHost === to)) {
           yield* owed.reclaim(threadId, to);

@@ -700,18 +700,27 @@ follows, and this Gram's own cap is all that bounds a machine.
 - A provider that also adds `"movesUpPullRequests": true` beside `movesUp` takes a pull request's
   branch with its number. Gram sends it only where this computer can't name the branch itself:
   `movedUp: { branches: [{ repository, branch, head, pullRequest }] }`, `pullRequest` a whole
-  number above zero. Which pull requests the worker follows decides only when to ask. The fields
-  come from Gram's own reads, never from an agent's words:
-  - GitHub, read with this computer's own `gh` sign-in, has that pull request open, from a branch
-    of the same repository;
-  - that branch is the one Gram gave the worker's main folder, and the folder is on it;
+  number above zero. Which pull requests the worker follows decides only when to ask. Before the
+  move, Gram's own reads must all hold:
+  - github.com, read with this computer's own `gh` sign-in, has that pull request open (a draft
+    included), from a branch of the same repository;
+  - that branch is the worker's main folder's, and the folder is on it;
   - `head` is the pull request's head commit, and it must be exactly this computer's own branch's.
 
-  Where they differ (commits not pushed yet, or commits on GitHub this computer doesn't have), no
-  number is sent, and the move is refused before it starts, saying what to do first. The number
-  proves nothing by itself: the provider is expected to check the branch on GitHub's own record
-  before the new machine pushes it. A provider that doesn't say `movesUpPullRequests` is never
-  sent one, and a branch sent without one keeps the meaning above.
+  The folder's branch may be one an agent chose (a worker started on an existing branch, a
+  worktree moved to), so the move's card always asks the person. It names the repository, the
+  branch, and the pull request's number and title as GitHub gives them. The move hands over only
+  exactly what that card approved. Where the reads differ (commits not pushed yet, or commits on
+  GitHub this computer doesn't have), no number is sent, and the move is refused before it
+  starts, saying what to do first.
+
+  Each send checks it all again: that the provider still says `movesUpPullRequests` (its choices
+  are kept 30 seconds), and that GitHub and this computer's clone still have the branch at that
+  commit. While either can't be read, the hand-over is asked again later. Once anything changed,
+  or an hour after the move, it fails and the orchestrator is told, and the branch is never sent
+  without its number. The number proves nothing by itself: the provider is expected to check the
+  branch on GitHub's own record before the new machine pushes it. A provider that doesn't say
+  `movesUpPullRequests` is never sent one, and a branch sent without one keeps the meaning above.
 
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,

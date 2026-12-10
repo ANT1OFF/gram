@@ -10,7 +10,7 @@ const repositoryOfCloneFolder = (clones: string, top: string): string | undefine
   const parts = relative(clones, top).split(sep);
   if (parts.length !== 3) return undefined;
   parts[2] = parts[2]!.replace(/\+[0-9a-f]{16}$/, "");
-  return parts.join(sep).toLowerCase();
+  return parts.join("/").toLowerCase();
 };
 
 /**

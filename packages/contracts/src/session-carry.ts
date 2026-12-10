@@ -208,6 +208,11 @@ export const ThreadRelocated = Schema.Struct({
         }),
       ).check(Schema.isMaxLength(16)),
       up: Schema.optionalKey(Schema.Literal(true)),
+      /**
+       * Moved up with a pull request's branch: this computer's clone the branch is in, where it
+       * is read again before each send.
+       */
+      clone: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
       failed: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(400))),
     }),
   ),

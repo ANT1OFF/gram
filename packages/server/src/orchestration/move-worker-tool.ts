@@ -14,10 +14,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import { plainCardText } from "../app-tools/approval-gate.ts";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { OWNERS_DIFFER, type OwnerOf, sameOwner } from "../host/ownership.ts";
 import { type MoveEnd, withOrigins } from "../host/move-end.ts";
-import { upHandOverFor } from "../host/move-up-pull-request.ts";
+import {
+  type HandedPullRequest,
+  stillHandedUp,
+  upHandOverFor,
+} from "../host/move-up-pull-request.ts";
 import { heldOf } from "../host/moved-folders.ts";
 import { repositoryOfIdentity } from "../host/repos.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
@@ -58,6 +63,11 @@ export interface MoveWorkerTarget {
   readonly withoutPush?: true | undefined;
   /** Why it couldn't push its pull request's branch from there (`pushStaysOf`), as decided. */
   readonly stays?: PushStays | undefined;
+  /**
+   * The pull request's branch it hands over to the machine it moves to (`upHandOverFor`), as the
+   * person's card names it: the move hands over only exactly this.
+   */
+  readonly handsUp?: HandedPullRequest | undefined;
 }
 
 /**
@@ -194,6 +204,15 @@ const heldHereLine = (paths: ReadonlyArray<string>) =>
 const LANDING_HERE =
   "Its folder here is made in its project's own clone, under .worktrees, and works with your own git sign-in. It arrives untrusted until you trust it: its sessions open without the folder's own hooks, allow rules and MCP servers.";
 
+const NO_LOCAL_CHECK =
+  "this Gram runs no work on its own computer, so its pull request's branch couldn't be checked again";
+
+const handsUpLine = (handed: HandedPullRequest, to: string) => {
+  const repo = handed.repository.replace(/^github\.com\//, "");
+  const title = plainCardText(handed.title).slice(0, 120);
+  return `It hands pushing ${handed.branch} over to ${to}: the branch of ${repo}#${handed.pullRequest} “${title}”. From there the worker may push that branch, force-pushes included, once its provider finds on GitHub that only you pushed it.`;
+};
+
 const placeFrom = (place: MovingPlace): MovePlace => ({
   placement: place.placement,
   giveUp: place.giveUp,
@@ -286,7 +305,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     callerId: ThreadId,
     worker: Thread,
     to: { readonly hostId?: HostId | undefined; readonly placement?: WorkerPlacement | undefined },
-  ): Effect.Effect<PushStays | undefined> =>
+  ): Effect.Effect<{ readonly stays?: PushStays; readonly handsUp?: HandedPullRequest }> =>
     Effect.gen(function* () {
       const prs = [
         ...(worker.boundPr === undefined || worker.completedReason === "prMerged"
@@ -294,11 +313,11 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           : [worker.boundPr]),
         ...(worker.extraPrs ?? []),
       ];
-      if (prs.length === 0) return undefined;
+      if (prs.length === 0) return {};
       const there =
         to.hostId === undefined ? undefined : confirmed().find((each) => each.id === to.hostId);
       const workers = to.placement !== undefined || there?.onDemand === "worker";
-      if (!workers && there?.kind !== "provisioned") return undefined;
+      if (!workers && there?.kind !== "provisioned") return {};
       const known = withOrigins(
         worker,
         yield* store.listProjects.pipe(Effect.orElseSucceed(() => [])),
@@ -329,12 +348,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
             )
           : {};
       const mainNamed = main.handOver !== undefined;
+      const handsUp = main.pullRequest === undefined ? {} : { handsUp: main.pullRequest };
       const stuck = owned.filter(({ folder }) =>
         here
           ? !(mainNamed && folder?.path === known.checkout.path)
           : !(taken.from && folder !== undefined),
       );
-      if (stuck.length === 0) return undefined;
+      if (stuck.length === 0) return handsUp;
       const reasonOf = (folder: (typeof folders)[number] | undefined) =>
         folder === undefined
           ? "none of its folders is in that repository, so Gram can't tell which branch it is"
@@ -354,12 +374,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
       );
       const toName = there?.name ?? "a hosted machine";
       const list = named.join("; ");
-      return {
+      const stays: PushStays = {
         said: `“${worker.title}” couldn't push its pull requests' branches from ${toName}, as a hosted machine pushes only branches it made or was handed: ${list}. Leave it where it is while it still has to push there, or move it once it doesn't. To move it anyway, give withoutPush: true; from there it can only push a branch of its own and open a new pull request, or be moved back to ${fromName} to push.`,
         card: `It won't be able to push from ${toName}: ${list}.`,
         note: `You can't push these from here, as this machine's hosting server refuses them: ${list}. To push to those pull requests, ask your orchestrator to move you back to ${fromName}; don't look for a way round the refusal.`,
       };
-    }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+      return { stays, ...handsUp };
+    }).pipe(Effect.catchCause(() => Effect.succeed({})));
 
   const isolationOf = (hostId: HostId | undefined, placement: WorkerPlacement | undefined) =>
     placement?.picks?.["isolation"] ??
@@ -369,10 +390,13 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     targetOf(callerId, target).pipe(
       Effect.map(({ worker, to }) => {
         const from = hostOf(worker.checkout);
-        return !(
-          hosted(from) &&
-          hosted(to) &&
-          isolationOf(from, worker.spawnedBy?.placement) === isolationOf(to, target.placement)
+        return (
+          target.handsUp !== undefined ||
+          !(
+            hosted(from) &&
+            hosted(to) &&
+            isolationOf(from, worker.spawnedBy?.placement) === isolationOf(to, target.placement)
+          )
         );
       }),
       Effect.catchCause(() => Effect.succeed(true)),
@@ -403,6 +427,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
               ...(down ? [LANDING_HERE] : []),
               ...(down && heldHere(worker).length > 0 ? [heldHereLine(heldHere(worker))] : []),
               ...(target.stays === undefined ? [] : [target.stays.card]),
+              ...(target.handsUp === undefined ? [] : [handsUpLine(target.handsUp, to)]),
               READS,
             ].join(" "),
           ),
@@ -415,7 +440,12 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
     Effect.gen(function* () {
       const moved = thread.relocated;
       if (moved?.handOver === undefined || moved.handOver.failed !== undefined) return;
-      const outcome = yield* planner.admission.handOver(thread);
+      const local = deps.local;
+      const outcome = yield* planner.admission.handOver(thread, (owed) =>
+        local === undefined
+          ? Effect.succeed({ refused: NO_LOCAL_CHECK })
+          : stillHandedUp(local, owed, moved.at, (deps.now ?? Date.now)()),
+      );
       if (outcome === "unknown") return;
       yield* deps.runtimes.updateThread(thread.id, (now) => {
         if (now.relocated?.handOver === undefined || now.relocated.at !== moved.at) return now;
@@ -521,6 +551,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
           key: target.key,
           ...(target.lost === true ? { source: "gone" as const } : {}),
           ...(target.stays === undefined ? {} : { pushStays: target.stays.note }),
+          ...(target.handsUp === undefined ? {} : { approvedUp: target.handsUp }),
           place: planner.admission.moving(caller.id, worker, to, target.placement).pipe(
             Effect.tap((place) =>
               Effect.sync(() => {
@@ -605,7 +636,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
                 Effect.orElseSucceed(() => undefined),
               )
             : undefined;
-        const stays = yield* pushStaysOf(caller, worker, {
+        const { stays, handsUp } = yield* pushStaysOf(caller, worker, {
           hostId: named,
           placement: placed?.placement,
         });
@@ -621,6 +652,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
             : { machine: placed.name, placement: placed.placement }),
           ...(withoutPush === true ? { withoutPush: true as const } : {}),
           ...(stays === undefined ? {} : { stays }),
+          ...(handsUp === undefined ? {} : { handsUp }),
         };
         if (placed !== undefined) plans.set(resolved, placed.prepare);
         return resolved;
