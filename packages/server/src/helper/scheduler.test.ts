@@ -1355,7 +1355,7 @@ describe("helper models", () => {
     expect(helperRoutes(picked, { kind: "notice" })).toEqual([
       { model: "gpt-6.1-sol", effort: "low" },
     ]);
-    expect(helperRoutes({ ...picked, helperModel: "gpt-6.3-astra" }, { kind: "plan" })).toEqual([
+    expect(helperRoutes({ ...picked, helperModel: "gpt-6.3-astra" }, { kind: "notice" })).toEqual([
       { model: "gpt-6.3-astra", effort: "low" },
     ]);
     const haikuFirst: GatewayProfile = {
