@@ -287,7 +287,11 @@ describe("choiceFromModel", () => {
     };
     const sol = { ...old, id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", isDefault: false };
     const astra = { ...sol, id: "gpt-6.2-astra", displayName: "GPT-6.2-Astra" };
-    expect(choiceFromModel(undefined, [], [old, astra, sol])).toMatchObject({
+    const latest = { ...sol, id: "gpt-6.3-astra", displayName: "GPT-6.3-Astra" };
+    expect(choiceFromModel(undefined, [], [old, astra, latest])).toMatchObject({
+      model: latest.id,
+    });
+    expect(choiceFromModel(undefined, [], [old, astra, latest, sol])).toMatchObject({
       model: "gpt-6.2-sol",
     });
     expect(choiceFromModel(undefined, [], [old, astra])).toMatchObject({ model: "gpt-6.2-astra" });

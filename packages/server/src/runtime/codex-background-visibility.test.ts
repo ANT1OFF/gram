@@ -26,6 +26,7 @@ const displayed = JSON.parse(
 };
 const turn = (id = "parent-turn", status: Turn["status"] = "completed"): Turn => ({
   id,
+  clientTurnId: null,
   rootTurnId: null,
   items: [],
   itemsView: "full",

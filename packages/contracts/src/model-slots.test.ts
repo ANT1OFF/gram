@@ -130,7 +130,7 @@ describe("rosterModelHere", () => {
 
   it("says why a tier nothing here fills can't run, naming its first choice", () => {
     const here = rosterModelHere({ tier: "top" }, { codex: [sol] });
-    expect(here.entry).toMatchObject({ agent: "codex", model: "gpt-6.2-astra", tier: "top" });
+    expect(here.entry).toMatchObject({ agent: "codex", model: "gpt-6.3-astra", tier: "top" });
     expect(here.missing).toContain("fills the Top tier");
   });
 });
@@ -244,7 +244,7 @@ describe("slotHere", () => {
   it("says why a known tier can't run here", () => {
     expect(slotHere({ tier: "top" }, { codex: [sol] })).toEqual({
       missing: expect.stringContaining(
-        "nothing here fills the Top tier: Codex (gpt-6.2-astra, gpt-6-astra)",
+        "nothing here fills the Top tier: Codex (gpt-6.3-astra, gpt-6.2-astra, gpt-6-astra)",
       ),
     });
     expect(slotHere({ tier: "scoped" }, { codex: [sol] }).model).toMatchObject({

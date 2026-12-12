@@ -17,7 +17,7 @@ export interface HelperRoute {
 
 const KIND_EFFORT = (kind: HelperKind): ReasoningVariant => helperKindEffort(kind);
 
-const REJECTS_NONE = /^(gpt-6\.1-sol|gpt-6-astra|gpt-latest|gpt-chat-latest)/i;
+const REJECTS_NONE = /^(gpt-6\.1-sol|gpt-6(?:\.\d+)?-astra|gpt-latest|gpt-chat-latest)/i;
 
 const clampEffort = (
   profile: GatewayProfile,
