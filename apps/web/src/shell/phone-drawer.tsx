@@ -110,8 +110,6 @@ export function PhoneMenuButton() {
 
 function useCloseOnPick(open: boolean) {
   const router = useRouter();
-  // A link to the current page can clear a filter or pick the same address again.
-  // Let the router decide which clicks actually navigate in this window.
   useSubscription(() => {
     if (!open) return;
     return router.subscribe("onResolved", () => usePhoneDrawer.getState().setOpen(false));
