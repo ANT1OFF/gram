@@ -20,6 +20,7 @@ import {
   WorkerQuestion,
   WorkerQuiet,
   type WorkspaceId,
+  MergeHoldAtSpawn,
 } from "@gram/contracts";
 import { StoredMemoryQuestions } from "@gram/contracts/server";
 import * as Schema from "effect/Schema";
@@ -420,6 +421,7 @@ export const StoredHeldBrief = Schema.Struct({
     identities: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     plan: Schema.optionalKey(Schema.Array(Schema.String)),
     browser: Schema.optionalKey(Schema.Boolean),
+    mergeHold: Schema.optionalKey(MergeHoldAtSpawn),
     /** The routine whose run it is, which the worker carries once it starts. */
     routine: Schema.optionalKey(
       Schema.Struct({

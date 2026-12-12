@@ -1,6 +1,7 @@
 import {
   autonomyOf,
   briefFooterOf,
+  mergesWhenReadyByDefault,
   routineWhenText,
   type OrchestratorCharter,
   type RosterModel,
@@ -11,6 +12,7 @@ import { packingLine } from "../worker-packing.ts";
 import {
   AUTONOMY_LINES,
   footerLine,
+  MERGE_WHEN_READY_LINE,
   OTHER_WORKER_MODELS_LINE,
   ROUTE_AT_LIMIT_LINE,
   WATCH_DEFAULT_BRANCH_LINE,
@@ -58,6 +60,7 @@ export const charterLines = (
         ...(charter.repoMergeReviewPolicies ?? []).map(
           ({ repo, policy }) => `merge review policy for ${repo}: ${policy}`,
         ),
+        ...(mergesWhenReadyByDefault(charter) ? [MERGE_WHEN_READY_LINE] : []),
       ]),
   ...(charter.routeAtLimit === true ? [ROUTE_AT_LIMIT_LINE] : []),
   ...(packingLine(charter) === undefined ? [] : [packingLine(charter)!]),

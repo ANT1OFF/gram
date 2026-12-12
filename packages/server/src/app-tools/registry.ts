@@ -488,6 +488,16 @@ export const bindAppTools = (
     };
   });
 
+const NEVER_ASKS: ApprovalGate = {
+  approve: (_threadId, descriptor) =>
+    Effect.fail(
+      new AppToolError({
+        tool: descriptor.name,
+        message: "This call would ask the user, and nobody is there to ask: it was not made.",
+      }),
+    ),
+};
+
 /** What `spawn_task` answers an orchestrator that gives no `reason`. */
 export const SPAWN_TASK_NEEDS_REASON =
   "You're an orchestrator: hand work to a worker with spawn_worker (it gets a worktree, a PR and " +
@@ -500,6 +510,11 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
   register(definitions: ReadonlyArray<AppToolDefinition>): Effect.Effect<void>;
   /** The tools for the HTTP MCP server (Codex), with the registry's gate in `run`. */
   forTransport(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  /**
+   * The tools as `forTransport` gates them, except that a call which would ask the user refuses
+   * instead: for what Gram does on a thread's behalf with nobody there to ask (the merge default).
+   */
+  unasked(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
 }
@@ -793,6 +808,15 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             definitions.filter((d) => boundFor(d, audience)),
             threadId,
             gate,
+            guard,
+            lineage,
+            foldersOf,
+          ),
+        unasked: (threadId, audience = "plain") =>
+          bindAppTools(
+            definitions.filter((d) => boundFor(d, audience)),
+            threadId,
+            NEVER_ASKS,
             guard,
             lineage,
             foldersOf,

@@ -1,5 +1,6 @@
 import {
   autonomyOf,
+  mergesWhenReadyByDefault,
   briefFooterOf,
   routineWhenText,
   InvalidState,
@@ -43,6 +44,7 @@ import {
   refuseConnectorEntries,
   type OrchestrationKit,
   underKeysOf,
+  MERGE_WHEN_READY_LINE,
 } from "./kit.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import type { Digests } from "./digests.ts";
@@ -118,6 +120,8 @@ const charterChangeNotes = (
     | "routeAtLimit"
     | "otherWorkerModels"
     | "watchDefaultBranch"
+    | "mergeDefault"
+    | "autonomy"
     | "routines"
     | "workerPacking"
     | "workersPerMachine"
@@ -166,6 +170,13 @@ const charterChangeNotes = (
       after.watchDefaultBranch === true
         ? `The user turned on your charter's ${WATCH_DEFAULT_BRANCH_LINE}.`
         : "The user turned off watching the default branch after merges: you are no longer told when it turns red.",
+    );
+  }
+  if (mergesWhenReadyByDefault(before) !== mergesWhenReadyByDefault(after)) {
+    notes.push(
+      mergesWhenReadyByDefault(after)
+        ? `Your charter now says ${MERGE_WHEN_READY_LINE}.`
+        : "Workers' pull requests no longer merge by default: nothing new is armed until you or a worker arms it. Merges already armed stay armed.",
     );
   }
   if (routinesKey(before) !== routinesKey(after)) {

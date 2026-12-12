@@ -64,6 +64,11 @@ and briefs the worker for the rest.
 - `pr` names a pull request other than the bound one, stacked ones included: a number in the checkout's
   repo, `owner/repo#N` or its URL. Arming one the thread doesn't follow makes it the main one, or
   follows it beside the main one while that is armed, so a thread can have several armed at once.
+- In a workspace that merges when ready (at `full`), Gram arms it for you as each open, non-draft
+  pull request appears, and never again once its intent is dropped. Not merging is then a hold: open it
+  as a draft, or hold it. An orchestrator gives `spawn_worker` `holdMerge` for work that needs a
+  review first, so its pull requests are held from the start. That hold waits on a person; when an
+  agent's review ends it, say so with `merge_when_ready`'s `holdWaitsOn: "agent"`.
 - A hold keeps the intent armed but waiting: `hold: "<why>"`, with `holdWaitsOn: "person"` (the
   default: the user or a reviewer) or `"agent"` (a review bot's re-review, another worker's change).
   Lift it with `hold: null`, or `release: true`, which also drops the `after` list. A worker can't lift

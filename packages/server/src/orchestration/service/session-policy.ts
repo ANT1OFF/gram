@@ -1,5 +1,6 @@
 import {
   autonomyOf,
+  mergesWhenReadyByDefault,
   orchestratorConnectors,
   orchestratorPeerMessaging,
   effectiveCheckout,
@@ -135,6 +136,9 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             ...(hasVerifyRecipe(thread) ? { verifyRecipe: true } : {}),
             place: placeOf(thread),
             ...(kit.config.mergeUnavailable === undefined ? {} : { mergeUnavailable: true }),
+            ...(state !== undefined && mergesWhenReadyByDefault(state.charter)
+              ? { mergesWhenReady: true }
+              : {}),
             ...(joinedMachines().some(
               (machine) =>
                 machine.onDemand === "worker" && machine.id === hostOf(effectiveCheckout(thread)),

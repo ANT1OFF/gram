@@ -46,6 +46,7 @@ import { OtherWorkerModelsField } from "./other-worker-models-field";
 import { RouteAtLimitField } from "./route-at-limit-field";
 import { SendWorkField } from "./send-work-field";
 import { WorkerPackingField } from "./worker-packing-field";
+import { MergeDefaultField } from "./merge-default-field";
 import { WatchDefaultBranchField } from "./watch-default-branch-field";
 import { IdleCompactField } from "./idle-compact-field";
 import { PauseAtLimitField } from "./pause-at-limit-field";
@@ -202,6 +203,11 @@ export function WorkspaceSettingsPage({
           charter={changes.charter ?? state.charter}
           disabled={changes.busy}
           onChange={(next) => void changes.saveCharter(next, "Merge policy saved")}
+        />
+        <MergeDefaultField
+          charter={changes.charter ?? state.charter}
+          disabled={changes.busy}
+          onChange={(next, title) => void changes.saveCharter(next, title)}
         />
         <WatchDefaultBranchField
           charter={changes.charter ?? state.charter}

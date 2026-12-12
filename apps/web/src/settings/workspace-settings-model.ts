@@ -304,6 +304,12 @@ export const withWatchDefaultBranch = (
   return on ? { ...rest, watchDefaultBranch: true } : rest;
 };
 
+/** The charter merging workers' pull requests when ready, or leaving it to the orchestrator. */
+export const withMergeDefault = (
+  charter: OrchestratorCharter,
+  on: boolean,
+): OrchestratorCharter => ({ ...charter, mergeDefault: on ? "whenReady" : "orchestrator" });
+
 /** How a charter's connector set reads in the selector: none, an allowlist, or a denylist. */
 export type ConnectorMode = "all" | "allow" | "deny";
 

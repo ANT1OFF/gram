@@ -210,6 +210,15 @@ export const Autonomy = Schema.Literals(["supervised", "publish", "full"]);
 export type Autonomy = typeof Autonomy.Type;
 
 /**
+ * What happens to a worker's pull request that is ready to merge, at autonomy `full`. `whenReady`:
+ * Gram arms `merge_when_ready` on it as the orchestrator, unless something holds it, so not merging
+ * is a recorded hold. `orchestrator`: nothing is armed until the orchestrator or the worker arms it.
+ * Below `full` merging asks the user either way.
+ */
+export const MergeDefault = Schema.Literals(["whenReady", "orchestrator"]);
+export type MergeDefault = typeof MergeDefault.Type;
+
+/**
  * The level a charter without one works at: a workspace made before new ones started at `full`
  * (`DEFAULT_CHARTER`) never wrote its level down, and keeps the one it had.
  */
@@ -501,6 +510,11 @@ export const OrchestratorCharter = Schema.Struct({
    */
   browserSites: Schema.optionalKey(Schema.Array(Schema.String)),
   browserApps: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * Absent is `orchestrator`, as every workspace worked before this was kept; new workspaces start
+   * at `whenReady` (`NEW_WORKSPACE_CHOICES`). Read it through `mergesWhenReadyByDefault`.
+   */
+  mergeDefault: Schema.optionalKey(MergeDefault),
   /** Absent in migrated workspaces keeps the bot approval gate. */
   mergeReviewPolicy: Schema.optionalKey(MergeReviewPolicy),
   /** Advisory overlap exclusions: exact repo-relative paths, or basenames at any depth.
@@ -639,7 +653,8 @@ export const DEFAULT_CHARTER: OrchestratorCharter = {
  * What a new workspace starts with on beside `DEFAULT_CHARTER`, kept out of it so a charter that
  * never wrote them down (one made before they existed) keeps them off: going beyond the roster,
  * offering models clear of a limit, watching the default branch's CI, and memory updates on the
- * default schedule (landing for review, `memoryUpdateModeOf`).
+ * default schedule (landing for review, `memoryUpdateModeOf`), and merging workers' pull requests
+ * when they are ready.
  */
 export const NEW_WORKSPACE_CHOICES: Pick<
   OrchestratorCharter,
@@ -648,12 +663,14 @@ export const NEW_WORKSPACE_CHOICES: Pick<
   | "watchDefaultBranch"
   | "memoryUpdateEveryHours"
   | "automaticDreamThreshold"
+  | "mergeDefault"
 > = {
   otherWorkerModels: true,
   routeAtLimit: true,
   watchDefaultBranch: true,
   memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
   automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
+  mergeDefault: "whenReady",
 };
 
 /** What a new workspace's orchestrator runs on until the user saves another: Claude's Opus, high effort. */
@@ -727,6 +744,11 @@ export const newWorkspaceCharter = (saved: NewWorkspaceModels): OrchestratorChar
 /** The autonomy a charter grants, with the default for one that doesn't say. */
 export const autonomyOf = (charter: Pick<OrchestratorCharter, "autonomy">): Autonomy =>
   charter.autonomy ?? DEFAULT_AUTONOMY;
+
+/** Whether Gram arms a worker's ready pull request itself: `whenReady` at autonomy `full`. */
+export const mergesWhenReadyByDefault = (
+  charter: Pick<OrchestratorCharter, "autonomy" | "mergeDefault">,
+): boolean => charter.mergeDefault === "whenReady" && autonomyOf(charter) === "full";
 
 /** A group of features as it is stored: its members, and the stage somebody set for the whole. */
 export const FeatureGroup = Schema.Struct({

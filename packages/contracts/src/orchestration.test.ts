@@ -180,12 +180,14 @@ describe("orchestration schemas", () => {
       workerMode: "auto",
       orchestratorModel: { agent: "claude", model: "opus", variant: "high", speed: "standard" },
       // A new workspace starts with the built workspace features on: going beyond the roster when
-      // none of it fits, models clear of a limit, the default branch watched, memory updates on.
+      // none of it fits, models clear of a limit, the default branch watched, memory updates on, and
+      // workers' green pull requests merging when ready.
       otherWorkerModels: true,
       routeAtLimit: true,
       watchDefaultBranch: true,
       memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
       automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
+      mergeDefault: "whenReady",
     });
     expect(memoryUpdateModeOf(fresh)).toBe("review");
     expect(fresh).not.toHaveProperty("workerModels");
@@ -210,8 +212,10 @@ describe("orchestration schemas", () => {
     expect(DEFAULT_CHARTER).not.toHaveProperty("otherWorkerModels");
     expect(briefFooterOf(stored)).toBeUndefined();
     expect(newWorkspaceCharter({})).not.toHaveProperty("workerBriefFooter");
-    // One made before they existed keeps the workspace features off.
+    // One made before they existed keeps the workspace features off, merging as its orchestrator decides.
     expect(stored).not.toHaveProperty("watchDefaultBranch");
+    expect(stored).not.toHaveProperty("mergeDefault");
+    expect(DEFAULT_CHARTER).not.toHaveProperty("mergeDefault");
     expect(memoryUpdateRuleOf(stored)).toBeUndefined();
     // A blank footer appends nothing; one is kept trimmed, and a footer too long is refused.
     expect(briefFooterOf({ workerBriefFooter: "  \n " })).toBeUndefined();

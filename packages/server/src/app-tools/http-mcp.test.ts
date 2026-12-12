@@ -106,6 +106,7 @@ const stubRegistry = {
   forThread: stubTools,
   forTransport: stubTools,
   forSession: stubTools,
+  unasked: stubTools,
   audienceOf: () => Effect.succeed("plain" as const),
 };
 const StubRegistry = Layer.succeed(AppToolRegistry, AppToolRegistry.of(stubRegistry));

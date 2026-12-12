@@ -42,6 +42,7 @@ import {
   armedElsewhereRefusal,
   armingSite,
   heldAtOf,
+  heldAtSpawn,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -1233,12 +1234,13 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 return t;
               }
               if (!enabled) return current === undefined ? t : bindAs(rest);
-              const locked = !byOrchestrator && current?.heldBy === "orchestrator";
+              const prior = current ?? heldAtSpawn(t, now);
+              const locked = !byOrchestrator && prior?.heldBy === "orchestrator";
               if (locked && (release === true || clearHold)) {
                 refused = "Your orchestrator holds this merge; only it can lift the hold.";
                 return t;
               }
-              const keptAfter = locked || release !== true ? (current?.after ?? []) : [];
+              const keptAfter = locked || release !== true ? (prior?.after ?? []) : [];
               const mergedAfter = [
                 ...keptAfter,
                 ...afterRefs.filter(
@@ -1252,18 +1254,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 return t;
               }
               const nextHold = locked
-                ? (current?.hold ?? hold)
-                : (hold ?? (release === true || clearHold ? undefined : current?.hold));
+                ? (prior?.hold ?? hold)
+                : (hold ?? (release === true || clearHold ? undefined : prior?.hold));
               const nextHoldOn =
                 nextHold === undefined
                   ? undefined
                   : locked
-                    ? current?.holdWaitsOn
+                    ? prior?.holdWaitsOn
                     : hold === undefined
-                      ? (holdWaitsOn ?? current?.holdWaitsOn)
+                      ? (holdWaitsOn ?? prior?.holdWaitsOn)
                       : holdWaitsOn;
               const holding = mergedAfter.length > 0 || nextHold !== undefined;
-              const heldAt = heldAtOf(nextHold, current, now);
+              const heldAt = heldAtOf(nextHold, prior, now);
               const intent: MergeIntent = {
                 method: method ?? current?.method ?? "squash",
                 ...(mergedAfter.length === 0 ? {} : { after: mergedAfter }),
