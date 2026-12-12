@@ -170,6 +170,7 @@ describe("CodexHost.open", () => {
       yield* session.send({ text: "/compact" });
       const manualTurn = {
         id: "manual-turn",
+        clientTurnId: null,
         rootTurnId: null,
         items: [],
         itemsView: "full" as const,

@@ -1,5 +1,5 @@
 {
-  "version": "2026.11.18",
+  "version": "2026.12.12",
   "tiers": {
     "cheap": {
       "note": "classification, routing, reading logs, searching, quick lookups",
@@ -48,7 +48,7 @@
         "models": ["claude-fable-5-2", "claude-fable-5-1"]
       },
       "codex": {
-        "models": ["gpt-6.2-astra", "gpt-6-astra"]
+        "models": ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"]
       }
     }
   },

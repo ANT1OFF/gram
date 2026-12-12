@@ -55,7 +55,7 @@ export const localSubscriptionDefault = (
   ] as const) {
     const current =
       agent === "codex"
-        ? ["gpt-6.2-sol", "gpt-6.2-astra"]
+        ? ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"]
             .map((id) => models?.find((row) => row.id === id))
             .find(Boolean)
         : undefined;

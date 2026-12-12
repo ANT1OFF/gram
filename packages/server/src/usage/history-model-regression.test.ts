@@ -44,6 +44,7 @@ const turn = (id: string, status: "inProgress" | "completed"): ServerNotificatio
       items: [],
       itemsView: "full",
       error: null,
+      clientTurnId: null,
       rootTurnId: id,
       startedAt: 1,
       completedAt: status === "completed" ? 2 : null,
